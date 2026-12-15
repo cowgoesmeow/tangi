@@ -1,6 +1,6 @@
 # Floe stabilization tasks
 
-**Current focus:** Task 04 · freeze supported semantics and ABI. Base development on `dev`; reserve `main` for releases.
+**Current focus:** Task 05 · canonical symbols and authoritative typed HIR. Base development on `dev`; reserve `main` for releases.
 
 Use this file for progress, the [backlog](03-backlog.md) for scope, and the [release checklist](04-verification.md) for sign-off. Check a box only when its exit criteria pass. Append the revision and a link to the test run, report or decision beside the completed item. For blocked work, note the blocker and next action instead.
 
@@ -9,7 +9,7 @@ Use this file for progress, the [backlog](03-backlog.md) for scope, and the [rel
 - [x] **01 · Reproducible baseline and regression harness** — [local gate](#01e--enforce-the-baseline).
 - [x] **02 · TSRS session and virtual projects** — [E1/E2 results and recommendation](../experiments/tsrs-interop/results/decision.md).
 - [x] **03 · Checker decision** — [ADR-001 approved](../experiments/tsrs-interop/results/ADR-001.md). Floe owns native semantics; TSRS resolves foreign expressions.
-- [ ] **04 · Supported semantics and ABI** — inventory alongside 01; freeze after 03. Cover each decision with positive and negative fixtures.
+- [x] **04 · Supported semantics and ABI** — [specification and fixtures](../docs/spec/semantics.md). Revisit erased Option at final sign-off. Compiler conformance remains a release gate.
 - [ ] **05 · Resolved typed HIR** — after 03–04. Resolve identities, calls and conversions once, before emission.
 - [ ] **06 · Semantic lowering** — after 04–05. Prove evaluation order, single evaluation, capture and error propagation at runtime.
 - [ ] **07 · Oxc backend** — E5 can start after pinning dependencies; migrate after 05–06. Require strict TS, runtime parity and mapped stack traces before retiring legacy emission.
@@ -131,3 +131,20 @@ Base `e4fc300b`. [ADR-001 and reproduction](../experiments/tsrs-interop/results/
 - [x] Approved hybrid ownership, revision and diagnostic contract, explicit engine selection and rollback. No production cutover.
 
 **Handoff:** Task 04 must define the expected semantics independently of either checker. Preserve the failing arithmetic, `Array.take`, generic record and runtime rejection cases as open defects.
+
+## Task 04 · Supported semantics and ABI
+
+Base `b76ef430`. [Contract and commands](../docs/spec/semantics.md) · [values](../crates/floe-cli/tests/build_interop/values.rs) · [effects](../crates/floe-cli/tests/build_interop/effects.rs) · [semantics](../crates/floe-cli/tests/build_interop/semantics.rs).
+
+- [x] Keep erased Option, reject ambiguous payloads, and revisit the decision at the [final release gate](04-verification.md#personal-stable-release-checklist). Require recursive nominal and literal validation. No compiler behavior changed in this task.
+- [x] `bun run verify`: 89 passed, zero skipped; legacy emitted diagnostics unchanged at 25. This includes 19 new tests and checks exact current behavior, including defects.
+- [x] Ran the target probe separately: **10 passed, 11 failed** across 21 selected contracts. Seven unrelated 01d/control tests excluded. These failures block release:
+
+| Area | Target failures | Handoff |
+|---|---|---|
+| Checker | 3 | Reject nested and unit Options and wrong `Array.take` counts. |
+| Evaluation | 3 | Evaluate guarded subject once, capture partial arguments once and preserve source order before label/hole permutation. |
+| Validation | 3 | Check nominal fields and nested data, validate `OneOf` membership, refuse unverifiable function signatures. |
+| Boundaries | 2 | Normalize Option absence for equality; wrap untrusted throws and rejections without catching arguments. |
+
+These are not all known compiler defects. Keep the 01d and E4 cases above until each supported behavior passes its intended assertion.

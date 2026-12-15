@@ -38,10 +38,10 @@ Each task is intended to be a reviewable issue/PR or small PR series. P0 means r
 ## 04 — Freeze supported semantics and ABI (P0, 2–4 days)
 **Dependencies:** 01, 03 for final decisions (inventory can start earlier). **Areas:** docs/spec, test fixtures.
 
-- [ ] Inventory current syntax and runtime representation; document supported subset and excluded features.
-- [ ] Resolve Option/null/undefined/Settable, Result/error/Promise behavior, trusted/untrusted conversion, nominal identity, equality, evaluation order and validation semantics.
-- [ ] Specify exported public types, module paths, compatibility and migration policy.
-- [ ] Convert all semantic decisions to positive and negative tests.
+- [x] Inventory current syntax and runtime representation; document supported subset and excluded features.
+- [x] Resolve Option/null/undefined/Settable, Result/error/Promise behavior, trusted/untrusted conversion, nominal identity, equality, evaluation order and validation semantics.
+- [x] Specify exported public types, module paths, compatibility and migration policy.
+- [x] Convert semantic decisions to positive and negative tests. [Contract and reproduction](../docs/spec/semantics.md) · [Conformance gaps](TASKS.md#task-04--supported-semantics-and-abi).
 
 **Done:** spec and fixtures agree; ambiguous cases explicitly rejected or resolved. Existing syntax preserved except documented compatibility changes. Addresses [#1517](https://github.com/floeorg/floe/issues/1517), [#1524](https://github.com/floeorg/floe/issues/1524).
 

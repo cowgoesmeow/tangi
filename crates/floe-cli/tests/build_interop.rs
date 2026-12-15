@@ -5,6 +5,28 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "build_interop/effects.rs"]
+mod effects;
+#[path = "build_interop/semantics.rs"]
+mod semantics;
+#[path = "build_interop/values.rs"]
+mod values;
+
+fn require_contracts() -> bool {
+    std::env::var_os("FLOE_REQUIRE_CONTRACTS").is_some()
+}
+
+// Default: detect changes to a known defect, including fixes. In conformance
+// mode only the frozen result counts; remove the legacy branch once fixed.
+#[track_caller]
+fn contract<T: Copy + PartialEq + std::fmt::Debug>(actual: T, expected: T, legacy: T) {
+    if require_contracts() {
+        assert_eq!(actual, expected);
+    } else {
+        assert_eq!(actual, legacy, "required result: {expected:?}");
+    }
+}
+
 fn modules() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules")
 }
@@ -199,11 +221,7 @@ export let pick() -> number = {
         import { calls } from './counter';
         console.log(JSON.stringify([pick(), calls]));",
     );
-    assert_eq!(
-        result.trim(),
-        "[5,[4,4,4,4]]",
-        "expected after fix: [5,[4]]"
-    );
+    contract(result.trim(), "[5,[4]]", "[5,[4,4,4,4]]");
 }
 
 #[test]
@@ -386,6 +404,13 @@ fn known_array_take_accepts_a_string_count() {
         .expect("valid syntax");
     let diagnostics = floe_core::checker::Checker::new().check(&program);
     let start = invalid.find("\"two\"").expect("invalid argument");
+    if require_contracts() {
+        rejected(root, "bad.fl", &["E001"]);
+        assert!(diagnostics.iter().any(|d| d.code.as_deref() == Some("E001")
+            && d.span.start == start
+            && d.span.end == start + 5));
+        return;
+    }
     assert!(
         diagnostics.is_empty(),
         "expected after fix: E001 at {start}..{}, no output; got {diagnostics:?}",

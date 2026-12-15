@@ -69,6 +69,7 @@ Each project should have a clean rebuild, rollback to last pinned compiler, gene
 ## Personal stable release checklist
 
 - [ ] Supported language subset and ABI documented; unsupported features fail clearly.
+- [ ] Revisit the [erased Option ABI](../docs/spec/semantics.md) with the user before final sign-off. Confirm rejection of ambiguous payloads or approve a versioned migration.
 - [ ] Zero known critical semantic bugs in supported subset; all P0 fixtures pass.
 - [ ] Zero generated TS errors without suppression for supported corpus.
 - [ ] Bidirectional TS imports and declarations verified at runtime and compile time.

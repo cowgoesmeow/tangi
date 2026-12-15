@@ -1,0 +1,267 @@
+use super::{RECORDER, compile, contract, fixture, rejected, require_contracts, run_checked};
+
+#[test]
+fn partial_application_captures_fixed_arguments_once() {
+    let dir = fixture(&[
+        ("counter.ts", RECORDER),
+        (
+            "main.fl",
+            r#"import trusted { record } from "./counter"
+let add(a: number, b: number) -> number = { a + b }
+export let run() -> number = {
+    let next = add(record(1), _)
+    next(record(2)) + next(record(3))
+}
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let output = super::typecheck(dir.path(), "main.ts", require_contracts());
+    if require_contracts() {
+        super::success(output);
+    } else {
+        super::expect_ts_errors(&output, "TS7006", 1);
+    }
+    let result = super::success(std::process::Command::new("node").current_dir(dir.path())
+        .args(["-e", "const {run} = require('./dist/main'); console.log(JSON.stringify([run(), require('./dist/counter').calls]));"])
+        .output().expect("execute partial application"));
+    contract(result.trim(), "[7,[1,2,3]]", "[7,[2,1,3,1]]");
+}
+
+#[test]
+fn option_equality_compares_absence_not_foreign_sentinels() {
+    let dir = fixture(&[(
+        "main.fl",
+        "export let same(x: Option<number>, y: Option<number>) -> boolean = { x == y }\n",
+    )]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        "import { same } from './main'; console.log(same(null, undefined), same(null, 0), same(0, 0));",
+    );
+    contract(result.trim(), "true false true", "false false true");
+}
+
+#[test]
+fn equal_values_ignore_identity_but_not_order_or_numeric_edges() {
+    let dir = fixture(&[(
+        "main.fl",
+        r#"
+export let same(a: Array<number>, b: Array<number>) -> boolean = { a == b }
+export let different(a: number, b: number) -> boolean = { a != b }
+export let divide(a: number, b: number) -> number = { a / b }
+"#,
+    )]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import { same, different, divide } from './main';
+console.log(JSON.stringify([same([1,2], [1,2]), same([1,2], [2,1]), same([], [0]),
+  different(NaN, NaN), different(-0, 0), same([NaN], [NaN]), divide(1,2),
+  divide(1,-0) === -Infinity, Number.isNaN(divide(0,0))]));
+"#,
+    );
+    assert_eq!(
+        result.trim(),
+        "[true,false,false,true,false,false,0.5,true,true]"
+    );
+}
+
+#[test]
+fn only_selected_expressions_run_and_result_failure_returns_early() {
+    let dir = fixture(&[
+        ("counter.ts", RECORDER),
+        (
+            "main.fl",
+            r#"import trusted { record } from "./counter"
+export let choose(flag: boolean) -> boolean = { flag && record(1) == 1 }
+export let other(flag: boolean) -> boolean = { flag || record(2) == 2 }
+export let finish(input: Result<number, string>) -> Result<number, string> = {
+    let value = input?
+    Ok(record(value))
+}
+let join(a: number, b: number) -> number = { a * 10 + b }
+export let pipe() -> number = { record(3) |> join(record(4)) }
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import { choose, other, finish, pipe } from './main';
+import { calls } from './counter';
+console.log(JSON.stringify([choose(false), other(true), choose(true), other(false),
+  finish({ok:false,error:'stop'}), finish({ok:true,value:5}), pipe(), calls]));
+"#,
+    );
+    assert_eq!(
+        result.trim(),
+        r#"[false,true,true,true,{"ok":false,"error":"stop"},{"ok":true,"value":5},34,[1,2,5,3,4]]"#
+    );
+}
+
+#[test]
+fn source_order_precedes_named_and_placeholder_argument_permutation() {
+    let dir = fixture(&[
+        ("counter.ts", RECORDER),
+        (
+            "main.fl",
+            r#"import trusted { record } from "./counter"
+let join(a: number, b: number) -> number = { a * 10 + b }
+export let named() -> number = { join(b: record(1), a: record(2)) }
+export let piped() -> number = { record(3) |> join(record(4), _) }
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        "import { named, piped } from './main'; import { calls } from './counter'; console.log(JSON.stringify([named(), piped(), calls]));",
+    );
+    contract(result.trim(), "[21,43,[1,2,3,4]]", "[21,43,[2,1,4,3]]");
+}
+
+#[test]
+fn structural_validation_checks_every_element_and_optional_field() {
+    let dir = fixture(&[(
+        "main.fl",
+        r#"
+typealias Row = { id: number, name: Option<string> }
+export let rows(raw: unknown) -> Result<Array<Row>, Error> = { parse<Array<Row>>(raw) }
+"#,
+    )]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import { rows } from './main';
+const inputs: unknown[] = [[{id:0},{id:1,name:'ok',extra:true}], [], [{id:1,name:42}], [{id:0},{}], null, [{}]];
+console.log(JSON.stringify(inputs.map(v => { const r = rows(v); return r.ok ? 'ok' : r.error instanceof Error; })));
+"#,
+    );
+    assert_eq!(result.trim(), r#"["ok","ok",true,true,true,true]"#);
+}
+
+#[test]
+fn nominal_validation_checks_nested_fields_and_cycles() {
+    let dir = fixture(&[(
+        "main.fl",
+        r#"
+type Row = { id: number }
+type User = { name: string, rows: Array<Row> }
+export let user(raw: unknown) -> Result<User, Error> = { parse<User>(raw) }
+"#,
+    )]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import { user } from './main';
+const loop: Record<string,unknown> = { name: 'cycle' }; loop.rows = [loop];
+const users = [{name:'a',rows:[{id:0}]}, {}, {name:7,rows:[]}, {name:'a',rows:[{id:'bad'}]}, loop, null];
+console.log(JSON.stringify(users.map(x => user(x).ok)));
+"#,
+    );
+    contract(
+        result.trim(),
+        "[true,false,false,false,false,false]",
+        "[true,true,true,true,true,false]",
+    );
+}
+
+#[test]
+fn literal_validation_requires_exact_membership() {
+    let dir = fixture(&[(
+        "main.fl",
+        r#"typealias Method = OneOf<"GET", "POST">
+export let method(raw: unknown) -> Result<Method, Error> = { parse<Method>(raw) }
+"#,
+    )]);
+    compile(dir.path(), "main.fl");
+    let output = super::typecheck(dir.path(), "main.ts", require_contracts());
+    if require_contracts() {
+        super::success(output);
+    } else {
+        super::expect_ts_errors(&output, "TS2352", 1);
+    }
+    let result = super::success(std::process::Command::new("node").current_dir(dir.path())
+        .args(["-e", "const {method} = require('./dist/main'); console.log(JSON.stringify(['GET','POST','PATCH',{}].map(x => method(x).ok)));"])
+        .output().expect("execute literal validation"));
+    contract(
+        result.trim(),
+        "[true,true,false,false]",
+        "[false,false,false,true]",
+    );
+}
+
+#[test]
+fn validation_cannot_prove_a_function_signature() {
+    let dir = fixture(&[(
+        "main.fl",
+        "typealias Handler = (number) -> number\nexport let decode(raw: unknown) -> Result<Handler, Error> = { parse<Handler>(raw) }\n",
+    )]);
+    if require_contracts() {
+        rejected(dir.path(), "main.fl", &["E058"]);
+    } else {
+        compile(dir.path(), "main.fl");
+        let result = run_checked(
+            dir.path(),
+            "import { decode } from './main'; console.log(decode(() => 'wrong').ok, decode(1).ok);",
+        );
+        assert_eq!(result.trim(), "true false");
+    }
+}
+
+#[test]
+fn invalid_native_operations_are_located_and_publish_nothing() {
+    for (source, code, anchor) in [
+        (
+            "export let bad(x: unknown) -> number = { x }",
+            "E001",
+            "{ x }",
+        ),
+        (
+            "export let bad(x: number) -> boolean = { x == true }",
+            "E008",
+            "x == true",
+        ),
+        (
+            "export let bad(x: Result<number, string>) -> number = { x? }",
+            "E005",
+            "x?",
+        ),
+        (
+            "export let bad<T>(x: unknown) -> Result<T, Error> = { parse<T>(x) }",
+            "E058",
+            "parse<T>(x)",
+        ),
+        (
+            "export let bad(xs: Array<number>) -> number = { xs.push(1) }",
+            "E021",
+            "xs.push",
+        ),
+        (
+            "type State = | A | B\nexport let bad(s: State) -> number = { match s { A -> 1 } }",
+            "E004",
+            "match s",
+        ),
+    ] {
+        let dir = fixture(&[("main.fl", source)]);
+        if code == "E021" {
+            rejected(dir.path(), "main.fl", &[code, "E059"]);
+        } else {
+            rejected(dir.path(), "main.fl", &[code]);
+        }
+        let program = floe_core::parser::Parser::parse(source).expect("valid syntax");
+        let diagnostics = floe_core::checker::Checker::new().check(&program);
+        let start = source.find(anchor).expect("anchor");
+        assert!(
+            diagnostics.iter().any(|d| d.code.as_deref() == Some(code)
+                && d.span.start < start + anchor.len()
+                && d.span.end > start),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
