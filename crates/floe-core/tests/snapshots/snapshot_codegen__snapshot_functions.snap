@@ -1,0 +1,15 @@
+---
+source: tests/snapshot_codegen.rs
+expression: output
+---
+export function add(a: number, b: number): number {
+  return a + b;
+}
+
+function _greet(name: string, greeting: string = "Hello"): string {
+  return `${greeting}, ${name}!`;
+}
+
+function _double(n: number): number {
+  return n * 2;
+}

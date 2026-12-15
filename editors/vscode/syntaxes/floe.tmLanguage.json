@@ -1,0 +1,377 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Floe",
+  "scopeName": "source.floe",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#template-literals" },
+    { "include": "#jsx" },
+    { "include": "#braces" },
+    { "include": "#reserved-properties" },
+    { "include": "#keywords" },
+    { "include": "#storage" },
+    { "include": "#constants" },
+    { "include": "#types" },
+    { "include": "#functions" },
+    { "include": "#lambda" },
+    { "include": "#operators" },
+    { "include": "#numbers" },
+    { "include": "#identifiers" }
+  ],
+  "repository": {
+    "braces": {
+      "comment": "Brace balancing — ensures nested { } (match blocks, etc.) are properly paired so inner } doesn't close an outer scope like JSX attribute expressions",
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        { "include": "source.floe" }
+      ]
+    },
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.floe",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.floe",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.floe",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.floe",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "template-literals": {
+      "patterns": [
+        {
+          "name": "string.template.floe",
+          "begin": "`",
+          "end": "`",
+          "patterns": [
+            {
+              "name": "constant.character.escape.floe",
+              "match": "\\\\."
+            },
+            {
+              "name": "meta.template.expression.floe",
+              "begin": "\\$\\{",
+              "end": "\\}",
+              "beginCaptures": {
+                "0": { "name": "punctuation.definition.template-expression.begin.floe" }
+              },
+              "endCaptures": {
+                "0": { "name": "punctuation.definition.template-expression.end.floe" }
+              },
+              "patterns": [
+                { "include": "source.floe" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "reserved-properties": {
+      "comment": "A keyword reads as a property name after a `.` and before a `:`, never as a keyword. Every word may name a property in Floe, exactly as in JavaScript. This block sits above #keywords so it wins there. The list is every word IdentRole covers in crates/floe-core/src/lexer/token.rs",
+      "patterns": [
+        {
+          "comment": "Member name: form.for, node.class",
+          "match": "(\\.)\\s*(for|const|class|throw|null|undefined|any|as|enum|void|function|if|else|return|let|fn|export|import|from|match|typealias|impl|trait|assert|when|typeof|async|self|type|opaque|trusted|collect|parse|mock|todo|unreachable)\\b",
+          "captures": {
+            "1": { "name": "punctuation.accessor.floe" },
+            "2": { "name": "variable.other.property.floe" }
+          }
+        },
+        {
+          "comment": "Record field name or named-argument label: for: string",
+          "match": "\\b(for|const|class|throw|null|undefined|any|as|enum|void|function|if|else|return|let|fn|export|import|from|match|typealias|impl|trait|assert|when|typeof|async|self|type|opaque|trusted|collect|parse|mock|todo|unreachable)\\b(?=\\s*:)",
+          "captures": {
+            "1": { "name": "variable.other.property.floe" }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.floe",
+          "match": "\\b(match|return|collect|for|impl|trait|test|assert|when|todo|unreachable|parse|mock)\\b"
+        },
+        {
+          "name": "keyword.control.use.floe",
+          "match": "(?<=^|\\s)use\\b(?=\\s+[\\w(){}\\[\\],:\\s]+<-|\\s*<-)"
+        },
+        {
+          "name": "keyword.control.import.floe",
+          "match": "\\b(import|from|export|trusted|as|default)\\b"
+        },
+        {
+          "name": "keyword.other.floe",
+          "match": "\\b(opaque)\\b"
+        },
+        {
+          "name": "variable.language.floe",
+          "match": "\\b(Value|Clear|Unchanged|self)\\b"
+        },
+        {
+          "name": "constant.language.boolean.floe",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "invalid.illegal.keyword.floe",
+          "match": "\\b(const|var|class|enum|throw|null|undefined|any|function|fn)\\b"
+        }
+      ]
+    },
+    "storage": {
+      "patterns": [
+        {
+          "name": "storage.type.floe",
+          "match": "\\b(let|type|typealias)\\b"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.underscore.floe",
+          "match": "\\b_\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.primitive.floe",
+          "match": "\\b(number|string|boolean|void|unknown)\\b"
+        },
+        {
+          "name": "support.type.builtin.floe",
+          "match": "\\b(Result|Option|Array|Promise|JSX|OneOf|Intersect)\\b"
+        },
+        {
+          "comment": "Generic type parameters: <Type> — only after an identifier",
+          "begin": "(?<=[a-zA-Z0-9_])<",
+          "end": ">",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.typeparameters.begin.floe" }
+          },
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.typeparameters.end.floe" }
+          },
+          "patterns": [
+            { "include": "#types" },
+            {
+              "name": "punctuation.separator.comma.floe",
+              "match": ","
+            }
+          ]
+        },
+        {
+          "comment": "User-defined types (PascalCase identifiers)",
+          "name": "entity.name.type.floe",
+          "match": "\\b[A-Z][a-zA-Z0-9]*\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.pipe.floe",
+          "match": "\\|>\\??"
+        },
+        {
+          "name": "keyword.operator.arrow.floe",
+          "match": "->"
+        },
+        {
+          "name": "keyword.operator.unwrap.floe",
+          "match": "\\?"
+        },
+        {
+          "name": "keyword.operator.spread.floe",
+          "match": "\\.\\.(?!\\.)"
+        },
+        {
+          "name": "keyword.operator.comparison.floe",
+          "match": "==|!=|<=|>="
+        },
+        {
+          "name": "keyword.operator.logical.floe",
+          "match": "&&|!"
+        },
+        {
+          "name": "keyword.operator.arithmetic.floe",
+          "match": "[+*/%]"
+        },
+        {
+          "comment": "Minus sign — but not when part of ->",
+          "name": "keyword.operator.arithmetic.floe",
+          "match": "-(?!>)"
+        },
+        {
+          "name": "keyword.operator.assignment.floe",
+          "match": "(?<!=|!)="
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "comment": "let-def function declarations (with optional async modifier and generic type parameters) — matches `let NAME(` shape",
+          "match": "\\b(?:(async)\\s+)?(let)\\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:<([A-Z][a-zA-Z0-9]*(?:\\s*,\\s*[A-Z][a-zA-Z0-9]*)*)>)?(?=\\s*\\()",
+          "captures": {
+            "1": { "name": "storage.modifier.async.floe" },
+            "2": { "name": "storage.type.function.floe" },
+            "3": { "name": "entity.name.function.floe" },
+            "4": { "name": "entity.name.type.parameter.floe" }
+          }
+        },
+        {
+          "comment": "Function calls (including generic calls like name<Type>(...))",
+          "match": "\\b([a-z_][a-zA-Z0-9_]*)\\s*(?=<[A-Z]|\\()",
+          "captures": {
+            "1": { "name": "entity.name.function.floe" }
+          }
+        }
+      ]
+    },
+    "lambda": {
+      "patterns": [
+        {
+          "comment": "Arrow closure: (params) -> expr",
+          "match": "(\\()([^)]*)(\\))\\s*(->)",
+          "captures": {
+            "1": { "name": "punctuation.definition.parameters.begin.floe" },
+            "2": { "name": "variable.parameter.floe" },
+            "3": { "name": "punctuation.definition.parameters.end.floe" },
+            "4": { "name": "keyword.operator.arrow.floe" }
+          }
+        },
+        {
+          "comment": "Union type bar",
+          "name": "keyword.operator.union.floe",
+          "match": "\\|(?!>|\\|)"
+        }
+      ]
+    },
+    "jsx": {
+      "patterns": [
+        {
+          "comment": "JSX element: handles both self-closing (<br />) and paired (<div>...</div>) tags, including member expressions (Select.Trigger)",
+          "begin": "(?<![a-zA-Z0-9_])(<)([A-Z][a-zA-Z0-9]*(?:\\.[a-zA-Z][a-zA-Z0-9]*)*|[a-z][a-zA-Z0-9-]*)(?=[\\s/>])",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.tag.begin.floe" },
+            "2": { "name": "entity.name.tag.floe" }
+          },
+          "end": "(/>)|(?:(</)(\\2)(>))",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.tag.end.floe" },
+            "2": { "name": "punctuation.definition.tag.begin.floe" },
+            "3": { "name": "entity.name.tag.floe" },
+            "4": { "name": "punctuation.definition.tag.end.floe" }
+          },
+          "patterns": [
+            {
+              "comment": "Transition: > ends opening tag attrs, enters body content",
+              "begin": "(?<!/)>",
+              "beginCaptures": {
+                "0": { "name": "punctuation.definition.tag.end.floe" }
+              },
+              "end": "(?=</)",
+              "patterns": [
+                { "include": "#jsx-body" }
+              ]
+            },
+            { "include": "#jsx-attributes" }
+          ]
+        }
+      ]
+    },
+    "jsx-body": {
+      "patterns": [
+        {
+          "comment": "JSX expression in body: {expr}",
+          "begin": "\\{",
+          "beginCaptures": {
+            "0": { "name": "punctuation.section.embedded.begin.floe" }
+          },
+          "end": "\\}",
+          "endCaptures": {
+            "0": { "name": "punctuation.section.embedded.end.floe" }
+          },
+          "patterns": [
+            { "include": "source.floe" }
+          ]
+        },
+        { "include": "#jsx" }
+      ]
+    },
+    "jsx-attributes": {
+      "patterns": [
+        {
+          "comment": "JSX expression attribute: prop={expr}",
+          "begin": "([a-zA-Z_][a-zA-Z0-9_]*)\\s*(=)\\s*(\\{)",
+          "beginCaptures": {
+            "1": { "name": "entity.other.attribute-name.floe" },
+            "2": { "name": "keyword.operator.assignment.floe" },
+            "3": { "name": "punctuation.section.embedded.begin.floe" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.section.embedded.end.floe" }
+          },
+          "patterns": [
+            { "include": "source.floe" }
+          ]
+        },
+        {
+          "comment": "JSX string attribute: prop=\"value\"",
+          "match": "([a-zA-Z_][a-zA-Z0-9_]*)\\s*(=)\\s*(\"[^\"]*\")",
+          "captures": {
+            "1": { "name": "entity.other.attribute-name.floe" },
+            "2": { "name": "keyword.operator.assignment.floe" },
+            "3": { "name": "string.quoted.double.floe" }
+          }
+        },
+        {
+          "comment": "JSX bare attribute name",
+          "match": "([a-zA-Z_][a-zA-Z0-9_]*)",
+          "captures": {
+            "1": { "name": "entity.other.attribute-name.floe" }
+          }
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.floe",
+          "match": "\\b\\d+(\\.\\d+)?\\b"
+        }
+      ]
+    },
+    "identifiers": {
+      "patterns": [
+        {
+          "name": "variable.other.floe",
+          "match": "\\b[a-z_][a-zA-Z0-9_]*\\b"
+        }
+      ]
+    }
+  }
+}

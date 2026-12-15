@@ -1,0 +1,81 @@
+# Verification, distribution and release gates
+
+## Test contract
+
+Reuse existing Rust fixtures and CI jobs where possible. Each case declares expected compile result, diagnostic codes/spans (negative cases), optional TS consumer files, expected runtime values and selected target. A test runner should create a clean temp project, compile, validate generated TS with pinned official TypeScript, execute output on Node and optionally Bun, compare structured results, and retain logs on failure. Never treat compiler success alone as proof of semantics. Use spec-defined expected outcomes rather than legacy output for known bugs.
+
+| Suite | Minimum cases |
+|---|---|
+| Syntax | valid/invalid syntax, Unicode, recovery, precedence |
+| Names | aliases, shadowing, same-name declarations across modules, built-in collisions |
+| Types | inference, generics, overloads, closures, recursion, invalid calls, variance policy |
+| Match | exhaustive/nonexhaustive, guards, payloads, scrutinee exactly once |
+| Pipes | precedence, partial application, argument checking, lexical shadowing |
+| Error handling | early Result return, sync throw, rejected promise, nested wrappers, trusted calls |
+| Boundary | null vs undefined vs omitted, nested Option/Result, unknown validation, invalid record fields |
+| Interop | TS→Floe, Floe→TS, reexports, npm, aliases, workspace, ambient types, conditional exports |
+| Emit | strict TS, JS execution, declarations, source maps, hygienic generated names |
+| Build | clean reproducibility, stale output pruning, failed build, path containment, concurrent build policy |
+| Incremental | source/dependency/config/compiler/version changes, rename/delete, clean equivalence |
+| Editor | hover, definition, diagnostics, UTF-16 positions, dependency changes |
+| Formatter | idempotence, AST equivalence ignoring trivia, comment contents and attachment |
+
+Example semantic fixture (pseudocode; adapt to frozen syntax): a foreign function increments a counter and returns a variant; match against multiple guarded arms; assert counter equals one. For invalid pipe arguments assert a source diagnostic and no emitted deployable output. For async error conversion exercise both immediate throw and rejection, and verify trusted functions do not catch either implicitly.
+
+## CI stages
+
+1. `cargo fmt`, Clippy, Rust tests, existing CLI/LSP/grammar jobs.
+2. Compiler semantic fixtures (positive, negative, runtime); fuzz smoke seeds.
+3. Generated TS check with strict official compiler and no `@ts-nocheck`; ratchet existing legacy baseline separately, require zero for supported new backend.
+4. TSRS/reference differential suite, version-pinned; test snapshots and virtual files.
+5. Mixed project build and consumer declaration checking; Node and Bun runtime tests.
+6. Clean vs incremental comparison and output containment tests.
+7. Release artifact smoke test on fresh Linux runner; add macOS/Windows only when supported.
+
+Fail on unexpected diagnostics, wrong output, panic, timeout or empty test selection. Keep intentional unsupported fixtures as explicit expected diagnostics, not skipped successes. No permanent `continue-on-error` for release gates.
+
+## Performance and robustness
+
+Record baseline cold compilation, warm single-file update, foreign query latency, LSP request p50/p95, memory RSS and emitted runtime performance. Use pinned project fixtures, identical hardware and versions, repeat measurements. Initial gate: no unexplained regression greater than 20% on measured critical paths (proposed policy; adjust after baseline). Correctness takes precedence over speed. Fuzz parser/checker/lowering with bounded source sizes and timeouts; retain crash reproducers. Include recursive types, nested generics, pathological patterns and malformed source. Prevent deep recursion crashes with cycle detection or bounded diagnostics.
+
+## Build and integration spec
+
+Initial supported deployment: ESM, Linux, pinned Node and Bun, npm/pnpm/Bun package installation, existing tsconfig. Target output may be `.ts/.tsx` for migration or `.js/.mjs` plus `.d.ts` for deployment. Compiler and plugins are development dependencies. Prebuilt consumers do not need a compiler. Document any shared runtime helper package/version if introduced. Release binary and native packages must use matching ABI versions and include dependency license notices. Pin exact compiler version in each project; no automatic upgrades.
+
+Proposed npm/Bun consumer scripts (not implemented commands):
+
+```json
+{
+  "scripts": {
+    "check": "floe check src && tsc --noEmit",
+    "build": "floe build src --emit js,dts",
+    "test": "bun test"
+  }
+}
+```
+
+If a project needs bundling, run the chosen bundler after or through the compiler integration; the exact paths and tsconfig need to be established by the mixed-project fixture. Never imply these scripts work unchanged in upstream alpha.5.
+
+N-API target (later): persistent Compiler session with project root, updateFiles, check, compile, close; results include code/declarations/maps/structured diagnostics. Asynchronous worker ownership must respect TSRS snapshot lifetimes and Oxc arenas; test concurrent request cancellation and shutdown. CLI remains usable without native JS binding. Bun/Vite plugins share output manifest, project root and watch invalidation instead of separate path calculators.
+
+## Dogfooding stages
+
+1. Small mixed backend: TS Hono routes and DB adapter, Floe domain validation and error propagation, tests in TS. Test deployment on Node/Bun. Keep authentication, authorization and other critical logic in established TS until stable.
+2. LLM agent or data transformation project: TS SDK/streaming adapter, Floe domain state, pure transformations and error handling. Test real async calls and generic results. Keep complex third-party type-heavy integrations in TS until support is proven.
+3. Optional React UI slice: typed props/hooks/JSX; only after automatic runtime and declaration cases pass.
+
+Each project should have a clean rebuild, rollback to last pinned compiler, generated TS escape hatch, independent test suite and no hidden compiler warnings. Track compiler bugs found during use as regression fixtures. Avoid putting the experimental compiler in safety-critical or financially sensitive paths initially.
+
+## Personal stable release checklist
+
+- [ ] Supported language subset and ABI documented; unsupported features fail clearly.
+- [ ] Zero known critical semantic bugs in supported subset; all P0 fixtures pass.
+- [ ] Zero generated TS errors without suppression for supported corpus.
+- [ ] Bidirectional TS imports and declarations verified at runtime and compile time.
+- [ ] No stale outputs; clean build deterministic; incremental mode equivalent or disabled.
+- [ ] Source maps and essential editor diagnostics work; unsafe format-on-save disabled if not fixed.
+- [ ] Pinned TSRS/Oxc versions, toolchain and lockfiles; dependency notices and reproducible artifacts.
+- [ ] Two real projects built/tested repeatedly on clean environments; rollback demonstrated.
+- [ ] Release notes state limitations, compatibility matrix and migration instructions.
+
+This is a scoped personal-production release, not a claim of full language conformance or universal ecosystem support.

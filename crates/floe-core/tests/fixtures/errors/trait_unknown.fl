@@ -1,0 +1,10 @@
+type User = {
+  name: string
+}
+
+// Implementing a trait that doesn't exist
+impl NonExistentTrait for User {
+  let display(self) -> string = {
+    self.name
+  }
+}

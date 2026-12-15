@@ -1,0 +1,15 @@
+import trusted { router, get, post, handle, Router } from "@floeorg/hono"
+
+type Env = {
+    greeting: string,
+}
+
+export let build() -> Router<Env> = {
+    router<Env>()
+        |> get("/hello", (_c) -> Response("hello"))
+        |> post("/echo", (_c) -> Response("echo"))
+}
+
+export let serve(request: Request, env: Env) -> unknown = {
+    handle(build(), request, env)
+}

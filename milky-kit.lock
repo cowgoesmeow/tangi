@@ -1,0 +1,25 @@
+kit_version = "0.1.0"
+kit_commit = "141e2cb"
+last_sync = "2026-04-27T13:21:09Z"
+managed = [
+    ".claude/rules/worktrees.md",
+    ".claude/rules/general.md",
+    ".claude/rules/workflow.md",
+    ".claude/rules/testing.md",
+    ".claude/rules/claude-meta.md",
+    ".claude/rules/config-and-env.md",
+    ".mise/tasks/worktree/setup",
+    ".mise/tasks/worktree/cleanup",
+    "AGENTS.md",
+    "opencode.json",
+    ".claude/rules/rust-style.md",
+    ".claude/rules/clean-architecture.md",
+    ".mise/tasks/check/rust",
+    ".mise/tasks/fmt/rust",
+    ".mise/tasks/clean",
+    ".claude/rules/monorepo.md",
+    ".claude/skills/ship/SKILL.md",
+    ".claude/skills/rulify/SKILL.md",
+    ".claude/skills/retrospective/SKILL.md",
+    ".claude/skills/land/SKILL.md",
+]

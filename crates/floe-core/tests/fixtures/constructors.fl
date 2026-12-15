@@ -1,0 +1,11 @@
+type Point = {
+    x: number,
+    y: number,
+}
+
+let origin = Point(x: 0, y: 0)
+let moved = Point(x: 10, ..origin)
+
+let x = 5
+let y = 10
+let punned = Point(x:, y:)

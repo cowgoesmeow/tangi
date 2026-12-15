@@ -1,0 +1,6 @@
+import trusted { useState, useEffect } from "react"
+import { fetchUser } from "./api"
+
+let _state = useState(0)
+let _effect = useEffect
+let _user = fetchUser

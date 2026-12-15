@@ -1,0 +1,96 @@
+{
+  "name": "floe",
+  "displayName": "Floe",
+  "description": "Language support for Floe (.fl) - syntax highlighting, diagnostics, and LSP integration",
+  "version": "0.1.0-alpha.5",
+  "license": "MIT",
+  "publisher": "floeorg",
+  "icon": "icons/floe-icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/floeorg/floe"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:floe"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "floe",
+        "aliases": [
+          "Floe",
+          "floe"
+        ],
+        "extensions": [
+          ".fl"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "icons/logo.svg",
+          "dark": "icons/logo.svg"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "floe",
+        "scopeName": "source.floe",
+        "path": "./syntaxes/floe.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "floe",
+        "path": "./snippets/floe.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "floe.restartServer",
+        "title": "Floe: Restart Language Server"
+      }
+    ],
+    "configuration": {
+      "title": "Floe",
+      "properties": {
+        "floe.serverPath": {
+          "type": "string",
+          "default": "floe",
+          "description": "Path to the floe binary"
+        },
+        "floe.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Trace communication between VS Code and the Floe language server"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run bundle",
+    "bundle": "esbuild src/extension.ts --bundle --outfile=out/extension.js --external:vscode --format=cjs --platform=node --minify",
+    "compile": "esbuild src/extension.ts --bundle --outfile=out/extension.js --external:vscode --format=cjs --platform=node --sourcemap",
+    "watch": "esbuild src/extension.ts --bundle --outfile=out/extension.js --external:vscode --format=cjs --platform=node --sourcemap --watch"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.5",
+    "@types/vscode": "^1.85.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^6.0.3"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  }
+}

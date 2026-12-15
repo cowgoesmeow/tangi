@@ -1,0 +1,41 @@
+{
+  "name": "@floeorg/vite-plugin",
+  "version": "0.1.0-alpha.5",
+  "description": "Vite plugin for Floe - compile .fl files to TypeScript",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "vite",
+    "vite-plugin",
+    "floe"
+  ],
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/floeorg/floe.git",
+    "directory": "integrations/vite-plugin"
+  },
+  "homepage": "https://github.com/floeorg/floe",
+  "peerDependencies": {
+    "vite": "^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0"
+  },
+  "dependencies": {
+    "@floeorg/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.5",
+    "typescript": "^6.0.3",
+    "vite": "^8.2.1"
+  }
+}

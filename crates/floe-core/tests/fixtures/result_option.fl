@@ -1,0 +1,4 @@
+let ok = Ok(42)
+let err = Err("failed")
+let some = Some("hello")
+let none = None

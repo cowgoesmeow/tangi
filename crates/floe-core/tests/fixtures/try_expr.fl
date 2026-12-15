@@ -1,0 +1,3 @@
+let result = fetchData("hello")
+
+let parsed = JSON.parse(input)

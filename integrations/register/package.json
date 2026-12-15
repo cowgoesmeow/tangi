@@ -1,0 +1,41 @@
+{
+  "name": "@floeorg/register",
+  "version": "0.1.0-alpha.5",
+  "description": "Node.js loader hook for Floe - resolve .fl imports at runtime",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test --experimental-strip-types src/*.test.ts",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "floe",
+    "loader",
+    "register"
+  ],
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/floeorg/floe.git",
+    "directory": "integrations/register"
+  },
+  "homepage": "https://github.com/floeorg/floe",
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "dependencies": {
+    "@floeorg/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.5",
+    "typescript": "^6.0.3"
+  }
+}

@@ -1,0 +1,34 @@
+name: PR Labeler
+
+on:
+  pull_request:
+    types: [opened, edited]
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Label PR from conventional commit prefix
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            if (context.payload.pull_request.user.login === 'dependabot[bot]') return;
+
+            const title = context.payload.pull_request.title;
+            const labels = [];
+
+            if (title.startsWith('feat:') || title.startsWith('feat(')) labels.push('feat');
+            else if (title.startsWith('fix:') || title.startsWith('fix(')) labels.push('fix');
+            else if (title.startsWith('chore:') || title.startsWith('chore(')) labels.push('chore');
+            else if (title.startsWith('test:') || title.startsWith('test(')) labels.push('test');
+
+            if (labels.length > 0) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.payload.pull_request.number,
+                labels,
+              });
+            }
