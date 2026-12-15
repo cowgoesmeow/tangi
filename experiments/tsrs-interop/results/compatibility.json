@@ -1,0 +1,90 @@
+{
+  "native": {
+    "E1": {
+      "exports": [
+        "identity",
+        "select",
+        "a",
+        "b",
+        "c"
+      ],
+      "identity": {
+        "declarationCount": 1,
+        "file": "index.ts",
+        "genericParameterFlags": 524288,
+        "position": 16,
+        "returnsTypeParameter": true,
+        "signatureCount": 1
+      },
+      "inferred": {
+        "b": {
+          "flags": 64
+        },
+        "c": {
+          "flags": 32
+        }
+      },
+      "invalidCall": {
+        "code": 2769,
+        "file": "invalid.ts",
+        "length": 4,
+        "start": 41,
+        "startPosition": {
+          "character": 7,
+          "line": 1
+        }
+      },
+      "lifecycle": {
+        "recovery": true,
+        "releasedTypeHandle": "rejected",
+        "retainedOldSnapshot": true,
+        "staleChangedFileSymbol": "rejected",
+        "updatedIdFlags": 32
+      },
+      "malformedRequest": "invalid position",
+      "overloadCount": 2,
+      "properties": {
+        "id": {
+          "flags": 64
+        },
+        "name": {
+          "flags": 32
+        }
+      },
+      "unknownExport": null
+    },
+    "E2": {
+      "aliasResolution": true,
+      "crossModule": true,
+      "generatedDeclaration": true,
+      "invalidation": [
+        "real declaration",
+        "config alias",
+        "npm package version",
+        "generated declaration"
+      ],
+      "npmResolution": true,
+      "productionLeakage": false,
+      "realEdits": "disposable copy",
+      "releasedSnapshots": true,
+      "snapshotIsolation": true,
+      "unicodeMapping": {
+        "floeBytes": [
+          18,
+          30
+        ],
+        "generatedBytes": [
+          366,
+          378
+        ],
+        "utf16": [
+          363,
+          375
+        ]
+      },
+      "virtualFilesOnDisk": false
+    }
+  },
+  "process_matches": true,
+  "reference_matches": true
+}

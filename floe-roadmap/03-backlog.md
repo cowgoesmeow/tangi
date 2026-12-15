@@ -16,11 +16,11 @@ Each task is intended to be a reviewable issue/PR or small PR series. P0 means r
 ## 02 — Embed TSRS and validate virtual projects (P0, 3–5 days)
 **Dependencies:** pinned toolchain from 01. **Areas:** new isolated experiment.
 
-- [ ] Execute E1/E2 in document 02; use actual Rust Session API or document blocker.
-- [ ] Inspect structured exports/types/signatures and errors; validate handle lifecycle.
-- [ ] Load real tsconfig/npm project; overlay virtual TS and generated declarations.
-- [ ] Update snapshot after source/config/dependency changes; test Unicode span conversion.
-- [ ] Benchmark cold/warm query behavior; compare persistent API fallback.
+- [x] Execute E1/E2 using the published Rust Session API in [the isolated experiment](../experiments/tsrs-interop/).
+- [x] Inspect structured exports/types/signatures and errors; validate handle lifecycle.
+- [x] Load real tsconfig/npm project; overlay virtual TS and generated declarations.
+- [x] Update snapshot after source/config/dependency changes; test Unicode span conversion.
+- [x] Benchmark cold/warm query behavior; [compare persistent API fallback](../experiments/tsrs-interop/results/decision.md).
 
 **Done:** executable and fixtures, reproducible results, no hover text parsing, explicit recommendation on native vs process adapter. Failed embedding is a valid result if documented and fallback tested.
 

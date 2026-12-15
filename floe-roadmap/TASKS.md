@@ -1,13 +1,13 @@
 # Floe stabilization tasks
 
-**Current focus:** Phase 0 · Task 02 · test TSRS embedding and virtual projects (E1/E2). Base development on `dev`; reserve `main` for releases.
+**Current focus:** Task 03 · compare hybrid and TS-backed inference (E3/E4). Base development on `dev`; reserve `main` for releases.
 
 Use this file for progress, the [backlog](03-backlog.md) for scope, and the [release checklist](04-verification.md) for sign-off. Check a box only when its exit criteria pass. Append the revision and a link to the test run, report or decision beside the completed item. For blocked work, note the blocker and next action instead.
 
 ## Roadmap
 
 - [x] **01 · Reproducible baseline and regression harness** — [local gate](#01e--enforce-the-baseline).
-- [ ] **02 · TSRS session and virtual projects** — after 01a. Run [E1–E2](02-tsrs-experiments.md); verify snapshot invalidation and measure native vs process integration.
+- [x] **02 · TSRS session and virtual projects** — [E1/E2 results and recommendation](../experiments/tsrs-interop/results/decision.md).
 - [ ] **03 · Checker decision** — after 01 and 02. Compare hybrid and TS-backed inference on identical cases (E3–E4). Approve ADR-001 before a broad rewrite.
 - [ ] **04 · Supported semantics and ABI** — inventory alongside 01; freeze after 03. Cover each decision with positive and negative fixtures.
 - [ ] **05 · Resolved typed HIR** — after 03–04. Resolve identities, calls and conversions once, before emission.
@@ -113,3 +113,11 @@ After [setup](#01a--freeze-the-inputs), run **`bun run verify`** from the root. 
 - [x] Clean replay of snapshot `4c2af7b0` after frozen installation: 70 passed, none skipped (9 interop, 17 other CLI, 32 diagnostics, 7 runtime, 5 npm resolution). Six passes mean the [known signatures](#01d--characterize-six-suspected-regressions) still reproduce. Each suite must select tests.
 - [x] Disposable checkout: injecting TS2322 in a strict driver, returning a constant from the counter, and changing the guard trace caused three failures. Simulating a single effect produced `[5,[4]]` and failed the stale signature. Replacing it with the intended assertion and dropping `known_` restored green. No simulation was retained. An empty nextest selection failed.
 - [x] The [legacy ratchet](../scripts/typecheck-emitted.sh) matched [25 diagnostics across six codes](../scripts/typecheck-emitted-baseline.txt). New supported fixtures get no allowance. After a decrease run `scripts/typecheck-emitted.sh --update-baseline target/ci/floe`; increases are rejected even during updates. [Isolated tests](../scripts/test-typecheck-emitted.sh) exercised reduction to zero, a new diagnostic, a failed build and invalid TypeScript configuration.
+
+## Task 02 · TSRS session and virtual projects
+
+Base `030dae86`. [Reproduction and decision](../experiments/tsrs-interop/results/decision.md) · [Compatibility](../experiments/tsrs-interop/results/compatibility.json) · [Measurements](../experiments/tsrs-interop/results/benchmarks.json).
+
+- [x] E1: native TSRS, persistent TSRS and matching official TypeScript agreed on structured queries, errors, snapshot isolation and release.
+- [x] E2: virtual TS and generated declarations stayed off disk and out of production output. Local declarations, aliases, package changes and overlays invalidated correctly. Verified UTF-16 to Floe byte spans.
+- [x] Measured five cold sessions and 150 warm update/query pairs per TSRS adapter. Use native for Task 03; retain the process adapter for explicit isolation. The checker architecture remains undecided.
