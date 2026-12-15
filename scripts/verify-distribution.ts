@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const repo = resolve(import.meta.dir, "..");
+const out = join(repo, "dist/linux-x64");
+const version = JSON.parse(readFileSync(join(repo, "integrations/core/package.json"), "utf8")).version;
+const sandbox = mkdtempSync(join(tmpdir(), "floe distribution "));
+const app = join(sandbox, "producer");
+const consumer = join(sandbox, "consumer");
+const bun = process.execPath;
+const node = Bun.which("node")!;
+const write = (dir: string, file: string, content: string) => writeFileSync(join(dir, file), content);
+const json = (dir: string, file: string) => JSON.parse(readFileSync(join(dir, file), "utf8"));
+function run(cwd: string, command: string, ...args: string[]) {
+  // No Cargo, global Floe, repository node_modules or inherited preload hooks.
+  return execFileSync(command, args, { cwd, encoding: "utf8", timeout: 30_000,
+    env: { HOME: sandbox, PATH: join(cwd, "node_modules/.bin") } }).trim();
+}
+function install(dir: string) {
+  run(dir, bun, "install", "--ignore-scripts");
+  run(dir, bun, "install", "--frozen-lockfile", "--ignore-scripts");
+}
+try {
+  execFileSync("sha256sum", ["--check", "SHA256SUMS"], { cwd: out, stdio: "inherit" });
+  mkdirSync(join(app, "src"), { recursive: true });
+  const local = (name: string) => "file:" + join(out, name + "-" + version + ".tgz");
+  write(app, "package.json", JSON.stringify({ name: "producer", type: "module", private: true,
+    devDependencies: { "@floeorg/cli": local("cli"), "@floeorg/core": local("core"), "@floeorg/bun-plugin": local("bun-plugin"),
+      "@floeorg/vite-plugin": local("vite-plugin"), "@floeorg/esbuild-plugin": local("esbuild-plugin"),
+      // Only peer tools are linked. The Floe packages themselves must install
+      // from tarballs; reuse the repository lock for the entire peer graph.
+      vite: "link:" + join(repo, "node_modules/vite"), esbuild: "link:" + join(repo, "node_modules/esbuild") },
+    overrides: { "@floeorg/core": local("core") } }));
+  install(app);
+  const cli = join(app, "node_modules/.bin/floe");
+  assert.equal(run(app, "floe", "--version"), "floe " + version);
+  assert.equal(run(app, bun, "x", "--no-install", "floe", "--version"), "floe " + version);
+  assert.match(readFileSync(join(app, "node_modules/@floeorg/cli/THIRD-PARTY-NOTICES"), "utf8"), /tsrs_api v7\./);
+  assert.equal(json(app, "node_modules/@floeorg/bun-plugin/package.json").dependencies["@floeorg/core"], version);
+  write(app, "src/math.fl", "export let inc(n: number) -> number = { n + 1 }\n");
+  write(app, "src/main.fl", 'import { inc } from "./math"\nexport let answer() -> number = { inc(41) }\n');
+  write(app, "load.ts", 'import floe from "@floeorg/bun-plugin"; Bun.plugin(floe()); console.log((await import("./src/main.fl")).answer());');
+  assert.equal(run(app, bun, "load.ts"), "42");
+  write(app, "bundle.mjs", `
+    import { build as vite } from "vite";
+    import { build as esbuild } from "esbuild";
+    import vitePlugin from "@floeorg/vite-plugin";
+    import esbuildPlugin from "@floeorg/esbuild-plugin";
+    await vite({configFile:false, logLevel:"error", plugins:[vitePlugin()], build:{lib:{entry:"src/main.fl",formats:["es"],fileName:()=>"vite.mjs"}}});
+    await esbuild({entryPoints:["src/main.fl"], bundle:true, plugins:[esbuildPlugin()], format:"esm", outfile:"dist/esbuild.mjs"});
+    for (const file of ["vite", "esbuild"]) console.log((await import("./dist/"+file+".mjs")).answer());
+  `);
+  assert.equal(run(app, node, "bundle.mjs"), "42\n42");
+  for (const name of ["bun-plugin", "vite-plugin"]) {
+    execFileSync(bun, ["run", "smoke.ts"], { cwd: join(repo, "integrations", name), stdio: "inherit",
+      env: { ...process.env, PATH: join(app, "node_modules/.bin") + ":" + process.env.PATH }, timeout: 45_000 });
+  }
+  assert(!existsSync(join(app, ".floe")), "imports must not publish files");
+  run(app, cli, "check", "src");
+  const build = () => run(app, cli, "build", "src", "--emit", "js", "--out-dir", "lib");
+  build();
+  const library = join(app, "lib");
+  const manifest = json(library, ".floe-manifest.json");
+  for (const suffix of [".js", ".js.map", ".d.ts"]) assert(Object.hasOwn(manifest.files, "src/main" + suffix));
+  assert(json(library, "src/main.js.map").mappings.length > 0);
+  rmSync(library, { recursive: true });
+  build();
+  assert.deepEqual(json(library, ".floe-manifest.json"), manifest);
+  write(library, "package.json", JSON.stringify({ name: "built-math", version: "1.0.0", type: "module",
+    files: ["src"], exports: { ".": { types: "./src/main.d.ts", import: "./src/main.js" } } }));
+  const tarball = join(sandbox, "math.tgz");
+  run(library, bun, "pm", "pack", "--filename", tarball);
+  rmSync(app, { recursive: true });
+  mkdirSync(consumer);
+  write(consumer, "package.json", JSON.stringify({ type: "module", dependencies: { "built-math": "file:" + tarball } }));
+  install(consumer);
+  assert(!existsSync(join(consumer, "node_modules/@floeorg")));
+  const body = 'import { answer } from "built-math"; console.log(answer());';
+  write(consumer, "main.mjs", body);
+  write(consumer, "check.ts", body + '\nconst n: number = answer();\n// @ts-expect-error a number is not a string\nconst s: string = answer();');
+  run(consumer, node, join(repo, "node_modules/typescript/bin/tsc"), "--strict", "--noEmit", "--module", "nodenext", "check.ts");
+  for (const runtime of [node, bun]) assert.equal(run(consumer, runtime, "main.mjs"), "42");
+  console.log("PASS: isolated CLI, packaged Bun plugin and compiler-free Node/Bun + strict TS consumers");
+} finally {
+  rmSync(sandbox, { recursive: true, force: true });
+}

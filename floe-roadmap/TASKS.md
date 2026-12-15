@@ -1,6 +1,6 @@
 # Floe stabilization tasks
 
-**Current focus:** Task 10 · Shared project and editor state. Base development on `dev`; reserve `main` for releases.
+**Current focus:** Phase 7 · Personal stable. Base development on `dev`; reserve `main` for releases.
 
 Use this file for progress, the [backlog](03-backlog.md) for scope, and the [release checklist](04-verification.md) for sign-off. Check a box only when its exit criteria pass. Append the revision and a link to the test run, report or decision beside the completed item. For blocked work, note the blocker and next action instead.
 
@@ -19,7 +19,7 @@ Use this file for progress, the [backlog](03-backlog.md) for scope, and the [rel
 
 ### Beyond the first ten tasks
 
-- [ ] **Phase 6 · Distribution** — smoke-test pinned Linux CLI artifacts and package consumers. Validate shared build paths in Bun/Vite; add native bindings only if justified.
+- [x] **Phase 6 · Distribution** — [Linux packages and integration gates](#phase-6--distribution).
 - [ ] **Phase 7 · Personal stable** — repeatedly build and test a mixed backend and a second real project, demonstrate rollback, and complete the [release gates](04-verification.md). This is not a general TypeScript compatibility claim.
 
 ## Task 01 · Baseline and regression harness
@@ -211,4 +211,16 @@ The manifest is a commit marker, not a filesystem-wide atomic snapshot for concu
 - [x] [Watch](../crates/floe-cli/tests/watch.rs): rebuild the selected scope and prune deleted outputs. [Editor](../tests/lsp/test_project_state.py): republish dependent diagnostics on edits, close and filesystem notifications.
 - [x] UTF-16 locations and live imported definitions. Disable LSP formatting until comments round-trip.
 
-Next: Phase 6 distribution smoke checks, not a release promotion.
+Task 10 landed on `dev` at `0b3ab91a`.
+
+## Phase 6 · Distribution
+
+Local gate: `bun install --frozen-lockfile`, then `bun run dist:verify`. No registry publication or release promotion.
+
+- [x] **11 · Linux CLI.** [Pack](../scripts/pack-linux.ts) the locked Linux x86-64 glibc release with license texts and dependency notices. Compare `dist/linux-x64/SHA256SUMS` across repeated packs on the same host.
+- [x] **12 · Packaged consumers.** [Install local tarballs](../scripts/verify-distribution.ts), check CLI discovery and matching versions, compare clean output manifests, remove the producer and run the library under Node, Bun and strict TypeScript.
+- [x] **13 · Bun.** [Runtime and bundle tests](../integrations/bun-plugin/smoke.ts) cover dependency edits, native sibling precedence and failure recovery. In runtime JS/TS, use explicit `.fl` imports. Bun 1.4.5 bypasses plugin resolution for extensionless relative requests.
+- [x] **14 · Vite 8.** [Dev and production smoke](../integrations/vite-plugin/smoke.ts) exercises a non-cwd root, mixed modules, maps, HMR, automatic JSX and diagnostics. Bundlers share `build --module-json` and do not read stale output mirrors.
+- [x] **15 · Binding decision.** Retain asynchronous CLI calls. On Linux x64 (Bun 1.4.5, stripped release, two warmups then ten sequential execFile calls), median `--version` took 1.30 ms, `build --module-json` took 1.75 ms importing a Floe increment function and 21.57 ms importing its TypeScript equivalent. Startup is a large share of a tiny Floe-only request but small in absolute terms. Revisit persistent sessions if real project edit latency warrants native ABI, cancellation and snapshot lifecycle work.
+
+Next: Phase 7 dogfooding and rollback. This is not a stable release.

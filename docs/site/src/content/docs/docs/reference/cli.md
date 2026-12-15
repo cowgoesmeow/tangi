@@ -4,6 +4,17 @@ title: CLI Reference
 
 The Floe compiler is a single binary called `floe`.
 
+## Local Linux packages
+
+On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
+
+```bash
+bun add -d ./linux-x64/cli-0.1.0-alpha.5.tgz
+bunx --no-install floe --version
+```
+
+The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
+
 ## Commands
 
 ### `floe build`
@@ -26,7 +37,7 @@ source map and `.d.fl.ts` declarations. Neither backend adds `@ts-nocheck`.
 
 `floe build` checks all input files before writing TypeScript or declarations. If compilation fails, it exits non-zero and leaves any previous build untouched. Check the exit status before using existing output.
 
-`--emit-stdout` and `floe build -` report compilation errors on stderr, exit non-zero and print no TypeScript on failure. The Vite and esbuild plugins use `--emit-stdout`.
+`--emit-stdout` and `floe build -` print no TypeScript on failure. Bun, Vite and esbuild use `floe build --module-json <file>` for one checked module with an inline source map and its Floe dependencies. This mode writes no build files. Run `floe build` separately for declarations.
 
 #### Experimental Oxc backend
 

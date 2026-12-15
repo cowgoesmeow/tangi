@@ -183,6 +183,67 @@ fn fixture(files: &[(&str, &str)]) -> tempfile::TempDir {
     dir
 }
 
+#[test]
+fn bundler_checks_against_hoisted_package_signatures() {
+    let project = mixed_project();
+    let app = project.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("package.json"), "{}").unwrap();
+    let request = |ty: &str| {
+        fs::write(app.join("main.fl"), format!("import trusted {{ dequal }} from \"dequal\"\nexport let same() -> {ty} = {{ dequal(1, 1) }}\n")).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(&app)
+            .args(["build", "--module-json", "main.fl"])
+            .output()
+            .unwrap()
+    };
+    success(request("boolean"));
+    let bad = request("number");
+    assert!(!bad.status.success() && bad.stdout.is_empty());
+}
+
+#[test]
+fn bundler_module_tracks_transitive_edits_without_publishing() {
+    let project = fixture(&[
+        ("src/leaf.fl", "export let value() -> number = { 41 }\n"),
+        (
+            "src/math.fl",
+            "import { value } from \"./leaf\"\nexport let inc() -> number = { value() + 1 }\n",
+        ),
+        (
+            "src/main.fl",
+            "import { inc } from \"./math\"\nexport let result() -> number = { inc() }\n",
+        ),
+    ]);
+    let root = project.path();
+    let request = |name: &str| {
+        Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root)
+            .args(["build", "--module-json", name])
+            .output()
+            .expect("module request")
+    };
+    let module: serde_json::Value = serde_json::from_str(&success(request("src/main.fl"))).unwrap();
+    assert_eq!(
+        module["dependencies"],
+        serde_json::json!([root.join("src/leaf.fl"), root.join("src/math.fl")])
+    );
+    assert!(
+        module["code"]
+            .as_str()
+            .unwrap()
+            .contains("sourceMappingURL=")
+    );
+    fs::write(
+        root.join("src/math.fl"),
+        "export let inc() -> string = { \"no\" }\n",
+    )
+    .unwrap();
+    let failed = request("src/main.fl");
+    assert!(!failed.status.success() && failed.stdout.is_empty());
+    assert!(!root.join(".floe").exists());
+}
+
 fn rejected(root: &Path, file: &str, codes: &[&str]) -> String {
     let output = build_file(root, file);
     assert_eq!(output.status.code(), Some(1), "{output:?}");

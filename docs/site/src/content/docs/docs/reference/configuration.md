@@ -125,9 +125,10 @@ For **Node / backend** projects (using `@floeorg/register`):
 | Package | Runtime | What it does |
 |---|---|---|
 | [`@floeorg/vite-plugin`](https://www.npmjs.com/package/@floeorg/vite-plugin) | Vite | Transforms `.fl` files in the Vite pipeline with HMR |
+| `@floeorg/bun-plugin` | Bun | Loads `.fl` imports in the runtime and bundler |
 | [`@floeorg/register`](https://www.npmjs.com/package/@floeorg/register) | Node, tsx | Resolves `.fl` imports via `.floe/` at runtime |
 
-Both read pre-compiled output from `.floe/` (populated by `floe watch` or `floe build`). The Vite plugin also falls back to on-demand compilation if `.floe/` is missing.
+The Node loader reads `.floe/` from `floe watch` or `floe build`. Bun, Vite and esbuild compile from source using the project-local CLI or `floe` on PATH.
 
 ## npm Interop
 

@@ -81,6 +81,9 @@ enum Command {
         /// Emit compiled output to stdout instead of writing files
         #[arg(long)]
         emit_stdout: bool,
+        /// Return one bundler module and its dependencies as JSON, without writing files
+        #[arg(long, conflicts_with_all = ["emit_stdout", "out_dir", "emit"])]
+        module_json: bool,
         /// Emit bundler TypeScript or ESM with declarations and source maps
         #[arg(long, value_enum, default_value_t = Emit::Ts)]
         emit: Emit,
@@ -139,9 +142,13 @@ fn main() -> Result<()> {
             path,
             out_dir,
             emit_stdout,
+            module_json,
             emit,
             backend,
         } => {
+            if module_json {
+                return cmd_module(&path, backend);
+            }
             if emit == Emit::Js && (emit_stdout || path.as_os_str() == "-") {
                 bail!("--emit js requires a filesystem input and output directory");
             }
@@ -181,6 +188,29 @@ fn compile_checked(
 }
 
 // ── Build (file -> stdout) ────────────────────────────────────────
+
+fn cmd_module(path: &Path, backend: Backend) -> Result<()> {
+    let root = current_working_dir()?;
+    let path = path.canonicalize()?;
+    source_relative_to_cwd(&path, &root)?;
+    // The bundler's root scopes inputs; semantic resolution must also see
+    // workspace dependencies hoisted above that directory, just like build.
+    let compiler = PackageCompiler::new(source_project(&path)).with_backend(backend);
+    let mut module = compile_checked(&compiler, &path, read_fl_file(&path)?)?;
+    emit::bundler_imports(&path, &mut module.code, &compiler)?;
+    let mut dependencies: Vec<_> = module.dependencies.into_iter().collect();
+    dependencies.sort_unstable();
+    serde_json::to_writer(
+        std::io::stdout().lock(),
+        &serde_json::json!({
+            "version": 1,
+            "source": path,
+            "code": module.code,
+            "dependencies": dependencies,
+        }),
+    )?;
+    Ok(())
+}
 
 fn cmd_build_file_stdout(path: &Path, backend: Backend) -> Result<()> {
     let compiler = PackageCompiler::new(source_project(path)).with_backend(backend);

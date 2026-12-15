@@ -78,7 +78,9 @@ pub(super) fn artifacts(
                 rel.to_owned()
             };
             let code = sources.get_mut(&path).context("missing module body")?;
-            rewrite(&file, code, &mut pending)?;
+            rewrite(&file, code, |name| {
+                deployment_target(&file, name, &mut pending)
+            })?;
         }
     }
     if isolated.len() == sources.len() {
@@ -120,9 +122,36 @@ pub(super) fn artifacts(
     Ok(outputs)
 }
 
+// Bun only dispatches extension-bearing requests to runtime plugin hooks.
+pub(super) fn bundler_imports(
+    file: &Path,
+    code: &mut String,
+    compiler: &PackageCompiler,
+) -> Result<()> {
+    use floe_core::resolve::{ImportSource, classify_import};
+    let dir = file.parent().context("missing module directory")?;
+    rewrite(file, code, |name| {
+        if Path::new(name).extension().is_none()
+            && let ImportSource::Floe(path) = classify_import(dir, name, compiler.paths())
+        {
+            let suffix = if path == dir.join(name).with_extension("fl") {
+                ".fl"
+            } else {
+                "/index.fl"
+            };
+            return Ok(Some(format!("{name}{suffix}")));
+        }
+        Ok(None)
+    })
+}
+
 // Only touch module-request spans. A literal in an expression or a comment
 // must not change when an import with identical text gets a .js suffix.
-fn rewrite(file: &Path, code: &mut String, pending: &mut BTreeSet<PathBuf>) -> Result<()> {
+fn rewrite(
+    file: &Path,
+    code: &mut String,
+    mut target: impl FnMut(&str) -> Result<Option<String>>,
+) -> Result<()> {
     let arena = Allocator::default();
     let kind = if file.extension().is_some_and(|ext| ext == "ts") {
         SourceType::ts()
@@ -139,25 +168,7 @@ fn rewrite(file: &Path, code: &mut String, pending: &mut BTreeSet<PathBuf>) -> R
         if !name.starts_with("./") && !name.starts_with("../") {
             return Ok(());
         }
-        let stem = [".fl", ".tsx", ".ts", ".js"]
-            .iter()
-            .find_map(|ext| name.strip_suffix(ext))
-            .unwrap_or(name);
-        let base = file.parent().context("missing module directory")?;
-        let mut found = None;
-        for suffix in ["", "/index"] {
-            for ext in ["fl", "ts", "tsx"] {
-                let path = base.join(format!("{stem}{suffix}.{ext}"));
-                if path.is_file() {
-                    ensure!(found.is_none(), "ambiguous relative module {name}");
-                    found = Some((path.canonicalize()?, format!("{stem}{suffix}.js")));
-                }
-            }
-        }
-        let (source, target) = found
-            .with_context(|| format!("{}: unresolved relative module {name}", file.display()))?;
-        pending.insert(source);
-        if name != target {
+        if let Some(target) = target(name)? {
             edits.push((span, serde_json::to_string(&target)?));
         }
         Ok(())
@@ -184,6 +195,32 @@ fn rewrite(file: &Path, code: &mut String, pending: &mut BTreeSet<PathBuf>) -> R
         code.replace_range(span.start as usize..span.end as usize, &target);
     }
     Ok(())
+}
+
+fn deployment_target(
+    file: &Path,
+    name: &str,
+    pending: &mut BTreeSet<PathBuf>,
+) -> Result<Option<String>> {
+    let stem = [".fl", ".tsx", ".ts", ".js"]
+        .iter()
+        .find_map(|ext| name.strip_suffix(ext))
+        .unwrap_or(name);
+    let base = file.parent().context("missing module directory")?;
+    let mut found = None;
+    for suffix in ["", "/index"] {
+        for ext in ["fl", "ts", "tsx"] {
+            let path = base.join(format!("{stem}{suffix}.{ext}"));
+            if path.is_file() {
+                ensure!(found.is_none(), "ambiguous relative module {name}");
+                found = Some((path.canonicalize()?, format!("{stem}{suffix}.js")));
+            }
+        }
+    }
+    let (source, target) =
+        found.with_context(|| format!("{}: unresolved relative module {name}", file.display()))?;
+    pending.insert(source);
+    Ok((name != target).then_some(target))
 }
 
 fn compose(js: &Path, code: &str, outer: String) -> Result<String> {

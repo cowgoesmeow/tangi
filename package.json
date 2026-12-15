@@ -13,6 +13,8 @@
   "scripts": {
     "postinstall": "bun run --filter './integrations/*' build",
     "verify": "bash scripts/verify.sh",
+    "dist:pack": "bun run scripts/pack-linux.ts",
+    "dist:verify": "bun run dist:pack && bun run scripts/verify-distribution.ts",
     "build:plugin": "bun run --filter @floeorg/vite-plugin build",
     "dev:todo": "bun run build:plugin && bun run --filter floe-todo-app dev",
     "dev:store": "bun run build:plugin && bun run --filter floe-store dev",

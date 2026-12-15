@@ -1,108 +1,54 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+
+export interface FloeOptions {
+  /** Override the project-local CLI or the floe executable on PATH. */
+  compiler?: string;
+  /** Project directory used for tsconfig, imports and output containment. */
+  root?: string;
+}
 
 export interface CompileResult {
   code: string;
   map: string | null;
+  dependencies: string[];
 }
 
-export interface FloeOptions {
-  /** Path to the floe binary. Defaults to "floe". */
-  compiler?: string;
+function findAncestor(start: string, marker: string): string | undefined {
+  for (let dir = resolve(start); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, marker))) return dir;
+    if (dirname(dir) === dir) return;
+  }
 }
 
-/**
- * Walk up from `start` to find the project root. Matches the Floe
- * compiler's `find_project_dir` logic: prefers the nearest ancestor
- * containing `node_modules`, falling back to the nearest containing
- * `package.json`, and finally to `start` itself.
- */
 export function findProjectRoot(start: string): string {
-  let dir = start;
-  let packageJsonDir: string | null = null;
-  while (true) {
-    if (existsSync(join(dir, "node_modules"))) return dir;
-    if (packageJsonDir === null && existsSync(join(dir, "package.json"))) {
-      packageJsonDir = dir;
-    }
-    const parent = dirname(dir);
-    if (parent === dir) return packageJsonDir ?? start;
-    dir = parent;
-  }
+  return findAncestor(start, "package.json") ?? findAncestor(start, "node_modules") ?? resolve(start);
 }
 
-/**
- * Read compiled .ts/.tsx output from .floe/ if it exists and is fresh
- * (newer than the source .fl file). Returns null if missing or stale.
- */
-export function readCompiledOutput(
-  flFile: string,
-  projectRoot: string,
-): string | null {
-  const rel = relative(projectRoot, flFile);
-  const floeDir = join(projectRoot, ".floe");
-
-  let sourceMtime: number;
-  try {
-    sourceMtime = statSync(flFile).mtimeMs;
-  } catch {
-    return null;
-  }
-
-  for (const ext of ["tsx", "ts"]) {
-    const outPath = join(floeDir, rel).replace(/\.fl$/, `.${ext}`);
-    try {
-      if (statSync(outPath).mtimeMs >= sourceMtime) {
-        return readFileSync(outPath, "utf-8");
-      }
-    } catch {}
-  }
-
-  return null;
-}
-
-/**
- * Compile a .fl file by shelling out to the floe CLI.
- * Used as a fallback when .floe/ output is missing or stale.
- */
-export function compileFloe(
-  compiler: string,
+/** Compile against current inputs, without reading or mutating the on-disk build mirror. */
+export async function compileModule(
   filename: string,
-): CompileResult {
-  try {
-    const output = execFileSync(compiler, ["build", "--emit-stdout", filename], {
-      encoding: "utf-8",
-      timeout: 30_000,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-
-    return {
-      code: output,
-      map: null,
-    };
-  } catch (error) {
-    if (error && typeof error === "object" && "stderr" in error) {
-      const stderr = (error as { stderr: string | Buffer }).stderr;
-      throw new Error(String(stderr));
-    }
-    throw error;
-  }
-}
-
-/**
- * Resolve a .fl file to its compiled output. Tries .floe/ first,
- * falls back to compiling via CLI.
- */
-export function resolveFloeFile(
-  flFile: string,
   projectRoot: string,
   options: FloeOptions = {},
-): string {
-  const cached = readCompiledOutput(flFile, projectRoot);
-  if (cached) return cached;
-
-  const compiler = options.compiler ?? "floe";
-  const result = compileFloe(compiler, flFile);
-  return result.code;
+): Promise<CompileResult> {
+  const cwd = resolve(options.root ?? projectRoot);
+  const bin = "node_modules/.bin/floe";
+  const local = options.compiler ? undefined : findAncestor(cwd, bin);
+  const compiler = options.compiler ?? (local ? join(local, bin) : "floe");
+  const { stdout } = await run(compiler, ["build", "--module-json", resolve(cwd, filename)], {
+    cwd, encoding: "utf8", timeout: 30_000, maxBuffer: 32 * 1024 * 1024,
+  });
+  const result = JSON.parse(stdout);
+  if (result.version !== 1) throw new Error("Unsupported Floe module protocol: " + result.version);
+  const code: string = result.code;
+  const inline = /\/\/# sourceMappingURL=data:application\/json[^,]*;base64,([^\s]+)\s*$/.exec(code);
+  return {
+    code: inline ? code.slice(0, inline.index) : code,
+    map: inline ? Buffer.from(inline[1], "base64").toString("utf8") : null,
+    dependencies: result.dependencies,
+  };
 }

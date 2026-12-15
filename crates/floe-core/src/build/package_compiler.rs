@@ -23,6 +23,7 @@ use super::cache::{CacheStore, ModuleInterface};
 /// One compiled file's outputs.
 pub struct CompiledFile {
     pub source_path: PathBuf,
+    pub dependencies: std::collections::HashSet<PathBuf>,
     pub code: String,
     pub has_jsx: bool,
     pub dts: String,
@@ -120,6 +121,7 @@ impl PackageCompiler {
 
                 CompiledFile {
                     source_path: path.to_path_buf(),
+                    dependencies: pass.dep_paths,
                     code: output.code,
                     has_jsx: output.has_jsx,
                     dts: output.dts,
@@ -129,6 +131,7 @@ impl PackageCompiler {
             }
             Err(diagnostics) => CompiledFile {
                 source_path: path.to_path_buf(),
+                dependencies: Default::default(),
                 code: String::new(),
                 has_jsx: false,
                 dts: String::new(),
