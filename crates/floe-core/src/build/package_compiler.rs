@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::analyse::{self, ExternTypes, ModuleInputs};
-use crate::codegen::Codegen;
+use crate::backend::Backend;
 use crate::diagnostic::{self, Diagnostic, Severity};
 use crate::interop::TsrsResolver;
 use crate::interop::ambient::{self, AmbientDeclarations};
@@ -44,6 +44,7 @@ pub struct PackageCompiler {
     tsconfig_paths: TsconfigPaths,
     ambient: Option<AmbientDeclarations>,
     cache: Option<CacheStore>,
+    backend: Backend,
 }
 
 impl PackageCompiler {
@@ -57,7 +58,14 @@ impl PackageCompiler {
             tsconfig_paths,
             ambient,
             cache: None,
+            backend: Backend::default(),
         }
+    }
+
+    /// Select the emitter used by `compile_file`.
+    pub fn with_backend(mut self, backend: Backend) -> Self {
+        self.backend = backend;
+        self
     }
 
     /// Enable the on-disk cache rooted at `cache_dir`. Call sites that
@@ -74,7 +82,9 @@ impl PackageCompiler {
     pub fn compile_file(&self, path: &Path, source: String) -> CompiledFile {
         match self.analyse_path(path, &source) {
             Ok(pass) => {
-                let output = Codegen::with_imports(&pass.resolved).generate(&pass.analysed.program);
+                let output =
+                    self.backend
+                        .generate(&pass.analysed.program, &pass.resolved, path, &source);
                 // Codegen's own diagnostics ride with the checker's, so a
                 // file that codegen could not emit reports it and fails
                 // the build (#1493).

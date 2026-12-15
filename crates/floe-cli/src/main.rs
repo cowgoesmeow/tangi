@@ -4,6 +4,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
 
 use floe_core::analyse::{self, ModuleInputs};
+use floe_core::backend::Backend;
 use floe_core::build::{CompiledFile, PackageCompiler};
 use floe_core::codegen::Codegen;
 use floe_core::diagnostic;
@@ -77,6 +78,9 @@ enum Command {
         /// Omit the `// @ts-nocheck` header so TypeScript checks the output
         #[arg(long)]
         no_ts_nocheck: bool,
+        /// Code generation backend
+        #[arg(long, default_value = "legacy", value_parser = parse_backend)]
+        backend: Backend,
     },
     /// Type-check .fl files without emitting output
     Check {
@@ -113,6 +117,14 @@ enum Command {
     Lsp,
 }
 
+fn parse_backend(value: &str) -> std::result::Result<Backend, String> {
+    match value {
+        "legacy" => Ok(Backend::Legacy),
+        "oxc" => Ok(Backend::Oxc),
+        _ => Err(format!("invalid backend '{value}': expected legacy or oxc")),
+    }
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
 
@@ -122,13 +134,14 @@ fn main() -> Result<()> {
             out_dir,
             emit_stdout,
             no_ts_nocheck,
+            backend,
         } => {
             if path.as_os_str() == "-" {
-                cmd_build_stdin()
+                cmd_build_stdin(backend)
             } else if emit_stdout {
-                cmd_build_file_stdout(&path)
+                cmd_build_file_stdout(&path, backend)
             } else {
-                cmd_build(&path, out_dir.as_deref(), !no_ts_nocheck)
+                cmd_build(&path, out_dir.as_deref(), !no_ts_nocheck, backend)
             }
         }
         Command::Check { path } => cmd_check(&path),
@@ -160,8 +173,8 @@ fn compile_checked(
 
 // ── Build (file -> stdout) ────────────────────────────────────────
 
-fn cmd_build_file_stdout(path: &Path) -> Result<()> {
-    let compiler = PackageCompiler::new(source_project(path));
+fn cmd_build_file_stdout(path: &Path, backend: Backend) -> Result<()> {
+    let compiler = PackageCompiler::new(source_project(path)).with_backend(backend);
     let output = compile_checked(&compiler, path, read_fl_file(path)?)?;
 
     // Write .d.fl.ts to .floe/ so TypeScript can resolve types via rootDirs
@@ -186,7 +199,7 @@ fn cmd_build_file_stdout(path: &Path) -> Result<()> {
 
 // ── Build (stdin -> stdout) ───────────────────────────────────────
 
-fn cmd_build_stdin() -> Result<()> {
+fn cmd_build_stdin(backend: Backend) -> Result<()> {
     use std::io::Read;
 
     let mut source = String::new();
@@ -197,7 +210,7 @@ fn cmd_build_stdin() -> Result<()> {
     let filename = std::env::var("FLOE_FILENAME").unwrap_or_else(|_| "<stdin>".to_string());
     let file_path = Path::new(&filename);
 
-    let compiler = PackageCompiler::new(source_project(file_path));
+    let compiler = PackageCompiler::new(source_project(file_path)).with_backend(backend);
     let output = compile_checked(&compiler, file_path, source)?;
     print!("{}", output.code);
 
@@ -206,7 +219,12 @@ fn cmd_build_stdin() -> Result<()> {
 
 // ── Build ────────────────────────────────────────────────────────
 
-fn cmd_build(path: &Path, out_dir: Option<&Path>, ts_nocheck: bool) -> Result<()> {
+fn cmd_build(
+    path: &Path,
+    out_dir: Option<&Path>,
+    ts_nocheck: bool,
+    backend: Backend,
+) -> Result<()> {
     let files = ensure_fl_files_found(path)?;
     let cwd = current_working_dir()?;
     let project_dir = find_project_dir(&cwd);
@@ -214,7 +232,7 @@ fn cmd_build(path: &Path, out_dir: Option<&Path>, ts_nocheck: bool) -> Result<()
     let default_out_dir = cwd.join(".floe");
     let out_dir = out_dir.unwrap_or(&default_out_dir);
 
-    let compiler = PackageCompiler::new(project_dir);
+    let compiler = PackageCompiler::new(project_dir).with_backend(backend);
     // Validate the entire input before publishing even the first module.
     let mut pending = Vec::with_capacity(files.len());
     let mut errors = 0;
@@ -233,7 +251,7 @@ fn cmd_build(path: &Path, out_dir: Option<&Path>, ts_nocheck: bool) -> Result<()
         bail!("no output written, {errors} failed");
     }
     for output in pending {
-        output.write(ts_nocheck)?;
+        output.write(ts_nocheck && backend == Backend::Legacy)?;
     }
     println!("\n{} file(s) compiled successfully", files.len());
     Ok(())
@@ -250,7 +268,7 @@ const TS_NOCHECK_HEADER: &str = "// @ts-nocheck";
 
 /// Build the text of an emitted `.ts`/`.tsx` file.
 ///
-/// Every emitted file carries `// @ts-nocheck` by default. The header
+/// Legacy emitted files carry `// @ts-nocheck` by default. The header
 /// exists because Floe's own checker owns these files: the user edits the
 /// `.fl` source, never the output, so a second opinion from tsc can only
 /// report an error that the user cannot act on. PR #429, which added the
@@ -510,7 +528,7 @@ fn cmd_watch(path: &Path, out_dir: Option<&Path>) -> Result<()> {
     let out_dir = out_dir.unwrap_or(&default_out_dir);
 
     // Initial build
-    if let Err(e) = cmd_build(path, Some(out_dir), true) {
+    if let Err(e) = cmd_build(path, Some(out_dir), true, Backend::Legacy) {
         eprintln!("{e}");
     }
 

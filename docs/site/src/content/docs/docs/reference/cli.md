@@ -27,9 +27,21 @@ The compiler automatically chooses `.ts` or `.tsx` based on whether the file con
 
 `--emit-stdout` and `floe build -` report compilation errors on stderr, exit non-zero and print no TypeScript on failure. The Vite and esbuild plugins use `--emit-stdout`.
 
+#### Experimental Oxc backend
+
+`floe build src/ --backend oxc` emits TypeScript without `@ts-nocheck`, an inline
+source map back to `.fl`, and isolated declarations. Give exported functions
+explicit return types. Run `tsc --strict` on the generated files to check them;
+when compiling to JavaScript, use a bundler that composes input source maps.
+
+Try this on modules using functions, named imports, records, tagged unions and
+simple matches. Unsupported features such as JSX, traits and runtime `parse`
+report E059 rather than silently switching backends. `--backend legacy` remains
+the default.
+
 #### The `// @ts-nocheck` header
 
-Every emitted file starts with `// @ts-nocheck`, so TypeScript skips it. Floe's
+By default the legacy backend adds `// @ts-nocheck`, so TypeScript skips the body. Floe's
 own checker owns these files: you edit the `.fl` source and never the output, so
 a second opinion from `tsc` can only report an error you cannot act on.
 

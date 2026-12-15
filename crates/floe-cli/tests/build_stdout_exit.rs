@@ -22,6 +22,10 @@ const SOUND: &str = "export let main() -> number = { 1 }\n";
 /// Write `source` into a fresh directory and run
 /// `floe build --emit-stdout` over the file.
 fn build_emit_stdout(source: &str) -> std::process::Output {
+    build_emit_stdout_with_args(source, &[])
+}
+
+fn build_emit_stdout_with_args(source: &str, args: &[&str]) -> std::process::Output {
     let project = tempfile::tempdir().expect("failed to create a temp directory");
     let file = project.path().join("main.fl");
     std::fs::write(&file, source).expect("failed to write the source file");
@@ -31,18 +35,24 @@ fn build_emit_stdout(source: &str) -> std::process::Output {
         .arg("build")
         .arg("--emit-stdout")
         .arg("main.fl")
+        .args(args)
         .output()
         .expect("failed to run floe build --emit-stdout")
 }
 
 /// Pipe `source` into `floe build -` and return what the run produced.
 fn build_stdin(source: &str) -> std::process::Output {
+    build_stdin_with_args(source, &[])
+}
+
+fn build_stdin_with_args(source: &str, args: &[&str]) -> std::process::Output {
     let project = tempfile::tempdir().expect("failed to create a temp directory");
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_floe"))
         .current_dir(project.path())
         .arg("build")
         .arg("-")
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -137,5 +147,44 @@ fn checker_errors_do_not_reach_either_stdout_consumer() {
         assert_eq!(output.status.code(), Some(1), "{stderr}");
         assert!(stderr.contains("E008"), "{stderr}");
         assert!(output.stdout.is_empty(), "{output:?}");
+    }
+}
+
+#[test]
+fn build_rejects_an_unknown_backend_before_reading_input() {
+    let output = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .args(["build", "-", "--backend", "unknown"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("failed to run floe build");
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("legacy") && stderr.contains("oxc"),
+        "{stderr}"
+    );
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn selected_backends_compile_file_and_stdin_to_stdout() {
+    for backend in ["legacy", "oxc"] {
+        let args = ["--backend", backend];
+        for output in [
+            build_emit_stdout_with_args(SOUND, &args),
+            build_stdin_with_args(SOUND, &args),
+        ] {
+            assert!(
+                output.status.success(),
+                "{backend}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let code = String::from_utf8(output.stdout).expect("output is UTF-8");
+            assert!(code.contains("function main"), "{backend}: {code}");
+            assert!(!code.contains("@ts-nocheck"), "{backend}: {code}");
+            if backend == "oxc" {
+                assert!(code.contains("sourceMappingURL=data:"), "{code}");
+            }
+        }
     }
 }

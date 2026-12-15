@@ -1,6 +1,6 @@
 # Floe stabilization tasks
 
-**Current focus:** Task 07 · Oxc backend. Base development on `dev`; reserve `main` for releases.
+**Current focus:** Task 08 · Foreign interop and module graph. Base development on `dev`; reserve `main` for releases.
 
 Use this file for progress, the [backlog](03-backlog.md) for scope, and the [release checklist](04-verification.md) for sign-off. Check a box only when its exit criteria pass. Append the revision and a link to the test run, report or decision beside the completed item. For blocked work, note the blocker and next action instead.
 
@@ -12,7 +12,7 @@ Use this file for progress, the [backlog](03-backlog.md) for scope, and the [rel
 - [x] **04 · Supported semantics and ABI** — [specification and fixtures](../docs/spec/semantics.md). Revisit erased Option at final sign-off. Compiler conformance remains a release gate.
 - [x] **05 · Resolved typed HIR** — checker-selected identities, calls and boundary plans on the typed program.
 - [x] **06 · Semantic lowering** — proved evaluation order, single evaluation, capture and error propagation at runtime.
-- [ ] **07 · Oxc backend** — E5 can start after pinning dependencies; migrate after 05–06. Require strict TS, runtime parity and mapped stack traces before retiring legacy emission.
+- [x] **07 · Oxc backend** — opt-in native slice with checked TypeScript, declaration comparison, runtime parity fixtures and mapped stack traces. Legacy remains the default.
 - [ ] **08 · Foreign interop and module graph** — after 03–05, with 07 for end-to-end checks. Validate real packages and distinguish type resolution from runtime paths.
 - [ ] **09 · Bidirectional ABI and deterministic builds** — after 04 and 06–08. Run a mixed consumer on Node and Bun with matching JS and declarations, no compiler dependency or stale output.
 - [ ] **10 · Shared project and editor state** — after 05 and 08–09. Require clean-build equivalence, correct invalidation and accurate editor locations. Profile before choosing Salsa.
@@ -169,3 +169,13 @@ Base `0118e8f2`. [Call plans](../crates/floe-core/src/lowering.rs) · [matches](
 - [x] Core and codegen: 1,972 passed. LSP: 298 passed. `bun run verify`: 103 passed. Lowered the emitted TypeScript diagnostic allowance from 25 to 10.
 
 Strict probe: **29 passed, 5 failed** across 34 selected contracts. The remaining release blockers are `Array.take` count checking, Option absence equality, and validation of literal membership, nested nominal fields/cycles and function signatures. Task 07 starts with an Oxc vertical slice; compare strict TypeScript, runtime results and source locations against these fixtures.
+
+## Task 07 · Oxc backend
+
+- [x] **E5:** Pin Oxc 0.129.0. Construct TS nodes directly from the typed program and lowering plans. Oxc and Floe both use half-open UTF-8 byte spans; keep the original source for mapping.
+- [x] **CLI:** `floe build --backend oxc` works for file, directory, stdout and stdin. No `@ts-nocheck` or implicit fallback. Legacy is still selectable and remains the default.
+- [x] **Strict consumers:** `crates/floe-cli/tests/build_interop/oxc.rs` runs official TypeScript and Node. Oxc isolated declarations and TSRS declarations agree for an annotated generic export and tagged union; a negative consumer rejects bad arguments and return assignments. Use explicit export annotations: isolated emission cannot infer arbitrary function bodies.
+- [x] **Behavior:** Compare named imports, reserved field names, records, variants, guards and Result propagation against legacy. For primitive Option equality follow the spec: `null` and `undefined` both mean absence, unlike legacy.
+- [x] **Mapping:** Compose the inline TS → Floe map with the JS → TS map in the test. Node reports the original `unreachable` at `main.fl:3:5` after non-ASCII input. Standalone `tsc` does not compose input maps.
+
+Not full parity: JSX, runtime validation, traits, guarded foreign calls, partial application, structural equality and branch-local early returns are outside this slice and report E059. Keep legacy until those paths have equivalent tests. For Task 08, cover imported generic instantiation: an imported `identity<T>(value: T) -> T` inside `Count(identity(n))` currently reports E001 (`number` expected, `T` found) before either backend runs.

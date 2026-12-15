@@ -7,6 +7,8 @@ use std::process::{Command, Output};
 
 #[path = "build_interop/effects.rs"]
 mod effects;
+#[path = "build_interop/oxc.rs"]
+mod oxc;
 #[path = "build_interop/returns.rs"]
 mod returns;
 #[path = "build_interop/semantics.rs"]

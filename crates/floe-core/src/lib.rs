@@ -1,4 +1,5 @@
 pub mod analyse;
+pub mod backend;
 pub mod build;
 pub mod checker;
 pub mod codegen;

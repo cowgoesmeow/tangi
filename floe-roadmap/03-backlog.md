@@ -70,12 +70,12 @@ Each task is intended to be a reviewable issue/PR or small PR series. P0 means r
 ## 07 — Oxc AST backend vertical slice and migration (P0, 5–10 days)
 **Dependencies:** 05–06 for full migration; E5 earlier. **Areas:** backend, CLI, source maps.
 
-- [ ] Execute E5; pin compatible Oxc crates.
-- [ ] Implement backend trait and experimental `--backend oxc` alongside legacy.
-- [ ] Start with literals, functions, records, ADTs, imports and simple control flow; expand to supported subset.
-- [ ] Print TS with Oxc, optionally transform JS; check generated TS independently.
-- [ ] Map spans to original Floe and verify runtime stack traces.
-- [ ] Compare behavior (not exact output text) with legacy for correct fixtures; use spec as oracle where legacy is buggy.
+- [x] Execute E5; pin compatible Oxc crates.
+- [x] Implement backend trait and experimental `--backend oxc` alongside legacy.
+- [x] Start with literals, functions, records, ADTs, imports and simple control flow; expand to supported subset.
+- [x] Print TS with Oxc, optionally transform JS; check generated TS independently.
+- [x] Map spans to original Floe and verify runtime stack traces.
+- [x] Compare behavior (not exact output text) with legacy for correct fixtures; use spec as oracle where legacy is buggy.
 
 **Done:** supported fixtures pass strict TS validation with no suppression and runtime tests. Unsupported constructs fail explicitly; legacy remains selectable until parity is proven. [#1490](https://github.com/floeorg/floe/issues/1490), [#1589](https://github.com/floeorg/floe/issues/1589).
 
