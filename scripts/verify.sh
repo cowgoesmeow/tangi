@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 0 semantic fixtures and the independent legacy TypeScript ratchet.
+# Local semantic contracts and strict checks of generated TypeScript.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$PWD/node_modules/.bin:$PATH"
@@ -26,7 +26,7 @@ verify() {
     "${tests[@]}" -p floe-core --test "$suite"
   done
 
-  echo 'Legacy examples: compare per-code counts, independently of strict fixtures.'
+  echo 'Checking generated example bodies with strict TypeScript.'
   cargo build --locked --profile ci -p floe
   scripts/typecheck-emitted.sh "$CARGO_TARGET_DIR/ci/floe"
 }

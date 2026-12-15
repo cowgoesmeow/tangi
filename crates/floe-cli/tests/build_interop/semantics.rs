@@ -99,6 +99,31 @@ console.log(JSON.stringify([run(receiver), calls]));
 }
 
 #[test]
+fn trait_factories_keep_the_data_and_bound_methods() {
+    let dir = fixture(&[(
+        "main.fl",
+        r#"
+export type Item = { price: number }
+trait Discount {
+    let after(self, amount: number) -> number
+}
+impl Discount for Item {
+    let after(self, amount: number) -> number = { self.price - amount }
+}
+"#,
+    )]);
+    compile(dir.path(), "main.fl");
+    let output = run_checked(
+        dir.path(),
+        r#"
+import { Item__make } from './main';
+const item = Item__make({price: 9});
+const after: (amount: number) => number = item.after;
+console.log(item.price, after(4));"#,
+    );
+    assert_eq!(output.trim(), "9 5");
+}
+#[test]
 fn option_equality_compares_absence_not_foreign_sentinels() {
     let dir = fixture(&[(
         "main.fl",

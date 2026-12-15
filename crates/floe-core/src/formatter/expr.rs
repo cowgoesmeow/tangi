@@ -1382,10 +1382,9 @@ impl Formatter<'_> {
             }
         }
         parts.push(pretty::str(">"));
-        let value_child = node.children().find(|c| c.kind() != SyntaxKind::TYPE_EXPR);
-        if let Some(value) = value_child {
+        if self.has_token(node, SyntaxKind::L_PAREN) {
             parts.push(pretty::str("("));
-            parts.push(self.fmt_node(&value));
+            parts.push(self.fmt_expr_after_keyword(node, SyntaxKind::L_PAREN));
             parts.push(pretty::str(")"));
         }
         pretty::concat(parts)

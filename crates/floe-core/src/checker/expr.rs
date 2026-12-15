@@ -68,16 +68,6 @@ fn fp_then_bare(fp: Option<&str>) -> impl Iterator<Item = String> + use<'_> {
 
 use super::type_compat::foreign_base;
 
-/// When a destructured param's type is unresolved, use heuristics for known field names.
-/// The "error" field maps to Error because Floe's error-handling callbacks (use blocks,
-/// fallbackRender) destructure `{ error }`.
-fn unresolved_field_heuristic_type(name: &str) -> Type {
-    match name {
-        type_layout::ERROR_FIELD => Type::Named(type_layout::TYPE_ERROR.to_string()),
-        _ => Type::Unknown,
-    }
-}
-
 /// Parse a Foreign type string like "Context<AuthContextValue>" into
 /// ("Context", ["AuthContextValue"]). Returns None if no generics.
 fn parse_foreign_generics(s: &str) -> Option<(String, Vec<String>)> {
@@ -3611,21 +3601,15 @@ impl Checker {
                             });
                         self.env.define_with_span(f.bound_name(), field_ty, span);
                     }
-                } else if type_is_unresolved {
-                    // Type not yet resolved (e.g. untyped arrow param, foreign type).
-                    // Infer Error for the "error" field since Floe's error-handling
-                    // callbacks (use blocks, fallbackRender) destructure { error }.
-                    for f in fields {
-                        let field_ty = unresolved_field_heuristic_type(f.field.as_str());
-                        self.env.define_with_span(f.bound_name(), field_ty, span);
-                    }
                 } else {
-                    self.emit_error(
-                        format!("cannot destructure parameter of type `{ty}`"),
-                        span,
-                        ErrorCode::TypeMismatch,
-                        "destructuring requires a record type".to_string(),
-                    );
+                    if !type_is_unresolved {
+                        self.emit_error(
+                            format!("cannot destructure parameter of type `{ty}`"),
+                            span,
+                            ErrorCode::TypeMismatch,
+                            "destructuring requires a record type".to_string(),
+                        );
+                    }
                     for f in fields {
                         self.env
                             .define_with_span(f.bound_name(), Type::Unknown, span);
@@ -3638,18 +3622,15 @@ impl Checker {
                         self.env
                             .define_with_span(field, inner.as_ref().clone(), span);
                     }
-                } else if type_is_unresolved {
-                    for field in fields {
-                        let field_ty = unresolved_field_heuristic_type(field);
-                        self.env.define_with_span(field, field_ty, span);
-                    }
                 } else {
-                    self.emit_error(
-                        format!("cannot array-destructure parameter of type `{ty}`"),
-                        span,
-                        ErrorCode::TypeMismatch,
-                        "array destructuring requires an array type".to_string(),
-                    );
+                    if !type_is_unresolved {
+                        self.emit_error(
+                            format!("cannot array-destructure parameter of type `{ty}`"),
+                            span,
+                            ErrorCode::TypeMismatch,
+                            "array-destructuring requires an array type".to_string(),
+                        );
+                    }
                     for field in fields {
                         self.env.define_with_span(field, Type::Unknown, span);
                     }

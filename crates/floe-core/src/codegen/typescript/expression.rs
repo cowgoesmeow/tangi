@@ -232,7 +232,7 @@ impl<'a> TypeScriptGenerator<'a> {
                     if args.is_empty() && !fields.is_empty() && spread.is_none() {
                         return self.emit_variant_constructor_fn(tag, fields);
                     }
-                    let mut docs = vec![pretty::str(format!("{{ {TAG_FIELD}: \"{tag}\""))];
+                    let mut docs = vec![pretty::str(format!("{{ {TAG_FIELD}: \"{tag}\" as const"))];
                     if let Some(value) = spread {
                         docs.push(pretty::str(", ..."));
                         docs.push(self.emit_expr(value));
@@ -360,7 +360,9 @@ impl<'a> TypeScriptGenerator<'a> {
 
         let mut docs = vec![pretty::str("{ ")];
         if is_variant {
-            docs.push(pretty::str(format!("{TAG_FIELD}: \"{type_name}\"")));
+            docs.push(pretty::str(format!(
+                "{TAG_FIELD}: \"{type_name}\" as const"
+            )));
             if !args.is_empty() || spread.is_some() {
                 docs.push(pretty::str(", "));
             }
@@ -439,7 +441,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 .is_some_and(|(union_name, _)| union_name == type_name)
             && checker_agrees(ty, &GlobalName::Variant { union: type_name })
         {
-            return pretty::str(format!("{{ {TAG_FIELD}: \"{field}\" }}"));
+            return pretty::str(format!("{{ {TAG_FIELD}: \"{field}\" as const }}"));
         }
         // Tuple index: pair.0 → pair[0]
         if field.chars().all(|c| c.is_ascii_digit()) {
@@ -501,7 +503,7 @@ impl<'a> TypeScriptGenerator<'a> {
             .map(|f| format!(", {f}"))
             .collect::<String>();
         pretty::str(format!(
-            "({params}) => ({{ {TAG_FIELD}: \"{variant_name}\"{fields} }})"
+            "({params}) => ({{ {TAG_FIELD}: \"{variant_name}\" as const{fields} }})"
         ))
     }
 

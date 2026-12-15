@@ -26,7 +26,7 @@ Example semantic fixture (pseudocode; adapt to frozen syntax): a foreign functio
 
 1. `cargo fmt`, Clippy, Rust tests, existing CLI/LSP/grammar jobs.
 2. Compiler semantic fixtures (positive, negative, runtime); fuzz smoke seeds.
-3. Generated TS check with strict official compiler and no `@ts-nocheck`; ratchet existing legacy baseline separately, require zero for supported new backend.
+3. Check all generated example bodies and new fixtures with strict official TypeScript, no `@ts-nocheck` and zero diagnostics.
 4. TSRS/reference differential suite, version-pinned; test snapshots and virtual files.
 5. Mixed project build and consumer declaration checking; Node and Bun runtime tests.
 6. Clean vs incremental comparison and output containment tests.

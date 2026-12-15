@@ -21,7 +21,7 @@ type User = { name: string; age: number };
 export function User__display(self: User): string {
   return `${self.name} (${self.age})`;
 }
-export function User__make(__data: User): User {
+export function User__make(__data: User) {
   return {
     ...__data,
     display: () => User__display(__data),

@@ -17,6 +17,16 @@ fn format_const() {
 }
 
 #[test]
+fn format_parse_preserves_direct_arguments_and_pipe_shorthand() {
+    for value in ["input", "42", r#""text""#, "input.value", "read()"] {
+        let source = format!("let parsed = parse<string>({value})");
+        assert_fmt(&source, &source);
+    }
+    let pipe = "let parsed = input |> parse<string>";
+    assert_fmt(pipe, pipe);
+}
+
+#[test]
 fn format_const_typed() {
     assert_fmt("let x:number = 42", "let x: number = 42");
 }

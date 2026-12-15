@@ -410,9 +410,8 @@ impl<'a> TypeScriptGenerator<'a> {
             pretty::str(&factory_name),
             pretty::str("(__data: "),
             self.emit_type_expr(type_expr),
-            pretty::str("): "),
-            self.emit_type_expr(type_expr),
-            pretty::str(" {"),
+            // Infer the returned data plus bound methods, not just the input type.
+            pretty::str(") {"),
         ];
 
         let mut inner = vec![pretty::line(), pretty::str("return {")];

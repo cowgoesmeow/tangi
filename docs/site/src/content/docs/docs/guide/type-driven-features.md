@@ -36,6 +36,8 @@ match data |> parse<User> {
 }
 ```
 
+A callback field named `error` can hold any thrown value. If its type is unknown, check it with `parse<{ message: string }>(error)` before reading the message, and handle `Err` for other values.
+
 ### What it checks
 
 For `type User = { name: string, age: number }`, `parse<User>(json)` evaluates `json` once. It requires a record with its own string `name` and numeric `age`. Extra fields are allowed. A missing field, an inherited required field, or a string such as `"30"` in place of a number returns `Err`.

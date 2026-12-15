@@ -1558,7 +1558,7 @@ type Filter = | All | Active | Completed
 let _f = Filter.All
 "#,
     );
-    assert!(result.contains(r#"{ __tag: "All" }"#));
+    assert!(result.contains(r#"{ __tag: "All" as const }"#));
 }
 
 #[test]
@@ -1581,7 +1581,7 @@ let _f = Validation
 "#,
     );
     assert!(
-        result.contains(r#"(errors) => ({ __tag: "Validation", errors })"#),
+        result.contains(r#"(errors) => ({ __tag: "Validation" as const, errors })"#),
         "got: {result}"
     );
 }
@@ -1594,7 +1594,10 @@ type Filter = | All | Active | Completed
 let _f = All
 "#,
     );
-    assert!(result.contains(r#"{ __tag: "All" }"#), "got: {result}");
+    assert!(
+        result.contains(r#"{ __tag: "All" as const }"#),
+        "got: {result}"
+    );
     assert!(
         !result.contains("->"),
         "should not emit arrow function, got: {result}"
@@ -1612,7 +1615,7 @@ let _f = SaveError.Validation
 "#,
     );
     assert!(
-        result.contains(r#"(errors) => ({ __tag: "Validation", errors })"#),
+        result.contains(r#"(errors) => ({ __tag: "Validation" as const, errors })"#),
         "got: {result}"
     );
 }
@@ -1628,7 +1631,7 @@ let _e = Validation(message: "bad")
 "#,
     );
     assert!(
-        result.contains(r#"{ __tag: "Validation", message: "bad" }"#),
+        result.contains(r#"{ __tag: "Validation" as const, message: "bad" }"#),
         "got: {result}"
     );
 }
@@ -1644,7 +1647,7 @@ let _f = Rect
 "#,
     );
     assert!(
-        result.contains(r#"(width, height) => ({ __tag: "Rect", width, height })"#),
+        result.contains(r#"(width, height) => ({ __tag: "Rect" as const, width, height })"#),
         "got: {result}"
     );
 }
@@ -3143,7 +3146,7 @@ export let f(Red: number) -> number = { Red + 1 }
         "the parameter shadows the variant, so the parameter must be emitted, got: {result}"
     );
     assert!(
-        !result.contains("__tag: \"Red\" } + 1"),
+        !result.contains("__tag: \"Red\" as const } + 1"),
         "the variant must not be emitted where the checker read the parameter, got: {result}"
     );
 }
@@ -3157,7 +3160,7 @@ export let f() -> Color = { Red }
 "#,
     );
     assert!(
-        result.contains("{ __tag: \"Red\" }"),
+        result.contains("{ __tag: \"Red\" as const }"),
         "an unshadowed unit variant must still emit its tag, got: {result}"
     );
 }
@@ -3351,7 +3354,7 @@ export let name(s: string) -> string = { `hi ${s}` }
 "#,
     );
     assert!(
-        result.contains("return { __tag: \"Red\" };"),
+        result.contains("return { __tag: \"Red\" as const };"),
         "the variant must keep its own type across a later interpolation, got: {result}"
     );
 }

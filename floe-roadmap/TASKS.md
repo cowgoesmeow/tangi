@@ -73,7 +73,7 @@ Run the following on the pinned checkout. Record exact commands, exit codes, tes
 | Editor | `python3 -m pytest tests/lsp/ --floe-bin=./target/ci/floe -v --tb=short` |
 | Grammar | In `editors/tree-sitter-floe`, run `tree-sitter generate`, compare `src/` with the checkout including `parser.c`, then `tree-sitter test`. |
 | Examples | For `todo-app`, `store` and `hono-api`, run `fmt --check`, then `check`, then `build src/` from each example directory using the absolute binary path. Run `bun check --no-script` in store and todo-app. |
-| Emitted bodies | `./scripts/typecheck-emitted.sh ./target/ci/floe` — retain per-code counts and differences. The [checked-in allowance](../scripts/typecheck-emitted-baseline.txt) is 25 diagnostics across six codes, **not a fresh result**. Do not regenerate it to make a run pass. |
+| Emitted bodies | `./scripts/typecheck-emitted.sh ./target/ci/floe` — the original allowance was 25 diagnostics across six codes. Task 17 replaces the ratchet with a zero-diagnostic gate. |
 
 - [x] Publish [commands, inputs and results](01b-baseline.md) for `e2c96a1f506a`. All 25 gates passed; official `tsc` still reports the 25 inherited diagnostics.
 - [x] Repeat `e2c96a1f506a` from a [clean checkout](01b-baseline.md). Identical outcomes, test counts, per-code diagnostics, grammar and production bundles.
@@ -112,7 +112,7 @@ After [setup](#01a--freeze-the-inputs), run **`bun run verify`** from the root. 
 
 - [x] Clean replay of snapshot `4c2af7b0` after frozen installation: 70 passed, none skipped (9 interop, 17 other CLI, 32 diagnostics, 7 runtime, 5 npm resolution). Six passes mean the [known signatures](#01d--characterize-six-suspected-regressions) still reproduce. Each suite must select tests.
 - [x] Disposable checkout: injecting TS2322 in a strict driver, returning a constant from the counter, and changing the guard trace caused three failures. Simulating a single effect produced `[5,[4]]` and failed the stale signature. Replacing it with the intended assertion and dropping `known_` restored green. No simulation was retained. An empty nextest selection failed.
-- [x] The [legacy ratchet](../scripts/typecheck-emitted.sh) matched [25 diagnostics across six codes](../scripts/typecheck-emitted-baseline.txt). New supported fixtures get no allowance. After a decrease run `scripts/typecheck-emitted.sh --update-baseline target/ci/floe`; increases are rejected even during updates. [Isolated tests](../scripts/test-typecheck-emitted.sh) exercised reduction to zero, a new diagnostic, a failed build and invalid TypeScript configuration.
+- [x] The original ratchet matched 25 diagnostics across six codes. Task 17 retired the allowances and [tests the strict gate](../scripts/test-typecheck-emitted.sh) against source, consumer, build and configuration failures.
 
 ## Task 02 · TSRS session and virtual projects
 
@@ -226,4 +226,4 @@ Local gate: `bun install --frozen-lockfile`, then `bun run dist:verify`. No regi
 ## Phase 7 · Personal stable
 
 - [x] **16 · Semantic conformance.** Base `f1927c18`. [CLI contracts](../crates/floe-cli/tests/build_interop.rs) require a diagnostic instead of a recursive alias crash, reject invalid pipe arguments at their source, compare Option absence consistently and [validate nested records and literals](../crates/floe-cli/tests/build_interop/semantics.rs). Unsupported validators must fail before emission. `bun run verify`: 128 passed without a separate target mode. 1,019 focused core and snapshot tests and 310 LSP tests passed. All three examples built. Store list and detail responses now construct tagged IDs from numbers; verified live navigation and two distinct cart entries. The emitted TypeScript baseline fell from 10 to 8.
-- [ ] **17 · Generated TypeScript.** Eliminate the remaining [example diagnostics](../scripts/typecheck-emitted-baseline.txt) without weakening strict checks.
+- [x] **17 · Generated TypeScript.** Base `cd95b1e2`. The [strict gate](../scripts/typecheck-emitted.sh) now checks fresh output and handwritten consumers together. All three examples pass with zero diagnostics, down from eight in generated bodies. Removed the allowance file and update mode. Preserved literal tags, inferred trait factory methods, validated unknown boundary errors, fixed `parse<T>(value)` formatting and used registered product routes. `bun run verify`: 129 passed. 1,159 focused core and snapshot tests and 311 LSP tests passed. Both React apps passed Bun checks and Vite builds; verified product navigation and the error fallback in Chrome.

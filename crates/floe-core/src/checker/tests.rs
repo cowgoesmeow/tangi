@@ -4599,6 +4599,21 @@ let _test() ={
     );
 }
 
+#[test]
+fn unresolved_destructuring_does_not_infer_error_by_name() {
+    for arg in ["{ error }", "(error, other)"] {
+        let diagnostics = check(&format!("let _read = ({arg}) -> error.message"));
+        assert!(
+            has_error(&diagnostics, ErrorCode::AccessOnUnknown),
+            "{diagnostics:?}"
+        );
+    }
+    let typed = check(
+        "type Failure = { error: Error }\nlet _read({ error }: Failure) -> string = { error.message }",
+    );
+    assert!(error_messages(&typed).is_empty(), "{typed:?}");
+}
+
 // ── Partial application with _ placeholder ──────────────────
 
 #[test]

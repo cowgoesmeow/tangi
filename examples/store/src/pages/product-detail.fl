@@ -5,6 +5,7 @@ import trusted { Link } from "@tanstack/react-router"
 import { Product, ProductId, Review, Discountable } from "../types"
 import { for Product, formatPrice } from "../product"
 import { fetchProduct } from "../api"
+import { errorMessage } from "../errors"
 
 // ── Prop types ─────────────────────────────────────────
 
@@ -217,7 +218,7 @@ export let ProductDetailPage(props: ProductDetailProps) -> JSX.Element = {
                         <div
                             className="rounded-lg border border-red-900/50 bg-red-950/30 p-6 text-center"
                         >
-                            <p className="mb-3 text-red-400">{`Failed to load product: ${error.message}`}</p>
+                            <p className="mb-3 text-red-400">{`Failed to load product: ${errorMessage(error)}`}</p>
                             <button
                                 onClick={resetErrorBoundary}
                                 className="rounded bg-red-600 px-4 py-2 text-sm text-white hover:bg-red-500"

@@ -85,8 +85,14 @@ fn exported_adt_and_newtype_layout_survives_nested_module_paths() {
             r#"
 export type Token = Token(string)
 export type Event = | Idle | Message(string) | Pair(number, boolean)
-export let token() -> Token = { Token("id") }
-export let idle() -> Event = { Idle }
+export let token() -> Token = {
+    let id = Token("id")
+    id
+}
+export let idle() -> Event = {
+    let event = Idle
+    event
+}
 export let message() -> Event = { Message("hi") }
 export let pair() -> Event = { Pair(3, false) }
 "#,
