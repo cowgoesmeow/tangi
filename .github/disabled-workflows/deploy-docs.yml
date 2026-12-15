@@ -22,15 +22,17 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: 22
+          node-version-file: .node-version
 
-      - name: Install pnpm
-        run: npm install -g pnpm
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.5"
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
         with:
-          toolchain: "1.94.0"
+          toolchain: "1.100.1"
           targets: wasm32-unknown-unknown
 
       - name: Cache Rust
@@ -43,14 +45,14 @@ jobs:
         run: wasm-pack build crates/floe-wasm --target web --out-dir ../../docs/site/public/playground/pkg
 
       - name: Install dependencies
-        run: pnpm install
+        run: bun install --frozen-lockfile --linker hoisted
 
       - name: Build site
         working-directory: docs/site
-        run: npx astro build
+        run: bunx --no-install astro build
 
       - name: Deploy to Cloudflare Pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler pages deploy docs/site/dist --project-name=floe-site
+        run: bunx wrangler@4.173.1 pages deploy docs/site/dist --project-name=floe-site

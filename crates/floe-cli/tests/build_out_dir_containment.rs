@@ -80,6 +80,20 @@ fn list_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
+fn hoisted_dependencies_do_not_move_output_out_of_the_package() {
+    let tree = Tree::new();
+    let root = tree.root.path();
+    std::fs::create_dir(root.join("node_modules")).unwrap();
+    std::fs::write(tree.app().join("package.json"), "{}").unwrap();
+
+    let (ok, _, stderr) = run_floe(&tree.app(), &["build", "src"]);
+    assert!(ok, "{stderr}");
+    assert!(tree.app().join(".floe/src/todo.ts").is_file());
+    assert!(tree.app().join(".floe/src/todo.d.fl.ts").is_file());
+    assert!(!root.join(".floe").exists());
+}
+
+#[test]
 fn a_build_from_a_sibling_directory_writes_nothing_into_the_source_tree() {
     let tree = Tree::new();
     let before = list_files(&tree.app());
@@ -130,8 +144,8 @@ fn an_emit_stdout_build_from_a_sibling_directory_writes_no_declarations_beside_t
     );
 
     assert!(
-        stdout.contains("Todo"),
-        "the command must still print the compiled TypeScript, got: {stdout}"
+        stdout.is_empty(),
+        "a failed build must not publish TypeScript, got: {stdout}"
     );
     assert!(
         !ok,

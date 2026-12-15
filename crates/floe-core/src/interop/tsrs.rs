@@ -1,9 +1,9 @@
-//! tsgo-based type resolution for npm imports.
+//! tsrs-based type resolution for npm imports.
 //!
 //! Resolves import types by:
-//! 1. Running a probe file through tsgo for call-site type resolution
+//! 1. Running a probe file through tsrs for call-site type resolution
 //! 2. Parsing .d.ts / .ts files directly for type definitions
-//! 3. Querying tsgo LSP (hover) for richer type resolution
+//! 3. Querying tsrs LSP (hover) for richer type resolution
 
 pub(crate) mod probe_gen;
 #[cfg(feature = "native")]
@@ -27,13 +27,13 @@ use super::package_exports::find_package_dts;
 
 use probe_gen::generate_probe;
 #[cfg(feature = "native")]
-pub use probe_run::is_tsgo_available;
+pub use probe_run::is_tsrs_available;
 #[cfg(feature = "native")]
-use probe_run::{create_probe_dir, run_tsgo};
+use probe_run::{create_probe_dir, run_tsrs};
 use specifier_map::build_specifier_map;
 
-/// Result of resolving TypeScript imports via tsgo.
-pub struct TsgoResult {
+/// Result of resolving TypeScript imports via tsrs.
+pub struct TsrsResult {
     /// Resolved exports per import specifier.
     pub exports: HashMap<String, Vec<DtsExport>>,
     /// Generic type parameter metadata (name + optional default) collected
@@ -43,8 +43,8 @@ pub struct TsgoResult {
     /// `interface Context<E = Env, P = any, I = {}>`.
     pub generic_param_defs: HashMap<String, Vec<super::dts::GenericParamInfo>>,
     /// Import sources that resolve to `.ts`/`.tsx` files but could not be
-    /// resolved because tsgo is not installed.
-    pub ts_imports_missing_tsgo: HashSet<String>,
+    /// resolved because tsrs is not installed.
+    pub ts_imports_missing_tsrs: HashSet<String>,
     /// npm imports whose package is not installed, as `import specifier
     /// → package name`. The checker turns each one into E013. A package
     /// that is installed but ships no declarations never lands here: it
@@ -52,16 +52,16 @@ pub struct TsgoResult {
     pub missing_npm_packages: HashMap<String, String>,
 }
 
-/// Resolves npm import types using probes, DTS parsing, and tsgo LSP.
-pub struct TsgoResolver {
+/// Resolves npm import types using probes, DTS parsing, and tsrs LSP.
+pub struct TsrsResolver {
     project_dir: PathBuf,
     cache: HashMap<u64, Vec<DtsExport>>,
     /// None = not attempted, Some(None) = failed, Some(Some(_)) = ready
     #[cfg(feature = "native")]
-    lsp_client: Option<Option<super::tsgo_lsp::TsgoLspClient>>,
+    lsp_client: Option<Option<super::tsrs_lsp::TsrsLspClient>>,
 }
 
-impl TsgoResolver {
+impl TsrsResolver {
     pub fn new(project_dir: &Path) -> Self {
         Self {
             project_dir: project_dir.to_path_buf(),
@@ -71,15 +71,15 @@ impl TsgoResolver {
         }
     }
 
-    /// Get or initialize the LSP client lazily. Returns None if tsgo is
+    /// Get or initialize the LSP client lazily. Returns None if tsrs is
     /// unavailable (only attempts initialization once).
     #[cfg(feature = "native")]
-    fn lsp_client(&mut self) -> Option<&mut super::tsgo_lsp::TsgoLspClient> {
+    fn lsp_client(&mut self) -> Option<&mut super::tsrs_lsp::TsrsLspClient> {
         if self.lsp_client.is_none() {
-            let result = match super::tsgo_lsp::TsgoLspClient::new(&self.project_dir) {
+            let result = match super::tsrs_lsp::TsrsLspClient::new(&self.project_dir) {
                 Ok(client) => Some(client),
                 Err(e) => {
-                    eprintln!("[floe] tsgo LSP: {e}");
+                    eprintln!("[floe] tsrs LSP: {e}");
                     None
                 }
             };
@@ -89,27 +89,27 @@ impl TsgoResolver {
     }
 
     /// Resolve npm and local TypeScript imports in a program by generating a
-    /// probe file, running tsgo, and parsing the output `.d.ts`.
+    /// probe file, running tsrs, and parsing the output `.d.ts`.
     ///
     /// `source_dir` is the directory of the `.fl` file being compiled, used to
     /// resolve relative imports to local `.ts`/`.tsx` files.
     ///
-    /// Returns a [`TsgoResult`] with resolved exports and any `.ts` imports
-    /// that could not be resolved because tsgo is not installed.
+    /// Returns a [`TsrsResult`] with resolved exports and any `.ts` imports
+    /// that could not be resolved because tsrs is not installed.
     pub fn resolve_imports(
         &mut self,
         program: &Program,
         resolved_imports: &HashMap<String, crate::resolve::ResolvedImports>,
         source_dir: &Path,
         tsconfig_paths: &crate::resolve::TsconfigPaths,
-    ) -> TsgoResult {
+    ) -> TsrsResult {
         #[cfg(not(feature = "native"))]
         {
             let _ = (program, resolved_imports, source_dir, tsconfig_paths);
-            return TsgoResult {
+            return TsrsResult {
                 exports: HashMap::new(),
                 generic_param_defs: HashMap::new(),
-                ts_imports_missing_tsgo: HashSet::new(),
+                ts_imports_missing_tsrs: HashSet::new(),
                 missing_npm_packages: HashMap::new(),
             };
         }
@@ -120,7 +120,7 @@ impl TsgoResolver {
                 find_relative_ts_imports(program, resolved_imports, source_dir, tsconfig_paths);
 
             // Which npm packages are simply not installed. This reads the
-            // filesystem only, so it holds whether or not tsgo runs, and it
+            // filesystem only, so it holds whether or not tsrs runs, and it
             // is the compiler's half of E013 (#1465).
             let missing_npm_packages = super::packages::find_missing_packages(
                 program,
@@ -130,18 +130,19 @@ impl TsgoResolver {
                 &self.project_dir,
             );
 
-            // When .ts/.tsx imports exist and tsgo is not available, still
-            // resolve npm imports (which use .d.ts and don't need tsgo) but
+            // When .ts/.tsx imports exist and tsrs is not available, still
+            // resolve npm imports (which use .d.ts and don't need tsrs) but
             // record the .ts sources so the checker can emit a hard error.
-            let missing_tsgo: HashSet<String> = if !ts_imports.is_empty() && !is_tsgo_available() {
-                ts_imports.keys().cloned().collect()
-            } else {
-                HashSet::new()
-            };
+            let missing_tsrs: HashSet<String> =
+                if !ts_imports.is_empty() && !is_tsrs_available(&self.project_dir) {
+                    ts_imports.keys().cloned().collect()
+                } else {
+                    HashSet::new()
+                };
 
-            // Exclude .ts imports from probe when tsgo is unavailable — the
+            // Exclude .ts imports from probe when tsrs is unavailable — the
             // probe file would reference them and fail to compile.
-            let effective_ts_imports = if missing_tsgo.is_empty() {
+            let effective_ts_imports = if missing_tsrs.is_empty() {
                 &ts_imports
             } else {
                 &HashMap::new()
@@ -156,17 +157,17 @@ impl TsgoResolver {
             // lists (e.g. Hono's `Context<E = Env, P extends string = any,
             // I extends Input = {}>`).
             let generic_param_defs = self.collect_generic_param_defs(program, resolved_imports);
-            TsgoResult {
+            TsrsResult {
                 exports: result,
                 generic_param_defs,
-                ts_imports_missing_tsgo: missing_tsgo,
+                ts_imports_missing_tsrs: missing_tsrs,
                 missing_npm_packages,
             }
         }
     }
 
     /// Collect generic type parameter defaults (e.g. `E = Env`) from every
-    /// npm package .d.ts referenced by the program. tsgo's probe output
+    /// npm package .d.ts referenced by the program. tsrs's probe output
     /// loses original interface declarations, so we re-read the source
     /// .d.ts for each specifier and collect defaults directly.
     #[cfg(feature = "native")]
@@ -228,15 +229,15 @@ impl TsgoResolver {
         let tmp = match create_probe_dir(&self.project_dir, &probe, ts_imports) {
             Ok(dir) => dir,
             Err(e) => {
-                eprintln!("[floe] tsgo: failed to create probe dir: {e}");
+                eprintln!("[floe] tsrs: failed to create probe dir: {e}");
                 return HashMap::new();
             }
         };
 
-        let dts_content = match run_tsgo(tmp.path()) {
+        let dts_content = match run_tsrs(&self.project_dir, tmp.path()) {
             Ok(content) => content,
             Err(e) => {
-                eprintln!("[floe] tsgo: {e}");
+                eprintln!("[floe] tsrs: {e}");
                 return HashMap::new();
             }
         };
@@ -248,12 +249,12 @@ impl TsgoResolver {
         let mut exports = match parse_dts_exports_with_import_sources(&dts_content) {
             Ok(exports) => exports,
             Err(e) => {
-                eprintln!("[floe] tsgo: failed to parse output: {e}");
+                eprintln!("[floe] tsrs: failed to parse output: {e}");
                 return HashMap::new();
             }
         };
 
-        // tsgo emits cross-module type alias references as
+        // tsrs emits cross-module type alias references as
         // `import("pkg").AliasName<args>`. `parse_dts_exports_from_str`
         // encodes the source module into the name so we can resolve those
         // references here by parsing each referenced package's `.d.ts` for
@@ -277,7 +278,7 @@ impl TsgoResolver {
         for export in exports.iter() {
             collect_referenced_modules(&export.ts_type, &mut referenced);
         }
-        // Fast path: tsgo output had no `import("pkg").X` references, so
+        // Fast path: tsrs output had no `import("pkg").X` references, so
         // parse_dts_exports_from_str never encoded a sentinel and no
         // expansion or stripping is needed.
         if referenced.is_empty() {
@@ -346,7 +347,7 @@ impl TsgoResolver {
         self.enhance_with_lsp(result, program, ts_imports);
 
         // Enhance per-field probes from object destructuring that resolved to `any`.
-        // When tsgo can't resolve a complex generic return type, fall back to
+        // When tsrs can't resolve a complex generic return type, fall back to
         // resolving the function's return type via LSP and extracting fields.
         self.enhance_object_destructure_probes(result, program, ts_imports);
 
@@ -577,7 +578,7 @@ impl TsgoResolver {
 
             // Extract field types from the return type.
             // If the return type is a named/generic type (not inline object),
-            // run a secondary tsgo probe with the import + field accesses to expand it.
+            // run a secondary tsrs probe with the import + field accesses to expand it.
             let owned_field_types: HashMap<&str, TsType> = match &ret_export.ts_type {
                 TsType::Object(fields) => fields
                     .iter()
@@ -696,7 +697,7 @@ impl TsgoResolver {
 }
 
 /// Parse a hover text string from the LSP into a TsType.
-/// Best-effort — hover format may vary across tsgo versions.
+/// Best-effort — hover format may vary across tsrs versions.
 /// Currently handles: `function ...`, `type X = ...`, `const x: Type`.
 #[cfg(feature = "native")]
 fn parse_hover_to_tstype(hover: &str) -> Option<TsType> {
@@ -792,9 +793,9 @@ let (count, setCount) = useState(0)"#;
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
 
         assert!(probe.contains("import { useState } from \"react\";"));
-        // Tuple binding: destructures into _r0_0, _r0_1
         assert!(probe.contains("_tmp0 = useState(0);"));
-        assert!(probe.contains("export let [_r0_0, _r0_1] = _tmp0;"));
+        assert!(probe.contains("export let _r0_0 = _tmp0[0];"));
+        assert!(probe.contains("export let _r0_1 = _tmp0[1];"));
     }
 
     #[test]
@@ -808,7 +809,6 @@ let (todos, setTodos) = useState<Array<Todo>>([])"#;
         assert!(probe.contains("import { useState } from \"react\";"));
         assert!(probe.contains("type Todo = {"));
         assert!(probe.contains("_tmp0 = useState<Array<Todo>>([]);"));
-        assert!(probe.contains("export let [_r0_0, _r0_1] = _tmp0;"));
     }
 
     #[test]
@@ -855,13 +855,11 @@ let (count, setCount) = useState(0)"#;
         }
     }
 
+    #[cfg(feature = "native")]
     #[test]
     fn resolve_imports_with_real_react() {
-        // Integration test: requires node_modules with react installed
-        let todo_app_dir =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/todo-app");
-        if !todo_app_dir.join("node_modules").is_dir() {
-            eprintln!("Skipping: no node_modules in todo-app");
+        let project = crate::find_project_dir(Path::new(env!("CARGO_MANIFEST_DIR")));
+        if !is_tsrs_available(&project) || !project.join("node_modules/@types/react").is_dir() {
             return;
         }
 
@@ -874,7 +872,7 @@ let (input, setInput) = useState("")
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
         eprintln!("PROBE:\n{probe}");
-        let mut resolver = TsgoResolver::new(&todo_app_dir);
+        let mut resolver = TsrsResolver::new(&project);
         let result = resolver.resolve_imports(
             &program,
             &HashMap::new(),
@@ -883,7 +881,7 @@ let (input, setInput) = useState("")
         );
 
         eprintln!(
-            "tsgo result keys: {:?}",
+            "tsrs result keys: {:?}",
             result.exports.keys().collect::<Vec<_>>()
         );
         if let Some(react_exports) = result.exports.get("react") {
@@ -895,12 +893,15 @@ let (input, setInput) = useState("")
                 react_exports.iter().any(|e| e.name == "useState"),
                 "should have useState export"
             );
-            // Should have probe results for the calls
-            assert!(
-                react_exports.iter().any(|e| e.name.starts_with("__probe_")),
-                "should have probe call results, got: {:?}",
-                react_exports.iter().map(|e| &e.name).collect::<Vec<_>>()
-            );
+            let input = react_exports
+                .iter()
+                .find(|e| e.name == "__probe_input_setInput")
+                .expect("useState should yield a tuple");
+            let TsType::Tuple(items) = &input.ts_type else {
+                panic!("expected useState tuple, got {:?}", input.ts_type);
+            };
+            assert_eq!(items[0], TsType::Primitive("string".to_string()));
+            assert!(!matches!(items[1], TsType::Unknown));
         } else {
             panic!(
                 "should have react exports, got keys: {:?}",
@@ -909,12 +910,11 @@ let (input, setInput) = useState("")
         }
     }
 
+    #[cfg(feature = "native")]
     #[test]
     fn resolve_imports_union_type_with_usestate() {
-        let todo_app_dir =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/todo-app");
-        if !todo_app_dir.join("node_modules").is_dir() {
-            eprintln!("Skipping: no node_modules in todo-app");
+        let project = crate::find_project_dir(Path::new(env!("CARGO_MANIFEST_DIR")));
+        if !is_tsrs_available(&project) || !project.join("node_modules/@types/react").is_dir() {
             return;
         }
 
@@ -929,7 +929,7 @@ let (filter, setFilter) = useState<Filter>(Filter.All)
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
         eprintln!("PROBE:\n{probe}");
 
-        let mut resolver = TsgoResolver::new(&todo_app_dir);
+        let mut resolver = TsrsResolver::new(&project);
         let result = resolver.resolve_imports(
             &program,
             &HashMap::new(),
@@ -1147,7 +1147,7 @@ let { data, isLoading } = useQuery("key")"#;
             PathBuf::from("/project/src/hooks/use-query.ts"),
         );
 
-        // Simulate tsgo probe exports: _r0_0 = data type, _r0_1 = isLoading type
+        // Simulate tsrs probe exports: _r0_0 = data type, _r0_1 = isLoading type
         // Plus the re-export: _r1 = useQuery itself
         let probe_exports = vec![
             DtsExport {
@@ -1348,7 +1348,7 @@ let Component() ={
     fn generate_probe_property_getter_then_method_call() {
         // A chain with a property getter (`.req`) followed by a method call
         // (`.param(...)`) must emit `.req` bare and `.param(null! as any)` as
-        // a call so tsgo picks the right overload.
+        // a call so tsrs picks the right overload.
         let source = r#"import trusted { Context } from "hono"
 
 export let handler(c: Context<unknown>) -> string ={
@@ -1361,7 +1361,7 @@ export let handler(c: Context<unknown>) -> string ={
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
 
-        // The probe must emit the parameter's full TS annotation so tsgo
+        // The probe must emit the parameter's full TS annotation so tsrs
         // propagates the concrete generic args through the chain (#1276).
         assert!(
             probe.contains("declare const __chain_base_Context: Context<unknown>;"),
@@ -1372,7 +1372,7 @@ export let handler(c: Context<unknown>) -> string ={
             !probe.contains(".req(null! as any)"),
             "property getter `.req` must not be invoked as a method, got:\n{probe}"
         );
-        // The terminal `.param(...)` must be probed as a call so tsgo picks
+        // The terminal `.param(...)` must be probed as a call so tsrs picks
         // the overload matching a string-typed key argument.
         assert!(
             probe.contains(
@@ -1387,7 +1387,7 @@ export let handler(c: Context<unknown>) -> string ={
         // Regression for #1281. When a handler is registered via a pipe
         // chain `|> get("/users/:id", handleUser)`, the probe must emit a
         // per-function chain base with the path threaded into Context's
-        // P parameter — otherwise tsgo resolves `c.req.param("id")` via
+        // P parameter — otherwise tsrs resolves `c.req.param("id")` via
         // the default `any` param and returns `string | undefined` rather
         // than the narrowed `string`.
         let source = r#"import trusted { router, get, Context } from "hono"
@@ -1422,7 +1422,7 @@ export let app = router<Bindings>()
         // only one member step deep — `collect_param_rooted_chains` used to
         // filter it out alongside bare `c.env` reads, and the per-function
         // walker never emitted `__chain_call_Context$json`. Without that
-        // probe, tsgo's narrow `JSONRespondReturn<T, S>` return type can't
+        // probe, tsrs's narrow `JSONRespondReturn<T, S>` return type can't
         // reach the checker. The depth-1 exclusion now applies only to bare
         // member accesses — terminal calls always emit.
         let source = r#"import trusted { router, get, Context } from "hono"
@@ -1479,7 +1479,7 @@ export let app = router<Bindings>()
         // `JSONRespondReturn<T, 201>`. The pre-existing probe passed a
         // single `null! as any`, losing the literal. One `__chain_call_`
         // variant per distinct rendered arg tuple now threads real
-        // literal values so tsgo resolves the matching overload.
+        // literal values so tsrs resolves the matching overload.
         let source = r#"import trusted { router, get, Context } from "hono"
 
 type Bindings = { DB: string }
@@ -1511,7 +1511,7 @@ export let app = router<Bindings>()
     fn generate_probe_emits_distinct_fingerprints_per_literal_tuple() {
         // A handler with two `c.json(_, status)` calls at different
         // statuses must produce two distinct `__chain_call_` probes so
-        // tsgo narrows each to its own `JSONRespondReturn<T, S>` — a
+        // tsrs narrows each to its own `JSONRespondReturn<T, S>` — a
         // single probe would only capture one overload result.
         let source = r#"import trusted { router, get, Context } from "hono"
 
@@ -1576,7 +1576,7 @@ export let app = get(router<Bindings>(), "/users/:id", handleUser)
         // Regression for #1276. Without the full type annotation in the probe,
         // `c.env.DB` on `Context<{ Bindings: Bindings }>` collapses to the
         // bare `Context` whose default E resolves `env` to `any`. The probe
-        // must emit the full annotation so tsgo threads `Bindings` through.
+        // must emit the full annotation so tsrs threads `Bindings` through.
         let source = r#"import trusted { Context } from "hono"
 
 type Bindings = { DB: string }
@@ -1592,5 +1592,81 @@ export let handler(c: Context<{ Bindings: Bindings }>) -> string = {
             probe.contains("declare const __chain_base_Context: Context<{ Bindings: Bindings }>;"),
             "probe must preserve nested generic type args, got:\n{probe}"
         );
+    }
+
+    #[cfg(all(feature = "native", unix))]
+    #[test]
+    fn compiler_lookup_prefers_nearest_executable_workspace_binary() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let workspace = tempfile::tempdir().unwrap();
+        let package = workspace.path().join("packages/app");
+        let source = package.join("src");
+        std::fs::create_dir_all(&source).unwrap();
+        let root_binary = workspace.path().join("node_modules/.bin/tsrs");
+        let package_binary = package.join("node_modules/.bin/tsrs");
+        for binary in [&root_binary, &package_binary] {
+            std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+            std::fs::write(binary, "#!/bin/sh\n").unwrap();
+        }
+        std::fs::set_permissions(&root_binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&package_binary, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            find_tsrs(&source).unwrap(),
+            std::fs::canonicalize(&root_binary).unwrap()
+        );
+
+        std::fs::set_permissions(&package_binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            find_tsrs(&source).unwrap(),
+            std::fs::canonicalize(&package_binary).unwrap()
+        );
+    }
+}
+
+/// Find TSRS in the project's workspace before consulting PATH. Never downloads tools.
+#[cfg(feature = "native")]
+pub(crate) fn find_tsrs(project_dir: &Path) -> Result<PathBuf, String> {
+    let project_dir = std::fs::canonicalize(project_dir)
+        .map_err(|e| format!("failed to resolve project directory: {e}"))?;
+    for directory in project_dir.ancestors() {
+        let binary = directory.join("node_modules/.bin").join(tsrs_binary_name());
+        if is_executable(&binary) {
+            return Ok(binary);
+        }
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        for directory in std::env::split_paths(&path) {
+            let binary = directory.join(tsrs_binary_name());
+            if is_executable(&binary) {
+                return std::fs::canonicalize(&binary)
+                    .map_err(|e| format!("failed to resolve tsrs binary: {e}"));
+            }
+        }
+    }
+    Err("tsrs not found — install with: bun add --dev tsrs@7.1.0-rc.1".to_string())
+}
+
+#[cfg(feature = "native")]
+fn tsrs_binary_name() -> &'static str {
+    if cfg!(windows) { "tsrs.cmd" } else { "tsrs" }
+}
+
+#[cfg(feature = "native")]
+fn is_executable(path: &Path) -> bool {
+    let Ok(metadata) = path.metadata() else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
     }
 }

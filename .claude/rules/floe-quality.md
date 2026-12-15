@@ -59,6 +59,6 @@ Order: fmt -> check -> build. Fix any errors before proceeding.
 After compiler changes, verify the full pipeline:
 1. `floe check` passes on example apps
 2. `floe build` produces valid TypeScript
-3. `pnpm dev` / `pnpm build` in example apps succeeds (Vite compiles the generated TS)
+3. `bun run dev` / `bun run build` in example apps succeeds (Vite compiles the generated TS)
 
 A feature is not done until the generated code actually runs.

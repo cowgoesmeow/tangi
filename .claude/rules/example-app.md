@@ -22,10 +22,10 @@ Only the `.fl` files in these apps are Floe integration tests. The `examples/sto
 
 Run on **every** PR that touches the compiler or `.fl` files.
 
-**Important:** Run `pnpm install --frozen-lockfile` first if `node_modules/` is missing — `floe check` needs npm dependencies to resolve TypeScript types. Without them, every external import reports **E013**, and `floe check` and `floe build` both fail.
+**Important:** Run `bun install --frozen-lockfile` first if `node_modules/` is missing — `floe check` needs npm dependencies to resolve TypeScript types. Without them, every external import reports **E013**, and `floe check` and `floe build` both fail.
 
 ```bash
-pnpm install --frozen-lockfile
+bun install --frozen-lockfile
 floe fmt examples/todo-app/src/ examples/store/src/ examples/hono-api/src/
 floe check examples/todo-app/src/ examples/store/src/ examples/hono-api/src/
 (cd examples/todo-app && floe build src/)
@@ -57,8 +57,8 @@ hand-written files, `env.d.ts`, `main.tsx`, `router.tsx` and
 `store-context.tsx`. `examples/todo-app` keeps the same list without
 `store-context.tsx`.
 
-`pnpm check` in `examples/store` and in `examples/todo-app` runs `floe check`,
-then `floe build`, then `tsc --noEmit` over the fresh output. `pnpm check` in
+`bun run check` in `examples/store` and in `examples/todo-app` runs `floe check`,
+then `floe build`, then `bun check --no-script` over the fresh output. `bun run check` in
 `examples/hono-api` runs `floe check` alone, because no hand-written TypeScript
 reads that example's output.
 

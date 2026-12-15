@@ -13,9 +13,10 @@ Install from [Open VSX](https://open-vsx.org/extension/floeorg/floe), or search 
 ### From Source
 
 ```bash
+bun install --frozen-lockfile
 cd editors/vscode
-npm install
-npm run build
+bun run bundle
+bunx --package @vscode/vsce@4.1.1 vsce package --no-dependencies
 # Then install the .vsix file
 ```
 

@@ -32,8 +32,8 @@ E013 names the command that fixes it:
 
 ```
 error[E013]: cannot find module `"date-fns"`
-  help: install the package: `npm install date-fns`. If it ships no type
-        declarations, also add `npm install --save-dev @types/date-fns`
+  help: install the package: `bun add date-fns`. If it ships no type
+        declarations, also add `bun add --dev @types/date-fns`
 ```
 
 W004 is different. The package is there, so the code runs, but Floe cannot type the symbol and cannot check the arguments you pass to it. Install the matching `@types` package to clear it.
@@ -50,7 +50,7 @@ E013 names a package to install, so Floe stays quiet whenever the specifier is n
 | `src/lib/helper` | a tsconfig `baseUrl` path | nothing |
 | anything, under Yarn Plug'n'Play | there is no `node_modules` to read | nothing |
 
-A project that has simply not been installed yet still reports E013 on every npm import, because the package really is absent and `npm install` really is the fix.
+A project that has simply not been installed yet still reports E013 on every npm import, because the package really is absent and `bun install` really is the fix.
 
 ## Untrusted imports (default)
 

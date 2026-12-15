@@ -89,3 +89,43 @@ fn build_drops_the_ts_nocheck_header_with_the_flag() {
         "the emitted file must still hold the compiled code, got: {emitted}"
     );
 }
+
+#[test]
+fn rejected_batch_does_not_publish_or_replace_any_module() {
+    let project = tempfile::tempdir().expect("project");
+    let root = project.path();
+    let src = root.join("src");
+    std::fs::create_dir(&src).expect("src");
+    std::fs::write(src.join("a.fl"), SOURCE).expect("valid module");
+    std::fs::write(
+        src.join("b.fl"),
+        include_str!("../../floe-core/tests/fixtures/errors/trait_unknown.fl"),
+    )
+    .expect("invalid module");
+    let out = root.join("out/src");
+    for existing in [false, true] {
+        if existing {
+            std::fs::create_dir_all(&out).expect("previous build");
+            std::fs::write(out.join("a.ts"), "export const previous = 1;").expect("previous body");
+        }
+        let output = Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root)
+            .args(["build", "src/", "--out-dir", "out"])
+            .output()
+            .expect("run build");
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("E022"),
+            "{output:?}"
+        );
+        if existing {
+            assert_eq!(list_files(&out), [out.join("a.ts")]);
+            assert_eq!(
+                read_emitted(&out.join("a.ts"), root),
+                "export const previous = 1;"
+            );
+        } else {
+            assert!(list_files(&out).is_empty());
+        }
+    }
+}

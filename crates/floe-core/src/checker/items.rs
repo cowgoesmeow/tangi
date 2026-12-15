@@ -195,8 +195,8 @@ impl Checker {
             self.expr_types
                 .insert(decl.value.id, std::sync::Arc::new(declared.clone()));
         }
-        let tsgo_type = self.find_and_consume_tsgo_probe(&decl.binding).map(|ty| {
-            // The tsgo probe generates the raw call expression without `await`,
+        let tsrs_type = self.find_and_consume_tsrs_probe(&decl.binding).map(|ty| {
+            // The tsrs probe generates the raw call expression without `await`,
             // so adjust the probe type to match the Floe expression:
             // - `await`: unwrap Promise<T> → T
             if Self::expr_has_promise_await(&decl.value)
@@ -210,12 +210,12 @@ impl Checker {
         let mut final_type = self.resolve_const_type(
             value_type.clone(),
             declared_type.as_ref(),
-            &tsgo_type,
+            &tsrs_type,
             &decl.value,
             span,
         );
 
-        // If the checker inferred Result (untrusted import wrapping) but the tsgo probe
+        // If the checker inferred Result (untrusted import wrapping) but the tsrs probe
         // resolved to a concrete unwrapped type, re-wrap so the Result isn't lost.
         if value_type.is_result() && !final_type.is_result() {
             final_type = match final_type {
@@ -241,7 +241,7 @@ impl Checker {
                 self.define_object_destructured_bindings(
                     names,
                     &final_type,
-                    tsgo_type.is_some(),
+                    tsrs_type.is_some(),
                     span,
                 );
             }
@@ -285,8 +285,8 @@ impl Checker {
         result.map(|(_, _, e)| interop::wrap_boundary_type(&e.ts_type))
     }
 
-    /// Search dts_imports for a tsgo probe matching the binding name, consume it, and return its type.
-    fn find_and_consume_tsgo_probe(&mut self, binding: &ConstBinding) -> Option<Type> {
+    /// Search dts_imports for a tsrs probe matching the binding name, consume it, and return its type.
+    fn find_and_consume_tsrs_probe(&mut self, binding: &ConstBinding) -> Option<Type> {
         let binding_name = binding.binding_name();
         let probe_key = format!("__probe_{binding_name}");
         let probe_prefix = format!("__probe_{binding_name}_");
@@ -302,24 +302,24 @@ impl Checker {
         self.consume_probe(|name| name.starts_with(&prefix), true)
     }
 
-    /// Determine the final type for a const binding given value type, declared type, and tsgo probe.
+    /// Determine the final type for a const binding given value type, declared type, and tsrs probe.
     fn resolve_const_type(
         &mut self,
         value_type: Type,
         declared_type: Option<&Type>,
-        tsgo_type: &Option<Type>,
+        tsrs_type: &Option<Type>,
         value_expr: &Expr,
         span: Span,
     ) -> Type {
-        if let Some(tsgo_ty) = tsgo_type {
-            if matches!(tsgo_ty, Type::Unknown)
+        if let Some(tsrs_ty) = tsrs_type {
+            if matches!(tsrs_ty, Type::Unknown)
                 && (!value_type.is_undetermined() || matches!(value_type.resolved(), Type::Error))
             {
                 // Probe resolved to Unknown (e.g. useMemo callback with free
                 // variables) but the checker inferred a concrete type via
                 // generic inference — prefer the checker's type.
                 //
-                // `Error` counts as knowing better. tsgo emits `any` for a
+                // `Error` counts as knowing better. tsrs emits `any` for a
                 // module it cannot resolve, which reads back as Unknown and
                 // would overwrite the marker that says a diagnostic already
                 // went out. The binding would then start a fresh W006
@@ -327,11 +327,11 @@ impl Checker {
                 // (#1465).
                 value_type
             } else if let Type::Function {
-                params: tsgo_params,
-                return_type: tsgo_ret,
-                required_params: tsgo_req,
-            } = tsgo_ty
-                && matches!(tsgo_ret.as_ref(), Type::Unknown)
+                params: tsrs_params,
+                return_type: tsrs_ret,
+                required_params: tsrs_req,
+            } = tsrs_ty
+                && matches!(tsrs_ret.as_ref(), Type::Unknown)
             {
                 // Probe has concrete param types but Unknown return (e.g.
                 // useCallback with free variables in the body). Try to get
@@ -342,14 +342,14 @@ impl Checker {
                         Type::Function { return_type, .. } => Some(return_type.clone()),
                         _ => None,
                     })
-                    .unwrap_or_else(|| tsgo_ret.clone());
+                    .unwrap_or_else(|| tsrs_ret.clone());
                 Type::Function {
-                    params: tsgo_params.clone(),
-                    required_params: *tsgo_req,
+                    params: tsrs_params.clone(),
+                    required_params: *tsrs_req,
                     return_type: checker_ret,
                 }
             } else {
-                tsgo_ty.clone()
+                tsrs_ty.clone()
             }
         } else if let Some(declared) = declared_type {
             if matches!(value_type, Type::Unknown) && !matches!(declared, Type::Unknown) {
@@ -418,7 +418,7 @@ impl Checker {
     /// Define a single const binding (handles no-redefinition check, name_types, env, etc.)
     fn define_const_binding(&mut self, name: &str, ty: Type, exported: bool, span: Span) {
         self.check_no_redefinition(name, span);
-        // Catch unresolved tsgo probes, missing .d.ts types, and untyped npm
+        // Catch unresolved tsrs probes, missing .d.ts types, and untyped npm
         // imports early instead of letting them cascade into confusing errors.
         if matches!(ty, Type::Unknown)
             && !name.starts_with('_')
@@ -449,7 +449,7 @@ impl Checker {
         &mut self,
         fields: &[ObjectDestructureField],
         final_type: &Type,
-        has_tsgo: bool,
+        has_tsrs: bool,
         span: Span,
     ) {
         let concrete = self.resolve_type_to_concrete(final_type);
@@ -461,9 +461,9 @@ impl Checker {
             _ => None,
         };
 
-        // If tsgo resolved a single-field destructure and the type isn't a Record
+        // If tsrs resolved a single-field destructure and the type isn't a Record
         // with that field, assign it directly (legacy behavior for field-level probes)
-        if has_tsgo
+        if has_tsrs
             && fields.len() == 1
             && field_map
                 .as_ref()
@@ -1156,7 +1156,7 @@ impl Checker {
                                     self.ctx.event_handler_context = prev;
                                     ty
                                 } else if matches!(value.kind, ExprKind::Arrow { .. }) {
-                                    // Set callback param hint from tsgo probe if available
+                                    // Set callback param hint from tsrs probe if available
                                     let prev = std::mem::take(&mut self.ctx.lambda_param_hints);
                                     if let Some(hint_ty) = self
                                         .jsx_callback_hints

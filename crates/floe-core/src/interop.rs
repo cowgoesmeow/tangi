@@ -15,9 +15,9 @@ mod dts;
 pub mod package_exports;
 pub mod packages;
 mod ts_types;
-pub mod tsgo;
+pub mod tsrs;
 #[cfg(feature = "native")]
-pub mod tsgo_lsp;
+pub mod tsrs_lsp;
 mod wrapper;
 
 #[cfg(test)]
@@ -39,7 +39,7 @@ pub use dts::{
 // tests read it.
 pub use package_exports::find_package_dts;
 pub use ts_types::{FunctionParam, ObjectField, TsType, ts_type_to_string};
-pub use tsgo::{TsgoResolver, TsgoResult};
+pub use tsrs::{TsrsResolver, TsrsResult};
 pub use wrapper::{
     IMPLICIT_OBJECT_METHOD_NAMES, inject_implicit_object_methods, is_implicit_object_method,
     wrap_boundary_type,
@@ -144,7 +144,7 @@ fn parse_resolved_path(trace: &str, specifier: &str) -> Result<ResolvedModule, S
     // Pattern 2: look for resolved .d.ts in node_modules
     // Try common locations directly
     Err(format!(
-        "could not resolve module '{specifier}'. Make sure the package is installed (npm install)"
+        "could not resolve module '{specifier}'. Make sure the package is installed (bun install)"
     ))
 }
 

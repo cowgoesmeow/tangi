@@ -2,7 +2,7 @@
 
 ## Test contract
 
-Reuse existing Rust fixtures and CI jobs where possible. Each case declares expected compile result, diagnostic codes/spans (negative cases), optional TS consumer files, expected runtime values and selected target. A test runner should create a clean temp project, compile, validate generated TS with pinned official TypeScript, execute output on Node and optionally Bun, compare structured results, and retain logs on failure. Never treat compiler success alone as proof of semantics. Use spec-defined expected outcomes rather than legacy output for known bugs.
+Reuse existing Rust fixtures and local checks where possible. Each case declares expected compile result, diagnostic codes/spans (negative cases), optional TS consumer files, expected runtime values and selected target. A test runner should create a clean temp project, compile, validate generated TS with pinned official TypeScript, execute output on Node and optionally Bun, compare structured results, and retain logs on failure. Never treat compiler success alone as proof of semantics. Use spec-defined expected outcomes rather than legacy output for known bugs.
 
 | Suite | Minimum cases |
 |---|---|
@@ -22,7 +22,7 @@ Reuse existing Rust fixtures and CI jobs where possible. Each case declares expe
 
 Example semantic fixture (pseudocode; adapt to frozen syntax): a foreign function increments a counter and returns a variant; match against multiple guarded arms; assert counter equals one. For invalid pipe arguments assert a source diagnostic and no emitted deployable output. For async error conversion exercise both immediate throw and rejection, and verify trusted functions do not catch either implicitly.
 
-## CI stages
+## Local verification stages
 
 1. `cargo fmt`, Clippy, Rust tests, existing CLI/LSP/grammar jobs.
 2. Compiler semantic fixtures (positive, negative, runtime); fuzz smoke seeds.
@@ -40,14 +40,14 @@ Record baseline cold compilation, warm single-file update, foreign query latency
 
 ## Build and integration spec
 
-Initial supported deployment: ESM, Linux, pinned Node and Bun, npm/pnpm/Bun package installation, existing tsconfig. Target output may be `.ts/.tsx` for migration or `.js/.mjs` plus `.d.ts` for deployment. Compiler and plugins are development dependencies. Prebuilt consumers do not need a compiler. Document any shared runtime helper package/version if introduced. Release binary and native packages must use matching ABI versions and include dependency license notices. Pin exact compiler version in each project; no automatic upgrades.
+Initial supported deployment: ESM, Linux, pinned Node and Bun, Bun package installation, existing tsconfig. Target output may be `.ts/.tsx` for migration or `.js/.mjs` plus `.d.ts` for deployment. Compiler and plugins are development dependencies. Prebuilt consumers do not need a compiler. Document any shared runtime helper package/version if introduced. Release binary and native packages must use matching ABI versions and include dependency license notices. Pin exact compiler version in each project; no automatic upgrades.
 
 Proposed npm/Bun consumer scripts (not implemented commands):
 
 ```json
 {
   "scripts": {
-    "check": "floe check src && tsc --noEmit",
+    "check": "floe check src && bun check --no-script",
     "build": "floe build src --emit js,dts",
     "test": "bun test"
   }

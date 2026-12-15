@@ -118,7 +118,7 @@ impl FloeLsp {
                 return Ok(Some(markdown_hover(hover_text)));
             }
 
-            // Check tsgo member probes (npm imports like z.object)
+            // Check tsrs member probes (npm imports like z.object)
             if let Some(ty) = doc.type_map.get(&format!("__member_{obj_name}_{word}")) {
                 return Ok(Some(markdown_hover(format!(
                     "```floe\n(property) {obj_name}.{word}: {ty}\n```"

@@ -327,7 +327,7 @@ pub struct FloeLsp {
     /// tsconfig names, so the LSP reads them once per project instead of
     /// once per keystroke. Each entry carries the `AmbientFingerprint` it
     /// was built from, the way `resolve_cache` carries a source hash, so a
-    /// tsconfig edit or an `npm install` invalidates the entry on its own.
+    /// tsconfig edit or a `bun install` invalidates the entry on its own.
     ambient_cache: Arc<RwLock<HashMap<PathBuf, (AmbientFingerprint, AmbientDeclarations)>>>,
 }
 
@@ -402,6 +402,8 @@ struct AmbientFingerprint {
     tsconfig_hash: Option<u64>,
     /// Stamp of the installed packages under `node_modules`.
     install: InstallStamp,
+    /// Bun writes its lockfile at the workspace root, outside node_modules.
+    bun_lock: Option<(SystemTime, u64)>,
 }
 
 impl AmbientFingerprint {
@@ -421,6 +423,10 @@ impl AmbientFingerprint {
             tsconfig_path,
             tsconfig_hash,
             install: InstallStamp::read(project_dir),
+            bun_lock: project_dir.ancestors().find_map(|dir| {
+                let metadata = std::fs::metadata(dir.join("bun.lock")).ok()?;
+                Some((metadata.modified().ok()?, metadata.len()))
+            }),
         }
     }
 }
@@ -550,7 +556,7 @@ impl FloeLsp {
     ///
     /// A miss is never cached. `load_ambient_types` returns `None` when it
     /// finds no TypeScript at all, which is what an open file sees while
-    /// `npm install` still runs. Caching that answer would hold it for the
+    /// `bun install` still runs. Caching that answer would hold it for the
     /// life of the process, and the retry is cheap.
     async fn ambient_types_cached(&self, project_dir: &Path) -> Option<AmbientDeclarations> {
         // One project can be reached through a symlinked path and through
@@ -601,7 +607,7 @@ impl FloeLsp {
     }
 
     /// Resolve the module inputs that come from reading the AST: `.fl`
-    /// imports and the tsgo `.d.ts` exports.
+    /// imports and the tsrs `.d.ts` exports.
     ///
     /// The returned `ExternTypes` carries no ambient declarations. Ambient
     /// loading is driven by tsconfig and never reads the AST, so the caller
@@ -619,8 +625,8 @@ impl FloeLsp {
             .resolve_imports_cached(&ctx.source_path, program, &ctx.tsconfig_paths)
             .await;
 
-        let mut tsgo_resolver = floe_core::interop::TsgoResolver::new(&ctx.project_dir);
-        let tsgo_result = tsgo_resolver.resolve_imports(
+        let mut tsrs_resolver = floe_core::interop::TsrsResolver::new(&ctx.project_dir);
+        let tsrs_result = tsrs_resolver.resolve_imports(
             program,
             &resolved_imports,
             &ctx.source_dir,
@@ -628,11 +634,11 @@ impl FloeLsp {
         );
 
         let externs = ExternTypes {
-            dts_imports: tsgo_result.exports,
-            dts_generic_params: tsgo_result.generic_param_defs,
+            dts_imports: tsrs_result.exports,
+            dts_generic_params: tsrs_result.generic_param_defs,
             ambient: None,
-            ts_imports_missing_tsgo: tsgo_result.ts_imports_missing_tsgo,
-            missing_npm_packages: tsgo_result.missing_npm_packages,
+            ts_imports_missing_tsrs: tsrs_result.ts_imports_missing_tsrs,
+            missing_npm_packages: tsrs_result.missing_npm_packages,
         };
 
         (resolved_imports, externs, dep_paths)

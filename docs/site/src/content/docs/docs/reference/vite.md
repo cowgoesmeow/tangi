@@ -7,7 +7,7 @@ The [`@floeorg/vite-plugin`](https://www.npmjs.com/package/@floeorg/vite-plugin)
 ## Installation
 
 ```bash
-npm install -D @floeorg/vite-plugin
+bun add -D @floeorg/vite-plugin
 ```
 
 Make sure `floe` is installed and available in your PATH.

@@ -1,0 +1,115 @@
+# Floe stabilization tasks
+
+**Current focus:** Phase 0 · Task 02 · test TSRS embedding and virtual projects (E1/E2). Base development on `dev`; reserve `main` for releases.
+
+Use this file for progress, the [backlog](03-backlog.md) for scope, and the [release checklist](04-verification.md) for sign-off. Check a box only when its exit criteria pass. Append the revision and a link to the test run, report or decision beside the completed item. For blocked work, note the blocker and next action instead.
+
+## Roadmap
+
+- [x] **01 · Reproducible baseline and regression harness** — [local gate](#01e--enforce-the-baseline).
+- [ ] **02 · TSRS session and virtual projects** — after 01a. Run [E1–E2](02-tsrs-experiments.md); verify snapshot invalidation and measure native vs process integration.
+- [ ] **03 · Checker decision** — after 01 and 02. Compare hybrid and TS-backed inference on identical cases (E3–E4). Approve ADR-001 before a broad rewrite.
+- [ ] **04 · Supported semantics and ABI** — inventory alongside 01; freeze after 03. Cover each decision with positive and negative fixtures.
+- [ ] **05 · Resolved typed HIR** — after 03–04. Resolve identities, calls and conversions once, before emission.
+- [ ] **06 · Semantic lowering** — after 04–05. Prove evaluation order, single evaluation, capture and error propagation at runtime.
+- [ ] **07 · Oxc backend** — E5 can start after pinning dependencies; migrate after 05–06. Require strict TS, runtime parity and mapped stack traces before retiring legacy emission.
+- [ ] **08 · Foreign interop and module graph** — after 03–05, with 07 for end-to-end checks. Validate real packages and distinguish type resolution from runtime paths.
+- [ ] **09 · Bidirectional ABI and deterministic builds** — after 04 and 06–08. Run a mixed consumer on Node and Bun with matching JS and declarations, no compiler dependency or stale output.
+- [ ] **10 · Shared project and editor state** — after 05 and 08–09. Require clean-build equivalence, correct invalidation and accurate editor locations. Profile before choosing Salsa.
+
+### Beyond the first ten tasks
+
+- [ ] **Phase 6 · Distribution** — smoke-test pinned Linux CLI artifacts and package consumers. Validate shared build paths in Bun/Vite; add native bindings only if justified.
+- [ ] **Phase 7 · Personal stable** — repeatedly build and test a mixed backend and a second real project, demonstrate rollback, and complete the [release gates](04-verification.md). This is not a general TypeScript compatibility claim.
+
+## Task 01 · Baseline and regression harness
+
+**Goal:** distinguish inherited failures from regressions before changing the checker or emitter. Deliver in three reviewable changes: environment and measurements (01a–b), semantic fixtures (01c–d), then local enforcement (01e). Do not fix compiler semantics or select a new engine in this task.
+
+### 01a · Freeze the inputs
+
+- [x] Record the Linux x86_64 inputs relative to the original fork (`4ed8bcebf69e31cfd26e61e10a063b27213c3cd7`). Use the checkout with Bun and TSRS, not the original toolchain. Record the exact run revision in 01b.
+- [x] Pin the tools below. Rust 1.100.1 replaces 1.94.0 before the first measurement; do not compare subsequent results against runs made with the old toolchain.
+- [x] Verify frozen dependency installation and the project-local TypeScript binaries. The [archived workflow](../.github/disabled-workflows/ci.yml) is a reference only. Run verification locally; do not enable hosted CI.
+
+From the repository root in a clean checkout, with rustup and mise available:
+
+```bash
+rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+mise install node@22.23.5 bun@1.4.5 tree-sitter@0.26.8
+export PATH="$(mise where node@22.23.5)/bin:$(mise where bun@1.4.5)/bin:$(mise where tree-sitter@0.26.8):$PATH"
+cargo install cargo-nextest --version 0.9.152 --locked
+bun install --frozen-lockfile
+cargo fetch --locked
+export PATH="$PWD/node_modules/.bin:$PATH"
+tsc --version
+tsrs --version
+```
+
+The [workspace](../package.json) uses Bun 1.4.5 for package management and `bun check --no-script` for fast consumer checks. Floe uses TSRS 7.1.0-rc.1 through its CLI and language server. In-process embedding remains an experiment in 02. Official TypeScript 6.0.3 independently checks emitted code.
+
+Only the editor integration suite needs Python and pytest. Its [JSON-RPC client](../tests/lsp/conftest.py) starts `floe lsp`. Before running that suite:
+
+```bash
+uv venv --python 3.12.3 .venv
+uv pip install --python .venv/bin/python pytest==8.4.2
+source .venv/bin/activate
+```
+
+| Input | SHA-256 |
+|---|---|
+| `Cargo.lock` | `8db663a4a187a01a388833514299c0c022dfb844ebd64b23a1e1decb80394e04` |
+| `bun.lock` | `0a8a6299df01080a98dd82e4f40ca754a8e20cd141d0f3c5a9717a47d96bf93d` |
+
+**Handoff:** Task 02 can start once these inputs are reproducible. Keep any newer Rust or TypeScript requirement for TSRS isolated from this baseline.
+
+### 01b · Measure the TSRS CLI baseline
+
+Run the following on the pinned checkout. Record exact commands, exit codes, test counts, skips and failures by suite. Keep logs for failures. A missing tool or failed build blocks dependent checks; it is not a passing or empty suite.
+
+| Surface | Run and record |
+|---|---|
+| Rust and CLI | With CI warning settings, run `cargo fmt -- --check`, `cargo nextest run --cargo-profile ci`, `cargo clippy --profile ci -- -D warnings`, `cargo build --profile ci` and the CI docs check. Use the resulting `target/ci/floe` throughout. |
+| Editor | `python3 -m pytest tests/lsp/ --floe-bin=./target/ci/floe -v --tb=short` |
+| Grammar | In `editors/tree-sitter-floe`, run `tree-sitter generate`, compare `src/` with the checkout including `parser.c`, then `tree-sitter test`. |
+| Examples | For `todo-app`, `store` and `hono-api`, run `fmt --check`, then `check`, then `build src/` from each example directory using the absolute binary path. Run `bun check --no-script` in store and todo-app. |
+| Emitted bodies | `./scripts/typecheck-emitted.sh ./target/ci/floe` — retain per-code counts and differences. The [checked-in allowance](../scripts/typecheck-emitted-baseline.txt) is 25 diagnostics across six codes, **not a fresh result**. Do not regenerate it to make a run pass. |
+
+- [x] Publish [commands, inputs and results](01b-baseline.md) for `e2c96a1f506a`. All 25 gates passed; official `tsc` still reports the 25 inherited diagnostics.
+- [x] Repeat `e2c96a1f506a` from a [clean checkout](01b-baseline.md). Identical outcomes, test counts, per-code diagnostics, grammar and production bundles.
+
+### 01c · Extend existing fixtures
+
+Verified at local snapshot `89443daa8597` on top of the 01b baseline. After `bun install --frozen-lockfile`, run:
+
+```bash
+cargo nextest run --locked --cargo-profile ci -p floe -p floe-core \
+  -E 'package(=floe) | binary(=snapshot_errors) | binary(=parse_runtime) | binary(=npm_exports_resolution)'
+```
+
+63 passed, none skipped. The [01a lock hash](#01a--freeze-the-inputs) is historical: 01c pins the existing `dequal@2.0.3` as a direct test dependency (`bun.lock` SHA-256 `9793dd214a5cee29de2fe7bfaf72d9f3b6754d3d614a6b2ce7accf0e594b63b1`).
+
+- [x] [Structured diagnostics](../crates/floe-core/tests/snapshot_errors.rs) assert E022 on the original `impl` block. [Batch builds](../crates/floe-cli/tests/build_ts_nocheck.rs) publish nothing on compilation errors and preserve previous output. [Both stdout paths](../crates/floe-cli/tests/build_stdout_exit.rs) reject checker errors without printing TypeScript.
+- [x] [Runtime fixture](../crates/floe-cli/tests/build_interop.rs) compiles unsuppressed output with strict official `tsc` before running Node. It checks both boolean results and exact argument evaluation order. No legacy diagnostic allowance applies.
+- [x] The same isolated project imports local `counter.ts` and the locked npm package offline. E008 distinguishes the inferred `number` and `boolean` results; the valid program runs both implementations.
+
+### 01d · Characterize six suspected regressions
+
+Local snapshot `56ed736be13b`, [CLI interop fixtures](../crates/floe-cli/tests/build_interop.rs). After frozen installation, run `cargo nextest run --locked --cargo-profile ci -p floe --test build_interop`. All nine tests passed, none skipped. Six `known_` tests confirm defect signatures, **not correctness**. Replace each signature with its intended assertion when fixed.
+
+Issue index: match [#1497](https://github.com/floeorg/floe/issues/1497), builtin collision [#1534](https://github.com/floeorg/floe/issues/1534), untrusted wrapper [#1517](https://github.com/floeorg/floe/issues/1517), pipe arguments [#1505](https://github.com/floeorg/floe/issues/1505), recursive alias [#1523](https://github.com/floeorg/floe/issues/1523). Track the namespace checker rejection locally as **01d-namespace**; [#1589](https://github.com/floeorg/floe/issues/1589) concerns emission after checking.
+
+- [x] **Match — reproduced.** `known_guarded_match_repeats_its_subject`: the later guard selects `5`, but the counter records `[4,4,4,4]` instead of `[4]`.
+- [x] **Constructor collision — reproduced for builtins.** `same_named_variants_keep_their_payloads_across_modules` passes: two `Item` variants preserve `(3,5)` and `"hi"`; builtin `Ok(11)` retains the Result layout. `known_user_ok_constructor_is_mistaken_for_builtin_result` rejects `Left.Ok(3,5)` with E001 (`Result<number, unknown>` instead of `Left`).
+- [x] **Untrusted wrapper — reproduced.** `known_untrusted_calls_leak_values_throws_and_rejections`: strict `tsc` reports TS2322 twice. Running the isolated JS shows raw `2`, a synchronous throw and a rejected promise instead of Results. Each argument runs once and the trusted control propagates its throw. Task 04 must settle error normalization and the async Result boundary.
+- [x] **Namespace call — reproduced.** `known_namespace_member_is_not_callable`: the direct TS import gives `MathBox.double(4): number` and runs to `8`. Floe reports unknown `double` (E051, then E059); no binding is emitted, so the Floe runtime check cannot run.
+- [x] **Invalid pipe argument — reproduced.** `known_array_take_accepts_a_string_count`: `Array.take(2)` returns `[1,2]`. Floe accepts `"two"` without a diagnostic and publishes TS, which strict `tsc` rejects with TS2345. Require E001 on the string argument and no output.
+- [x] **Recursive alias — reproduced.** `known_recursive_alias_overflows_the_compiler_stack`: `typealias Tree = Array<Tree>` in an identity function aborts with SIGABRT and a stack overflow instead of compiling or reporting a diagnostic. The five-second subprocess limit, unrelated signals and launch failures do not count as reproductions.
+
+### 01e · Enforce the baseline
+
+After [setup](#01a--freeze-the-inputs), run **`bun run verify`** from the root. The [local gate](../scripts/verify.sh) writes `target/verify.log`. It runs the semantic corpus, not the full [01b baseline](01b-baseline.md). Reuse this corpus for the checker comparison in 03.
+
+- [x] Clean replay of snapshot `4c2af7b0` after frozen installation: 70 passed, none skipped (9 interop, 17 other CLI, 32 diagnostics, 7 runtime, 5 npm resolution). Six passes mean the [known signatures](#01d--characterize-six-suspected-regressions) still reproduce. Each suite must select tests.
+- [x] Disposable checkout: injecting TS2322 in a strict driver, returning a constant from the counter, and changing the guard trace caused three failures. Simulating a single effect produced `[5,[4]]` and failed the stale signature. Replacing it with the intended assertion and dropping `known_` restored green. No simulation was retained. An empty nextest selection failed.
+- [x] The [legacy ratchet](../scripts/typecheck-emitted.sh) matched [25 diagnostics across six codes](../scripts/typecheck-emitted-baseline.txt). New supported fixtures get no allowance. After a decrease run `scripts/typecheck-emitted.sh --update-baseline target/ci/floe`; increases are rejected even during updates. [Isolated tests](../scripts/test-typecheck-emitted.sh) exercised reduction to zero, a new diagnostic, a failed build and invalid TypeScript configuration.

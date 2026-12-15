@@ -128,18 +128,11 @@ pub(super) fn import_path_at_offset(source: &str, offset: usize) -> Option<Strin
     };
     let after_keyword = &line[search_after..];
 
-    // Find opening quote
-    let quote_char;
-    let quote_start;
-    if let Some(pos) = after_keyword.find('"') {
-        quote_char = '"';
-        quote_start = search_after + pos;
-    } else if let Some(pos) = after_keyword.find('\'') {
-        quote_char = '\'';
-        quote_start = search_after + pos;
-    } else {
-        return None;
-    }
+    let (quote_char, pos) = match after_keyword.find('"') {
+        Some(pos) => ('"', pos),
+        None => ('\'', after_keyword.find('\'')?),
+    };
+    let quote_start = search_after + pos;
 
     // Find closing quote
     let after_open = &line[quote_start + 1..];

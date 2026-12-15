@@ -7,10 +7,10 @@ title: Your First Project
 Scaffold a React project and add Floe:
 
 ```bash
-npm create vite@latest my-app -- --template react-ts
+bun create vite my-app --template react-ts
 cd my-app
-npm install
-npm install -D @floeorg/vite-plugin
+bun install
+bun add -D @floeorg/vite-plugin
 ```
 
 ### Configure Vite
@@ -73,7 +73,7 @@ function App() {
 ### Run the Dev Server
 
 ```bash
-npm run dev
+bun run dev
 ```
 
 Vite compiles `.fl` files on the fly. HMR works automatically.
@@ -85,7 +85,7 @@ For backend apps, scripts, or non-Vite projects, use `@floeorg/register` to reso
 ### Install
 
 ```bash
-npm install -D @floeorg/register
+bun add -D @floeorg/register
 ```
 
 ### Configure TypeScript
@@ -120,7 +120,7 @@ The `--import @floeorg/register` flag teaches Node how to resolve `.fl` imports.
 
 ```bash
 # Single command (as in the script above)
-npm run dev
+bun run dev
 
 # Or in separate terminals
 floe watch src/              # Terminal 1

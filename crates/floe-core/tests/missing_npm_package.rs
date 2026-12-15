@@ -217,7 +217,7 @@ fn removing_a_package_invalidates_a_clean_cached_check() {
 }
 
 /// A bare Node builtin is not a package. Reporting one told people to run
-/// `npm install fs`, which installs a real deprecated stub.
+/// `bun add fs`, which installs a real deprecated stub.
 #[test]
 fn a_bare_node_builtin_is_not_a_missing_package() {
     let diagnostics = diagnose_in(

@@ -12,7 +12,7 @@ name = "floe_core"
 path = "src/lib.rs"
 
 [features]
-# Enables native-only functionality: process spawning (tsgo probe), tempfile.
+# Enables native-only functionality: process spawning (tsrs probe), tempfile.
 # Default-on so `cargo test` and CLI builds get full functionality.
 # floe-wasm opts out via default-features=false (WASM can't spawn processes).
 default = ["native"]

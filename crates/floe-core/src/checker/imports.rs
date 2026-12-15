@@ -8,15 +8,15 @@ use super::{
 impl Checker {
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     pub(crate) fn check_import(&mut self, decl: &ImportDecl, item_span: Span) {
-        // If this import targets a .ts/.tsx file and tsgo is not installed,
+        // If this import targets a .ts/.tsx file and tsrs is not installed,
         // emit a hard error instead of silently falling back to unknown types.
-        if self.ts_imports_missing_tsgo.contains(&decl.source) {
+        if self.ts_imports_missing_tsrs.contains(&decl.source) {
             self.emit_error_with_help(
-                "tsgo is required to resolve TypeScript imports",
+                "tsrs is required to resolve TypeScript imports",
                 item_span,
-                ErrorCode::TsgoNotFound,
-                "cannot resolve types without tsgo",
-                "install with: npm i -g @typescript/native-preview",
+                ErrorCode::TsrsNotFound,
+                "cannot resolve types without tsrs",
+                "install with: bun add --dev tsrs@7.1.0-rc.1",
             );
             return;
         }
@@ -159,7 +159,7 @@ impl Checker {
                         &mut self.next_var,
                     );
                     // npm imports that resolve to Unknown (unrecognized primitive,
-                    // type-only exports, overloaded signatures tsgo can't map)
+                    // type-only exports, overloaded signatures tsrs can't map)
                     // should fall back to Foreign. They're at an explicit npm
                     // boundary — Foreign produces a warning on call, while Unknown
                     // would produce an error.

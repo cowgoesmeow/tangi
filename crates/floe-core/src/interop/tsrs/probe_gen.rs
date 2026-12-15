@@ -1,11 +1,11 @@
 //! Probe file generation — builds a TypeScript "probe" file from a Floe program.
 //!
-//! The probe re-exports imported symbols with concrete type arguments so tsgo
+//! The probe re-exports imported symbols with concrete type arguments so tsrs
 //! can emit a `.d.ts` with fully-resolved types.
 //!
 //! **Warning:** every string literal in this file emits TypeScript, not Floe.
 //! Use `=>` for function/lambda arrows and `?:` for conditional types — do not
-//! migrate them to Floe's `->` syntax. If the probe emits invalid TS, tsgo
+//! migrate them to Floe's `->` syntax. If the probe emits invalid TS, tsrs
 //! silently returns empty types and every trusted-import user gets `unknown`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -92,7 +92,7 @@ fn collect_consts_from_expr<'a>(expr: &'a Expr, consts: &mut Vec<&'a ConstDecl>)
 /// Generate the TypeScript probe file content from a Floe program.
 ///
 /// `ts_imports` maps relative import sources to their absolute `.ts`/`.tsx`
-/// paths, so the probe can import them using absolute paths that tsgo can
+/// paths, so the probe can import them using absolute paths that tsrs can
 /// resolve from the temp directory.
 #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 pub(super) fn generate_probe(
@@ -186,7 +186,7 @@ pub(super) fn generate_probe(
             })
             .collect();
         // For relative TS imports, use a local filename that will be symlinked
-        // into the probe directory (avoids tsgo emitting .d.ts next to the originals)
+        // into the probe directory (avoids tsrs emitting .d.ts next to the originals)
         let source = if let Some(abs_path) = ts_imports.get(&decl.source) {
             let filename = abs_path.file_name().unwrap_or_default().to_string_lossy();
             format!("./{filename}")
@@ -210,10 +210,10 @@ pub(super) fn generate_probe(
         ));
     }
 
-    // Emit Floe runtime type aliases so tsgo preserves them through inference
+    // Emit Floe runtime type aliases so tsrs preserves them through inference
     lines.push("type FloeOption<T> = T | null | undefined;".to_string());
 
-    // Emit type declarations from the program so tsgo can resolve them
+    // Emit type declarations from the program so tsrs can resolve them
     for item in &program.items {
         if let ItemKind::TypeDecl(decl) = &item.kind {
             let ts_type = type_decl_to_ts(decl);
@@ -337,7 +337,7 @@ pub(super) fn generate_probe(
 
                 // Member call on a local const that was assigned from an import call:
                 // e.g. `UserSchema.parse(json)` where `UserSchema = z.object({...})`
-                // Inline the const's expression to let tsgo resolve the full chain
+                // Inline the const's expression to let tsrs resolve the full chain
                 if name.contains('.') {
                     let obj_name = name.split('.').next().unwrap_or("");
                     let method_chain = &name[obj_name.len() + 1..]; // preserves full chain e.g. "auth.signInWithPassword"
@@ -349,7 +349,7 @@ pub(super) fn generate_probe(
                             "{obj_expr}.{method_chain}{ts_type_args_str}({})",
                             ts_args.join(", "),
                         );
-                        // For object destructuring, generate per-field exports so tsgo
+                        // For object destructuring, generate per-field exports so tsrs
                         // expands opaque named types through member access
                         if let ConstBinding::Object(fields) = &decl.binding {
                             let has_await = expr_has_promise_await(&decl.value);
@@ -417,7 +417,7 @@ pub(super) fn generate_probe(
     }
 
     // Collect free variables referenced in probe call args and declare them
-    // so tsgo doesn't error on undefined identifiers
+    // so tsrs doesn't error on undefined identifiers
     let mut declared_names: HashSet<String> = imported_names.keys().cloned().collect();
     // Also include type names and function names
     let mut local_functions: HashMap<String, &FunctionDecl> = HashMap::new();
@@ -491,7 +491,7 @@ pub(super) fn generate_probe(
         }
     }
 
-    // Emit declare function stubs for imported Floe functions so tsgo
+    // Emit declare function stubs for imported Floe functions so tsrs
     // can infer generic types when they appear in probe call arguments
     // (e.g. useSuspenseQuery({ queryFn: async () => fetchProducts() }))
     for resolved in resolved_imports.values() {
@@ -528,8 +528,8 @@ pub(super) fn generate_probe(
     }
     // Collect free vars (excluding declared names).
     // Replace them with `null!` in args to avoid `any` poisoning generic inference.
-    // e.g. `useJiraIssues(key, jql)` with `key: any` makes tsgo return `any` for data,
-    // but `useJiraIssues(null!, null!)` lets tsgo infer from the function's param types.
+    // e.g. `useJiraIssues(key, jql)` with `key: any` makes tsrs return `any` for data,
+    // but `useJiraIssues(null!, null!)` lets tsrs infer from the function's param types.
     let mut free_vars: HashSet<String> = HashSet::new();
     for call in &probe_calls {
         for arg_str in &call.args {
@@ -563,23 +563,20 @@ pub(super) fn generate_probe(
         };
         let args_str = call.args.join(", ");
 
-        // For tuple destructuring, also destructure and re-export each element
-        // so tsgo inlines type aliases (e.g., Dispatch<...> → function type)
+        // TSRS preserves destructuring in .d.ts output. Export each element
+        // separately so the declaration reader can look it up by name.
         if let ConstBinding::Tuple(names) = &call.binding {
             let tmp = format!("_tmp{}", call.index);
             lines.push(format!(
                 "let {tmp} = {}{type_args_str}({args_str});",
                 call.callee,
             ));
-            let destructured: Vec<String> = names
-                .iter()
-                .enumerate()
-                .map(|(i, _)| format!("_r{}_{i}", call.index))
-                .collect();
-            lines.push(format!("export let [{}] = {tmp};", destructured.join(", "),));
+            for i in 0..names.len() {
+                lines.push(format!("export let _r{}_{i} = {tmp}[{i}];", call.index));
+            }
         } else if let ConstBinding::Object(fields) = &call.binding {
             // For object destructuring: const { data } = useSuspenseQuery(...)
-            // Use property access instead of destructuring so tsgo can resolve
+            // Use property access instead of destructuring so tsrs can resolve
             // complex generic return types field-by-field.
             let tmp = format!("_tmp{}", call.index);
             lines.push(format!(
@@ -626,8 +623,8 @@ pub(super) fn generate_probe(
 
         for reexport in &probe_reexports {
             if called_names.contains(reexport.name.as_str()) {
-                // Already has call probes — keep plain re-export so tsgo
-                // resolves the type naturally (typeof annotation causes tsgo
+                // Already has call probes — keep plain re-export so tsrs
+                // resolves the type naturally (typeof annotation causes tsrs
                 // to emit `typeof X` literally which the DTS parser can't resolve)
                 lines.push(format!(
                     "export let _r{} = {};",
@@ -644,7 +641,7 @@ pub(super) fn generate_probe(
     }
 
     // Scan the source for member accesses on imported names (e.g. z.object, z.string)
-    // and generate probes so tsgo resolves their types
+    // and generate probes so tsrs resolves their types
     let mut member_accesses: Vec<(String, String)> = Vec::new(); // (object_name, field)
     collect_member_accesses_on_imports(program, &imported_names, &mut member_accesses);
     member_accesses.sort();
@@ -664,7 +661,7 @@ pub(super) fn generate_probe(
     // so chain keys stay file-safe identifiers. `type_annotation_map` records
     // the **full** TS annotation (e.g. "Context<{ Bindings: Bindings }>") for
     // the first parameter we saw of each base type — the probe emits that
-    // full form in `declare const __chain_base_X: Y;` so tsgo sees the
+    // full form in `declare const __chain_base_X: Y;` so tsrs sees the
     // concrete generic args and can resolve chains like `c.env.DB` instead
     // of collapsing to the default parameter's `any`.
     //
@@ -841,7 +838,7 @@ pub(super) fn generate_probe(
                 let base_name = format!("__chain_base_{}", path[0]);
                 if emitted_chain_bases.insert(base_name.clone()) {
                     // Prefer the full TS annotation (e.g. `Context<{ Bindings: Bindings }>`)
-                    // when the user wrote one, so tsgo propagates the concrete generic
+                    // when the user wrote one, so tsrs propagates the concrete generic
                     // args through the chain. Falls back to the bare base name when no
                     // annotation was captured (for-block receivers keyed by path).
                     let full_ty = type_annotation_map
@@ -873,7 +870,7 @@ pub(super) fn generate_probe(
                         let field = &path[end_idx];
                         lines.push(format!("export let {export_name} = {expr}.{field};"));
                         // `__chain_call_{key}` delegates overload resolution to
-                        // tsgo by invoking the terminal with `null! as any`.
+                        // tsrs by invoking the terminal with `null! as any`.
                         // The checker prefers this over the bare `__chain_{key}`
                         // property probe when the callee is a Member chain call.
                         if chain_call_keys.contains(&chain_key) {
@@ -885,7 +882,7 @@ pub(super) fn generate_probe(
                         // Also capture the result of CALLING the method (the builder value)
                         // and its awaited form. This handles thenable builders (e.g. drizzle's
                         // `.returning()` returns a PromiseLike that resolves to the rows).
-                        // Calling in the probe is safe: tsgo only type-checks it, never executes.
+                        // Calling in the probe is safe: tsrs only type-checks it, never executes.
                         let called_name = format!("__chain_called_{chain_key}");
                         lines.push(format!("export let {called_name} = {expr}.{field}();"));
                         let await_name = format!("__chain_await_{chain_key}");
@@ -931,9 +928,9 @@ pub(super) fn generate_probe(
     }
 
     // Emit type probes for type aliases that reference imported types.
-    // This lets tsgo resolve conditional/mapped types (e.g. VariantProps<T>).
+    // This lets tsrs resolve conditional/mapped types (e.g. VariantProps<T>).
     // Also emit const bindings for any local consts used in typeof expressions
-    // so tsgo can resolve `typeof spinnerVariants` → the inferred type.
+    // so tsrs can resolve `typeof spinnerVariants` → the inferred type.
     let mut has_type_probes = false;
     let mut typeof_consts_emitted: HashSet<String> = HashSet::new();
     for item in &program.items {
@@ -1023,8 +1020,8 @@ pub(super) fn generate_probe(
         }
     }
     // Emit children render prop probes: extract each parameter type individually.
-    // Use a helper function + intermediate declares so tsgo fully resolves the types
-    // (tsgo doesn't resolve Parameters<T> in standalone type declarations).
+    // Use a helper function + intermediate declares so tsrs fully resolves the types
+    // (tsrs doesn't resolve Parameters<T> in standalone type declarations).
     if !collector.children_probes.is_empty() {
         lines.push(
             "declare function _extract<T extends (...args: any[]) => any>(fn: T): Parameters<T>;"
@@ -1070,7 +1067,7 @@ pub(super) fn generate_probe(
 /// (e.g. `get("/users/:id", handleGet)`) into the handler's parameter type.
 /// Without this, `c.req.param("id")` inside `handleGet` resolves against
 /// the default `P` of `Context` and falls back to `string | undefined`;
-/// with the path threaded, tsgo narrows to `string`.
+/// with the path threaded, tsrs narrows to `string`.
 ///
 /// Emits for each registered handler:
 ///   declare const __chain_base_<fn>__<Base>: <Base><...args, "path">;
@@ -1170,7 +1167,7 @@ fn emit_per_handler_chain_probes(
 /// (`get(r, "/x", h)` — path at arg 1, handler at arg 2).
 ///
 /// False positives (e.g. `fs.readFile("/etc/hosts", cb)`) produce a
-/// bogus per-function probe block; tsgo emits `any` for mismatched
+/// bogus per-function probe block; tsrs emits `any` for mismatched
 /// instantiations and the checker's per-function chain lookup silently
 /// falls back to the global key. Harmless in practice, but a stricter
 /// check (verify the callee is actually a router method) could come
@@ -1274,7 +1271,7 @@ fn collect_param_rooted_chains(body: &Expr, param_name: &str) -> Vec<ChainSite> 
         // Bare `c.env` / `c.req` reads are already resolved via the parent
         // Context probe, so depth-1 member access adds nothing. Depth-1
         // *calls* (`c.json(body, 201)`, `c.text(...)`, `c.html(...)`) are
-        // different — tsgo narrows the return type per-overload, and that
+        // different — tsrs narrows the return type per-overload, and that
         // only reaches the checker via a `__chain_call_` probe.
         if steps.len() < 2 && call_args.is_none() {
             return;
@@ -1298,7 +1295,7 @@ fn collect_param_rooted_chains(body: &Expr, param_name: &str) -> Vec<ChainSite> 
 }
 
 /// Render a handler call site's arg list for a `__chain_call_` probe.
-/// Literal values (numbers, strings, booleans) pass through so tsgo
+/// Literal values (numbers, strings, booleans) pass through so tsrs
 /// narrows via literal-based overload resolution (hono's `c.json(body,
 /// 201)` → `JSONRespondReturn<T, 201>`). Non-literal expressions
 /// render as `null! as any` — their value doesn't affect overload
@@ -1326,7 +1323,7 @@ fn render_call_arg(arg: &Arg) -> String {
 
 /// Identifier-safe fingerprint for a rendered arg tuple — suffixes a
 /// `__chain_call_` probe so distinct literal tuples produce distinct
-/// probes (and distinct narrow return types from tsgo). Deterministic
+/// probes (and distinct narrow return types from tsrs). Deterministic
 /// within a single `floe` invocation, which is all the probe-gen and
 /// checker-lookup paths need to agree on.
 pub(crate) fn chain_call_fingerprint(rendered: &[String]) -> String {

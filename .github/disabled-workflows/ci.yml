@@ -24,7 +24,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
         with:
-          toolchain: "1.94.0"
+          toolchain: "1.100.1"
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2.9.1
@@ -32,7 +32,9 @@ jobs:
           key: ci-profile
 
       - name: Install nextest
-        uses: taiki-e/install-action@831231fdad2d3455d6c38b8144fa99d3adaca36e # nextest
+        uses: taiki-e/install-action@b5fddbb5361bce8a06fb168c9d403a6cc552b084 # v2.75.29
+        with:
+          tool: nextest@0.9.152
 
       # `crates/floe-core/tests/parse_runtime.rs` runs the emitted
       # TypeScript to prove the `parse<T>` validation accepts a valid
@@ -41,7 +43,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "22"
+          node-version-file: .node-version
 
       # fmt first — fail fast on trivial issues.
       - name: Format check
@@ -51,18 +53,18 @@ jobs:
       # clippy reuses those artifacts instead of recompiling workspace
       # crates from metadata.
       - name: Tests
-        run: cargo nextest run --cargo-profile ci
+        run: cargo nextest run --locked --cargo-profile ci
 
       - name: Clippy
-        run: cargo clippy --profile ci -- -D warnings
+        run: cargo clippy --locked --profile ci -- -D warnings
 
       - name: Build
-        run: cargo build --profile ci
+        run: cargo build --locked --profile ci
 
       - name: Check Floe code samples in docs
         # User-facing docs + llms.txt (LLMs generate Floe code from these — they
         # MUST parse).
-        run: cargo run --profile ci -p floe-doc-check -- docs/site/ docs/llms.txt README.md
+        run: cargo run --locked --profile ci -p floe-doc-check -- docs/site/ docs/llms.txt README.md
 
       - name: Upload binary
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -89,27 +91,22 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "22"
+          node-version-file: .node-version
 
-      - name: Install pnpm
-        # No `version:` — action-setup reads packageManager from
-        # package.json so local and CI use the exact same pnpm.
-        uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093 # v6.0.8
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.5"
 
       - name: Setup Aikido safe-chain
-        # Installs PATH shims that intercept pnpm/npm/yarn/npx and check
-        # every package against Aikido's feed of known-malicious releases
-        # before the install runs. Must come before pnpm install so the
-        # shims are on PATH when packages are fetched.
-        env:
-          # pnpm dlx itself honors minimum-release-age, which would refuse
-          # to fetch the safe-chain CLI. Disable the cooldown for this one
-          # invocation; the shims it installs are the actual control.
-          npm_config_minimum_release_age: "0"
-        run: pnpm dlx @aikidosec/safe-chain@1.5.1 setup-ci
+        # Install Bun/Bunx PATH shims before fetching workspace dependencies.
+        run: bunx @aikidosec/safe-chain@1.5.1 setup-ci
 
       - name: Install example dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile --linker hoisted
+
+      - name: Expose pinned tsrs to Floe
+        run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Floe format check
         run: |
@@ -138,13 +135,20 @@ jobs:
 
       - name: TypeScript type-check examples
         # This reads the output the step above just wrote. The examples
-        # commit no emitted TypeScript any more (issue #1557), so tsc
+        # commit no emitted TypeScript any more (issue #1557), so Bun
         # checks the hand-written React against fresh Floe declarations.
         # The emitted bodies carry `// @ts-nocheck`; the typecheck-emitted
         # job below is what checks those.
         run: |
-          npx tsc --noEmit -p examples/store/tsconfig.json
-          npx tsc --noEmit -p examples/todo-app/tsconfig.json
+          bun check --no-script --noEmit -p examples/store/tsconfig.json
+          bun check --no-script --noEmit -p examples/todo-app/tsconfig.json
+
+      - name: Bundle Floe pages with Vite
+        env:
+          FLOE: ${{ github.workspace }}/floe
+        run: |
+          bun run --cwd examples/todo-app build
+          bun run --cwd examples/store build
 
   typecheck-emitted:
     name: Type-check emitted TypeScript (ratchet)
@@ -181,20 +185,22 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "22"
+          node-version-file: .node-version
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093 # v6.0.8
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.5"
 
       - name: Setup Aikido safe-chain
-        # Same control as the integration job: PATH shims check every package
-        # against Aikido's feed before the install runs.
-        env:
-          npm_config_minimum_release_age: "0"
-        run: pnpm dlx @aikidosec/safe-chain@1.5.1 setup-ci
+        # Same malware protection as the integration job, including Bun.
+        run: bunx @aikidosec/safe-chain@1.5.1 setup-ci
 
       - name: Install example dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile --linker hoisted
+
+      - name: Expose pinned tsrs to Floe
+        run: echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Emit without @ts-nocheck and run tsc against the ratchet
         # The script writes the per-code table to $GITHUB_STEP_SUMMARY, so
@@ -216,8 +222,12 @@ jobs:
       - name: Make binary executable
         run: chmod +x floe
 
+      - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: "3.12.3"
+
       - name: Install pytest
-        run: pip install pytest
+        run: python3 -m pip install pytest==8.4.2
 
       - name: LSP integration tests
         run: python3 -m pytest tests/lsp/ --floe-bin=./floe -v --tb=short
@@ -242,7 +252,7 @@ jobs:
         run: |
           if ! git diff --exit-code src/; then
             echo "::error::grammar.js has drifted from committed src/ artifacts."
-            echo "::error::Run 'pnpm --filter tree-sitter-floe regen' and commit src/."
+            echo "::error::Run 'cd editors/tree-sitter-floe && bun run regen' and commit src/."
             exit 1
           fi
 

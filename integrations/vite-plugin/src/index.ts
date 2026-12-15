@@ -1,4 +1,4 @@
-import { compileFloe, readCompiledOutput, type FloeOptions } from "@floeorg/core";
+import { resolveFloeFile, type FloeOptions } from "@floeorg/core";
 import * as vite from "vite";
 
 export type { FloeOptions };
@@ -22,7 +22,6 @@ export type { FloeOptions };
  * ```
  */
 export default function floe(options: FloeOptions = {}): import("vite").Plugin {
-  const compiler = options.compiler ?? "floe";
   let projectRoot: string;
 
   return {
@@ -36,13 +35,7 @@ export default function floe(options: FloeOptions = {}): import("vite").Plugin {
     config(config: { resolve?: { extensions?: string[] } }) {
       const existing = config.resolve?.extensions ?? [".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
       const extensions = existing.includes(".fl") ? existing : [...existing, ".fl"];
-      return {
-        resolve: { extensions },
-        esbuild: {
-          include: /\.(tsx?|jsx?|fl)$/,
-          loader: "tsx" as const,
-        },
-      };
+      return { resolve: { extensions } };
     },
 
     async transform(this: { error(msg: string): never }, code: string, id: string) {
@@ -51,14 +44,11 @@ export default function floe(options: FloeOptions = {}): import("vite").Plugin {
       if (!cleanId.endsWith(".fl")) return null;
 
       try {
-        // .floe/ output is kept fresh by `floe watch`.
-        const cached = readCompiledOutput(cleanId, projectRoot);
-        if (cached) {
-          return transformTsx(cached, cleanId);
-        }
-
-        const compiled = compileFloe(compiler, id);
-        return transformTsx(compiled.code, cleanId);
+        const compiled = resolveFloeFile(cleanId, projectRoot, options);
+        // The TSX transform already produced JavaScript. Vite 8 must not
+        // infer a second transform's input language from the .fl extension.
+        const result = await transformTsx(compiled, cleanId);
+        return { code: result.code, map: result.map, moduleType: "js" as const };
       } catch (error) {
         const message =
           error instanceof Error ? error.message : String(error);
@@ -77,8 +67,7 @@ export default function floe(options: FloeOptions = {}): import("vite").Plugin {
   };
 }
 
-// Vite 6+ has transformWithOxc, Vite 5 has transformWithEsbuild.
-// Use whichever is available for cross-version compatibility.
+// Use Vite's TSX transformer without changing the loader for other files.
 function transformTsx(code: string, id: string) {
   const filename = id + ".tsx";
 

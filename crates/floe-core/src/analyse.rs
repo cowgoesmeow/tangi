@@ -2,7 +2,7 @@
 //!
 //! `analyse_module` / `analyse_parsed` is the single boundary between
 //! "we have source text" and "we have a fully typed AST with diagnostics
-//! and reference data". The CLI owns I/O (reading files, running tsgo,
+//! and reference data". The CLI owns I/O (reading files, running tsrs,
 //! loading ambient types) and hands the result in as `ModuleInputs`;
 //! analyse stays pure so the LSP can call it without touching disk.
 
@@ -19,8 +19,8 @@ use crate::reference::ReferenceTracker;
 use crate::resolve::ResolvedImports;
 
 /// Types pulled from outside Floe — TypeScript `.d.ts` exports, ambient
-/// lib declarations, and the set of TS imports tsgo couldn't resolve.
-/// Grouped because they all originate from the tsgo / ambient extern
+/// lib declarations, and the set of TS imports tsrs couldn't resolve.
+/// Grouped because they all originate from the tsrs / ambient extern
 /// pass and travel together through analyse.
 #[derive(Debug, Default, Clone)]
 pub struct ExternTypes {
@@ -31,7 +31,7 @@ pub struct ExternTypes {
     /// with TypeScript's own defaults.
     pub dts_generic_params: HashMap<String, Vec<crate::interop::GenericParamInfo>>,
     pub ambient: Option<AmbientDeclarations>,
-    pub ts_imports_missing_tsgo: HashSet<String>,
+    pub ts_imports_missing_tsrs: HashSet<String>,
     /// npm imports whose package is not installed, as `import specifier
     /// → package name`. Filled by `interop::packages`; the checker
     /// reports each one as E013.
@@ -91,7 +91,7 @@ pub fn analyse_parsed(
         inputs.resolved_imports.clone(),
         inputs.externs.dts_imports,
         inputs.externs.ambient,
-        inputs.externs.ts_imports_missing_tsgo,
+        inputs.externs.ts_imports_missing_tsrs,
     );
     if !inputs.externs.dts_generic_params.is_empty() {
         checker.set_dts_generic_params(inputs.externs.dts_generic_params);

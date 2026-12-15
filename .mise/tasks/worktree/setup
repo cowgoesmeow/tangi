@@ -33,7 +33,7 @@ if [ -f "$WT_DIR/.env" ]; then
 fi
 
 # Dependencies
-if [ -f "pnpm-workspace.yaml" ]; then pnpm install; fi
+if [ -f "bun.lock" ]; then bun install --frozen-lockfile; fi
 
 # Migrations
 mise run db:migrate 2>/dev/null || true

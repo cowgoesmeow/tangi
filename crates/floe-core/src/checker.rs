@@ -264,10 +264,10 @@ pub struct Checker {
     /// and to detect redefinition conflicts (same name on same type).
     for_block_overloads: HashMap<String, Vec<(String, Type)>>,
     /// Maps component_name -> prop_name -> resolved callback parameter type.
-    /// Populated from tsgo probe results for JSX props with arrow function values.
+    /// Populated from tsrs probe results for JSX props with arrow function values.
     jsx_callback_hints: HashMap<String, HashMap<String, Type>>,
     /// Maps component_name -> Vec of parameter types for children render props.
-    /// Populated from tsgo probe results (__jsxc_Component_N entries).
+    /// Populated from tsrs probe results (__jsxc_Component_N entries).
     jsx_children_hints: HashMap<String, Vec<Type>>,
     /// Ambient type definitions from TypeScript lib files (e.g., lib.dom.d.ts).
     /// Maps interface names (Window, Navigator, Console, etc.) to their Record types.
@@ -288,8 +288,8 @@ pub struct Checker {
     /// name can stand on.
     imported_root_names: HashSet<String>,
     /// Import sources that resolve to `.ts`/`.tsx` files but could not be
-    /// resolved because tsgo is not installed.
-    ts_imports_missing_tsgo: HashSet<String>,
+    /// resolved because tsrs is not installed.
+    ts_imports_missing_tsrs: HashSet<String>,
     /// npm imports whose package is not installed, as `import specifier
     /// → package name`. `check_import` reports each one as E013 and
     /// binds its names to `Type::Error`, so one diagnostic stands in for
@@ -532,7 +532,7 @@ impl Checker {
             ambient_types: HashMap::new(),
             ambient_namespaces: HashSet::new(),
             imported_root_names: HashSet::new(),
-            ts_imports_missing_tsgo: HashSet::new(),
+            ts_imports_missing_tsrs: HashSet::new(),
             missing_npm_packages: HashMap::new(),
             active_type_params: HashMap::new(),
             references: crate::reference::ReferenceTracker::new(),
@@ -593,12 +593,12 @@ impl Checker {
         fl_imports: HashMap<String, ResolvedImports>,
         dts_imports: HashMap<String, Vec<DtsExport>>,
         ambient: Option<crate::interop::ambient::AmbientDeclarations>,
-        ts_imports_missing_tsgo: HashSet<String>,
+        ts_imports_missing_tsrs: HashSet<String>,
     ) -> Self {
         let mut checker = Self::new();
         checker.resolved_imports = fl_imports;
         checker.dts_imports = dts_imports;
-        checker.ts_imports_missing_tsgo = ts_imports_missing_tsgo;
+        checker.ts_imports_missing_tsrs = ts_imports_missing_tsrs;
         if let Some(ambient) = ambient {
             checker.register_ambient_types(ambient);
         }
@@ -879,7 +879,7 @@ impl Checker {
         }
         self.registering_types = false;
 
-        // Build JSX callback hints from tsgo probe results (__jsx_Component_prop entries)
+        // Build JSX callback hints from tsrs probe results (__jsx_Component_prop entries)
         // and children render prop hints (__jsxc_Component_N entries)
         for exports in self.dts_imports.values() {
             for export in exports {

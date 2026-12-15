@@ -190,7 +190,7 @@ impl TsconfigPaths {
         // The file is not there, but the directory it would sit in is,
         // so the specifier is a path this project got wrong and not a
         // package anybody can install. `src/lib/typo` must not produce
-        // "npm install src".
+        // "bun add src".
         specifier
             .split_once('/')
             .is_some_and(|(head, _)| base_url.join(head).is_dir())
@@ -439,7 +439,7 @@ fn resolve_imports_inner_with_cache(
                         results.insert(decl.source.clone(), resolved);
                     }
                 }
-                // .ts/.tsx aliases are handled by tsgo, not here
+                // .ts/.tsx aliases are handled by tsrs, not here
             }
         }
     }
@@ -923,7 +923,7 @@ mod tests {
     // ── tsconfig claims a specifier (#1465) ──────────────────
 
     /// `baseUrl` makes a bare specifier a path. E013 must not read one
-    /// as a package and print "npm install src".
+    /// as a package and print "bun add src".
     #[test]
     fn claims_a_bare_specifier_that_base_url_resolves() {
         let root = tempfile::tempdir().unwrap();

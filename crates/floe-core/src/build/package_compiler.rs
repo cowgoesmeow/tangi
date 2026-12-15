@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use crate::analyse::{self, ExternTypes, ModuleInputs};
 use crate::codegen::Codegen;
 use crate::diagnostic::{self, Diagnostic, Severity};
-use crate::interop::TsgoResolver;
+use crate::interop::TsrsResolver;
 use crate::interop::ambient::{self, AmbientDeclarations};
 use crate::parser::Parser;
 use crate::resolve::{self, ResolvedImports, TsconfigPaths};
@@ -208,7 +208,7 @@ impl PackageCompiler {
     }
 
     /// Shared setup for `compile_file` / `check_file`: parse, resolve
-    /// imports, run tsgo, analyse.
+    /// imports, run tsrs, analyse.
     fn analyse_path(&self, path: &Path, source: &str) -> Result<AnalysePass, Vec<Diagnostic>> {
         let program = Parser::new(source)
             .parse_program()
@@ -220,9 +220,9 @@ impl PackageCompiler {
             .unwrap_or_else(|_| path.parent().unwrap_or(Path::new(".")).to_path_buf());
         let (resolved, dep_paths) =
             resolve::resolve_imports_with_paths(path, &program, &self.tsconfig_paths);
-        let mut tsgo_resolver = TsgoResolver::new(&self.project_dir);
-        let tsgo_result =
-            tsgo_resolver.resolve_imports(&program, &resolved, &source_dir, &self.tsconfig_paths);
+        let mut tsrs_resolver = TsrsResolver::new(&self.project_dir);
+        let tsrs_result =
+            tsrs_resolver.resolve_imports(&program, &resolved, &source_dir, &self.tsconfig_paths);
         // Read the npm package list before `program` moves into the
         // analyse pass. The cache stores it so a clean result stops
         // being served once one of these packages goes away (#1465).
@@ -238,11 +238,11 @@ impl PackageCompiler {
             ModuleInputs {
                 resolved_imports: resolved.clone(),
                 externs: ExternTypes {
-                    dts_imports: tsgo_result.exports,
-                    dts_generic_params: tsgo_result.generic_param_defs,
+                    dts_imports: tsrs_result.exports,
+                    dts_generic_params: tsrs_result.generic_param_defs,
                     ambient: self.ambient.clone(),
-                    ts_imports_missing_tsgo: tsgo_result.ts_imports_missing_tsgo,
-                    missing_npm_packages: tsgo_result.missing_npm_packages,
+                    ts_imports_missing_tsrs: tsrs_result.ts_imports_missing_tsrs,
+                    missing_npm_packages: tsrs_result.missing_npm_packages,
                 },
             },
         );

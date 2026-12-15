@@ -7,12 +7,12 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VSCODE_EXT="$REPO_ROOT/editors/vscode"
 
 echo "Building floe..."
-cargo install --path "$REPO_ROOT" --quiet
+cargo install --path "$REPO_ROOT/crates/floe-cli" --quiet
 
 echo "Building VS Code extension..."
-cd "$VSCODE_EXT"
-npm install --silent 2>/dev/null
-npm run compile --silent
+cd "$REPO_ROOT"
+bun install --frozen-lockfile
+bun run --cwd "$VSCODE_EXT" compile
 
 TARGET="${1:-$REPO_ROOT}"
 echo "Launching VS Code with Floe extension..."

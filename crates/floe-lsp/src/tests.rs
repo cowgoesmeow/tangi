@@ -1404,6 +1404,18 @@ fn fingerprint_holds_still_when_nothing_changes() {
 }
 
 #[test]
+fn workspace_bun_lock_change_invalidates_nested_ambient_cache() {
+    let dir = ambient_project();
+    let package = dir.path().join("packages/app");
+    std::fs::create_dir_all(&package).expect("create workspace package");
+    let lock = dir.path().join("bun.lock");
+    std::fs::write(&lock, "{}").expect("write lockfile");
+    let before = AmbientFingerprint::read(&package);
+    std::fs::write(&lock, r#"{"packages": {}}"#).expect("update lockfile");
+    assert_ne!(before, AmbientFingerprint::read(&package));
+}
+
+#[test]
 fn install_stamp_prefers_the_npm_lockfile() {
     let dir = ambient_project();
     let lockfile = dir.path().join("node_modules/.package-lock.json");

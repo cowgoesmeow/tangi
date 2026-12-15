@@ -1,15 +1,14 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
 
-use floe_core::analyse::{self, ExternTypes, ModuleInputs};
-use floe_core::build::PackageCompiler;
+use floe_core::analyse::{self, ModuleInputs};
+use floe_core::build::{CompiledFile, PackageCompiler};
 use floe_core::codegen::Codegen;
 use floe_core::diagnostic;
 use floe_core::find_project_dir;
-use floe_core::resolve::{self, ResolvedImports, TsconfigPaths};
+use floe_core::resolve::{self, TsconfigPaths};
 
 /// The working directory, with every symlink resolved.
 ///
@@ -47,16 +46,13 @@ fn source_relative_to_cwd<'a>(canonical: &'a Path, cwd: &Path) -> Result<&'a Pat
     })
 }
 
-/// Resolve the source directory, project directory, and tsconfig paths for a file.
-fn resolve_context(file_path: &Path) -> (PathBuf, PathBuf, TsconfigPaths) {
+fn source_project(file_path: &Path) -> PathBuf {
     let source_dir = file_path
         .parent()
         .unwrap_or(Path::new("."))
         .canonicalize()
         .unwrap_or_else(|_| file_path.parent().unwrap_or(Path::new(".")).to_path_buf());
-    let project_dir = find_project_dir(&source_dir);
-    let tsconfig_paths = TsconfigPaths::from_project_dir(&project_dir);
-    (source_dir, project_dir, tsconfig_paths)
+    find_project_dir(&source_dir)
 }
 
 #[derive(Parser)]
@@ -72,7 +68,7 @@ enum Command {
     Build {
         /// File or directory to compile ("-" for stdin)
         path: PathBuf,
-        /// Output directory (defaults to .floe/ at project root)
+        /// Output directory (defaults to .floe/ in the working directory)
         #[arg(short, long)]
         out_dir: Option<PathBuf>,
         /// Emit compiled output to stdout instead of writing files
@@ -91,7 +87,7 @@ enum Command {
     Watch {
         /// File or directory to watch
         path: PathBuf,
-        /// Output directory (defaults to .floe/ at project root)
+        /// Output directory (defaults to .floe/ in the working directory)
         #[arg(short, long)]
         out_dir: Option<PathBuf>,
     },
@@ -149,79 +145,24 @@ fn main() -> Result<()> {
 
 // ── Shared Compilation Pipeline ──────────────────────────────────
 
-/// Result of parsing, resolving, and type-checking a single source file.
-struct CompileResult {
-    program: floe_core::parser::ast::TypedProgram,
-    resolved: HashMap<String, ResolvedImports>,
-}
-
-/// Parse, resolve imports, and type-check a single source. Returns an error
-/// string (with rendered diagnostics) on failure.
-fn compile_source(file_path: &Path, filename: &str, source: &str) -> Result<CompileResult> {
-    let (source_dir, project_dir, tsconfig_paths) = resolve_context(file_path);
-    // Parse once to seed the import resolver — analyse re-parses inside, but
-    // the cost is negligible next to tsgo and ambient loading.
-    let program = floe_core::parser::Parser::new(source)
-        .parse_program()
-        .map_err(|errs| {
-            let diags = diagnostic::from_parse_errors(&errs);
-            let rendered = diagnostic::render_diagnostics(filename, source, &diags);
-            anyhow::anyhow!("{rendered}")
-        })?;
-
-    let resolved = resolve::resolve_imports(file_path, &program, &tsconfig_paths);
-    let mut tsgo_resolver = floe_core::interop::TsgoResolver::new(&project_dir);
-    let tsgo_result =
-        tsgo_resolver.resolve_imports(&program, &resolved, &source_dir, &tsconfig_paths);
-    let ambient = floe_core::interop::ambient::load_ambient_types(&project_dir);
-
-    let analysed = analyse::analyse_parsed(
-        program,
-        ModuleInputs {
-            resolved_imports: resolved.clone(),
-            externs: ExternTypes {
-                dts_imports: tsgo_result.exports,
-                dts_generic_params: tsgo_result.generic_param_defs,
-                ambient,
-                ts_imports_missing_tsgo: tsgo_result.ts_imports_missing_tsgo,
-                missing_npm_packages: tsgo_result.missing_npm_packages,
-            },
-        },
-    );
-
-    // Render errors to stderr so the user sees them even when compilation
-    // continues (strict reporting is `floe check`'s job).
-    if has_errors(&analysed.diagnostics) {
-        report_diagnostics(filename, source, &analysed.diagnostics);
+fn compile_checked(
+    compiler: &PackageCompiler,
+    path: &Path,
+    source: String,
+) -> Result<CompiledFile> {
+    let output = compiler.compile_file(path, source);
+    if output.has_errors() {
+        report_diagnostics(&path.to_string_lossy(), &output.source, &output.diagnostics);
+        bail!("compilation failed for {}", path.display());
     }
-
-    Ok(CompileResult {
-        program: analysed.program,
-        resolved,
-    })
+    Ok(output)
 }
 
 // ── Build (file -> stdout) ────────────────────────────────────────
 
 fn cmd_build_file_stdout(path: &Path) -> Result<()> {
-    let source = std::fs::read_to_string(path)
-        .with_context(|| format!("failed to read {}", path.display()))?;
-    let filename = path.display().to_string();
-
-    let result = compile_source(path, &filename, &source)?;
-    let output = Codegen::with_imports(&result.resolved).generate(&result.program);
-    // Codegen reports what it could not emit. Render it here, because
-    // this path prints the TypeScript and never runs `floe check`.
-    report_diagnostics(&filename, &source, &output.diagnostics);
-    // Then fail the run. `@floeorg/core` drives this path with
-    // `execFileSync`, which throws on a non-zero exit only and drops
-    // stderr when the exit is zero. A zero exit here hands the Vite and
-    // esbuild plugins a file holding `undefined` where a value belongs,
-    // and prints the reason onto a stream nobody reads (#1493).
-    if has_errors(&output.diagnostics) {
-        bail!("{filename}: codegen has no TypeScript for this file");
-    }
-    print!("{}", output.code);
+    let compiler = PackageCompiler::new(source_project(path));
+    let output = compile_checked(&compiler, path, read_fl_file(path)?)?;
 
     // Write .d.fl.ts to .floe/ so TypeScript can resolve types via rootDirs
     if !output.dts.is_empty() {
@@ -230,18 +171,15 @@ fn cmd_build_file_stdout(path: &Path) -> Result<()> {
             .with_context(|| format!("failed to canonicalize {}", path.display()))?;
         let cwd = current_working_dir()?;
         let relative = source_relative_to_cwd(&canonical, &cwd)?;
-        let project_dir = find_project_dir(&cwd);
-        let out_dir = project_dir.join(".floe");
-        let dts_name = format!(
-            "{}.d.fl.ts",
-            relative.file_stem().unwrap_or_default().to_string_lossy()
-        );
-        let dts_path = out_dir.join(relative).with_file_name(dts_name);
+        let out_dir = cwd.join(".floe");
+        let dts_path = out_dir.join(relative).with_extension("d.fl.ts");
         if let Some(parent) = dts_path.parent() {
-            std::fs::create_dir_all(parent).ok();
+            std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&dts_path, &output.dts).ok();
+        std::fs::write(&dts_path, output.dts)
+            .with_context(|| format!("failed to write {}", dts_path.display()))?;
     }
+    print!("{}", output.code);
 
     Ok(())
 }
@@ -259,14 +197,8 @@ fn cmd_build_stdin() -> Result<()> {
     let filename = std::env::var("FLOE_FILENAME").unwrap_or_else(|_| "<stdin>".to_string());
     let file_path = Path::new(&filename);
 
-    let result = compile_source(file_path, &filename, &source)?;
-    let output = Codegen::with_imports(&result.resolved).generate(&result.program);
-    report_diagnostics(&filename, &source, &output.diagnostics);
-    // Same contract as the file path above: exit non-zero, so the caller
-    // that pipes this stdout learns the file is not usable (#1493).
-    if has_errors(&output.diagnostics) {
-        bail!("{filename}: codegen has no TypeScript for this file");
-    }
+    let compiler = PackageCompiler::new(source_project(file_path));
+    let output = compile_checked(&compiler, file_path, source)?;
     print!("{}", output.code);
 
     Ok(())
@@ -278,30 +210,18 @@ fn cmd_build(path: &Path, out_dir: Option<&Path>, ts_nocheck: bool) -> Result<()
     let files = ensure_fl_files_found(path)?;
     let cwd = current_working_dir()?;
     let project_dir = find_project_dir(&cwd);
-    let default_out_dir = project_dir.join(".floe");
+    // Hoisted dependencies can live above the package that owns the output.
+    let default_out_dir = cwd.join(".floe");
     let out_dir = out_dir.unwrap_or(&default_out_dir);
 
     let compiler = PackageCompiler::new(project_dir);
-    let mut compiled = 0;
+    // Validate the entire input before publishing even the first module.
+    let mut pending = Vec::with_capacity(files.len());
     let mut errors = 0;
 
     for file in &files {
-        match compile_and_write(&compiler, file, out_dir, &cwd, ts_nocheck) {
-            Ok(output) => {
-                // The TypeScript is still on disk, because a partial
-                // build is useful while a person edits. The exit code is
-                // not: a build that reported an error must not report
-                // success to CI as well. Say which of the two happened,
-                // because "compiled x" above "0 compiled, 1 failed"
-                // reads as a contradiction.
-                if output.had_errors {
-                    println!("  failed {} (output written anyway)", output.path.display());
-                    errors += 1;
-                } else {
-                    println!("  compiled {}", output.path.display());
-                    compiled += 1;
-                }
-            }
+        match prepare_output(&compiler, file, out_dir, &cwd) {
+            Ok(output) => pending.push(output),
             Err(e) => {
                 eprintln!("  error {}: {e}", file.display());
                 errors += 1;
@@ -309,20 +229,20 @@ fn cmd_build(path: &Path, out_dir: Option<&Path>, ts_nocheck: bool) -> Result<()
         }
     }
 
-    println!();
     if errors > 0 {
-        bail!("{compiled} compiled, {errors} failed");
+        bail!("no output written, {errors} failed");
     }
-    println!("{compiled} file(s) compiled successfully");
+    for output in pending {
+        output.write(ts_nocheck)?;
+    }
+    println!("\n{} file(s) compiled successfully", files.len());
     Ok(())
 }
 
-/// One written file: where the TypeScript landed, and whether the
-/// checker reported an error for it. `cmd_build` reads `had_errors` to
-/// pick its exit code.
-struct WrittenFile {
+struct PendingOutput {
     path: PathBuf,
-    had_errors: bool,
+    code: String,
+    dts: String,
 }
 
 /// The header that stops TypeScript from checking an emitted file.
@@ -341,63 +261,50 @@ const TS_NOCHECK_HEADER: &str = "// @ts-nocheck";
 /// nothing declares and tsc never says so. `floe build --no-ts-nocheck`
 /// drops the header so CI can run tsc over the output and find those.
 /// See issue #1470.
-fn emit_source(code: &str, ts_nocheck: bool) -> String {
+fn emit_source(code: &str, ts_nocheck: bool) -> std::borrow::Cow<'_, str> {
     if !ts_nocheck {
-        return code.to_string();
+        return code.into();
     }
 
-    format!("{TS_NOCHECK_HEADER}\n{code}")
+    format!("{TS_NOCHECK_HEADER}\n{code}").into()
 }
 
-fn compile_and_write(
+fn prepare_output(
     compiler: &PackageCompiler,
     file: &Path,
     out_dir: &Path,
     cwd: &Path,
-    ts_nocheck: bool,
-) -> Result<WrittenFile> {
-    let source = read_fl_file(file)?;
-    let compiled = compiler.compile_file(file, source);
-
-    let had_errors = has_errors(&compiled.diagnostics);
-    if had_errors {
-        report_diagnostics(
-            &file.to_string_lossy(),
-            &compiled.source,
-            &compiled.diagnostics,
-        );
-    }
-
+) -> Result<PendingOutput> {
+    let compiled = compile_checked(compiler, file, read_fl_file(file)?)?;
     let ext = if compiled.has_jsx { "tsx" } else { "ts" };
     let canonical = file
         .canonicalize()
         .with_context(|| format!("failed to canonicalize {}", file.display()))?;
     let relative = source_relative_to_cwd(&canonical, cwd)?;
-    let out_path = out_dir.join(relative).with_extension(ext);
-
-    if let Some(parent) = out_path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create output directory {}", parent.display()))?;
-    }
-
-    let emitted = emit_source(&compiled.code, ts_nocheck);
-    std::fs::write(&out_path, &emitted)
-        .with_context(|| format!("failed to write {}", out_path.display()))?;
-
-    if !compiled.dts.is_empty() {
-        let dts_name = format!(
-            "{}.d.fl.ts",
-            relative.file_stem().unwrap_or_default().to_string_lossy()
-        );
-        let dts_path = out_dir.join(relative).with_file_name(dts_name);
-        std::fs::write(&dts_path, &compiled.dts)
-            .with_context(|| format!("failed to write {}", dts_path.display()))?;
-    }
-
-    Ok(WrittenFile {
-        path: out_path,
-        had_errors,
+    Ok(PendingOutput {
+        path: out_dir.join(relative).with_extension(ext),
+        code: compiled.code,
+        dts: compiled.dts,
     })
+}
+
+impl PendingOutput {
+    fn write(self, ts_nocheck: bool) -> Result<()> {
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent).with_context(|| {
+                format!("failed to create output directory {}", parent.display())
+            })?;
+        }
+        std::fs::write(&self.path, emit_source(&self.code, ts_nocheck).as_bytes())
+            .with_context(|| format!("failed to write {}", self.path.display()))?;
+        if !self.dts.is_empty() {
+            let dts_path = self.path.with_extension("d.fl.ts");
+            std::fs::write(&dts_path, self.dts)
+                .with_context(|| format!("failed to write {}", dts_path.display()))?;
+        }
+        println!("  compiled {}", self.path.display());
+        Ok(())
+    }
 }
 
 // ── Check ────────────────────────────────────────────────────────
@@ -487,7 +394,7 @@ fn cmd_test(path: &Path) -> Result<()> {
     let mut errors = 0;
 
     for (file, source, filename, program) in &mut test_files {
-        let (_source_dir, _project_dir, tsconfig_paths) = resolve_context(file);
+        let tsconfig_paths = TsconfigPaths::from_project_dir(&source_project(file));
         let resolved = resolve::resolve_imports(file, program, &tsconfig_paths);
 
         let analysed = analyse::analyse_parsed(
@@ -521,34 +428,12 @@ fn cmd_test(path: &Path) -> Result<()> {
 
         println!("testing {}...", file.display());
 
-        // Try to run with tsx, ts-node, or npx tsx
-        let runners = ["tsx", "npx"];
-        let mut ran = false;
-        for runner in &runners {
-            let result = if *runner == "npx" {
-                std::process::Command::new("npx")
-                    .arg("tsx")
-                    .arg(&temp_file)
-                    .status()
-            } else {
-                std::process::Command::new(runner).arg(&temp_file).status()
-            };
-
-            if let Ok(status) = result {
-                if !status.success() {
-                    errors += 1;
-                }
-                ran = true;
-                break;
-            }
-        }
-
-        if !ran {
-            eprintln!(
-                "  warning: could not find a TypeScript runner (tsx). Install with: npm install -g tsx"
-            );
-            // Fall back to just checking - print the generated test code location
-            println!("  generated: {}", temp_file.display());
+        let status = std::process::Command::new("bun")
+            .arg(&temp_file)
+            .status()
+            .context("failed to run TypeScript tests with Bun")?;
+        if !status.success() {
+            errors += 1;
         }
 
         total_files += 1;
@@ -620,10 +505,8 @@ fn cmd_watch(path: &Path, out_dir: Option<&Path>) -> Result<()> {
 
     println!("watching {} for changes...", path.display());
 
-    // Default output directory: .floe/ at the project root
-    let project_dir =
-        find_project_dir(&std::env::current_dir().context("failed to get current directory")?);
-    let default_out_dir = project_dir.join(".floe");
+    let cwd = current_working_dir()?;
+    let default_out_dir = cwd.join(".floe");
     let out_dir = out_dir.unwrap_or(&default_out_dir);
 
     // Initial build
@@ -631,7 +514,6 @@ fn cmd_watch(path: &Path, out_dir: Option<&Path>) -> Result<()> {
         eprintln!("{e}");
     }
 
-    let cwd = current_working_dir()?;
     let project_dir = find_project_dir(&cwd);
     let compiler = PackageCompiler::new(project_dir);
 
@@ -658,9 +540,10 @@ fn cmd_watch(path: &Path, out_dir: Option<&Path>) -> Result<()> {
 
     for changed_file in rx {
         println!("\n  changed: {}", changed_file.display());
-        match compile_and_write(&compiler, &changed_file, out_dir, &cwd, true) {
-            Ok(output) => println!("  compiled {}", output.path.display()),
-            Err(e) => eprintln!("  error: {e}"),
+        if let Err(e) = prepare_output(&compiler, &changed_file, out_dir, &cwd)
+            .and_then(|output| output.write(true))
+        {
+            eprintln!("  error: {e}");
         }
     }
 

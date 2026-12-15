@@ -38,8 +38,9 @@ floe --version
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 18+ (for your project's build toolchain)
-- [Rust](https://rustup.rs/) 1.94+ (only if you're building from source)
+- [Bun](https://bun.sh/) for package management and `floe test` (the workspace pins 1.4.5)
+- [Node.js](https://nodejs.org/) 22+ for the Node toolchain
+- [Rust](https://rustup.rs/) 1.100.1 (pinned for source builds)
 
 ## Create a Project
 
@@ -48,8 +49,9 @@ floe --version
 floe init my-app
 cd my-app
 
-# Install npm dependencies
-npm install
+# Install dependencies and the TypeScript interop compiler
+bun install
+bun add --dev --exact tsrs@7.1.0-rc.1
 
 # Compile .fl files
 floe build src/

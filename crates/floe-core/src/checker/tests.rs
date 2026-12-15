@@ -211,7 +211,7 @@ fn unused_import_error() {
 fn exported_function_without_return_type_infers_it() {
     // Floe moved from Rust-style ("exported fns must declare return
     // types") to TS/OCaml-style ("inference exports what it infers")
-    // to let Hono handlers export their narrow tsgo-resolved returns
+    // to let Hono handlers export their narrow tsrs-resolved returns
     // without a widening annotation. Plain returns like `a: number`
     // infer `number` and compile clean.
     let diags = check("export let add(a: number, b: number) = { a }");
@@ -267,7 +267,7 @@ fn function_return_type_not_required() {
     // Return-type annotations are always optional — Floe infers and
     // exports what it infers. Prior versions required annotations on
     // exported functions; that rule was retired when handler inference
-    // from tsgo probes started producing narrow types (e.g. hono's
+    // from tsrs probes started producing narrow types (e.g. hono's
     // `TypedResponse<_, 201, "json">`) that users couldn't write
     // manually.
     let diags = check(
@@ -2045,7 +2045,7 @@ let handler() ={
 
 #[test]
 fn dispatch_generic_converts_to_function() {
-    // The REAL tsgo output: Dispatch<SetStateAction<Todo[]>> should become a function type
+    // The REAL tsrs output: Dispatch<SetStateAction<Todo[]>> should become a function type
     use crate::interop::{DtsExport, FunctionParam, TsType};
 
     let program = crate::parser::Parser::new(
@@ -2061,7 +2061,7 @@ let handler() ={
     .parse_program()
     .expect("should parse");
 
-    // Simulate what tsgo ACTUALLY returns: Dispatch<SetStateAction<Todo[]>>
+    // Simulate what tsrs ACTUALLY returns: Dispatch<SetStateAction<Todo[]>>
     let probe_export = DtsExport {
         name: "__probe_todos_setTodos".to_string(),
         ts_type: TsType::Tuple(vec![
@@ -2136,7 +2136,7 @@ let handler() ={
     .parse_program()
     .expect("should parse");
 
-    // Simulate tsgo giving us the probe result
+    // Simulate tsrs giving us the probe result
     let probe_export = DtsExport {
         name: "__probe_todos_setTodos".to_string(),
         ts_type: TsType::Tuple(vec![
@@ -5036,7 +5036,7 @@ for Todo {
     );
 }
 
-// ── Member access on imported types (tsgo) ─────────────────
+// ── Member access on imported types (tsrs) ─────────────────
 
 #[test]
 fn member_access_on_imported_type_validates_fields() {
@@ -5183,7 +5183,7 @@ let App() -> JSX.Element = {
     .parse_program()
     .expect("should parse");
 
-    // Simulate what tsgo ACTUALLY returns: useState resolves to (any) => any,
+    // Simulate what tsrs ACTUALLY returns: useState resolves to (any) => any,
     // but the probe captures concrete types for the destructured elements.
     let use_state_export = DtsExport {
         name: "useState".to_string(),
@@ -5195,7 +5195,7 @@ let App() -> JSX.Element = {
             return_type: Box::new(TsType::Any),
         },
     };
-    // Probe result: tsgo resolves the concrete call useState<Array<Transition>>([])
+    // Probe result: tsrs resolves the concrete call useState<Array<Transition>>([])
     let probe_export = DtsExport {
         name: "__probe_transitions__setTransitions".to_string(),
         ts_type: TsType::Tuple(vec![
@@ -6644,7 +6644,7 @@ let App() -> JSX.Element = {
     );
 }
 
-// ── JSX callback parameter inference from tsgo probes ──────
+// ── JSX callback parameter inference from tsrs probes ──────
 
 #[test]
 fn jsx_callback_param_inferred_from_probe() {
@@ -6664,7 +6664,7 @@ let page() ={
     .parse_program()
     .expect("should parse");
 
-    // Simulate tsgo probe result: __jsx_NavLink_className resolves to
+    // Simulate tsrs probe result: __jsx_NavLink_className resolves to
     // { isActive: boolean, isPending: boolean }
     let jsx_probe = DtsExport {
         name: "__jsx_NavLink_className".to_string(),
@@ -6738,7 +6738,7 @@ let page() ={
     .parse_program()
     .expect("should parse");
 
-    // Simulate tsgo probe results for children params:
+    // Simulate tsrs probe results for children params:
     // __jsxc_Draggable_0 -> { innerRef: Ref, draggableProps: Record }
     // __jsxc_Draggable_1 -> { isDragging: boolean }
     let probe_0 = DtsExport {
@@ -6831,7 +6831,7 @@ let page() ={
     .parse_program()
     .expect("should parse");
 
-    // Real tsgo output: Named types (import paths stripped by DTS parser)
+    // Real tsrs output: Named types (import paths stripped by DTS parser)
     let probe_0 = DtsExport {
         name: "__jsxc_Draggable_0".to_string(),
         ts_type: TsType::Named("DraggableProvided".to_string()),
@@ -7234,15 +7234,15 @@ let _r = _take(getRow())
     );
 }
 
-// ── tsgo/checker type merging ───────────────────────────────
+// ── tsrs/checker type merging ───────────────────────────────
 
 #[test]
-fn tsgo_function_with_unknown_return_uses_checker_return() {
+fn tsrs_function_with_unknown_return_uses_checker_return() {
     use crate::interop::{DtsExport, FunctionParam, TsType};
     use std::collections::HashMap;
 
     // useCallback((issue: IssueDto) => { ... }, [])
-    // tsgo returns (IssueDto) => any, checker infers (IssueDto) => ()
+    // tsrs returns (IssueDto) => any, checker infers (IssueDto) => ()
     let program = crate::parser::Parser::new(
         r#"
 import trusted { useCallback } from "react"
@@ -7308,10 +7308,10 @@ fn unknown_binding_no_duplicate_when_error_exists() {
     assert!(!has_warning_containing(&diags, "has type `unknown`"));
 }
 
-// ── tsgo required for TS imports ────────────────────────────
+// ── tsrs required for TS imports ────────────────────────────
 
 #[test]
-fn tsgo_missing_emits_error_for_ts_import() {
+fn tsrs_missing_emits_error_for_ts_import() {
     let source = r#"import { useJiraStore } from "../../stores/jira-store"
 let x = useJiraStore()"#;
     let program = Parser::new(source)
@@ -7325,18 +7325,18 @@ let x = useJiraStore()"#;
     );
     let diags = checker.check(&program);
     assert!(
-        has_error(&diags, ErrorCode::TsgoNotFound),
-        "should emit TsgoNotFound error, got: {diags:?}"
+        has_error(&diags, ErrorCode::TsrsNotFound),
+        "should emit TsrsNotFound error, got: {diags:?}"
     );
 }
 
 #[test]
-fn tsgo_missing_no_error_for_npm_import() {
+fn tsrs_missing_no_error_for_npm_import() {
     let source = r#"import { useState } from "react""#;
     let program = Parser::new(source)
         .parse_program()
         .expect("parse should succeed");
-    // "react" is not in ts_imports_missing_tsgo, so no error
+    // "react" is not in ts_imports_missing_tsrs, so no error
     let checker = Checker::from_context(
         HashMap::new(),
         HashMap::new(),
@@ -7345,8 +7345,8 @@ fn tsgo_missing_no_error_for_npm_import() {
     );
     let diags = checker.check(&program);
     assert!(
-        !has_error(&diags, ErrorCode::TsgoNotFound),
-        "should not emit TsgoNotFound for npm imports, got: {diags:?}"
+        !has_error(&diags, ErrorCode::TsrsNotFound),
+        "should not emit TsrsNotFound for npm imports, got: {diags:?}"
     );
 }
 
@@ -7813,7 +7813,7 @@ fn chain_call_probe_resolves_overloaded_method_return_type() {
     // overload as an object with multiple call signatures — and Floe's DTS
     // parser keeps only the first, picking the wrong one. A separate
     // `__chain_call_{key}` probe captures the CALL RESULT with `null! as any`
-    // as the argument, letting tsgo pick the matching overload, and the
+    // as the argument, letting tsrs pick the matching overload, and the
     // checker prefers it in `check_call`.
     use crate::interop::{DtsExport, TsType};
     use std::collections::HashMap;
@@ -7835,8 +7835,8 @@ export let handler(c: Context<unknown>) -> string = {
     .parse_program()
     .expect("should parse");
 
-    // Simulate tsgo emitting a `__chain_call_Context$req$param` probe that
-    // captures the result of calling `.param(null! as any)` — tsgo picks
+    // Simulate tsrs emitting a `__chain_call_Context$req$param` probe that
+    // captures the result of calling `.param(null! as any)` — tsrs picks
     // overload 2 (`(key: string): string | undefined`) and Floe wraps the
     // resulting `string | undefined` to `Option<string>` at the boundary.
     let context_export = DtsExport {
@@ -7877,7 +7877,7 @@ fn chain_call_probe_resolves_per_literal_arg_tuple() {
     // we prove it by giving the two probes disjoint field sets and
     // accessing the narrow-only field: a lookup that went to the bare
     // probe would report "has no field".
-    use crate::interop::tsgo::probe_gen;
+    use crate::interop::tsrs::probe_gen;
     use crate::interop::{DtsExport, ObjectField, TsType};
     use std::collections::HashMap;
 
@@ -7936,7 +7936,7 @@ fn handler_match_branches_infer_to_ts_union() {
     // types (first narrow vs second narrow) or collapses to the first
     // arm's shape — both erase half the status-code surface the RPC
     // client consumer needs.
-    use crate::interop::tsgo::probe_gen;
+    use crate::interop::tsrs::probe_gen;
     use crate::interop::{DtsExport, TsType};
     use std::collections::HashMap;
 
@@ -8376,7 +8376,7 @@ let test() -> () = {
 
 #[test]
 fn untrusted_import_without_probe_gets_result() {
-    // When there's no tsgo probe (or the probe resolves correctly),
+    // When there's no tsrs probe (or the probe resolves correctly),
     // the checker's untrusted wrapping should be preserved.
     use crate::interop::{DtsExport, FunctionParam, TsType};
     use std::collections::HashMap;
@@ -10912,7 +10912,7 @@ export let main() -> string = { format("today") }
         .expect("E013 reported");
     let help = e013.help.clone().unwrap_or_default();
     assert!(
-        help.contains("npm install date-fns"),
+        help.contains("bun add date-fns"),
         "the help must name the package to install, got: {help}"
     );
     assert!(
@@ -11132,7 +11132,7 @@ export let main() -> string = { shout("hello") }
 
 // ── A warning must not delete the expression (#1493) ───────────
 
-/// `useSuspenseQuery` resolves to a `typeof` reference that tsgo could
+/// `useSuspenseQuery` resolves to a `typeof` reference that tsrs could
 /// not expand, so the checker types it `Foreign` and warns W004 on the
 /// call. The call is still real code. Before #1493, `check_expr`
 /// counted every diagnostic, so the warning marked the call invalid,

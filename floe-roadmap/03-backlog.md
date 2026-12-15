@@ -3,15 +3,15 @@
 Each task is intended to be a reviewable issue/PR or small PR series. P0 means release-blocking within the supported subset. Estimates are focused engineering days, highly uncertain and not additive commitments. Tasks 02–03 may run in parallel with 01; Task 07 may be prototyped before the full semantic refactor. Do not begin a broad rewrite until Task 03's ADR is accepted.
 
 ## 01 — Baseline and regression harness (P0, 2–3 days)
-**Dependencies:** none. **Areas:** existing CI, core tests, CLI tests, `scripts/typecheck-emitted.sh`.
+**Dependencies:** none. **Areas:** local checks, core tests, CLI tests, `scripts/typecheck-emitted.sh`.
 
-- [ ] Pin Floe commit, toolchain, Node/Bun, package manager, lockfiles and official TS oracle.
-- [ ] Run existing Rust, LSP, example, tree-sitter and emitted-typecheck jobs; capture exact failures and diagnostic counts.
-- [ ] Extend existing fixtures rather than duplicate the harness: compile-pass/fail, emitted TS validation without `@ts-nocheck`, runtime expected output, multi-file/npm tests.
-- [ ] Reproduce representative blockers: match re-evaluation, constructor collision, untrusted wrapper, namespace call, invalid pipe arg and recursive alias crash.
-- [ ] Record known failures explicitly; ratchet toward zero, never permit new failures.
+- [x] [01a](TASKS.md#01a--freeze-the-inputs): pin the toolchain, Node/Bun, package manager, lockfiles and official TS oracle.
+- [x] [01b](01b-baseline.md): record the source snapshot and clean repeat of Rust, LSP, example, tree-sitter and emitted-typecheck checks.
+- [x] [01c](TASKS.md#01c--extend-existing-fixtures): extend compile-pass/fail, strict emitted TS, runtime and multi-file/npm tests.
+- [x] [01d](TASKS.md#01d--characterize-six-suspected-regressions): reproduced all six blockers with local fixtures and recorded the passing controls.
+- [x] [01e](TASKS.md#01e--enforce-the-baseline): run `bun run verify` locally; pin known failure signatures and lower legacy allowances as errors disappear.
 
-**Done:** reproducible command runs from clean checkout; negative fixtures assert diagnostic code/span; runtime fixtures assert behavior; CI reports baseline and prevents regressions. Link [#1490](https://github.com/floeorg/floe/issues/1490), [#1497](https://github.com/floeorg/floe/issues/1497), [#1523](https://github.com/floeorg/floe/issues/1523).
+**Done:** reproducible command runs from clean checkout; negative fixtures assert diagnostic code/span; runtime fixtures assert behavior; the local command reports the baseline and fails on regressions. Link [#1490](https://github.com/floeorg/floe/issues/1490), [#1497](https://github.com/floeorg/floe/issues/1497), [#1523](https://github.com/floeorg/floe/issues/1523).
 
 ## 02 — Embed TSRS and validate virtual projects (P0, 3–5 days)
 **Dependencies:** pinned toolchain from 01. **Areas:** new isolated experiment.

@@ -1,6 +1,6 @@
-//! Minimal LSP client for querying types from tsgo.
+//! Minimal LSP client for querying types from tsrs.
 //!
-//! Spawns `tsgo --lsp --stdio` as a child process, communicates over stdio
+//! Spawns `tsrs --lsp --stdio` as a child process, communicates over stdio
 //! using JSON-RPC, and provides type queries via `textDocument/hover`.
 //! Uses a background reader thread so reads never block indefinitely.
 
@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-/// A minimal LSP client that queries types from tsgo.
-pub struct TsgoLspClient {
+/// A minimal LSP client that queries types from tsrs.
+pub struct TsrsLspClient {
     process: Child,
     stdin: ChildStdin,
     /// Receives parsed JSON-RPC messages from the reader thread.
@@ -26,18 +26,19 @@ pub struct TsgoLspClient {
     timeout: Duration,
 }
 
-impl TsgoLspClient {
-    /// Spawn `tsgo --lsp --stdio` and perform the initialization handshake.
+impl TsrsLspClient {
+    /// Spawn `tsrs --lsp --stdio` and perform the initialization handshake.
     pub fn new(project_dir: &Path) -> Result<Self, String> {
-        let tsgo = find_tsgo()?;
+        let tsrs = super::tsrs::find_tsrs(project_dir)?;
 
-        let mut process = Command::new(&tsgo)
+        let mut process = Command::new(&tsrs)
             .args(["--lsp", "--stdio"])
+            .current_dir(project_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("failed to spawn tsgo --lsp: {e}"))?;
+            .map_err(|e| format!("failed to spawn tsrs --lsp: {e}"))?;
 
         let stdin = process.stdin.take().ok_or("no stdin")?;
         let stdout = process.stdout.take().ok_or("no stdout")?;
@@ -282,7 +283,7 @@ impl TsgoLspClient {
     }
 }
 
-impl Drop for TsgoLspClient {
+impl Drop for TsrsLspClient {
     fn drop(&mut self) {
         self.shutdown();
     }
@@ -333,19 +334,6 @@ fn path_to_uri(path: &Path) -> String {
     format!("file://{}", path.display())
 }
 
-/// Find the tsgo binary.
-fn find_tsgo() -> Result<PathBuf, String> {
-    if let Ok(output) = Command::new("which").arg("tsgo").output()
-        && output.status.success()
-    {
-        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !path.is_empty() {
-            return Ok(PathBuf::from(path));
-        }
-    }
-    Err("tsgo not found — install with: npm i -g @typescript/native-preview".to_string())
-}
-
 /// Find the (line, character) position of a symbol declaration in file content.
 fn find_symbol_position(content: &str, symbol_name: &str) -> Option<(u32, u32)> {
     let patterns = [
@@ -391,27 +379,17 @@ mod tests {
 
     #[test]
     fn lsp_initialize_and_hover() {
-        let todo_app_dir =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/todo-app");
-        if !todo_app_dir.join("node_modules").is_dir() {
-            eprintln!("Skipping: no node_modules in todo-app");
+        let project = crate::find_project_dir(Path::new(env!("CARGO_MANIFEST_DIR")));
+        if !crate::interop::tsrs::is_tsrs_available(&project) {
             return;
         }
-
-        let mut client = match TsgoLspClient::new(&todo_app_dir) {
-            Ok(c) => c,
-            Err(e) => {
-                eprintln!("Skipping: {e}");
-                return;
-            }
-        };
-
-        // Query a real .ts file
-        let types_file = todo_app_dir.join("src/types.ts");
-        if types_file.exists() {
-            let result = client.query_symbol_type(&types_file, "Todo");
-            eprintln!("Todo hover: {result:?}");
-            assert!(result.is_some(), "expected hover for Todo type");
-        }
+        let mut client = TsrsLspClient::new(&project).expect("initialize TSRS");
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("types.ts");
+        std::fs::write(&file, "export const total = 42;").unwrap();
+        let hover = client
+            .query_symbol_type(&file, "total")
+            .expect("hover for total");
+        assert!(hover.contains("42"), "unexpected hover: {hover}");
     }
 }

@@ -101,7 +101,7 @@ impl Checker {
         //
         // Count errors, not diagnostics. A warning says the compiler
         // carried on, so it must not delete the expression: a call to an
-        // npm import whose type tsgo could not resolve (W004) is real
+        // npm import whose type tsrs could not resolve (W004) is real
         // code that TypeScript itself checks (#1493).
         if self.problems.error_count() > error_count && ty.is_undetermined() {
             self.invalid_exprs.insert(expr.id);
@@ -546,7 +546,7 @@ impl Checker {
 
         let obj_ty = self.check_expr(object);
 
-        // Check for npm member access via tsgo probes (e.g. z.object, z.string)
+        // Check for npm member access via tsrs probes (e.g. z.object, z.string)
         if let ExprKind::Identifier(name) = &object.kind {
             let member_key = format!("__member_{name}_{field}");
             if let Some(ty) = self.lookup_dts_probe(&member_key) {
@@ -1014,7 +1014,7 @@ impl Checker {
             .collect();
         self.ctx.lambda_param_hints.clear();
 
-        // A `__chain_call_{key}` probe means tsgo already resolved this call
+        // A `__chain_call_{key}` probe means tsrs already resolved this call
         // site's overload and produced a concrete return type. Skip Floe-side
         // arg validation (same as the Foreign-member branch below): the probe
         // captures `.field(null! as any)`, so arg-vs-param checks would be
@@ -2784,7 +2784,7 @@ impl Checker {
 
     /// Look up the call-result chain probe for a Member chain callee
     /// (e.g. `c.req.param("code")` → `__chain_call_Context$req$param`).
-    /// tsgo has already resolved the correct overload, so the probe type
+    /// tsrs has already resolved the correct overload, so the probe type
     /// is the concrete return value.
     fn lookup_chain_call_probe(
         &mut self,
@@ -2792,8 +2792,8 @@ impl Checker {
         field: &str,
         args: &[Arg],
     ) -> Option<Type> {
-        let rendered = interop::tsgo::probe_gen::render_call_args(args);
-        let fp = interop::tsgo::probe_gen::chain_call_fingerprint(&rendered);
+        let rendered = interop::tsrs::probe_gen::render_call_args(args);
+        let fp = interop::tsrs::probe_gen::chain_call_fingerprint(&rendered);
         self.lookup_prefixed_chain_probe("__chain_call_", object, field, Some(&fp))
     }
 

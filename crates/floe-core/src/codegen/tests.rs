@@ -3425,7 +3425,7 @@ export let name(s: string) -> string = { `hi ${s}` }
 /// The guard compares the for-block header's written type name against the
 /// name the checker's resolved receiver prints. A foreign type prints the
 /// name the header wrote, with its type arguments encoded into it, so this
-/// proves the two agree without a network or a tsgo probe.
+/// proves the two agree without a network or a tsrs probe.
 fn emit_with_dts(dts_source: &str, specifier: &str, source: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("index.d.ts");

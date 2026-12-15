@@ -1,4 +1,4 @@
-//! Probe execution — creates a temp directory, runs tsgo, and reads output.
+//! Probe execution — creates a temp directory, runs tsrs, and reads output.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -17,8 +17,8 @@ pub(super) fn create_probe_dir(
     std::fs::write(probe_dir.join("probe.ts"), probe_content)
         .map_err(|e| format!("failed to write probe.ts: {e}"))?;
 
-    // Symlink local .ts/.tsx files into the probe directory so tsgo can
-    // resolve them without absolute paths (which cause tsgo to emit stray
+    // Symlink local .ts/.tsx files into the probe directory so tsrs can
+    // resolve them without absolute paths (which cause tsrs to emit stray
     // .d.ts files next to the original sources)
     for abs_path in ts_imports.values() {
         if let Some(filename) = abs_path.file_name() {
@@ -86,7 +86,7 @@ fn read_project_tsconfig_paths(project_dir: &Path) -> String {
 
 /// Find `probe.d.ts` under the output directory.
 ///
-/// With `rootDir: "/"` in the probe tsconfig, tsgo mirrors the full absolute
+/// With `rootDir: "/"` in the probe tsconfig, tsrs mirrors the full absolute
 /// path under `outDir`, so the file ends up at `out/<full-temp-path>/probe.d.ts`
 /// instead of `out/probe.d.ts`. We search recursively to handle both cases.
 fn find_probe_dts(probe_dir: &Path) -> Option<PathBuf> {
@@ -115,62 +115,26 @@ fn find_probe_dts(probe_dir: &Path) -> Option<PathBuf> {
     walk(&out_dir)
 }
 
-/// Check whether tsgo (or npx @typescript/native-preview) is available on the system.
-/// The result is cached for the lifetime of the process.
-pub fn is_tsgo_available() -> bool {
-    use std::sync::OnceLock;
-    static AVAILABLE: OnceLock<bool> = OnceLock::new();
-    *AVAILABLE.get_or_init(|| {
-        // Try tsgo directly
-        if let Ok(output) = Command::new("tsgo").arg("--version").output()
-            && output.status.success()
-        {
-            return true;
-        }
-
-        // Try npx @typescript/native-preview
-        if let Ok(output) = Command::new("npx")
-            .args(["@typescript/native-preview", "--version"])
-            .output()
-            && output.status.success()
-        {
-            return true;
-        }
-
-        false
-    })
+/// Check whether a local or PATH TSRS compiler is available.
+pub fn is_tsrs_available(project_dir: &Path) -> bool {
+    super::find_tsrs(project_dir).is_ok()
 }
 
-/// Run tsgo on the probe directory and return the output `.d.ts` content.
-pub(super) fn run_tsgo(probe_dir: &Path) -> Result<String, String> {
-    // Try tsgo first, then fall back to npx @typescript/native-preview
-    let tsgo_result = Command::new("tsgo")
+/// Run TSRS on the probe directory and return the output `.d.ts` content.
+pub(super) fn run_tsrs(project_dir: &Path, probe_dir: &Path) -> Result<String, String> {
+    let binary = super::find_tsrs(project_dir)?;
+    let output = Command::new(binary)
         .args(["-p", "tsconfig.json"])
         .current_dir(probe_dir)
-        .output();
+        .output()
+        .map_err(|e| format!("failed to run tsrs: {e}"))?;
 
-    let output = match tsgo_result {
-        Ok(output) if output.status.success() || find_probe_dts(probe_dir).is_some() => output,
-        _ => {
-            // Fall back to npx @typescript/native-preview
-            let npx_result = Command::new("npx")
-                .args(["@typescript/native-preview", "-p", "tsconfig.json"])
-                .current_dir(probe_dir)
-                .output()
-                .map_err(|e| format!("failed to run tsgo or npx: {e}"))?;
-
-            if !npx_result.status.success() && find_probe_dts(probe_dir).is_none() {
-                let stderr = String::from_utf8_lossy(&npx_result.stderr);
-                return Err(format!("tsgo failed: {stderr}"));
-            }
-            npx_result
-        }
-    };
-
-    // Even if tsgo reports errors (e.g. for unused variables), check if the .d.ts was emitted
-    let _ = output;
-    let dts_path =
-        find_probe_dts(probe_dir).ok_or_else(|| "tsgo did not emit probe.d.ts".to_string())?;
-
+    // Type errors can still leave usable declaration output.
+    let dts_path = find_probe_dts(probe_dir).ok_or_else(|| {
+        format!(
+            "tsrs did not emit probe.d.ts: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+    })?;
     std::fs::read_to_string(&dts_path).map_err(|e| format!("failed to read probe.d.ts: {e}"))
 }

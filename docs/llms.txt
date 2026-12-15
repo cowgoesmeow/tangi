@@ -1016,7 +1016,7 @@ blocks, not object literals.
 ## CLI Commands
 
 ```bash
-floe build src/              # compile .fl files to TypeScript
+floe build src/              # compilation errors exit nonzero without replacing previous output
 floe build src/ --out-dir dist/  # specify output directory
 floe check src/              # type-check without generating output
 floe fmt src/                # format .fl files in place

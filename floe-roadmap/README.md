@@ -11,7 +11,7 @@ Retain the Floe frontend (Rowan CST, parser, formatter) and make the typed seman
 | [01 Architecture](01-architecture.md) | Compiler boundaries, IR, ABI, module resolution, build and tooling contracts |
 | [02 TSRS experiments](02-tsrs-experiments.md) | Time-boxed feasibility experiments and architecture decision gates |
 | [03 Implementation backlog](03-backlog.md) | Next ten actionable tasks with dependencies, deliverables and acceptance criteria |
-| [04 Verification and rollout](04-verification.md) | Regression matrix, CI, packaging, dogfooding and release gates |
+| [04 Verification and rollout](04-verification.md) | Regression matrix, local checks, packaging, dogfooding and release gates |
 
 ## Current evidence and limitations
 

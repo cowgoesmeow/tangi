@@ -23,9 +23,9 @@ floe build src/ --out-dir dist/
 
 The compiler automatically chooses `.ts` or `.tsx` based on whether the file contains JSX.
 
-`floe build` writes the TypeScript for every file it can compile, so a partial build stays usable while you edit. It exits non-zero when any file reported an error.
+`floe build` checks all input files before writing TypeScript or declarations. If compilation fails, it exits non-zero and leaves any previous build untouched. Check the exit status before using existing output.
 
-`--emit-stdout` and `floe build -` are the exception. Both print the diagnostics to stderr and still exit zero, because a dev server calls them for one file at a time and must keep serving while you fix the error. The Vite and esbuild plugins use `--emit-stdout`, so a type error never stops the dev server.
+`--emit-stdout` and `floe build -` report compilation errors on stderr, exit non-zero and print no TypeScript on failure. The Vite and esbuild plugins use `--emit-stdout`.
 
 #### The `// @ts-nocheck` header
 
@@ -76,11 +76,7 @@ floe test src/
 floe test src/math.fl
 ```
 
-Discovers all `test` blocks in `.fl` files, compiles them in test mode, and executes them. Requires a TypeScript runner (`tsx`) to be installed.
-
-```bash
-npm install -g tsx
-```
+Discovers all `test` blocks in `.fl` files, compiles them in test mode, and executes the generated TypeScript with [Bun](https://bun.sh/).
 
 ### `floe watch`
 

@@ -37,7 +37,7 @@ const NODE_TYPES_PACKAGE: &str = "@types/node";
 ///
 /// `import { readFileSync } from "fs"` is the same module as
 /// `node:fs`, and neither is a package. Reading `fs` as a package name
-/// told people to run `npm install fs`, which installs a real,
+/// told people to run `bun add fs`, which installs a real,
 /// deprecated stub and breaks the project (#1465, #1509 review). Both
 /// spellings route to `@types/node`, which is the package that actually
 /// types them.
@@ -147,13 +147,11 @@ pub fn is_node_builtin(specifier: &str) -> bool {
 /// `@types` package.
 pub(crate) fn install_hint(package: &str) -> String {
     if package == NODE_TYPES_PACKAGE {
-        return format!(
-            "install the Node type declarations: `npm install --save-dev {NODE_TYPES_PACKAGE}`"
-        );
+        return format!("install the Node type declarations: `bun add --dev {NODE_TYPES_PACKAGE}`");
     }
 
     format!(
-        "install the package: `npm install {package}`. If it ships no type declarations, also add `npm install --save-dev @types/{}`",
+        "install the package: `bun add {package}`. If it ships no type declarations, also add `bun add --dev @types/{}`",
         types_package_name(package)
     )
 }
@@ -362,7 +360,7 @@ mod tests {
     fn required_package_routes_a_bare_node_builtin_to_types_node() {
         // `import { readFileSync } from "fs"` is the same module as
         // `node:fs`. Reading `fs` as a package name printed
-        // "npm install fs", which installs a real deprecated stub.
+        // "bun add fs", which installs a real deprecated stub.
         assert_eq!(required_package("fs"), Some("@types/node"));
         assert_eq!(required_package("path"), Some("@types/node"));
     }
@@ -400,7 +398,7 @@ mod tests {
     #[test]
     fn install_hint_names_both_the_package_and_its_types() {
         let hint = install_hint("react");
-        assert!(hint.contains("npm install react"), "got: {hint}");
+        assert!(hint.contains("bun add react"), "got: {hint}");
         assert!(hint.contains("@types/react"), "got: {hint}");
     }
 
@@ -550,7 +548,7 @@ mod tests {
     #[test]
     fn find_missing_packages_reports_a_project_that_was_never_installed() {
         // No `node_modules` and no PnP loader. The package really is not
-        // there and `npm install` really is the fix, so this must report.
+        // there and `bun install` really is the fix, so this must report.
         let root = tempfile::tempdir().unwrap();
         let program = program_of("import trusted { shout } from \"absent-package\"\n");
 

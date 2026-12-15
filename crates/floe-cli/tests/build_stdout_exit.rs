@@ -128,3 +128,14 @@ fn build_stdin_still_prints_a_sound_file_and_exits_zero() {
         String::from_utf8_lossy(&output.stdout)
     );
 }
+
+#[test]
+fn checker_errors_do_not_reach_either_stdout_consumer() {
+    let source = "export let mismatch() -> boolean = { 1 == \"hello\" }\n";
+    for output in [build_emit_stdout(source), build_stdin(source)] {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains("E008"), "{stderr}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+    }
+}

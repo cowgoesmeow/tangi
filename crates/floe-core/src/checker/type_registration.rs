@@ -149,7 +149,7 @@ impl Checker {
             }
             TypeDef::Alias(type_expr) => {
                 let mut ty = self.resolve_type(type_expr);
-                // If tsgo resolved a type probe for this alias, use it.
+                // If tsrs resolved a type probe for this alias, use it.
                 // This handles conditional/mapped types from npm packages
                 // (e.g. VariantProps<T> which uses Extract<...> internally).
                 if let Some(probe_ty) = self.find_type_probe(&decl.name) {
@@ -160,7 +160,7 @@ impl Checker {
         }
     }
 
-    /// Search dts_imports for a tsgo type probe matching the given type alias name.
+    /// Search dts_imports for a tsrs type probe matching the given type alias name.
     pub(crate) fn find_type_probe(&self, type_name: &str) -> Option<Type> {
         let probe_key = format!("__tprobe_{type_name}");
         for exports in self.dts_imports.values() {

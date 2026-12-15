@@ -371,7 +371,7 @@ fn parse_dts_content(content: &str) -> Result<ParseResult, String> {
     }
 
     // Collect generic parameter constraints from function declarations.
-    // When tsgo doesn't resolve generics (e.g. `ResultDate extends Date`),
+    // When tsrs doesn't resolve generics (e.g. `ResultDate extends Date`),
     // the probe output may reference the parameter name instead of the
     // resolved type. Map parameter names to their constraint bounds.
     let mut generic_param_bounds: HashMap<String, TsType> = HashMap::new();
@@ -447,7 +447,7 @@ fn parse_dts_content(content: &str) -> Result<ParseResult, String> {
 
 /// Parse .d.ts exports from a string. Strips `IMPORT_SOURCE_SENTINEL` from any
 /// `import("pkg").X` references so callers see clean identifiers. Use
-/// `parse_dts_exports_with_import_sources` when the caller (e.g. the tsgo
+/// `parse_dts_exports_with_import_sources` when the caller (e.g. the tsrs
 /// probe runner) needs the encoded source to drive cross-module alias
 /// expansion.
 pub(super) fn parse_dts_exports_from_str(content: &str) -> Result<Vec<DtsExport>, String> {
@@ -502,7 +502,7 @@ pub fn parse_dts_exports_for_specifier(
 /// Variant of `parse_dts_exports_from_str` that preserves the
 /// `IMPORT_SOURCE_SENTINEL` encoding. Caller is responsible for either
 /// expanding or stripping the encoding before the types reach the boundary
-/// wrapper. Used by the tsgo probe pipeline so it can resolve cross-module
+/// wrapper. Used by the tsrs probe pipeline so it can resolve cross-module
 /// type alias references (`import("pkg").Handler<E>`) against the owning
 /// module's .d.ts (#1234).
 pub(super) fn parse_dts_exports_with_import_sources(
@@ -515,7 +515,7 @@ pub(super) fn parse_dts_exports_with_import_sources(
 /// Used to resolve type references like `IssueFilters` that appear in probe output
 /// but aren't exported from the source module. Strips
 /// `IMPORT_SOURCE_SENTINEL` from any `import("pkg").X` references so callers
-/// never see the internal encoding (only the tsgo probe runner wants it).
+/// never see the internal encoding (only the tsrs probe runner wants it).
 pub(super) fn parse_all_types_from_str(content: &str) -> Result<Vec<DtsExport>, String> {
     let mut types = parse_all_types_raw(content)?;
     for t in &mut types {
@@ -1223,7 +1223,7 @@ fn index_signature_kv(idx: &oxc_ast::ast::TSIndexSignature<'_>) -> Option<(TsTyp
 /// Response is an `instanceof` assertion and the narrow literal
 /// information lives on the `TypedResponse<…>` half. Dropping the
 /// Generic would leak the full Response into the checker and erase
-/// the literal status overload that tsgo already resolved.
+/// the literal status overload that tsrs already resolved.
 fn merge_intersection(parts: Vec<TsType>) -> TsType {
     let mut merged_fields: Vec<ObjectField> = Vec::new();
     let mut field_index: HashMap<String, usize> = HashMap::new();
@@ -1539,7 +1539,7 @@ macro_rules! convert_shared_type_arms {
             //
             // When a qualifier IS present we encode the source module into
             // the name using a unit-separator sentinel (`\x1F` is not a
-            // valid TS identifier char). A later pass in the tsgo runner
+            // valid TS identifier char). A later pass in the tsrs runner
             // decodes this, parses the referenced module's .d.ts for type
             // aliases, and substitutes function-shaped aliases so lambda
             // hints propagate through cross-module callback signatures
@@ -2211,7 +2211,7 @@ pub(super) fn expand_cross_module_aliases(
 }
 
 /// Walk a TsType and collect every unique module referenced via the
-/// `IMPORT_SOURCE_SENTINEL` encoding. Used by the tsgo runner to decide which
+/// `IMPORT_SOURCE_SENTINEL` encoding. Used by the tsrs runner to decide which
 /// external .d.ts files need to be parsed for alias expansion.
 pub(super) fn collect_referenced_modules(ty: &TsType, out: &mut HashSet<String>) {
     match ty {

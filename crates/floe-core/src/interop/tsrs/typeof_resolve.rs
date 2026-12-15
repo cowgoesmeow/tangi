@@ -12,7 +12,7 @@ use super::{DtsExport, TsType};
 /// in the original package .d.ts files (following `export *` re-exports) or
 /// in the source .ts/.tsx files for relative imports.
 ///
-/// When tsgo probes re-export an imported name (`export const _r0 = getYear;`),
+/// When tsrs probes re-export an imported name (`export const _r0 = getYear;`),
 /// TypeScript infers the type as `typeof getYear` rather than expanding the
 /// function signature. This function resolves those references by parsing the
 /// source files directly.
@@ -95,7 +95,7 @@ pub(super) fn resolve_typeof_types(
     // Register type definitions from ALL parsed npm packages so the checker
     // can resolve Foreign member access (e.g. DropResult.droppableId) and
     // function-typed aliases like hono's `export type Next = () => Promise<void>`.
-    // tsgo's probe emits `any` for type-only imports because they can't appear
+    // tsrs's probe emits `any` for type-only imports because they can't appear
     // as values; the dts fallback here supplies the real structural shape.
     for (module_source, module_exports) in &module_cache {
         let specifier = import_sources
@@ -119,7 +119,7 @@ pub(super) fn resolve_typeof_types(
     }
 }
 
-/// Types rich enough to be worth registering as replacements for a tsgo-erased
+/// Types rich enough to be worth registering as replacements for a tsrs-erased
 /// `Any`. Excludes `Any`/`Unknown`/bare `Named`/`This` — those add no
 /// information over what the probe already produced.
 fn is_resolvable_type(ty: &TsType) -> bool {
