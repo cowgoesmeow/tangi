@@ -122,7 +122,19 @@ impl Codegen {
     pub fn generate(self, program: &TypedProgram) -> CodegenOutput {
         let ctx = TypeContext::from_program(program, &self.resolved_imports, self.test_mode);
         let mut generator = TypeScriptGenerator::new(&ctx);
-        generator.generate(program)
+        generator.generate(program, None)
+    }
+
+    #[cfg(feature = "native")]
+    pub(crate) fn generate_mapped(
+        self,
+        program: &TypedProgram,
+        path: &std::path::Path,
+        source: &str,
+    ) -> CodegenOutput {
+        let ctx = TypeContext::from_program(program, &self.resolved_imports, self.test_mode);
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        TypeScriptGenerator::new(&ctx).generate(program, Some((&name, source)))
     }
 }
 

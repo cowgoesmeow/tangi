@@ -9,6 +9,11 @@ impl Checker {
         let hir = self.expr_types.resolution_mut();
         let symbol = hir.binding(name, span);
         hir.references.insert(id, symbol);
+        if !hir.foreign_types.contains_key(&id)
+            && let Some(raw) = span.and_then(|s| hir.foreign_imports.get(&s)).cloned()
+        {
+            hir.foreign_types.insert(id, raw);
+        }
     }
 
     pub(super) fn has_declared_signature(&self, name: &str) -> bool {
@@ -28,6 +33,9 @@ impl Checker {
         let hir = self.expr_types.resolution_mut();
         if let Some(boundary) = hir.imports.get(&def).copied() {
             hir.imports.insert(span, boundary);
+        }
+        if let Some(raw) = hir.foreign_imports.get(&def).cloned() {
+            hir.foreign_imports.insert(span, raw);
         }
         if hir.variadic.contains(&def) {
             hir.variadic.insert(span);

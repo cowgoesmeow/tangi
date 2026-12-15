@@ -151,9 +151,16 @@ impl Checker {
             ExprKind::Bool(_) => Type::Bool,
             ExprKind::Identifier(name) => {
                 let declared = self.check_identifier(name, expr.span);
-                self.foreign_calls
-                    .get(&expr.id)
-                    .map_or(declared, interop::wrap_boundary_type)
+                if let Some(foreign) = self.foreign_calls.get(&expr.id).cloned() {
+                    let ty = interop::wrap_boundary_type(&foreign);
+                    self.expr_types
+                        .resolution_mut()
+                        .foreign_types
+                        .insert(expr.id, foreign);
+                    ty
+                } else {
+                    declared
+                }
             }
             ExprKind::Placeholder => Type::Unknown,
             ExprKind::Binary { left, op, right } => self.check_binary(left, *op, right, expr.span),

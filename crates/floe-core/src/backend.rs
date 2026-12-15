@@ -33,7 +33,11 @@ trait Emit {
 struct Legacy;
 impl Emit for Legacy {
     fn emit(&self, module: Module<'_>) -> CodegenOutput {
-        Codegen::with_imports(module.imports).generate(module.program)
+        let codegen = Codegen::with_imports(module.imports);
+        #[cfg(feature = "native")]
+        return codegen.generate_mapped(module.program, module.path, module.source);
+        #[cfg(not(feature = "native"))]
+        codegen.generate(module.program)
     }
 }
 

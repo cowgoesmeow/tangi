@@ -898,7 +898,7 @@ impl TypeScriptGenerator<'_> {
                 Step::Callable { name, value } => {
                     docs.push(pretty::concat([
                         pretty::str(format!("const {name} = ")),
-                        self.emit_callable(crate::lowering::Target::Direct, value, &[], true),
+                        self.emit_callable(None, value, &[], true),
                         pretty::str(";"),
                     ]));
                 }

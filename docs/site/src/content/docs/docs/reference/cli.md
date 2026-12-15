@@ -21,7 +21,8 @@ floe build src/
 floe build src/ --out-dir dist/
 ```
 
-The compiler automatically chooses `.ts` or `.tsx` based on whether the file contains JSX.
+The default `--emit ts` writes checked `.ts` or `.tsx` for bundlers, with an inline
+source map and `.d.fl.ts` declarations. Neither backend adds `@ts-nocheck`.
 
 `floe build` checks all input files before writing TypeScript or declarations. If compilation fails, it exits non-zero and leaves any previous build untouched. Check the exit status before using existing output.
 
@@ -39,20 +40,23 @@ simple matches. Unsupported features such as JSX, traits and runtime `parse`
 report E059 rather than silently switching backends. `--backend legacy` remains
 the default.
 
-#### The `// @ts-nocheck` header
-
-By default the legacy backend adds `// @ts-nocheck`, so TypeScript skips the body. Floe's
-own checker owns these files: you edit the `.fl` source and never the output, so
-a second opinion from `tsc` can only report an error you cannot act on.
+#### Prebuilt JavaScript
 
 ```bash
-# Emit without the header, so tsc checks the output
-floe build src/ --no-ts-nocheck
+floe build src/ --emit js --out-dir dist/
 ```
 
-Use `--no-ts-nocheck` to test the compiler, not to build an app. The header also
-hides codegen bugs, and this flag is how CI finds them. See
-[issue #1470](https://github.com/floeorg/floe/issues/1470).
+For `src/math.fl`, publish `dist/src/math.js`, `math.js.map` and `math.d.ts`.
+Use an ESM package (`"type": "module"`). Relative imports name `.js` files,
+including reachable local TypeScript dependencies. Package imports stay external.
+The deployment build checks the generated and local TypeScript together. Consumers
+need neither Floe nor a TypeScript loader. Use a directory build to publish a package.
+
+Keep `.floe-manifest.json` in the output directory between builds. A successful
+build removes obsolete files it owns in the rebuilt scope, not unrelated files.
+The compiler refuses to overwrite untracked or manually edited output. If upgrading
+from an older compiler, choose a fresh output directory or move old generated files
+aside first. The default backend maps errors to declarations; Oxc maps expressions.
 
 ### `floe check`
 

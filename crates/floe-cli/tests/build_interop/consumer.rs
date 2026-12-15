@@ -1,0 +1,262 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use oxc_sourcemap::SourceMap;
+
+use super::{fixture, modules, success};
+
+fn build_js(root: &Path) -> Output {
+    let path = std::env::var_os("PATH").expect("PATH");
+    let paths = std::iter::once(modules().join(".bin")).chain(std::env::split_paths(&path));
+    Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root)
+        .env("PATH", std::env::join_paths(paths).expect("tool path"))
+        .args(["build", "src", "--emit", "js", "--out-dir", "dist"])
+        .output()
+        .expect("build prebuilt ESM")
+}
+
+fn project() -> tempfile::TempDir {
+    fixture(&[
+        ("package.json", r#"{"type":"module"}"#),
+        (
+            "src/nested/main.fl",
+            "import { inc } from \"../math\"\nimport trusted { twice } from \"../foreign/scale\"\nexport let compute(n: number) -> number = { twice(inc(n)) }\n",
+        ),
+        (
+            "src/math.fl",
+            "export let inc(n: number) -> number = { n + 1 }\n",
+        ),
+        (
+            "src/foreign/scale.ts",
+            "import { factor } from './values.js';\nexport function twice(n: number): number { return n * factor; }\n",
+        ),
+        (
+            "src/foreign/values.ts",
+            "export const factor: number = 2;\n",
+        ),
+    ])
+}
+
+fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn visit(root: &Path, dir: &Path, result: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in fs::read_dir(dir).expect("read output directory") {
+            let path = entry.expect("output entry").path();
+            if path.is_dir() {
+                visit(root, &path, result);
+            } else {
+                result.insert(
+                    path.strip_prefix(root).unwrap().to_path_buf(),
+                    fs::read(path).expect("read output"),
+                );
+            }
+        }
+    }
+    let mut result = BTreeMap::new();
+    visit(root, root, &mut result);
+    result
+}
+
+#[test]
+fn prebuilt_esm_is_a_strict_typescript_and_source_free_node_and_bun_library() {
+    let dir = project();
+    let root = dir.path();
+    success(build_js(root));
+    let outputs = files(&root.join("dist/src"));
+    for module in ["nested/main", "math", "foreign/scale", "foreign/values"] {
+        for extension in ["js", "js.map", "d.ts"] {
+            let name = PathBuf::from(format!("{module}.{extension}"));
+            assert!(outputs.contains_key(&name), "missing {}", name.display());
+        }
+        let js = fs::read_to_string(root.join(format!("dist/src/{module}.js"))).unwrap();
+        let dts = fs::read_to_string(root.join(format!("dist/src/{module}.d.ts"))).unwrap();
+        assert!(!js.contains("@ts-nocheck") && !dts.contains("@ts-nocheck"));
+        assert!(js.contains("sourceMappingURL="), "{module}: {js}");
+        let map = SourceMap::from_json_string(
+            &fs::read_to_string(root.join(format!("dist/src/{module}.js.map"))).unwrap(),
+        )
+        .expect("valid JavaScript source map");
+        assert!(map.get_tokens().next().is_some(), "empty map for {module}");
+        assert!(
+            map.get_source_and_content(0).is_some(),
+            "missing source for {module}"
+        );
+    }
+    assert!(outputs.keys().all(|path| {
+        let name = path.to_string_lossy();
+        !name.ends_with(".fl") && (!name.ends_with(".ts") || name.ends_with(".d.ts"))
+    }));
+    let main = fs::read_to_string(root.join("dist/src/nested/main.js")).unwrap();
+    assert!(main.contains("../math.js"), "{main}");
+    assert!(main.contains("../foreign/scale.js"), "{main}");
+    let foreign = fs::read_to_string(root.join("dist/src/foreign/scale.js")).unwrap();
+    assert!(foreign.contains("./values.js"), "{foreign}");
+
+    // Only the published artifacts remain when the independent consumer checks
+    // and executes them: neither Floe nor local TypeScript source is available.
+    fs::remove_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("driver.ts"),
+        "import { compute } from './dist/src/nested/main.js';\nconst result: number = compute(20);\n// @ts-expect-error declarations must reject an invalid argument\ncompute('wrong');\n// @ts-expect-error declarations must preserve the return type\nconst invalid: string = compute(1);\nconsole.log(result);\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","noEmitOnError":true},"files":["driver.ts"]}"#,
+    )
+    .unwrap();
+    success(
+        Command::new("node")
+            .current_dir(root)
+            .arg(modules().join("typescript/bin/tsc"))
+            .args(["--project", "tsconfig.json"])
+            .output()
+            .expect("run strict official TypeScript consumer"),
+    );
+    fs::remove_file(root.join("driver.ts")).unwrap();
+    fs::remove_file(root.join("tsconfig.json")).unwrap();
+    for runtime in ["node", "bun"] {
+        let stdout = success(
+            Command::new(runtime)
+                .current_dir(root)
+                .arg("driver.js")
+                .output()
+                .expect("execute source-free consumer"),
+        );
+        assert_eq!(stdout.trim(), "42", "{runtime}");
+    }
+}
+
+#[test]
+fn js_directory_build_is_deterministic_prunes_deleted_modules_and_publishes_atomically() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("src/nested/obsolete.fl"),
+        "export let old(n: number) -> number = { n }\n",
+    )
+    .unwrap();
+    success(build_js(root));
+    let first = files(&root.join("dist"));
+    success(build_js(root));
+    assert_eq!(files(&root.join("dist")), first, "rerun changed artifacts");
+
+    fs::remove_file(root.join("src/nested/obsolete.fl")).unwrap();
+    success(build_js(root));
+    let published = files(&root.join("dist"));
+    for extension in ["js", "js.map", "d.ts"] {
+        let path = PathBuf::from(format!("src/nested/obsolete.{extension}"));
+        assert!(first.contains_key(&path));
+        assert!(!published.contains_key(&path), "stale {}", path.display());
+    }
+
+    // A changed valid module must not be published before another module fails.
+    fs::write(
+        root.join("src/math.fl"),
+        "export let inc(n: number) -> number = { n + 100 }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/nested/invalid.fl"),
+        "export let invalid() -> number = { \"not a number\" }\n",
+    )
+    .unwrap();
+    let failed = build_js(root);
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    assert!(
+        !failed.stderr.is_empty(),
+        "missing build failure diagnostic"
+    );
+    assert_eq!(
+        files(&root.join("dist")),
+        published,
+        "failed batch modified the previously published output tree"
+    );
+}
+
+#[test]
+fn failed_foreign_typecheck_cannot_publish_a_partial_package() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(
+        root.join("src/foreign/values.ts"),
+        "export const factor: number = 'wrong';",
+    )
+    .unwrap();
+    let result = build_js(root);
+    assert!(!result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("2322"),
+        "{result:?}"
+    );
+    assert!(!root.join("dist").exists());
+}
+
+#[test]
+fn strict_bundler_consumer_checks_the_mixed_source_and_inferred_declaration() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(root.join("src/inferred.fl"), "export let answer = 42\n").unwrap();
+    success(
+        Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root)
+            .args(["build", "src", "--emit", "ts"])
+            .output()
+            .unwrap(),
+    );
+    fs::write(
+        root.join("driver.ts"),
+        r#"import { compute } from './src/nested/main';
+import { answer } from './.floe/src/inferred.d.fl';
+const n: number = compute(answer);
+// @ts-expect-error a public constant must not degrade to any
+const bad: string = answer;
+"#,
+    )
+    .unwrap();
+    fs::write(root.join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"target":"ES2022","module":"ESNext","moduleResolution":"bundler","rootDirs":[".",".floe"],"noEmit":true},"files":["driver.ts"]}"#).unwrap();
+    success(
+        Command::new("node")
+            .current_dir(root)
+            .arg(modules().join("typescript/bin/tsc"))
+            .args(["--project", "tsconfig.json"])
+            .output()
+            .unwrap(),
+    );
+}
+
+#[test]
+fn deployed_oxc_stack_points_to_the_floe_expression() {
+    let dir = fixture(&[
+        ("package.json", r#"{"type":"module"}"#),
+        (
+            "src/crash.fl",
+            "// λ and 𐐀\nexport let crash() -> number = {\n    unreachable\n}\n",
+        ),
+    ]);
+    let root = dir.path();
+    success(
+        Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root)
+            .args(["build", "src", "--backend", "oxc", "--emit", "js"])
+            .output()
+            .unwrap(),
+    );
+    let run = Command::new("node")
+        .current_dir(root)
+        .args([
+            "--enable-source-maps",
+            "--input-type=module",
+            "-e",
+            "import { crash } from './.floe/src/crash.js'; crash()",
+        ])
+        .output()
+        .unwrap();
+    let trace = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        !run.status.success() && trace.contains("crash.fl:3:5"),
+        "{trace}"
+    );
+}

@@ -16,9 +16,12 @@ path = "src/lib.rs"
 # Default-on so `cargo test` and CLI builds get full functionality.
 # floe-wasm opts out via default-features=false (WASM can't spawn processes).
 default = ["native"]
-native = ["dep:tempfile", "dep:oxc_codegen", "dep:oxc_isolated_declarations", "dep:oxc_semantic", "dep:oxc_syntax", "dep:tsrs_api", "dep:tsrs_vfs"]
+native = ["dep:tempfile", "dep:oxc_codegen", "dep:oxc_isolated_declarations", "dep:oxc_semantic", "dep:oxc_syntax", "dep:tsrs_api", "dep:tsrs_vfs", "dep:tsrs_ast", "dep:tsrs_project", "dep:oxc_sourcemap"]
 
 [dependencies]
+tsrs_ast = { version = "=7.1.0-rc.1", optional = true }
+tsrs_project = { version = "=7.1.0-rc.1", optional = true }
+oxc_sourcemap = { version = "=6.1.1", optional = true }
 ariadne.workspace = true
 bincode = { version = "2", features = ["serde"] }
 oxc_allocator.workspace = true

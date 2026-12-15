@@ -97,7 +97,7 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
                 .iter()
                 .map(|p| {
                     let ty = wrap_boundary_type(&p.ty);
-                    if p.optional && !matches!(p.ty, TsType::Rest(_)) {
+                    if p.optional && !p.ty.is_nullable() && !matches!(p.ty, TsType::Rest(_)) {
                         Type::option_of(ty)
                     } else {
                         ty
@@ -119,14 +119,16 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
             let mut wrapped: Vec<(String, Type)> = fields
                 .iter()
                 .map(|f| {
-                    let ty = if f.optional && f.ty.is_nullable() {
+                    let ty = if f.optional
+                        && matches!(&f.ty, TsType::Union(parts) if parts.contains(&TsType::Null))
+                    {
                         // x?: T | null → Settable<T>
                         // Wrap the non-null inner type directly, skipping the Option wrapper
                         let inner = wrap_non_null_inner(&f.ty);
                         Type::Settable(Arc::new(inner))
                     } else if f.optional {
                         // x?: T → Option<T>
-                        Type::option_of(wrap_boundary_type(&f.ty))
+                        Type::option_of(wrap_non_null_inner(&f.ty))
                     } else {
                         wrap_boundary_type(&f.ty)
                     };

@@ -93,11 +93,11 @@ Each task is intended to be a reviewable issue/PR or small PR series. P0 means r
 ## 09 — Bidirectional ABI, declaration and clean builds (P0, 4–7 days)
 **Dependencies:** 04, 06–08. **Areas:** codegen, CLI/build, manifest, integration tests.
 
-- [ ] Implement directional boundary conversions and test sync throw, rejected promise, null/undefined, omitted optional parameters and nested generics.
-- [ ] Generate declarations from one authoritative public interface; select TSRS/Oxc/custom path based on E5.
-- [ ] Implement emit TS and JS+DTS modes, correct extensions and source maps.
-- [ ] Ensure clean builds are deterministic; atomically publish outputs, prune stale generated files via manifest, contain output paths.
-- [ ] Build TypeScript consumer importing Floe and Floe importing local TS; compile both with strict official TS and run on Node/Bun.
+- [x] Implement directional boundary conversions and test sync throw, rejected promise, null/undefined, omitted optional parameters and nested generics.
+- [x] Generate declarations from one authoritative public interface; select TSRS/Oxc/custom path based on E5.
+- [x] Implement emit TS and JS+DTS modes, correct extensions and source maps.
+- [x] Ensure clean builds are deterministic; atomically publish outputs, prune stale generated files via manifest, contain output paths.
+- [x] Build TypeScript consumer importing Floe and Floe importing local TS; compile both with strict official TS and run on Node/Bun.
 
 **Done:** consumer requires no Floe runtime/compiler for prebuilt JS+DTS, no `@ts-nocheck`, declarations match runtime, failed builds cannot masquerade as success. [#1586](https://github.com/floeorg/floe/issues/1586), [#1587](https://github.com/floeorg/floe/issues/1587), [#1602](https://github.com/floeorg/floe/issues/1602).
 

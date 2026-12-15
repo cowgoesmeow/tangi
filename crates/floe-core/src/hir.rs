@@ -74,6 +74,8 @@ pub struct Resolution {
     pub constructors: HashMap<ExprId, Constructor>,
     pub calls: HashMap<ExprId, ResolvedCall>,
     pub dispatch: HashMap<ExprId, Dispatch>,
+    pub foreign_types: HashMap<ExprId, crate::interop::TsType>,
+    pub(crate) foreign_imports: HashMap<Span, crate::interop::TsType>,
     pub(crate) recovery: Vec<(ExprId, Span)>,
     declarations: Vec<Arc<Declaration>>,
     symbols: HashMap<Arc<Declaration>, SymbolId>,

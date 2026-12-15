@@ -374,7 +374,11 @@ dependencies = [
  "floe-core",
  "floe-lsp",
  "notify",
+ "oxc_allocator",
+ "oxc_parser",
  "oxc_sourcemap",
+ "oxc_span",
+ "serde_json",
  "tempfile",
  "tokio",
 ]
@@ -392,6 +396,7 @@ dependencies = [
  "oxc_isolated_declarations",
  "oxc_parser",
  "oxc_semantic",
+ "oxc_sourcemap",
  "oxc_span",
  "oxc_syntax",
  "rowan",
@@ -399,6 +404,8 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tsrs_api",
+ "tsrs_ast",
+ "tsrs_project",
  "tsrs_vfs",
  "xxhash-rust",
 ]

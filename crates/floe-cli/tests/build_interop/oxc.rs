@@ -10,7 +10,6 @@ fn emit(root: &Path, backend: &str, file: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_floe"))
         .current_dir(root)
         .args(["build", file, "--backend", backend, "--out-dir", "."])
-        .args((backend == "legacy").then_some("--no-ts-nocheck"))
         .output()
         .expect("build fixture")
 }

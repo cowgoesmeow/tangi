@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use crate::diagnostic::Diagnostic;
-use crate::interop::{DtsExport, FunctionParam, ObjectField, TsType, native::Project, packages};
+use crate::interop::{DtsExport, ObjectField, TsType, native::Project, packages};
 use crate::lexer::span::Span;
 use crate::parser::ast::{Arg, Expr, ExprId, ExprKind, ItemKind, Program};
 use crate::resolve::{ImportSource, ResolvedImports, TsconfigPaths, classify_import};
@@ -22,35 +22,7 @@ struct Call<'a> {
     callee: ExprId,
     member: Option<String>,
     span: Span,
-    result: usize,
-    args: Vec<Cursor>,
-}
-
-enum Cursor {
-    Value(usize),
-    Callback(Vec<usize>, usize),
-}
-
-impl Cursor {
-    fn project(&self, snapshot: &crate::interop::native::Snapshot<'_>) -> Result<TsType, String> {
-        let query = |at| snapshot.type_at(at)?.project();
-        match self {
-            Self::Value(at) => query(*at),
-            Self::Callback(inputs, body) => {
-                let mut params = Vec::with_capacity(inputs.len());
-                for &at in inputs {
-                    params.push(FunctionParam {
-                        ty: query(at)?,
-                        optional: false,
-                    });
-                }
-                Ok(TsType::Function {
-                    params,
-                    return_type: Box::new(query(*body)?),
-                })
-            }
-        }
-    }
+    end: usize,
 }
 
 #[derive(Default)]
@@ -111,6 +83,7 @@ pub(super) fn resolve(
     }
     plan.source
         .push_str("type FloeOption<T> = T | null | undefined;\n");
+    plan.source.push_str("type $Present<T> = T extends null | undefined ? never : T extends (...args: never[]) => unknown ? T : T extends object ? { [K in keyof T]: $Present<T[K]> } : T;\ndeclare function $out<T>(value: T): $Present<T>;\n");
     let mut references = HashSet::new();
     let mut unused: HashSet<_> = imports.keys().copied().collect();
     for (index, item) in program.items.iter().enumerate() {
@@ -179,7 +152,6 @@ pub(super) fn resolve(
             unused.remove(name.as_str());
             let start = plan.source.len();
             plan.source.push_str("const ");
-            let result = plan.source.len();
             let _ = write!(plan.source, "$result{} = {name}", callee.id.0);
             if let Some(field) = member {
                 plan.source.push('.');
@@ -195,39 +167,28 @@ pub(super) fn resolve(
                 plan.source.push('>');
             }
             plan.source.push('(');
-            let mut offsets = Vec::new();
-            let mut compounds = Vec::new();
             for arg in args {
                 let Arg::Positional(arg) = arg else {
                     valid = false;
                     return;
                 };
+                let adapt = !matches!(arg.kind, ExprKind::Arrow { .. });
+                if adapt {
+                    plan.source.push_str("$out(");
+                }
                 let offset = plan.source.len();
-                let Some(at) = render(&mut plan.source, arg, &scope) else {
+                let Some(()) = render(&mut plan.source, arg, &scope) else {
                     valid = false;
                     return;
                 };
-                if matches!(
-                    arg.kind,
-                    ExprKind::Array(_) | ExprKind::Object(_) | ExprKind::Binary { .. }
-                ) {
-                    compounds.push((offsets.len(), offset..plan.source.len()));
-                }
-                offsets.push(at);
                 plan.regions.push((offset..plan.source.len(), arg.span));
+                if adapt {
+                    plan.source.push(')');
+                }
                 plan.source.push(',');
             }
             plan.source.push_str(");\n");
-            // Punctuation is not a queryable TS identifier. Keep the original
-            // literal in its contextual position (including excess-property
-            // checks), and bind only compound inputs for structural projection.
-            for (index, range) in compounds {
-                plan.source.push_str("const ");
-                offsets[index] = Cursor::Value(plan.source.len());
-                let _ = write!(plan.source, "$input{}_{index} = ", callee.id.0);
-                plan.source.extend_from_within(range);
-                plan.source.push_str(";\n");
-            }
+            let end = plan.source.len() - 2;
             plan.regions.push((start..plan.source.len(), expr.span));
             plan.calls.push(Call {
                 module,
@@ -235,8 +196,7 @@ pub(super) fn resolve(
                 callee: binding.id,
                 member: member.cloned(),
                 span: expr.span,
-                result,
-                args: offsets,
+                end,
             });
         });
         if !valid {
@@ -298,22 +258,9 @@ impl Plan<'_> {
             return Ok(());
         }
         for call in &self.calls {
-            let return_type = Box::new(
-                Cursor::Value(call.result)
-                    .project(&snapshot)
-                    .map_err(|e| (call.span, e))?,
-            );
-            let mut params = Vec::with_capacity(call.args.len());
-            for arg in &call.args {
-                params.push(FunctionParam {
-                    ty: arg.project(&snapshot).map_err(|e| (call.span, e))?,
-                    optional: false,
-                });
-            }
-            let ts_type = TsType::Function {
-                params,
-                return_type,
-            };
+            let ts_type = snapshot
+                .call_signature(call.end)
+                .map_err(|e| (call.span, e))?;
             // Only project the requested namespace member, not the entire
             // package (which can be recursive or contain unrelated overloads).
             let ts_type = if let Some(name) = &call.member {
@@ -338,9 +285,8 @@ impl Plan<'_> {
     }
 }
 
-// Return the cursor where TSRS can inspect the expression's contextual type.
-fn render(out: &mut String, expr: &Expr, scope: &[&str]) -> Option<Cursor> {
-    let mut at = out.len();
+// Render only supported source expressions; all type evidence comes from formals.
+fn render(out: &mut String, expr: &Expr, scope: &[&str]) -> Option<()> {
     match &expr.kind {
         ExprKind::Identifier(name) if scope.contains(&name.as_str()) => out.push_str(name),
         ExprKind::Number(n) => out.push_str(n),
@@ -349,7 +295,6 @@ fn render(out: &mut String, expr: &Expr, scope: &[&str]) -> Option<Cursor> {
         ExprKind::Member { object, field } => {
             render(out, object, scope)?;
             out.push('.');
-            at = out.len();
             out.push_str(field);
         }
         ExprKind::Binary { left, op, right } => {
@@ -382,14 +327,12 @@ fn render(out: &mut String, expr: &Expr, scope: &[&str]) -> Option<Cursor> {
             body,
         } => {
             let mut inner = scope.to_vec();
-            let mut inputs = Vec::with_capacity(params.len());
             out.push('(');
             for p in params {
                 if p.default.is_some() || p.destructure.is_some() {
                     return None;
                 }
                 inner.push(&p.name);
-                inputs.push(out.len());
                 out.push_str(&p.name);
                 if let Some(ty) = &p.type_ann {
                     out.push(':');
@@ -399,13 +342,12 @@ fn render(out: &mut String, expr: &Expr, scope: &[&str]) -> Option<Cursor> {
             }
             out.push(')');
             out.push_str("=>{const ");
-            let result = out.len();
             out.push_str("$body = ");
             render(out, body, &inner)?;
             out.push_str(";return $body;}");
-            return Some(Cursor::Callback(inputs, result));
+            return Some(());
         }
         _ => return None,
     }
-    Some(Cursor::Value(at))
+    Some(())
 }

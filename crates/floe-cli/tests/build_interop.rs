@@ -5,6 +5,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "build_interop/abi.rs"]
+mod abi;
+#[path = "build_interop/consumer.rs"]
+mod consumer;
 #[path = "build_interop/effects.rs"]
 mod effects;
 #[path = "build_interop/foreign.rs"]
@@ -48,7 +52,7 @@ fn build_file(root: &Path, file: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_floe"))
         .current_dir(root)
         .env("PATH", std::env::join_paths(paths).expect("tool path"))
-        .args(["build", file, "--out-dir", ".", "--no-ts-nocheck"])
+        .args(["build", file, "--out-dir", "."])
         .output()
         .expect("run floe build")
 }

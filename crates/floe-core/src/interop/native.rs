@@ -1,5 +1,6 @@
 //! In-process TSRS. A project has at most one borrowed immutable revision.
 //! No TSRS object ID escapes the snapshot that allocated it.
+mod emit;
 mod projection;
 
 use std::path::{Path, PathBuf};
@@ -189,6 +190,90 @@ impl Snapshot<'_> {
             }
         }
         Ok(problems)
+    }
+
+    /// Project the instantiated formal signature, never the supplied arguments.
+    pub fn call_signature(&self, end: usize) -> Result<crate::interop::TsType, String> {
+        // Response handles include the syntax kind and path; requests use only
+        // the node table index and snapshot-local source ID (tsrs_api_codec).
+        fn request_handle(response: &str) -> Result<String, String> {
+            let mut fields = response.splitn(4, '.');
+            let index = fields.next().ok_or("missing node index")?;
+            let file = fields.nth(1).ok_or("missing source ID")?;
+            Ok(format!("{index}.{file}"))
+        }
+        fn find(node: &tsrs_ast::Node, end: usize, session: &Session) -> Option<String> {
+            let mut found = None;
+            node.for_each_child(&mut |child| {
+                if child.kind() == tsrs_ast::Kind::CallExpression
+                    && child.end().source_offset().map(|pos| pos as usize) == Some(end)
+                {
+                    found = session.node_handle_from(child).ok();
+                } else {
+                    found = find(&child, end, session);
+                }
+                found.is_some()
+            });
+            found
+        }
+        let data = self
+            .session
+            .snapshot_data(self.id)
+            .map_err(|e| e.to_string())?;
+        let program = data
+            .get_program(tsrs_project::Handle(self.project))
+            .map_err(|e| e.to_string())?;
+        let file = program
+            .get_source_file(self.file.to_str().ok_or("non-UTF8 virtual file")?)
+            .ok_or("missing virtual source file")?;
+        let location =
+            find(&file.as_node(), end, self.session).ok_or("missing foreign call node")?;
+        let signature = self.query(
+            "getResolvedSignature",
+            json!({"location":request_handle(&location)?}),
+        )?;
+        let mut params = Vec::new();
+        let symbols = self.query(
+            "getParametersOfSignature",
+            json!({"objectId":signature["id"]}),
+        )?;
+        for symbol in symbols.as_array().into_iter().flatten() {
+            let formal = self.symbol_type(&symbol["reference"])?;
+            // An unknown input accepts any value. Unknown results still require validation.
+            let mut ty = match formal.flags() {
+                1 | 2 => crate::interop::TsType::Unknown,
+                _ => formal.project()?,
+            };
+            let declaration = symbol["valueDeclaration"]
+                .as_str()
+                .or_else(|| symbol["declarations"].as_array()?.first()?.as_str());
+            let node = declaration
+                .map(|h| {
+                    self.session
+                        .resolve_node_handle(program, &request_handle(h)?)
+                        .map_err(|e| e.to_string())
+                })
+                .transpose()?
+                .filter(|n| n.kind() == tsrs_ast::Kind::Parameter);
+            let optional = node.is_some_and(|n| {
+                n.as_parameter_declaration().question_token().is_some()
+                    || n.as_parameter_declaration().initializer().is_some()
+            });
+            if node.is_some_and(|n| n.as_parameter_declaration().dot_dot_dot_token().is_some()) {
+                if let crate::interop::TsType::Array(inner) = ty {
+                    ty = crate::interop::TsType::Rest(inner);
+                }
+            }
+            params.push(crate::interop::FunctionParam { optional, ty });
+        }
+        let returned = self.query(
+            "getReturnTypeOfSignature",
+            json!({"objectId":signature["id"]}),
+        )?;
+        Ok(crate::interop::TsType::Function {
+            params,
+            return_type: Box::new(self.foreign(&returned)?.project()?),
+        })
     }
 
     pub fn type_at(&self, byte: usize) -> Result<ForeignType<'_>, String> {

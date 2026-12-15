@@ -79,7 +79,7 @@ fn build(module: &Module<'_>) -> Result<CodegenOutput> {
     let dts = Codegen::new().build(&declarations.program).code;
     let printed = Codegen::new()
         .with_options(CodegenOptions {
-            source_map_path: Some(module.path.to_path_buf()),
+            source_map_path: module.path.file_name().map(Into::into),
             ..Default::default()
         })
         .build(&target);

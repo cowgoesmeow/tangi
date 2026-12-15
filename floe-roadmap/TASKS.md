@@ -1,6 +1,6 @@
 # Floe stabilization tasks
 
-**Current focus:** Task 09 · Bidirectional ABI and deterministic builds. Base development on `dev`; reserve `main` for releases.
+**Current focus:** Task 10 · Shared project and editor state. Base development on `dev`; reserve `main` for releases.
 
 Use this file for progress, the [backlog](03-backlog.md) for scope, and the [release checklist](04-verification.md) for sign-off. Check a box only when its exit criteria pass. Append the revision and a link to the test run, report or decision beside the completed item. For blocked work, note the blocker and next action instead.
 
@@ -14,7 +14,7 @@ Use this file for progress, the [backlog](03-backlog.md) for scope, and the [rel
 - [x] **06 · Semantic lowering** — proved evaluation order, single evaluation, capture and error propagation at runtime.
 - [x] **07 · Oxc backend** — opt-in native slice with checked TypeScript, declaration comparison, runtime parity fixtures and mapped stack traces. Legacy remains the default.
 - [x] **08 · Foreign interop and module graph** — [native calls and package evidence](#task-08--foreign-interop-and-module-graph). Compatibility remains for unmigrated forms.
-- [ ] **09 · Bidirectional ABI and deterministic builds** — after 04 and 06–08. Run a mixed consumer on Node and Bun with matching JS and declarations, no compiler dependency or stale output.
+- [x] **09 · Bidirectional ABI and deterministic builds** — [prebuilt ESM and consumer verification](#task-09--bidirectional-abi-and-deterministic-builds).
 - [ ] **10 · Shared project and editor state** — after 05 and 08–09. Require clean-build equivalence, correct invalidation and accurate editor locations. Profile before choosing Salsa.
 
 ### Beyond the first ten tasks
@@ -193,3 +193,13 @@ cargo nextest run --locked --cargo-profile ci -p floe-core --test foreign_corpus
 ```
 
 **Limits.** The package corpus tests the native query API, not arbitrary Floe programs against each package. Kysely and Drizzle cover selected row fields, Effect a synchronous result, and AI SDK promise and stream members. No general builder-chain, service, streaming or Zustand support is implied. Files with unsupported bindings, JSX callbacks, or unrepresentable argument expressions still select the compatibility resolver before querying. Project-wide snapshot reuse belongs to Task 10.
+
+## Task 09 · Bidirectional ABI and deterministic builds
+
+- [x] **Foreign values.** Use the instantiated foreign call signature for directional conversion. Keep sync throws, immediate async throws and rejections inside the single invocation boundary.
+- [x] **Public API.** The TypeScript implementation is the declaration input. Use pinned native TSRS for legacy `.d.fl.ts` and deployment `.d.ts`, not the legacy handwritten declaration printer. The opt-in Oxc TS slice keeps its independently checked isolated declarations.
+- [x] **Build.** `floe build src --emit ts` is the default. `--emit js` checks the mixed graph and writes ESM, declarations and maps with runtime `.js` paths. Legacy maps retain item origins; Oxc retains expression positions. No `@ts-nocheck`.
+- [x] **Publication.** Stage files before replacing them, roll back failed installs and publish the ownership manifest last. Directory builds prune deleted modules while protecting unrelated files. Use a fresh output directory when migrating from untracked output.
+- [x] **Consumer.** [Mixed project](../crates/floe-cli/tests/build_interop/consumer.rs): official strict TypeScript checks both the bundler graph and an independent NodeNext consumer. Delete sources before running prebuilt JS on Node and Bun.
+
+The manifest is a commit marker, not a filesystem-wide atomic snapshot for concurrent readers. Check the command status before consuming output. Deploy as an ESM package; runtime package imports stay external.

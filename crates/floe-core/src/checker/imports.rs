@@ -78,6 +78,10 @@ impl Checker {
                 Type::Error
             } else if has_exports {
                 if let Some(raw_type) = self.dts_imports.resolve_export(&decl.source, "default") {
+                    self.expr_types
+                        .resolution_mut()
+                        .foreign_imports
+                        .insert(item_span, raw_type.clone());
                     if let interop::TsType::Function { params, .. } = raw_type
                         && params
                             .last()
@@ -155,6 +159,10 @@ impl Checker {
                 }
             } else if has_exports {
                 if let Some(raw_type) = self.dts_imports.resolve_export(&decl.source, &spec.name) {
+                    self.expr_types
+                        .resolution_mut()
+                        .foreign_imports
+                        .insert(spec.span, raw_type.clone());
                     if let interop::TsType::Function { params, .. } = raw_type {
                         if params
                             .last()

@@ -1,0 +1,232 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use floe_core::build::{CompiledFile, PackageCompiler};
+use floe_core::interop::native::Project;
+use oxc_allocator::Allocator;
+use oxc_parser::Parser;
+use oxc_sourcemap::{SourceMap, SourceMapBuilder};
+use oxc_span::SourceType;
+
+use super::{compile_checked, read_fl_file, source_relative_to_cwd};
+
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(super) enum Emit {
+    Ts,
+    Js,
+}
+
+type Files = BTreeMap<PathBuf, String>;
+
+pub(super) fn artifacts(
+    cwd: &Path,
+    compiler: &PackageCompiler,
+    inputs: Vec<CompiledFile>,
+    mode: Emit,
+) -> Result<Files> {
+    if inputs.is_empty() {
+        return Ok(Files::new());
+    }
+    let mut sources = Files::new();
+    let mut pending = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    let mut isolated = Files::new();
+    for input in inputs {
+        let source = input.source_path.canonicalize()?;
+        let path = source_relative_to_cwd(&source, cwd)?.with_extension(if input.has_jsx {
+            "tsx"
+        } else {
+            "ts"
+        });
+        if mode == Emit::Ts && !input.dts.is_empty() {
+            isolated.insert(path.with_extension("d.fl.ts"), input.dts);
+        }
+        ensure!(
+            sources.insert(path, input.code).is_none(),
+            "duplicate input {}",
+            source.display()
+        );
+        pending.insert(source);
+    }
+    if mode == Emit::Js {
+        while let Some(file) = pending.pop_first() {
+            if !visited.insert(file.clone()) {
+                continue;
+            }
+            let rel = source_relative_to_cwd(&file, cwd)?;
+            let path = if file.extension().is_some_and(|ext| ext == "fl") {
+                let mut path = rel.with_extension("ts");
+                ensure!(
+                    !cwd.join(&path).exists() && !file.with_extension("tsx").exists(),
+                    "ambiguous Floe/TS module {}",
+                    file.display()
+                );
+                if sources.contains_key(&rel.with_extension("tsx")) {
+                    path.set_extension("tsx");
+                }
+                if !sources.contains_key(&path) {
+                    let compiled = compile_checked(compiler, rel, read_fl_file(&file)?)?;
+                    if compiled.has_jsx {
+                        path.set_extension("tsx");
+                    }
+                    sources.insert(path.clone(), compiled.code);
+                }
+                path
+            } else {
+                sources.insert(rel.to_owned(), std::fs::read_to_string(&file)?);
+                rel.to_owned()
+            };
+            let code = sources.get_mut(&path).context("missing module body")?;
+            rewrite(&file, code, &mut pending)?;
+        }
+    }
+    if isolated.len() == sources.len() {
+        isolated.extend(sources);
+        return Ok(isolated);
+    }
+    let project = Project::open(cwd).map_err(anyhow::Error::msg)?;
+    let mut emitted = project
+        .emit(&sources, mode == Emit::Js)
+        .map_err(anyhow::Error::msg)?;
+    let mut outputs = Files::new();
+    for (path, code) in sources {
+        let mut take = |ext: &str| {
+            let name = path.with_extension(ext);
+            emitted
+                .remove(&name)
+                .with_context(|| format!("missing emitted file {}", name.display()))
+        };
+        let declaration = take("d.ts")?;
+        match mode {
+            Emit::Ts => {
+                outputs.insert(path.with_extension("d.fl.ts"), declaration);
+                outputs.insert(path, code);
+            }
+            Emit::Js => {
+                let js = path.with_extension("js");
+                let map = compose(&js, &code, take("js.map")?)?;
+                outputs.insert(path.with_extension("js.map"), map);
+                outputs.insert(path.with_extension("d.ts"), declaration);
+                outputs.insert(js, take("js")?);
+            }
+        }
+    }
+    ensure!(
+        mode == Emit::Ts || emitted.is_empty(),
+        "unexpected files outside the deployment graph: {:?}",
+        emitted.keys()
+    );
+    Ok(outputs)
+}
+
+// Only touch module-request spans. A literal in an expression or a comment
+// must not change when an import with identical text gets a .js suffix.
+fn rewrite(file: &Path, code: &mut String, pending: &mut BTreeSet<PathBuf>) -> Result<()> {
+    let arena = Allocator::default();
+    let kind = if file.extension().is_some_and(|ext| ext == "ts") {
+        SourceType::ts()
+    } else {
+        SourceType::tsx()
+    };
+    let parsed = Parser::new(&arena, code, kind).parse();
+    if let Some(error) = parsed.errors.first() {
+        bail!("{}: {error}", file.display());
+    }
+    let mut edits = Vec::new();
+    let mut request = |name: &str, span: oxc_span::Span| -> Result<()> {
+        ensure!(!Path::new(name).is_absolute(), "absolute import: {name}");
+        if !name.starts_with("./") && !name.starts_with("../") {
+            return Ok(());
+        }
+        let stem = [".fl", ".tsx", ".ts", ".js"]
+            .iter()
+            .find_map(|ext| name.strip_suffix(ext))
+            .unwrap_or(name);
+        let base = file.parent().context("missing module directory")?;
+        let mut found = None;
+        for suffix in ["", "/index"] {
+            for ext in ["fl", "ts", "tsx"] {
+                let path = base.join(format!("{stem}{suffix}.{ext}"));
+                if path.is_file() {
+                    ensure!(found.is_none(), "ambiguous relative module {name}");
+                    found = Some((path.canonicalize()?, format!("{stem}{suffix}.js")));
+                }
+            }
+        }
+        let (source, target) = found
+            .with_context(|| format!("{}: unresolved relative module {name}", file.display()))?;
+        pending.insert(source);
+        if name != target {
+            edits.push((span, serde_json::to_string(&target)?));
+        }
+        Ok(())
+    };
+    for (name, requests) in &parsed.module_record.requested_modules {
+        for import in requests {
+            request(name.as_str(), import.span)?;
+        }
+    }
+    for import in &parsed.module_record.dynamic_imports {
+        let span = import.module_request;
+        let text = span.source_text(code);
+        let Some(quote @ (b'\'' | b'"')) = text.bytes().next() else {
+            bail!("nonliteral dynamic import in {}", file.display());
+        };
+        ensure!(
+            text.ends_with(quote as char) && !text.contains('\\'),
+            "unsupported dynamic module specifier"
+        );
+        request(&text[1..text.len() - 1], span)?;
+    }
+    edits.sort_unstable_by_key(|(span, _)| span.start);
+    for (span, target) in edits.into_iter().rev() {
+        code.replace_range(span.start as usize..span.end as usize, &target);
+    }
+    Ok(())
+}
+
+fn compose(js: &Path, code: &str, outer: String) -> Result<String> {
+    let Some((_, data)) = code.rsplit_once("//# sourceMappingURL=data:application/json;") else {
+        return Ok(outer);
+    };
+    let encoded = data
+        .split_once("base64,")
+        .context("invalid inline source map")?
+        .1
+        .trim();
+    let bytes = base64_simd::STANDARD
+        .decode_to_vec(encoded)
+        .map_err(|_| anyhow!("invalid base64 source map"))?;
+    let inner = SourceMap::from_json_string(std::str::from_utf8(&bytes)?)?;
+    let outer = SourceMap::from_json_string(&outer)?;
+    let table = inner.generate_lookup_table();
+    let mut map = SourceMapBuilder::default();
+    map.set_file(
+        js.file_name()
+            .and_then(|n| n.to_str())
+            .context("invalid JS filename")?,
+    );
+    let (path, content) = inner
+        .get_source_and_content(0)
+        .context("missing source content")?;
+    let name = Path::new(path.as_ref())
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("invalid source name")?;
+    let id = map.set_source_and_content(name, content);
+    for token in outer.get_tokens() {
+        if let Some(origin) = inner.lookup_token(&table, token.get_src_line(), token.get_src_col())
+        {
+            map.add_token(
+                token.get_dst_line(),
+                token.get_dst_col(),
+                origin.get_src_line(),
+                origin.get_src_col(),
+                Some(id),
+                None,
+            );
+        }
+    }
+    Ok(map.into_sourcemap().to_json_string())
+}

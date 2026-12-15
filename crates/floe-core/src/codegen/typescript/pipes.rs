@@ -106,7 +106,7 @@ impl TypeScriptGenerator<'_> {
             }
             match input {
                 Input::Pipe => self.emit_expr(pipe.expect("lowered pipe input")),
-                Input::Callee => self.emit_callable(plan.target, callee, types, capture),
+                Input::Callee => self.emit_callable(Some(plan), callee, types, capture),
                 Input::Argument(i) => self.emit_expr(value(&args[i])),
                 Input::Hole(_) | Input::Default => pretty::str(name(input)),
             }
@@ -177,13 +177,18 @@ impl TypeScriptGenerator<'_> {
 
     pub(super) fn emit_callable(
         &mut self,
-        target: Target,
+        plan: Option<&Invocation>,
         callee: &TypedExpr,
         types: &[TypedTypeExpr],
         capture: bool,
     ) -> Document {
+        let target = plan.map_or(Target::Direct, |p| p.target);
+        let arity = plan.map(|p| p.slots.len());
         if let Target::Guarded { promise } = target {
-            return self.emit_boundary_ref(callee, types, promise);
+            return self.emit_boundary_ref(callee, types, promise, arity);
+        }
+        if let Some(adapted) = self.emit_abi_ref(callee, types, arity) {
+            return adapted;
         }
         let function = if target == Target::Static {
             let d = &self.ctx.resolution.dispatch[&callee.id];

@@ -327,7 +327,11 @@ impl<'a> TypeScriptGenerator<'a> {
     }
 
     /// Generate TypeScript from a typed Floe program.
-    pub fn generate(&mut self, program: &TypedProgram) -> CodegenOutput {
+    pub fn generate(
+        &mut self,
+        program: &TypedProgram,
+        origin: Option<(&str, &str)>,
+    ) -> CodegenOutput {
         // Recovery is useful to editors, but no part of an invalid module
         // (including its public declarations) is a production artifact.
         if !program.resolution.recovery.is_empty() {
@@ -345,35 +349,70 @@ impl<'a> TypeScriptGenerator<'a> {
         let interface_doc = self.emit_trait_interfaces();
         let has_interfaces = !matches!(&interface_doc, Document::Vec(v) if v.is_empty());
 
-        let mut docs: Vec<Document> = Vec::new();
-
+        // Emit first: imports and helpers depend on what the bodies used.
+        let items: Vec<_> = program
+            .items
+            .iter()
+            .map(|item| self.emit_item(item))
+            .collect();
+        let mut prefix = Vec::new();
+        if self.needs_deep_equal {
+            prefix.push(deep_equal_doc());
+        }
         if has_interfaces {
-            docs.push(interface_doc);
+            prefix.push(interface_doc);
+            prefix.push(pretty::str("\n"));
         }
-
-        for (i, item) in program.items.iter().enumerate() {
-            if i > 0 || has_interfaces {
-                docs.push(pretty::str("\n"));
+        let mut code = Self::doc_to_string(&self.with_jsx_import(pretty::concat(prefix)));
+        #[cfg(feature = "native")]
+        let mut map = origin.map(|(name, source)| {
+            let mut builder = oxc_sourcemap::SourceMapBuilder::default();
+            builder.set_source_and_content(name, source);
+            (builder, code.bytes().filter(|b| *b == b'\n').count() as u32)
+        });
+        for (index, doc) in items.into_iter().enumerate() {
+            #[cfg(feature = "native")]
+            let start = code.len();
+            if index != 0 {
+                code.push('\n');
             }
-            docs.push(self.emit_item(item));
-            docs.push(pretty::str("\n"));
+            doc.pretty_print_to(PRINT_WIDTH, &mut code)
+                .expect("String as fmt::Write never fails");
+            code.push('\n');
+            // Legacy lowering retains top-level origins, not expression spans.
+            #[cfg(feature = "native")]
+            if let Some((builder, line)) = &mut map {
+                let span = program.items[index].span;
+                for text in code[start..].lines() {
+                    if !text.is_empty() {
+                        builder.add_token(
+                            *line,
+                            0,
+                            span.line.saturating_sub(1) as u32,
+                            span.column.saturating_sub(1) as u32,
+                            Some(0),
+                            None,
+                        );
+                    }
+                    *line += 1;
+                }
+            }
         }
-
-        let main_doc = pretty::concat(docs);
-
-        // Prepend structural equality helper if any == or != was used
-        let with_helpers = if self.needs_deep_equal {
-            pretty::concat([deep_equal_doc(), main_doc])
-        } else {
-            main_doc
-        };
-
-        let final_doc = self.with_jsx_import(with_helpers);
-
-        let mut code = String::new();
-        final_doc
-            .pretty_print_to(PRINT_WIDTH, &mut code)
-            .expect("String as fmt::Write never fails");
+        #[cfg(feature = "native")]
+        if let Some((builder, _)) = map {
+            code.push_str("//# sourceMappingURL=");
+            code.push_str(&builder.into_sourcemap().to_data_url());
+            code.push('\n');
+        }
+        // File builds derive declarations from the implementation via TSRS.
+        if origin.is_some() {
+            return CodegenOutput {
+                code,
+                has_jsx: self.has_jsx,
+                dts: String::new(),
+                diagnostics: std::mem::take(&mut self.diagnostics),
+            };
+        }
 
         // The `.d.ts` declares only the exported items, so it may name
         // `JSX.Element` where the `.ts` does not, or the other way

@@ -34,7 +34,7 @@ for example in store todo-app hono-api; do
   app="$root/examples/$example"
   mkdir -p "$app/.floe"
   out=$(mktemp -d "$app/.floe/typecheck.XXXXXXXX")
-  (cd "$app" && "$floe" build src/ --out-dir "$out" --no-ts-nocheck)
+  (cd "$app" && "$floe" build src/ --out-dir "$out")
   # A failed or partial build must never look like a reduction in diagnostics.
   find "$app/src" -type f -name '*.fl' > "$work/sources"
   [[ -s $work/sources ]] || fail "no Floe inputs in $example"

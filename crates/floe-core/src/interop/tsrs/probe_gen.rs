@@ -1957,6 +1957,10 @@ pub(super) fn type_expr_to_ts(ty: &TypeExpr) -> String {
                     let inner = type_expr_to_ts(&type_args[0]);
                     return format!("FloeOption<{inner}>");
                 }
+                "Settable" if type_args.len() == 1 => {
+                    let inner = type_expr_to_ts(&type_args[0]);
+                    return format!("({inner} | null | undefined)");
+                }
                 "Result" if type_args.len() == 2 => {
                     // Result<T, E> → discriminated union matching Floe's codegen
                     let ok = type_expr_to_ts(&type_args[0]);

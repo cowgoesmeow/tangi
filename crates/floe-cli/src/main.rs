@@ -1,3 +1,7 @@
+mod emit;
+mod publish;
+
+use emit::Emit;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -65,7 +69,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Compile .fl files to .ts/.tsx
+    /// Compile .fl files to TypeScript or deployable ESM
     Build {
         /// File or directory to compile ("-" for stdin)
         path: PathBuf,
@@ -75,9 +79,9 @@ enum Command {
         /// Emit compiled output to stdout instead of writing files
         #[arg(long)]
         emit_stdout: bool,
-        /// Omit the `// @ts-nocheck` header so TypeScript checks the output
-        #[arg(long)]
-        no_ts_nocheck: bool,
+        /// Emit bundler TypeScript or ESM with declarations and source maps
+        #[arg(long, value_enum, default_value_t = Emit::Ts)]
+        emit: Emit,
         /// Code generation backend
         #[arg(long, default_value = "legacy", value_parser = parse_backend)]
         backend: Backend,
@@ -133,15 +137,18 @@ fn main() -> Result<()> {
             path,
             out_dir,
             emit_stdout,
-            no_ts_nocheck,
+            emit,
             backend,
         } => {
+            if emit == Emit::Js && (emit_stdout || path.as_os_str() == "-") {
+                bail!("--emit js requires a filesystem input and output directory");
+            }
             if path.as_os_str() == "-" {
                 cmd_build_stdin(backend)
             } else if emit_stdout {
                 cmd_build_file_stdout(&path, backend)
             } else {
-                cmd_build(&path, out_dir.as_deref(), !no_ts_nocheck, backend)
+                cmd_build(&path, out_dir.as_deref(), emit, backend)
             }
         }
         Command::Check { path } => cmd_check(&path),
@@ -177,22 +184,20 @@ fn cmd_build_file_stdout(path: &Path, backend: Backend) -> Result<()> {
     let compiler = PackageCompiler::new(source_project(path)).with_backend(backend);
     let output = compile_checked(&compiler, path, read_fl_file(path)?)?;
 
-    // Write .d.fl.ts to .floe/ so TypeScript can resolve types via rootDirs
-    if !output.dts.is_empty() {
-        let canonical = path
-            .canonicalize()
-            .with_context(|| format!("failed to canonicalize {}", path.display()))?;
-        let cwd = current_working_dir()?;
-        let relative = source_relative_to_cwd(&canonical, &cwd)?;
-        let out_dir = cwd.join(".floe");
-        let dts_path = out_dir.join(relative).with_extension("d.fl.ts");
-        if let Some(parent) = dts_path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&dts_path, output.dts)
-            .with_context(|| format!("failed to write {}", dts_path.display()))?;
-    }
-    print!("{}", output.code);
+    let cwd = current_working_dir()?;
+    let canonical = path.canonicalize()?;
+    let relative = source_relative_to_cwd(&canonical, &cwd)?;
+    let mut artifacts = emit::artifacts(&cwd, &compiler, vec![output], Emit::Ts)?;
+    let body = artifacts
+        .remove(&relative.with_extension("ts"))
+        .or_else(|| artifacts.remove(&relative.with_extension("tsx")))
+        .context("missing TypeScript output")?;
+    publish::publish(
+        &cwd.join(".floe"),
+        &relative.with_extension("d.fl.ts"),
+        artifacts,
+    )?;
+    print!("{body}");
 
     Ok(())
 }
@@ -219,26 +224,19 @@ fn cmd_build_stdin(backend: Backend) -> Result<()> {
 
 // ── Build ────────────────────────────────────────────────────────
 
-fn cmd_build(
-    path: &Path,
-    out_dir: Option<&Path>,
-    ts_nocheck: bool,
-    backend: Backend,
-) -> Result<()> {
-    let files = ensure_fl_files_found(path)?;
+fn cmd_build(path: &Path, out_dir: Option<&Path>, emit: Emit, backend: Backend) -> Result<()> {
+    let files = discover_fl_files(path)?;
     let cwd = current_working_dir()?;
-    let project_dir = find_project_dir(&cwd);
-    // Hoisted dependencies can live above the package that owns the output.
-    let default_out_dir = cwd.join(".floe");
-    let out_dir = out_dir.unwrap_or(&default_out_dir);
-
-    let compiler = PackageCompiler::new(project_dir).with_backend(backend);
+    let root = cwd.join(out_dir.unwrap_or(Path::new(".floe")));
+    let compiler = PackageCompiler::new(find_project_dir(&cwd)).with_backend(backend);
     // Validate the entire input before publishing even the first module.
     let mut pending = Vec::with_capacity(files.len());
     let mut errors = 0;
 
     for file in &files {
-        match prepare_output(&compiler, file, out_dir, &cwd) {
+        let canonical = file.canonicalize()?;
+        source_relative_to_cwd(&canonical, &cwd)?;
+        match compile_checked(&compiler, file, read_fl_file(file)?) {
             Ok(output) => pending.push(output),
             Err(e) => {
                 eprintln!("  error {}: {e}", file.display());
@@ -250,79 +248,12 @@ fn cmd_build(
     if errors > 0 {
         bail!("no output written, {errors} failed");
     }
-    for output in pending {
-        output.write(ts_nocheck && backend == Backend::Legacy)?;
-    }
+    let source = path.canonicalize()?;
+    let scope = source_relative_to_cwd(&source, &cwd)?;
+    let artifacts = emit::artifacts(&cwd, &compiler, pending, emit)?;
+    publish::publish(&root, scope, artifacts)?;
     println!("\n{} file(s) compiled successfully", files.len());
     Ok(())
-}
-
-struct PendingOutput {
-    path: PathBuf,
-    code: String,
-    dts: String,
-}
-
-/// The header that stops TypeScript from checking an emitted file.
-const TS_NOCHECK_HEADER: &str = "// @ts-nocheck";
-
-/// Build the text of an emitted `.ts`/`.tsx` file.
-///
-/// Legacy emitted files carry `// @ts-nocheck` by default. The header
-/// exists because Floe's own checker owns these files: the user edits the
-/// `.fl` source, never the output, so a second opinion from tsc can only
-/// report an error that the user cannot act on. PR #429, which added the
-/// `.d.ts` stubs, states the same reason: "Generated `.ts`/`.tsx` files get
-/// `// @ts-nocheck` - Floe's own type checker owns those files."
-///
-/// The header also hides codegen bugs, because Floe can emit a name that
-/// nothing declares and tsc never says so. `floe build --no-ts-nocheck`
-/// drops the header so CI can run tsc over the output and find those.
-/// See issue #1470.
-fn emit_source(code: &str, ts_nocheck: bool) -> std::borrow::Cow<'_, str> {
-    if !ts_nocheck {
-        return code.into();
-    }
-
-    format!("{TS_NOCHECK_HEADER}\n{code}").into()
-}
-
-fn prepare_output(
-    compiler: &PackageCompiler,
-    file: &Path,
-    out_dir: &Path,
-    cwd: &Path,
-) -> Result<PendingOutput> {
-    let compiled = compile_checked(compiler, file, read_fl_file(file)?)?;
-    let ext = if compiled.has_jsx { "tsx" } else { "ts" };
-    let canonical = file
-        .canonicalize()
-        .with_context(|| format!("failed to canonicalize {}", file.display()))?;
-    let relative = source_relative_to_cwd(&canonical, cwd)?;
-    Ok(PendingOutput {
-        path: out_dir.join(relative).with_extension(ext),
-        code: compiled.code,
-        dts: compiled.dts,
-    })
-}
-
-impl PendingOutput {
-    fn write(self, ts_nocheck: bool) -> Result<()> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).with_context(|| {
-                format!("failed to create output directory {}", parent.display())
-            })?;
-        }
-        std::fs::write(&self.path, emit_source(&self.code, ts_nocheck).as_bytes())
-            .with_context(|| format!("failed to write {}", self.path.display()))?;
-        if !self.dts.is_empty() {
-            let dts_path = self.path.with_extension("d.fl.ts");
-            std::fs::write(&dts_path, self.dts)
-                .with_context(|| format!("failed to write {}", dts_path.display()))?;
-        }
-        println!("  compiled {}", self.path.display());
-        Ok(())
-    }
 }
 
 // ── Check ────────────────────────────────────────────────────────
@@ -528,18 +459,15 @@ fn cmd_watch(path: &Path, out_dir: Option<&Path>) -> Result<()> {
     let out_dir = out_dir.unwrap_or(&default_out_dir);
 
     // Initial build
-    if let Err(e) = cmd_build(path, Some(out_dir), true, Backend::Legacy) {
+    if let Err(e) = cmd_build(path, Some(out_dir), Emit::Ts, Backend::Legacy) {
         eprintln!("{e}");
     }
-
-    let project_dir = find_project_dir(&cwd);
-    let compiler = PackageCompiler::new(project_dir);
 
     let (tx, rx) = mpsc::channel();
 
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(event) = res
-            && (event.kind.is_modify() || event.kind.is_create())
+            && (event.kind.is_modify() || event.kind.is_create() || event.kind.is_remove())
         {
             for p in &event.paths {
                 if p.extension().is_some_and(|ext| ext == "fl") {
@@ -558,9 +486,7 @@ fn cmd_watch(path: &Path, out_dir: Option<&Path>) -> Result<()> {
 
     for changed_file in rx {
         println!("\n  changed: {}", changed_file.display());
-        if let Err(e) = prepare_output(&compiler, &changed_file, out_dir, &cwd)
-            .and_then(|output| output.write(true))
-        {
+        if let Err(e) = cmd_build(path, Some(out_dir), Emit::Ts, Backend::Legacy) {
             eprintln!("  error: {e}");
         }
     }
@@ -686,6 +612,9 @@ fn collect_fl_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
+        if entry.file_type()?.is_symlink() && path.is_dir() {
+            bail!("cannot traverse symlinked directory {}", path.display());
+        }
         if path.is_dir() {
             // Skip node_modules and hidden dirs
             if let Some(name) = path.file_name().and_then(|n| n.to_str())
@@ -699,43 +628,4 @@ fn collect_fl_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Cli, Command, TS_NOCHECK_HEADER, emit_source};
-    use clap::Parser;
-
-    fn parse_build(args: &[&str]) -> bool {
-        let cli = Cli::parse_from(args);
-        let Command::Build { no_ts_nocheck, .. } = cli.command else {
-            panic!("expected the build command");
-        };
-
-        no_ts_nocheck
-    }
-
-    #[test]
-    fn emit_source_writes_the_header_first() {
-        let emitted = emit_source("export const x = 1;\n", true);
-        assert_eq!(emitted, "// @ts-nocheck\nexport const x = 1;\n");
-        assert!(emitted.starts_with(TS_NOCHECK_HEADER));
-    }
-
-    #[test]
-    fn emit_source_omits_the_header_when_told_to() {
-        let emitted = emit_source("export const x = 1;\n", false);
-        assert_eq!(emitted, "export const x = 1;\n");
-        assert!(!emitted.contains(TS_NOCHECK_HEADER));
-    }
-
-    #[test]
-    fn build_keeps_the_header_by_default() {
-        assert!(!parse_build(&["floe", "build", "src/"]));
-    }
-
-    #[test]
-    fn build_drops_the_header_with_the_flag() {
-        assert!(parse_build(&["floe", "build", "src/", "--no-ts-nocheck"]));
-    }
 }

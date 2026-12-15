@@ -93,9 +93,12 @@ impl ForeignType<'_> {
             [] => {}
             [sig] => {
                 let mut parameters = Vec::new();
-                for symbol in sig["parameters"].as_array().into_iter().flatten() {
+                // Compact signature references do not carry a complete file symbol ID.
+                let symbols =
+                    snapshot.query("getParametersOfSignature", json!({"objectId":sig["id"]}))?;
+                for symbol in symbols.as_array().into_iter().flatten() {
                     let ty = snapshot
-                        .symbol_type(symbol)?
+                        .symbol_type(&symbol["reference"])?
                         .materialize(stack, remaining)?;
                     parameters.push(FunctionParam {
                         ty,
