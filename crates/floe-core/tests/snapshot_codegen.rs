@@ -217,6 +217,16 @@ fn snapshot_structural_equality() {
 }
 
 #[test]
+fn snapshot_optional_record_contract() {
+    let output = compile(
+        r#"type Row = { id: Option<number>, name: string }
+export let same(x: Row, y: Row) -> boolean = { x == y }
+export let decode(raw: unknown) -> Result<Row, Error> = { parse<Row>(raw) }"#,
+    );
+    insta::assert_snapshot!(output);
+}
+
+#[test]
 fn snapshot_stdlib() {
     let output = compile_fixture("stdlib");
     insta::assert_snapshot!(output);

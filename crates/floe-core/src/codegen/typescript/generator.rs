@@ -532,14 +532,16 @@ fn source_imports_jsx(program: &TypedProgram) -> bool {
 /// The deep-equality helper function, prepended when `==` or `!=` is used.
 fn deep_equal_doc() -> Document {
     pretty::str(format!(
-        "function {DEEP_EQUAL_FN}(a: unknown, b: unknown): boolean {{\n\
-         \x20\x20if (a === b) return true;\n\
-         \x20\x20if (a == null || b == null) return false;\n\
-         \x20\x20if (typeof a !== \"object\" || typeof b !== \"object\") return false;\n\
-         \x20\x20const ka = Object.keys(a as object);\n\
-         \x20\x20const kb = Object.keys(b as object);\n\
-         \x20\x20if (ka.length !== kb.length) return false;\n\
-         \x20\x20return ka.every((k) => {DEEP_EQUAL_FN}((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));\n\
-         }}\n\n"
+        r#"type __FloeEqShape = {{ optional?: boolean; item?: __FloeEqShape; fields?: Record<string, __FloeEqShape> }};
+function {DEEP_EQUAL_FN}(a: unknown, b: unknown, shape?: __FloeEqShape): boolean {{
+  if (a == null || b == null) return a === b || (shape?.optional === true && a == null && b == null);
+  if (typeof a !== "object" || typeof b !== "object") return a === b;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every(k => Object.prototype.hasOwnProperty.call(b, k) &&
+    {DEEP_EQUAL_FN}((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], shape?.item ?? shape?.fields?.[k]));
+}}
+
+"#
     ))
 }

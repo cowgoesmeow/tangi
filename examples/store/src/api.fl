@@ -3,11 +3,11 @@
 // parallel fetching. No Zod — the compiler generates
 // validators from the type definitions.
 
-import { Product, ProductId, Review, ApiError, NetworkError } from "./types"
+import { Product, ProductId, Review, ApiError, NetworkError, productIdValue } from "./types"
 
 // ── Response types for parsing ─────────────────────────
 
-type ProductDetailResponse = {
+type ProductResponse = {
     id: number,
     title: string,
     description: string,
@@ -17,14 +17,17 @@ type ProductDetailResponse = {
     rating: number,
     stock: number,
     tags: Array<string>,
-    brand: string,
+    brand: Option<string>,
     thumbnail: string,
     images: Array<string>,
+}
+
+type ProductReviews = {
     reviews: Array<Review>,
 }
 
 type ProductListResponse = {
-    products: Array<Product>,
+    products: Array<ProductResponse>,
     total: number,
 }
 
@@ -50,15 +53,8 @@ async let getJson(url: string) -> Result<unknown, ApiError> = {
         |> Result.mapErr(parseError)
 }
 
-// ── Single product fetch ───────────────────────────────
-
-export async let fetchProduct(id: ProductId) -> Result<(Product, Array<Review>), ApiError> = {
-    let data = getJson(`https://dummyjson.com/products/${id}`)
-        |> Promise.await?
-        |> parse<ProductDetailResponse>
-        |> Result.mapErr(parseError)?
-
-    let product = Product {
+let toProduct(data: ProductResponse) -> Product = {
+    Product {
         id: ProductId(data.id),
         title: data.title,
         description: data.description,
@@ -68,12 +64,20 @@ export async let fetchProduct(id: ProductId) -> Result<(Product, Array<Review>),
         rating: data.rating,
         stock: data.stock,
         tags: data.tags,
-        brand: data.brand,
+        brand: data.brand |> Option.unwrapOr(""),
         thumbnail: data.thumbnail,
         images: data.images,
     }
+}
 
-    Ok((product, data.reviews))
+// ── Single product fetch ───────────────────────────────
+
+export async let fetchProduct(id: ProductId) -> Result<(Product, Array<Review>), ApiError> = {
+    let raw = getJson(`https://dummyjson.com/products/${productIdValue(id)}`) |> Promise.await?
+    let product = raw |> parse<ProductResponse> |> Result.mapErr(parseError)?
+    let detail = raw |> parse<ProductReviews> |> Result.mapErr(parseError)?
+
+    Ok((toProduct(product), detail.reviews))
 }
 
 // ── Product list with filters ──────────────────────────
@@ -95,7 +99,7 @@ export async let fetchProducts(
         |> parse<ProductListResponse>
         |> Result.mapErr(parseError)?
 
-    Ok((data.products, data.total))
+    Ok((data.products |> Array.map(toProduct), data.total))
 }
 
 // ── Categories ─────────────────────────────────────────

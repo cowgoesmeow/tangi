@@ -22,21 +22,6 @@ mod semantics;
 #[path = "build_interop/values.rs"]
 mod values;
 
-fn require_contracts() -> bool {
-    std::env::var_os("FLOE_REQUIRE_CONTRACTS").is_some()
-}
-
-// Default: detect changes to a known defect, including fixes. In conformance
-// mode only the frozen result counts; remove the legacy branch once fixed.
-#[track_caller]
-fn contract<T: Copy + PartialEq + std::fmt::Debug>(actual: T, expected: T, legacy: T) {
-    if require_contracts() {
-        assert_eq!(actual, expected);
-    } else {
-        assert_eq!(actual, legacy, "required result: {expected:?}");
-    }
-}
-
 fn modules() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules")
 }
@@ -118,14 +103,13 @@ fn compile(root: &Path, file: &str) {
     assert!(!emitted.contains("@ts-nocheck"), "{emitted}");
 }
 
-fn typecheck(root: &Path, entry: &str, no_emit_on_error: bool) -> Output {
+fn typecheck(root: &Path, entry: &str) -> Output {
     Command::new("node")
         .current_dir(root)
         .arg(modules().join("typescript/bin/tsc"))
         .args([
             "--strict",
             "--noEmitOnError",
-            if no_emit_on_error { "true" } else { "false" },
             "--target",
             "es2022",
             "--module",
@@ -140,7 +124,7 @@ fn typecheck(root: &Path, entry: &str, no_emit_on_error: bool) -> Output {
 
 fn run_checked(root: &Path, driver: &str) -> String {
     fs::write(root.join("driver.ts"), driver).expect("write runtime driver");
-    success(typecheck(root, "driver.ts", true));
+    success(typecheck(root, "driver.ts"));
     success(
         Command::new("node")
             .current_dir(root)
@@ -495,7 +479,7 @@ export let direct(n: number) -> number = { sync(record(n)) }
         try { direct(-3); } catch (e) { if (e instanceof Error) console.log(e.message, calls.join()); }");
     assert_eq!(control.trim(), "sync -3");
     compile(root, "main.fl");
-    let output = typecheck(root, "main.ts", true);
+    let output = typecheck(root, "main.ts");
     assert!(output.status.success(), "{output:?}");
     let result = success(
         Command::new("node")
@@ -551,7 +535,7 @@ fn namespace_member_is_callable() {
 }
 
 #[test]
-fn known_array_take_accepts_a_string_count() {
+fn array_take_rejects_a_string_count_at_the_argument() {
     let source = "export let take() -> Array<number> = { [1, 2, 3] |> Array.take(2) }\n";
     let invalid = source.replace("take(2)", "take(\"two\")");
     let dir = fixture(&[("main.fl", source), ("bad.fl", &invalid)]);
@@ -567,38 +551,20 @@ fn known_array_take_accepts_a_string_count() {
         .expect("valid syntax");
     let diagnostics = floe_core::checker::Checker::new().check(&program);
     let start = invalid.find("\"two\"").expect("invalid argument");
-    if require_contracts() {
-        rejected(root, "bad.fl", &["E001"]);
-        assert!(diagnostics.iter().any(|d| d.code.as_deref() == Some("E001")
-            && d.span.start == start
-            && d.span.end == start + 5));
-        return;
-    }
-    assert!(
-        diagnostics.is_empty(),
-        "expected after fix: E001 at {start}..{}, no output; got {diagnostics:?}",
-        start + 5
-    );
-    compile(root, "bad.fl");
-    let output = typecheck(root, "bad.ts", true);
-    assert_eq!(output.status.code(), Some(1), "{output:?}"); // diagnostics, JS withheld
-    assert!(!root.join("dist/bad.js").exists());
-    expect_ts_errors(&output, "TS2345", 1);
-    assert!(
-        String::from_utf8_lossy(&output.stdout)
-            .contains("Argument of type 'string' is not assignable to parameter of type 'number'")
-    );
+    rejected(root, "bad.fl", &["E001"]);
+    assert!(diagnostics.iter().any(|d| d.code.as_deref() == Some("E001")
+        && d.span.start == start
+        && d.span.end == start + 5));
 }
 
 #[test]
-fn known_recursive_alias_overflows_the_compiler_stack() {
+fn recursive_alias_is_a_bounded_build_error() {
     let dir = fixture(&[(
         "main.fl",
         "typealias Tree = Array<Tree>\n\
                                     export let identity(x: Tree) -> Tree = { x }\n",
     )]);
-    // Node's subprocess timeout kills only the compiler. Missing executables,
-    // timeouts and unrelated signals are not evidence of this crash.
+    // Bound the child so a regression cannot hang the test runner.
     let output = Command::new("node")
         .current_dir(dir.path())
         .args([
@@ -618,7 +584,10 @@ fn known_recursive_alias_overflows_the_compiler_stack() {
         .expect("run bounded alias probe");
     let result = success(output);
     assert!(
-        result.starts_with("null SIGABRT\n") && result.contains("has overflowed its stack"),
+        result.starts_with("1 null\n")
+            && result.contains("E001")
+            && result.contains("recursive type alias"),
         "{result}"
     );
+    assert!(!dir.path().join(".floe").exists());
 }

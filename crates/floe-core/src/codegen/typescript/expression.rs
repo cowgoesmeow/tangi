@@ -26,25 +26,15 @@ impl<'a> TypeScriptGenerator<'a> {
             ExprKind::Placeholder => pretty::str("_"),
 
             ExprKind::Binary { left, op, right } => match op {
-                BinOp::Eq => {
-                    self.needs_deep_equal = true;
-                    pretty::concat([
-                        pretty::str(format!("{DEEP_EQUAL_FN}(")),
-                        self.emit_expr(left),
-                        pretty::str(", "),
-                        self.emit_expr(right),
-                        pretty::str(")"),
-                    ])
-                }
-                BinOp::NotEq => {
-                    self.needs_deep_equal = true;
-                    pretty::concat([
-                        pretty::str(format!("!{DEEP_EQUAL_FN}(")),
-                        self.emit_expr(left),
-                        pretty::str(", "),
-                        self.emit_expr(right),
-                        pretty::str(")"),
-                    ])
+                BinOp::Eq | BinOp::NotEq => {
+                    let ty = if right.ty.is_option() {
+                        &right.ty
+                    } else {
+                        &left.ty
+                    };
+                    let a = self.emit_expr(left);
+                    let b = self.emit_expr(right);
+                    self.equality(*op, a, b, ty)
                 }
                 _ => pretty::concat([
                     self.emit_expr(left),
@@ -113,7 +103,7 @@ impl<'a> TypeScriptGenerator<'a> {
 
             ExprKind::Match { subject, arms } => self.emit_match(subject, arms),
 
-            ExprKind::Parse { type_arg, value } => self.emit_parse(type_arg, value, &expr.ty),
+            ExprKind::Parse { type_arg, value } => self.emit_parse(type_arg, value, expr.id),
 
             ExprKind::Mock {
                 type_arg,
@@ -168,24 +158,12 @@ impl<'a> TypeScriptGenerator<'a> {
 
             ExprKind::DotShorthand { field, predicate } => match predicate {
                 Some((op, rhs)) => match op {
-                    BinOp::Eq => {
-                        self.needs_deep_equal = true;
+                    BinOp::Eq | BinOp::NotEq => {
+                        let left = pretty::str(format!("_x.{field}"));
+                        let right = self.emit_expr(rhs);
                         pretty::concat([
-                            pretty::str(format!("(_x) => {DEEP_EQUAL_FN}(_x.")),
-                            pretty::str(field),
-                            pretty::str(", "),
-                            self.emit_expr(rhs),
-                            pretty::str(")"),
-                        ])
-                    }
-                    BinOp::NotEq => {
-                        self.needs_deep_equal = true;
-                        pretty::concat([
-                            pretty::str(format!("(_x) => !{DEEP_EQUAL_FN}(_x.")),
-                            pretty::str(field),
-                            pretty::str(", "),
-                            self.emit_expr(rhs),
-                            pretty::str(")"),
+                            pretty::str("(_x) => "),
+                            self.equality(*op, left, right, &rhs.ty),
                         ])
                     }
                     _ => pretty::concat([

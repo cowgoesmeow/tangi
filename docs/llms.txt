@@ -507,8 +507,10 @@ let point = raw |> parse<{ x: number, y: number }>?
 // parse<T> returns Result<T, Error> — validates unknown data matches the type
 // parse<T> resolves a `typealias` and an `opaque type` before it checks, so
 // `typealias Id = string` validates as a string, not as an object
-// E058: `T` cannot be a type parameter. The check runs inside the generic
-// function and cannot know what `T` is, so it would accept every value:
+// Records (including nominal): validate own fields recursively; extra fields allowed.
+// An absent Option field is None. OneOf checks exact membership. No coercion.
+// E001: recursive aliases. E058: no finite validator (recursive schemas,
+// function signatures, promises, tagged sums or unresolved type parameters):
 //   let pGen<T>(raw: unknown) -> Result<T, Error> = { parse<T>(raw) }  // E058
 
 // mock<T> — compiler built-in for test data generation
@@ -1037,7 +1039,7 @@ floe lsp                     # start language server (used by editors)
 2. **Exported functions must have explicit return types** with `->`
 3. **match is exhaustive** — all variants must be handled
 4. **`?` only works** inside functions returning `Result` or `Option`; **`|> await` requires** return type `Promise<T>` (or `async let`)
-5. **`==` is structural equality** — only between same types
+5. **`==` is structural equality** — only between same types. `null` and `undefined` both mean `None` for Option, not for Settable.
 6. **No bracket indexing** — use `Map.get(map, key)` for maps, `Record.get(obj, key)` for plain-object records, `Array.get(arr, i)` for arrays (all return `Option<T>`). `obj[key]` is not valid Floe syntax
 7. **npm imports are untrusted by default** — calls auto-wrap in `Result<T, Error>`. `import trusted` changes error handling, not type checking. Missing package: **E013**. Native direct calls require declarations (including `@types/node` for Node); overloads and generic results are resolved per call. Validate `any` or `unknown` in a typed wrapper (**E059**). Compatibility-only calls may still warn **W004**.
 8. **`self` is explicit** in for blocks — no implicit `this`

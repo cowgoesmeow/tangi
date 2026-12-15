@@ -1,5 +1,5 @@
 import trusted { useState } from "react"
-import { CartItem, Product, ProductId, OrderStatus, OrderId } from "../types"
+import { CartItem, Product, ProductId, OrderStatus, OrderId, productIdValue } from "../types"
 import { for Array, formatPrice } from "../product"
 
 // ── Prop types ─────────────────────────────────────────
@@ -144,7 +144,7 @@ export let CartPage(props: CartPageProps) -> JSX.Element = {
                 <div className="flex-1 space-y-3">
                     {items |> Array.map((item) ->
                         <CartItemRow
-                            key={item.product.id}
+                            key={productIdValue(item.product.id)}
                             item={item}
                             onUpdateQty={props.onUpdateQty}
                             onRemove={props.onRemove}

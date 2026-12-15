@@ -115,7 +115,7 @@ fn untrusted_effects_scope_identity_cause_and_promise_result_contract() {
     let dir = project();
     let root = dir.path();
     compile(root, "main.fl");
-    let output = typecheck(root, "main.ts", true);
+    let output = typecheck(root, "main.ts");
     assert!(output.status.success(), "{output:?}");
     let actual = success(Command::new("node").current_dir(root).args(["-e", r#"
 const f = require('./dist/main');

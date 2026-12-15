@@ -673,6 +673,26 @@ fn resolve_from_source<'a>(
         overlay,
     );
 
+    // Only explicit re-exports forward callable bindings. Ordinary dependencies
+    // contribute signature types, but a bare importer cannot import their functions.
+    for item in &program.items {
+        let ItemKind::ReExport(decl) = &item.kind else {
+            continue;
+        };
+        let Some(module) = transitive.get(&decl.source) else {
+            continue;
+        };
+        for spec in &decl.specifiers {
+            if let Some(func) = module.function_decls.iter().find(|f| f.name == spec.name) {
+                let mut exported = func.clone();
+                if let Some(alias) = &spec.alias {
+                    exported.name.clone_from(alias);
+                }
+                imports.function_decls.push(exported);
+            }
+        }
+    }
+
     // Merge in source order. The same source can occur in multiple imports.
     for item in &program.items {
         let source = match &item.kind {
@@ -694,7 +714,6 @@ fn resolve_from_source<'a>(
                 .into_iter()
                 .filter(|block| block.trait_name.is_some()),
         );
-        imports.function_decls.append(&mut resolved.function_decls);
         imports.trait_decls.append(&mut resolved.trait_decls);
     }
 
@@ -1579,6 +1598,31 @@ mod tests {
         let resolved = result.get("./helpers").unwrap();
         assert_eq!(resolved.function_decls.len(), 1);
         assert_eq!(resolved.function_decls[0].name, "greet");
+    }
+
+    #[test]
+    fn bare_import_sees_only_public_functions_of_the_immediate_module() {
+        let (_dir, base) = setup_files(&[
+            ("main.fl", ""),
+            (
+                "leaf.fl",
+                "export let helper() = { 1 }\nexport let shared() = { 2 }",
+            ),
+            (
+                "middle.fl",
+                r#"import { helper } from "./leaf"
+export { shared as renamed } from "./leaf"
+export let local() = { helper() }"#,
+            ),
+        ]);
+        let program = parse_program(r#"import from "./middle""#);
+        let modules = resolve_imports(&base.join("main.fl"), &program, &TsconfigPaths::default());
+        let names: Vec<_> = modules["./middle"]
+            .function_decls
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect();
+        assert_eq!(names, ["renamed", "local"]);
     }
 
     #[test]

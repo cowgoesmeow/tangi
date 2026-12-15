@@ -8716,6 +8716,64 @@ let _ls = ["a", "bb", "ccc"] |> Array.map((s) -> String.length(s))
     );
 }
 
+mod stdlib_pipe_argument_types {
+    use super::*;
+
+    #[test]
+    fn concrete_arguments_report_only_e001_at_the_bad_literal() {
+        for expression in [
+            r#"[1, 2, 3] |> Array.take("two")"#,
+            r#"[1, 2, 3] |> take("two")"#,
+            r#"Array.take([1, 2, 3], "two")"#,
+            r#"[1, 2, 3] |> Array.take(_, "two")"#,
+            r#"Array.take(_, "two")"#,
+            r#"[1, 2, 3] |> Array.drop("two")"#,
+        ] {
+            let source = format!("let _result = {expression}");
+            let diagnostics = check(&source);
+            let errors: Vec<_> = diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.severity == Severity::Error)
+                .collect();
+            assert_eq!(errors.len(), 1, "{source}: {diagnostics:?}");
+            assert_eq!(errors[0].code.as_deref(), Some("E001"), "{source}");
+            let start = source.find("\"two\"").unwrap();
+            assert_eq!(errors[0].span.start as usize, start, "{source}");
+            assert_eq!(errors[0].span.end as usize, start + 5, "{source}");
+        }
+    }
+
+    #[test]
+    fn callbacks_must_match_their_declared_return_type() {
+        for expression in [
+            r#"[1, 2, 3] |> Array.filter((n) -> "yes")"#,
+            r#"Array.filter([1, 2, 3], (n) -> "yes")"#,
+        ] {
+            let source = format!("let _result = {expression}");
+            let diagnostics = check(&source);
+            assert!(
+                has_error(&diagnostics, ErrorCode::TypeMismatch),
+                "{diagnostics:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn valid_generics_holes_and_callbacks_remain_specialized() {
+        let diagnostics = check(
+            r#"
+let _numbers: Array<number> = [1, 2, 3] |> Array.take(2)
+let _strings: Array<string> = ["a", "b"] |> Array.take(_, 1)
+let takeTwo = Array.take(_, 2)
+let _partial: Array<number> = takeTwo([1, 2, 3])
+let _mapped: Array<string> = [1, 2, 3] |> Array.map((n) -> Number.toString(n))
+let _filtered: Array<number> = Array.filter([1, 2, 3], (n) -> n > 1)
+"#,
+        );
+        assert!(error_messages(&diagnostics).is_empty(), "{diagnostics:?}");
+    }
+}
+
 // ── Reference tracking ──────────────────────────────────────
 
 #[test]
@@ -9996,6 +10054,49 @@ export let pId(raw: unknown) -> Result<Id, Error> = { parse<Id>(raw) }
         "a concrete type is validatable: {:?}",
         error_messages(&diags)
     );
+}
+
+mod parse_finite_targets {
+    use super::*;
+
+    #[test]
+    fn rejects_nested_signatures_and_recursive_schemas_in_both_forms() {
+        for target in [
+            "typealias Target = { callback: (number) -> number }",
+            "type Target = { child: Option<Target> }",
+            "typealias Target = Promise<number>",
+            "typealias Target = Result<number, string>",
+            "typealias Target = Map<string, number>",
+        ] {
+            for body in ["parse<Target>(raw)", "raw |> parse<Target>"] {
+                let diagnostics = check(&format!(
+                    "{target}\nlet decode(raw: unknown) = {{ {body} }}"
+                ));
+                assert!(
+                    has_error(&diagnostics, ErrorCode::UnvalidatableParseType),
+                    "{target}: {body}: {:?}",
+                    error_messages(&diagnostics)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn accepts_finite_nested_nominal_and_literal_shapes() {
+        let diagnostics = check(
+            r#"
+type Row = { id: number, label: Option<string> }
+typealias Method = OneOf<"GET", "POST">
+typealias Target = { rows: Array<Row>, pair: (Method, boolean) }
+let decode(raw: unknown) = { parse<Target>(raw) }
+"#,
+        );
+        assert!(
+            !has_error(&diagnostics, ErrorCode::UnvalidatableParseType),
+            "{:?}",
+            error_messages(&diagnostics)
+        );
+    }
 }
 
 // ── Ambient type aliases (#1357) ─────────────────────────────

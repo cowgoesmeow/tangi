@@ -3,7 +3,207 @@ use super::{
     TypeExpr, TypeExprKind, TypeInfo, interop,
 };
 
+#[cfg(test)]
+mod recursive_alias_tests {
+    use super::*;
+    use crate::{diagnostic::Severity, parser::Parser, resolve::ResolvedImports};
+
+    fn program(source: &str) -> super::super::Program {
+        Parser::new(source).parse_program().expect("valid syntax")
+    }
+
+    #[test]
+    fn recursive_aliases_are_rejected_before_identity_inference() {
+        for source in [
+            "typealias Tree = Array<Tree>\nlet identity(x: Tree) -> Tree = { x }",
+            "typealias A = Array<B>\ntypealias B = A\nlet identity(x: A) -> A = { x }",
+            "typealias Grow<T> = Array<Grow<Array<T>>>\nlet identity(x: Grow<number>) -> Grow<number> = { x }",
+            "typealias Callback = (Callback) -> number",
+            "typealias Tree = { children: Array<Tree> }",
+        ] {
+            let ast = program(source);
+            let diagnostics = Checker::new().check(&ast);
+            let errors: Vec<_> = diagnostics
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .collect();
+            assert!(!errors.is_empty(), "{source}");
+            for error in errors {
+                assert_eq!(error.code.as_deref(), Some(ErrorCode::TypeMismatch.code()));
+                assert!(error.message.contains("recursive type alias"), "{error:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn recursive_alias_diagnostic_anchors_the_rhs() {
+        let ast = program("typealias Tree = Array<Tree>");
+        let super::super::ItemKind::TypeDecl(decl) = &ast.items[0].kind else {
+            panic!("type declaration");
+        };
+        let TypeDef::Alias(rhs) = &decl.def else {
+            panic!("alias")
+        };
+        let diagnostics = Checker::new().check(&ast);
+        assert_eq!(diagnostics[0].span, rhs.span);
+    }
+
+    #[test]
+    fn imported_recursive_alias_anchors_the_import_not_foreign_offsets() {
+        let dependency = program("export typealias Tree = Array<Tree>");
+        let super::super::ItemKind::TypeDecl(decl) = &dependency.items[0].kind else {
+            panic!("type declaration");
+        };
+        let ast = program(
+            "import { Tree as Forest } from \"./tree\"\nlet identity(x: Forest) -> Forest = { x }",
+        );
+        let mut checker = Checker::new();
+        let mut resolved = ResolvedImports::default();
+        resolved.type_decls.push(decl.clone());
+        checker
+            .resolved_imports
+            .insert("./tree".to_string(), resolved);
+        let diagnostics = checker.check(&ast);
+        assert_eq!(
+            diagnostics[0].code.as_deref(),
+            Some(ErrorCode::TypeMismatch.code())
+        );
+        assert_eq!(diagnostics[0].span, ast.items[0].span);
+    }
+
+    #[test]
+    fn generic_nesting_and_nominal_recursion_are_not_alias_cycles() {
+        for source in [
+            "typealias Identity<T> = T\ntypealias Nested = Identity<Identity<number>>",
+            "typealias List<T> = Array<T>\ntypealias Nested = List<List<number>>",
+            "type Node = { children: Array<Node> }\ntypealias Tree = Node",
+            "type Tree = | Leaf | Branch(Tree)",
+            "typealias T = number\ntypealias Box<T> = Array<T>",
+        ] {
+            let ast = program(source);
+            let mut checker = Checker::new();
+            assert!(!checker.reject_recursive_aliases(&ast), "{source}");
+            assert!(checker.problems.is_empty(), "{source}");
+        }
+    }
+}
+
 impl Checker {
+    /// Reject transparent cycles before any imported signature or local value
+    /// can cause the environment to expand them. Nominal definitions terminate
+    /// this graph: recursive records and sums retain their identity.
+    pub(crate) fn reject_recursive_aliases(&mut self, program: &super::Program) -> bool {
+        use std::collections::{HashMap, HashSet};
+
+        fn references<'a>(ty: &'a TypeExpr, params: &[String], names: &mut Vec<&'a str>) {
+            match &ty.kind {
+                TypeExprKind::Named {
+                    name, type_args, ..
+                } => {
+                    if !params.contains(name) {
+                        names.push(name);
+                    }
+                    for arg in type_args {
+                        references(arg, params, names);
+                    }
+                }
+                TypeExprKind::Record(fields) => {
+                    for field in fields {
+                        references(&field.type_ann, params, names);
+                    }
+                }
+                TypeExprKind::Function {
+                    params: fields,
+                    return_type,
+                } => {
+                    for field in fields {
+                        references(&field.type_ann, params, names);
+                    }
+                    references(return_type, params, names);
+                }
+                TypeExprKind::Array(inner) => references(inner, params, names),
+                TypeExprKind::Tuple(parts) | TypeExprKind::Intersection(parts) => {
+                    for part in parts {
+                        references(part, params, names);
+                    }
+                }
+                TypeExprKind::StringLiteral(_) | TypeExprKind::TypeOf(_) => {}
+            }
+        }
+
+        let mut groups = Vec::new();
+        // Use the importing statement's span, never a foreign file's offsets.
+        for item in &program.items {
+            if let super::ItemKind::Import(import) = &item.kind
+                && let Some(resolved) = self.resolved_imports.get(&import.source)
+            {
+                groups.push(
+                    resolved
+                        .type_decls
+                        .iter()
+                        .map(|decl| (decl, item.span))
+                        .collect::<Vec<_>>(),
+                );
+            }
+        }
+        let mut declarations = Vec::new();
+        for item in &program.items {
+            if let super::ItemKind::TypeDecl(decl) = &item.kind {
+                let anchor = match &decl.def {
+                    TypeDef::Alias(rhs) => rhs.span,
+                    _ => item.span,
+                };
+                declarations.push((decl, anchor));
+            }
+        }
+        groups.push(declarations);
+        let mut errors = Vec::new();
+        // Imported modules keep their own type namespace. A local declaration
+        // with the same spelling must not hide a cycle in a dependency.
+        for declarations in &groups {
+            let mut graph = HashMap::new();
+            for (decl, _) in declarations {
+                let mut edges = Vec::new();
+                if let TypeDef::Alias(rhs) = &decl.def {
+                    references(rhs, &decl.type_params, &mut edges);
+                }
+                graph.insert(decl.name.as_str(), edges);
+            }
+            let mut reported = HashSet::new();
+            for (decl, anchor) in declarations {
+                if !matches!(decl.def, TypeDef::Alias(_)) {
+                    continue;
+                }
+                let mut pending = graph.get(decl.name.as_str()).cloned().unwrap_or_default();
+                let mut seen = HashSet::new();
+                while let Some(name) = pending.pop() {
+                    if name == decl.name {
+                        if reported.insert(decl.name.as_str()) {
+                            errors.push((decl.name.clone(), *anchor));
+                        }
+                        break;
+                    }
+                    if seen.insert(name)
+                        && let Some(edges) = graph.get(name)
+                    {
+                        pending.extend(edges.iter().copied());
+                    }
+                }
+            }
+        }
+        let rejected = !errors.is_empty();
+        for (name, span) in errors {
+            self.emit_error_with_help(
+                format!("recursive type alias `{name}` is not supported"),
+                span,
+                ErrorCode::TypeMismatch,
+                "recursive type alias",
+                "use a nominal record or sum type to represent recursive data",
+            );
+        }
+        rejected
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(crate) fn register_type_decl(&mut self, decl: &TypeDecl, span: Span) {
         // Enforce naming conventions

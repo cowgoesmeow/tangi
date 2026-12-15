@@ -251,7 +251,7 @@ impl Checker {
             ExprKind::Match { subject, arms } => self.check_match(subject, arms, expr.span),
             ExprKind::Parse { type_arg, value } => {
                 let t = self.resolve_type(type_arg);
-                self.reject_unvalidatable_parse_type(&t, type_arg);
+                self.plan_parse(expr.id, &t, type_arg);
                 if !matches!(value.kind, ExprKind::Placeholder) {
                     self.check_expr(value);
                 }
@@ -805,30 +805,41 @@ impl Checker {
         }
     }
 
-    /// Refuse `parse<T>` where `T` is a type parameter.
-    ///
-    /// The validation `parse` emits runs inside the generic function, so
-    /// it cannot know what `T` is and can check nothing. It would return
-    /// `Ok` for every value, and both the checker and TypeScript would
-    /// call that value a `T`. A caller writing `pGen<number>("text")`
-    /// would get a `number` holding a string. Report it here instead, at
-    /// the annotation the user wrote. See #1521.
-    fn reject_unvalidatable_parse_type(&mut self, resolved: &Type, type_arg: &TypeExpr) {
-        if !matches!(resolved.resolved(), Type::Var(_)) {
+    /// Reject targets for which codegen cannot construct a finite sound validator.
+    fn plan_parse(&mut self, id: ExprId, resolved: &Type, type_arg: &TypeExpr) {
+        let shape = if matches!(type_arg.kind, TypeExprKind::TypeOf(_)) {
+            resolved.clone()
+        } else {
+            crate::parse_validation::expression_type(type_arg)
+        };
+        let lookup = |name: &str| {
+            self.env.lookup_type(name).and_then(|info| {
+                if info.type_params.is_empty() {
+                    crate::parse_validation::definition_type(&info.def)
+                } else {
+                    None
+                }
+            })
+        };
+        let validator = crate::parse_validation::finite_type(&shape, &lookup).or_else(|| {
+            if matches!(shape, Type::Error) {
+                return None;
+            }
+            crate::parse_validation::finite_type(resolved, &lookup)
+        });
+        if let Some(validator) = validator {
+            self.expr_types
+                .resolution_mut()
+                .validators
+                .insert(id, validator);
             return;
         }
-        let name = match &type_arg.kind {
-            TypeExprKind::Named { name, .. } => name.clone(),
-            _ => "T".to_string(),
-        };
         self.emit_error_with_help(
-            format!("`parse` cannot validate the type parameter `{name}` at run time"),
+            "`parse` cannot validate this type at run time".to_string(),
             type_arg.span,
             ErrorCode::UnvalidatableParseType,
-            "a type parameter has no shape to check",
-            format!(
-                "the emitted check does not know what `{name}` is, so it would accept every value. Call `parse` with a concrete type, or take an already validated value as a parameter."
-            ),
+            "this target has no finite supported validator",
+            "use a concrete primitive, record, tuple or array type, or an explicit decoder for unsupported targets".to_string(),
         );
     }
 
@@ -1024,8 +1035,8 @@ impl Checker {
             let mut non_arrow_args: Vec<(usize, Type, Span)> = Vec::new();
             for (i, arg) in args.iter().enumerate() {
                 let (Arg::Positional(e) | Arg::Named { value: e, .. }) = arg;
-                if !matches!(e.kind, ExprKind::Arrow { .. }) {
-                    let actual_ty = self.check_expr(e);
+                if !is_hole(arg) && !matches!(e.kind, ExprKind::Arrow { .. }) {
+                    let actual_ty = self.check_stdlib_value(e, inst_params.get(i));
                     if let Some(param_ty) = inst_params.get(i) {
                         let _ = unify::unify(param_ty, &actual_ty);
                     }
@@ -1037,7 +1048,7 @@ impl Checker {
             for &(i, ref actual_ty, arg_span) in &non_arrow_args {
                 if let Some(param_ty) = inst_params.get(i) {
                     let resolved_param = param_ty.resolved();
-                    if !self.types_compatible(&resolved_param, actual_ty) {
+                    if !self.stdlib_compatible(&resolved_param, actual_ty) {
                         let (msg, label) = self.type_mismatch_detail(&resolved_param, actual_ty);
                         self.emit_error(
                             format!("argument {} to `{display}`: {}", i + 1, msg),
@@ -1062,6 +1073,16 @@ impl Checker {
                     let actual_ty = self.check_expr(e);
                     if let Some(param_ty) = inst_params.get(i) {
                         let _ = unify::unify(param_ty, &actual_ty);
+                        if !self.stdlib_compatible(&param_ty.deep_resolved(), &actual_ty) {
+                            let (msg, label) =
+                                self.type_mismatch_detail(&param_ty.deep_resolved(), &actual_ty);
+                            self.emit_error(
+                                format!("argument {} to `{display}`: {msg}", i + 1),
+                                e.span,
+                                ErrorCode::TypeMismatch,
+                                label,
+                            );
+                        }
                     }
                     self.ctx.lambda_param_hints.clear();
                 }
@@ -2587,6 +2608,71 @@ impl Checker {
         right_ty
     }
 
+    // A shorthand needs the callback's input type. A stdlib member passed as
+    // a value denotes the function, not the result of invoking it.
+    fn check_stdlib_value(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {
+        let actual = self.check_expr(expr);
+        let Some(Type::Function { params, .. }) = expected else {
+            return actual;
+        };
+        let callback = match &expr.kind {
+            ExprKind::DotShorthand { field, predicate } if !params.is_empty() => {
+                let input = params[0].deep_resolved();
+                let field_ty = self.resolve_member_type(&input, field, expr.span);
+                Type::Function {
+                    params: vec![input],
+                    required_params: 1,
+                    return_type: Arc::new(if predicate.is_some() {
+                        Type::Bool
+                    } else {
+                        field_ty
+                    }),
+                }
+            }
+            ExprKind::Member { object, field }
+                if let ExprKind::Identifier(module) = &object.kind
+                    && !self.local_names.contains(module)
+                    && let Some(f) = self.stdlib.lookup(module, field) =>
+            {
+                let (params, ret) =
+                    hydrator::instantiate_signature(&f.params, &f.return_type, &mut self.next_var);
+                Type::Function {
+                    required_params: params.len(),
+                    params,
+                    return_type: Arc::new(ret),
+                }
+            }
+            _ => return actual,
+        };
+        self.expr_types.insert(expr.id, Arc::new(callback.clone()));
+        callback
+    }
+
+    fn stdlib_compatible(&self, expected: &Type, actual: &Type) -> bool {
+        // A callback may ignore arguments supplied by the library.
+        if let (
+            Type::Function {
+                params,
+                return_type,
+                ..
+            },
+            Type::Function {
+                params: taken,
+                return_type: ret,
+                ..
+            },
+        ) = (expected, actual)
+        {
+            return taken.len() <= params.len()
+                && params
+                    .iter()
+                    .zip(taken)
+                    .all(|(a, b)| self.types_compatible(a, b))
+                && self.types_compatible(return_type, ret);
+        }
+        self.types_compatible(expected, actual)
+    }
+
     /// Validate a stdlib function call in a pipe, checking the first parameter type,
     /// resolving generic return types, and checking additional arguments.
     fn validate_stdlib_pipe_call(
@@ -2641,6 +2727,7 @@ impl Checker {
         // lambda return (first right-side arg's fn return) and unify it with
         // the matching instantiated param's return type.
         let mut lambda_return: Option<Type> = None;
+        let mut checked_args = Vec::with_capacity(call_args.len());
         for (i, arg) in call_args.iter().enumerate() {
             let (Arg::Positional(e) | Arg::Named { value: e, .. }) = arg;
             // Hints for lambda args: if the matching inst param is a
@@ -2668,7 +2755,7 @@ impl Checker {
             {
                 self.ctx.lambda_param_hints = params.iter().map(|p| p.resolved()).collect();
             }
-            let actual_ty = self.check_expr(e);
+            let actual_ty = self.check_stdlib_value(e, inst_param.as_ref());
             self.ctx.lambda_param_hints.clear();
 
             if i == 0
@@ -2678,6 +2765,7 @@ impl Checker {
             }
             if let Some(p) = &inst_param {
                 let _ = unify::unify(p, &actual_ty);
+                checked_args.push((i + prefix, actual_ty, e.span));
             }
         }
 
@@ -2686,6 +2774,21 @@ impl Checker {
             inst_params.get(1).map(|p| p.resolved()),
         ) {
             let _ = unify::unify(&return_type, actual_ret);
+        }
+
+        // Validate after inference so later arguments can constrain shared
+        // generic variables without losing the original offending span.
+        for (index, actual_ty, arg_span) in checked_args {
+            let expected = inst_params[index].deep_resolved();
+            if !self.stdlib_compatible(&expected, &actual_ty) {
+                let (msg, label) = self.type_mismatch_detail(&expected, &actual_ty);
+                self.emit_error(
+                    format!("argument {} to `{display_name}`: {msg}", index + 1),
+                    arg_span,
+                    ErrorCode::TypeMismatch,
+                    label,
+                );
+            }
         }
 
         self.check_stdlib_arity(

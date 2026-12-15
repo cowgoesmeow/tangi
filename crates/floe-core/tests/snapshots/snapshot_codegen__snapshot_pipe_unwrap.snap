@@ -80,7 +80,7 @@ async function _testAwaitChainTail(url: string): Promise<{ ok: true; value: Post
   if (!$return2$result.ok) return $return2$result;
   const $return2 = $return2$result.value;
   
-  return (() => { const __v = $return2; if (typeof __v !== "object" || __v === null) return { ok: false as const, error: new Error("expected object, got " + typeof __v) }; return { ok: true as const, value: __v as Post }; })();
+  return (() => { const __v = $return2; const __active = new WeakSet<object>(); if (typeof __v !== "object" || __v === null || Array.isArray(__v)) return { ok: false as const, error: new Error("expected object, got " + typeof __v) }; if (__active.has(__v)) return { ok: false as const, error: new Error("Cyclic input") }; __active.add(__v); if (!Object.prototype.hasOwnProperty.call(__v, "id")) return { ok: false as const, error: new Error("Missing required field") }; if (typeof (__v as any)["id"] !== "number") return { ok: false as const, error: new Error("expected number, got " + typeof (__v as any)["id"]) }; if (!Object.prototype.hasOwnProperty.call(__v, "title")) return { ok: false as const, error: new Error("Missing required field") }; if (typeof (__v as any)["title"] !== "string") return { ok: false as const, error: new Error("expected string, got " + typeof (__v as any)["title"]) }; __active.delete(__v); return { ok: true as const, value: __v as Post }; })();
 }
 
 async function _testAwaitSingleTail(url: string): Promise<{ ok: true; value: Response } | { ok: false; error: Error }> {

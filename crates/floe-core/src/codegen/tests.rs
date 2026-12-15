@@ -1015,7 +1015,7 @@ fn floe_eq_helper_emitted_when_needed() {
     // File that uses == should have the __floeEq helper definition
     let result = emit("a == b");
     assert!(
-        result.contains("function __floeEq(a: unknown, b: unknown): boolean"),
+        result.contains("function __floeEq("),
         "expected __floeEq helper to be emitted, got:\n{result}"
     );
 }
@@ -1035,7 +1035,7 @@ fn floe_eq_helper_emitted_for_dot_shorthand_eq() {
     // Dot shorthand with == should emit the helper
     let result = emit("let active = todos |> Array.filter(.done == false)");
     assert!(
-        result.contains("function __floeEq(a: unknown, b: unknown): boolean"),
+        result.contains("function __floeEq("),
         "expected __floeEq helper for dot shorthand ==, got:\n{result}"
     );
 }
@@ -1045,7 +1045,7 @@ fn floe_eq_helper_emitted_for_stdlib_contains() {
     // Array.contains uses __floeEq in its template
     let result = emit("Array.contains([1, 2], 2)");
     assert!(
-        result.contains("function __floeEq(a: unknown, b: unknown): boolean"),
+        result.contains("function __floeEq("),
         "expected __floeEq helper for Array.contains, got:\n{result}"
     );
 }
@@ -2200,11 +2200,11 @@ fn parse_record_type_codegen() {
         "should check for object, got: {result}"
     );
     assert!(
-        result.contains("(__v as any).name"),
+        result.contains("(__v as any)[\"name\"]"),
         "should check field 'name', got: {result}"
     );
     assert!(
-        result.contains("(__v as any).age"),
+        result.contains("(__v as any)[\"age\"]"),
         "should check field 'age', got: {result}"
     );
     assert!(
@@ -2319,18 +2319,6 @@ fn parse_validates_a_tuple_as_an_array_of_a_fixed_length() {
     assert!(
         result.contains("typeof __v[1] !== \"number\""),
         "each element carries its own type, got: {result}"
-    );
-}
-
-#[test]
-fn parse_validates_a_function_type_with_typeof() {
-    let result = emit_with_types(
-        "typealias Handler = (a: number) -> number\n\
-         let f(raw: unknown) -> Result<Handler, Error> = { parse<Handler>(raw) }",
-    );
-    assert!(
-        result.contains("typeof __v !== \"function\""),
-        "a function type checks as a function, got: {result}"
     );
 }
 

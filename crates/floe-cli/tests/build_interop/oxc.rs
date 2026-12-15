@@ -124,9 +124,9 @@ const literal: 'x' = second.identity('x');
 "#,
     )
     .unwrap();
-    success(typecheck(root, "consumer.ts", true));
+    success(typecheck(root, "consumer.ts"));
     fs::write(root.join("negative.ts"), "import { make, identity } from './oxc/main';\nmake('wrong');\nconst n: number = identity('wrong');").unwrap();
-    let errors = typecheck(root, "negative.ts", true);
+    let errors = typecheck(root, "negative.ts");
     let text = String::from_utf8_lossy(&errors.stdout);
     assert!(
         !errors.status.success() && text.contains("TS2345") && text.contains("TS2322"),

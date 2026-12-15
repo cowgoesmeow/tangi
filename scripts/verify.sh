@@ -5,8 +5,6 @@ cd "$(dirname "$0")/.."
 export PATH="$PWD/node_modules/.bin:$PATH"
 export RUSTFLAGS='-D warnings'
 export CARGO_TARGET_DIR="$PWD/target"
-# The recursive alias reproducer deliberately runs a crashing child process.
-ulimit -c 0
 
 verify() {
   node --version
@@ -18,7 +16,6 @@ verify() {
     "node_modules/.bin/$tool" --version
   done
 
-  echo 'Fixtures: known_* must reproduce their recorded defects (floe-roadmap/TASKS.md, 01d).'
   # Select each required suite independently: an empty suite cannot be hidden
   # by a successful test from another binary.
   local tests=(cargo nextest run --locked --cargo-profile ci --no-tests fail

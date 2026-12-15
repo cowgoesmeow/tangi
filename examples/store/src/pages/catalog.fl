@@ -2,7 +2,7 @@ import trusted { useState, Suspense } from "react"
 import trusted { useSuspenseQuery, QueryErrorResetBoundary } from "@tanstack/react-query"
 import trusted { ErrorBoundary } from "react-error-boundary"
 import trusted { Link } from "@tanstack/react-router"
-import { Product, SortOrder, PriceRange, Discountable } from "../types"
+import { Product, SortOrder, PriceRange, Discountable, productIdValue } from "../types"
 import { for Product, sortProducts, matchesPrice, formatPrice } from "../product"
 import { fetchProducts, fetchCategories, CategoryResponse } from "../api"
 
@@ -53,7 +53,10 @@ let ProductCard(props: ProductCardProps) -> JSX.Element = {
     <div
         className="group rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 transition-all hover:border-zinc-700 hover:bg-zinc-900"
     >
-        <Link to={`/product/${product.id}`} className="block">
+        <Link
+            to={`/product/${productIdValue(product.id)}`}
+            className="block"
+        >
             <img
                 src={product.thumbnail}
                 alt={product.title}
@@ -62,7 +65,7 @@ let ProductCard(props: ProductCardProps) -> JSX.Element = {
         </Link>
         <div className="mb-2 flex items-start justify-between gap-2">
             <Link
-                to={`/product/${product.id}`}
+                to={`/product/${productIdValue(product.id)}`}
                 className="font-semibold text-zinc-100 line-clamp-2 hover:text-indigo-300 transition-colors"
             >
                 {product.title}
@@ -270,7 +273,7 @@ let ProductGrid(props: ProductGridProps) -> JSX.Element = {
         >
             {sorted |> Array.map((product) ->
                 <ProductCard
-                    key={product.id}
+                    key={productIdValue(product.id)}
                     product={product}
                     onAddToCart={props.onAddToCart}
                  />

@@ -1,15 +1,15 @@
 ---
-source: tests/snapshot_codegen.rs
+source: crates/floe-core/tests/snapshot_codegen.rs
 expression: output
 ---
-function __floeEq(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (a == null || b == null) return false;
-  if (typeof a !== "object" || typeof b !== "object") return false;
-  const ka = Object.keys(a as object);
-  const kb = Object.keys(b as object);
-  if (ka.length !== kb.length) return false;
-  return ka.every((k) => __floeEq((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+type __FloeEqShape = { optional?: boolean; item?: __FloeEqShape; fields?: Record<string, __FloeEqShape> };
+function __floeEq(a: unknown, b: unknown, shape?: __FloeEqShape): boolean {
+  if (a == null || b == null) return a === b || (shape?.optional === true && a == null && b == null);
+  if (typeof a !== "object" || typeof b !== "object") return a === b;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every(k => Object.prototype.hasOwnProperty.call(b, k) &&
+    __floeEq((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], shape?.item ?? shape?.fields?.[k]));
 }
 
 const names = todos.map((_x) => _x.text);

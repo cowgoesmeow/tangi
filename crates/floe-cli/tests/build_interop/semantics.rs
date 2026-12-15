@@ -1,4 +1,4 @@
-use super::{RECORDER, compile, contract, fixture, rejected, require_contracts, run_checked};
+use super::{RECORDER, compile, fixture, rejected, run_checked};
 
 #[test]
 fn partial_application_captures_fixed_arguments_once() {
@@ -102,14 +102,24 @@ console.log(JSON.stringify([run(receiver), calls]));
 fn option_equality_compares_absence_not_foreign_sentinels() {
     let dir = fixture(&[(
         "main.fl",
-        "export let same(x: Option<number>, y: Option<number>) -> boolean = { x == y }\n",
+        r#"type Row = { id: Option<number>, patch: Settable<string> }
+export let same(x: Option<number>, y: Option<number>) -> boolean = { x == y }
+export let different(x: Option<boolean>, y: Option<boolean>) -> boolean = { x != y }
+export let rows(x: Array<Row>, y: Array<Row>) -> boolean = { x == y }
+export let contains(xs: Array<Option<number>>, y: Option<number>) -> boolean = { xs |> Array.contains(y) }
+"#,
     )]);
     compile(dir.path(), "main.fl");
     let result = run_checked(
         dir.path(),
-        "import { same } from './main'; console.log(same(null, undefined), same(null, 0), same(0, 0));",
+        r#"import { same, different, rows, contains } from './main';
+const a = [{ id: null, patch: undefined }];
+console.log(same(null, undefined), same(null, 0), same(0, 0),
+  different(undefined, null), different(null, false),
+  rows(a, [{patch:undefined, id:undefined}]), rows(a, [{id:null, patch:null}]),
+  contains([null], undefined));"#,
     );
-    contract(result.trim(), "true false true", "false false true");
+    assert_eq!(result.trim(), "true false true false true true false true");
 }
 
 #[test]
@@ -229,15 +239,16 @@ export let user(raw: unknown) -> Result<User, Error> = { parse<User>(raw) }
         dir.path(),
         r#"
 import { user } from './main';
-const loop: Record<string,unknown> = { name: 'cycle' }; loop.rows = [loop];
-const users = [{name:'a',rows:[{id:0}]}, {}, {name:7,rows:[]}, {name:'a',rows:[{id:'bad'}]}, loop, null];
+const row = {id:0};
+const loop: Record<string,unknown> = { name:'cycle', id:0 }; loop.rows = [loop];
+const users = [{name:'a',rows:[row,row]}, {}, {name:7,rows:[]}, {name:'a',rows:[{id:'bad'}]},
+  loop, null, {name:'a',rows:[Object.create(row)]}, {name:'a',rows:Array(1)}];
 console.log(JSON.stringify(users.map(x => user(x).ok)));
 "#,
     );
-    contract(
+    assert_eq!(
         result.trim(),
-        "[true,false,false,false,false,false]",
-        "[true,true,true,true,true,false]",
+        "[true,false,false,false,false,false,false,false]"
     );
 }
 
@@ -250,20 +261,12 @@ export let method(raw: unknown) -> Result<Method, Error> = { parse<Method>(raw) 
 "#,
     )]);
     compile(dir.path(), "main.fl");
-    let output = super::typecheck(dir.path(), "main.ts", require_contracts());
-    if require_contracts() {
-        super::success(output);
-    } else {
-        super::expect_ts_errors(&output, "TS2352", 1);
-    }
-    let result = super::success(std::process::Command::new("node").current_dir(dir.path())
-        .args(["-e", "const {method} = require('./dist/main'); console.log(JSON.stringify(['GET','POST','PATCH',{}].map(x => method(x).ok)));"])
-        .output().expect("execute literal validation"));
-    contract(
-        result.trim(),
-        "[true,true,false,false]",
-        "[false,false,false,true]",
+    let result = run_checked(
+        dir.path(),
+        r#"import { method } from './main';
+console.log(JSON.stringify(['GET','POST','PATCH',{}].map(x => method(x).ok)));"#,
     );
+    assert_eq!(result.trim(), "[true,true,false,false]");
 }
 
 #[test]
@@ -272,16 +275,7 @@ fn validation_cannot_prove_a_function_signature() {
         "main.fl",
         "typealias Handler = (number) -> number\nexport let decode(raw: unknown) -> Result<Handler, Error> = { parse<Handler>(raw) }\n",
     )]);
-    if require_contracts() {
-        rejected(dir.path(), "main.fl", &["E058"]);
-    } else {
-        compile(dir.path(), "main.fl");
-        let result = run_checked(
-            dir.path(),
-            "import { decode } from './main'; console.log(decode(() => 'wrong').ok, decode(1).ok);",
-        );
-        assert_eq!(result.trim(), "true false");
-    }
+    rejected(dir.path(), "main.fl", &["E058"]);
 }
 
 #[test]

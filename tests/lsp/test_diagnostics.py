@@ -150,6 +150,23 @@ def test_type_mismatch(lsp):
     assert "E001" in result.codes, f"Expected E001, got codes: {result.codes}"
 
 
+@pytest.mark.parametrize("source, code, target", [
+    ('let bad() -> Array<number> = { [1, 2] |> Array.take("two") }', "E001", '"two"'),
+    ("typealias Tree = Array<Tree>", "E001", "Array<Tree>"),
+    ("typealias Handler = (number) -> number\nlet bad(x: unknown) -> Result<Handler, Error> = { parse<Handler>(x) }", "E058", "Handler"),
+])
+def test_invalid_contract_points_at_the_offending_type_or_value(lsp, source, code, target):
+    result = open_doc(lsp, URI, source)
+    error, = result.errors
+    assert error["code"] == code
+    line = source.count("\n")
+    start = source.splitlines()[line].rindex(target)
+    assert error["range"] == {
+        "start": {"line": line, "character": start},
+        "end": {"line": line, "character": start + len(target)},
+    }
+
+
 def test_bare_string_literal_union(lsp):
     """Bare `|` with string literals should produce E201 and suggest `OneOf<>`."""
     result = open_doc(lsp, URI, F.STRING_LITERAL_UNION)

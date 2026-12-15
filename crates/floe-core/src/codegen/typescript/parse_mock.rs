@@ -1,4 +1,4 @@
-use crate::checker::{Type, simple_resolve_type_expr};
+use crate::checker::Type;
 use crate::parser::ast::{
     Arg, RecordEntry, TypeDef, TypeExprKind, TypedArg, TypedExpr, TypedTypeDef, TypedTypeExpr,
 };
@@ -11,26 +11,21 @@ use super::generator::{THROW_MOCK_FUNCTION, TypeScriptGenerator};
 impl<'a> TypeScriptGenerator<'a> {
     // ── Parse<T> Validation Codegen ─────────────────────────────
 
-    /// Emit `parse<T>(value)`.
-    ///
-    /// `result_ty` is the type the checker gave the whole `parse` call,
-    /// which is `Result<T, Error>` with `T` already resolved. The
-    /// validation reads that resolved type, never the annotation the user
-    /// wrote: an alias, a type parameter or a bare `unknown` makes the two
-    /// disagree, and the annotation loses. See #1521.
+    /// Use the checker’s finite validator, including any imported definitions.
     pub(super) fn emit_parse(
         &mut self,
         type_arg: &TypedTypeExpr,
         value: &TypedExpr,
-        result_ty: &Type,
+        id: crate::parser::ast::ExprId,
     ) -> Document {
         let value_doc = self.emit_expr(value);
-        let parsed = result_ty
-            .result_ok()
-            .cloned()
-            .unwrap_or_else(|| result_ty.clone());
+        let Some(parsed) = self.ctx.resolution.validators.get(&id) else {
+            // Analysis still walks rejected modules for diagnostics. E058
+            // already prevents publication; never invent a weaker check.
+            return pretty::nil();
+        };
         let mut checks = String::new();
-        self.emit_parse_checks(&mut checks, "__v", &parsed, "", &mut Vec::new());
+        self.emit_parse_checks(&mut checks, "__v", parsed, "");
         let type_doc = self.emit_type_expr(type_arg);
         let type_str = Self::doc_to_string(&type_doc);
 
@@ -43,7 +38,11 @@ impl<'a> TypeScriptGenerator<'a> {
         pretty::concat([
             pretty::str(open),
             value_doc,
-            pretty::str("; "),
+            pretty::str(if checks.contains("__active.") {
+                "; const __active = new WeakSet<object>(); "
+            } else {
+                "; "
+            }),
             pretty::str(checks),
             pretty::str(format!(
                 "return {{ {OK_FIELD}: true as const, {VALUE_FIELD}: __v as {type_str} }}{close}"
@@ -51,28 +50,12 @@ impl<'a> TypeScriptGenerator<'a> {
         ])
     }
 
-    /// Walk the resolved type and emit one run-time check per level.
-    ///
-    /// A type with no run-time witness emits nothing. `unknown`, a type
-    /// parameter and a function type are all in that group: the checker
-    /// validated nothing about their shape, so neither does the emitted
-    /// code.
-    ///
-    /// `expanding` holds the type names open on the current path. A name is
-    /// the only way a type reaches itself, so stopping on a repeat bounds
-    /// the walk. `typealias Tree = { l: Tree, r: Tree }` would otherwise
-    /// double the output at every level.
-    fn emit_parse_checks(
-        &mut self,
-        out: &mut String,
-        accessor: &str,
-        ty: &Type,
-        path: &str,
-        expanding: &mut Vec<String>,
-    ) {
+    /// Emit checks for the finite shape accepted by the shared validator planner.
+    fn emit_parse_checks(&mut self, out: &mut String, accessor: &str, ty: &Type, path: &str) {
         match &ty.resolved() {
-            Type::String | Type::StringLiteral(_) => {
-                self.emit_typeof_check(out, accessor, "string", path);
+            Type::String => self.emit_typeof_check(out, accessor, "string", path),
+            Type::StringLiteral(value) => {
+                self.emit_literal_check(out, accessor, std::slice::from_ref(value));
             }
             Type::Number => self.emit_typeof_check(out, accessor, "number", path),
             Type::Bool => self.emit_typeof_check(out, accessor, "boolean", path),
@@ -80,109 +63,109 @@ impl<'a> TypeScriptGenerator<'a> {
                 if !members.is_empty()
                     && members.iter().all(|m| matches!(m, Type::StringLiteral(_))) =>
             {
-                // A union of string literals is a string at run time.
-                //
-                // `OneOf<"GET", "POST">` does not reach here. The checker
-                // resolves `OneOf` to `Type::Named("OneOf")` and models
-                // nothing about its members, so `parse` reads it as an
-                // opaque name and checks for an object. #1524 carries that.
-                self.emit_typeof_check(out, accessor, "string", path);
+                let values: Vec<_> = members
+                    .iter()
+                    .filter_map(|m| {
+                        if let Type::StringLiteral(value) = m {
+                            Some(value.clone())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                self.emit_literal_check(out, accessor, &values);
             }
             Type::Array(inner) => {
                 self.emit_array_check(out, accessor, path);
+                self.emit_cycle_enter(out, accessor);
                 let idx_var = format!("__i{}", accessor.len());
                 let elem_accessor = format!("{accessor}[{idx_var}]");
                 let elem_path = element_path(path, &format!("\" + {idx_var} + \""));
                 out.push_str(&format!(
                     "for (let {idx_var} = 0; {idx_var} < {accessor}.length; {idx_var}++) {{ "
                 ));
-                self.emit_parse_checks(out, &elem_accessor, inner, &elem_path, expanding);
+                out.push_str(&format!("if (!Object.prototype.hasOwnProperty.call({accessor}, {idx_var})) return {{ {OK_FIELD}: false as const, {ERROR_FIELD}: new Error(\"Sparse array\") }}; "));
+                self.emit_parse_checks(out, &elem_accessor, inner, &elem_path);
                 out.push_str("} ");
+                out.push_str(&format!("__active.delete({accessor}); "));
             }
             Type::Record(fields) => {
                 self.emit_object_check(out, accessor, path);
+                self.emit_cycle_enter(out, accessor);
                 for (name, field_ty) in fields {
-                    let field_accessor = format!("({accessor} as any).{name}");
-                    let field_path = if path.is_empty() {
-                        format!("field '{name}'")
+                    let key = serde_json::to_string(name).expect("field name");
+                    let field_accessor = format!("({accessor} as any)[{key}]");
+                    let own = format!("Object.prototype.hasOwnProperty.call({accessor}, {key})");
+                    if field_ty.option_inner().is_some() || matches!(field_ty, Type::Settable(_)) {
+                        out.push_str(&format!("if ({own}) {{ "));
                     } else {
-                        format!("{path}.{name}")
-                    };
-                    self.emit_parse_checks(out, &field_accessor, field_ty, &field_path, expanding);
+                        out.push_str(&format!("if (!{own}) return {{ {OK_FIELD}: false as const, {ERROR_FIELD}: new Error(\"Missing required field\") }}; "));
+                    }
+                    self.emit_parse_checks(out, &field_accessor, field_ty, path);
+                    if field_ty.option_inner().is_some() || matches!(field_ty, Type::Settable(_)) {
+                        out.push_str("} ");
+                    }
                 }
-            }
-            Type::Opaque { base, .. } => {
-                self.emit_parse_checks(out, accessor, base, path, expanding);
+                out.push_str(&format!("__active.delete({accessor}); "));
             }
             Type::Settable(inner) => {
                 out.push_str(&format!(
                     "if ({accessor} !== undefined && {accessor} !== null) {{ "
                 ));
-                self.emit_parse_checks(out, accessor, inner, path, expanding);
+                self.emit_parse_checks(out, accessor, inner, path);
                 out.push_str("} ");
             }
             resolved @ Type::Union { .. } => {
                 if let Some(inner) = resolved.option_inner() {
-                    out.push_str(&format!("if ({accessor} !== undefined) {{ "));
-                    self.emit_parse_checks(out, accessor, inner, path, expanding);
+                    out.push_str(&format!(
+                        "if ({accessor} !== undefined && {accessor} !== null) {{ "
+                    ));
+                    self.emit_parse_checks(out, accessor, inner, path);
                     out.push_str("} ");
                 } else {
-                    // A tagged union, including `Result`, is an object at
-                    // run time.
-                    self.emit_object_check(out, accessor, path);
+                    unreachable!("unsupported union passed parse validation");
                 }
-            }
-            Type::Named(name) => {
-                // The checker keeps a user type as its name. An alias means
-                // whatever its right-hand side means, so follow the chain
-                // that `mock<T>` follows and validate what it lands on.
-                if expanding.iter().any(|open| open == name) {
-                    return;
-                }
-                let Some(target) = self.ctx.alias_target(name) else {
-                    self.emit_object_check(out, accessor, path);
-                    return;
-                };
-                let target_ty = simple_resolve_type_expr(target);
-                expanding.push(name.clone());
-                self.emit_parse_checks(out, accessor, &target_ty, path, expanding);
-                expanding.pop();
             }
             Type::Tuple(members) => {
                 // A tuple is an array at run time, with a fixed length.
                 self.emit_array_check(out, accessor, path);
                 self.emit_length_check(out, accessor, members.len(), path);
+                self.emit_cycle_enter(out, accessor);
                 for (index, member) in members.iter().enumerate() {
                     let member_accessor = format!("{accessor}[{index}]");
+                    out.push_str(&format!("if (!Object.prototype.hasOwnProperty.call({accessor}, {index})) return {{ {OK_FIELD}: false as const, {ERROR_FIELD}: new Error(\"Sparse tuple\") }}; "));
                     let member_path = element_path(path, &index.to_string());
-                    self.emit_parse_checks(out, &member_accessor, member, &member_path, expanding);
+                    self.emit_parse_checks(out, &member_accessor, member, &member_path);
                 }
+                out.push_str(&format!("__active.delete({accessor}); "));
             }
-            Type::Function { .. } => self.emit_typeof_check(out, accessor, "function", path),
-            Type::Foreign { .. }
-            | Type::Promise(_)
-            | Type::Map { .. }
-            | Type::RecordMap { .. }
-            | Type::Set { .. } => self.emit_object_check(out, accessor, path),
-            Type::Unknown
-            | Type::Error
-            | Type::Never
-            | Type::Unit
-            | Type::Undefined
-            | Type::TsUnion(_)
-            | Type::Var(_) => {
-                // Nothing to check at run time.
-                //
-                // `unknown` is safe to leave open, because the checker
-                // refuses to use an `unknown` where a concrete type
-                // belongs. Nothing downstream trusts the value.
-                //
-                // A type parameter is not safe that way: the caller reads
-                // the result as a concrete type. So the checker refuses
-                // the program with E058 rather than let this arm emit a
-                // silent `Ok`, and this arm never reaches a built file.
+            Type::Unknown => {}
+            Type::Unit | Type::Undefined => {
+                out.push_str(&format!("if ({accessor} !== undefined) return {{ {OK_FIELD}: false as const, {ERROR_FIELD}: new Error(\"Expected undefined\") }}; "));
             }
+            Type::Never => {
+                out.push_str(&format!("return {{ {OK_FIELD}: false as const, {ERROR_FIELD}: new Error(\"Uninhabited type\") }}; "));
+            }
+            _ => unreachable!("unsupported type passed parse validation"),
         }
+    }
+
+    fn emit_literal_check(&self, out: &mut String, accessor: &str, values: &[String]) {
+        let invalid = values
+            .iter()
+            .map(|value| {
+                format!(
+                    "{accessor} !== {}",
+                    serde_json::to_string(value).expect("literal")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" && ");
+        out.push_str(&format!("if ({invalid}) return {{ {OK_FIELD}: false as const, {ERROR_FIELD}: new Error(\"Invalid literal\") }}; "));
+    }
+
+    fn emit_cycle_enter(&self, out: &mut String, accessor: &str) {
+        out.push_str(&format!("if (__active.has({accessor})) return {{ {OK_FIELD}: false as const, {ERROR_FIELD}: new Error(\"Cyclic input\") }}; __active.add({accessor}); "));
     }
 
     #[allow(clippy::unused_self)]
@@ -197,7 +180,7 @@ impl<'a> TypeScriptGenerator<'a> {
     fn emit_object_check(&self, out: &mut String, accessor: &str, path: &str) {
         let err_prefix = error_prefix(path);
         out.push_str(&format!(
-            "if (typeof {accessor} !== \"object\" || {accessor} === null) return {{ {OK_FIELD}: false as const, {ERROR_FIELD}: new Error(\"{err_prefix}expected object, got \" + typeof {accessor}) }}; "
+            "if (typeof {accessor} !== \"object\" || {accessor} === null || Array.isArray({accessor})) return {{ {OK_FIELD}: false as const, {ERROR_FIELD}: new Error(\"{err_prefix}expected object, got \" + typeof {accessor}) }}; "
         ));
     }
 

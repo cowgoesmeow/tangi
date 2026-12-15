@@ -77,7 +77,7 @@ impl TypeScriptGenerator<'_> {
                 args,
             } => (callee.as_ref(), type_args, args),
             ExprKind::Parse { type_arg, .. } if plan.target == Target::Parse => {
-                return self.emit_parse(type_arg, pipe.expect("parse stage input"), &stage.ty);
+                return self.emit_parse(type_arg, pipe.expect("parse stage input"), stage.id);
             }
             _ => (stage, &[], &[]),
         };
@@ -153,9 +153,19 @@ impl TypeScriptGenerator<'_> {
         }
         let mut slots = plan.slots.iter().copied();
         if let Some(template) = template {
-            let values = slots
+            let mut values = slots
                 .map(|s| Self::doc_to_string(&operand(s, false)))
                 .collect::<Vec<_>>();
+            if template.contains(crate::codegen::DEEP_EQUAL_FN) {
+                let array = match plan.slots[0] {
+                    Input::Pipe => pipe,
+                    Input::Argument(i) => Some(value(&args[i])),
+                    _ => None,
+                };
+                if let Some(Type::Array(item)) = array.map(|a| a.ty.as_ref()) {
+                    values[1].push_str(&ctx.equality_argument(item));
+                }
+            }
             docs.push(pretty::str(self.apply_stdlib_template(template, &values)));
         } else {
             if plan.target == Target::Trait {

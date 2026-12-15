@@ -36,24 +36,11 @@ match data |> parse<User> {
 }
 ```
 
-### What it generates
+### What it checks
 
-For `parse<User>(json)` where `type User = { name: string, age: number }`, the compiler emits type checks inline:
+For `type User = { name: string, age: number }`, `parse<User>(json)` evaluates `json` once. It requires a record with its own string `name` and numeric `age`. Extra fields are allowed. A missing field, an inherited required field, or a string such as `"30"` in place of a number returns `Err`.
 
-```typescript
-(() => {
-  let __v = json;
-  if (typeof __v !== "object" || __v === null)
-    return { ok: false, error: new Error("expected object, got " + typeof __v) };
-  if (typeof (__v as any).name !== "string")
-    return { ok: false, error: new Error("field 'name': expected string, got " + ...) };
-  if (typeof (__v as any).age !== "number")
-    return { ok: false, error: new Error("field 'age': expected number, got " + ...) };
-  return { ok: true, value: __v as { name: string; age: number } };
-})()
-```
-
-No runtime dependency. No schema definition to maintain. Change the type, the validation updates automatically.
+Checks are generated from the type. They reject cycles along validated paths but allow two fields to share the same object. Successful validation does not copy or freeze the input.
 
 ### Supported types
 
@@ -63,17 +50,18 @@ The compiler validates the type it resolved, not the name you wrote. A
 | Type | Validation |
 |------|-----------|
 | `string`, `number`, `boolean` | `typeof` check |
-| Record types | Object check + recursive field validation |
+| Nominal and structural records | Check required own fields recursively; an absent Option field means `None` |
 | `Array<T>` | `Array.isArray` + element validation loop |
 | Tuple types | `Array.isArray` + length check + element validation |
-| Function types | `typeof` check against `"function"` |
-| `Option<T>` | Allow `undefined` or validate inner type |
+| `OneOf<"GET", "POST">` | Exact literal membership |
+| `Option<T>` | Accept `null` or `undefined`; otherwise validate `T` |
 | `typealias X = ...` | Resolve the alias first, then validate the target |
 | `opaque type X = ...` | Validate the type the opaque type wraps |
-| Named `type` declarations | Object structure check |
 | `unknown` | No check. Nothing is known about the shape |
 
 ### `parse<T>` needs a concrete type
+
+**E058** means the compiler cannot generate a complete runtime check. This includes recursive schemas, functions, promises, maps, sets, foreign classes and tagged sums such as `Result`. Write an explicit decoder for these types. Testing whether a value is callable cannot prove its signature.
 
 `T` cannot be a type parameter. The validation runs inside the generic
 function, so it cannot know what `T` is, and it would return `Ok` for

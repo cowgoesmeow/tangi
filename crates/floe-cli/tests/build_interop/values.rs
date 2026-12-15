@@ -130,7 +130,7 @@ const badTag: Event = { __tag: 'Other' };
 "#,
     )
     .expect("write invalid declaration consumer");
-    let output = typecheck(dir.path(), "invalid.ts", true);
+    let output = typecheck(dir.path(), "invalid.ts");
     assert!(!output.status.success(), "{output:?}");
     expect_ts_errors(&output, "TS2322", 3);
     assert!(!dir.path().join("dist/invalid.js").exists());
@@ -143,7 +143,7 @@ const token: Token = { __tag: 'Token', value: 'id' };
 "#,
     )
     .expect("write incorrect module path");
-    let output = typecheck(dir.path(), "missing.ts", true);
+    let output = typecheck(dir.path(), "missing.ts");
     assert!(!output.status.success(), "{output:?}");
     expect_ts_errors(&output, "TS2307", 1);
     assert!(!dir.path().join("dist/missing.js").exists());

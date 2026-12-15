@@ -797,6 +797,15 @@ impl Checker {
         ExprTypeMap,
         HashSet<ExprId>,
     ) {
+        // Transparent cycles must never reach inference or downstream expansion.
+        if self.reject_recursive_aliases(program) {
+            return (
+                self.problems.take(),
+                HashMap::new(),
+                ExprTypeMap::default(),
+                HashSet::new(),
+            );
+        }
         // Codegen reads the same set, so both passes agree on whether a bare
         // name in a pipe means the user's function or a stdlib template.
         self.local_names = crate::parser::ast::file_scope_names(&program.items);

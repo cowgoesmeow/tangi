@@ -1,6 +1,7 @@
 mod abi;
 mod boundary;
 mod dts;
+mod equality;
 mod expression;
 mod jsx;
 mod match_emit;
