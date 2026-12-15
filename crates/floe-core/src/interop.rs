@@ -12,6 +12,8 @@
 
 pub mod ambient;
 mod dts;
+#[cfg(feature = "native")]
+pub mod native;
 pub mod package_exports;
 pub mod packages;
 mod ts_types;

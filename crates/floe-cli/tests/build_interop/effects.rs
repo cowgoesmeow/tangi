@@ -232,8 +232,13 @@ fn trusted_and_untrusted_calls_still_require_numeric_arguments() {
         let output = super::build_file(dir.path(), "bad.fl");
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         let diagnostics = String::from_utf8_lossy(&output.stderr);
-        assert!(diagnostics.contains("E001"), "{diagnostics}");
-        assert!(diagnostics.contains("argument 1"), "{diagnostics}");
+        assert_eq!(diagnostics.matches("TS2345").count(), 2, "{diagnostics}");
+        assert!(
+            diagnostics.contains(
+                "Argument of type 'string' is not assignable to parameter of type 'number'"
+            ),
+            "{diagnostics}"
+        );
         assert!(!dir.path().join("bad.ts").exists());
         assert!(!dir.path().join("bad.d.fl.ts").exists());
     }

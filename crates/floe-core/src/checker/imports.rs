@@ -132,10 +132,14 @@ impl Checker {
             }
 
             // Try to find the actual type from resolved imports
-            let ty = if package_missing {
+            let ty = if package_missing || (self.foreign_query_failed && resolved.is_none()) {
                 Type::Error
             } else if let Some(ref resolved) = resolved {
                 if let Some(ty) = self.lookup_resolved_symbol(&spec.name, resolved) {
+                    if let Some(params) = self.imported_fn_type_params.get(&spec.name).cloned() {
+                        self.imported_fn_type_params
+                            .insert(effective_name.to_string(), params);
+                    }
                     ty
                 } else {
                     self.emit_error(

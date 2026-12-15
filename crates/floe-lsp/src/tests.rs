@@ -852,6 +852,7 @@ fn an_unresolved_npm_import_is_the_checkers_diagnostic() {
         &mut index,
         &cache,
         &tsconfig_paths,
+        &Default::default(),
     );
     assert!(
         diags.is_empty(),
@@ -908,6 +909,7 @@ fn enrich(
         &mut index,
         &cache,
         &tsconfig_paths,
+        &Default::default(),
     );
 
     (diags, index)

@@ -267,6 +267,11 @@ pub struct Checker {
     resolved_imports: HashMap<String, ResolvedImports>,
     /// Pre-resolved .d.ts exports for npm imports, keyed by specifier (e.g. "react").
     dts_imports: HashMap<String, Vec<DtsExport>>,
+    /// Instantiated signatures keyed by the callee expression, never by export name.
+    pub(crate) foreign_calls: HashMap<ExprId, interop::TsType>,
+    /// Failed native queries already have mapped diagnostics. Do not retry
+    /// unresolved bindings as unchecked foreign functions.
+    pub(crate) foreign_query_failed: bool,
     /// Generic type parameter metadata (name + optional default) captured
     /// from .d.ts declarations, keyed by the generic's simple name
     /// (e.g. "Context"). Used to pad partial type argument lists with
@@ -292,6 +297,7 @@ pub struct Checker {
     /// Maps function names to their required (non-default) parameter count.
     /// Functions not in this map require all parameters.
     fn_required_params: HashMap<String, usize>,
+    imported_fn_type_params: HashMap<String, Vec<Type>>,
     /// Maps function names to their parameter names (for validating named arguments).
     fn_param_names: HashMap<String, Vec<String>>,
     /// Maps for-block function names to all overloads: (receiver_type_name, fn_type).
@@ -556,12 +562,15 @@ impl Checker {
             registering_types: false,
             resolved_imports: HashMap::new(),
             dts_imports: HashMap::new(),
+            foreign_calls: HashMap::new(),
+            foreign_query_failed: false,
             dts_generic_params: HashMap::new(),
             probe_consumed: HashSet::new(),
             name_types: HashMap::new(),
             name_type_map: HashMap::new(),
             ambiguous_variants: HashMap::new(),
             fn_required_params: HashMap::new(),
+            imported_fn_type_params: HashMap::new(),
             fn_param_names: HashMap::new(),
             for_block_overloads: HashMap::new(),
             jsx_callback_hints: HashMap::new(),
@@ -865,6 +874,20 @@ impl Checker {
             .collect::<Vec<_>>()
         {
             for func in &resolved.function_decls {
+                let previous = std::mem::take(&mut self.active_type_params);
+                let mut hydrator = hydrator::Hydrator::new();
+                let type_params = func
+                    .type_params
+                    .iter()
+                    .map(|param| {
+                        let ty = hydrator.generic_for(&param.name, &mut self.next_var);
+                        self.active_type_params
+                            .insert(param.name.clone(), ty.clone());
+                        ty
+                    })
+                    .collect();
+                self.imported_fn_type_params
+                    .insert(func.name.clone(), type_params);
                 let return_type = func
                     .return_type
                     .as_ref()
@@ -880,6 +903,7 @@ impl Checker {
                             .unwrap_or(Type::Unknown)
                     })
                     .collect();
+                self.active_type_params = previous;
                 // Track required (non-default) parameter count
                 let required_params = func.params.iter().filter(|p| p.default.is_none()).count();
                 let fn_type = Type::Function {

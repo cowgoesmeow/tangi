@@ -55,6 +55,7 @@ pub(super) fn enrich_from_imports<T>(
     index: &mut SymbolIndex,
     dts_cache: &HashMap<String, Vec<interop::DtsExport>>,
     tsconfig_paths: &TsconfigPaths,
+    resolved: &HashMap<String, floe_core::resolve::ResolvedImports>,
 ) -> (
     Vec<floe_diag::Diagnostic>,
     HashMap<String, Vec<interop::DtsExport>>,
@@ -68,6 +69,11 @@ pub(super) fn enrich_from_imports<T>(
         };
 
         let specifier = &decl.source;
+        // The graph also includes unsaved buffers. A second disk lookup
+        // cannot disprove a successful resolution.
+        if resolved.contains_key(specifier) {
+            continue;
+        }
         let is_relative = specifier.starts_with("./") || specifier.starts_with("../");
 
         if is_relative {

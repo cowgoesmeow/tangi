@@ -519,12 +519,19 @@ impl FloeLsp {
         // under a write lock only if there were misses.
         let snapshot = self.resolve_cache.read().await.clone();
         let mut working = snapshot;
+        let documents = self.documents.read().await;
         let (resolved, dep_paths) = floe_core::resolve::resolve_imports_cached(
             source_path,
             program,
             tsconfig_paths,
             &mut working,
+            |path| {
+                documents
+                    .get(&Url::from_file_path(path).ok()?)
+                    .map(|doc| doc.content.as_str())
+            },
         );
+        drop(documents);
         // Write back only if the cache grew (at least one miss).
         if working.len() > self.resolve_cache.read().await.len() {
             *self.resolve_cache.write().await = working;
@@ -635,6 +642,8 @@ impl FloeLsp {
 
         let externs = ExternTypes {
             dts_imports: tsrs_result.exports,
+            foreign_calls: tsrs_result.calls,
+            foreign_diagnostics: tsrs_result.diagnostics,
             dts_generic_params: tsrs_result.generic_param_defs,
             ambient: None,
             ts_imports_missing_tsrs: tsrs_result.ts_imports_missing_tsrs,
@@ -706,6 +715,7 @@ impl FloeLsp {
                 &mut index,
                 &cache,
                 &ctx.tsconfig_paths,
+                &analysed.resolved_imports,
             );
             import_diags = diags;
             if !new_cache.is_empty() {

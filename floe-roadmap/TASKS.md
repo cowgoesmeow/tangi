@@ -1,6 +1,6 @@
 # Floe stabilization tasks
 
-**Current focus:** Task 08 · Foreign interop and module graph. Base development on `dev`; reserve `main` for releases.
+**Current focus:** Task 09 · Bidirectional ABI and deterministic builds. Base development on `dev`; reserve `main` for releases.
 
 Use this file for progress, the [backlog](03-backlog.md) for scope, and the [release checklist](04-verification.md) for sign-off. Check a box only when its exit criteria pass. Append the revision and a link to the test run, report or decision beside the completed item. For blocked work, note the blocker and next action instead.
 
@@ -13,7 +13,7 @@ Use this file for progress, the [backlog](03-backlog.md) for scope, and the [rel
 - [x] **05 · Resolved typed HIR** — checker-selected identities, calls and boundary plans on the typed program.
 - [x] **06 · Semantic lowering** — proved evaluation order, single evaluation, capture and error propagation at runtime.
 - [x] **07 · Oxc backend** — opt-in native slice with checked TypeScript, declaration comparison, runtime parity fixtures and mapped stack traces. Legacy remains the default.
-- [ ] **08 · Foreign interop and module graph** — after 03–05, with 07 for end-to-end checks. Validate real packages and distinguish type resolution from runtime paths.
+- [x] **08 · Foreign interop and module graph** — [native calls and package evidence](#task-08--foreign-interop-and-module-graph). Compatibility remains for unmigrated forms.
 - [ ] **09 · Bidirectional ABI and deterministic builds** — after 04 and 06–08. Run a mixed consumer on Node and Bun with matching JS and declarations, no compiler dependency or stale output.
 - [ ] **10 · Shared project and editor state** — after 05 and 08–09. Require clean-build equivalence, correct invalidation and accurate editor locations. Profile before choosing Salsa.
 
@@ -102,7 +102,7 @@ Issue index: match [#1497](https://github.com/floeorg/floe/issues/1497), builtin
 - [x] **Match — fixed in Task 06.** `guarded_match_evaluates_its_subject_once` selects `5` and records `[4]` instead of `[4,4,4,4]`.
 - [x] **Constructor collision — reproduced for builtins.** `same_named_variants_keep_their_payloads_across_modules` passes: two `Item` variants preserve `(3,5)` and `"hi"`; builtin `Ok(11)` retains the Result layout. `known_user_ok_constructor_is_mistaken_for_builtin_result` rejects `Left.Ok(3,5)` with E001 (`Result<number, unknown>` instead of `Left`).
 - [x] **Untrusted wrapper — reproduced.** `known_untrusted_calls_leak_values_throws_and_rejections`: strict `tsc` reports TS2322 twice. Running the isolated JS shows raw `2`, a synchronous throw and a rejected promise instead of Results. Each argument runs once and the trusted control propagates its throw. Task 04 must settle error normalization and the async Result boundary.
-- [x] **Namespace call — reproduced.** `known_namespace_member_is_not_callable`: the direct TS import gives `MathBox.double(4): number` and runs to `8`. Floe reports unknown `double` (E051, then E059); no binding is emitted, so the Floe runtime check cannot run.
+- [x] **Namespace call — fixed in 08.** `namespace_member_is_callable`: direct TS and Floe both type `MathBox.double(4)` as `number` and run to `8`.
 - [x] **Invalid pipe argument — reproduced.** `known_array_take_accepts_a_string_count`: `Array.take(2)` returns `[1,2]`. Floe accepts `"two"` without a diagnostic and publishes TS, which strict `tsc` rejects with TS2345. Require E001 on the string argument and no output.
 - [x] **Recursive alias — reproduced.** `known_recursive_alias_overflows_the_compiler_stack`: `typealias Tree = Array<Tree>` in an identity function aborts with SIGABRT and a stack overflow instead of compiling or reporting a diagnostic. The five-second subprocess limit, unrelated signals and launch failures do not count as reproductions.
 
@@ -178,4 +178,18 @@ Strict probe: **29 passed, 5 failed** across 34 selected contracts. The remainin
 - [x] **Behavior:** Compare named imports, reserved field names, records, variants, guards and Result propagation against legacy. For primitive Option equality follow the spec: `null` and `undefined` both mean absence, unlike legacy.
 - [x] **Mapping:** Compose the inline TS → Floe map with the JS → TS map in the test. Node reports the original `unreachable` at `main.fl:3:5` after non-ASCII input. Standalone `tsc` does not compose input maps.
 
-Not full parity: JSX, runtime validation, traits, guarded foreign calls, partial application, structural equality and branch-local early returns are outside this slice and report E059. Keep legacy until those paths have equivalent tests. For Task 08, cover imported generic instantiation: an imported `identity<T>(value: T) -> T` inside `Count(identity(n))` currently reports E001 (`number` expected, `T` found) before either backend runs.
+Not full parity: JSX, runtime validation, traits, guarded foreign calls, partial application, structural equality and branch-local early returns are outside this slice and report E059. Keep legacy until those paths have equivalent tests.
+
+## Task 08 · Foreign interop and module graph
+
+- [x] **Native calls.** Named calls and one-level methods with representable arguments use one in-process TSRS 7.1.0-rc.1 snapshot per module. Check overloads, generics and contextual callback parameters per use. Report TypeScript errors on Floe spans. Unsupported, recursive or unchecked results fail with E059. No retry through another engine.
+- [x] **Module graph.** Distinguish Floe sources from foreign modules before querying. Cover inherited paths and base URLs, unsaved relative imports, linked workspaces, reexports, package conditions and `typesVersions`. Leave runtime import specifiers intact. Recheck foreign modules rather than relying on a Floe-only cache fingerprint.
+- [x] **Mixed builds.** An imported Floe `identity<T>` now infers `Count(identity(n))` and supports explicit type arguments and aliases. The [CLI fixtures](../crates/floe-cli/tests/build_interop/foreign.rs) compile mixed modules, check strict TypeScript and run the output on Node.
+- [x] **Reference corpus.** Compare selected types, call-signature counts, diagnostic codes and UTF-8 ranges with TypeScript 7.1.1-rc. Covers local generics, date-fns, Zod, Hono, React hooks, Node and Bun. Reproduce from the root after the frozen Bun install:
+
+```sh
+(cd experiments/tsrs-interop && bun install --frozen-lockfile)
+cargo nextest run --locked --cargo-profile ci -p floe-core --test foreign_corpus --run-ignored only
+```
+
+**Limits.** The package corpus tests the native query API, not arbitrary Floe programs against each package. Kysely and Drizzle cover selected row fields, Effect a synchronous result, and AI SDK promise and stream members. No general builder-chain, service, streaming or Zustand support is implied. Files with unsupported bindings, JSX callbacks, or unrepresentable argument expressions still select the compatibility resolver before querying. Project-wide snapshot reuse belongs to Task 10.

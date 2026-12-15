@@ -36,6 +36,54 @@ fn has_warning_containing(diagnostics: &[Diagnostic], text: &str) -> bool {
         .any(|d| d.severity == Severity::Warning && d.message.contains(text))
 }
 
+fn check_imported_identity(source: &str) -> Vec<Diagnostic> {
+    let imported =
+        Parser::new("export let identity<Element>(value: Element) -> Element = { value }")
+            .parse_program()
+            .expect("import should parse");
+    let mut resolved = ResolvedImports::default();
+    for item in imported.items {
+        if let ItemKind::Function(func) = item.kind {
+            resolved.function_decls.push(func);
+        }
+    }
+    let program = Parser::new(source)
+        .parse_program()
+        .expect("consumer should parse");
+    Checker::with_imports(HashMap::from([("./identity".to_string(), resolved)])).check(&program)
+}
+
+#[test]
+fn imported_generic_identity_infers_nested_constructor_arguments() {
+    let diagnostics = check_imported_identity(
+        r#"
+import { identity as id } from "./identity"
+type Count = Count(number)
+export let count(n: number) -> Count = { Count(id(n)) }
+export let text() -> string = { id("hello") }
+export let explicit(n: number) -> Count = { Count(id<number>(n)) }
+"#,
+    );
+    assert!(error_messages(&diagnostics).is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn imported_generic_identity_rejects_wrong_explicit_argument_and_result() {
+    for source in [
+        r#"import { identity } from "./identity"
+export let wrong() -> string = { identity<string>(1) }"#,
+        r#"import { identity } from "./identity"
+type Count = Count(number)
+export let wrong() -> Count = { Count(identity("hello")) }"#,
+    ] {
+        let diagnostics = check_imported_identity(source);
+        assert!(
+            has_error(&diagnostics, ErrorCode::TypeMismatch),
+            "{diagnostics:?}"
+        );
+    }
+}
+
 // ── Rule 1: Basic type checking ─────────────────────────────
 
 #[test]

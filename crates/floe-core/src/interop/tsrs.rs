@@ -1,9 +1,8 @@
-//! tsrs-based type resolution for npm imports.
-//!
-//! Resolves import types by:
-//! 1. Running a probe file through tsrs for call-site type resolution
-//! 2. Parsing .d.ts / .ts files directly for type definitions
-//! 3. Querying tsrs LSP (hover) for richer type resolution
+//! Import planning happens before querying. Never retry a failed native
+//! snapshot using a declaration reconstruction.
+
+#[cfg(feature = "native")]
+mod boundary;
 
 pub(crate) mod probe_gen;
 #[cfg(feature = "native")]
@@ -33,7 +32,10 @@ use probe_run::{create_probe_dir, run_tsrs};
 use specifier_map::build_specifier_map;
 
 /// Result of resolving TypeScript imports via tsrs.
+#[derive(Default)]
 pub struct TsrsResult {
+    pub diagnostics: Vec<crate::diagnostic::Diagnostic>,
+    pub calls: HashMap<crate::parser::ast::ExprId, TsType>,
     /// Resolved exports per import specifier.
     pub exports: HashMap<String, Vec<DtsExport>>,
     /// Generic type parameter metadata (name + optional default) collected
@@ -47,12 +49,12 @@ pub struct TsrsResult {
     pub ts_imports_missing_tsrs: HashSet<String>,
     /// npm imports whose package is not installed, as `import specifier
     /// → package name`. The checker turns each one into E013. A package
-    /// that is installed but ships no declarations never lands here: it
-    /// resolves, so its symbols warn (W004) instead of failing.
+    /// that is installed but ships no declarations never lands here.
+    /// The native adapter reports the type-resolution error separately.
     pub missing_npm_packages: HashMap<String, String>,
 }
 
-/// Resolves npm import types using probes, DTS parsing, and tsrs LSP.
+/// One import interface for native queries and legacy declaration resolution.
 pub struct TsrsResolver {
     project_dir: PathBuf,
     cache: HashMap<u64, Vec<DtsExport>>,
@@ -88,15 +90,29 @@ impl TsrsResolver {
         self.lsp_client.as_mut().and_then(|opt| opt.as_mut())
     }
 
-    /// Resolve npm and local TypeScript imports in a program by generating a
-    /// probe file, running tsrs, and parsing the output `.d.ts`.
-    ///
-    /// `source_dir` is the directory of the `.fl` file being compiled, used to
-    /// resolve relative imports to local `.ts`/`.tsx` files.
-    ///
-    /// Returns a [`TsrsResult`] with resolved exports and any `.ts` imports
-    /// that could not be resolved because tsrs is not installed.
+    /// Use the native adapter for migrated expressions. Unmigrated syntax is
+    /// selected structurally, before either adapter sees a query.
     pub fn resolve_imports(
+        &mut self,
+        program: &Program,
+        resolved_imports: &HashMap<String, crate::resolve::ResolvedImports>,
+        source_dir: &Path,
+        tsconfig_paths: &crate::resolve::TsconfigPaths,
+    ) -> TsrsResult {
+        #[cfg(feature = "native")]
+        if let Some(result) = boundary::resolve(
+            &self.project_dir,
+            program,
+            resolved_imports,
+            source_dir,
+            tsconfig_paths,
+        ) {
+            return result;
+        }
+        self.compatibility_imports(program, resolved_imports, source_dir, tsconfig_paths)
+    }
+
+    fn compatibility_imports(
         &mut self,
         program: &Program,
         resolved_imports: &HashMap<String, crate::resolve::ResolvedImports>,
@@ -106,12 +122,7 @@ impl TsrsResolver {
         #[cfg(not(feature = "native"))]
         {
             let _ = (program, resolved_imports, source_dir, tsconfig_paths);
-            return TsrsResult {
-                exports: HashMap::new(),
-                generic_param_defs: HashMap::new(),
-                ts_imports_missing_tsrs: HashSet::new(),
-                missing_npm_packages: HashMap::new(),
-            };
+            return TsrsResult::default();
         }
 
         #[cfg(feature = "native")]
@@ -162,6 +173,7 @@ impl TsrsResolver {
                 generic_param_defs,
                 ts_imports_missing_tsrs: missing_tsrs,
                 missing_npm_packages,
+                ..TsrsResult::default()
             }
         }
     }

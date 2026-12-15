@@ -33,28 +33,68 @@ impl ParsedTsconfig {
     /// Parse the nearest tsconfig.json from a project directory.
     pub fn from_project_dir(project_dir: &Path) -> Option<Self> {
         let tsconfig_path = find_tsconfig_from(project_dir)?;
-        let content = std::fs::read_to_string(&tsconfig_path).ok()?;
-        let stripped = strip_jsonc_comments(&content);
-        let json: serde_json::Value = serde_json::from_str(&stripped).ok()?;
+        Self::from_config(&tsconfig_path, &mut HashSet::new())
+    }
 
-        let tsconfig_dir = tsconfig_path.parent().unwrap_or(project_dir);
-
+    fn from_config(path: &Path, active: &mut HashSet<PathBuf>) -> Option<Self> {
+        let path = path.canonicalize().ok()?;
+        if !active.insert(path.clone()) {
+            return None;
+        }
+        let content = std::fs::read_to_string(&path).ok()?;
+        let json: serde_json::Value = serde_json::from_str(&strip_jsonc_comments(&content)).ok()?;
+        let dir = path.parent()?;
+        let mut inherited: Option<Self> = None;
+        let bases: Vec<&str> = match json.get("extends") {
+            Some(serde_json::Value::String(base)) => vec![base.as_str()],
+            Some(serde_json::Value::Array(bases)) => {
+                bases.iter().filter_map(|base| base.as_str()).collect()
+            }
+            _ => Vec::new(),
+        };
+        for base in bases {
+            // Package-based configs belong to TypeScript. Only follow filesystem
+            // config bases here; never invent a second node_modules resolver.
+            if base.starts_with('.') || Path::new(base).is_absolute() {
+                let mut base_path = dir.join(base);
+                if !base_path.is_file() {
+                    base_path = PathBuf::from(format!("{}.json", base_path.display()));
+                }
+                let parsed = Self::from_config(&base_path, active)?;
+                if let Some(previous) = &mut inherited {
+                    if parsed.explicit_base_url.is_some() {
+                        previous.explicit_base_url = parsed.explicit_base_url;
+                    }
+                    if parsed.paths.is_some() {
+                        previous.paths = parsed.paths;
+                        previous.base_url = parsed.base_url;
+                    }
+                } else {
+                    inherited = Some(parsed);
+                }
+            }
+        }
         let explicit_base_url = json
             .pointer("/compilerOptions/baseUrl")
             .and_then(|v| v.as_str())
-            .map(|b| tsconfig_dir.join(b));
-        let base_url = explicit_base_url
-            .clone()
-            .unwrap_or_else(|| tsconfig_dir.to_path_buf());
-
+            .map(|base| dir.join(base))
+            .or_else(|| inherited.as_ref()?.explicit_base_url.clone());
         let paths = json
             .pointer("/compilerOptions/paths")
             .and_then(|v| v.as_object())
             .cloned();
-
+        let paths_base = if paths.is_some() {
+            dir.to_path_buf()
+        } else {
+            inherited
+                .as_ref()
+                .map_or_else(|| dir.to_path_buf(), |parsed| parsed.base_url.clone())
+        };
+        let paths = paths.or_else(|| inherited.and_then(|parsed| parsed.paths));
+        active.remove(&path);
         Some(Self {
-            tsconfig_path,
-            base_url,
+            tsconfig_path: path,
+            base_url: explicit_base_url.clone().unwrap_or(paths_base),
             explicit_base_url,
             paths,
         })
@@ -129,33 +169,43 @@ impl TsconfigPaths {
                 continue;
             };
 
-            // Strip trailing "*" from pattern (e.g. "#/*" -> "#/")
-            let prefix = pattern.trim_end_matches('*');
-
             let resolved_dirs: Vec<PathBuf> = targets
                 .iter()
                 .filter_map(|t| t.as_str())
-                .map(|t| parsed.base_url.join(t.trim_end_matches('*')))
+                .map(|target| parsed.base_url.join(target))
                 .collect();
 
             if !resolved_dirs.is_empty() {
-                mappings.push((prefix.to_string(), resolved_dirs));
+                mappings.push((pattern.clone(), resolved_dirs));
             }
         }
 
+        mappings.sort_by(|(a, _), (b, _)| {
+            let rank = |pattern: &str| {
+                (
+                    usize::from(!pattern.contains('*')),
+                    pattern.find('*').unwrap_or(pattern.len()),
+                    pattern.len(),
+                )
+            };
+            rank(b).cmp(&rank(a))
+        });
         Self { mappings, base_url }
     }
 
     /// Try to resolve a specifier using tsconfig path aliases.
     /// Returns the resolved file path if found.
     pub fn resolve(&self, specifier: &str) -> Option<PathBuf> {
-        for (prefix, dirs) in &self.mappings {
-            if let Some(rest) = specifier.strip_prefix(prefix) {
-                for dir in dirs {
-                    if let Some(found) = resolve_module_file(&dir.join(rest)) {
+        for (pattern, targets) in &self.mappings {
+            if let Some(capture) = alias_capture(pattern, specifier) {
+                for target in targets {
+                    let candidate = PathBuf::from(target.to_string_lossy().replace('*', capture));
+                    if let Some(found) = resolve_module_file(&candidate) {
                         return Some(found);
                     }
                 }
+                // Only the most specific matching pattern applies.
+                return None;
             }
         }
         None
@@ -165,7 +215,7 @@ impl TsconfigPaths {
     pub fn matches(&self, specifier: &str) -> bool {
         self.mappings
             .iter()
-            .any(|(prefix, _)| specifier.starts_with(prefix))
+            .any(|(pattern, _)| alias_capture(pattern, specifier).is_some())
     }
 
     /// True when this tsconfig claims the specifier as a path rather
@@ -197,15 +247,56 @@ impl TsconfigPaths {
     }
 }
 
-/// The extensions and `/index` forms TypeScript tries for a module path,
-/// plus Floe's own `.fl`.
-const MODULE_SUFFIXES: [&str; 6] = [".fl", ".ts", ".tsx", "/index.fl", "/index.ts", "/index.tsx"];
+fn alias_capture<'a>(pattern: &str, specifier: &'a str) -> Option<&'a str> {
+    if let Some((prefix, suffix)) = pattern.split_once('*') {
+        specifier.strip_prefix(prefix)?.strip_suffix(suffix)
+    } else {
+        (pattern == specifier).then_some("")
+    }
+}
+
+/// Floe owns only source files; all other specifiers are resolved by TSRS.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportSource {
+    Floe(PathBuf),
+    Foreign,
+}
+
+/// Classify an import from its containing directory without resolving packages.
+pub fn classify_import(
+    base_dir: &Path,
+    source: &str,
+    tsconfig_paths: &TsconfigPaths,
+) -> ImportSource {
+    let resolved = if source.starts_with('.') || Path::new(source).is_absolute() {
+        resolve_path(base_dir, source)
+    } else if tsconfig_paths.matches(source) {
+        tsconfig_paths
+            .resolve(source)
+            .filter(|path| path.extension().is_some_and(|ext| ext == "fl"))
+    } else {
+        tsconfig_paths
+            .base_url
+            .as_ref()
+            .and_then(|base| resolve_path(base, source))
+    };
+    resolved.map_or(ImportSource::Foreign, ImportSource::Floe)
+}
+
+/// Local foreign-file suffixes used for alias diagnostics, not package resolution.
+const MODULE_SUFFIXES: [&str; 4] = [".ts", ".tsx", "/index.ts", "/index.tsx"];
 
 /// Find the file a module path names, or `None` when nothing is there.
 fn resolve_module_file(candidate: &Path) -> Option<PathBuf> {
+    if let Some(path) = resolve_path(Path::new(""), &candidate.to_string_lossy()) {
+        return Some(path);
+    }
+    if candidate.extension().is_some() {
+        return candidate.is_file().then(|| candidate.to_path_buf());
+    }
     for suffix in MODULE_SUFFIXES {
         let path = PathBuf::from(format!("{}{suffix}", candidate.display()));
-        if path.exists() {
+        if path.is_file() {
             return Some(path);
         }
     }
@@ -370,13 +461,14 @@ pub type ResolveCache = HashMap<PathBuf, (u64, ResolvedImports)>;
 /// Like `resolve_imports_with_paths` but checks `cache` before parsing
 /// each dependency. Unchanged deps skip re-parsing entirely. The cache
 /// is updated with fresh entries for deps that were re-parsed.
-pub fn resolve_imports_cached(
+pub fn resolve_imports_cached<'a>(
     file_path: &Path,
     program: &Program,
     tsconfig_paths: &TsconfigPaths,
     cache: &mut ResolveCache,
+    overlay: impl Fn(&Path) -> Option<&'a str>,
 ) -> (HashMap<String, ResolvedImports>, HashSet<PathBuf>) {
-    resolve_imports_inner_with_cache(file_path, program, tsconfig_paths, Some(cache))
+    resolve_imports_inner_with_cache(file_path, program, tsconfig_paths, Some(cache), overlay)
 }
 
 pub fn resolve_imports_with_paths(
@@ -384,14 +476,15 @@ pub fn resolve_imports_with_paths(
     program: &Program,
     tsconfig_paths: &TsconfigPaths,
 ) -> (HashMap<String, ResolvedImports>, HashSet<PathBuf>) {
-    resolve_imports_inner_with_cache(file_path, program, tsconfig_paths, None)
+    resolve_imports_inner_with_cache(file_path, program, tsconfig_paths, None, |_| None)
 }
 
-fn resolve_imports_inner_with_cache(
+fn resolve_imports_inner_with_cache<'a>(
     file_path: &Path,
     program: &Program,
     tsconfig_paths: &TsconfigPaths,
     mut cache: Option<&mut ResolveCache>,
+    overlay: impl Fn(&Path) -> Option<&'a str>,
 ) -> (HashMap<String, ResolvedImports>, HashSet<PathBuf>) {
     let mut results = HashMap::new();
     let mut visited = HashSet::new();
@@ -412,36 +505,28 @@ fn resolve_imports_inner_with_cache(
                 continue;
             }
 
-            let is_relative = decl.source.starts_with('.');
-
-            if is_relative {
-                if let Some(resolved) = resolve_single_cached(
-                    base_dir,
-                    &decl.source,
-                    &mut visited,
-                    tsconfig_paths,
-                    cache.as_deref_mut(),
-                ) {
-                    results.insert(decl.source.clone(), resolved);
-                }
-            } else if let Some(resolved_path) = tsconfig_paths.resolve(&decl.source) {
-                // Tsconfig path alias that resolved to a .fl file
-                if resolved_path.extension().is_some_and(|e| e == "fl")
-                    && let Some(stem) = resolved_path.file_stem()
-                {
-                    let alias_dir = resolved_path.parent().unwrap_or(Path::new("."));
-                    let relative_source = format!("./{}", stem.to_string_lossy());
-                    if let Some(resolved) = resolve_single_cached(
-                        alias_dir,
-                        &relative_source,
-                        &mut visited,
-                        tsconfig_paths,
-                        cache.as_deref_mut(),
-                    ) {
-                        results.insert(decl.source.clone(), resolved);
-                    }
-                }
-                // .ts/.tsx aliases are handled by tsrs, not here
+            // An unsaved relative import may not have a disk path yet. Never
+            // cache its exports under the fingerprint of the on-disk file.
+            if decl.source.starts_with('.')
+                && let Some(path) = resolve_path_if(base_dir, &decl.source, |p| {
+                    overlay(p).is_some() || p.is_file()
+                })
+                && let Some(text) = overlay(&path)
+            {
+                visited.insert(path.clone());
+                let exports = resolve_from_source(&path, text, &mut visited, tsconfig_paths)
+                    .unwrap_or_default();
+                results.insert(decl.source.clone(), exports);
+                continue;
+            }
+            if let Some(resolved) = resolve_single_cached(
+                base_dir,
+                &decl.source,
+                &mut visited,
+                tsconfig_paths,
+                cache.as_deref_mut(),
+            ) {
+                results.insert(decl.source.clone(), resolved);
             }
         }
     }
@@ -469,7 +554,7 @@ fn resolve_single_cached(
 ) -> Option<ResolvedImports> {
     if let Some(cache) = cache {
         // Resolve the path without parsing to check the cache.
-        if let Some(dep_path) = resolve_path(base_dir, source) {
+        if let ImportSource::Floe(dep_path) = classify_import(base_dir, source, tsconfig_paths) {
             let canonical = dep_path.canonicalize().unwrap_or(dep_path.clone());
             if let Ok(dep_bytes) = std::fs::read(&canonical) {
                 let hash = crate::build::cache::ModuleInterface::fingerprint(&dep_bytes);
@@ -502,7 +587,10 @@ fn resolve_single_import(
     visited: &mut HashSet<PathBuf>,
     tsconfig_paths: &TsconfigPaths,
 ) -> Option<ResolvedImports> {
-    let resolved_path = resolve_path(base_dir, source)?;
+    let ImportSource::Floe(resolved_path) = classify_import(base_dir, source, tsconfig_paths)
+    else {
+        return None;
+    };
 
     // Check for circular imports
     let canonical = resolved_path
@@ -705,9 +793,7 @@ fn resolve_imports_inner(
 
     for item in &program.items {
         if let ItemKind::Import(decl) = &item.kind {
-            if !decl.source.starts_with('.') {
-                continue;
-            }
+            // The same classifier handles relative, alias and baseUrl imports.
             if results.contains_key(&decl.source) {
                 continue;
             }
@@ -840,15 +926,24 @@ pub fn resolve_ts_path(base_dir: &Path, source: &str) -> Option<PathBuf> {
 /// Resolve a relative import path to an actual file path.
 /// Tries `source.fl` first, then `source/index.fl`.
 fn resolve_path(base_dir: &Path, source: &str) -> Option<PathBuf> {
-    let relative = PathBuf::from(source);
-    let candidate = base_dir.join(&relative).with_extension("fl");
-    if candidate.is_file() {
+    resolve_path_if(base_dir, source, Path::is_file)
+}
+
+fn resolve_path_if(
+    base_dir: &Path,
+    source: &str,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let base = base_dir.join(source);
+    if base.extension().is_some() {
+        return (base.extension().is_some_and(|ext| ext == "fl") && exists(&base)).then_some(base);
+    }
+    let candidate = base.with_extension("fl");
+    if exists(&candidate) {
         return Some(candidate);
     }
-
-    // Try source/index.fl
-    let index_candidate = base_dir.join(&relative).join("index.fl");
-    if index_candidate.is_file() {
+    let index_candidate = base.join("index.fl");
+    if exists(&index_candidate) {
         return Some(index_candidate);
     }
 
@@ -1002,6 +1097,105 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
+
+    #[test]
+    fn inherited_aliases_keep_the_declaring_config_directory() {
+        let (_dir, base) = setup_files(&[
+            (
+                "config/base.json",
+                r#"{"compilerOptions":{"paths":{"@/*":["../lib/*"]}}}"#,
+            ),
+            ("app/tsconfig.json", r#"{"extends":"../config/base"}"#),
+            ("lib/value.fl", "export type Model = { x: number }"),
+        ]);
+        let paths = TsconfigPaths::from_project_dir(&base.join("app"));
+        let ImportSource::Floe(path) = classify_import(&base.join("app"), "@/value", &paths) else {
+            panic!("inherited alias must resolve Floe source");
+        };
+        assert_eq!(
+            path.canonicalize().unwrap(),
+            base.join("lib/value.fl").canonicalize().unwrap()
+        );
+        let program = parse_program("import { Model } from \"@/value\"");
+        let imports = resolve_imports(&base.join("app/main.fl"), &program, &paths);
+        assert_eq!(imports["@/value"].type_decls[0].name, "Model");
+    }
+
+    #[test]
+    fn inherited_base_url_resolves_transitive_floe_imports() {
+        let (_dir, base) = setup_files(&[
+            (
+                "config/base.json",
+                r#"{"compilerOptions":{"baseUrl":"../lib"}}"#,
+            ),
+            ("app/tsconfig.json", r#"{"extends":"../config/base.json"}"#),
+            ("lib/value.fl", "export type Model = { x: number }"),
+            (
+                "lib/entry.fl",
+                "import { Model } from \"value\"\nexport type Entry = { ...Model }",
+            ),
+        ]);
+        let paths = TsconfigPaths::from_project_dir(&base.join("app"));
+        let program = parse_program("import { Entry } from \"entry\"");
+        let (imports, deps) =
+            resolve_imports_with_paths(&base.join("app/main.fl"), &program, &paths);
+        assert!(
+            imports["entry"]
+                .type_decls
+                .iter()
+                .any(|decl| decl.name == "Entry")
+        );
+        assert!(deps.contains(&base.join("lib/value.fl").canonicalize().unwrap()));
+    }
+
+    #[test]
+    fn classifier_respects_explicit_foreign_extensions_and_alias_patterns() {
+        let (_dir, base) = setup_files(&[
+            (
+                "tsconfig.json",
+                r#"{"compilerOptions":{"paths":{"exact":["value.fl"],"@/*.fl":["*.fl"],"@/special/*":["foreign/*"],"@/*":["*"]}}}"#,
+            ),
+            ("value.fl", ""),
+            ("value.ts", ""),
+            ("foreign/value.ts", ""),
+            ("special/value.fl", ""),
+        ]);
+        let paths = TsconfigPaths::from_project_dir(&base);
+        assert_eq!(
+            classify_import(&base, "./value.ts", &paths),
+            ImportSource::Foreign
+        );
+        assert!(matches!(
+            classify_import(&base, "./value", &paths),
+            ImportSource::Floe(_)
+        ));
+        assert!(matches!(
+            classify_import(&base, "exact", &paths),
+            ImportSource::Floe(_)
+        ));
+        assert!(!paths.matches("exact/child"));
+        assert!(matches!(
+            classify_import(&base, "@/value.fl", &paths),
+            ImportSource::Floe(_)
+        ));
+        assert_eq!(
+            classify_import(&base, "@/special/value", &paths),
+            ImportSource::Foreign
+        );
+        assert_eq!(
+            classify_import(&base, "some-package", &paths),
+            ImportSource::Foreign
+        );
+    }
+
+    #[test]
+    fn cyclic_config_inheritance_terminates() {
+        let (_dir, base) = setup_files(&[
+            ("tsconfig.json", r#"{"extends":"./base.json"}"#),
+            ("base.json", r#"{"extends":"./tsconfig.json"}"#),
+        ]);
+        assert!(ParsedTsconfig::from_project_dir(&base).is_none());
+    }
 
     /// Helper: create a temp dir, write files, and return (TempDir, base_path).
     fn setup_files(files: &[(&str, &str)]) -> (TempDir, PathBuf) {

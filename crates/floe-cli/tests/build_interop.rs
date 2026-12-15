@@ -7,6 +7,8 @@ use std::process::{Command, Output};
 
 #[path = "build_interop/effects.rs"]
 mod effects;
+#[path = "build_interop/foreign.rs"]
+mod foreign;
 #[path = "build_interop/oxc.rs"]
 mod oxc;
 #[path = "build_interop/returns.rs"]
@@ -454,7 +456,7 @@ export let direct(n: number) -> number = { sync(record(n)) }
 }
 
 #[test]
-fn known_namespace_member_is_not_callable() {
+fn namespace_member_is_callable() {
     let dir = fixture(&[
         (
             "math.ts",
@@ -475,11 +477,12 @@ fn known_namespace_member_is_not_callable() {
         console.log(answer);",
     );
     assert_eq!(control.trim(), "8");
-    let diagnostic = rejected(root, "main.fl", &["E051", "E059"]);
-    assert!(
-        diagnostic.contains("`double` has unknown type"),
-        "{diagnostic}"
+    compile(root, "main.fl");
+    let output = run_checked(
+        root,
+        "import { run } from './main'; const answer: number = run(4); console.log(answer);",
     );
+    assert_eq!(output, control);
 }
 
 #[test]

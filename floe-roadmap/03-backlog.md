@@ -82,11 +82,11 @@ Each task is intended to be a reviewable issue/PR or small PR series. P0 means r
 ## 08 — Production foreign interop and module graph (P0, 5–10 days)
 **Dependencies:** 03–05, 07 for end-to-end testing. **Areas:** `interop/`, `resolve.rs`, project graph.
 
-- [ ] Implement selected TSRS adapter with structured type queries, lazy foreign types, snapshot ownership and diagnostics.
-- [ ] Replace probes/hover/DTS reconstruction only as equivalent tests pass; keep compatibility adapter behind same interface.
-- [ ] Centralize `.fl` source and foreign type resolution; use TSRS as authority for foreign types, Oxc/runtime resolver for runtime paths as needed.
-- [ ] Test tsconfig inheritance, aliases, workspace packages, reexports, package conditions/typesVersions and Node/Bun APIs.
-- [ ] Run required npm fixture corpus (local generic, date-fns, Zod, Hono, React hooks); document stretch package limitations.
+- [x] Implement selected TSRS adapter with structured type queries, lazy foreign types, snapshot ownership and diagnostics.
+- [x] Replace probes/hover/DTS reconstruction only as equivalent tests pass; keep compatibility adapter behind same interface.
+- [x] Centralize `.fl` source and foreign type resolution; use TSRS as authority for foreign types, Oxc/runtime resolver for runtime paths as needed.
+- [x] Test tsconfig inheritance, aliases, workspace packages, reexports, package conditions/typesVersions and Node/Bun APIs.
+- [x] Run required npm fixture corpus (local generic, date-fns, Zod, Hono, React hooks); [document stretch package limitations](TASKS.md#task-08--foreign-interop-and-module-graph).
 
 **Done:** no unchecked fallbacks, diagnostics agree with reference TS for supported cases, mixed multi-file project resolves reproducibly. [#1555](https://github.com/floeorg/floe/issues/1555), [#1466](https://github.com/floeorg/floe/issues/1466), [#1467](https://github.com/floeorg/floe/issues/1467), [#1473](https://github.com/floeorg/floe/issues/1473), [#796](https://github.com/floeorg/floe/issues/796).
 

@@ -78,8 +78,8 @@ impl CacheStore {
     fn cache_path(&self, relative_source: &Path) -> PathBuf {
         let mut out = self.cache_dir.clone();
         out.push(relative_source);
-        // v2 carries defining modules and declaration spans in ResolvedImports.
-        out.set_extension("v2.cache");
+        // Older entries may have skipped checking foreign dependencies.
+        out.set_extension("v3.cache");
         out
     }
 

@@ -1934,11 +1934,7 @@ pub(super) fn type_decl_to_ts(decl: &TypeDecl) -> String {
                 .iter()
                 .map(|v| format!("  {} = \"{}\"", v.name, v.name))
                 .collect();
-            format!(
-                "let enum {}{type_params} {{\n{}\n}}",
-                decl.name,
-                members.join(",\n")
-            )
+            format!("const enum {} {{\n{}\n}}", decl.name, members.join(",\n"))
         }
         TypeDef::StringLiteralUnion(variants) => {
             let members: Vec<String> = variants.iter().map(|v| format!("\"{v}\"")).collect();

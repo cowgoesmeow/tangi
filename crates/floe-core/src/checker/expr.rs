@@ -149,7 +149,12 @@ impl Checker {
                 Type::String
             }
             ExprKind::Bool(_) => Type::Bool,
-            ExprKind::Identifier(name) => self.check_identifier(name, expr.span),
+            ExprKind::Identifier(name) => {
+                let declared = self.check_identifier(name, expr.span);
+                self.foreign_calls
+                    .get(&expr.id)
+                    .map_or(declared, interop::wrap_boundary_type)
+            }
             ExprKind::Placeholder => Type::Unknown,
             ExprKind::Binary { left, op, right } => self.check_binary(left, *op, right, expr.span),
             ExprKind::Unary { op, operand } => self.check_unary(*op, operand, expr.span),
@@ -1200,7 +1205,22 @@ impl Checker {
         // `Generic` vars so multiple calls to a polymorphic function can use
         // different types without the first call fixing the second.
         let callee_ty = if matches!(callee_ty, Type::Function { .. }) {
-            hydrator::instantiate(&callee_ty, &mut self.next_var)
+            if let ExprKind::Identifier(name) = &callee.kind
+                && let Some(params) = self.imported_fn_type_params.get(name)
+                && !resolved_type_args.is_empty()
+            {
+                let substitutions: HashMap<_, _> = params
+                    .iter()
+                    .filter_map(Type::var_id)
+                    .zip(resolved_type_args.iter().cloned())
+                    .collect();
+                let signature = super::type_var::map_children(&callee_ty, &mut |ty| {
+                    ty.var_id().and_then(|id| substitutions.get(&id).cloned())
+                });
+                hydrator::instantiate(&signature, &mut self.next_var)
+            } else {
+                hydrator::instantiate(&callee_ty, &mut self.next_var)
+            }
         } else {
             callee_ty
         };

@@ -185,6 +185,11 @@ fn removing_a_package_invalidates_a_clean_cached_check() {
     let root = project.path();
     let package = root.join("node_modules/present-package");
     std::fs::create_dir_all(&package).expect("install fixture package");
+    std::fs::write(
+        package.join("index.d.ts"),
+        "export declare function whisper(s:string):string;",
+    )
+    .unwrap();
     std::fs::create_dir_all(root.join("src")).expect("src");
     let source = "import trusted { whisper } from \"present-package\"\nexport let main() -> string = { whisper(\"hello\") }\n";
     let module = root.join("src/main.fl");
@@ -204,6 +209,17 @@ fn removing_a_package_invalidates_a_clean_cached_check() {
     assert!(
         cached.iter().all(|d| d.severity != Severity::Error),
         "an unchanged module must stay clean, got: {cached:?}"
+    );
+
+    std::fs::write(
+        package.join("index.d.ts"),
+        "export declare function whisper(n:number):string;",
+    )
+    .unwrap();
+    let changed = compiler.check_file(&module, source);
+    assert!(
+        codes(&changed).iter().any(|code| code == "TS2345"),
+        "{changed:?}"
     );
 
     std::fs::remove_dir_all(&package).expect("remove the package");

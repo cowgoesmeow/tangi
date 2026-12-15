@@ -25,6 +25,8 @@ use crate::resolve::ResolvedImports;
 #[derive(Debug, Default, Clone)]
 pub struct ExternTypes {
     pub dts_imports: HashMap<String, Vec<DtsExport>>,
+    pub foreign_diagnostics: Vec<Diagnostic>,
+    pub foreign_calls: HashMap<crate::parser::ast::ExprId, crate::interop::TsType>,
     /// Generic type parameter metadata (name + optional default) keyed
     /// by the generic's declaration name. Populated alongside
     /// `dts_imports` so the checker can pad partial type argument lists
@@ -98,7 +100,10 @@ pub fn analyse_parsed(
         checker.set_dts_generic_params(inputs.externs.dts_generic_params);
     }
     checker.set_missing_npm_packages(inputs.externs.missing_npm_packages);
-    let (diagnostics, name_types, expr_types, invalid_exprs) = checker.check_all(&program);
+    checker.foreign_calls = inputs.externs.foreign_calls;
+    checker.foreign_query_failed = !inputs.externs.foreign_diagnostics.is_empty();
+    let (mut diagnostics, name_types, expr_types, invalid_exprs) = checker.check_all(&program);
+    diagnostics.extend(inputs.externs.foreign_diagnostics);
     let name_type_map = checker.take_name_type_map();
     let shadowed_keywords = checker.take_shadowed_keyword_exprs();
     let references = std::mem::take(&mut checker.references);

@@ -47,3 +47,34 @@ class TestCrossFile:
         open_doc(lsp, URI_B, new_main)
         labels = completion_labels(lsp.completion(URI_B, 2, 4))
         assert "makeRed" in labels, f"Labels: {labels[:10]}"
+
+    def test_imported_generic_identity_nested_constructor(self, lsp):
+        open_doc(
+            lsp,
+            URI_A,
+            "export let identity<T>(value: T) -> T = { value }\n",
+        )
+        result = open_doc(
+            lsp,
+            URI_B,
+            'import { identity as id } from "./types"\n'
+            "type Count = Count(number)\n"
+            "export let inferred(n: number) -> Count = { Count(id(n)) }\n"
+            "export let explicit(n: number) -> Count = { Count(id<number>(n)) }\n"
+            'export let text() -> string = { id("hello") }\n',
+        )
+        assert result.errors == [], result.errors
+
+    def test_imported_generic_identity_checks_explicit_type_argument(self, lsp):
+        open_doc(
+            lsp,
+            URI_A,
+            "export let identity<T>(value: T) -> T = { value }\n",
+        )
+        result = open_doc(
+            lsp,
+            URI_B,
+            'import { identity } from "./types"\n'
+            'export let wrong() -> string = { identity<string>(1) }\n',
+        )
+        assert any(error.get("code") == "E001" for error in result.errors), result.errors

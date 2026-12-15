@@ -186,6 +186,11 @@ impl PackageCompiler {
     /// re-analyse. Writes are best-effort — a failure here just means
     /// the next run re-analyses, which is the same state we're in now.
     fn write_cache(&self, path: &Path, source: &str, pass: &AnalysePass) {
+        // A Floe-only fingerprint cannot prove freshness of transitive TS
+        // sources, ambient declarations, package conditions or tsconfig.
+        if pass.foreign {
+            return;
+        }
         let Some(cache) = &self.cache else { return };
         let Some(relative) = self.relative_source(path) else {
             return;
@@ -225,6 +230,7 @@ impl PackageCompiler {
             .map_err(|errs| diagnostic::from_parse_errors(&errs))?;
         let source_dir = path
             .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
             .unwrap_or(Path::new("."))
             .canonicalize()
             .unwrap_or_else(|_| path.parent().unwrap_or(Path::new(".")).to_path_buf());
@@ -233,6 +239,9 @@ impl PackageCompiler {
         let mut tsrs_resolver = TsrsResolver::new(&self.project_dir);
         let tsrs_result =
             tsrs_resolver.resolve_imports(&program, &resolved, &source_dir, &self.tsconfig_paths);
+        let foreign = !tsrs_result.calls.is_empty()
+            || !tsrs_result.diagnostics.is_empty()
+            || !tsrs_result.exports.is_empty();
         // Read the npm package list before `program` moves into the
         // analyse pass. The cache stores it so a clean result stops
         // being served once one of these packages goes away (#1465).
@@ -249,6 +258,8 @@ impl PackageCompiler {
                 resolved_imports: resolved.clone(),
                 externs: ExternTypes {
                     dts_imports: tsrs_result.exports,
+                    foreign_calls: tsrs_result.calls,
+                    foreign_diagnostics: tsrs_result.diagnostics,
                     dts_generic_params: tsrs_result.generic_param_defs,
                     ambient: self.ambient.clone(),
                     ts_imports_missing_tsrs: tsrs_result.ts_imports_missing_tsrs,
@@ -257,6 +268,7 @@ impl PackageCompiler {
             },
         );
         Ok(AnalysePass {
+            foreign,
             analysed,
             dep_paths,
             resolved,
@@ -268,6 +280,7 @@ impl PackageCompiler {
 /// One analyse pass over a module, and everything its callers need
 /// beyond the diagnostics.
 struct AnalysePass {
+    foreign: bool,
     analysed: analyse::AnalysedModule,
     /// The `.fl` files reached during resolution. The cache fingerprints
     /// them so an edit to a dependency invalidates this module.
