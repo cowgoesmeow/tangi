@@ -52,6 +52,13 @@ import trusted { argument } from "./arguments"
 export let call(mode: number) -> Result<number, Error> = { sync(argument(mode, 1), argument(mode, 2)) }
 export async let delay(mode: number) -> Result<number, Error> = { later(argument(mode, 1), argument(mode, 2)) |> await }
 export let payload() -> Result<Result<number, string>, Error> = { nested() }
+export async let piped(mode: number) -> Result<number, Error> = {
+    argument(mode, 1) |> later(argument(mode, 2)) |> await
+}
+export async let captured(mode: number) -> Result<number, Error> = {
+    let invoke = later(argument(mode, 1), _)
+    invoke(argument(mode, 2)) |> await
+}
 "#,
         ),
         (
@@ -145,6 +152,27 @@ function describe(v) {
         actual.trim(),
         r#"[["ok",10],["err","identity"],["err","cause"],["escape","argument"],["ok",10],["err","identity"],["err","cause"],["err","identity"],["err","cause"],["escape","argument"],["ok",["err","inner"]]]"#,
     );
+}
+
+#[test]
+fn piped_and_partially_applied_rejections_keep_the_boundary_at_invocation() {
+    let dir = project();
+    compile(dir.path(), "main.fl");
+    let actual = run_checked(
+        dir.path(),
+        r#"
+import { piped, captured } from './main';
+declare function require(name: string): any;
+const {events, error} = require('risky');
+(async () => {
+    for (const invoke of [piped, captured]) {
+        const result = await invoke(3);
+        console.log(!result.ok && result.error === error, events.splice(0).join(','));
+    }
+})();
+"#,
+    );
+    assert_eq!(actual.trim(), "true 1,2,call\ntrue 1,2,call");
 }
 
 #[test]

@@ -195,7 +195,10 @@ impl Checker {
             self.expr_types
                 .insert(decl.value.id, std::sync::Arc::new(declared.clone()));
         }
-        let tsrs_type = self.find_and_consume_tsrs_probe(&decl.binding).map(|ty| {
+        // The TS probe models an invocation, not the closure created by holes.
+        let tsrs_type = self.find_and_consume_tsrs_probe(&decl.binding)
+            .filter(|_| !matches!(&decl.value.kind, ExprKind::Call { args, .. } if args.iter().any(super::expr::is_hole)))
+            .map(|ty| {
             // The tsrs probe generates the raw call expression without `await`,
             // so adjust the probe type to match the Floe expression:
             // - `await`: unwrap Promise<T> → T

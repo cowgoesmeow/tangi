@@ -1,4 +1,4 @@
-use crate::parser::ast::{ExprKind, TypedArg, TypedExpr, TypedTypeExpr};
+use crate::parser::ast::{ExprKind, TypedExpr, TypedTypeExpr};
 use crate::pretty::{self, Document};
 
 use super::generator::TypeScriptGenerator;
@@ -7,11 +7,10 @@ impl TypeScriptGenerator<'_> {
     /// Capture the reference before evaluating the arguments, then catch only
     /// invocation (and, for promise boundaries, settlement). All source
     /// expressions remain outside the generated catch and its lexical scope.
-    pub(super) fn emit_boundary_call(
+    pub(super) fn emit_boundary_ref(
         &mut self,
         callee: &TypedExpr,
         type_args: &[TypedTypeExpr],
-        args: &[TypedArg],
         promise: bool,
     ) -> Document {
         let member = match &callee.kind {
@@ -57,8 +56,6 @@ impl TypeScriptGenerator<'_> {
             docs.push(self.emit_expr(callee));
             docs.push(self.emit_type_args(type_args));
         }
-        docs.push(pretty::str(")("));
-        docs.push(self.emit_args(args));
         docs.push(pretty::str("))"));
         pretty::concat(docs)
     }

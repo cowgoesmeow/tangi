@@ -8,8 +8,6 @@
 # cause. Lower rows after fixes with:
 #   scripts/typecheck-emitted.sh --update-baseline target/ci/floe
 TS18046 3
-TS2304 1
-TS2322 13
-TS2339 5
+TS2322 4
 TS2345 1
 TS2353 2

@@ -46,7 +46,11 @@ export type CartItem = {
 
 // ── Nested error sums ──────────────────────────────────
 
-export type NetworkError = Timeout { ms: number } | DnsFailure { host: string } | ConnectionRefused
+export type NetworkError =
+    | Timeout { ms: number }
+    | DnsFailure { host: string }
+    | ConnectionRefused
+    | RequestFailed { message: string }
 
 export type ApiError =
     | Network(NetworkError)
@@ -142,6 +146,7 @@ impl Display for ApiError {
             Network(Timeout { ms }) -> `Request timed out after ${ms}ms`,
             Network(DnsFailure { host }) -> `Cannot resolve ${host}`,
             Network(ConnectionRefused) -> "Server is not responding",
+            Network(RequestFailed { message }) -> message,
             NotFound { id } -> match id {
                 ProductId(n) -> `Product ${n} not found`,
             },

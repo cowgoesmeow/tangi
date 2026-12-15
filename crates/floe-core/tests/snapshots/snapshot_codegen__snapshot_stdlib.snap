@@ -1,6 +1,5 @@
 ---
-source: tests/snapshot_codegen.rs
-assertion_line: 121
+source: crates/floe-core/tests/snapshot_codegen.rs
 expression: output
 ---
 function __floeEq(a: unknown, b: unknown): boolean {
@@ -15,7 +14,7 @@ function __floeEq(a: unknown, b: unknown): boolean {
 
 const _sorted = [...[3, 1, 2]].sort((a, b) => a - b);
 
-const _sorted_by = [...[3, 1, 2]].sort((a, b) => ((n) => n)(a) - ((n) => n)(b));
+const _sorted_by = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[3, 1, 2]], ($arg0) => ([...$arg0].sort((a, b) => ((n) => n)(a) - ((n) => n)(b))));
 
 const _mapped = [1, 2, 3].map((n) => n * 2);
 
@@ -23,17 +22,17 @@ const _filtered = [1, 2, 3, 4].filter((n) => n > 2);
 
 const _found = [1, 2, 3].find((n) => __floeEq(n, 2));
 
-const _found_idx = (() => { const _i = [1, 2, 3].findIndex((n) => __floeEq(n, 2)); return _i === -1 ? undefined : _i; })();
+const _found_idx = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[1, 2, 3]], ($arg0) => ((() => { const _i = $arg0.findIndex((n) => __floeEq(n, 2)); return _i === -1 ? undefined : _i; })()));
 
 const _flat_mapped = [1, 2].flatMap((n) => [n, n * 10]);
 
 const _at = [1, 2, 3][1];
 
-const _has = [1, 2, 3].some((_item) => __floeEq(_item, 2));
+const _has = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[1, 2, 3]], ($arg0) => ($arg0.some((_item) => __floeEq(_item, 2))));
 
 const _first = [1, 2, 3][0];
 
-const _last_item = [1, 2, 3][[1, 2, 3].length - 1];
+const _last_item = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[1, 2, 3]], ($arg0) => ($arg0[$arg0.length - 1]));
 
 const _taken = [1, 2, 3, 4, 5].slice(0, 3);
 
@@ -45,7 +44,7 @@ const _reduced = [1, 2, 3].reduce(0, (acc, n) => acc + n);
 
 const _len = [1, 2, 3].length;
 
-const _zipped = [1, 2].map((_v, _i) => [_v, ["a", "b"][_i]] as const);
+const _zipped = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[1, 2], ["a", "b"]], ($arg0, $arg1) => ($arg0.map((_v, _i) => [_v, $arg1[_i]] as const)));
 
 const _opt_mapped = 42 != null ? ((n) => n * 2)(42) : undefined;
 
@@ -61,27 +60,27 @@ const _opt_to_res = 42 != null ? { ok: true as const, value: 42 } : { ok: false 
 
 const _opt_or = undefined != null ? undefined : 99;
 
-const _opt_values = (() => { const _a = [1, undefined, 3]; const _r = []; for (const _v of _a) { if (_v != null) _r.push(_v); } return _r; })();
+const _opt_values = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[1, undefined, 3]], ($arg0) => ((() => { const _a = $arg0; const _r = []; for (const _v of _a) { if (_v != null) _r.push(_v); } return _r; })()));
 
-const _res_mapped = { ok: true as const, value: 42 }.ok ? { ok: true as const, value: ((n) => n + 1)({ ok: true as const, value: 42 }.value) } : { ok: true as const, value: 42 };
+const _res_mapped = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([{ ok: true as const, value: 42 }], ($arg0) => ($arg0.ok ? { ok: true as const, value: ((n) => n + 1)($arg0.value) } : $arg0));
 
-const _res_map_err = { ok: false as const, error: "bad" }.ok ? { ok: false as const, error: "bad" } : { ok: false as const, error: ((e) => e)({ ok: false as const, error: "bad" }.error) };
+const _res_map_err = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([{ ok: false as const, error: "bad" }], ($arg0) => ($arg0.ok ? $arg0 : { ok: false as const, error: ((e) => e)($arg0.error) }));
 
-const _res_flat = { ok: true as const, value: 42 }.ok ? ((n) => ({ ok: true as const, value: n + 1 }))({ ok: true as const, value: 42 }.value) : { ok: true as const, value: 42 };
+const _res_flat = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([{ ok: true as const, value: 42 }], ($arg0) => ($arg0.ok ? ((n) => ({ ok: true as const, value: n + 1 }))($arg0.value) : $arg0));
 
-const _res_unwrap = { ok: false as const, error: "fail" }.ok ? { ok: false as const, error: "fail" }.value : 0;
+const _res_unwrap = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([{ ok: false as const, error: "fail" }], ($arg0) => ($arg0.ok ? $arg0.value : 0));
 
 const _res_ok = { ok: true as const, value: 1 }.ok;
 
 const _res_err = !{ ok: false as const, error: "fail" }.ok;
 
-const _res_to_opt = { ok: true as const, value: 42 }.ok ? { ok: true as const, value: 42 }.value : undefined;
+const _res_to_opt = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([{ ok: true as const, value: 42 }], ($arg0) => ($arg0.ok ? $arg0.value : undefined));
 
-const _res_or = { ok: false as const, error: "fail" }.ok ? { ok: false as const, error: "fail" } : { ok: true as const, value: 42 };
+const _res_or = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([{ ok: false as const, error: "fail" }, { ok: true as const, value: 42 }], ($arg0, $arg1) => ($arg0.ok ? $arg0 : $arg1));
 
-const _res_values = (() => { const _a = [{ ok: true as const, value: 1 }, { ok: false as const, error: "x" }, { ok: true as const, value: 3 }]; const _r = []; for (const _v of _a) { if (_v.ok) _r.push(_v.value); } return _r; })();
+const _res_values = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[{ ok: true as const, value: 1 }, { ok: false as const, error: "x" }, { ok: true as const, value: 3 }]], ($arg0) => ((() => { const _a = $arg0; const _r = []; for (const _v of _a) { if (_v.ok) _r.push(_v.value); } return _r; })()));
 
-const _res_partition = (() => { const _a = [{ ok: true as const, value: 1 }, { ok: false as const, error: "x" }, { ok: true as const, value: 3 }]; const _ok = []; const _err = []; for (const _v of _a) { if (_v.ok) _ok.push(_v.value); else _err.push(_v.error); } return [_ok, _err] as const; })();
+const _res_partition = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[{ ok: true as const, value: 1 }, { ok: false as const, error: "x" }, { ok: true as const, value: 3 }]], ($arg0) => ((() => { const _a = $arg0; const _ok = []; const _err = []; for (const _v of _a) { if (_v.ok) _ok.push(_v.value); else _err.push(_v.error); } return [_ok, _err] as const; })()));
 
 const _trimmed = "  hello  ".trim();
 

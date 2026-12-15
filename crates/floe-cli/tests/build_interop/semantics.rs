@@ -16,16 +16,86 @@ export let run() -> number = {
         ),
     ]);
     compile(dir.path(), "main.fl");
-    let output = super::typecheck(dir.path(), "main.ts", require_contracts());
-    if require_contracts() {
-        super::success(output);
-    } else {
-        super::expect_ts_errors(&output, "TS7006", 1);
-    }
-    let result = super::success(std::process::Command::new("node").current_dir(dir.path())
-        .args(["-e", "const {run} = require('./dist/main'); console.log(JSON.stringify([run(), require('./dist/counter').calls]));"])
-        .output().expect("execute partial application"));
-    contract(result.trim(), "[7,[1,2,3]]", "[7,[2,1,3,1]]");
+    let result = run_checked(
+        dir.path(),
+        "import {run} from './main'; import {calls} from './counter'; console.log(JSON.stringify([run(), calls]));",
+    );
+    assert_eq!(result.trim(), "[7,[1,2,3]]");
+}
+
+#[test]
+fn captured_values_and_multiple_holes_do_not_alias_user_names() {
+    let dir = fixture(&[
+        ("counter.ts", RECORDER),
+        (
+            "main.fl",
+            r#"import trusted { record } from "./counter"
+let digits(a: number, b: number, c: number, d: number) -> number = { a * 1000 + b * 100 + c * 10 + d }
+export let run(_x: number) -> number = {
+    let f = digits(_, _, record(_x), _)
+    let g = digits(c: _, a: record(5), d: record(6), b: _)
+    f(1, 2, 4) + g(7, 8)
+}
+export let repeated() -> number = { record(9) |> digits(_, record(0), _, 1) }
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        "import {run, repeated} from './main'; import {calls} from './counter'; console.log(JSON.stringify([run(3), repeated(), calls]));",
+    );
+    assert_eq!(result.trim(), "[7110,9091,[3,5,6,9,0]]");
+}
+
+#[test]
+fn intrinsic_expansion_evaluates_operands_once_in_source_order() {
+    let dir = fixture(&[
+        ("counter.ts", RECORDER),
+        (
+            "main.fl",
+            r#"import trusted { record } from "./counter"
+export let last() -> Option<number> = { [record(1), record(2)] |> Array.last }
+export let prepend() -> Array<number> = { [record(3)] |> Array.prepend(record(4)) }
+export let defaulted() -> number = { Some(record(5)) |> Option.unwrapOr(record(6)) }
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        "import {last, prepend, defaulted} from './main'; import {calls} from './counter'; console.log(JSON.stringify([last(), prepend(), defaulted(), calls]));",
+    );
+    assert_eq!(result.trim(), "[2,[4,3],5,[1,2,3,4,5,6]]");
+}
+
+#[test]
+fn selected_trait_call_preserves_the_receiver_and_argument_order() {
+    let dir = fixture(&[
+        ("counter.ts", RECORDER),
+        (
+            "main.fl",
+            r#"import trusted { record } from "./counter"
+trait Sum {
+    let combine(self, first: number, second: number) -> number
+}
+export let run<R: Sum>(receiver: R) -> number = {
+    receiver |> combine(record(1), record(2))
+}
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import {run} from './main';
+import {calls} from './counter';
+const receiver = { n: 10, combine(a: number, b: number) { return this.n * a + b; } };
+console.log(JSON.stringify([run(receiver), calls]));
+"#,
+    );
+    assert_eq!(result.trim(), "[12,[1,2]]");
 }
 
 #[test]
@@ -120,7 +190,7 @@ export let piped() -> number = { record(3) |> join(record(4), _) }
         dir.path(),
         "import { named, piped } from './main'; import { calls } from './counter'; console.log(JSON.stringify([named(), piped(), calls]));",
     );
-    contract(result.trim(), "[21,43,[1,2,3,4]]", "[21,43,[2,1,4,3]]");
+    assert_eq!(result.trim(), "[21,43,[1,2,3,4]]");
 }
 
 #[test]

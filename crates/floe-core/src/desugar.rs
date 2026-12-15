@@ -16,7 +16,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::hir::{Argument, Resolution};
 use crate::parser::ast::{Arg, Expr, ExprId, ExprKind, ItemKind, Program, TypeDef};
 use crate::resolve::ResolvedImports;
 use crate::walk;
@@ -41,7 +40,6 @@ pub fn desugar_program(program: &mut Program, resolved: &HashMap<String, Resolve
     walk::walk_program_mut(program, &mut |expr| {
         desugar_expr(expr, &resolution);
         expand_construct_defaults(expr, &type_defs);
-        reorder_call_named_args(expr, &resolution);
     });
 }
 
@@ -131,34 +129,6 @@ fn desugar_expr(expr: &mut Expr, resolution: &crate::hir::Resolution) {
 /// spliced copy its type; see the module tests.
 fn stamp_synthetic(expr: &mut Expr) {
     walk::walk_expr_mut(expr, &mut |e| e.id = ExprId::SYNTHETIC);
-}
-
-/// Apply the slots selected by the checker. A default belongs to the callee's
-/// lexical environment, so never splice a copy of its expression into the caller.
-fn reorder_call_named_args(expr: &mut Expr, resolution: &Resolution) {
-    let ExprKind::Call { args, .. } = &mut expr.kind else {
-        return;
-    };
-    if !args.iter().any(|a| matches!(a, Arg::Named { .. })) {
-        return;
-    }
-    let Some(call) = resolution.calls.get(&expr.id) else {
-        return;
-    };
-    let original = std::mem::take(args);
-    let mut source: Vec<_> = original.into_iter().map(Some).collect();
-    for slot in &call.arguments {
-        match *slot {
-            Argument::Source(index) => args.extend(source[index].take()),
-            Argument::Pipe => {}
-            Argument::Default => args.push(Arg::Positional(Expr::synthetic(
-                ExprKind::Identifier("undefined".into()),
-                expr.span,
-            ))),
-        }
-    }
-    // Keep placeholder and invalid arguments available to editor recovery.
-    args.extend(source.into_iter().flatten());
 }
 
 /// For record constructors with omitted fields that have defaults,

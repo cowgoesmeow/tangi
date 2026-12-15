@@ -1,0 +1,187 @@
+//! Lower checked operations without copying their expression trees. Each plan is
+//! keyed by the original expression (the stage for pipes); operands index the
+//! source tree, so their spans and types survive permutation and capture.
+
+pub(crate) mod matches;
+pub(crate) mod returns;
+
+use std::collections::HashMap;
+
+use crate::hir::{Argument, Boundary, Resolution};
+use crate::lexer::span::Span;
+use crate::parser::ast::{Arg, ExprId, ExprKind, TypedArg, TypedExpr, TypedProgram};
+use crate::walk;
+
+pub(crate) struct Lowering {
+    pub matches: matches::Matches,
+    pub returns: returns::Returns,
+    pub calls: HashMap<ExprId, Invocation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Target {
+    Direct,
+    Static,
+    Trait,
+    Intrinsic,
+    Guarded { promise: bool },
+    Parse,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Input {
+    Pipe,
+    Callee,
+    Argument(usize),
+    Hole(usize),
+    Default,
+}
+
+#[derive(Debug)]
+pub(crate) struct Invocation {
+    pub span: Span,
+    pub target: Target,
+    /// Bind each input once, in this order, before producing a closure or calling.
+    pub bindings: Vec<Input>,
+    /// Physical argument order, after evaluation. Holes retain source order.
+    pub slots: Vec<Input>,
+}
+
+impl Lowering {
+    pub fn new(program: &TypedProgram) -> Self {
+        let mut calls = HashMap::new();
+        walk::walk_program(program, &mut |expr| {
+            // Preorder: an explicit stage call is already lowered with its pipe input.
+            let (stage, pipe) = match &expr.kind {
+                ExprKind::Pipe { left, right } => (right.as_ref(), Some(left.as_ref())),
+                ExprKind::Call { .. } => (expr, None),
+                _ => return,
+            };
+            if stage.id != ExprId::SYNTHETIC {
+                calls
+                    .entry(stage.id)
+                    .or_insert_with(|| Invocation::lower(&program.resolution, stage, pipe));
+            }
+        });
+        Self {
+            matches: matches::Matches::new(program),
+            returns: returns::Returns::new(program),
+            calls,
+        }
+    }
+}
+
+pub(crate) fn value(arg: &TypedArg) -> &TypedExpr {
+    let (Arg::Named { value, .. } | Arg::Positional(value)) = arg;
+    value
+}
+
+fn literal(expr: &TypedExpr) -> bool {
+    matches!(
+        expr.kind,
+        ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) | ExprKind::Unit
+    )
+}
+
+fn stable(expr: &TypedExpr) -> bool {
+    literal(expr)
+        || matches!(
+            expr.kind,
+            ExprKind::Identifier(_) | ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. }
+        )
+}
+
+impl Invocation {
+    pub fn lower(hir: &Resolution, stage: &TypedExpr, pipe: Option<&TypedExpr>) -> Self {
+        let (callee, args): (_, &[TypedArg]) = match &stage.kind {
+            ExprKind::Call { callee, args, .. } => (callee.as_ref(), args),
+            _ => (stage, &[]),
+        };
+        let call = hir.calls.get(&stage.id);
+        let target = if let Some(dispatch) = hir.dispatch.get(&callee.id) {
+            if dispatch.stdlib {
+                Target::Intrinsic
+            } else if dispatch.trait_name.is_some() {
+                Target::Trait
+            } else {
+                Target::Static
+            }
+        } else if matches!(&stage.kind, ExprKind::Parse { value, .. } if matches!(value.kind, ExprKind::Placeholder))
+        {
+            Target::Parse
+        } else {
+            match call.map(|call| call.boundary) {
+                Some(Boundary::Catch) => Target::Guarded { promise: false },
+                Some(Boundary::CatchPromise) => Target::Guarded { promise: true },
+                _ => Target::Direct,
+            }
+        };
+        let source = |i: usize| {
+            if matches!(value(&args[i]).kind, ExprKind::Placeholder) {
+                if pipe.is_some() {
+                    Input::Pipe
+                } else {
+                    Input::Hole(i)
+                }
+            } else {
+                Input::Argument(i)
+            }
+        };
+        // Plain positional calls omit trailing defaults. Only labels can
+        // leave a gap that needs an explicit absent value.
+        let mut slots: Vec<_> = if let Some(call) = call
+            && args.iter().any(|a| matches!(a, Arg::Named { .. }))
+        {
+            call.arguments
+                .iter()
+                .map(|slot| match *slot {
+                    Argument::Pipe => Input::Pipe,
+                    Argument::Default => Input::Default,
+                    Argument::Source(i) => source(i),
+                })
+                .collect()
+        } else {
+            (0..args.len()).map(source).collect()
+        };
+        if pipe.is_some() && !slots.contains(&Input::Pipe) {
+            slots.insert(0, Input::Pipe);
+        }
+        let partial = slots.iter().any(|s| matches!(s, Input::Hole(_)));
+        let reordered = !slots
+            .iter()
+            .filter_map(|s| match s {
+                Input::Argument(i) => Some(*i),
+                _ => None,
+            })
+            .is_sorted();
+        let mut bindings = Vec::new();
+        if let Some(left) = pipe {
+            let moved = slots.first() != Some(&Input::Pipe) || slots[1..].contains(&Input::Pipe);
+            let dynamic =
+                matches!(target, Target::Direct | Target::Guarded { .. }) && !stable(callee);
+            if dynamic || ((moved || reordered || target == Target::Intrinsic) && !stable(left)) {
+                bindings.push(Input::Pipe);
+            }
+        }
+        if matches!(target, Target::Direct | Target::Guarded { .. })
+            && (partial || (reordered && !stable(callee)))
+        {
+            bindings.push(Input::Callee);
+        }
+        for (i, arg) in args.iter().enumerate() {
+            let expr = value(arg);
+            if !matches!(expr.kind, ExprKind::Placeholder)
+                && ((partial && !literal(expr))
+                    || ((reordered || target == Target::Intrinsic) && !stable(expr)))
+            {
+                bindings.push(Input::Argument(i));
+            }
+        }
+        Self {
+            span: stage.span,
+            target,
+            slots,
+            bindings,
+        }
+    }
+}

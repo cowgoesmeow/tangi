@@ -12,6 +12,7 @@ pub mod interop;
 pub mod lexer;
 pub mod line_numbers;
 pub mod lower;
+pub(crate) mod lowering;
 pub mod parse;
 pub mod parser;
 pub mod pretty;

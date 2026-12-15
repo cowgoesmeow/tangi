@@ -3,16 +3,15 @@ use std::collections::HashSet;
 use crate::parser::ast::{
     ConstBinding, ExprKind, ImportDecl, ImportSpecifier, ItemKind, ObjectDestructureField,
     ParamDestructure, ReExportDecl, TestStatement, TypeDef, TypeExprKind, TypeParam,
-    TypedConstDecl, TypedExpr, TypedForBlock, TypedFunctionDecl, TypedItem, TypedParam,
-    TypedRecordEntry, TypedRecordField, TypedRecordSpread, TypedTestBlock, TypedTypeDecl,
-    TypedTypeExpr, TypedVariant,
+    TypedConstDecl, TypedForBlock, TypedFunctionDecl, TypedItem, TypedParam, TypedRecordEntry,
+    TypedRecordField, TypedRecordSpread, TypedTestBlock, TypedTypeDecl, TypedTypeExpr,
+    TypedVariant,
 };
 use crate::pretty::{self, Document};
 use crate::type_layout;
 use crate::type_layout::TAG_FIELD;
 
 use super::super::{escape_string, for_block_base_type_name, for_block_fn_name};
-use super::expression::{PipeStep, collect_block_is_async};
 use super::generator::TypeScriptGenerator;
 
 impl<'a> TypeScriptGenerator<'a> {
@@ -188,10 +187,6 @@ impl<'a> TypeScriptGenerator<'a> {
     // ── Const ────────────────────────────────────────────────────
 
     fn emit_const(&mut self, decl: &TypedConstDecl) -> Document {
-        if Self::expr_has_unwrap(&decl.value) {
-            return self.emit_const_unwrap(decl);
-        }
-
         let mut docs = Vec::new();
         if decl.exported {
             docs.push(pretty::str("export "));
@@ -208,110 +203,8 @@ impl<'a> TypeScriptGenerator<'a> {
         pretty::concat(docs)
     }
 
-    fn emit_const_unwrap(&mut self, decl: &TypedConstDecl) -> Document {
-        let steps = Self::flatten_pipe_unwrap_chain(&decl.value);
-        let mut docs = Vec::new();
-        let mut last_temp = String::new();
-        let mut last_had_unwrap = false;
-
-        for (i, step) in steps.iter().enumerate() {
-            let temp = format!("_r{}", self.unwrap_counter);
-            self.unwrap_counter += 1;
-
-            let step_code = if step.is_pipe {
-                let left_expr = if last_had_unwrap {
-                    TypedExpr::synthetic_typed(
-                        ExprKind::Identifier(format!("{last_temp}.value")),
-                        step.expr.span,
-                    )
-                } else {
-                    TypedExpr::synthetic_typed(
-                        ExprKind::Identifier(last_temp.clone()),
-                        step.expr.span,
-                    )
-                };
-                let pipe_doc = self.emit_pipe(&left_expr, &step.expr);
-                Self::doc_to_string(&pipe_doc)
-            } else {
-                self.emit_expr_string(&step.expr)
-            };
-
-            let needs_await = Self::step_needs_await(step);
-
-            if i > 0 {
-                docs.push(pretty::line());
-            }
-            if needs_await {
-                docs.push(pretty::str(format!("const {temp} = await {step_code};")));
-            } else {
-                docs.push(pretty::str(format!("const {temp} = {step_code};")));
-            }
-
-            if step.unwrap {
-                docs.push(pretty::line());
-                docs.push(pretty::str(format!("if (!{temp}.ok) return {temp};")));
-                last_had_unwrap = true;
-            } else {
-                last_had_unwrap = false;
-            }
-            last_temp = temp;
-
-            if i == steps.len() - 1 {
-                let value_expr = if last_had_unwrap {
-                    format!("{last_temp}.value")
-                } else {
-                    last_temp.clone()
-                };
-
-                docs.push(pretty::line());
-                let mut binding_docs = Vec::new();
-                if decl.exported {
-                    binding_docs.push(pretty::str("export "));
-                }
-                binding_docs.push(pretty::str("const "));
-                binding_docs.push(self.emit_binding(&decl.binding));
-                binding_docs.push(pretty::str(format!(" = {value_expr};")));
-                docs.push(pretty::concat(binding_docs));
-            }
-        }
-        pretty::concat(docs)
-    }
-
-    /// Decide whether an unwrap-chain step binds a promise its temp must
-    /// resolve before the next line reads it.
-    ///
-    /// This used to test `step_code.starts_with("(async ")`, a string test on
-    /// generated text, and the string answered the wrong question. It fired on
-    /// every async IIFE, including the ones whose type already says
-    /// `Promise<...>`, so `x? |> Http.get` put `await` inside a function
-    /// codegen never marked `async` (glb #1522).
-    ///
-    /// The step's type is what the chain wants the temp to hold. A
-    /// `Promise<...>` step keeps its promise: the next step is `Promise.await`,
-    /// which resolves it, or the const binds it. The one promise the type does
-    /// not record is a `collect { ... }` block with an await inside, which
-    /// codegen wraps in an async IIFE while the block keeps its `Result` type,
-    /// so this reads the same predicate `emit_collect_block` reads.
-    ///
-    /// `emit_expr` reaches `emit_collect_block` through `ExprKind::Grouped` as
-    /// well, so `(collect { ... })?` builds the same async IIFE. Look through
-    /// the parentheses, or this rule misses that spelling: the temp binds the
-    /// promise, `_r0.ok` reads `undefined`, the guard returns every time, and
-    /// every later step in the chain is dropped without a diagnostic.
-    fn step_needs_await(step: &PipeStep) -> bool {
-        if matches!(&*step.ty, crate::checker::Type::Promise(_)) {
-            return false;
-        }
-        let mut expr = &step.expr;
-        while let ExprKind::Grouped(inner) = &expr.kind {
-            expr = inner;
-        }
-
-        matches!(&expr.kind, ExprKind::Collect(items) if collect_block_is_async(items))
-    }
-
     #[allow(clippy::unused_self)]
-    fn emit_binding(&mut self, binding: &ConstBinding) -> Document {
+    pub(super) fn emit_binding(&mut self, binding: &ConstBinding) -> Document {
         match binding {
             ConstBinding::Name(name) => pretty::str(name),
             ConstBinding::Tuple(names) => pretty::str(format!("[{}]", names.join(", "))),
@@ -985,5 +878,199 @@ impl<'a> TypeScriptGenerator<'a> {
             }
         }
         names
+    }
+}
+
+impl TypeScriptGenerator<'_> {
+    /// Emit structured control flow in the enclosing function, never an IIFE.
+    pub(super) fn emit_return_plan(&mut self, plan: &crate::lowering::returns::Plan) -> Document {
+        use crate::lowering::returns::Step;
+        let mut docs = Vec::new();
+        for step in &plan.steps {
+            match step {
+                Step::Bind { name, value } => {
+                    docs.push(pretty::concat([
+                        pretty::str(format!("const {name} = ")),
+                        self.emit_expr(value),
+                        pretty::str(";"),
+                    ]));
+                }
+                Step::Callable { name, value } => {
+                    docs.push(pretty::concat([
+                        pretty::str(format!("const {name} = ")),
+                        self.emit_callable(crate::lowering::Target::Direct, value, &[], true),
+                        pretty::str(";"),
+                    ]));
+                }
+                Step::Unwrap { name, value } => {
+                    self.emit_unwrap(name, value, &mut docs);
+                }
+                Step::Item(item) => docs.push(self.emit_item(item)),
+                Step::Scope { name, body } => {
+                    let statements = self.emit_return_plan(body);
+                    let value = self.emit_expr(&body.value);
+                    docs.push(pretty::concat([
+                        pretty::str(format!("let {name};")),
+                        pretty::line(),
+                        pretty::str("{"),
+                        pretty::nest(
+                            2,
+                            pretty::concat([
+                                pretty::line(),
+                                statements,
+                                pretty::line(),
+                                pretty::str(format!("{name} = ")),
+                                value,
+                                pretty::str(";"),
+                            ]),
+                        ),
+                        pretty::line(),
+                        pretty::str("}"),
+                    ]));
+                }
+                Step::ShortCircuit {
+                    name,
+                    left,
+                    op,
+                    right,
+                } => {
+                    let statements = self.emit_return_plan(right);
+                    let value = self.emit_expr(&right.value);
+                    docs.push(pretty::concat([
+                        pretty::str(format!("let {name} = ")),
+                        self.emit_expr(left),
+                        pretty::str(";"),
+                        pretty::line(),
+                        pretty::str(format!(
+                            "if ({}{name}) {{",
+                            if *op == crate::parser::ast::BinOp::Or {
+                                "!"
+                            } else {
+                                ""
+                            }
+                        )),
+                        pretty::nest(
+                            2,
+                            pretty::concat([
+                                pretty::line(),
+                                statements,
+                                pretty::line(),
+                                pretty::str(format!("{name} = ")),
+                                value,
+                                pretty::str(";"),
+                            ]),
+                        ),
+                        pretty::line(),
+                        pretty::str("}"),
+                    ]));
+                }
+                Step::Match {
+                    name,
+                    subject,
+                    arms,
+                } => {
+                    self.emit_fallible_match(name, subject, arms, &mut docs);
+                }
+            }
+            docs.push(pretty::line());
+        }
+        pretty::concat(docs)
+    }
+
+    fn emit_unwrap(
+        &mut self,
+        name: &str,
+        value: &crate::parser::ast::TypedExpr,
+        docs: &mut Vec<Document>,
+    ) {
+        let result = format!("{name}$result");
+        let mut inner = value;
+        while let ExprKind::Grouped(grouped) = &inner.kind {
+            inner = grouped;
+        }
+        let collect_await = matches!(&inner.kind, ExprKind::Collect(items)
+                        if super::expression::collect_block_is_async(items));
+        docs.push(pretty::concat([
+            pretty::str(format!(
+                "const {result} = {}",
+                if collect_await { "await " } else { "" }
+            )),
+            self.emit_expr(value),
+            pretty::str(";"),
+            pretty::line(),
+            if value.ty.is_option() {
+                pretty::str(format!("if ({result} == null) return undefined;"))
+            } else {
+                pretty::str(format!("if (!{result}.ok) return {result};"))
+            },
+            pretty::line(),
+            pretty::str(format!(
+                "const {name} = {result}{};",
+                if value.ty.is_option() { "" } else { ".value" }
+            )),
+        ]));
+    }
+
+    fn emit_fallible_match(
+        &mut self,
+        name: &str,
+        subject: &crate::parser::ast::TypedExpr,
+        arms: &[crate::lowering::returns::Arm],
+        docs: &mut Vec<Document>,
+    ) {
+        let label = format!("{name}$match");
+        let mut arm_docs = Vec::new();
+        let subject_str = self.emit_expr_string(subject);
+        for arm in arms {
+            let condition = self.emit_pattern_condition(subject, &arm.original.pattern);
+            let bindings = super::match_emit::collect_bindings(
+                &subject_str,
+                &subject.ty,
+                &arm.original.pattern,
+                &self.ctx.variant_info,
+            );
+            let mut body = Vec::new();
+            for (binding, access) in bindings {
+                body.push(pretty::str(format!("const {binding} = {access};")));
+                body.push(pretty::line());
+            }
+            if let Some(guard) = &arm.guard {
+                body.push(self.emit_return_plan(guard));
+                body.push(pretty::line());
+                body.push(pretty::str("if ("));
+                body.push(self.emit_expr(&guard.value));
+                body.push(pretty::str(") {"));
+                body.push(pretty::line());
+            }
+            body.push(self.emit_return_plan(&arm.body));
+            body.push(pretty::line());
+            body.push(pretty::str(format!("{name} = ")));
+            body.push(self.emit_expr(&arm.body.value));
+            body.push(pretty::str(format!("; break {label};")));
+            if arm.guard.is_some() {
+                body.push(pretty::line());
+                body.push(pretty::str("}"));
+            }
+            arm_docs.push(pretty::line());
+            arm_docs.push(pretty::str("if ("));
+            arm_docs.push(condition);
+            arm_docs.push(pretty::str(") {"));
+            arm_docs.push(pretty::nest(
+                2,
+                pretty::concat([pretty::line(), pretty::concat(body)]),
+            ));
+            arm_docs.push(pretty::line());
+            arm_docs.push(pretty::str("}"));
+        }
+        arm_docs.push(pretty::line());
+        arm_docs.push(pretty::str("throw new Error('Non-exhaustive match');"));
+        docs.push(pretty::concat([
+            pretty::str(format!("let {name};")),
+            pretty::line(),
+            pretty::str(format!("{label}: {{")),
+            pretty::nest(2, pretty::concat(arm_docs)),
+            pretty::line(),
+            pretty::str("}"),
+        ]));
     }
 }

@@ -7866,6 +7866,44 @@ export let handler(c: Context<unknown>) -> string = {
 }
 
 #[test]
+fn awaited_chain_probe_lowers_to_await_not_a_promise_property() {
+    use crate::interop::{DtsExport, TsType};
+    use std::collections::HashMap;
+
+    let program = crate::parser::Parser::new(
+        r#"
+import trusted { Context } from "example"
+export async let handler(c: Context<unknown>) -> string = {
+    c.read() |> Promise.await
+}
+"#,
+    )
+    .parse_program()
+    .expect("parse");
+    let exports = vec![
+        DtsExport {
+            name: "Context".into(),
+            ts_type: TsType::Any,
+        },
+        DtsExport {
+            name: "__chain_await_Context$read".into(),
+            ts_type: TsType::Primitive("string".into()),
+        },
+    ];
+    let checker =
+        Checker::with_all_imports(HashMap::new(), HashMap::from([("example".into(), exports)]));
+    let (diagnostics, types, invalid, shadowed) = checker.check_full(&program);
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
+    let typed =
+        crate::checker::lower_to_typed(program, &types, &invalid, &shadowed, &HashMap::new());
+    let output = crate::codegen::Codegen::new().generate(&typed);
+    assert!(output.code.contains("await c.read()"), "{}", output.code);
+}
+
+#[test]
 fn chain_call_probe_resolves_per_literal_arg_tuple() {
     // Regression for #1352. When a handler calls `c.json(body, 201)`,
     // the fingerprinted `__chain_call_Context$json__<fp>` probe captures

@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use crate::checker::Type;
 use crate::parser::ast::{
     Arg, BinOp, ExprKind, ItemKind, JsxChild, JsxElementKind, JsxProp, TemplatePart, TypeExpr,
-    TypeExprKind, TypedArg, TypedExpr, TypedItem, TypedJsxElement, TypedProgram, UnaryOp,
+    TypeExprKind, TypedExpr, TypedItem, TypedJsxElement, TypedProgram, UnaryOp,
 };
 use crate::resolve::ResolvedImports;
 
@@ -223,27 +223,34 @@ fn position_agrees(resolved: &Type, declared: &Option<String>) -> bool {
 
 /// Expand a codegen template like `$0.map($1)` with actual arg strings.
 pub(crate) fn expand_codegen_template(template: &str, args: &[String]) -> String {
-    let mut result = template.to_string();
-    // Replace variadic placeholder ($..) with all args comma-separated
-    result = result.replace("$..", &args.join(", "));
-    // Replace in reverse order so $10 doesn't get matched by $1
-    for (i, arg) in args.iter().enumerate().rev() {
-        let placeholder = format!("${i}");
-        // If the arg contains a ternary and the template uses it with member access
-        // or call (e.g. `$0.filter(...)` or `$0[0]`), wrap in parens to avoid
-        // the ternary's false-branch binding to the member access.
-        let needs_parens = arg.contains(" ? ")
-            && result
-                .find(&placeholder)
-                .and_then(|pos| result.as_bytes().get(pos + placeholder.len()))
-                .is_some_and(|&ch| ch == b'.' || ch == b'[' || ch == b'(');
-        let replacement = if needs_parens {
-            format!("({arg})")
+    // Substitute only template tokens. A source string containing `$0` is data.
+    let mut result = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some((head, tail)) = rest.split_once('$') {
+        result.push_str(head);
+        if let Some(after) = tail.strip_prefix("..") {
+            result.push_str(&args.join(", "));
+            rest = after;
+            continue;
+        }
+        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+        let (index, after) = tail.split_at(digits);
+        if let Some(arg) = index.parse::<usize>().ok().and_then(|i| args.get(i)) {
+            let group = arg.contains(" ? ") && after.starts_with(['.', '[', '(']);
+            if group {
+                result.push('(');
+            }
+            result.push_str(arg);
+            if group {
+                result.push(')');
+            }
         } else {
-            arg.clone()
-        };
-        result = result.replace(&placeholder, &replacement);
+            result.push('$');
+            result.push_str(index);
+        }
+        rest = after;
     }
+    result.push_str(rest);
     result
 }
 
@@ -278,13 +285,6 @@ pub(crate) fn escape_string(s: &str) -> String {
         .replace('\n', "\\n")
         .replace('\r', "\\r")
         .replace('\t', "\\t")
-}
-
-pub(crate) fn has_placeholder_arg(args: &[TypedArg]) -> bool {
-    args.iter().any(|a| match a {
-        Arg::Positional(expr) => matches!(expr.kind, ExprKind::Placeholder),
-        Arg::Named { value, .. } => matches!(value.kind, ExprKind::Placeholder),
-    })
 }
 
 // ── Name Collection Passes ───────────────────────────────────────

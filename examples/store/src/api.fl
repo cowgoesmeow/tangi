@@ -3,7 +3,7 @@
 // parallel fetching. No Zod — the compiler generates
 // validators from the type definitions.
 
-import { Product, ProductId, Review, ApiError } from "./types"
+import { Product, ProductId, Review, ApiError, NetworkError } from "./types"
 
 // ── Response types for parsing ─────────────────────────
 
@@ -33,14 +33,30 @@ export type CategoryResponse = {
     name: string,
 }
 
+let requestError(error: Error) -> ApiError = {
+    ApiError.Network(NetworkError.RequestFailed(message: error.message))
+}
+
+let parseError(error: Error) -> ApiError = {
+    ApiError.ParseError(message: error.message)
+}
+
+async let getJson(url: string) -> Result<unknown, ApiError> = {
+    Http.get(url)
+        |> Promise.await
+        |> Result.mapErr(requestError)?
+        |> Http.json
+        |> Promise.await
+        |> Result.mapErr(parseError)
+}
+
 // ── Single product fetch ───────────────────────────────
 
 export async let fetchProduct(id: ProductId) -> Result<(Product, Array<Review>), ApiError> = {
-    let data = Http.get(`https://dummyjson.com/products/${id}`)
+    let data = getJson(`https://dummyjson.com/products/${id}`)
         |> Promise.await?
-        |> Http.json
-        |> Promise.await?
-        |> parse<ProductDetailResponse>?
+        |> parse<ProductDetailResponse>
+        |> Result.mapErr(parseError)?
 
     let product = Product {
         id: ProductId(data.id),
@@ -74,11 +90,10 @@ export async let fetchProducts(
         (_, q) -> `https://dummyjson.com/products/search?q=${q}&limit=${limit}&skip=${skip}`,
     }
 
-    let data = Http.get(url)
+    let data = getJson(url)
         |> Promise.await?
-        |> Http.json
-        |> Promise.await?
-        |> parse<ProductListResponse>?
+        |> parse<ProductListResponse>
+        |> Result.mapErr(parseError)?
 
     Ok((data.products, data.total))
 }
@@ -86,11 +101,10 @@ export async let fetchProducts(
 // ── Categories ─────────────────────────────────────────
 
 export async let fetchCategories() -> Result<Array<CategoryResponse>, ApiError> = {
-    let data = Http.get("https://dummyjson.com/products/categories")
+    let data = getJson("https://dummyjson.com/products/categories")
         |> Promise.await?
-        |> Http.json
-        |> Promise.await?
-        |> parse<Array<CategoryResponse>>?
+        |> parse<Array<CategoryResponse>>
+        |> Result.mapErr(parseError)?
 
     Ok(data)
 }

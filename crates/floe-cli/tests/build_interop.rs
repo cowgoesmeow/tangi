@@ -7,6 +7,8 @@ use std::process::{Command, Output};
 
 #[path = "build_interop/effects.rs"]
 mod effects;
+#[path = "build_interop/returns.rs"]
+mod returns;
 #[path = "build_interop/semantics.rs"]
 mod semantics;
 #[path = "build_interop/values.rs"]
@@ -196,7 +198,7 @@ const RECORDER: &str = "export const calls: number[] = [];\n\
     export function record(n: number): number { calls.push(n); return n; }\n";
 
 #[test]
-fn known_guarded_match_repeats_its_subject() {
+fn guarded_match_evaluates_its_subject_once() {
     let dir = fixture(&[
         ("counter.ts", RECORDER),
         (
@@ -221,7 +223,76 @@ export let pick() -> number = {
         import { calls } from './counter';
         console.log(JSON.stringify([pick(), calls]));",
     );
-    contract(result.trim(), "[5,[4]]", "[5,[4,4,4,4]]");
+    assert_eq!(result.trim(), "[5,[4]]");
+}
+
+#[test]
+fn match_guards_keep_bindings_scoped_and_subject_effects_once() {
+    let dir = fixture(&[
+        ("counter.ts", RECORDER),
+        (
+            "main.fl",
+            r#"import trusted { record } from "./counter"
+type Choice = | Hit(number) | Miss(number)
+export let scoped() -> number = {
+    let n = 20
+    match Hit(record(4)) {
+        Hit(n) when record(n) < 0 -> 0,
+        _ when record(n) > 0 -> n,
+        _ -> -1,
+    }
+}
+export let wildcard() -> number = {
+    match record(7) { _ -> 9 }
+}
+export let ranges() -> number = {
+    match record(3) { 1..5 -> 8, _ -> 0 }
+}
+export let shadow(n: number) -> number = {
+    match n { n -> n + 1 }
+}
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        "import { scoped, wildcard, ranges, shadow } from './main';
+        import { calls } from './counter';
+        console.log(JSON.stringify([[scoped(), wildcard(), ranges(), shadow(10)], calls]));",
+    );
+    assert_eq!(result.trim(), "[[20,9,8,11],[4,4,20,7,3]]");
+}
+
+#[test]
+fn match_guards_preserve_async_subject_guard_and_fallthrough() {
+    let dir = fixture(&[
+        (
+            "counter.ts",
+            "export const calls: number[] = [];\n\
+             export async function later(n: number): Promise<number> { calls.push(n); return n; }\n",
+        ),
+        (
+            "main.fl",
+            r#"import trusted { later } from "./counter"
+export async let pick() -> number = {
+    let n = 20
+    match (later(4) |> await) {
+        n when (later(n) |> await) < 0 -> 0,
+        _ -> later(n) |> await,
+    }
+}
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        "import { pick } from './main';
+        import { calls } from './counter';
+        pick().then(value => console.log(JSON.stringify([value, calls])));",
+    );
+    assert_eq!(result.trim(), "[20,[4,4,20]]");
 }
 
 #[test]

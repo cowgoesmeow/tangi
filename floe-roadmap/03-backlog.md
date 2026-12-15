@@ -59,11 +59,11 @@ Each task is intended to be a reviewable issue/PR or small PR series. P0 means r
 ## 06 — Semantic lowering (P0, 3–6 days)
 **Dependencies:** 04–05. **Areas:** desugar/lower/codegen.
 
-- [ ] Introduce structured lowered operations and hygienic temporaries.
-- [ ] Lower pipes, partial application, match/guards, early return, trait calls and interop plans.
-- [ ] Preserve evaluation order, side effects, async contexts and capture.
-- [ ] Add runtime tests for single scrutinee evaluation, rejected promises and nested short-circuiting.
-- [ ] Ensure lowering is target independent and preserves source spans.
+- [x] Introduce structured lowered operations and hygienic temporaries.
+- [x] Lower pipes, partial application, match/guards, early return, trait calls and interop plans.
+- [x] Preserve evaluation order, side effects, async contexts and capture.
+- [x] Add runtime tests for single scrutinee evaluation, rejected promises and nested short-circuiting.
+- [x] Ensure lowering is target independent and preserves source spans.
 
 **Done:** no unresolved high-level dispatch reaches backend; runtime fixtures pass. [#1497](https://github.com/floeorg/floe/issues/1497), [#1496](https://github.com/floeorg/floe/issues/1496), [#1541](https://github.com/floeorg/floe/issues/1541).
 

@@ -61,6 +61,7 @@ impl ForBlockFn {
 /// Borrowed by the generator — no cloning needed for sub-expressions.
 pub(crate) struct TypeContext {
     pub resolution: std::sync::Arc<crate::hir::Resolution>,
+    pub lowering: crate::lowering::Lowering,
     pub stdlib: StdlibRegistry,
     /// Every union variant in the file: `variant_name` → (union name, field
     /// names). An empty field list marks a unit variant.
@@ -100,6 +101,7 @@ impl TypeContext {
     ) -> Self {
         let mut ctx = Self {
             resolution: program.resolution.clone(),
+            lowering: crate::lowering::Lowering::new(program),
             stdlib: StdlibRegistry::new(),
             variant_info: HashMap::new(),
             type_defs: HashMap::new(),
@@ -299,7 +301,6 @@ pub(crate) struct TypeScriptGenerator<'a> {
     /// the two files carry different items and only one may need the
     /// import.
     pub(super) wrote_jsx_element: bool,
-    pub(super) unwrap_counter: usize,
     /// Types whose `{T}__make` factory has already been emitted, so
     /// subsequent trait-impl for-blocks for the same type don't re-emit it.
     pub(super) emitted_factories: HashSet<String>,
@@ -319,7 +320,6 @@ impl<'a> TypeScriptGenerator<'a> {
             needs_deep_equal: false,
             has_jsx: false,
             wrote_jsx_element: false,
-            unwrap_counter: 0,
             emitted_factories: HashSet::new(),
             diagnostics: Vec::new(),
             reported_unemittable: HashSet::new(),

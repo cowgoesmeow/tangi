@@ -1,229 +1,234 @@
-use crate::parser::ast::{Arg, ExprKind, TypedArg, TypedExpr};
+use crate::checker::Type;
+use crate::lowering::{Input, Invocation, Target, value};
+use crate::parser::ast::{ExprKind, TypedArg, TypedExpr, TypedTypeExpr};
 use crate::pretty::{self, Document};
 
-use super::super::has_placeholder_arg;
 use super::generator::TypeScriptGenerator;
 
-impl<'a> TypeScriptGenerator<'a> {
-    // ── Pipe Lowering ────────────────────────────────────────────
-
-    pub(super) fn try_emit_stdlib_call(
-        &mut self,
-        callee: &TypedExpr,
-        args: &[TypedArg],
-    ) -> Option<String> {
-        let dispatch = self.ctx.resolution.dispatch.get(&callee.id)?;
-        if !dispatch.stdlib {
-            return None;
-        }
-        let template = self
-            .ctx
-            .stdlib
-            .lookup(&dispatch.receiver, &dispatch.method)?
-            .codegen;
-        let arg_strings = self.emit_arg_strings(args);
-        Some(self.apply_stdlib_template(template, &arg_strings))
+// `$` cannot occur in a source binding. Each capture has its own lexical scope.
+fn name(input: Input) -> String {
+    match input {
+        Input::Pipe => "$pipe".into(),
+        Input::Callee => "$fn".into(),
+        Input::Argument(i) => format!("$arg{i}"),
+        Input::Hole(i) => format!("$hole{i}"),
+        Input::Default => "undefined".into(),
     }
+}
 
-    fn try_emit_stdlib_pipe(
-        &mut self,
-        left: &TypedExpr,
-        callee: &TypedExpr,
-        extra_args: &[TypedArg],
-    ) -> Option<String> {
-        let dispatch = self.ctx.resolution.dispatch.get(&callee.id)?;
-        if !dispatch.stdlib {
-            return None;
+fn separated(docs: impl IntoIterator<Item = Document>) -> Document {
+    let mut result = Vec::new();
+    for doc in docs {
+        if !result.is_empty() {
+            result.push(pretty::str(", "));
         }
-        let template = self
-            .ctx
-            .stdlib
-            .lookup(&dispatch.receiver, &dispatch.method)?
-            .codegen;
-        let left_str = self.emit_expr_string(left);
-        let mut arg_strings = vec![left_str];
-        arg_strings.extend(self.emit_arg_strings(extra_args));
-        Some(self.apply_stdlib_template(template, &arg_strings))
+        result.push(doc);
     }
+    pretty::concat(result)
+}
 
-    fn for_block_fn_for(&self, callee: &TypedExpr) -> Option<String> {
-        let dispatch = self.ctx.resolution.dispatch.get(&callee.id)?;
-        if dispatch.stdlib || dispatch.trait_name.is_some() {
-            return None;
+/// Only inline an eager binding when the template evaluates every operand
+/// once in order, outside any callback, branch or short-circuit expression.
+fn linear(template: &str, count: usize) -> bool {
+    if template.contains("$..") {
+        return true;
+    }
+    let mut rest = template;
+    for i in 0..count {
+        let Some((head, tail)) = rest.split_once('$') else {
+            return false;
+        };
+        if ["=>", "?", "&&", "||"].iter().any(|op| head.contains(op)) {
+            return false;
         }
-        let entry = self
-            .ctx
-            .for_block_fns
-            .get(&(dispatch.receiver.clone(), dispatch.method.clone()))?;
-        Some(entry.emitted_name(&self.import_aliases))
+        let Some(next) = tail.strip_prefix(&i.to_string()) else {
+            return false;
+        };
+        rest = next;
     }
+    !rest.contains('$')
+}
 
-    fn try_emit_for_block_pipe(
-        &mut self,
-        left: &TypedExpr,
-        callee: &TypedExpr,
-        args: &[TypedArg],
-    ) -> Option<Document> {
-        let name = self.for_block_fn_for(callee)?;
-        let mut docs = vec![pretty::str(&name), pretty::str("(")];
-        docs.push(self.emit_expr(left));
-        if !args.is_empty() {
-            docs.push(pretty::str(", "));
-            docs.push(self.emit_args(args));
-        }
-        docs.push(pretty::str(")"));
-        Some(pretty::concat(docs))
-    }
-
-    fn try_emit_trait_bounded_pipe(
-        &mut self,
-        left: &TypedExpr,
-        callee: &TypedExpr,
-        args: &[TypedArg],
-    ) -> Option<Document> {
-        let dispatch = self.ctx.resolution.dispatch.get(&callee.id)?;
-        dispatch.trait_name.as_ref()?;
-        Some(pretty::concat([
-            self.emit_expr(left),
-            pretty::str("."),
-            pretty::str(&dispatch.method),
-            pretty::str("("),
-            self.emit_args(args),
-            pretty::str(")"),
-        ]))
+impl TypeScriptGenerator<'_> {
+    pub(super) fn emit_pipe(&mut self, left: &TypedExpr, right: &TypedExpr) -> Document {
+        self.emit_invocation(right, Some(left))
     }
 
     #[allow(clippy::too_many_lines)]
-    pub(super) fn emit_pipe(&mut self, left: &TypedExpr, right: &TypedExpr) -> Document {
-        match &right.kind {
+    pub(super) fn emit_invocation(
+        &mut self,
+        stage: &TypedExpr,
+        pipe: Option<&TypedExpr>,
+    ) -> Document {
+        let ctx = self.ctx;
+        let synthetic;
+        let plan = if let Some(plan) = ctx.lowering.calls.get(&stage.id) {
+            plan
+        } else {
+            // Imported default expressions carry no local expression IDs.
+            synthetic = Invocation::lower(&ctx.resolution, stage, pipe);
+            &synthetic
+        };
+        debug_assert_eq!(stage.span, plan.span);
+        let (callee, types, args): (_, &[TypedTypeExpr], &[TypedArg]) = match &stage.kind {
             ExprKind::Call {
                 callee,
                 type_args,
                 args,
-            } if !has_placeholder_arg(args) => {
-                if let Some(output) = self.try_emit_stdlib_pipe(left, callee, args) {
-                    return pretty::str(output);
-                }
-                if let Some(doc) = self.try_emit_trait_bounded_pipe(left, callee, args) {
-                    return doc;
-                }
-                if let Some(doc) = self.try_emit_for_block_pipe(left, callee, args) {
-                    return doc;
-                }
-                // Fall through to normal call
-                let callee_alias = if let ExprKind::Identifier(name) = &callee.kind {
-                    self.import_aliases.get(name.as_str()).cloned()
-                } else {
-                    None
-                };
-                let callee_doc = if let Some(alias) = callee_alias {
-                    pretty::str(alias)
-                } else {
-                    self.emit_expr(callee)
-                };
-                let mut docs = vec![callee_doc, self.emit_type_args(type_args), pretty::str("(")];
-                docs.push(self.emit_expr(left));
-                if !args.is_empty() {
-                    docs.push(pretty::str(", "));
-                    docs.push(self.emit_args(args));
-                }
-                docs.push(pretty::str(")"));
-                pretty::concat(docs)
+            } => (callee.as_ref(), type_args, args),
+            ExprKind::Parse { type_arg, .. } if plan.target == Target::Parse => {
+                return self.emit_parse(type_arg, pipe.expect("parse stage input"), &stage.ty);
             }
-            ExprKind::Member { .. } => {
-                if let Some(output) = self.try_emit_stdlib_pipe(left, right, &[]) {
-                    return pretty::str(output);
-                }
-                if let Some(doc) = self.try_emit_for_block_pipe(left, right, &[]) {
-                    return doc;
-                }
-                pretty::concat([
-                    self.emit_expr(right),
-                    pretty::str("("),
-                    self.emit_expr(left),
-                    pretty::str(")"),
-                ])
+            _ => (stage, &[], &[]),
+        };
+        let template = (plan.target == Target::Intrinsic).then(|| {
+            let dispatch = &ctx.resolution.dispatch[&callee.id];
+            ctx.stdlib
+                .lookup(&dispatch.receiver, &dispatch.method)
+                .expect("checked intrinsic")
+                .codegen
+        });
+        let partial = plan.slots.iter().any(|slot| matches!(slot, Input::Hole(_)));
+        let bindings = if !partial
+            && !plan.bindings.is_empty()
+            && (pipe.is_none()
+                || (plan.slots.first() == Some(&Input::Pipe)
+                    && !plan.slots[1..].contains(&Input::Pipe)))
+            && template.is_some_and(|t| linear(t, plan.slots.len()))
+        {
+            &[][..]
+        } else {
+            plan.bindings.as_slice()
+        };
+        let mut operand = |input: Input, capture: bool| {
+            if !capture && bindings.contains(&input) {
+                return pretty::str(name(input));
             }
-            ExprKind::Call {
-                callee,
-                type_args,
-                args,
-            } if has_placeholder_arg(args) => {
-                let mut docs = vec![
-                    self.emit_expr(callee),
-                    self.emit_type_args(type_args),
-                    pretty::str("("),
-                ];
-                for (i, arg) in args.iter().enumerate() {
-                    if i > 0 {
-                        docs.push(pretty::str(", "));
-                    }
-                    match arg {
-                        Arg::Positional(expr) if matches!(expr.kind, ExprKind::Placeholder) => {
-                            docs.push(self.emit_expr(left));
-                        }
-                        Arg::Positional(expr) => docs.push(self.emit_expr(expr)),
-                        Arg::Named { value, .. } => {
-                            if matches!(value.kind, ExprKind::Placeholder) {
-                                docs.push(self.emit_expr(left));
-                            } else {
-                                docs.push(self.emit_expr(value));
-                            }
-                        }
-                    }
-                }
-                docs.push(pretty::str(")"));
-                pretty::concat(docs)
+            match input {
+                Input::Pipe => self.emit_expr(pipe.expect("lowered pipe input")),
+                Input::Callee => self.emit_callable(plan.target, callee, types, capture),
+                Input::Argument(i) => self.emit_expr(value(&args[i])),
+                Input::Hole(_) | Input::Default => pretty::str(name(input)),
             }
-            ExprKind::Parse { type_arg, value } if matches!(value.kind, ExprKind::Placeholder) => {
-                // Carry the type the checker gave `parse<T>` onto the
-                // rebuilt node. `emit_parse` reads it to decide what to
-                // validate, so a synthetic `Unknown` here would emit no
-                // checks at all. See #1521.
-                let substituted = TypedExpr::synthetic_with_type(
-                    ExprKind::Parse {
-                        type_arg: type_arg.clone(),
-                        value: Box::new(left.clone()),
-                    },
-                    right.ty.clone(),
-                    right.span,
-                );
-                self.emit_expr(&substituted)
-            }
-            ExprKind::Identifier(name) => {
-                if let Some(output) = self.try_emit_stdlib_pipe(left, right, &[]) {
-                    return pretty::str(output);
-                }
-                if let Some(doc) = self.try_emit_trait_bounded_pipe(left, right, &[]) {
-                    return doc;
-                }
-                if let Some(mangled) = self.for_block_fn_for(right) {
-                    return pretty::concat([
-                        pretty::str(&mangled),
-                        pretty::str("("),
-                        self.emit_expr(left),
-                        pretty::str(")"),
-                    ]);
-                }
-                let alias = self.import_aliases.get(name.as_str()).cloned();
-                let callee_doc = if let Some(alias) = alias {
-                    pretty::str(alias)
-                } else {
-                    self.emit_expr(right)
-                };
-                pretty::concat([
-                    callee_doc,
-                    pretty::str("("),
-                    self.emit_expr(left),
-                    pretty::str(")"),
-                ])
-            }
-            _ => pretty::concat([
-                self.emit_expr(right),
-                pretty::str("("),
-                self.emit_expr(left),
-                pretty::str(")"),
-            ]),
+        };
+        let mut docs = Vec::new();
+        if !bindings.is_empty() {
+            // Pass values *into* the scope so awaits, short-circuits and nested
+            // calls stay in their original context. The tuple keeps TS inference.
+            docs.push(pretty::str(
+                "(<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([",
+            ));
+            docs.push(separated(bindings.iter().map(|b| operand(*b, true))));
+            docs.push(pretty::str("], ("));
+            docs.push(separated(bindings.iter().map(|b| pretty::str(name(*b)))));
+            docs.push(pretty::str(") => ("));
         }
+        if partial {
+            docs.push(pretty::str("("));
+            let mut holes: Vec<_> = plan
+                .slots
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, input)| match input {
+                    Input::Hole(i) => Some((*i, slot)),
+                    _ => None,
+                })
+                .collect();
+            holes.sort_unstable();
+            docs.push(separated(holes.iter().enumerate().map(
+                |(index, (i, slot))| {
+                    let ty = if bindings.contains(&Input::Callee) {
+                        format!("Parameters<typeof $fn>[{slot}]")
+                    } else if let Type::Function { params, .. } = stage.ty.as_ref() {
+                        params
+                            .get(index)
+                            .map_or_else(|| "unknown".into(), intrinsic_parameter)
+                    } else {
+                        "unknown".into()
+                    };
+                    pretty::str(format!("$hole{i}: {ty}"))
+                },
+            )));
+            docs.push(pretty::str(") => "));
+        }
+        let mut slots = plan.slots.iter().copied();
+        if let Some(template) = template {
+            let values = slots
+                .map(|s| Self::doc_to_string(&operand(s, false)))
+                .collect::<Vec<_>>();
+            docs.push(pretty::str(self.apply_stdlib_template(template, &values)));
+        } else {
+            if plan.target == Target::Trait {
+                let dispatch = &ctx.resolution.dispatch[&callee.id];
+                docs.push(operand(slots.next().expect("trait receiver"), false));
+                docs.push(pretty::str(format!(".{}", dispatch.method)));
+            } else {
+                docs.push(operand(Input::Callee, false));
+            }
+            docs.push(pretty::str("("));
+            docs.push(separated(slots.map(|s| operand(s, false))));
+            docs.push(pretty::str(")"));
+        }
+        if !bindings.is_empty() {
+            docs.push(pretty::str("))"));
+        }
+        pretty::concat(docs)
+    }
+
+    pub(super) fn emit_callable(
+        &mut self,
+        target: Target,
+        callee: &TypedExpr,
+        types: &[TypedTypeExpr],
+        capture: bool,
+    ) -> Document {
+        if let Target::Guarded { promise } = target {
+            return self.emit_boundary_ref(callee, types, promise);
+        }
+        let function = if target == Target::Static {
+            let d = &self.ctx.resolution.dispatch[&callee.id];
+            let key = (d.receiver.clone(), d.method.clone());
+            if let Some(entry) = self.ctx.for_block_fns.get(&key) {
+                pretty::str(entry.emitted_name(&self.import_aliases))
+            } else {
+                self.emit_expr(callee)
+            }
+        } else if capture && let ExprKind::Index { object, index } = &callee.kind {
+            pretty::concat([
+                pretty::str(
+                    "(<O, K extends keyof O, A extends unknown[], R>(o: O, key: K, get: (o: O, k: K) => (this: O, ...args: A) => R) => get(o, key).bind(o))(",
+                ),
+                self.emit_expr(object),
+                pretty::str(", "),
+                self.emit_expr(index),
+                pretty::str(", (o, k) => o[k])"),
+            ])
+        } else if capture && let ExprKind::Member { object, field } = &callee.kind {
+            pretty::concat([
+                pretty::str(
+                    "(<O, A extends unknown[], R>(o: O, get: (o: O) => (this: O, ...args: A) => R) => get(o).bind(o))(",
+                ),
+                self.emit_expr(object),
+                pretty::str(format!(", o => o.{field})")),
+            ])
+        } else if let ExprKind::Identifier(id) = &callee.kind
+            && let Some(alias) = self.import_aliases.get(id)
+        {
+            pretty::str(alias)
+        } else {
+            self.emit_expr(callee)
+        };
+        pretty::concat([function, self.emit_type_args(types)])
+    }
+}
+
+fn intrinsic_parameter(ty: &Type) -> String {
+    match ty {
+        Type::String => "string".into(),
+        Type::Number => "number".into(),
+        Type::Bool => "boolean".into(),
+        Type::Array(inner) => format!("Array<{}>", intrinsic_parameter(inner)),
+        Type::Named(name) => name.clone(),
+        _ => "unknown".into(),
     }
 }

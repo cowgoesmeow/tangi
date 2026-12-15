@@ -17,7 +17,74 @@ impl<'a> TypeScriptGenerator<'a> {
     // ── Match Lowering ───────────────────────────────────────────
 
     pub(super) fn emit_match(&mut self, subject: &TypedExpr, arms: &[TypedMatchArm]) -> Document {
-        self.emit_match_arms(subject, arms, 0)
+        let plan = self.ctx.lowering.matches.plan(subject.id);
+        let lowered_subject = plan.and_then(|plan| plan.subject.as_ref());
+        let scoped_arms = plan.is_some_and(|plan| plan.scoped_arms);
+        let reference = lowered_subject.unwrap_or(subject);
+        if scoped_arms {
+            return self.emit_scoped_match(subject, reference, arms, lowered_subject.is_some());
+        }
+        let body = self.emit_match_arms(reference, arms, 0);
+        if lowered_subject.is_none() {
+            return body;
+        }
+        let name = self.emit_expr_string(reference);
+        let value = self.emit_expr_string(subject);
+        let body = Self::doc_to_string(&body);
+        let prefix = if expr_contains_await(subject) || arms_contain_await(arms) {
+            "await (async () => {"
+        } else {
+            "(() => {"
+        };
+        pretty::str(format!(
+            "{prefix} const {name} = {value}; return {body}; }})()"
+        ))
+    }
+
+    fn emit_scoped_match(
+        &mut self,
+        original: &TypedExpr,
+        subject: &TypedExpr,
+        arms: &[TypedMatchArm],
+        capture_subject: bool,
+    ) -> Document {
+        let prefix = if expr_contains_await(original) || arms_contain_await(arms) {
+            "await (async () => { "
+        } else {
+            "(() => { "
+        };
+        let mut out = String::from(prefix);
+        let subject_str = self.emit_expr_string(subject);
+        if capture_subject {
+            out.push_str(&format!(
+                "const {subject_str} = {}; ",
+                self.emit_expr_string(original)
+            ));
+        }
+        for arm in arms {
+            let condition = self.emit_pattern_condition(subject, &arm.pattern);
+            out.push_str(&format!("if ({}) {{ ", Self::doc_to_string(&condition)));
+            for (name, access) in collect_bindings(
+                &subject_str,
+                &subject.ty,
+                &arm.pattern,
+                &self.ctx.variant_info,
+            ) {
+                out.push_str(&format!("const {name} = {access}; "));
+            }
+            if let Some(guard) = &arm.guard {
+                out.push_str(&format!("if ({}) {{ ", self.emit_expr_string(guard)));
+            }
+            self.append_match_body(&arm.body, &mut out);
+            if arm.guard.is_some() {
+                out.push_str("} ");
+            }
+            out.push_str("} ");
+        }
+        out.push_str("return ");
+        out.push_str(THROW_NON_EXHAUSTIVE);
+        out.push_str("; })()");
+        pretty::str(out)
     }
 
     fn emit_match_arms(
@@ -43,79 +110,6 @@ impl<'a> TypeScriptGenerator<'a> {
             return self.emit_match_body(subject, &arm.pattern, &arm.body);
         }
 
-        if let Some(guard) = &arm.guard {
-            let subject_str = self.emit_expr_string(subject);
-            let bindings = collect_bindings(
-                &subject_str,
-                &subject.ty,
-                &arm.pattern,
-                &self.ctx.variant_info,
-            );
-            let has_bindings = !bindings.is_empty();
-
-            if has_bindings {
-                let cond_doc = self.emit_pattern_condition(subject, &arm.pattern);
-                let guard_doc = self.emit_expr(guard);
-                let body_doc = self.emit_expr(&arm.body);
-                // Render the rest of the match once and reuse it for both the
-                // guard-fall-through and the pattern-miss branches — otherwise
-                // this is quadratic in arm count.
-                let next_doc = self.emit_match_arms(subject, arms, index + 1);
-
-                let mut binding_strs = String::new();
-                for (name, access) in &bindings {
-                    binding_strs.push_str(&format!("const {name} = {access}; "));
-                }
-
-                let guard_str = Self::doc_to_string(&guard_doc);
-                let body_str = Self::doc_to_string(&body_doc);
-                let next_str = Self::doc_to_string(&next_doc);
-
-                // The arrow holds the bindings, the guard, this arm's body and
-                // a copy of every later arm, so an `await` in any one of them
-                // lands inside the arrow. A plain arrow with an `await` in it
-                // is not TypeScript (glb #1499).
-                let has_await = expr_contains_await(subject)
-                    || expr_contains_await(guard)
-                    || expr_contains_await(&arm.body)
-                    || arms_contain_await(&arms[index + 1..]);
-                let prefix = if has_await {
-                    "await (async () => {"
-                } else {
-                    "(() => {"
-                };
-
-                return pretty::concat([
-                    cond_doc,
-                    pretty::str(format!(
-                        " ? {prefix} {binding_strs}if ({guard_str}) {{ return {body_str}; }} return {next_str}; }})()"
-                    )),
-                    pretty::str(format!(" : {next_str}")),
-                ]);
-            }
-
-            let is_trivial_pattern = matches!(
-                arm.pattern.kind,
-                PatternKind::Wildcard | PatternKind::Binding(_)
-            );
-
-            let mut docs = Vec::new();
-            if !is_trivial_pattern {
-                docs.push(self.emit_pattern_condition(subject, &arm.pattern));
-                docs.push(pretty::str(" && "));
-            }
-            docs.push(self.emit_expr(guard));
-            docs.push(pretty::str(" ? "));
-            docs.push(self.emit_match_body(subject, &arm.pattern, &arm.body));
-            docs.push(pretty::str(" : "));
-            if is_last {
-                docs.push(pretty::str(THROW_NON_EXHAUSTIVE));
-            } else {
-                docs.push(self.emit_match_arms(subject, arms, index + 1));
-            }
-            return pretty::concat(docs);
-        }
-
         let mut docs = vec![
             self.emit_pattern_condition(subject, &arm.pattern),
             pretty::str(" ? "),
@@ -131,7 +125,11 @@ impl<'a> TypeScriptGenerator<'a> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn emit_pattern_condition(&mut self, subject: &TypedExpr, pattern: &Pattern) -> Document {
+    pub(super) fn emit_pattern_condition(
+        &mut self,
+        subject: &TypedExpr,
+        pattern: &Pattern,
+    ) -> Document {
         match &pattern.kind {
             PatternKind::Literal(lit) => {
                 let needs_parens = matches!(
@@ -281,12 +279,12 @@ impl<'a> TypeScriptGenerator<'a> {
             } else {
                 "(() => {"
             };
-            let mut s = format!("{prefix} const _m = {subj_str}.match(/^");
+            let mut s = format!("{prefix} const $captures = {subj_str}.match(/^");
             append_string_pattern_regex_body(&mut s, segments);
             s.push_str("$/); ");
 
             for (i, name) in captures.iter().enumerate() {
-                s.push_str(&format!("const {} = _m![{}]; ", name, i + 1));
+                s.push_str(&format!("const {} = $captures![{}]; ", name, i + 1));
             }
 
             self.append_match_body(body, &mut s);
@@ -392,10 +390,6 @@ impl<'a> TypeScriptGenerator<'a> {
     }
 }
 
-/// True when any of these arms awaits, in its guard or in its body.
-///
-/// The guard-arm wrapper copies every later arm into its own arrow, so an
-/// `await` in a later arm decides whether that arrow is `async` (glb #1499).
 fn arms_contain_await(arms: &[TypedMatchArm]) -> bool {
     arms.iter().any(|arm| {
         expr_contains_await(&arm.body) || arm.guard.as_ref().is_some_and(expr_contains_await)
@@ -494,10 +488,21 @@ fn collect_bindings_inner(
                 bindings.push((name.clone(), rest_access));
             }
         }
-        PatternKind::StringPattern { .. }
-        | PatternKind::Wildcard
-        | PatternKind::Literal(_)
-        | PatternKind::Range { .. } => {}
+        PatternKind::StringPattern { segments } => {
+            let mut regex = String::new();
+            append_string_pattern_regex_body(&mut regex, segments);
+            let mut index = 0;
+            for segment in segments {
+                if let StringPatternSegment::Capture(name) = segment {
+                    index += 1;
+                    bindings.push((
+                        name.clone(),
+                        format!("{subject_str}.match(/^{regex}$/)![{index}]"),
+                    ));
+                }
+            }
+        }
+        PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Range { .. } => {}
     }
 }
 

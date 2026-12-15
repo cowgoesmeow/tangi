@@ -7,6 +7,21 @@ use super::{
 };
 use crate::type_layout;
 
+pub(super) fn is_hole(arg: &Arg) -> bool {
+    let (Arg::Positional(expr) | Arg::Named { value: expr, .. }) = arg;
+    matches!(expr.kind, ExprKind::Placeholder)
+}
+
+fn guarded_result(ty: Type) -> Type {
+    let error = Type::Named(type_layout::TYPE_ERROR.to_string());
+    match ty {
+        Type::Promise(inner) => {
+            Type::Promise(Arc::new(Type::result_of(inner.as_ref().clone(), error)))
+        }
+        _ => Type::result_of(ty, error),
+    }
+}
+
 /// Extract chain segments from an expression for chain probe lookup.
 /// `Identifier("db")` → `["db"]`
 /// `Member { Identifier("db"), "insert" }` → `["db", "insert"]`
@@ -146,12 +161,16 @@ impl Checker {
                 if Self::is_await_ref(right)
                     && let Some(awaited_ty) = self.lookup_awaited_chain_probe(left)
                 {
-                    // If the chain passes through untrusted imports, wrap the awaited
-                    // result in Result<T, Error> so the user explicitly handles failures
-                    // (match or `?`). Consistent with untrusted call semantics.
-                    if let ExprKind::Call { callee, .. } = &left.kind
-                        && self.is_callee_on_untrusted_foreign(callee)
+                    // A probe resolves the payload but must not bypass the await
+                    // operation or leave a thenable inside a synchronous Ok.
+                    self.record_dispatch(right.id, "Promise", "await", right.span, true, None);
+                    if let Some(call) = self.expr_types.resolution_mut().calls.get_mut(&left.id)
+                        && matches!(
+                            call.boundary,
+                            crate::hir::Boundary::Catch | crate::hir::Boundary::CatchPromise
+                        )
                     {
+                        call.boundary = crate::hir::Boundary::CatchPromise;
                         return Type::result_of(
                             awaited_ty,
                             Type::Named(type_layout::TYPE_ERROR.to_string()),
@@ -173,15 +192,30 @@ impl Checker {
                     self.is_untrusted_call(callee) || self.is_callee_on_untrusted_foreign(callee);
                 let piped = self.ctx.pipe_input_type.is_some();
                 let ret = self.check_call(callee, type_args, args, expr.span);
+                // A partial captures a callable; its effect belongs to the later
+                // invocation, not to creation of the closure.
+                if !piped
+                    && args.iter().any(is_hole)
+                    && let Type::Function {
+                        params,
+                        return_type,
+                        required_params,
+                    } = ret
+                {
+                    self.record_call(expr, callee, args, &return_type, is_untrusted, false);
+                    return Type::Function {
+                        params,
+                        return_type: if is_untrusted {
+                            Arc::new(guarded_result((*return_type).clone()))
+                        } else {
+                            return_type
+                        },
+                        required_params,
+                    };
+                }
                 self.record_call(expr, callee, args, &ret, is_untrusted, piped);
                 if is_untrusted {
-                    match &ret {
-                        Type::Promise(inner) => Type::Promise(Arc::new(Type::result_of(
-                            inner.as_ref().clone(),
-                            Type::Named(type_layout::TYPE_ERROR.to_string()),
-                        ))),
-                        _ => Type::result_of(ret, Type::Named(type_layout::TYPE_ERROR.to_string())),
-                    }
+                    guarded_result(ret)
                 } else {
                     ret
                 }
@@ -529,6 +563,27 @@ impl Checker {
                         "not inside a function",
                     );
                 }
+            }
+        }
+        if !self.ctx.inside_collect
+            && let Some(ret) = self.ctx.current_return_type.clone()
+            && (ret.is_result() || ret.is_option())
+        {
+            let compatible = if ty.is_result() && ret.is_result() {
+                match (ret.result_err(), ty.result_err()) {
+                    (Some(expected), Some(found)) => self.types_compatible(expected, found),
+                    _ => false,
+                }
+            } else {
+                ty.is_option() && ret.is_option()
+            };
+            if (ty.is_result() || ty.is_option()) && !compatible {
+                self.emit_error(
+                    format!("`?` cannot propagate `{ty}` from a function returning `{ret}`"),
+                    span,
+                    ErrorCode::InvalidTryOperator,
+                    "incompatible early return",
+                );
             }
         }
         // Unwrap the inner type
@@ -1011,6 +1066,19 @@ impl Checker {
                 "wrong number of arguments",
             );
 
+            if args.iter().any(is_hole) {
+                let params: Vec<_> = args
+                    .iter()
+                    .zip(&inst_params)
+                    .filter(|(arg, _)| is_hole(arg))
+                    .map(|(_, p)| p.deep_resolved())
+                    .collect();
+                return Type::Function {
+                    required_params: params.len(),
+                    params,
+                    return_type: Arc::new(inst_ret.deep_resolved()),
+                };
+            }
             return inst_ret.deep_resolved();
         }
 
@@ -1028,11 +1096,7 @@ impl Checker {
         // Detect placeholder args for partial application. Each `_` becomes
         // a parameter of the resulting function in left-to-right order —
         // `add3(_, 5, _)` lowers to `(a, c) => add3(a, 5, c)`.
-        let has_placeholder = args.iter().any(|a| match a {
-            Arg::Positional(e) | Arg::Named { value: e, .. } => {
-                matches!(e.kind, ExprKind::Placeholder)
-            }
-        });
+        let has_placeholder = args.iter().any(is_hole);
 
         let callee_ty = self.check_expr(callee);
         // Pass 1: check non-arrow args now. Arrow args are deferred (marked
@@ -1059,7 +1123,8 @@ impl Checker {
         // arg validation (same as the Foreign-member branch below): the probe
         // captures `.field(null! as any)`, so arg-vs-param checks would be
         // against `any` anyway.
-        if let ExprKind::Member { object, field } = &callee.kind
+        if !(has_placeholder && piped_ty_was_none)
+            && let ExprKind::Member { object, field } = &callee.kind
             && let Some(ty) = self.lookup_chain_call_probe(callee.id, object, field, args)
         {
             return ty;
@@ -1251,17 +1316,32 @@ impl Checker {
                     return_type.as_ref().clone()
                 };
 
+                let param_offset = piped_prefix;
+                let source_slots = if args.iter().any(|arg| matches!(arg, Arg::Named { .. })) {
+                    self.argument_slots.get(&callee.id).map(|slots| {
+                        let mut indices = (0..arg_types.len()).collect::<Vec<_>>();
+                        for (slot, arg) in slots.iter().enumerate() {
+                            if let crate::hir::Argument::Source(index) = arg {
+                                indices[index + param_offset] = slot;
+                            }
+                        }
+                        indices
+                    })
+                } else {
+                    None
+                };
+                let param_at =
+                    |i: usize| params.get(source_slots.as_ref().map_or(i, |slots| slots[i]));
                 if has_placeholder && piped_ty_was_none {
                     // Partial application: type-check non-placeholder args, return function
-                    for (i, (arg_ty, param_ty)) in arg_types.iter().zip(params.iter()).enumerate() {
-                        let is_placeholder = match &args[i] {
-                            Arg::Positional(e) | Arg::Named { value: e, .. } => {
-                                matches!(e.kind, ExprKind::Placeholder)
-                            }
-                        };
-                        if is_placeholder {
+                    for (i, arg_ty) in arg_types.iter().enumerate() {
+                        if is_hole(&args[i]) {
                             continue;
                         }
+                        let Some(param_ty) = param_at(i) else {
+                            continue;
+                        };
+                        let _ = unify::unify(param_ty, arg_ty);
                         if !self.types_compatible(param_ty, arg_ty) {
                             let (msg, label) = self.type_mismatch_detail(param_ty, arg_ty);
                             self.emit_error(
@@ -1276,46 +1356,20 @@ impl Checker {
                     let placeholder_param_types: Vec<Type> = args
                         .iter()
                         .enumerate()
-                        .filter_map(|(i, arg)| {
-                            let is_placeholder = match arg {
-                                Arg::Positional(e) | Arg::Named { value: e, .. } => {
-                                    matches!(e.kind, ExprKind::Placeholder)
-                                }
-                            };
-                            if is_placeholder {
-                                params.get(i).cloned()
-                            } else {
-                                None
-                            }
-                        })
+                        .filter(|(_, arg)| is_hole(arg))
+                        .filter_map(|(i, _)| param_at(i).map(Type::deep_resolved))
                         .collect();
 
                     let required_params = placeholder_param_types.len();
                     Type::Function {
                         params: placeholder_param_types,
-                        return_type: Arc::new(return_type),
+                        return_type: Arc::new(return_type.deep_resolved()),
                         required_params,
                     }
                 } else {
                     // Resolve dot shorthand args against expected function params.
                     // `.field` becomes `(x) => x.field` when the expected param is a function.
                     // When a piped arg is prepended, args are offset by 1 in arg_types/params.
-                    let param_offset = piped_prefix;
-                    let source_slots = if args.iter().any(|arg| matches!(arg, Arg::Named { .. })) {
-                        self.argument_slots.get(&callee.id).map(|slots| {
-                            let mut indices = (0..arg_types.len()).collect::<Vec<_>>();
-                            for (slot, arg) in slots.iter().enumerate() {
-                                if let crate::hir::Argument::Source(index) = arg {
-                                    indices[index + param_offset] = slot;
-                                }
-                            }
-                            indices
-                        })
-                    } else {
-                        None
-                    };
-                    let param_at =
-                        |i: usize| params.get(source_slots.as_ref().map_or(i, |slots| slots[i]));
                     for (i, arg) in args.iter().enumerate() {
                         let e = match arg {
                             Arg::Positional(e) | Arg::Named { value: e, .. } => e,
@@ -2478,7 +2532,14 @@ impl Checker {
                             required_params,
                         }),
                     );
-                    return inst_ret.deep_resolved();
+                    let result = inst_ret.deep_resolved();
+                    let untrusted = self.is_untrusted_call(right);
+                    self.record_call(right, right, &[], &result, untrusted, true);
+                    return if untrusted {
+                        guarded_result(result)
+                    } else {
+                        result
+                    };
                 }
                 // Unknown/Error types: don't error (not enough info or error already emitted)
                 Type::Unknown | Type::Error | Type::Var(_) => {}
@@ -2522,10 +2583,11 @@ impl Checker {
             &mut self.next_var,
         );
 
-        // Unify the first param with the piped-in type so type vars pick up
-        // the piped-in type's shape (e.g. Array<T> unified with Array<Todo>
-        // binds T → Todo).
-        if let Some(first_param) = inst_params.first() {
+        // Explicit holes replace their slots; only an implicit pipe adds a slot.
+        let prefix = usize::from(!call_args.iter().any(is_hole));
+        if prefix == 1
+            && let Some(first_param) = inst_params.first()
+        {
             let unified = unify::unify(first_param, left_ty).is_ok();
             if !unified && !self.types_compatible(&first_param.resolved(), left_ty) {
                 let resolved_first = first_param.resolved();
@@ -2557,7 +2619,22 @@ impl Checker {
             // Hints for lambda args: if the matching inst param is a
             // Function, pre-populate lambda_param_hints so the inner
             // params know their types.
-            let inst_param = inst_params.get(i + 1).cloned();
+            let inst_param = inst_params.get(i + prefix).cloned();
+            if is_hole(arg) {
+                if let Some(param) = inst_param
+                    && unify::unify(&param, left_ty).is_err()
+                    && !self.types_compatible(&param.resolved(), left_ty)
+                {
+                    let (msg, label) = self.type_mismatch_detail(&param.resolved(), left_ty);
+                    self.emit_error(
+                        format!("argument {} to `{display_name}`: {msg}", i + 1),
+                        e.span,
+                        ErrorCode::TypeMismatch,
+                        label,
+                    );
+                }
+                continue;
+            }
             if matches!(e.kind, ExprKind::Arrow { .. })
                 && let Some(p) = &inst_param
                 && let Type::Function { params, .. } = p.resolved()
@@ -2584,11 +2661,10 @@ impl Checker {
             let _ = unify::unify(&return_type, actual_ret);
         }
 
-        // The piped value is argument 1, so a pipe supplies `1 + call_args.len()`.
         self.check_stdlib_arity(
             display_name,
             stdlib_fn.params.len(),
-            1 + call_args.len(),
+            prefix + call_args.len(),
             stdlib_fn.is_variadic(),
             right.span,
             "the piped value counts as argument 1",

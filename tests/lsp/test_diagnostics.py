@@ -102,6 +102,18 @@ def test_floe_keyword_binding_errors(lsp):
     assert "keyword in Floe" in message, f"Error should say Floe reserves it, got: {message}"
 
 
+def test_named_partial_keeps_hole_types_in_source_order(lsp):
+    source = """
+let pick(first: string, second: number, last: boolean) -> number = { second }
+let f = pick(last: _, second: 2, first: _)
+let valid = f(true, "ok")
+let invalid = f("wrong", false)
+"""
+    result = open_doc(lsp, URI, source)
+    assert result.errors
+    assert {e["range"]["start"]["line"] for e in result.errors} == {4}, result.errors
+
+
 def test_stdlib_pipe_extra_argument_errors(lsp):
     """`[3, 1, 2] |> Array.sort(cmp)` should report the wrong arity (#1492)."""
     result = open_doc(lsp, URI, F.STDLIB_PIPE_EXTRA_ARG)

@@ -1,6 +1,5 @@
 ---
 source: crates/floe-core/tests/snapshot_codegen.rs
-assertion_line: 115
 expression: output
 ---
 function add(a: number, b: number): number {
@@ -15,6 +14,6 @@ function map(arr: Array<number>, f: (_p0: number) => number): Array<number> {
   return arr;
 }
 
-const _addTen = (_x) => add(10, _x);
+const _addTen = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([add], ($fn) => (($hole1: Parameters<typeof $fn>[1]) => $fn(10, $hole1)));
 
-const _items = map([1, 2, 3], (_x) => multiply(_x, 2));
+const _items = map([1, 2, 3], (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([multiply], ($fn) => (($hole0: Parameters<typeof $fn>[0]) => $fn($hole0, 2))));

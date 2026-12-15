@@ -1,6 +1,6 @@
 # Floe stabilization tasks
 
-**Current focus:** Task 06 · semantic lowering. Base development on `dev`; reserve `main` for releases.
+**Current focus:** Task 07 · Oxc backend. Base development on `dev`; reserve `main` for releases.
 
 Use this file for progress, the [backlog](03-backlog.md) for scope, and the [release checklist](04-verification.md) for sign-off. Check a box only when its exit criteria pass. Append the revision and a link to the test run, report or decision beside the completed item. For blocked work, note the blocker and next action instead.
 
@@ -11,7 +11,7 @@ Use this file for progress, the [backlog](03-backlog.md) for scope, and the [rel
 - [x] **03 · Checker decision** — [ADR-001 approved](../experiments/tsrs-interop/results/ADR-001.md). Floe owns native semantics; TSRS resolves foreign expressions.
 - [x] **04 · Supported semantics and ABI** — [specification and fixtures](../docs/spec/semantics.md). Revisit erased Option at final sign-off. Compiler conformance remains a release gate.
 - [x] **05 · Resolved typed HIR** — checker-selected identities, calls and boundary plans on the typed program.
-- [ ] **06 · Semantic lowering** — after 04–05. Prove evaluation order, single evaluation, capture and error propagation at runtime.
+- [x] **06 · Semantic lowering** — proved evaluation order, single evaluation, capture and error propagation at runtime.
 - [ ] **07 · Oxc backend** — E5 can start after pinning dependencies; migrate after 05–06. Require strict TS, runtime parity and mapped stack traces before retiring legacy emission.
 - [ ] **08 · Foreign interop and module graph** — after 03–05, with 07 for end-to-end checks. Validate real packages and distinguish type resolution from runtime paths.
 - [ ] **09 · Bidirectional ABI and deterministic builds** — after 04 and 06–08. Run a mixed consumer on Node and Bun with matching JS and declarations, no compiler dependency or stale output.
@@ -99,7 +99,7 @@ Local snapshot `56ed736be13b`, [CLI interop fixtures](../crates/floe-cli/tests/b
 
 Issue index: match [#1497](https://github.com/floeorg/floe/issues/1497), builtin collision [#1534](https://github.com/floeorg/floe/issues/1534), untrusted wrapper [#1517](https://github.com/floeorg/floe/issues/1517), pipe arguments [#1505](https://github.com/floeorg/floe/issues/1505), recursive alias [#1523](https://github.com/floeorg/floe/issues/1523). Track the namespace checker rejection locally as **01d-namespace**; [#1589](https://github.com/floeorg/floe/issues/1589) concerns emission after checking.
 
-- [x] **Match — reproduced.** `known_guarded_match_repeats_its_subject`: the later guard selects `5`, but the counter records `[4,4,4,4]` instead of `[4]`.
+- [x] **Match — fixed in Task 06.** `guarded_match_evaluates_its_subject_once` selects `5` and records `[4]` instead of `[4,4,4,4]`.
 - [x] **Constructor collision — reproduced for builtins.** `same_named_variants_keep_their_payloads_across_modules` passes: two `Item` variants preserve `(3,5)` and `"hi"`; builtin `Ok(11)` retains the Result layout. `known_user_ok_constructor_is_mistaken_for_builtin_result` rejects `Left.Ok(3,5)` with E001 (`Result<number, unknown>` instead of `Left`).
 - [x] **Untrusted wrapper — reproduced.** `known_untrusted_calls_leak_values_throws_and_rejections`: strict `tsc` reports TS2322 twice. Running the isolated JS shows raw `2`, a synchronous throw and a rejected promise instead of Results. Each argument runs once and the trusted control propagates its throw. Task 04 must settle error normalization and the async Result boundary.
 - [x] **Namespace call — reproduced.** `known_namespace_member_is_not_callable`: the direct TS import gives `MathBox.double(4): number` and runs to `8`. Floe reports unknown `double` (E051, then E059); no binding is emitted, so the Floe runtime check cannot run.
@@ -158,3 +158,14 @@ Base `d4a42db2`. [Resolution data](../crates/floe-core/src/hir.rs) · [call sele
 - [x] Exercise name collisions, label order, default scope, generic rest calls and untrusted throws/rejections. `bun run verify`: 91 passed; emitted diagnostics unchanged at 25. Core and codegen: 1,975 passed. LSP: 297 passed.
 
 Strict probe: **14 passed, 8 failed** across 22 selected contracts. Nested and unit Option annotations are now rejected and untrusted calls satisfy the effects contract. Task 06 starts with the three evaluation failures: guarded subjects, partial captures and argument order. The other release blockers are `Array.take` count checking, Option absence equality and three validation cases from Task 04.
+
+## Task 06 · Semantic lowering
+
+Base `0118e8f2`. [Call plans](../crates/floe-core/src/lowering.rs) · [matches](../crates/floe-core/src/lowering/matches.rs) · [early returns](../crates/floe-core/src/lowering/returns.rs).
+
+- [x] Separate source evaluation from parameter placement. Capture supplied expressions once, keep holes in source order and preserve the selected receiver, trait and foreign boundary.
+- [x] Evaluate each match subject once. Keep bindings local to the arm and run guards in order. Preserve source spans and use temporary names outside Floe’s identifier syntax.
+- [x] Make `?` return the first `Err` or `None` from the enclosing function without throwing. Keep lazy branches lazy and `collect` failures local. Reject incompatible `?` with E005; the store now maps request and parse errors to `ApiError`.
+- [x] Core and codegen: 1,972 passed. LSP: 298 passed. `bun run verify`: 103 passed. Lowered the emitted TypeScript diagnostic allowance from 25 to 10.
+
+Strict probe: **29 passed, 5 failed** across 34 selected contracts. The remaining release blockers are `Array.take` count checking, Option absence equality, and validation of literal membership, nested nominal fields/cycles and function signatures. Task 07 starts with an Oxc vertical slice; compare strict TypeScript, runtime results and source locations against these fixtures.
