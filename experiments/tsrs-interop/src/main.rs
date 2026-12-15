@@ -1,4 +1,7 @@
 mod benchmark;
+mod comparison;
+mod corpus;
+mod foreign;
 mod session;
 mod types;
 mod virtual_files;
@@ -28,6 +31,20 @@ fn main() -> Result<()> {
         Some("reference") => exercise(Mode::Reference, &root)?,
         Some("bench-native") => benchmark::run(Mode::Native, &root)?,
         Some("bench-process") => benchmark::run(Mode::Process, &root)?,
+        Some("foreign") => {
+            let cwd = root.join("foreign");
+            let run = |mode| -> Result<Value> {
+                let mut client = Client::new(mode, &cwd)?;
+                let evidence = foreign::run(&mut client, &cwd)?;
+                client.close()?;
+                Ok(evidence)
+            };
+            let native = run(Mode::Native)?;
+            let reference = run(Mode::Reference)?;
+            ensure!(native == reference, "E3 mismatch: {native} vs {reference}");
+            json!({"foreign":native,"reference_matches":true})
+        }
+        Some("compare") => comparison::run(&root.join("comparison"))?,
         None => {
             let native = exercise(Mode::Native, &root)?;
             let process = exercise(Mode::Process, &root)?;
@@ -42,7 +59,9 @@ fn main() -> Result<()> {
             );
             json!({"native":native,"process_matches":true,"reference_matches":true})
         }
-        _ => bail!("expected native, process, reference, bench-native or bench-process"),
+        _ => bail!(
+            "expected native, process, reference, bench-native, bench-process, foreign or compare"
+        ),
     };
     println!("{}", serde_json::to_string_pretty(&result)?);
     Ok(())

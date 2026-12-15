@@ -1,6 +1,6 @@
 # Floe stabilization tasks
 
-**Current focus:** Task 03 · compare hybrid and TS-backed inference (E3/E4). Base development on `dev`; reserve `main` for releases.
+**Current focus:** Task 04 · freeze supported semantics and ABI. Base development on `dev`; reserve `main` for releases.
 
 Use this file for progress, the [backlog](03-backlog.md) for scope, and the [release checklist](04-verification.md) for sign-off. Check a box only when its exit criteria pass. Append the revision and a link to the test run, report or decision beside the completed item. For blocked work, note the blocker and next action instead.
 
@@ -8,7 +8,7 @@ Use this file for progress, the [backlog](03-backlog.md) for scope, and the [rel
 
 - [x] **01 · Reproducible baseline and regression harness** — [local gate](#01e--enforce-the-baseline).
 - [x] **02 · TSRS session and virtual projects** — [E1/E2 results and recommendation](../experiments/tsrs-interop/results/decision.md).
-- [ ] **03 · Checker decision** — after 01 and 02. Compare hybrid and TS-backed inference on identical cases (E3–E4). Approve ADR-001 before a broad rewrite.
+- [x] **03 · Checker decision** — [ADR-001 approved](../experiments/tsrs-interop/results/ADR-001.md). Floe owns native semantics; TSRS resolves foreign expressions.
 - [ ] **04 · Supported semantics and ABI** — inventory alongside 01; freeze after 03. Cover each decision with positive and negative fixtures.
 - [ ] **05 · Resolved typed HIR** — after 03–04. Resolve identities, calls and conversions once, before emission.
 - [ ] **06 · Semantic lowering** — after 04–05. Prove evaluation order, single evaluation, capture and error propagation at runtime.
@@ -121,3 +121,13 @@ Base `030dae86`. [Reproduction and decision](../experiments/tsrs-interop/results
 - [x] E1: native TSRS, persistent TSRS and matching official TypeScript agreed on structured queries, errors, snapshot isolation and release.
 - [x] E2: virtual TS and generated declarations stayed off disk and out of production output. Local declarations, aliases, package changes and overlays invalidated correctly. Verified UTF-16 to Floe byte spans.
 - [x] Measured five cold sessions and 150 warm update/query pairs per TSRS adapter. Use native for Task 03; retain the process adapter for explicit isolation. The checker architecture remains undecided.
+
+## Task 03 · Checker architecture
+
+Base `e4fc300b`. [ADR-001 and reproduction](../experiments/tsrs-interop/results/ADR-001.md) · [Foreign inference](../experiments/tsrs-interop/results/foreign.json) · [Paired cases](../experiments/tsrs-interop/results/comparison.json).
+
+- [x] E3: TSRS and official TypeScript agreed on structured observations and ten negative cases. Both accepted five unsafe patterns; do not infer safety from TS acceptance.
+- [x] E4: hybrid passed 15/19 pairs, TS-backed 13/19. TS-backed still invoked native inference on 26/38 sources.
+- [x] Approved hybrid ownership, revision and diagnostic contract, explicit engine selection and rollback. No production cutover.
+
+**Handoff:** Task 04 must define the expected semantics independently of either checker. Preserve the failing arithmetic, `Array.take`, generic record and runtime rejection cases as open defects.

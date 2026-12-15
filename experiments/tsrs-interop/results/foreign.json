@@ -1,0 +1,193 @@
+{
+  "foreign": {
+    "escapeHatches": {
+      "any": "accepted",
+      "arrayVariance": "accepted",
+      "assertion": "accepted",
+      "mutableAlias": "accepted",
+      "optionalNonNullAssertion": "accepted"
+    },
+    "limitations": [
+      "TypeScript accepts escape hatches; Floe must reject or explicitly fence them",
+      "AI SDK types only; no provider requests",
+      "No eager expansion of recursive package types"
+    ],
+    "negativeVirtualExpressions": {
+      "ai": {
+        "code": 2322,
+        "expressionSpan": [
+          32,
+          39
+        ]
+      },
+      "date": {
+        "code": 2345,
+        "expressionSpan": [
+          20,
+          30
+        ]
+      },
+      "drizzle": {
+        "code": 2322,
+        "expressionSpan": [
+          6,
+          13
+        ]
+      },
+      "effect": {
+        "code": 2322,
+        "expressionSpan": [
+          6,
+          13
+        ]
+      },
+      "hono": {
+        "code": 2322,
+        "expressionSpan": [
+          29,
+          36
+        ]
+      },
+      "kysely": {
+        "code": 2769,
+        "expressionSpan": [
+          31,
+          40
+        ]
+      },
+      "overload": {
+        "code": 2769,
+        "expressionSpan": [
+          11,
+          15
+        ]
+      },
+      "react": {
+        "code": 2339,
+        "expressionSpan": [
+          46,
+          57
+        ]
+      },
+      "workspace": {
+        "code": 2322,
+        "expressionSpan": [
+          6,
+          13
+        ]
+      },
+      "zod": {
+        "code": 2322,
+        "expressionSpan": [
+          6,
+          13
+        ]
+      }
+    },
+    "positiveDiagnostics": 0,
+    "signatures": {
+      "identity": {
+        "count": 1,
+        "returnFlags": [
+          524288
+        ]
+      },
+      "overloaded": {
+        "count": 2,
+        "returnFlags": [
+          32,
+          64
+        ]
+      }
+    },
+    "types": {
+      "aiResult.then": {
+        "callable": true
+      },
+      "aiStream.getReader": {
+        "callable": true
+      },
+      "aiText.then": {
+        "callable": true
+      },
+      "aliasEscape": {
+        "flags": 64
+      },
+      "anyEscape": {
+        "flags": 64
+      },
+      "assertionEscape": {
+        "flags": 64
+      },
+      "date.getTime": {
+        "callable": true
+      },
+      "drizzleRow.name": {
+        "flags": 32
+      },
+      "drizzleRow.union": {
+        "flags": 134217728,
+        "memberFlags": [
+          8,
+          64
+        ]
+      },
+      "effectValue": {
+        "flags": 32
+      },
+      "formatted": {
+        "flags": 32
+      },
+      "generic.count": {
+        "flags": 64
+      },
+      "generic.name": {
+        "flags": 32
+      },
+      "nested.union": {
+        "flags": 134217728,
+        "memberFlags": [
+          4,
+          32
+        ]
+      },
+      "numberCall": {
+        "flags": 64
+      },
+      "optionalEscape": {
+        "flags": 32
+      },
+      "row.id": {
+        "flags": 64
+      },
+      "row.name": {
+        "flags": 32
+      },
+      "selected.then": {
+        "callable": true
+      },
+      "stateCount": {
+        "flags": 64
+      },
+      "stringCall": {
+        "flags": 32
+      },
+      "user.age": {
+        "flags": 64
+      },
+      "user.name": {
+        "flags": 32
+      },
+      "varianceEscape": {
+        "flags": 32
+      },
+      "workspace.count": {
+        "flags": 64
+      },
+      "workspace.name": {
+        "flags": 32
+      }
+    }
+  },
+  "reference_matches": true
+}

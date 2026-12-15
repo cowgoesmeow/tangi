@@ -27,13 +27,13 @@ Each task is intended to be a reviewable issue/PR or small PR series. P0 means r
 ## 03 — Decide checker architecture (P0, 3–5 days)
 **Dependencies:** 02, test harness from 01. **Areas:** experiment, ADR-001.
 
-- [ ] Execute E3/E4; compare A hybrid and B TS-backed on identical fixtures.
-- [ ] Test type-directed pipes, contextual callbacks, generic inference, nominality, match and error propagation.
-- [ ] Identify unsupported TypeScript features and explicit diagnostics.
-- [ ] Choose authoritative type-resolution boundaries and fallback behavior; record maintenance/latency tradeoffs.
-- [ ] Define adapter contract, query lifecycle and revision model.
+- [x] Execute E3/E4; compare A hybrid and B TS-backed on identical fixtures.
+- [x] Test type-directed pipes, contextual callbacks, generic inference, nominality, match and error propagation.
+- [x] Identify unsupported TypeScript features and explicit diagnostics.
+- [x] Choose authoritative type-resolution boundaries and fallback behavior; record maintenance/latency tradeoffs.
+- [x] Define adapter contract, query lifecycle and revision model.
 
-**Done:** ADR approved on actual fixture evidence. No commitment to replacing Floe checker entirely without passing semantic tests. No TSRS fork by default.
+**Done:** [ADR-001 approved](../experiments/tsrs-interop/results/ADR-001.md) on paired fixture evidence. Keep Floe inference and use TSRS for foreign expressions. Neither slice passes the full corpus.
 
 ## 04 — Freeze supported semantics and ABI (P0, 2–4 days)
 **Dependencies:** 01, 03 for final decisions (inventory can start earlier). **Areas:** docs/spec, test fixtures.
