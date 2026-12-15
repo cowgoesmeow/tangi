@@ -97,7 +97,11 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
                 .iter()
                 .map(|p| {
                     let ty = wrap_boundary_type(&p.ty);
-                    if p.optional { Type::option_of(ty) } else { ty }
+                    if p.optional && !matches!(p.ty, TsType::Rest(_)) {
+                        Type::option_of(ty)
+                    } else {
+                        ty
+                    }
                 })
                 .collect();
             let wrapped_return = wrap_boundary_type(return_type);
@@ -109,6 +113,7 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
         }
 
         TsType::Array(inner) => Type::Array(Arc::new(wrap_boundary_type(inner))),
+        TsType::Rest(inner) => wrap_boundary_type(inner),
 
         TsType::Object(fields) => {
             let mut wrapped: Vec<(String, Type)> = fields

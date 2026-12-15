@@ -1,37 +1,17 @@
 use super::*;
-use crate::desugar;
 use crate::parser::Parser;
 
 fn emit(input: &str) -> String {
-    let mut program = Parser::new(input).parse_program().unwrap_or_else(|errs| {
-        panic!(
-            "parse failed:\n{}",
-            errs.iter()
-                .map(|e| e.to_string())
-                .collect::<Vec<_>>()
-                .join("\n")
-        )
-    });
-    desugar::desugar_program(&mut program, &std::collections::HashMap::new());
-    // Tests that only exercise codegen structure don't need inferred
-    // types — `attach_types` fills every expression's type with
-    // `Arc<Type::Unknown>` when the map is empty, which codegen tolerates
-    // for structural emission paths.
-    let typed = crate::checker::attach_types(
-        program,
-        &crate::checker::ExprTypeMap::new(),
-        &std::collections::HashSet::new(),
-        &std::collections::HashMap::new(),
-    );
-    let output = Codegen::new().generate(&typed);
-    output.code.trim().to_string()
+    // Structural fixtures may intentionally leave external names unresolved,
+    // but dispatch and layout still come from the checker.
+    emit_with_types(input)
 }
 
 /// Run the full pipeline — parse, desugar, check, attach types, codegen —
 /// so `expr.ty` is populated with real inferred types at every node. Use
 /// this for tests that exercise type-directed dispatch.
 fn emit_typed(input: &str) -> String {
-    let mut program = Parser::new(input).parse_program().unwrap_or_else(|errs| {
+    let program = Parser::new(input).parse_program().unwrap_or_else(|errs| {
         panic!(
             "parse failed:\n{}",
             errs.iter()
@@ -46,8 +26,13 @@ fn emit_typed(input: &str) -> String {
     // checker would key one type map entry for all of them.
     let (_diags, expr_types, invalid_exprs, shadowed) =
         crate::checker::Checker::new().check_full(&program);
-    desugar::desugar_program(&mut program, &std::collections::HashMap::new());
-    let typed = crate::checker::attach_types(program, &expr_types, &invalid_exprs, &shadowed);
+    let typed = crate::checker::lower_to_typed(
+        program,
+        &expr_types,
+        &invalid_exprs,
+        &shadowed,
+        &Default::default(),
+    );
     let output = Codegen::new().generate(&typed);
     output.code.trim().to_string()
 }
@@ -156,30 +141,28 @@ f(c: 30, b: 20, a: 10)
 }
 
 #[test]
-fn named_args_splice_multiple_defaults() {
+fn named_args_leave_multiple_defaults_to_the_callee() {
     let source = r#"
 let g(a: number, b: number = 2, c: number = 3, d: number) -> number = { a + b + c + d }
 g(d: 40, a: 10)
 "#;
     let output = emit_typed(source);
     assert!(
-        output.contains("g(10, 2, 3, 40)"),
-        "two defaults spliced between named args; got:\n{output}"
+        output.contains("g(10, undefined, undefined, 40)"),
+        "two omitted slots between named args; got:\n{output}"
     );
 }
 
 #[test]
-fn named_args_default_spliced_in_missing_slot() {
-    // A named call that omits a defaulted parameter gets the default
-    // spliced into the reordered slot so codegen emits it positionally.
+fn named_args_keep_the_default_in_declaration_scope() {
     let source = r#"
 let greet(name: string, greeting: string = "hello") -> string = { greeting }
 greet(name: "world")
 "#;
     let output = emit_typed(source);
     assert!(
-        output.contains(r#"greet("world", "hello")"#),
-        "missing default param should splice default into slot; got:\n{output}"
+        output.contains(r#"greet("world", undefined)"#),
+        "missing default param should be evaluated by greet; got:\n{output}"
     );
 }
 
@@ -820,7 +803,7 @@ fn no_jsx_detection() {
 
 /// Compile a source and return the emitted `.ts` and `.d.ts`.
 fn emit_ts_and_dts(input: &str) -> (String, String) {
-    let mut program = Parser::new(input).parse_program().unwrap_or_else(|errs| {
+    let program = Parser::new(input).parse_program().unwrap_or_else(|errs| {
         panic!(
             "parse failed:\n{}",
             errs.iter()
@@ -831,8 +814,13 @@ fn emit_ts_and_dts(input: &str) -> (String, String) {
     });
     let (_diags, expr_types, invalid_exprs, shadowed) =
         crate::checker::Checker::new().check_full(&program);
-    desugar::desugar_program(&mut program, &std::collections::HashMap::new());
-    let typed = crate::checker::attach_types(program, &expr_types, &invalid_exprs, &shadowed);
+    let typed = crate::checker::lower_to_typed(
+        program,
+        &expr_types,
+        &invalid_exprs,
+        &shadowed,
+        &Default::default(),
+    );
     let output = Codegen::new().generate(&typed);
 
     (output.code, output.dts)
@@ -1567,14 +1555,12 @@ fn emit_with_types(input: &str) -> String {
         )
     });
     let (_, expr_types, _, shadowed) = crate::checker::Checker::new().check_full(&program);
-    let mut program = program;
-    crate::checker::mark_async_functions(&mut program);
-    desugar::desugar_program(&mut program, &std::collections::HashMap::new());
-    let typed = crate::checker::attach_types(
+    let typed = crate::checker::lower_to_typed(
         program,
         &expr_types,
         &std::collections::HashSet::new(),
         &shadowed,
+        &Default::default(),
     );
     Codegen::new().generate(&typed).code.trim().to_string()
 }
@@ -2973,10 +2959,7 @@ let run() -> Option<number> = {
 }
 
 #[test]
-fn untrusted_call_detection_reads_callee_type() {
-    // A call to an untrusted foreign fn must emit the try/catch boundary
-    // wrapper — driven by `callee.ty.is_untrusted_foreign()`, not by a
-    // parallel `untrusted_imports` side-table.
+fn untrusted_call_uses_checked_boundary() {
     let result = emit_typed(
         r#"
 import { someFn } from "untrusted-pkg"
@@ -3742,10 +3725,7 @@ export async let route(s: string) -> number = {
 }
 
 #[test]
-fn untrusted_call_with_an_awaiting_argument_emits_an_async_arrow() {
-    // The try/catch wrapper evaluates the arguments inside its own arrow.
-    // The call returns no promise, so the wrapper is awaited back and the
-    // value stays the `Result` the checker typed.
+fn untrusted_call_keeps_awaiting_arguments_outside_the_boundary() {
     let result = emit_typed(
         r#"
 import { someFn } from "untrusted-pkg"
@@ -3758,12 +3738,12 @@ export async let wrap() -> Result<number, Error> = {
 "#,
     );
     assert!(
-        result.contains("(await (async () => { try {"),
-        "an awaiting argument must mark the untrusted-call wrapper, got: {result}"
+        result.contains("})(someFn)((await g()))"),
+        "the argument must await in the caller, outside the catch, got: {result}"
     );
     assert!(
-        !result.contains("value: await someFn"),
-        "the call itself returns no promise, so its value must not be awaited, got: {result}"
+        !result.contains("return async"),
+        "a synchronous target must not acquire a promise boundary, got: {result}"
     );
 }
 
@@ -3772,11 +3752,16 @@ export async let wrap() -> Result<number, Error> = {
 /// Run the production pipeline and hand back the whole codegen result,
 /// so a test can read the emitted code and the diagnostics together.
 fn emit_with_diagnostics(input: &str) -> CodegenOutput {
-    let mut program = Parser::new(input).parse_program().expect("parse");
+    let program = Parser::new(input).parse_program().expect("parse");
     let (_diags, expr_types, invalid_exprs, shadowed) =
         crate::checker::Checker::new().check_full(&program);
-    desugar::desugar_program(&mut program, &std::collections::HashMap::new());
-    let typed = crate::checker::attach_types(program, &expr_types, &invalid_exprs, &shadowed);
+    let typed = crate::checker::lower_to_typed(
+        program,
+        &expr_types,
+        &invalid_exprs,
+        &shadowed,
+        &Default::default(),
+    );
 
     Codegen::new().generate(&typed)
 }
@@ -3856,11 +3841,7 @@ fn a_scrutinee_codegen_emits_twice_reports_one_diagnostic() {
          }\n",
     );
 
-    assert!(
-        output.code.matches("undefined.__tag").count() > 1,
-        "this test is only meaningful while codegen emits the scrutinee more than once, got: {}",
-        output.code
-    );
+    assert!(output.code.is_empty() && output.dts.is_empty());
     assert_eq!(
         count_unemittable(&output),
         1,

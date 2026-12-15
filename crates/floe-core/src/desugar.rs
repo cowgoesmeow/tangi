@@ -16,26 +16,17 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::parser::ast::{Arg, Expr, ExprId, ExprKind, ItemKind, Param, Program, TypeDef};
+use crate::hir::{Argument, Resolution};
+use crate::parser::ast::{Arg, Expr, ExprId, ExprKind, ItemKind, Program, TypeDef};
 use crate::resolve::ResolvedImports;
 use crate::walk;
 
 /// Run the desugar pass over a program, transforming it in place.
 pub fn desugar_program(program: &mut Program, resolved: &HashMap<String, ResolvedImports>) {
-    // Gather per-module metadata the transforms need. Nested functions
-    // that shadow a top-level name lose the insertion race, but shadowing
-    // top-level names is rare enough not to matter in practice.
     let mut type_defs: HashMap<String, TypeDef> = HashMap::new();
-    let mut fn_signatures: HashMap<String, Vec<Param>> = HashMap::new();
     for item in &program.items {
-        match &item.kind {
-            ItemKind::TypeDecl(decl) => {
-                type_defs.insert(decl.name.clone(), decl.def.clone());
-            }
-            ItemKind::Function(decl) => {
-                fn_signatures.insert(decl.name.clone(), decl.params.clone());
-            }
-            _ => {}
+        if let ItemKind::TypeDecl(decl) = &item.kind {
+            type_defs.insert(decl.name.clone(), decl.def.clone());
         }
     }
     for imports in resolved.values() {
@@ -44,17 +35,13 @@ pub fn desugar_program(program: &mut Program, resolved: &HashMap<String, Resolve
                 .entry(decl.name.clone())
                 .or_insert_with(|| decl.def.clone());
         }
-        for decl in &imports.function_decls {
-            fn_signatures
-                .entry(decl.name.clone())
-                .or_insert_with(|| decl.params.clone());
-        }
     }
 
+    let resolution = program.resolution.clone();
     walk::walk_program_mut(program, &mut |expr| {
-        desugar_expr(expr);
+        desugar_expr(expr, &resolution);
         expand_construct_defaults(expr, &type_defs);
-        reorder_call_named_args(expr, &fn_signatures);
+        reorder_call_named_args(expr, &resolution);
     });
 }
 
@@ -62,17 +49,18 @@ pub fn desugar_program(program: &mut Program, resolved: &HashMap<String, Resolve
 /// the current node. `walk_program_mut` calls us in pre-order, but we
 /// only transform leaf-like patterns (Some/None) that don't depend on
 /// child desugaring order, so pre-order is safe here.
-fn desugar_expr(expr: &mut Expr) {
+fn desugar_expr(expr: &mut Expr, resolution: &crate::hir::Resolution) {
     let span = expr.span;
     match &mut expr.kind {
         // Some(x) → x (Option is T | undefined at runtime)
         ExprKind::Construct {
-            type_name,
-            args,
-            spread: None,
-            ..
-        } if type_name == crate::type_layout::VARIANT_SOME && args.len() == 1 => {
-            if let Some(Arg::Positional(inner)) = args.pop() {
+            args, spread: None, ..
+        } if matches!(
+            resolution.constructors.get(&expr.id),
+            Some(crate::hir::Constructor::Some)
+        ) && args.len() == 1 =>
+        {
+            if let Some(Arg::Positional(inner) | Arg::Named { value: inner, .. }) = args.pop() {
                 // Take the child's id with its kind. The id keys the type
                 // map, so a node that carries the child's kind under the
                 // parent's id reads back the `Option<T>` the parent had
@@ -84,15 +72,21 @@ fn desugar_expr(expr: &mut Expr) {
         }
         // None → undefined (when used as a construct with no args)
         ExprKind::Construct {
-            type_name,
-            args,
-            spread: None,
-            ..
-        } if type_name == crate::type_layout::VARIANT_NONE && args.is_empty() => {
+            args, spread: None, ..
+        } if matches!(
+            resolution.constructors.get(&expr.id),
+            Some(crate::hir::Constructor::None)
+        ) && args.is_empty() =>
+        {
             expr.kind = ExprKind::Identifier("undefined".to_string());
         }
         // None → undefined (when used as a bare identifier)
-        ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE => {
+        ExprKind::Identifier(_)
+            if matches!(
+                resolution.constructors.get(&expr.id),
+                Some(crate::hir::Constructor::None)
+            ) =>
+        {
             expr.kind = ExprKind::Identifier("undefined".to_string());
         }
         // Value(x) → x (Settable wraps value directly)
@@ -139,56 +133,32 @@ fn stamp_synthetic(expr: &mut Expr) {
     walk::walk_expr_mut(expr, &mut |e| e.id = ExprId::SYNTHETIC);
 }
 
-/// Reorder a `Call`'s named arguments into declared-parameter order and
-/// splice defaults for omitted slots so codegen can keep its label-
-/// erasing emit. Sibling of `expand_construct_defaults`.
-fn reorder_call_named_args(expr: &mut Expr, fn_signatures: &HashMap<String, Vec<Param>>) {
-    let ExprKind::Call { callee, args, .. } = &mut expr.kind else {
+/// Apply the slots selected by the checker. A default belongs to the callee's
+/// lexical environment, so never splice a copy of its expression into the caller.
+fn reorder_call_named_args(expr: &mut Expr, resolution: &Resolution) {
+    let ExprKind::Call { args, .. } = &mut expr.kind else {
         return;
     };
-    let ExprKind::Identifier(name) = &callee.kind else {
-        return;
-    };
-    let Some(params) = fn_signatures.get(name) else {
-        return;
-    };
-
-    let has_named = args.iter().any(|a| matches!(a, Arg::Named { .. }));
-    if !has_named {
+    if !args.iter().any(|a| matches!(a, Arg::Named { .. })) {
         return;
     }
-
+    let Some(call) = resolution.calls.get(&expr.id) else {
+        return;
+    };
     let original = std::mem::take(args);
-    let mut positional: Vec<Arg> = Vec::new();
-    let mut named: Vec<(String, Arg)> = Vec::new();
-    for arg in original {
-        match arg {
-            Arg::Positional(_) if named.is_empty() => positional.push(arg),
-            Arg::Named { ref label, .. } => named.push((label.clone(), arg)),
-            // Positional after named is a checker error; drop the arg
-            // since any codegen output for this call is already invalid.
-            Arg::Positional(_) => {}
+    let mut source: Vec<_> = original.into_iter().map(Some).collect();
+    for slot in &call.arguments {
+        match *slot {
+            Argument::Source(index) => args.extend(source[index].take()),
+            Argument::Pipe => {}
+            Argument::Default => args.push(Arg::Positional(Expr::synthetic(
+                ExprKind::Identifier("undefined".into()),
+                expr.span,
+            ))),
         }
     }
-
-    let mut reordered = positional;
-    for param in params.iter().skip(reordered.len()) {
-        if let Some(pos) = named.iter().position(|(l, _)| l == &param.name) {
-            reordered.push(named.remove(pos).1);
-        } else if let Some(default) = &param.default {
-            let mut value = default.clone();
-            stamp_synthetic(&mut value);
-            reordered.push(Arg::Named {
-                label: param.name.clone(),
-                value,
-            });
-        }
-    }
-    // Unknown labels / duplicates stay in source order so the checker's
-    // diagnostics anchor to their original spans.
-    reordered.extend(named.into_iter().map(|(_, a)| a));
-
-    *args = reordered;
+    // Keep placeholder and invalid arguments available to editor recovery.
+    args.extend(source.into_iter().flatten());
 }
 
 /// For record constructors with omitted fields that have defaults,
@@ -295,6 +265,8 @@ mod tests {
     /// Desugar over one file, with no imports.
     fn desugar(source: &str) -> Program {
         let mut program = parse(source);
+        let (_, expr_types, _, _) = Checker::new().check_full(&program);
+        program.resolution = std::sync::Arc::new(expr_types.resolution().clone());
         desugar_program(&mut program, &HashMap::new());
 
         program
@@ -337,8 +309,8 @@ export let h(a: number, b: number = 222) -> number = { a + b }
 "#,
         );
         assert!(
-            out.contains("return h(9, 222);"),
-            "the spliced default must stay `222`, got:\n{out}"
+            out.contains("return h(9, undefined);"),
+            "the imported function must evaluate its own default, got:\n{out}"
         );
     }
 

@@ -35,7 +35,7 @@ impl<'a> TypeScriptGenerator<'a> {
             ExprKind::TemplateLiteral(parts) => self.emit_template(None, parts),
             ExprKind::TaggedTemplate { tag, parts } => self.emit_template(Some(tag), parts),
             ExprKind::Bool(b) => pretty::str(if *b { "true" } else { "false" }),
-            ExprKind::Identifier(name) => self.emit_identifier(name, &expr.ty),
+            ExprKind::Identifier(name) => self.emit_identifier(name, &expr.ty, expr.id),
             ExprKind::Placeholder => pretty::str("_"),
 
             ExprKind::Binary { left, op, right } => match op {
@@ -107,48 +107,22 @@ impl<'a> TypeScriptGenerator<'a> {
                 type_args,
                 args,
             } => {
-                if self.is_untrusted_call(callee) {
-                    let returns_promise = matches!(&*expr.ty, crate::checker::Type::Promise(_));
-                    // The wrapper evaluates the callee and every argument
-                    // inside its own arrow. An `await` in one of them lands in
-                    // that arrow, so the arrow has to be `async` even when the
-                    // call itself hands back no promise. The wrapper's value
-                    // stays the `Result` the checker typed, so this shape
-                    // awaits the arrow back at the call site (glb #1499).
-                    let inner_awaits = expr_contains_await(callee)
-                        || args.iter().any(|arg| match arg {
-                            Arg::Positional(value) | Arg::Named { value, .. } => {
-                                expr_contains_await(value)
-                            }
-                        });
-                    let await_wrapper = !returns_promise && inner_awaits;
-                    let mut docs = Vec::new();
-                    if returns_promise {
-                        docs.push(pretty::str(format!(
-                            "(async () => {{ try {{ return {{ {OK_FIELD}: true as const, {VALUE_FIELD}: await "
-                        )));
-                    } else if await_wrapper {
-                        docs.push(pretty::str(format!(
-                            "(await (async () => {{ try {{ return {{ {OK_FIELD}: true as const, {VALUE_FIELD}: "
-                        )));
-                    } else {
-                        docs.push(pretty::str(format!(
-                            "(() => {{ try {{ return {{ {OK_FIELD}: true as const, {VALUE_FIELD}: "
-                        )));
-                    }
-                    docs.push(self.emit_expr(callee));
-                    docs.push(self.emit_type_args(type_args));
-                    docs.push(pretty::str("("));
-                    docs.push(self.emit_args(args));
-                    docs.push(pretty::str(")"));
-                    let mut close = format!(
-                        " }}; }} catch (_e) {{ return {{ {OK_FIELD}: false as const, {ERROR_FIELD}: _e instanceof Error ? _e : new Error(String(_e)) }}; }} }})()"
-                    );
-                    if await_wrapper {
-                        close.push(')');
-                    }
-                    docs.push(pretty::str(close));
-                    pretty::concat(docs)
+                let boundary = self
+                    .ctx
+                    .resolution
+                    .calls
+                    .get(&expr.id)
+                    .map(|call| call.boundary);
+                if matches!(
+                    boundary,
+                    Some(crate::hir::Boundary::Catch | crate::hir::Boundary::CatchPromise)
+                ) {
+                    self.emit_boundary_call(
+                        callee,
+                        type_args,
+                        args,
+                        boundary == Some(crate::hir::Boundary::CatchPromise),
+                    )
                 } else if let Some(output) = self.try_emit_stdlib_call(callee, args) {
                     pretty::str(output)
                 } else if has_placeholder_arg(args) {
@@ -169,7 +143,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 spread,
                 args,
                 ..
-            } => self.emit_construct(type_name, spread.as_deref(), args),
+            } => self.emit_construct(type_name, spread.as_deref(), args, expr.id),
 
             ExprKind::Member { object, field } => self.emit_member(object, field, &expr.ty),
 
@@ -315,6 +289,89 @@ impl<'a> TypeScriptGenerator<'a> {
         type_name: &str,
         spread: Option<&TypedExpr>,
         args: &[TypedArg],
+        id: crate::parser::ast::ExprId,
+    ) -> Document {
+        let ctx = self.ctx;
+        if let Some(constructor) = ctx.resolution.constructors.get(&id) {
+            use crate::hir::Constructor;
+            match constructor {
+                Constructor::Some => {
+                    return args
+                        .first()
+                        .map(|arg| match arg {
+                            Arg::Positional(value) | Arg::Named { value, .. } => {
+                                self.emit_expr(value)
+                            }
+                        })
+                        .unwrap_or_else(|| pretty::str("(value) => value"));
+                }
+                Constructor::None => return pretty::str("undefined"),
+                Constructor::Ok | Constructor::Err => {
+                    let ok = matches!(constructor, Constructor::Ok);
+                    let field = if ok { VALUE_FIELD } else { ERROR_FIELD };
+                    let prefix = format!("{{ {OK_FIELD}: {ok} as const, {field}: ");
+                    return if let Some(arg) = args.first() {
+                        let value = match arg {
+                            Arg::Positional(value) | Arg::Named { value, .. } => {
+                                self.emit_expr(value)
+                            }
+                        };
+                        pretty::concat([pretty::str(prefix), value, pretty::str(" }")])
+                    } else {
+                        pretty::str(format!("(value) => ({prefix}value }})"))
+                    };
+                }
+                Constructor::Variant { tag, fields, .. } => {
+                    if args.is_empty() && !fields.is_empty() && spread.is_none() {
+                        return self.emit_variant_constructor_fn(tag, fields);
+                    }
+                    let mut docs = vec![pretty::str(format!("{{ {TAG_FIELD}: \"{tag}\""))];
+                    if let Some(value) = spread {
+                        docs.push(pretty::str(", ..."));
+                        docs.push(self.emit_expr(value));
+                    }
+                    if !args.is_empty() {
+                        docs.push(pretty::str(", "));
+                        docs.push(self.emit_construct_fields(args, fields));
+                    }
+                    docs.push(pretty::str(" }"));
+                    return pretty::concat(docs);
+                }
+                Constructor::Record { factory, .. } => {
+                    let mut docs = vec![pretty::str(if *factory {
+                        format!("{type_name}__make({{ ")
+                    } else {
+                        "{ ".to_string()
+                    })];
+                    if let Some(value) = spread {
+                        docs.push(pretty::str("..."));
+                        docs.push(self.emit_expr(value));
+                        if !args.is_empty() {
+                            docs.push(pretty::str(", "));
+                        }
+                    }
+                    docs.push(self.emit_named_fields(args));
+                    docs.push(pretty::str(if *factory { " })" } else { " }" }));
+                    return pretty::concat(docs);
+                }
+                Constructor::Foreign => {
+                    return pretty::concat([
+                        pretty::str(format!("new {type_name}(")),
+                        self.emit_args(args),
+                        pretty::str(")"),
+                    ]);
+                }
+            }
+        }
+        self.emit_unresolved_construct(type_name, spread, args)
+    }
+
+    // Imported defaults have synthetic IDs, not this module's resolution keys.
+    fn emit_unresolved_construct(
+        &mut self,
+        type_name: &str,
+        spread: Option<&TypedExpr>,
+        args: &[TypedArg],
     ) -> Document {
         // Ok(value)
         if type_name == "Ok" && args.len() == 1 && spread.is_none() {
@@ -419,26 +476,24 @@ impl<'a> TypeScriptGenerator<'a> {
 
     // ── Identifiers ─────────────────────────────────────────────
 
-    /// Emit a bare identifier.
-    ///
-    /// Three file-global maps claim bare names: unit variants, variant
-    /// constructors and for-block functions. None of them carries a scope,
-    /// so each answer is guarded on `ty`, the type the checker resolved for
-    /// this expression. A local binding that shadows one of these names
-    /// resolves to its own type, the guard fails, and codegen emits the
-    /// plain name the checker validated.
-    fn emit_identifier(&mut self, name: &str, ty: &crate::checker::Type) -> Document {
-        let ctx = self.ctx;
-        if let Some((union, field_names)) = ctx.variant_info.get(name) {
-            if field_names.is_empty() {
-                if checker_agrees(ty, &GlobalName::Variant { union }) {
-                    return pretty::str(format!("{{ {TAG_FIELD}: \"{name}\" }}"));
-                }
-            } else if checker_agrees(ty, &GlobalName::Constructor { union }) {
-                return self.emit_variant_constructor_fn(name, field_names);
-            }
+    /// Emit the callable or constructor selected by checking at this use site.
+    fn emit_identifier(
+        &mut self,
+        name: &str,
+        _ty: &crate::checker::Type,
+        id: crate::parser::ast::ExprId,
+    ) -> Document {
+        if self.ctx.resolution.constructors.contains_key(&id) {
+            return self.emit_construct(name, None, &[], id);
         }
-        if let Some(entry) = ctx.resolved_for_block_fn(name, ty) {
+        let ctx = self.ctx;
+        if let Some(dispatch) = ctx.resolution.dispatch.get(&id)
+            && !dispatch.stdlib
+            && dispatch.trait_name.is_none()
+            && let Some(entry) = ctx
+                .for_block_fns
+                .get(&(dispatch.receiver.clone(), dispatch.method.clone()))
+        {
             return pretty::str(entry.emitted_name(&self.import_aliases));
         }
 
@@ -489,13 +544,6 @@ impl<'a> TypeScriptGenerator<'a> {
             ]);
         }
         pretty::concat([self.emit_expr(object), pretty::str("."), pretty::str(field)])
-    }
-
-    // ── Untrusted Call Check ────────────────────────────────────
-
-    #[allow(clippy::unused_self)]
-    fn is_untrusted_call(&self, callee: &TypedExpr) -> bool {
-        callee.ty.is_untrusted_foreign()
     }
 
     // ── Stdlib Helpers ─────────────────────────────────────────

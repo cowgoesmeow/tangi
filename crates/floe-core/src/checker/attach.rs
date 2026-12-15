@@ -46,6 +46,7 @@ pub fn attach_types(
     shadowed_keywords: &HashMap<ExprId, &'static str>,
 ) -> TypedProgram {
     Attacher {
+        recovery: Default::default(),
         types,
         invalid_exprs,
         shadowed_keywords,
@@ -71,6 +72,7 @@ pub fn lower_to_typed(
     shadowed_keywords: &HashMap<ExprId, &'static str>,
     resolved: &HashMap<String, ResolvedImports>,
 ) -> TypedProgram {
+    program.resolution = Arc::clone(&expr_types.resolution);
     crate::checker::mark_async_functions(&mut program);
     crate::desugar::desugar_program(&mut program, resolved);
     attach_types(program, expr_types, invalid_exprs, shadowed_keywords)
@@ -86,6 +88,7 @@ pub fn lower_to_typed(
 /// sources), not for the default expressions' types.
 pub fn attach_type_decl_shallow(decl: &TypeDecl<()>) -> TypedTypeDecl {
     Attacher {
+        recovery: Default::default(),
         types: &EMPTY_TYPES,
         invalid_exprs: &EMPTY_INVALID,
         shadowed_keywords: &EMPTY_SHADOWED,
@@ -99,6 +102,7 @@ pub fn attach_type_decl_shallow(decl: &TypeDecl<()>) -> TypedTypeDecl {
 /// imports.
 pub fn attach_trait_decl_shallow(decl: &TraitDecl<()>) -> TypedTraitDecl {
     Attacher {
+        recovery: Default::default(),
         types: &EMPTY_TYPES,
         invalid_exprs: &EMPTY_INVALID,
         shadowed_keywords: &EMPTY_SHADOWED,
@@ -107,6 +111,7 @@ pub fn attach_trait_decl_shallow(decl: &TraitDecl<()>) -> TypedTraitDecl {
 }
 
 struct Attacher<'a> {
+    recovery: std::cell::RefCell<Vec<(ExprId, crate::lexer::span::Span)>>,
     types: &'a ExprTypeMap,
     invalid_exprs: &'a HashSet<ExprId>,
     /// Keyword-placeholder exprs (`Todo`/`Unreachable`/`Clear`/`Unchanged`)
@@ -115,9 +120,16 @@ struct Attacher<'a> {
 }
 
 impl Attacher<'_> {
-    fn program(&self, program: UntypedProgram) -> TypedProgram {
+    fn program(self, program: UntypedProgram) -> TypedProgram {
+        let items = program.items.into_iter().map(|i| self.item(i)).collect();
+        let mut resolution = Arc::clone(&self.types.resolution);
+        let recovery = self.recovery.into_inner();
+        if !recovery.is_empty() {
+            Arc::make_mut(&mut resolution).recovery = recovery;
+        }
         Program {
-            items: program.items.into_iter().map(|i| self.item(i)).collect(),
+            resolution,
+            items,
             span: program.span,
         }
     }
@@ -351,7 +363,8 @@ impl Attacher<'_> {
         // If the checker flagged this expression as invalid (type error
         // was already emitted), replace the whole subtree with Invalid
         // so codegen doesn't try to emit code for a broken tree.
-        if self.invalid_exprs.contains(&expr.id) {
+        if self.invalid_exprs.contains(&expr.id) || matches!(expr.kind, ExprKind::Invalid) {
+            self.recovery.borrow_mut().push((expr.id, expr.span));
             let ty = self
                 .types
                 .get(&expr.id)
@@ -600,6 +613,7 @@ mod tests {
     #[test]
     fn empty_program_roundtrips() {
         let program = Program {
+            resolution: Arc::default(),
             items: Vec::new(),
             span: span(),
         };
@@ -624,6 +638,7 @@ mod tests {
             span: span(),
         };
         let program = Program {
+            resolution: Arc::default(),
             items: vec![Item {
                 kind: ItemKind::Expr(expr),
                 span: span(),
@@ -655,6 +670,7 @@ mod tests {
             span: span(),
         };
         let program = Program {
+            resolution: Arc::default(),
             items: vec![Item {
                 kind: ItemKind::Expr(expr),
                 span: span(),

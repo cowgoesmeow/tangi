@@ -1,8 +1,5 @@
-//! Extends 01d's basic leak probe with boundary scope, identity and nesting.
-use super::{
-    compile, contract, expect_ts_errors, fixture, require_contracts, run_checked, success,
-    typecheck,
-};
+//! Foreign boundary scope, identity and nesting contracts.
+use super::{compile, fixture, run_checked, success, typecheck};
 use std::process::Command;
 
 fn project() -> tempfile::TempDir {
@@ -111,12 +108,8 @@ fn untrusted_effects_scope_identity_cause_and_promise_result_contract() {
     let dir = project();
     let root = dir.path();
     compile(root, "main.fl");
-    let output = typecheck(root, "main.ts", require_contracts());
-    contract(output.status.code(), Some(0), Some(2));
-    if !require_contracts() {
-        // Same missing conversion as 01d, now also a nested Result payload.
-        expect_ts_errors(&output, "TS2322", 3);
-    }
+    let output = typecheck(root, "main.ts", true);
+    assert!(output.status.success(), "{output:?}");
     let actual = success(Command::new("node").current_dir(root).args(["-e", r#"
 const f = require('./dist/main');
 const r = require('risky');
@@ -148,11 +141,56 @@ function describe(v) {
   console.log(JSON.stringify(values));
 })().catch(e => { console.error(e); process.exitCode = 1; });
 "#]).output().expect("execute effect contracts"));
-    contract(
+    assert_eq!(
         actual.trim(),
         r#"[["ok",10],["err","identity"],["err","cause"],["escape","argument"],["ok",10],["err","identity"],["err","cause"],["err","identity"],["err","cause"],["escape","argument"],["ok",["err","inner"]]]"#,
-        r#"[10,["escape","identity"],["escape","raw-cause"],["escape","argument"],10,["escape","identity"],["escape","raw-cause"],["escape","identity"],["escape","raw-cause"],["escape","argument"],["err","inner"]]"#,
     );
+}
+
+#[test]
+fn untrusted_generic_rest_calls_preserve_types_and_source_names() {
+    let dir = fixture(&[
+        (
+            "node_modules/generic/package.json",
+            r#"{"name":"generic","version":"1.0.0","main":"index.js","types":"index.d.ts"}"#,
+        ),
+        (
+            "node_modules/generic/index.d.ts",
+            "export function first<T>(value: T, ...rest: T[]): T;\n",
+        ),
+        (
+            "node_modules/generic/index.js",
+            "exports.first = (value, ...rest) => { if (rest.length !== 3) throw new Error('rest'); return value; };\n",
+        ),
+        (
+            "main.fl",
+            r#"import { first } from "generic"
+export let call(select: string, args: string, error: string, receiver: string) -> Result<string, Error> = {
+    first<string>(select, args, error, receiver)
+}
+export let inferred(select: number, args: number, error: number, receiver: number) -> Result<number, Error> = {
+    first(select, args, error, receiver)
+}
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let actual = run_checked(
+        dir.path(),
+        r#"
+import { call, inferred } from './main';
+const result = call('first', 'second', 'third', 'fourth');
+if (!result.ok) throw result.error;
+const value: string = result.value;
+if (value !== 'first') throw new Error('generic result or source-name capture');
+const numeric = inferred(1, 2, 3, 4);
+if (!numeric.ok) throw numeric.error;
+const numberValue: number = numeric.value;
+if (numberValue !== 1) throw new Error('inferred generic result');
+console.log(value);
+"#,
+    );
+    assert_eq!(actual.trim(), "first");
 }
 
 #[test]

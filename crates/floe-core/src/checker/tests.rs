@@ -5579,11 +5579,8 @@ let _x = [1, 2] |> contains(1, 2)
     );
 }
 
-// The other side of the same rule. A block-local binding is not a
-// declaration of the file, so it does not shadow the stdlib. Codegen
-// applies the same rule, so both passes emit `[...xs].reverse()`.
 #[test]
-fn stdlib_pipe_ignores_a_block_local_name() {
+fn stdlib_pipe_respects_a_block_local_binding() {
     let diags = check(
         r#"
 let f(xs: Array<number>) -> Array<number> = {
@@ -5593,8 +5590,8 @@ let f(xs: Array<number>) -> Array<number> = {
 "#,
     );
     assert!(
-        !has_error(&diags, ErrorCode::TypeMismatch),
-        "a block-local name should not shadow the stdlib, got: {:?}",
+        has_error(&diags, ErrorCode::TypeMismatch),
+        "a non-callable local must not silently invoke Array.reverse, got: {:?}",
         error_messages(&diags)
     );
 }

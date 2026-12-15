@@ -324,6 +324,8 @@ pub fn find_tsconfig_from(dir: &Path) -> Option<PathBuf> {
 /// Symbols exported from a resolved module.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ResolvedImports {
+    /// Stable source keys, not checker arena indices. Includes transitive declarations.
+    pub origins: HashMap<String, (PathBuf, crate::lexer::span::Span)>,
     /// Exported type declarations: name -> TypeDecl
     pub type_decls: Vec<TypeDecl>,
     /// Exported function declarations: name -> FunctionDecl
@@ -484,7 +486,7 @@ fn resolve_single_cached(
                 visited.insert(canonical.clone());
                 let source_code = String::from_utf8(dep_bytes).ok()?;
                 let resolved =
-                    resolve_from_source(&dep_path, &source_code, visited, tsconfig_paths)?;
+                    resolve_from_source(&canonical, &source_code, visited, tsconfig_paths)?;
                 cache.insert(canonical, (hash, resolved.clone()));
                 return Some(resolved);
             }
@@ -509,10 +511,10 @@ fn resolve_single_import(
     if visited.contains(&canonical) {
         return Some(ResolvedImports::default());
     }
-    visited.insert(canonical);
+    visited.insert(canonical.clone());
 
     let source_code = std::fs::read_to_string(&resolved_path).ok()?;
-    resolve_from_source(&resolved_path, &source_code, visited, tsconfig_paths)
+    resolve_from_source(&canonical, &source_code, visited, tsconfig_paths)
 }
 
 /// Core: given a dep's path and already-read source, parse and extract
@@ -536,6 +538,7 @@ fn resolve_from_source(
 
     // Collect transitive type decls, for-blocks, and trait decls so the checker can register them
     for resolved in transitive.values() {
+        imports.origins.extend(resolved.origins.clone());
         imports
             .type_decls
             .extend(resolved.type_decls.iter().cloned());
@@ -610,6 +613,21 @@ fn resolve_from_source(
     let mut exported_type_names: HashSet<String> = HashSet::new();
 
     for item in &program.items {
+        let name = match &item.kind {
+            ItemKind::Function(f) => Some(&f.name),
+            ItemKind::TypeDecl(t) => Some(&t.name),
+            ItemKind::TraitDecl(t) => Some(&t.name),
+            ItemKind::Const(c) => match &c.binding {
+                ConstBinding::Name(name) => Some(name),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(name) = name {
+            imports
+                .origins
+                .insert(name.clone(), (resolved_path.to_owned(), item.span));
+        }
         match &item.kind {
             ItemKind::TypeDecl(decl) if decl.exported => {
                 exported_type_names.insert(decl.name.clone());

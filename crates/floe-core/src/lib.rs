@@ -7,6 +7,7 @@ pub mod desugar;
 pub mod diagnostic;
 pub mod exhaustiveness;
 pub mod formatter;
+pub mod hir;
 pub mod interop;
 pub mod lexer;
 pub mod line_numbers;

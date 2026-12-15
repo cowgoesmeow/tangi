@@ -128,6 +128,7 @@ fn is_resolvable_type(ty: &TsType) -> bool {
         | TsType::Function { .. }
         | TsType::Generic { .. }
         | TsType::Array(_)
+        | TsType::Rest(_)
         | TsType::Tuple(_)
         | TsType::Union(_)
         | TsType::Primitive(_)

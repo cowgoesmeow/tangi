@@ -12,30 +12,17 @@ impl<'a> TypeScriptGenerator<'a> {
         callee: &TypedExpr,
         args: &[TypedArg],
     ) -> Option<String> {
-        let ExprKind::Member { object, field } = &callee.kind else {
+        let dispatch = self.ctx.resolution.dispatch.get(&callee.id)?;
+        if !dispatch.stdlib {
             return None;
-        };
-
-        // Qualified stdlib call: `Array.map(arr, f)` — module is a bare name
-        // that matches a stdlib module.
-        if let ExprKind::Identifier(module) = &object.kind
-            && let Some(stdlib_fn) = self.ctx.stdlib.lookup(module, field)
-        {
-            let template = stdlib_fn.codegen;
-            let arg_strings = self.emit_arg_strings(args);
-            return Some(self.apply_stdlib_template(template, &arg_strings));
         }
-
-        // Receiver style, `x.field(args)`, gets no stdlib dispatch here. The
-        // checker has no receiver-style rule, so a dispatch on the receiver's
-        // type fires only where the checker decided something else. On a user
-        // `type Date = { month: () -> number }` the checker resolves the
-        // record field and codegen emitted `(x.getMonth() + 1)` against a
-        // record with no such method (glb #1522). Receiver style now emits the
-        // plain member call the checker validated. `Array.map(arr, f)` above
-        // and `arr |> map(f)` remain the two forms that reach the stdlib.
-
-        None
+        let template = self
+            .ctx
+            .stdlib
+            .lookup(&dispatch.receiver, &dispatch.method)?
+            .codegen;
+        let arg_strings = self.emit_arg_strings(args);
+        Some(self.apply_stdlib_template(template, &arg_strings))
     }
 
     fn try_emit_stdlib_pipe(
@@ -44,45 +31,40 @@ impl<'a> TypeScriptGenerator<'a> {
         callee: &TypedExpr,
         extra_args: &[TypedArg],
     ) -> Option<String> {
-        if let ExprKind::Member { object, field } = &callee.kind
-            && let ExprKind::Identifier(module) = &object.kind
-            && let Some(stdlib_fn) = self.ctx.stdlib.lookup(module, field)
-        {
-            let template = stdlib_fn.codegen;
-            let left_str = self.emit_expr_string(left);
-            let mut arg_strings = vec![left_str];
-            arg_strings.extend(self.emit_arg_strings(extra_args));
-            Some(self.apply_stdlib_template(template, &arg_strings))
-        } else {
-            None
+        let dispatch = self.ctx.resolution.dispatch.get(&callee.id)?;
+        if !dispatch.stdlib {
+            return None;
         }
+        let template = self
+            .ctx
+            .stdlib
+            .lookup(&dispatch.receiver, &dispatch.method)?
+            .codegen;
+        let left_str = self.emit_expr_string(left);
+        let mut arg_strings = vec![left_str];
+        arg_strings.extend(self.emit_arg_strings(extra_args));
+        Some(self.apply_stdlib_template(template, &arg_strings))
     }
 
-    /// The emitted name of the for-block function a bare name calls, when
-    /// the checker resolved that name to it.
-    ///
-    /// `for_block_fns_by_name` is file global and holds no scope, so a local
-    /// binding that shadows a for-block method name gets the same answer out
-    /// of it. `checker_agrees` reads the type the checker resolved and drops
-    /// the map's answer when the two part.
-    fn for_block_fn_for(&self, name: &str, ty: &crate::checker::Type) -> Option<String> {
-        let entry = self.ctx.resolved_for_block_fn(name, ty)?;
-
+    fn for_block_fn_for(&self, callee: &TypedExpr) -> Option<String> {
+        let dispatch = self.ctx.resolution.dispatch.get(&callee.id)?;
+        if dispatch.stdlib || dispatch.trait_name.is_some() {
+            return None;
+        }
+        let entry = self
+            .ctx
+            .for_block_fns
+            .get(&(dispatch.receiver.clone(), dispatch.method.clone()))?;
         Some(entry.emitted_name(&self.import_aliases))
     }
 
     fn try_emit_for_block_pipe(
         &mut self,
         left: &TypedExpr,
-        type_name: &str,
-        field: &str,
+        callee: &TypedExpr,
         args: &[TypedArg],
     ) -> Option<Document> {
-        let entry = self
-            .ctx
-            .for_block_fns
-            .get(&(type_name.to_string(), field.to_string()))?;
-        let name = entry.emitted_name(&self.import_aliases);
+        let name = self.for_block_fn_for(callee)?;
         let mut docs = vec![pretty::str(&name), pretty::str("(")];
         docs.push(self.emit_expr(left));
         if !args.is_empty() {
@@ -93,72 +75,22 @@ impl<'a> TypeScriptGenerator<'a> {
         Some(pretty::concat(docs))
     }
 
-    fn try_emit_bare_stdlib_pipe(
-        &mut self,
-        left: &TypedExpr,
-        callee: &TypedExpr,
-        extra_args: &[TypedArg],
-    ) -> Option<String> {
-        if let ExprKind::Identifier(name) = &callee.kind {
-            // Local definitions and imports (trusted or otherwise) shadow
-            // stdlib pipe templates. Without this, `import trusted { get }`
-            // still routes `x |> get(...)` through `Record.get` / `Map.get`
-            // codegen instead of calling the imported function.
-            if self.ctx.local_names.contains(name.as_str()) {
-                return None;
-            }
-
-            let stdlib_fn = match crate::type_layout::type_to_stdlib_module(&left.ty) {
-                Some(module) => self
-                    .ctx
-                    .stdlib
-                    .lookup(module, name)
-                    .or_else(|| self.ctx.stdlib.lookup_by_name(name).into_iter().next()),
-                None => self.ctx.stdlib.lookup_by_name(name).into_iter().next(),
-            }?;
-
-            let template = stdlib_fn.codegen.to_string();
-            let left_str = self.emit_expr_string(left);
-            let mut arg_strings = vec![left_str];
-            arg_strings.extend(self.emit_arg_strings(extra_args));
-            return Some(self.apply_stdlib_template(&template, &arg_strings));
-        }
-        None
-    }
-
     fn try_emit_trait_bounded_pipe(
         &mut self,
         left: &TypedExpr,
         callee: &TypedExpr,
         args: &[TypedArg],
     ) -> Option<Document> {
-        let crate::checker::Type::Named(type_param_name) = &*left.ty else {
-            return None;
-        };
-        let bounds = self
-            .current_type_param_bounds
-            .get(type_param_name.as_str())?;
-        let ExprKind::Identifier(method_name) = &callee.kind else {
-            return None;
-        };
-        for bound_trait in bounds {
-            let has_method = self
-                .ctx
-                .trait_decls
-                .get(bound_trait.as_str())
-                .is_some_and(|td| td.methods.iter().any(|m| m.name == *method_name));
-            if has_method {
-                return Some(pretty::concat([
-                    self.emit_expr(left),
-                    pretty::str("."),
-                    pretty::str(method_name),
-                    pretty::str("("),
-                    self.emit_args(args),
-                    pretty::str(")"),
-                ]));
-            }
-        }
-        None
+        let dispatch = self.ctx.resolution.dispatch.get(&callee.id)?;
+        dispatch.trait_name.as_ref()?;
+        Some(pretty::concat([
+            self.emit_expr(left),
+            pretty::str("."),
+            pretty::str(&dispatch.method),
+            pretty::str("("),
+            self.emit_args(args),
+            pretty::str(")"),
+        ]))
     }
 
     #[allow(clippy::too_many_lines)]
@@ -172,29 +104,11 @@ impl<'a> TypeScriptGenerator<'a> {
                 if let Some(output) = self.try_emit_stdlib_pipe(left, callee, args) {
                     return pretty::str(output);
                 }
-                if let Some(output) = self.try_emit_bare_stdlib_pipe(left, callee, args) {
-                    return pretty::str(output);
-                }
                 if let Some(doc) = self.try_emit_trait_bounded_pipe(left, callee, args) {
                     return doc;
                 }
-                if let ExprKind::Member { object, field } = &callee.kind
-                    && let ExprKind::Identifier(type_name) = &object.kind
-                    && let Some(doc) = self.try_emit_for_block_pipe(left, type_name, field, args)
-                {
+                if let Some(doc) = self.try_emit_for_block_pipe(left, callee, args) {
                     return doc;
-                }
-                if let ExprKind::Identifier(name) = &callee.kind
-                    && let Some(mangled) = self.for_block_fn_for(name, &callee.ty)
-                {
-                    let mut docs = vec![pretty::str(&mangled), pretty::str("(")];
-                    docs.push(self.emit_expr(left));
-                    if !args.is_empty() {
-                        docs.push(pretty::str(", "));
-                        docs.push(self.emit_args(args));
-                    }
-                    docs.push(pretty::str(")"));
-                    return pretty::concat(docs);
                 }
                 // Fall through to normal call
                 let callee_alias = if let ExprKind::Identifier(name) = &callee.kind {
@@ -216,13 +130,11 @@ impl<'a> TypeScriptGenerator<'a> {
                 docs.push(pretty::str(")"));
                 pretty::concat(docs)
             }
-            ExprKind::Member { object, field } => {
+            ExprKind::Member { .. } => {
                 if let Some(output) = self.try_emit_stdlib_pipe(left, right, &[]) {
                     return pretty::str(output);
                 }
-                if let ExprKind::Identifier(type_name) = &object.kind
-                    && let Some(doc) = self.try_emit_for_block_pipe(left, type_name, field, &[])
-                {
+                if let Some(doc) = self.try_emit_for_block_pipe(left, right, &[]) {
                     return doc;
                 }
                 pretty::concat([
@@ -279,10 +191,13 @@ impl<'a> TypeScriptGenerator<'a> {
                 self.emit_expr(&substituted)
             }
             ExprKind::Identifier(name) => {
-                if let Some(output) = self.try_emit_bare_stdlib_pipe(left, right, &[]) {
+                if let Some(output) = self.try_emit_stdlib_pipe(left, right, &[]) {
                     return pretty::str(output);
                 }
-                if let Some(mangled) = self.for_block_fn_for(name, &right.ty) {
+                if let Some(doc) = self.try_emit_trait_bounded_pipe(left, right, &[]) {
+                    return doc;
+                }
+                if let Some(mangled) = self.for_block_fn_for(right) {
                     return pretty::concat([
                         pretty::str(&mangled),
                         pretty::str("("),

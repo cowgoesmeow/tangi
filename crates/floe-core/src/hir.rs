@@ -1,0 +1,327 @@
+//! Checker decisions for one module. IDs are local to this analysis, never cache keys.
+pub mod constructors;
+pub use constructors::Constructor;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use crate::checker::{Dispatch, Type};
+use crate::lexer::span::Span;
+use crate::parser::ast::{ExprId, ForBlock, ItemKind, Program, TypeDecl, TypeDef};
+use crate::resolve::ResolvedImports;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SymbolId(usize);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TypeId(pub SymbolId);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CallableId(pub SymbolId);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct VariantId {
+    pub owner: TypeId,
+    pub index: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Module {
+    Local,
+    Source(PathBuf),
+    External(String),
+    Prelude,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Declaration {
+    pub module: Module,
+    pub name: String,
+    pub span: Option<Span>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Boundary {
+    Native,
+    Trusted,
+    Catch,
+    CatchPromise,
+}
+
+/// The argument index is in source order. Slots are in declaration order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Argument {
+    Source(usize),
+    Pipe,
+    Default,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedCall {
+    pub target: CallableId,
+    pub callee: ExprId,
+    pub span: Span,
+    pub signature: Option<Arc<Type>>,
+    /// Before application of the Floe effect plan.
+    pub result: Arc<Type>,
+    pub arguments: Vec<Argument>,
+    pub boundary: Boundary,
+    /// Key of the actual TSRS call expression selected, including its literal fingerprint.
+    pub foreign_overload: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Resolution {
+    pub references: HashMap<ExprId, SymbolId>,
+    pub constructors: HashMap<ExprId, Constructor>,
+    pub calls: HashMap<ExprId, ResolvedCall>,
+    pub dispatch: HashMap<ExprId, Dispatch>,
+    pub(crate) recovery: Vec<(ExprId, Span)>,
+    declarations: Vec<Arc<Declaration>>,
+    symbols: HashMap<Arc<Declaration>, SymbolId>,
+    bindings: HashMap<Span, HashMap<String, SymbolId>>,
+    types: HashMap<String, TypeId>,
+    variants: HashMap<TypeId, Vec<(String, Span)>>,
+    methods: HashMap<String, HashMap<String, CallableId>>,
+    pub(crate) factories: std::collections::HashSet<String>,
+    pub(crate) variadic: std::collections::HashSet<Span>,
+    pub(crate) imports: HashMap<Span, Boundary>,
+    pub(crate) aliases: HashMap<Span, CallableId>,
+    pub(crate) functions: HashMap<String, Span>,
+}
+
+impl Resolution {
+    pub fn declaration(&self, id: SymbolId) -> &Declaration {
+        &self.declarations[id.0]
+    }
+
+    pub fn named_type(&self, name: &str) -> Option<TypeId> {
+        self.types.get(name).copied()
+    }
+
+    pub fn variant(&self, owner: &str, name: &str) -> Option<VariantId> {
+        let owner = self.named_type(owner)?;
+        let index = self
+            .variants
+            .get(&owner)?
+            .iter()
+            .position(|(n, _)| n == name)?;
+        Some(VariantId { owner, index })
+    }
+
+    pub fn variant_span(&self, id: VariantId) -> Span {
+        self.variants[&id.owner][id.index].1
+    }
+
+    pub fn method(&self, receiver: &str, name: &str) -> Option<CallableId> {
+        self.methods.get(receiver)?.get(name).copied()
+    }
+
+    fn intern(&mut self, module: Module, name: &str, span: Option<Span>) -> SymbolId {
+        let decl = Arc::new(Declaration {
+            module,
+            name: name.into(),
+            span,
+        });
+        let id = SymbolId(self.declarations.len());
+        *self.symbols.entry(decl.clone()).or_insert_with(|| {
+            self.declarations.push(decl);
+            id
+        })
+    }
+
+    pub(crate) fn binding(&mut self, name: &str, span: Option<Span>) -> SymbolId {
+        let Some(span) = span else {
+            return self.intern(Module::Prelude, name, None);
+        };
+        if let Some(id) = self.bindings.get(&span).and_then(|names| names.get(name)) {
+            return *id;
+        }
+        let id = self.intern(Module::Local, name, Some(span));
+        self.bindings
+            .entry(span)
+            .or_default()
+            .insert(name.into(), id);
+        id
+    }
+
+    fn register_type(&mut self, decl: &TypeDecl, module: Module, span: Option<Span>) {
+        let id = TypeId(self.intern(module, &decl.name, span));
+        self.types.insert(decl.name.clone(), id);
+        if let TypeDef::Union(variants) = &decl.def {
+            self.variants
+                .entry(id)
+                .or_insert_with(|| variants.iter().map(|v| (v.name.clone(), v.span)).collect());
+        }
+    }
+
+    fn register_methods(&mut self, block: &ForBlock, module: &Module) {
+        let Some(receiver) = block.type_name.base_name() else {
+            return;
+        };
+        if block.trait_name.is_some() {
+            self.factories.insert(receiver.clone());
+        }
+        for f in &block.functions {
+            let id = CallableId(self.intern(module.clone(), &f.name, Some(block.span)));
+            self.functions.insert(f.name.clone(), block.span);
+            self.methods
+                .entry(receiver.clone())
+                .or_default()
+                .insert(f.name.clone(), id);
+        }
+    }
+
+    pub(crate) fn index(&mut self, program: &Program, imports: &HashMap<String, ResolvedImports>) {
+        // Follow source order, not HashMap iteration order. Import aliases retain
+        // their local definition spans but point to the exporting declaration.
+        for item in &program.items {
+            let ItemKind::Import(import) = &item.kind else {
+                continue;
+            };
+            let source = imports.get(&import.source);
+            let origin = |name: &str| {
+                if let Some((path, span)) = source.and_then(|m| m.origins.get(name)) {
+                    (Module::Source(path.clone()), Some(*span))
+                } else if source.is_some() {
+                    (Module::Source(import.source.clone().into()), None)
+                } else {
+                    (Module::External(import.source.clone()), None)
+                }
+            };
+            if let Some(source) = source {
+                for decl in &source.type_decls {
+                    let (module, span) = origin(&decl.name);
+                    self.register_type(decl, module, span);
+                }
+                for block in &source.for_blocks {
+                    self.register_methods(
+                        block,
+                        &origin(&block.type_name.base_name().unwrap_or_default()).0,
+                    );
+                }
+            }
+            let mut bind = |name: &str, local: &str, span, trusted| {
+                let (module, def) = origin(name);
+                let id = self.intern(module, name, def);
+                self.bindings
+                    .entry(span)
+                    .or_default()
+                    .insert(local.into(), id);
+                let boundary = if source.is_some() {
+                    Boundary::Native
+                } else if trusted || import.source.starts_with('.') {
+                    Boundary::Trusted
+                } else {
+                    Boundary::Catch
+                };
+                self.imports.insert(span, boundary);
+                if source.is_some_and(|m| m.type_decls.iter().any(|t| t.name == name)) {
+                    self.types.insert(local.to_owned(), TypeId(id));
+                }
+            };
+            if let Some(local) = &import.default_import {
+                bind("default", local, item.span, import.trusted);
+            }
+            for spec in &import.specifiers {
+                bind(
+                    &spec.name,
+                    spec.alias.as_deref().unwrap_or(&spec.name),
+                    spec.span,
+                    import.trusted || spec.trusted,
+                );
+            }
+        }
+        for item in &program.items {
+            match &item.kind {
+                ItemKind::TypeDecl(t) => self.register_type(t, Module::Local, Some(item.span)),
+                ItemKind::ForBlock(block) => self.register_methods(block, &Module::Local),
+                ItemKind::Function(f) => {
+                    self.binding(&f.name, Some(item.span));
+                    self.functions.insert(f.name.clone(), item.span);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Argument, Boundary, Module};
+    use crate::analyse::analyse_module;
+    use crate::checker::Type;
+    use crate::codegen::Codegen;
+
+    #[test]
+    fn aliased_calls_share_the_export_but_not_its_shadow() {
+        let module = analyse_module(
+            r#"
+import { read as load } from "io"
+let copy = load
+let first = load(1)
+let second = copy(2)
+let useLocal(load: (number) -> number) -> number = { load(3) }
+"#,
+            Default::default(),
+        );
+        let hir = &module.program.resolution;
+        let mut calls: Vec<_> = hir.calls.values().collect();
+        calls.sort_by_key(|call| call.span.start);
+        assert_eq!(calls.len(), 3, "{:?}", module.diagnostics);
+        assert_eq!(calls[0].target, calls[1].target);
+        let export = hir.declaration(calls[0].target.0);
+        assert_eq!(export.name, "read");
+        assert_eq!(export.module, Module::External("io".into()));
+        assert_eq!(calls[0].boundary, Boundary::Catch);
+        assert_eq!(calls[1].boundary, Boundary::Catch);
+        assert_ne!(calls[1].target, calls[2].target);
+        assert_eq!(calls[2].boundary, Boundary::Native);
+        assert_eq!(hir.declaration(calls[2].target.0).span.unwrap().line, 6);
+    }
+
+    #[test]
+    fn named_call_retains_source_slots_and_default_scope() {
+        let module = analyse_module(
+            r#"
+let choose(a: number, b: number = a, c: string = "") -> number = { a + b }
+export let x = choose(c: "last", a: 2)
+"#,
+            Default::default(),
+        );
+        let call = module
+            .program
+            .resolution
+            .calls
+            .values()
+            .next()
+            .expect("call");
+        assert_eq!(
+            call.arguments,
+            [Argument::Source(1), Argument::Default, Argument::Source(0)]
+        );
+        assert_eq!(call.result.as_ref(), &Type::Number);
+        let output = Codegen::new().generate(&module.program);
+        assert!(
+            output.code.contains(r#"choose(2, undefined, "last")"#),
+            "{:?}",
+            module.diagnostics
+        );
+    }
+
+    #[test]
+    fn recovery_retains_other_bindings_without_publishing_a_partial_module() {
+        let module = analyse_module(
+            "export let n = 1\nexport let broken = missing(2)",
+            Default::default(),
+        );
+        assert_eq!(module.name_types["n"], "number");
+        assert!(!module.program.resolution.recovery.is_empty());
+        let output = Codegen::new().generate(&module.program);
+        assert!(output.code.is_empty() && output.dts.is_empty());
+        assert!(
+            output
+                .diagnostics
+                .iter()
+                .any(|d| d.code.as_deref() == Some("E059"))
+        );
+    }
+}

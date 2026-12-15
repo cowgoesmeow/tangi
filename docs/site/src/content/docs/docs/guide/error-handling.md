@@ -127,6 +127,10 @@ let saveTodo(text: string, id: string) -> Result<Todo, AppError> = {
 
 ## Option
 
+`None` compiles to `undefined`. Floe rejects `Option<Option<T>>` and `Option<()>`
+because those types would give `None` and a present value the same representation.
+Use a union with distinct variants when all three states matter.
+
 ```floe
 let findUser(id: string) -> Option<User> = {
   match users |> find(.id == id) {

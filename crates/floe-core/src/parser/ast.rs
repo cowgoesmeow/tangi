@@ -99,6 +99,9 @@ pub type TypedJsxChild = JsxChild<std::sync::Arc<crate::checker::Type>>;
 pub struct Program<T = ()> {
     pub items: Vec<Item<T>>,
     pub span: Span,
+    /// Analysis-local identities. Never persist an arena index in a module interface.
+    #[serde(skip)]
+    pub resolution: std::sync::Arc<crate::hir::Resolution>,
 }
 
 /// The names a file declares at its own top level.

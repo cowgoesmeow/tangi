@@ -48,11 +48,11 @@ Each task is intended to be a reviewable issue/PR or small PR series. P0 means r
 ## 05 — Canonical symbols and authoritative typed HIR (P0, 4–8 days)
 **Dependencies:** 03–04. **Areas:** `analyse.rs`, parser/ast, checker, type resolution, reference tracking.
 
-- [ ] Add scoped symbol/variant/callable/type IDs and source spans; avoid persistent raw numeric IDs.
-- [ ] Extend existing `TypedProgram` with resolved calls, overloads, trait dispatch, argument order, instantiated types and conversion plans.
-- [ ] Integrate selected type-engine abstraction; remove duplicate semantic lookup incrementally.
-- [ ] Keep editor error recovery but prevent invalid nodes from production emission.
-- [ ] Test aliasing, shadowing, same-named variants and builtin constructor collisions.
+- [x] Add scoped symbol/variant/callable/type IDs and source spans; avoid persistent raw numeric IDs.
+- [x] Extend existing `TypedProgram` with resolved calls, overloads, trait dispatch, argument order, instantiated types and conversion plans.
+- [x] Integrate selected type-engine abstraction; remove duplicate semantic lookup incrementally.
+- [x] Keep editor error recovery but prevent invalid nodes from production emission.
+- [x] Test aliasing, shadowing, same-named variants and builtin constructor collisions.
 
 **Done:** backend receives resolved identities; no name-based semantic re-resolution or backend inference for migrated constructs. [#1516](https://github.com/floeorg/floe/issues/1516), [#1531](https://github.com/floeorg/floe/issues/1531), [#1519](https://github.com/floeorg/floe/issues/1519), [#1534](https://github.com/floeorg/floe/issues/1534), [#1101](https://github.com/floeorg/floe/issues/1101).
 

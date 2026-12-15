@@ -229,6 +229,7 @@ impl Checker {
 
         match &decl.binding {
             ConstBinding::Name(name) => {
+                self.record_alias(&decl.value, span);
                 self.define_const_binding(name, final_type, decl.exported, span);
             }
             ConstBinding::Tuple(names) => {
@@ -645,7 +646,8 @@ impl Checker {
             if param.name != "self" {
                 self.check_no_redefinition(&param.name, span);
             }
-            self.env.define(&param.name, ty.clone());
+            self.env
+                .define_with_span(&param.name, ty.clone(), param.span);
             // Persist param type for LSP hover / dot-completion. Function
             // scopes are popped after body-checking, so the later name_types
             // scope-merge never reaches them. Matches the equivalent insert
@@ -941,7 +943,8 @@ impl Checker {
             if !is_different_for_block {
                 self.check_no_redefinition(&func.name, block.span);
             }
-            self.env.define(&func.name, fn_type.clone());
+            self.env
+                .define_with_span(&func.name, fn_type.clone(), block.span);
             self.unused
                 .defined_sources
                 .insert(func.name.clone(), "for-block function".to_string());
@@ -984,7 +987,8 @@ impl Checker {
             self.env.push_scope();
 
             for (param, ty) in func.params.iter().zip(param_types.iter()) {
-                self.env.define(&param.name, ty.clone());
+                self.env
+                    .define_with_span(&param.name, ty.clone(), param.span);
                 self.name_types.insert(param.name.clone(), ty.to_string());
             }
 

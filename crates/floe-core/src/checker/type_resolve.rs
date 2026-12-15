@@ -171,6 +171,16 @@ impl Checker {
                     .first()
                     .map(|t| self.resolve_type(t))
                     .unwrap_or(Type::Unknown);
+                if !self.registering_types && (inner.is_option() || matches!(inner, Type::Unit)) {
+                    self.emit_error(
+                        format!(
+                            "`Option<{inner}>` cannot distinguish a present value from absence"
+                        ),
+                        span,
+                        ErrorCode::TypeMismatch,
+                        "wrap the payload in a distinct record or variant",
+                    );
+                }
                 Type::option_of(inner)
             }
             type_layout::TYPE_SETTABLE => {

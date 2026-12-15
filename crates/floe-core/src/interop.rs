@@ -40,6 +40,29 @@ pub use dts::{
 pub use package_exports::find_package_dts;
 pub use ts_types::{FunctionParam, ObjectField, TsType, ts_type_to_string};
 pub use tsrs::{TsrsResolver, TsrsResult};
+
+/// One immutable batch of raw TSRS projections for the module being checked.
+/// Borrowed answers cannot outlive this revision; only Floe facts enter HIR.
+pub(crate) trait ForeignTypeEngine {
+    fn resolve_export(&self, module: &str, name: &str) -> Option<&TsType>;
+    fn expression_type(&self, probe: &str) -> Option<&TsType>;
+}
+
+impl ForeignTypeEngine for HashMap<String, Vec<DtsExport>> {
+    fn resolve_export(&self, module: &str, name: &str) -> Option<&TsType> {
+        self.get(module)?
+            .iter()
+            .find(|e| e.name == name)
+            .map(|e| &e.ts_type)
+    }
+
+    fn expression_type(&self, probe: &str) -> Option<&TsType> {
+        self.values()
+            .flatten()
+            .find(|e| e.name == probe)
+            .map(|e| &e.ts_type)
+    }
+}
 pub use wrapper::{
     IMPLICIT_OBJECT_METHOD_NAMES, inject_implicit_object_methods, is_implicit_object_method,
     wrap_boundary_type,

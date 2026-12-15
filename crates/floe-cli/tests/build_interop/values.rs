@@ -1,6 +1,4 @@
-use super::{
-    compile, expect_ts_errors, fixture, rejected, require_contracts, run_checked, typecheck,
-};
+use super::{compile, expect_ts_errors, fixture, rejected, run_checked, typecheck};
 use std::fs;
 
 #[test]
@@ -67,14 +65,7 @@ export let outer() -> Option<Option<number>> = { None }
 export let inner() -> Option<Option<number>> = { Some(None) }
 "#,
     )]);
-    if require_contracts() {
-        rejected(dir.path(), "main.fl", &["E001"; 2]);
-    } else {
-        compile(dir.path(), "main.fl");
-        let output = typecheck(dir.path(), "main.ts", true);
-        expect_ts_errors(&output, "TS2304", 1);
-        assert!(String::from_utf8_lossy(&output.stdout).contains("Cannot find name 'None'"));
-    }
+    rejected(dir.path(), "main.fl", &["E001"; 2]);
 }
 
 #[test]
@@ -83,16 +74,7 @@ fn unit_cannot_be_distinguished_from_absence() {
         "main.fl",
         "export let outer() -> Option<()> = { None }\nexport let inner() -> Option<()> = { Some(()) }\n",
     )]);
-    if require_contracts() {
-        rejected(dir.path(), "main.fl", &["E001"; 2]);
-    } else {
-        compile(dir.path(), "main.fl");
-        let result = run_checked(
-            dir.path(),
-            "import { outer, inner } from './main'; console.log(outer() === inner());",
-        );
-        assert_eq!(result.trim(), "true");
-    }
+    rejected(dir.path(), "main.fl", &["E001"; 2]);
 }
 
 #[test]

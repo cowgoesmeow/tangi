@@ -1026,7 +1026,7 @@ fn declaration_names_a_type(decl: &Declaration<'_>) -> bool {
 
 /// Convert oxc formal parameters to our FunctionParam list.
 fn convert_formal_params(params: &FormalParameters<'_>) -> Vec<FunctionParam> {
-    params
+    let mut result: Vec<_> = params
         .items
         .iter()
         .map(|p| {
@@ -1040,7 +1040,17 @@ fn convert_formal_params(params: &FormalParameters<'_>) -> Vec<FunctionParam> {
                 optional: p.optional,
             }
         })
-        .collect()
+        .collect();
+    if let Some(rest) = &params.rest
+        && let Some(annotation) = &rest.type_annotation
+        && let TsType::Array(element) = convert_oxc_type(&annotation.type_annotation)
+    {
+        result.push(FunctionParam {
+            ty: TsType::Rest(element),
+            optional: true,
+        });
+    }
+    result
 }
 
 /// Convert an oxc function declaration to our TsType::Function.
@@ -1261,6 +1271,7 @@ fn intersection_member_rank(ty: &TsType) -> u8 {
         TsType::Generic { .. }
         | TsType::Function { .. }
         | TsType::Array(_)
+        | TsType::Rest(_)
         | TsType::Tuple(_)
         | TsType::Union(_)
         | TsType::IndexedAccess { .. } => 3,
@@ -1326,7 +1337,7 @@ fn resolve_this_in_type(ty: &mut TsType, self_name: &str) {
                 resolve_this_in_type(p, self_name);
             }
         }
-        TsType::Array(inner) => resolve_this_in_type(inner, self_name),
+        TsType::Array(inner) | TsType::Rest(inner) => resolve_this_in_type(inner, self_name),
         TsType::Generic { args, .. } => {
             for a in args {
                 resolve_this_in_type(a, self_name);
@@ -2099,7 +2110,7 @@ pub(super) fn strip_import_sentinels(ty: &mut TsType) {
                 strip_import_sentinels(p);
             }
         }
-        TsType::Array(inner) => strip_import_sentinels(inner),
+        TsType::Array(inner) | TsType::Rest(inner) => strip_import_sentinels(inner),
         TsType::Object(fields) => {
             for f in fields {
                 strip_import_sentinels(&mut f.ty);
@@ -2191,7 +2202,9 @@ pub(super) fn expand_cross_module_aliases(
                 expand_cross_module_aliases(p, aliases_by_module, depth + 1);
             }
         }
-        TsType::Array(inner) => expand_cross_module_aliases(inner, aliases_by_module, depth + 1),
+        TsType::Array(inner) | TsType::Rest(inner) => {
+            expand_cross_module_aliases(inner, aliases_by_module, depth + 1)
+        }
         TsType::Object(fields) => {
             for f in fields {
                 expand_cross_module_aliases(&mut f.ty, aliases_by_module, depth + 1);
@@ -2233,7 +2246,7 @@ pub(super) fn collect_referenced_modules(ty: &TsType, out: &mut HashSet<String>)
                 collect_referenced_modules(p, out);
             }
         }
-        TsType::Array(inner) => collect_referenced_modules(inner, out),
+        TsType::Array(inner) | TsType::Rest(inner) => collect_referenced_modules(inner, out),
         TsType::Object(fields) => {
             for f in fields {
                 collect_referenced_modules(&f.ty, out);
@@ -2348,7 +2361,7 @@ fn substitute_type_params(ty: &mut TsType, subst: &HashMap<String, TsType>) {
                 substitute_type_params(p, subst);
             }
         }
-        TsType::Array(inner) => substitute_type_params(inner, subst),
+        TsType::Array(inner) | TsType::Rest(inner) => substitute_type_params(inner, subst),
         TsType::Object(fields) => {
             for f in fields {
                 substitute_type_params(&mut f.ty, subst);
@@ -2387,7 +2400,7 @@ fn resolve_field_type_aliases(ty: &mut TsType, aliases: &HashMap<String, TsType>
                 resolve_field_type_aliases(member, aliases);
             }
         }
-        TsType::Array(inner) => {
+        TsType::Array(inner) | TsType::Rest(inner) => {
             resolve_field_type_aliases(inner, aliases);
         }
         TsType::Object(fields) => {
@@ -2493,7 +2506,7 @@ fn resolve_generic_params(ty: &mut TsType, bounds: &HashMap<String, TsType>) {
                 resolve_generic_params(&mut field.ty, bounds);
             }
         }
-        TsType::Array(inner) => resolve_generic_params(inner, bounds),
+        TsType::Array(inner) | TsType::Rest(inner) => resolve_generic_params(inner, bounds),
         TsType::Union(parts) | TsType::Tuple(parts) => {
             for part in parts {
                 resolve_generic_params(part, bounds);

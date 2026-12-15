@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::checker::Type;
 use crate::parser::ast::{
     ExprId, ForBlock, ItemKind, TypeDef, TypeExprKind, TypedForBlock, TypedProgram, TypedTraitDecl,
     TypedTypeDecl, TypedTypeDef, TypedTypeExpr, file_scope_names,
@@ -11,8 +10,8 @@ use crate::stdlib::StdlibRegistry;
 use crate::type_layout;
 
 use super::super::{
-    CodegenOutput, DEEP_EQUAL_FN, FnShape, GlobalName, checker_agrees, collect_constructor_names,
-    collect_value_used_names, for_block_base_type_name, for_block_fn_name, written_annotation_name,
+    CodegenOutput, DEEP_EQUAL_FN, FnShape, collect_constructor_names, collect_value_used_names,
+    for_block_base_type_name, for_block_fn_name, written_annotation_name,
 };
 
 // ── Runtime codegen constants ───────────────────────────────────
@@ -61,6 +60,7 @@ impl ForBlockFn {
 /// Read-only type metadata collected during the first pass.
 /// Borrowed by the generator — no cloning needed for sub-expressions.
 pub(crate) struct TypeContext {
+    pub resolution: std::sync::Arc<crate::hir::Resolution>,
     pub stdlib: StdlibRegistry,
     /// Every union variant in the file: `variant_name` → (union name, field
     /// names). An empty field list marks a unit variant.
@@ -74,13 +74,6 @@ pub(crate) struct TypeContext {
     pub test_mode: bool,
     pub value_used_names: HashSet<String>,
     pub for_block_fns: HashMap<(String, String), ForBlockFn>,
-    /// Bare-name index into `for_block_fns`: maps `fn_name` → every
-    /// for-block that declares it, in registration order. Two for-blocks
-    /// may declare one method name on different types, and the checker
-    /// picks between them by the receiver, so codegen holds them all and
-    /// picks the same way. Keeping only the first registration made
-    /// codegen answer `A__show` for a call the checker resolved to `B`.
-    pub for_block_fns_by_name: HashMap<String, Vec<ForBlockFn>>,
     pub for_block_type_names: HashSet<String>,
     pub constructor_used_names: HashSet<String>,
     pub trait_decls: HashMap<String, TypedTraitDecl>,
@@ -106,6 +99,7 @@ impl TypeContext {
         test_mode: bool,
     ) -> Self {
         let mut ctx = Self {
+            resolution: program.resolution.clone(),
             stdlib: StdlibRegistry::new(),
             variant_info: HashMap::new(),
             type_defs: HashMap::new(),
@@ -115,7 +109,6 @@ impl TypeContext {
             test_mode,
             value_used_names: collect_value_used_names(program),
             for_block_fns: HashMap::new(),
-            for_block_fns_by_name: HashMap::new(),
             for_block_type_names: HashSet::new(),
             constructor_used_names: collect_constructor_names(program),
             trait_decls: HashMap::new(),
@@ -245,35 +238,8 @@ impl TypeContext {
                 shape,
             };
             self.for_block_fns
-                .insert((type_name.clone(), func.name.clone()), entry.clone());
-            self.for_block_fns_by_name
-                .entry(func.name.clone())
-                .or_default()
-                .push(entry);
+                .insert((type_name.clone(), func.name.clone()), entry);
         }
-    }
-
-    /// The for-block function a bare name calls, as the checker resolved it.
-    ///
-    /// `ty` is the type the checker recorded for the name at this use site.
-    /// It picks between two for-blocks that declare one method name, and it
-    /// rejects the map's answer when a local binding shadows the name. An
-    /// undetermined type carries no evidence either way, so the first
-    /// registration answers, which is what an untyped tree needs.
-    pub(super) fn resolved_for_block_fn(&self, name: &str, ty: &Type) -> Option<&ForBlockFn> {
-        let entries = self.for_block_fns_by_name.get(name)?;
-        if ty.is_undetermined() {
-            return entries.first();
-        }
-
-        entries.iter().find(|entry| {
-            checker_agrees(
-                ty,
-                &GlobalName::ForBlockFn {
-                    shape: &entry.shape,
-                },
-            )
-        })
     }
 
     /// Returns true if the name is used as a for-block type prefix but NOT
@@ -362,6 +328,19 @@ impl<'a> TypeScriptGenerator<'a> {
 
     /// Generate TypeScript from a typed Floe program.
     pub fn generate(&mut self, program: &TypedProgram) -> CodegenOutput {
+        // Recovery is useful to editors, but no part of an invalid module
+        // (including its public declarations) is a production artifact.
+        if !program.resolution.recovery.is_empty() {
+            for &(id, span) in &program.resolution.recovery {
+                self.report_unemittable(id, span);
+            }
+            return CodegenOutput {
+                code: String::new(),
+                dts: String::new(),
+                has_jsx: false,
+                diagnostics: std::mem::take(&mut self.diagnostics),
+            };
+        }
         // Emit TypeScript interfaces for all traits used as generic bounds
         let interface_doc = self.emit_trait_interfaces();
         let has_interfaces = !matches!(&interface_doc, Document::Vec(v) if v.is_empty());

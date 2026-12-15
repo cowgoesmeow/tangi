@@ -68,6 +68,7 @@ pub fn analyse_module(source: &str, inputs: ModuleInputs) -> AnalysedModule {
         Ok(program) => analyse_parsed(program, inputs),
         Err(parse_errors) => AnalysedModule {
             program: TypedProgram {
+                resolution: Default::default(),
                 items: Vec::new(),
                 span: crate::lexer::span::Span::new(0, 0, 1, 1),
             },

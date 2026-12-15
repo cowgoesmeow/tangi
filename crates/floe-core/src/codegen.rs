@@ -141,8 +141,6 @@ impl Default for Codegen {
 pub(crate) enum GlobalName<'a> {
     /// A union variant, bare (`Red`) or qualified (`Color.Red`).
     Variant { union: &'a str },
-    /// A variant that carries fields, used bare as a constructor function.
-    Constructor { union: &'a str },
     /// A for-block function, against the signature its declaration writes.
     ForBlockFn { shape: &'a FnShape },
 }
@@ -193,12 +191,6 @@ pub(crate) fn checker_agrees(ty: &Type, global: &GlobalName<'_>) -> bool {
     }
     match global {
         GlobalName::Variant { union } => written_type_name(ty) == **union,
-        GlobalName::Constructor { union } => match ty.resolved() {
-            Type::Function { return_type, .. } => {
-                return_type.is_undetermined() || written_type_name(&return_type) == **union
-            }
-            _ => false,
-        },
         GlobalName::ForBlockFn { shape } => match ty.resolved() {
             Type::Function {
                 params,

@@ -401,6 +401,7 @@ let loadProfile(id: string) -> Result<Profile, Error> = {
 }
 
 // Option<T> replaces null/undefined
+// Option<Option<T>> and Option<()> are rejected: undefined cannot distinguish those states.
 type User = {
     name: string,
     nickname: Option<string>,

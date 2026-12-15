@@ -5,22 +5,21 @@
 
 use floe_core::checker::{self, Checker};
 use floe_core::codegen::Codegen;
-use floe_core::desugar;
 use floe_core::parser::Parser;
 use floe_core::resolve::{ResolvedImports, TsconfigPaths};
 use std::collections::HashMap;
 
 fn compile(source: &str) -> String {
-    let mut program = Parser::new(source)
+    let program = Parser::new(source)
         .parse_program()
         .expect("fixture should parse");
     let (_, expr_types, _, shadowed) = Checker::new().check_full(&program);
-    desugar::desugar_program(&mut program, &std::collections::HashMap::new());
-    let typed = checker::attach_types(
+    let typed = checker::lower_to_typed(
         program,
         &expr_types,
         &std::collections::HashSet::new(),
         &shadowed,
+        &Default::default(),
     );
     Codegen::new().generate(&typed).code
 }
@@ -37,7 +36,7 @@ fn compile_cross_file(consumer: &str, siblings: &[(&str, &str)]) -> String {
     let consumer_path = root.join("use.fl");
     std::fs::write(&consumer_path, consumer).expect("write consumer");
 
-    let mut program = Parser::new(consumer)
+    let program = Parser::new(consumer)
         .parse_program()
         .expect("consumer should parse");
     let tsconfig = TsconfigPaths::default();
@@ -45,14 +44,12 @@ fn compile_cross_file(consumer: &str, siblings: &[(&str, &str)]) -> String {
         floe_core::resolve::resolve_imports(&consumer_path, &program, &tsconfig);
 
     let (_, expr_types, _, shadowed) = Checker::with_imports(resolved.clone()).check_full(&program);
-    // Desugar needs the resolved imports: it splices a default declared
-    // in another file from exactly this map.
-    desugar::desugar_program(&mut program, &resolved);
-    let typed = checker::attach_types(
+    let typed = checker::lower_to_typed(
         program,
         &expr_types,
         &std::collections::HashSet::new(),
         &shadowed,
+        &resolved,
     );
     Codegen::with_imports(&resolved).generate(&typed).code
 }
@@ -73,16 +70,16 @@ fn compile_fixture_with_dts(name: &str) -> String {
     let path = format!("tests/fixtures/{name}.fl");
     let source =
         std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("failed to read fixture {path}"));
-    let mut program = Parser::new(&source)
+    let program = Parser::new(&source)
         .parse_program()
         .expect("fixture should parse");
     let (_, expr_types, _, shadowed) = Checker::new().check_full(&program);
-    desugar::desugar_program(&mut program, &std::collections::HashMap::new());
-    let typed = checker::attach_types(
+    let typed = checker::lower_to_typed(
         program,
         &expr_types,
         &std::collections::HashSet::new(),
         &shadowed,
+        &Default::default(),
     );
     let output = Codegen::new().generate(&typed);
 

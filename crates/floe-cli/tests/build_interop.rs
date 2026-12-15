@@ -262,16 +262,41 @@ fn same_named_variants_keep_their_payloads_across_modules() {
 }
 
 #[test]
-fn known_user_ok_constructor_is_mistaken_for_builtin_result() {
+fn user_ok_constructor_keeps_its_union_layout() {
     let dir = fixture(&[(
         "main.fl",
         "export type Left = | Ok(number, number) | Missing\n\
                                     export let left() -> Left = { Ok(3, 5) }\n",
     )]);
-    let diagnostic = rejected(dir.path(), "main.fl", &["E001"]);
-    assert!(
-        diagnostic.contains("expected return type `Left`, found `Result<number, unknown>`"),
-        "{diagnostic}"
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        "import { left } from './main'; console.log(JSON.stringify(left()));",
+    );
+    assert_eq!(result.trim(), r#"{"__tag":"Ok","_0":3,"_1":5}"#);
+}
+
+#[test]
+fn user_option_and_result_names_keep_unit_and_payload_layouts() {
+    let dir = fixture(&[(
+        "main.fl",
+        r#"
+export type Choice = | Some(number) | None | Ok | Err(string)
+export typealias ChoiceAlias = Choice
+export let some() -> ChoiceAlias = { Some(7) }
+export let none() -> Choice = { None }
+export let ok() -> Choice = { Ok }
+export let err() -> Choice = { Err("bad") }
+"#,
+    )]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        "import { some, none, ok, err } from './main'; console.log(JSON.stringify([some(), none(), ok(), err()]));",
+    );
+    assert_eq!(
+        result.trim(),
+        r#"[{"__tag":"Some","value":7},{"__tag":"None"},{"__tag":"Ok"},{"__tag":"Err","value":"bad"}]"#
     );
 }
 
@@ -290,7 +315,7 @@ fn expect_ts_errors(output: &Output, code: &str, count: usize) {
 }
 
 #[test]
-fn known_untrusted_calls_leak_values_throws_and_rejections() {
+fn untrusted_calls_convert_values_throws_and_rejections() {
     let dir = fixture(&[
         ("counter.ts", RECORDER),
         (
@@ -330,11 +355,8 @@ export let direct(n: number) -> number = { sync(record(n)) }
         try { direct(-3); } catch (e) { if (e instanceof Error) console.log(e.message, calls.join()); }");
     assert_eq!(control.trim(), "sync -3");
     compile(root, "main.fl");
-    // Only this known-invalid program is executed despite strict errors. Keep
-    // its JS inside the disposable project and check both errors first.
-    let output = typecheck(root, "main.ts", false);
-    assert_eq!(output.status.code(), Some(2), "{output:?}"); // diagnostics, JS emitted
-    expect_ts_errors(&output, "TS2322", 2);
+    let output = typecheck(root, "main.ts", true);
+    assert!(output.status.success(), "{output:?}");
     let result = success(
         Command::new("node")
             .current_dir(root)
@@ -343,9 +365,9 @@ export let direct(n: number) -> number = { sync(record(n)) }
                 r#"
         const {call, delay} = require('./dist/main');
         const {calls} = require('./dist/counter');
-        const values = [call(1)];
-        try { values.push(call(-1)); } catch (e) { values.push('throw:' + e.message); }
-        delay(-2).then(v => values.push(v), e => values.push('reject:' + e.message))
+        const describe = v => v.ok ? ['ok', v.value] : ['err', v.error.message];
+        const values = [describe(call(1)), describe(call(-1))];
+        delay(-2).then(v => values.push(describe(v)))
           .then(() => console.log(JSON.stringify([values, calls])));
     "#,
             ])
@@ -354,7 +376,7 @@ export let direct(n: number) -> number = { sync(record(n)) }
     );
     assert_eq!(
         result.trim(),
-        r#"[[2,"throw:sync","reject:async"],[1,-1,-2]]"#
+        r#"[[["ok",2],["err","sync"],["err","async"]],[1,-1,-2]]"#
     );
 }
 

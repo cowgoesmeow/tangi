@@ -10,6 +10,7 @@ from . import fixtures as F
 
 
 VALID_SOURCES = [
+    ("user Ok constructor", "type Left = Ok(number, number) | Missing\nexport let pair() -> Left = { Ok(3, 5) }"),
     ("simple", F.SIMPLE),
     ("types + unions", F.TYPES),
     ("pipes", F.PIPES),

@@ -1,4 +1,7 @@
 mod attach;
+mod dispatch;
+mod resolution;
+pub use dispatch::Dispatch;
 mod environment;
 pub mod error_codes;
 mod expr;
@@ -38,7 +41,37 @@ use crate::parser::ast::ExprId;
 /// Maps expression IDs to their resolved types. Stored as `Arc<Type>` so
 /// downstream consumers (`attach_types`, LSP hover) can share the same
 /// type instance without deep-cloning the Type tree on every lookup.
-pub type ExprTypeMap = HashMap<ExprId, Arc<Type>>;
+#[derive(Debug, Default, Clone)]
+pub struct ExprTypeMap {
+    types: HashMap<ExprId, Arc<Type>>,
+    resolution: Arc<crate::hir::Resolution>,
+}
+
+impl ExprTypeMap {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn resolution(&self) -> &crate::hir::Resolution {
+        &self.resolution
+    }
+
+    pub(crate) fn resolution_mut(&mut self) -> &mut crate::hir::Resolution {
+        Arc::make_mut(&mut self.resolution)
+    }
+
+    pub fn insert(&mut self, id: ExprId, ty: Arc<Type>) -> Option<Arc<Type>> {
+        self.types.insert(id, ty)
+    }
+}
+
+impl std::ops::Deref for ExprTypeMap {
+    type Target = HashMap<ExprId, Arc<Type>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.types
+    }
+}
 
 /// Walk the AST and set `async_fn = true` on functions/arrows whose bodies
 /// contain `Promise.await` calls or whose return type is `Promise<T>`.
@@ -211,6 +244,8 @@ pub struct Checker {
     /// Maps expression IDs to their resolved types.
     /// Used by codegen for type-directed pipe resolution.
     expr_types: ExprTypeMap,
+    argument_slots: HashMap<ExprId, Vec<crate::hir::Argument>>,
+    selected_probes: HashMap<ExprId, String>,
     /// Context flags for the current checking position.
     pub(crate) ctx: CheckContext,
     /// Unused name tracking.
@@ -509,7 +544,9 @@ impl Checker {
             invalid_exprs: HashSet::new(),
             next_var: 0,
             stdlib: StdlibRegistry::new(),
-            expr_types: HashMap::new(),
+            expr_types: ExprTypeMap::new(),
+            argument_slots: HashMap::new(),
+            selected_probes: HashMap::new(),
             ctx: CheckContext::default(),
             unused: UnusedTracker::default(),
             traits: TraitRegistry::default(),
@@ -754,6 +791,9 @@ impl Checker {
         // Codegen reads the same set, so both passes agree on whether a bare
         // name in a pipe means the user's function or a stdlib template.
         self.local_names = crate::parser::ast::file_scope_names(&program.items);
+        self.expr_types
+            .resolution_mut()
+            .index(program, &self.resolved_imports);
 
         // First pass: collect the names of types and traits declared in
         // this module so the orphan rule on `impl Trait for Type` has

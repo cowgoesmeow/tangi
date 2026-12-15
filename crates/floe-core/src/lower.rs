@@ -106,7 +106,11 @@ impl Lowerer<'_, '_> {
             }
         }
 
-        Program { items, span }
+        Program {
+            items,
+            span,
+            resolution: Default::default(),
+        }
     }
 
     // ── Template literal lowering ─────────────────────────────────

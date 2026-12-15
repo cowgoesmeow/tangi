@@ -65,7 +65,8 @@ impl Checker {
 
         // Look up resolved symbols for this import source
         let resolved = self.resolved_imports.get(&decl.source).cloned();
-        let dts_exports = self.dts_imports.get(&decl.source).cloned();
+        use crate::interop::ForeignTypeEngine;
+        let has_exports = self.dts_imports.contains_key(&decl.source);
 
         // Handle default import: `import X from "module"`
         // Trust follows the `import` declaration and specifier — trusted unless
@@ -75,9 +76,16 @@ impl Checker {
         if let Some(ref default_name) = decl.default_import {
             let ty = if package_missing {
                 Type::Error
-            } else if let Some(ref exports) = dts_exports {
-                if let Some(dts_export) = exports.iter().find(|e| e.name == "default") {
-                    let raw = interop::wrap_boundary_type(&dts_export.ts_type);
+            } else if has_exports {
+                if let Some(raw_type) = self.dts_imports.resolve_export(&decl.source, "default") {
+                    if let interop::TsType::Function { params, .. } = raw_type
+                        && params
+                            .last()
+                            .is_some_and(|p| matches!(p.ty, interop::TsType::Rest(_)))
+                    {
+                        self.expr_types.resolution_mut().variadic.insert(item_span);
+                    }
+                    let raw = interop::wrap_boundary_type(raw_type);
                     mark_foreign_untrusted(raw, default_untrusted)
                 } else if default_untrusted {
                     Type::untrusted_foreign(default_name.clone())
@@ -141,16 +149,22 @@ impl Checker {
                     );
                     Type::Error
                 }
-            } else if let Some(ref exports) = dts_exports {
-                if let Some(dts_export) = exports.iter().find(|e| e.name == spec.name) {
-                    if let interop::TsType::Function { params, .. } = &dts_export.ts_type {
+            } else if has_exports {
+                if let Some(raw_type) = self.dts_imports.resolve_export(&decl.source, &spec.name) {
+                    if let interop::TsType::Function { params, .. } = raw_type {
+                        if params
+                            .last()
+                            .is_some_and(|p| matches!(p.ty, interop::TsType::Rest(_)))
+                        {
+                            self.expr_types.resolution_mut().variadic.insert(spec.span);
+                        }
                         let required = params.iter().filter(|p| !p.optional).count();
                         if required < params.len() {
                             self.fn_required_params
                                 .insert(effective_name.to_string(), required);
                         }
                     }
-                    let raw_ty = interop::wrap_boundary_type(&dts_export.ts_type);
+                    let raw_ty = interop::wrap_boundary_type(raw_type);
                     // Hydrate single-letter type params (`T`, `S`, …) into Generic
                     // vars so the imported signature participates in real HM
                     // unification at call sites instead of string-matching by letter.
@@ -205,6 +219,16 @@ impl Checker {
                     spec.span,
                     ErrorCode::DuplicateDefinition,
                     "already defined",
+                );
+            }
+            if let Some(alias) = &spec.alias
+                && let Some(f) = resolved
+                    .as_ref()
+                    .and_then(|module| module.function_decls.iter().find(|f| f.name == spec.name))
+            {
+                self.fn_param_names.insert(
+                    alias.clone(),
+                    f.params.iter().map(|p| p.name.clone()).collect(),
                 );
             }
             self.env.define_with_span(effective_name, ty, spec.span);

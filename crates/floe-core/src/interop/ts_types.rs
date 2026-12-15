@@ -54,6 +54,8 @@ pub enum TsType {
     },
     /// Array shorthand: `T[]`
     Array(Box<TsType>),
+    /// Element of a trailing `...args: T[]` parameter, not an array argument.
+    Rest(Box<TsType>),
     /// Object type / record
     Object(Vec<ObjectField>),
     /// Tuple: `[T, U]`
@@ -107,6 +109,7 @@ pub fn ts_type_to_string(ty: &TsType) -> String {
             )
         }
         TsType::Array(inner) => format!("Array<{}>", ts_type_to_string(inner)),
+        TsType::Rest(inner) => format!("...Array<{}>", ts_type_to_string(inner)),
         TsType::Object(fields) => {
             let fs: Vec<String> = fields
                 .iter()

@@ -1,6 +1,6 @@
 # Floe stabilization tasks
 
-**Current focus:** Task 05 · canonical symbols and authoritative typed HIR. Base development on `dev`; reserve `main` for releases.
+**Current focus:** Task 06 · semantic lowering. Base development on `dev`; reserve `main` for releases.
 
 Use this file for progress, the [backlog](03-backlog.md) for scope, and the [release checklist](04-verification.md) for sign-off. Check a box only when its exit criteria pass. Append the revision and a link to the test run, report or decision beside the completed item. For blocked work, note the blocker and next action instead.
 
@@ -10,7 +10,7 @@ Use this file for progress, the [backlog](03-backlog.md) for scope, and the [rel
 - [x] **02 · TSRS session and virtual projects** — [E1/E2 results and recommendation](../experiments/tsrs-interop/results/decision.md).
 - [x] **03 · Checker decision** — [ADR-001 approved](../experiments/tsrs-interop/results/ADR-001.md). Floe owns native semantics; TSRS resolves foreign expressions.
 - [x] **04 · Supported semantics and ABI** — [specification and fixtures](../docs/spec/semantics.md). Revisit erased Option at final sign-off. Compiler conformance remains a release gate.
-- [ ] **05 · Resolved typed HIR** — after 03–04. Resolve identities, calls and conversions once, before emission.
+- [x] **05 · Resolved typed HIR** — checker-selected identities, calls and boundary plans on the typed program.
 - [ ] **06 · Semantic lowering** — after 04–05. Prove evaluation order, single evaluation, capture and error propagation at runtime.
 - [ ] **07 · Oxc backend** — E5 can start after pinning dependencies; migrate after 05–06. Require strict TS, runtime parity and mapped stack traces before retiring legacy emission.
 - [ ] **08 · Foreign interop and module graph** — after 03–05, with 07 for end-to-end checks. Validate real packages and distinguish type resolution from runtime paths.
@@ -148,3 +148,13 @@ Base `b76ef430`. [Contract and commands](../docs/spec/semantics.md) · [values](
 | Boundaries | 2 | Normalize Option absence for equality; wrap untrusted throws and rejections without catching arguments. |
 
 These are not all known compiler defects. Keep the 01d and E4 cases above until each supported behavior passes its intended assertion.
+
+## Task 05 · Resolved typed HIR
+
+Base `d4a42db2`. [Resolution data](../crates/floe-core/src/hir.rs) · [call selection](../crates/floe-core/src/checker/resolution.rs) · [dispatch](../crates/floe-core/src/checker/dispatch.rs).
+
+- [x] Track declaration origins across imports, aliases and local scopes. Keep numeric IDs local to one analysis. Preserve recovery information for editors; reject invalid programs before production emission.
+- [x] Use checker decisions for constructor layout, overload and trait dispatch, argument slots, instantiated signatures and foreign call boundaries. Query the existing TSRS projection through the foreign type interface. Synthetic imported defaults still lack local expression IDs.
+- [x] Exercise name collisions, label order, default scope, generic rest calls and untrusted throws/rejections. `bun run verify`: 91 passed; emitted diagnostics unchanged at 25. Core and codegen: 1,975 passed. LSP: 297 passed.
+
+Strict probe: **14 passed, 8 failed** across 22 selected contracts. Nested and unit Option annotations are now rejected and untrusted calls satisfy the effects contract. Task 06 starts with the three evaluation failures: guarded subjects, partial captures and argument order. The other release blockers are `Array.take` count checking, Option absence equality and three validation cases from Task 04.
