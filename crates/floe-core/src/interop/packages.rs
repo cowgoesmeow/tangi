@@ -211,41 +211,6 @@ pub fn find_missing_packages(
     .collect()
 }
 
-/// Every npm package `program` imports, paired with whether it is
-/// installed right now. Sorted and deduplicated.
-///
-/// `floe check` stores this beside a module's cached diagnostics and
-/// re-tests it on the next run. Source fingerprints cannot see
-/// `node_modules`, so without this a clean result outlived the package
-/// it depended on and `floe check` disagreed with `floe build` (#1465).
-///
-/// The pair carries the answer rather than assuming it. A clean module
-/// can name a package that is absent: a `node:` import warns W004 and
-/// stays clean while `@types/node` is missing, and installing
-/// `@types/node` later must still invalidate it.
-pub fn imported_package_state(
-    program: &Program,
-    resolved_imports: &HashMap<String, ResolvedImports>,
-    tsconfig_paths: &TsconfigPaths,
-    source_dir: &Path,
-    project_dir: &Path,
-) -> Vec<(String, bool)> {
-    let mut packages: Vec<(String, bool)> = npm_package_imports(
-        program,
-        resolved_imports,
-        tsconfig_paths,
-        source_dir,
-        project_dir,
-    )
-    .into_iter()
-    .map(|(_, package)| (package.to_string(), is_installed(package, project_dir)))
-    .collect();
-    packages.sort_unstable();
-    packages.dedup();
-
-    packages
-}
-
 /// Every import in `program` that this module reads as an npm package,
 /// as `(specifier, package)`. Everything another resolver owns has
 /// already dropped out.
@@ -626,44 +591,6 @@ mod tests {
         );
 
         assert!(missing.is_empty(), "got: {missing:?}");
-    }
-
-    #[test]
-    fn imported_package_state_lists_what_the_cache_must_re_test() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join("node_modules/present")).unwrap();
-        let program = program_of(
-            "import trusted { a } from \"present\"\nimport trusted { b } from \"present/sub\"\nimport { c } from \"./local\"\n",
-        );
-
-        let packages = imported_package_state(
-            &program,
-            &HashMap::new(),
-            &TsconfigPaths::default(),
-            root.path(),
-            root.path(),
-        );
-
-        assert_eq!(packages, vec![("present".to_string(), true)]);
-    }
-
-    #[test]
-    fn imported_package_state_records_a_package_that_is_absent() {
-        // A `node:` import stays clean while `@types/node` is missing,
-        // so the cache has to remember that it was missing.
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join("node_modules")).unwrap();
-        let program = program_of("import trusted { randomUUID } from \"node:crypto\"\n");
-
-        let packages = imported_package_state(
-            &program,
-            &HashMap::new(),
-            &TsconfigPaths::default(),
-            root.path(),
-            root.path(),
-        );
-
-        assert_eq!(packages, vec![("@types/node".to_string(), false)]);
     }
 
     #[test]

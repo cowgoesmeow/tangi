@@ -1,5 +1,6 @@
 mod emit;
 mod publish;
+mod watch;
 
 use emit::Emit;
 use std::path::{Path, PathBuf};
@@ -54,6 +55,7 @@ fn source_relative_to_cwd<'a>(canonical: &'a Path, cwd: &Path) -> Result<&'a Pat
 fn source_project(file_path: &Path) -> PathBuf {
     let source_dir = file_path
         .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
         .canonicalize()
         .unwrap_or_else(|_| file_path.parent().unwrap_or(Path::new(".")).to_path_buf());
@@ -228,7 +230,12 @@ fn cmd_build(path: &Path, out_dir: Option<&Path>, emit: Emit, backend: Backend) 
     let files = discover_fl_files(path)?;
     let cwd = current_working_dir()?;
     let root = cwd.join(out_dir.unwrap_or(Path::new(".floe")));
-    let compiler = PackageCompiler::new(find_project_dir(&cwd)).with_backend(backend);
+    let project = files
+        .first()
+        .map_or_else(|| find_project_dir(&cwd), |file| source_project(file));
+    let compiler = PackageCompiler::new(project)
+        .in_revision()
+        .with_backend(backend);
     // Validate the entire input before publishing even the first module.
     let mut pending = Vec::with_capacity(files.len());
     let mut errors = 0;
@@ -265,14 +272,11 @@ fn cmd_check(path: &Path) -> Result<()> {
     // instance serves the whole pass — ambient types and tsconfig paths
     // load once instead of once per file. The on-disk cache skips
     // unchanged modules on subsequent runs.
-    let first_project_dir = find_project_dir(
-        &files[0]
-            .parent()
-            .and_then(|p| p.canonicalize().ok())
-            .unwrap_or_else(|| PathBuf::from(".")),
-    );
+    let first_project_dir = source_project(&files[0]);
     let cache_dir = first_project_dir.join(".floe").join("cache");
-    let compiler = PackageCompiler::new(first_project_dir).with_cache(cache_dir);
+    let compiler = PackageCompiler::new(first_project_dir)
+        .in_revision()
+        .with_cache(cache_dir);
 
     let mut checked = 0;
     let mut errors = 0;
@@ -449,49 +453,7 @@ fn cmd_fmt(path: &Path, check_only: bool) -> Result<()> {
 // ── Watch ────────────────────────────────────────────────────────
 
 fn cmd_watch(path: &Path, out_dir: Option<&Path>) -> Result<()> {
-    use notify::{RecursiveMode, Watcher};
-    use std::sync::mpsc;
-
-    println!("watching {} for changes...", path.display());
-
-    let cwd = current_working_dir()?;
-    let default_out_dir = cwd.join(".floe");
-    let out_dir = out_dir.unwrap_or(&default_out_dir);
-
-    // Initial build
-    if let Err(e) = cmd_build(path, Some(out_dir), Emit::Ts, Backend::Legacy) {
-        eprintln!("{e}");
-    }
-
-    let (tx, rx) = mpsc::channel();
-
-    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        if let Ok(event) = res
-            && (event.kind.is_modify() || event.kind.is_create() || event.kind.is_remove())
-        {
-            for p in &event.paths {
-                if p.extension().is_some_and(|ext| ext == "fl") {
-                    let _ = tx.send(p.clone());
-                }
-            }
-        }
-    })?;
-
-    let watch_path = if path.is_file() {
-        path.parent().unwrap_or(path)
-    } else {
-        path
-    };
-    watcher.watch(watch_path, RecursiveMode::Recursive)?;
-
-    for changed_file in rx {
-        println!("\n  changed: {}", changed_file.display());
-        if let Err(e) = cmd_build(path, Some(out_dir), Emit::Ts, Backend::Legacy) {
-            eprintln!("  error: {e}");
-        }
-    }
-
-    Ok(())
+    watch::run(path, out_dir)
 }
 
 // ── Init ─────────────────────────────────────────────────────────

@@ -353,7 +353,7 @@ pub struct Checker {
     /// Tracks `(type_name, trait_name)` pairs already implemented in the
     /// transitive import closure — used to reject duplicate impls at
     /// import time with a focused diagnostic.
-    pub(crate) impl_sources: HashMap<(String, String), String>,
+    pub(crate) impl_sources: HashMap<(String, String), (String, Option<std::path::PathBuf>)>,
     /// `ExprId`s of `Todo`/`Unreachable`/`Clear`/`Unchanged` that resolved
     /// to a local binding of the same name. `attach_types` rewrites them
     /// to `ExprKind::Identifier` so codegen emits the variable read.

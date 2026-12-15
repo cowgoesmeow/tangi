@@ -34,6 +34,7 @@ struct Plan<'a> {
 
 pub(super) fn resolve(
     root: &Path,
+    native: &mut Option<Project>,
     program: &Program,
     resolved: &HashMap<String, ResolvedImports>,
     dir: &Path,
@@ -213,7 +214,7 @@ pub(super) fn resolve(
         return None;
     }
     let mut result = TsrsResult::default();
-    if let Err((span, message)) = plan.run(root, dir, &mut result) {
+    if let Err((span, message)) = plan.run(root, native, dir, &mut result) {
         result.exports.clear();
         result.calls.clear();
         result
@@ -232,10 +233,19 @@ pub(super) fn resolve(
 }
 
 impl Plan<'_> {
-    fn run(&self, root: &Path, dir: &Path, result: &mut TsrsResult) -> Result<(), (Span, String)> {
+    fn run(
+        &self,
+        root: &Path,
+        native: &mut Option<Project>,
+        dir: &Path,
+        result: &mut TsrsResult,
+    ) -> Result<(), (Span, String)> {
         let fallback = self.calls[0].span;
         let file = dir.join(".floe-foreign.ts");
-        let mut project = Project::open(root).map_err(|e| (fallback, e))?;
+        let project = match native {
+            Some(project) => project,
+            None => native.insert(Project::open(root).map_err(|e| (fallback, e))?),
+        };
         let snapshot = project
             .snapshot(&file, &self.source)
             .map_err(|e| (fallback, e))?;

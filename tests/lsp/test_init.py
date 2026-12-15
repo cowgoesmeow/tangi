@@ -33,3 +33,7 @@ class TestInitialization:
         caps = lsp.init_response["result"]["capabilities"]
         triggers = caps.get("completionProvider", {}).get("triggerCharacters", [])
         assert "." in triggers and "|" in triggers and ">" in triggers
+
+    def test_unsafe_formatting_not_advertised(self, lsp):
+        caps = lsp.init_response["result"]["capabilities"]
+        assert not caps.get("documentFormattingProvider")

@@ -296,10 +296,8 @@ impl Checker {
             // registered. Deduped against `impl_sources` so the same impl
             // reached via multiple specifiers (trait + type from same module)
             // doesn't double-register.
-            for block in &resolved.for_blocks {
-                if block.trait_name.is_some() {
-                    self.activate_impl_block(block, &decl.source);
-                }
+            for block in resolved.implementations() {
+                self.activate_impl_block(block, &decl.source);
             }
 
             // `import { for X } from "./mod"` — bring in every inherent
@@ -357,7 +355,7 @@ impl Checker {
         // find it.
         self.register_trait_decl(trait_decl);
 
-        for block in &resolved.for_blocks {
+        for block in resolved.implementations() {
             if block.trait_name.as_deref() == Some(trait_decl.name.as_str()) {
                 self.activate_impl_block(block, source);
             }
@@ -377,11 +375,16 @@ impl Checker {
         let key = (base, trait_name.clone());
 
         match self.impl_sources.get(&key) {
-            Some(existing) if existing == source => {
-                // Already activated via this source — diamond import, dedupe.
+            Some((existing, origin))
+                if match &block.origin {
+                    Some(path) => origin.as_ref() == Some(path),
+                    None => existing == source,
+                } =>
+            {
+                // A direct import and a transitive path can name one declaration.
                 return;
             }
-            Some(existing) => {
+            Some((existing, _)) => {
                 let (t, tr) = &key;
                 let message = if existing == "this module" {
                     format!("`impl {tr} for {t}` is defined here and also imported from `{source}`")
@@ -404,7 +407,8 @@ impl Checker {
                 return;
             }
             None => {
-                self.impl_sources.insert(key, source.to_string());
+                self.impl_sources
+                    .insert(key, (source.to_string(), block.origin.clone()));
             }
         }
 

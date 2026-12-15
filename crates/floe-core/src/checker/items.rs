@@ -883,7 +883,7 @@ impl Checker {
 
             if let Some(type_str) = type_name.as_deref() {
                 let key = (type_str.to_string(), trait_name.clone());
-                if let Some(existing_source) = self.impl_sources.get(&key).cloned() {
+                if let Some((existing_source, _)) = self.impl_sources.get(&key) {
                     self.emit_error_with_help(
                         format!(
                             "`impl {trait_name} for {type_str}` is already defined by {existing_source}",
@@ -894,7 +894,8 @@ impl Checker {
                         "remove one of the two impls, or narrow the import to avoid bringing both into scope",
                     );
                 } else {
-                    self.impl_sources.insert(key, "this module".to_string());
+                    self.impl_sources
+                        .insert(key, ("this module".to_string(), None));
                 }
             }
 

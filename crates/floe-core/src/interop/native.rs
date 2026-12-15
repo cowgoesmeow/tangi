@@ -13,6 +13,14 @@ use tsrs_vfs::{bundled, osvfs};
 pub struct Project {
     root: PathBuf,
     session: Arc<Session>,
+    current: Option<Revision>,
+}
+
+struct Revision {
+    file: PathBuf,
+    id: u64,
+    project: u64,
+    session: Arc<Session>,
 }
 
 pub struct Snapshot<'p> {
@@ -71,6 +79,7 @@ impl Project {
         Ok(Self {
             root,
             session: Session::new(options),
+            current: None,
         })
     }
 
@@ -79,60 +88,93 @@ impl Project {
         file: &'p Path,
         source: &'p str,
     ) -> Result<Snapshot<'p>, String> {
-        // Make the virtual file a root even when the real project excludes generated TS.
-        // Preserve the project's resolver and conditions; do not inject fallback paths.
-        let config_path = self.root.join(".floe-query.json");
-        let mut config = json!({"files":[file],"include":[],"compilerOptions":{
-            "strict":true,"noEmit":true,"skipLibCheck":true,"noUnusedLocals":false,"noUnusedParameters":false,
-            "composite":false,"incremental":false
-        }});
-        if self.root.join("tsconfig.json").is_file() {
-            config["extends"] = json!("./tsconfig.json");
-        } else {
-            config["compilerOptions"]["module"] = json!("esnext");
-            config["compilerOptions"]["moduleResolution"] = json!("bundler");
-            config["compilerOptions"]["target"] = json!("es2022");
+        // Only the query overlay may change within this host filesystem revision.
+        // A different query directory changes the project's root file list.
+        if self.current.as_ref().is_some_and(|old| old.file != file) {
+            self.current = None;
         }
-        let response = request(
-            &self.session,
-            "createSnapshot",
-            &json!({
-                "openProjects":[config_path], "fileSystem":{"kind":"layer","files":{
-                    (config_path.to_str().ok_or("non-UTF8 config path")?):config.to_string(),
-                    (file.to_str().ok_or("non-UTF8 virtual file path")?):source
-                }}
-            }),
-        )?;
-        let mut snapshot = Snapshot {
-            session: &self.session,
-            id: number(&response, "snapshot")?,
+        let next = if let Some(old) = &self.current {
+            request(
+                &self.session,
+                "updateSnapshot",
+                &json!({
+                    "snapshot":old.id, "changes":{"ensurePrograms":true,
+                        "fileSystem":{"kind":"layer","files":{
+                            (file.to_str().ok_or("non-UTF8 virtual file path")?):source
+                        }}
+                    }
+                }),
+            )?
+        } else {
+            // Make the virtual file a root even when the real project excludes generated TS.
+            // Preserve the project's resolver and conditions; do not inject fallback paths.
+            let config_path = self.root.join(".floe-query.json");
+            let mut config = json!({"files":[file],"include":[],"compilerOptions":{
+                "strict":true,"noEmit":true,"skipLibCheck":true,"noUnusedLocals":false,"noUnusedParameters":false,
+                "composite":false,"incremental":false
+            }});
+            if self.root.join("tsconfig.json").is_file() {
+                config["extends"] = json!("./tsconfig.json");
+            } else {
+                config["compilerOptions"]["module"] = json!("esnext");
+                config["compilerOptions"]["moduleResolution"] = json!("bundler");
+                config["compilerOptions"]["target"] = json!("es2022");
+            }
+            request(
+                &self.session,
+                "createSnapshot",
+                &json!({
+                    "openProjects":[config_path], "fileSystem":{"kind":"layer","files":{
+                        (config_path.to_str().ok_or("non-UTF8 config path")?):config.to_string(),
+                        (file.to_str().ok_or("non-UTF8 virtual file path")?):source
+                    }}
+                }),
+            )?
+        };
+        let mut revision = Revision {
+            session: Arc::clone(&self.session),
+            id: number(&next, "snapshot")?,
             project: 0,
+            file: file.to_owned(),
+        };
+        // Updates only enumerate changed projects. The prior project handle
+        // remains valid in the successor when no replacement was reported.
+        let config_path = self.root.join(".floe-query.json");
+        revision.project = match next["projects"].as_array().and_then(|list| {
+            list.iter()
+                .find(|p| p["configFileName"] == json!(config_path))
+        }) {
+            Some(project) => number(project, "handle")?,
+            None => {
+                self.current
+                    .as_ref()
+                    .ok_or("TSRS did not open the virtual project")?
+                    .project
+            }
+        };
+        let current = self.current.insert(revision);
+        Ok(Snapshot {
+            session: &self.session,
+            id: current.id,
+            project: current.project,
             file,
             source,
-        };
-        let project = response["projects"]
-            .as_array()
-            .and_then(|list| {
-                list.iter()
-                    .find(|p| p["configFileName"] == json!(config_path))
-            })
-            .ok_or("TSRS did not open the virtual project")?;
-        snapshot.project = number(project, "handle")?;
-        Ok(snapshot)
+        })
     }
 }
 
 impl Drop for Project {
     fn drop(&mut self) {
+        self.current = None;
         self.session.close();
     }
 }
 
-impl Drop for Snapshot<'_> {
+impl Drop for Revision {
     fn drop(&mut self) {
         // Do not continue with a session whose previous revision could not be retired.
         if !matches!(
-            request(self.session, "release", &json!({"snapshot":self.id})),
+            request(&self.session, "release", &json!({"snapshot":self.id})),
             Ok(Value::Bool(true))
         ) {
             self.session.close();

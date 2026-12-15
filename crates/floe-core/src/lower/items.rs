@@ -518,6 +518,7 @@ impl Lowerer<'_, '_> {
         }
 
         Some(ForBlock {
+            origin: None,
             type_name: type_name?,
             trait_name,
             trait_name_span,
@@ -568,6 +569,7 @@ impl Lowerer<'_, '_> {
         }
 
         Some(ForBlock {
+            origin: None,
             type_name: type_name?,
             trait_name,
             trait_name_span,

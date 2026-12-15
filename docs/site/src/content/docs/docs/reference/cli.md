@@ -78,6 +78,8 @@ floe fmt src/
 floe fmt src/main.fl
 ```
 
+The editor does not offer automatic formatting. The CLI formatter can discard comments; review its changes before saving them.
+
 The formatter enforces a canonical style. Notable conventions:
 - Blank line before the final expression in multi-statement blocks (visually separates the return value)
 - Named arg punning (`name: name` becomes `name:`)
@@ -96,7 +98,7 @@ Discovers all `test` blocks in `.fl` files, compiles them in test mode, and exec
 
 ### `floe watch`
 
-Watch files and recompile on change. Runs an initial `floe build`, then recompiles individual files as they change.
+Run an initial build, then rebuild the requested file or directory when project sources, declarations, JSON configuration or Bun locks change. A successful rebuild removes owned output for deleted sources. If compilation fails, the last successful output stays in place.
 
 ```bash
 floe watch src/

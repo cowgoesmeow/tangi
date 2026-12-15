@@ -1021,10 +1021,10 @@ floe build src/              # compilation errors exit nonzero without replacing
 floe build src/ --out-dir dist/  # specify output directory
 floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/src/; include reachable local TS
 floe check src/              # type-check without generating output
-floe fmt src/                # format .fl files in place
+floe fmt src/                # manual only: can discard comments; LSP formatting disabled
 floe fmt --check src/        # check formatting without modifying (CI)
 floe test src/               # run inline test blocks
-floe watch src/              # watch and recompile on change
+floe watch src/              # rebuild scope on source, config, declaration or Bun lock changes
 floe init                    # scaffold a new project in current directory
 floe init my-app             # scaffold in a new directory
 floe lsp                     # start language server (used by editors)

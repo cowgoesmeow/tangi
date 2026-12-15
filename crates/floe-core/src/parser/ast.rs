@@ -463,6 +463,8 @@ pub struct TraitMethod<T = ()> {
 /// `for Type: Trait { fn f(self) -> T { ... } }` — implement a trait for a type.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ForBlock<T = ()> {
+    /// Defining module for an imported block, independent of the import route.
+    pub origin: Option<std::path::PathBuf>,
     pub type_name: TypeExpr<T>,
     /// Optional trait bound: `for User: Display { ... }`
     pub trait_name: Option<String>,

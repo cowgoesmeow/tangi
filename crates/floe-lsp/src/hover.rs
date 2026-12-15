@@ -86,6 +86,30 @@ impl FloeLsp {
             .iter()
             .find(|s| offset >= s.start && offset <= s.end);
 
+        // Resolve imported bindings against the live target buffer, not its disk snapshot.
+        if !is_member_access
+            && doc
+                .references
+                .definition_at_offset(offset)
+                .is_none_or(|span| doc.index.covers_import(span.start, span.end))
+            && let Some((sym, specifier)) = symbols
+                .iter()
+                .find_map(|sym| sym.import_source.as_deref().map(|source| (sym, source)))
+            && let Some(path) = Self::resolve_editor_import(&docs, &uri, specifier)
+            && let Ok(target_uri) = tower_lsp::lsp_types::Url::from_file_path(path)
+            && let Some(target) = docs.get(&target_uri)
+            && let Some(definition) = target
+                .index
+                .find_by_name(super::goto_def::imported_name(sym, &doc.content))
+                .into_iter()
+                .find(|symbol| symbol.import_source.is_none())
+        {
+            return Ok(Some(markdown_hover(format!(
+                "```floe\n{}\n```",
+                definition.detail
+            ))));
+        }
+
         // If both SymbolIndex and typed AST match, prefer the tighter span.
         // This avoids showing a function definition when the cursor is on a
         // usage of the same name inside the function body.

@@ -58,6 +58,8 @@ pub struct TsrsResult {
 pub struct TsrsResolver {
     project_dir: PathBuf,
     cache: HashMap<u64, Vec<DtsExport>>,
+    #[cfg(feature = "native")]
+    native: Option<super::native::Project>,
     /// None = not attempted, Some(None) = failed, Some(Some(_)) = ready
     #[cfg(feature = "native")]
     lsp_client: Option<Option<super::tsrs_lsp::TsrsLspClient>>,
@@ -68,6 +70,8 @@ impl TsrsResolver {
         Self {
             project_dir: project_dir.to_path_buf(),
             cache: HashMap::new(),
+            #[cfg(feature = "native")]
+            native: None,
             #[cfg(feature = "native")]
             lsp_client: None,
         }
@@ -102,6 +106,7 @@ impl TsrsResolver {
         #[cfg(feature = "native")]
         if let Some(result) = boundary::resolve(
             &self.project_dir,
+            &mut self.native,
             program,
             resolved_imports,
             source_dir,

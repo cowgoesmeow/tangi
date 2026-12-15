@@ -279,6 +279,7 @@ impl Attacher<'_> {
 
     fn for_block(&self, block: ForBlock<()>) -> ForBlock<Arc<Type>> {
         ForBlock {
+            origin: block.origin,
             type_name: self.type_expr(block.type_name),
             trait_name: block.trait_name,
             trait_name_span: block.trait_name_span,

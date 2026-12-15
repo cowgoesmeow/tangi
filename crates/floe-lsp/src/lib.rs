@@ -17,17 +17,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use tower_lsp::lsp_types::{
     CompletionItem, CompletionItemKind, Diagnostic, DiagnosticSeverity, InsertTextFormat, Location,
     MessageType, NumberOrString, Position, Range, SymbolKind, TextEdit, Url,
 };
 use tower_lsp::{Client, LspService, Server};
 
-use floe_core::analyse::{self, ExternTypes, ModuleInputs};
+use floe_core::analyse::{self, ModuleInputs};
+use floe_core::build::PackageCompiler;
 use floe_core::checker::Type;
 use floe_core::diagnostic::{self as floe_diag, Severity};
-use floe_core::interop::ambient::AmbientDeclarations;
 use floe_core::parser::Parser;
 use floe_core::parser::ast::TypedProgram;
 use floe_core::reference::ReferenceTracker;
@@ -148,7 +148,7 @@ fn offset_to_position(source: &str, offset: usize) -> Position {
             line += 1;
             col = 0;
         } else {
-            col += 1;
+            col += ch.len_utf16() as u32;
         }
     }
     Position::new(line, col)
@@ -158,7 +158,7 @@ fn position_to_offset(source: &str, position: Position) -> usize {
     let mut line = 0u32;
     let mut col = 0u32;
     for (i, ch) in source.char_indices() {
-        if line == position.line && col == position.character {
+        if line == position.line && col >= position.character {
             return i;
         }
         if ch == '\n' {
@@ -168,7 +168,10 @@ fn position_to_offset(source: &str, position: Position) -> usize {
             line += 1;
             col = 0;
         } else {
-            col += 1;
+            if line == position.line && col + ch.len_utf16() as u32 > position.character {
+                return i;
+            }
+            col += ch.len_utf16() as u32;
         }
     }
     source.len()
@@ -246,6 +249,9 @@ use floe_core::find_project_dir;
 #[derive(Debug, Clone)]
 struct Document {
     content: String,
+    version: i32,
+    dts: HashMap<String, Vec<floe_core::interop::DtsExport>>,
+    project: Option<PathBuf>,
     index: SymbolIndex,
     /// Type map from the checker: variable/function name -> inferred type display name.
     /// Used for completions, dot-access, and pipe type resolution.
@@ -304,31 +310,25 @@ const BUILTINS: &[(&str, &str, &str)] = &[
 
 // ── The Floe Language Server ────────────────────────────────────
 
+#[derive(Default)]
+struct Projects {
+    can_register: bool,
+    watching: bool,
+    roots: HashMap<PathBuf, (AmbientFingerprint, PackageCompiler)>,
+}
+
 /// The Floe Language Server.
 pub struct FloeLsp {
     client: Client,
     documents: Arc<RwLock<HashMap<Url, Document>>>,
-    /// Cache of resolved .d.ts exports per module specifier
-    dts_cache: Arc<RwLock<HashMap<String, Vec<floe_core::interop::DtsExport>>>>,
+    // Serialize the entire edit + dependent publication, not individual cache accesses.
+    projects: Mutex<Projects>,
     /// Project directories we've already logged startup info for
     logged_projects: Arc<RwLock<HashSet<PathBuf>>>,
-    /// Per-file cache of .fl import resolution. Keyed by the
-    /// dep file's canonical path; stores (source_hash, exports).
-    /// When the dep's source matches the cached hash, its exports
-    /// are reused without re-parsing. Avoids re-walking every
-    /// imported `.fl` module on each keystroke.
-    resolve_cache: Arc<RwLock<HashMap<PathBuf, (u64, floe_core::resolve::ResolvedImports)>>>,
     /// Reverse-dependency index: canonical file path → open documents
     /// that transitively import it. Edits to a dependency trigger a
     /// re-check of every dependent so diagnostics don't go stale.
     reverse_deps: Arc<RwLock<HashMap<PathBuf, HashSet<Url>>>>,
-    /// Per-project cache of ambient declarations, keyed by the canonical
-    /// project dir. Loading them parses every TypeScript lib file the
-    /// tsconfig names, so the LSP reads them once per project instead of
-    /// once per keystroke. Each entry carries the `AmbientFingerprint` it
-    /// was built from, the way `resolve_cache` carries a source hash, so a
-    /// tsconfig edit or a `bun install` invalidates the entry on its own.
-    ambient_cache: Arc<RwLock<HashMap<PathBuf, (AmbientFingerprint, AmbientDeclarations)>>>,
 }
 
 /// Stamp of the path that moves when a project's packages change.
@@ -403,7 +403,8 @@ struct AmbientFingerprint {
     /// Stamp of the installed packages under `node_modules`.
     install: InstallStamp,
     /// Bun writes its lockfile at the workspace root, outside node_modules.
-    bun_lock: Option<(SystemTime, u64)>,
+    bun_lock: Option<u64>,
+    package: Option<u64>,
 }
 
 impl AmbientFingerprint {
@@ -424,21 +425,15 @@ impl AmbientFingerprint {
             tsconfig_hash,
             install: InstallStamp::read(project_dir),
             bun_lock: project_dir.ancestors().find_map(|dir| {
-                let metadata = std::fs::metadata(dir.join("bun.lock")).ok()?;
-                Some((metadata.modified().ok()?, metadata.len()))
+                std::fs::read(dir.join("bun.lock"))
+                    .ok()
+                    .map(|bytes| floe_core::build::ModuleInterface::fingerprint(&bytes))
             }),
+            package: std::fs::read(project_dir.join("package.json"))
+                .ok()
+                .map(|bytes| floe_core::build::ModuleInterface::fingerprint(&bytes)),
         }
     }
-}
-
-/// Filesystem context for one document, taken from its URI.
-///
-/// None of it comes from the AST, so a lossy parse does not change it.
-struct ModuleContext {
-    source_path: PathBuf,
-    source_dir: PathBuf,
-    project_dir: PathBuf,
-    tsconfig_paths: floe_core::resolve::TsconfigPaths,
 }
 
 impl FloeLsp {
@@ -446,11 +441,9 @@ impl FloeLsp {
         Self {
             client,
             documents: Arc::new(RwLock::new(HashMap::new())),
-            dts_cache: Arc::new(RwLock::new(HashMap::new())),
+            projects: Mutex::default(),
             logged_projects: Arc::new(RwLock::new(HashSet::new())),
-            resolve_cache: Arc::new(RwLock::new(HashMap::new())),
             reverse_deps: Arc::new(RwLock::new(HashMap::new())),
-            ambient_cache: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -502,159 +495,7 @@ impl FloeLsp {
             .await;
     }
 
-    /// Resolve imports with per-dep caching. Unchanged deps skip
-    /// re-parsing — only deps whose source hash changed are re-walked.
-    async fn resolve_imports_cached(
-        &self,
-        source_path: &Path,
-        program: &floe_core::parser::ast::Program,
-        tsconfig_paths: &floe_core::resolve::TsconfigPaths,
-    ) -> (
-        HashMap<String, floe_core::resolve::ResolvedImports>,
-        HashSet<PathBuf>,
-    ) {
-        // Snapshot the cache under a read lock so concurrent LSP
-        // handlers don't block on each other. The resolve function
-        // writes fresh entries into the snapshot; we merge them back
-        // under a write lock only if there were misses.
-        let snapshot = self.resolve_cache.read().await.clone();
-        let mut working = snapshot;
-        let documents = self.documents.read().await;
-        let (resolved, dep_paths) = floe_core::resolve::resolve_imports_cached(
-            source_path,
-            program,
-            tsconfig_paths,
-            &mut working,
-            |path| {
-                documents
-                    .get(&Url::from_file_path(path).ok()?)
-                    .map(|doc| doc.content.as_str())
-            },
-        );
-        drop(documents);
-        // Write back only if the cache grew (at least one miss).
-        if working.len() > self.resolve_cache.read().await.len() {
-            *self.resolve_cache.write().await = working;
-        }
-        (resolved, dep_paths)
-    }
-
-    /// Locate the project that owns `uri`. Returns `None` when the URI does
-    /// not name a file on disk.
-    async fn module_context(&self, uri: &Url) -> Option<ModuleContext> {
-        let source_path = uri.to_file_path().ok()?;
-        let source_dir = source_path.parent().unwrap_or(Path::new(".")).to_path_buf();
-        let project_dir = find_project_dir(&source_dir);
-        let tsconfig_paths = floe_core::resolve::TsconfigPaths::from_project_dir(&project_dir);
-        self.log_project_info(&project_dir, &tsconfig_paths).await;
-
-        Some(ModuleContext {
-            source_path,
-            source_dir,
-            project_dir,
-            tsconfig_paths,
-        })
-    }
-
-    /// Ambient declarations for a project, served from the cache while the
-    /// files behind them stay the same. `load_ambient_types` parses every
-    /// lib file the tsconfig names, which is far too slow to repeat on
-    /// each keystroke.
-    ///
-    /// A miss is never cached. `load_ambient_types` returns `None` when it
-    /// finds no TypeScript at all, which is what an open file sees while
-    /// `bun install` still runs. Caching that answer would hold it for the
-    /// life of the process, and the retry is cheap.
-    async fn ambient_types_cached(&self, project_dir: &Path) -> Option<AmbientDeclarations> {
-        // One project can be reached through a symlinked path and through
-        // its real path. Canonicalise so both spellings share one entry,
-        // the way `dependents_of` canonicalises before it reads
-        // `reverse_deps`. The fingerprint reads the canonical dir too, so
-        // the two spellings cannot fight over one key.
-        let project_dir = project_dir
-            .canonicalize()
-            .unwrap_or_else(|_| project_dir.to_path_buf());
-        let fingerprint = AmbientFingerprint::read(&project_dir);
-
-        // Keep the fingerprint this call judged stale. The write below
-        // acts only if that same entry is still in place.
-        let stale = {
-            let cache = self.ambient_cache.read().await;
-            match cache.get(&project_dir) {
-                Some((cached, ambient)) if *cached == fingerprint => return Some(ambient.clone()),
-                Some((cached, _)) => Some(cached.clone()),
-                None => None,
-            }
-        };
-
-        let Some(loaded) = floe_core::interop::ambient::load_ambient_types(&project_dir) else {
-            // Nothing loads any more, so free the tables whose files are
-            // gone. `tower-lsp` runs several notifications in flight, and
-            // the read above already released its lock, so another task
-            // can have inserted a good entry in between. Remove only the
-            // entry this call read, never a fresh one.
-            if let Some(stale) = stale {
-                let mut cache = self.ambient_cache.write().await;
-                if cache
-                    .get(&project_dir)
-                    .is_some_and(|(cached, _)| *cached == stale)
-                {
-                    cache.remove(&project_dir);
-                }
-            }
-
-            return None;
-        };
-        self.ambient_cache
-            .write()
-            .await
-            .insert(project_dir, (fingerprint, loaded.clone()));
-
-        Some(loaded)
-    }
-
-    /// Resolve the module inputs that come from reading the AST: `.fl`
-    /// imports and the tsrs `.d.ts` exports.
-    ///
-    /// The returned `ExternTypes` carries no ambient declarations. Ambient
-    /// loading is driven by tsconfig and never reads the AST, so the caller
-    /// fills that field in whether or not the parse succeeded.
-    async fn gather_ast_module_inputs(
-        &self,
-        ctx: &ModuleContext,
-        program: &floe_core::parser::ast::Program,
-    ) -> (
-        HashMap<String, floe_core::resolve::ResolvedImports>,
-        ExternTypes,
-        HashSet<PathBuf>,
-    ) {
-        let (resolved_imports, dep_paths) = self
-            .resolve_imports_cached(&ctx.source_path, program, &ctx.tsconfig_paths)
-            .await;
-
-        let mut tsrs_resolver = floe_core::interop::TsrsResolver::new(&ctx.project_dir);
-        let tsrs_result = tsrs_resolver.resolve_imports(
-            program,
-            &resolved_imports,
-            &ctx.source_dir,
-            &ctx.tsconfig_paths,
-        );
-
-        let externs = ExternTypes {
-            dts_imports: tsrs_result.exports,
-            foreign_calls: tsrs_result.calls,
-            foreign_diagnostics: tsrs_result.diagnostics,
-            dts_generic_params: tsrs_result.generic_param_defs,
-            ambient: None,
-            ts_imports_missing_tsrs: tsrs_result.ts_imports_missing_tsrs,
-            missing_npm_packages: tsrs_result.missing_npm_packages,
-        };
-
-        (resolved_imports, externs, dep_paths)
-    }
-
-    /// Parse and type-check a document, update symbol index, publish diagnostics.
-    async fn update_document(&self, uri: Url, source: &str) {
+    async fn update_document(&self, projects: &mut Projects, uri: Url, source: &str, version: i32) {
         let (program, parse_diags, full_parse_ok) =
             if let Ok(program) = Parser::new(source).parse_program() {
                 (program, Vec::new(), true)
@@ -666,31 +507,49 @@ impl FloeLsp {
                 (program, diags, false)
             };
 
-        let ctx = self.module_context(&uri).await;
-
-        // Partial trees from lossy parses skip import/extern resolution
-        // since the module inputs may be incomplete.
-        let (resolved_imports, mut externs, dep_paths) = match (&ctx, full_parse_ok) {
-            (Some(ctx), true) => self.gather_ast_module_inputs(ctx, &program).await,
-            _ => (HashMap::new(), ExternTypes::default(), HashSet::new()),
+        let mut project = None;
+        let mut context = None;
+        let (analysed, dep_paths) = if let Ok(path) = uri.to_file_path() {
+            let dir = path.parent().unwrap_or(Path::new(".")).to_owned();
+            let root = find_project_dir(&dir);
+            let stamp = AmbientFingerprint::read(&root);
+            let entry = projects.roots.entry(root.clone());
+            let compiler = match entry {
+                std::collections::hash_map::Entry::Occupied(entry) if entry.get().0 == stamp => {
+                    &mut entry.into_mut().1
+                }
+                entry => {
+                    let compiler = PackageCompiler::new(root.clone());
+                    // Without watcher registration we cannot assume that TS files
+                    // stayed put between two editor notifications.
+                    let compiler = if projects.watching {
+                        compiler.in_revision()
+                    } else {
+                        compiler
+                    };
+                    &mut entry.insert_entry((stamp, compiler)).into_mut().1
+                }
+            };
+            self.log_project_info(&root, compiler.paths()).await;
+            project = Some(root.clone());
+            if full_parse_ok {
+                let documents = self.documents.read().await;
+                let pass = compiler.analyse_parsed(&path, program, |path| {
+                    documents
+                        .get(&Url::from_file_path(path).ok()?)
+                        .map(|d| d.content.as_str())
+                });
+                context = Some((root, dir, compiler.paths()));
+                (pass.analysed, pass.dep_paths)
+            } else {
+                (compiler.analyse_partial(program), HashSet::new())
+            }
+        } else {
+            (
+                analyse::analyse_parsed(program, ModuleInputs::default()),
+                HashSet::new(),
+            )
         };
-
-        // Ambient declarations come from tsconfig and never from the AST, so
-        // a lossy parse must keep them. Dropping them made one stray
-        // semicolon report `Date`, `Promise` and every other TypeScript lib
-        // type as unknown, which is most of the time while a person types.
-        externs.ambient = match &ctx {
-            Some(ctx) => self.ambient_types_cached(&ctx.project_dir).await,
-            None => None,
-        };
-
-        let analysed = analyse::analyse_parsed(
-            program,
-            ModuleInputs {
-                resolved_imports,
-                externs,
-            },
-        );
 
         let mut typed_program = analysed.program;
         floe_core::checker::mark_async_functions(&mut typed_program);
@@ -701,28 +560,17 @@ impl FloeLsp {
             &analysed.name_type_map,
         );
 
-        // Enrich imported symbols from .d.ts and validate relative imports.
-        // This reads the import statements out of the tree, so a lossy parse
-        // skips it: a recovered tree can drop an import and make a live
-        // binding look missing.
-        let mut import_diags = Vec::new();
-        if let Some(ctx) = ctx.as_ref().filter(|_| full_parse_ok) {
-            let cache = self.dts_cache.read().await.clone();
-            let (diags, new_cache) = enrich_from_imports(
+        let (import_diags, dts) = match context {
+            Some((root, dir, paths)) => enrich_from_imports(
                 &typed_program,
-                &ctx.project_dir,
-                &ctx.source_dir,
+                &root,
+                &dir,
                 &mut index,
-                &cache,
-                &ctx.tsconfig_paths,
+                paths,
                 &analysed.resolved_imports,
-            );
-            import_diags = diags;
-            if !new_cache.is_empty() {
-                let mut cache_write = self.dts_cache.write().await;
-                cache_write.extend(new_cache);
-            }
-        }
+            ),
+            None => Default::default(),
+        };
 
         // Add imported for-block functions to the symbol index.
         index.add_imported_for_blocks(&analysed.resolved_imports);
@@ -741,6 +589,9 @@ impl FloeLsp {
             uri.clone(),
             Document {
                 content: source.to_string(),
+                version,
+                dts,
+                project,
                 index,
                 type_map,
                 typed_program,
@@ -750,7 +601,7 @@ impl FloeLsp {
         );
 
         self.client
-            .publish_diagnostics(uri, diagnostics, None)
+            .publish_diagnostics(uri, diagnostics, Some(version))
             .await;
     }
 
@@ -800,29 +651,54 @@ impl FloeLsp {
             .unwrap_or_default()
     }
 
-    /// Re-check every open document that imports `changed_uri`. Called
-    /// after the changed file itself has been updated, so dependents see
-    /// fresh export info when their imports are resolved.
-    pub(crate) async fn recheck_dependents(&self, changed_uri: &Url) {
-        let dependents = self.dependents_of(changed_uri).await;
-        for dep_uri in dependents {
-            let source = self
+    async fn recheck(&self, projects: &mut Projects, urls: impl IntoIterator<Item = Url>) {
+        for uri in urls {
+            let input = self
                 .documents
                 .read()
                 .await
-                .get(&dep_uri)
-                .map(|d| d.content.clone());
-            if let Some(source) = source {
-                Box::pin(self.update_document(dep_uri, &source)).await;
+                .get(&uri)
+                .map(|d| (d.content.clone(), d.version));
+            if let Some((source, version)) = input {
+                self.update_document(projects, uri, &source, version).await;
             }
         }
+    }
+
+    async fn edit_document(&self, uri: Url, source: &str, version: i32, opening: bool) {
+        let mut projects = self.projects.lock().await;
+        if !opening
+            && self
+                .documents
+                .read()
+                .await
+                .get(&uri)
+                .is_none_or(|old| old.version >= version)
+        {
+            return;
+        }
+        self.update_document(&mut projects, uri.clone(), source, version)
+            .await;
+        let dependents = self.dependents_of(&uri).await;
+        self.recheck(&mut projects, dependents).await;
     }
 
     /// Drop the document's state and remove it from the reverse-dependency
     /// index so closed files no longer receive cascade rechecks.
     pub(crate) async fn forget_document(&self, uri: &Url) {
+        let mut projects = self.projects.lock().await;
         let removed = self.documents.write().await.remove(uri);
         if let Some(doc) = removed {
+            if let Some(root) = doc.project
+                && !self
+                    .documents
+                    .read()
+                    .await
+                    .values()
+                    .any(|d| d.project.as_ref() == Some(&root))
+            {
+                projects.roots.remove(&root);
+            }
             let mut reverse = self.reverse_deps.write().await;
             for path in &doc.dep_paths {
                 if let Some(set) = reverse.get_mut(path) {
@@ -833,6 +709,11 @@ impl FloeLsp {
                 }
             }
         }
+        self.client
+            .publish_diagnostics(uri.clone(), Vec::new(), None)
+            .await;
+        let dependents = self.dependents_of(uri).await;
+        self.recheck(&mut projects, dependents).await;
     }
 
     /// Convert Floe diagnostics to LSP diagnostics.
@@ -1003,36 +884,59 @@ impl FloeLsp {
         matched
     }
 
-    /// Resolve an import specifier to a file path.
-    /// Handles relative imports, tsconfig path aliases, and npm packages.
-    fn resolve_specifier_to_path(specifier: &str, source_dir: &Path) -> Option<PathBuf> {
-        let is_relative = specifier.starts_with("./") || specifier.starts_with("../");
-        if is_relative {
+    /// Use the same candidate ordering as the analysis graph, including open overlays.
+    fn resolve_editor_import(
+        documents: &HashMap<Url, Document>,
+        source_uri: &Url,
+        specifier: &str,
+    ) -> Option<PathBuf> {
+        let source_path = source_uri.to_file_path().ok()?;
+        let source_dir = source_path.parent()?;
+        let root = find_project_dir(source_dir);
+        let paths = floe_core::resolve::TsconfigPaths::from_project_dir(&root);
+        if let floe_core::resolve::ImportSource::Floe(path) =
+            floe_core::resolve::classify_import_with(source_dir, specifier, &paths, |candidate| {
+                candidate.is_file()
+                    || Url::from_file_path(candidate).is_ok_and(|uri| documents.contains_key(&uri))
+            })
+        {
+            return Some(path.canonicalize().unwrap_or(path));
+        }
+        if specifier.starts_with('.') {
             return resolution::resolve_relative_import(specifier, source_dir);
         }
-        let project_dir = find_project_dir(source_dir);
-        let tsconfig_paths = floe_core::resolve::TsconfigPaths::from_project_dir(&project_dir);
-        if let Some(resolved) = tsconfig_paths.resolve(specifier) {
-            return Some(resolved);
-        }
-        resolution::resolve_npm_dts(specifier, &project_dir)
+        paths
+            .resolve(specifier)
+            .or_else(|| resolution::resolve_npm_dts(specifier, &root))
     }
 
-    /// Resolve an import specifier to a Location in the source file (.d.ts or .fl).
-    /// For `.d.ts` files, finds the line where the symbol is exported.
-    /// For relative imports, finds the file and looks for the symbol definition.
     fn resolve_import_location(
+        documents: &HashMap<Url, Document>,
         source_uri: &Url,
         specifier: &str,
         symbol_name: &str,
     ) -> Option<Location> {
-        let source_path = source_uri.to_file_path().ok()?;
-        let source_dir = source_path.parent()?;
+        let resolved_path = Self::resolve_editor_import(documents, source_uri, specifier)?;
 
-        let resolved_path = Self::resolve_specifier_to_path(specifier, source_dir)?;
-
-        let file_content = std::fs::read_to_string(&resolved_path).ok()?;
         let target_uri = Url::from_file_path(&resolved_path).ok()?;
+        let disk_content;
+        let file_content = if let Some(doc) = documents.get(&target_uri) {
+            if let Some(sym) = doc
+                .index
+                .find_by_name(symbol_name)
+                .into_iter()
+                .find(|sym| sym.import_source.is_none())
+            {
+                return Some(Location {
+                    uri: target_uri.clone(),
+                    range: offset_to_range(&doc.content, sym.start, sym.end),
+                });
+            }
+            &doc.content
+        } else {
+            disk_content = std::fs::read_to_string(&resolved_path).ok()?;
+            &disk_content
+        };
 
         // Search for the export line containing the symbol name
         for (line_num, line) in file_content.lines().enumerate() {
@@ -1041,6 +945,7 @@ impl FloeLsp {
             // export type symbolName, export interface symbolName, export declare ...
             let is_export_of_symbol = trimmed.contains("export")
                 && (trimmed.contains(&format!("function {symbol_name}"))
+                    || trimmed.contains(&format!("const {symbol_name}"))
                     || trimmed.contains(&format!("let {symbol_name}"))
                     || trimmed.contains(&format!("type {symbol_name}"))
                     || trimmed.contains(&format!("interface {symbol_name}"))
@@ -1048,9 +953,12 @@ impl FloeLsp {
 
             if is_export_of_symbol {
                 // Find the column where the symbol name starts on this line
-                let col = line.find(symbol_name).unwrap_or(0) as u32;
-                let pos = Position::new(line_num as u32, col);
-                let end_pos = Position::new(line_num as u32, col + symbol_name.len() as u32);
+                let col = line.find(symbol_name).unwrap_or(0);
+                let pos = Position::new(line_num as u32, line[..col].encode_utf16().count() as u32);
+                let end_pos = Position::new(
+                    line_num as u32,
+                    pos.character + symbol_name.encode_utf16().count() as u32,
+                );
                 return Some(Location {
                     uri: target_uri,
                     range: Range {
@@ -1073,11 +981,12 @@ impl FloeLsp {
 
     /// Resolve an import path string to a Location at line 1 of the target file.
     /// Used when the cursor is on the path string itself (e.g., `"../types"`).
-    fn resolve_import_path_location(source_uri: &Url, specifier: &str) -> Option<Location> {
-        let source_path = source_uri.to_file_path().ok()?;
-        let source_dir = source_path.parent()?;
-
-        let resolved_path = Self::resolve_specifier_to_path(specifier, source_dir)?;
+    fn resolve_import_path_location(
+        documents: &HashMap<Url, Document>,
+        source_uri: &Url,
+        specifier: &str,
+    ) -> Option<Location> {
+        let resolved_path = Self::resolve_editor_import(documents, source_uri, specifier)?;
 
         let target_uri = Url::from_file_path(&resolved_path).ok()?;
 

@@ -128,6 +128,10 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
     Ok(result)
 }
 
+pub(super) fn generated_paths(root: &Path) -> Result<impl Iterator<Item = PathBuf> + '_> {
+    Ok(read_manifest(root)?.into_keys().map(|path| root.join(path)))
+}
+
 fn in_scope(path: &Path, owner: &Path, scope: &Path) -> bool {
     if owner == scope || owner.starts_with(scope) {
         return true;

@@ -1,0 +1,81 @@
+"""Each invalidation must publish a new answer for the unchanged importer."""
+
+import pytest
+
+from .conftest import LspClient, diag_errors, open_and_diagnose
+
+
+@pytest.fixture
+def lsp(request):
+    # Foreign invalidations deliberately refresh every open project.
+    client = LspClient(request.config.getoption("--floe-bin"))
+    client.initialize()
+    yield client
+    client.shutdown()
+
+
+GOOD = 'export let value() -> number = { 1 }\n'
+BAD = 'export let value() -> string = { "s" }\n'
+MAIN = 'import { value } from "./dep"\nexport let run() -> number = { value() }\n'
+
+
+def errors(lsp, uri):
+    messages = lsp.collect_notifications("textDocument/publishDiagnostics", uri=uri, timeout=10)
+    assert messages, f"no updated diagnostics for {uri}"
+    return diag_errors(messages[-1:])
+
+
+def watched(lsp, path, kind=2):
+    lsp.send("workspace/didChangeWatchedFiles", {
+        "changes": [{"uri": path.as_uri(), "type": kind}]
+    }, notification=True)
+
+
+def test_open_change_close_and_disk_changes_recheck_the_importer(lsp, tmp_path):
+    dep = tmp_path / "dep.fl"
+    dep.write_text(GOOD)
+    main = (tmp_path / "main.fl").as_uri()
+    assert not open_and_diagnose(lsp, main, MAIN).errors
+    lsp.open_doc(dep.as_uri(), BAD)
+    expected = errors(lsp, main)
+    assert expected
+    for version, text in [(3, GOOD), (2, BAD)]:
+        lsp.send("textDocument/didChange", {
+            "textDocument": {"uri": dep.as_uri(), "version": version},
+            "contentChanges": [{"text": text}],
+        }, notification=True)
+    assert not errors(lsp, main)
+    dep.write_text(BAD)
+    lsp.send("textDocument/didClose", {"textDocument": {"uri": dep.as_uri()}}, notification=True)
+    assert errors(lsp, main) == expected
+    dep.unlink()
+    watched(lsp, dep, 3)
+    assert any("cannot find module" in error["message"] for error in errors(lsp, main))
+    dep.write_text(GOOD)
+    watched(lsp, dep, 1)
+    assert not errors(lsp, main)
+    lsp.send("textDocument/didClose", {"textDocument": {"uri": main}}, notification=True)
+
+
+def test_watched_foreign_declaration_replaces_prior_diagnostics(lsp, tmp_path):
+    lib = tmp_path / "lib.d.ts"
+    main = (tmp_path / "app.fl").as_uri()
+    source = 'import trusted { twice } from "./lib"\nexport let run() -> number = { twice(1) }\n'
+    lib.write_text("export declare function twice(n: number): number;")
+    assert not open_and_diagnose(lsp, main, source).errors
+    lib.write_text("export declare function twice(n: string): number;")
+    watched(lsp, lib)
+    assert any(error["code"] == "TS2345" for error in errors(lsp, main))
+    lib.write_text("export declare function twice(n: number): number;")
+    watched(lsp, lib)
+    assert not errors(lsp, main)
+    lsp.send("textDocument/didClose", {"textDocument": {"uri": main}}, notification=True)
+
+
+def test_diagnostic_utf16_range_after_astral_character(lsp, tmp_path):
+    source = 'let result = ["\U0001f600", missing]\n'
+    diagnostics = open_and_diagnose(lsp, (tmp_path / "unicode.fl").as_uri(), source)
+    error = next(d for d in diagnostics.errors if "missing" in d["message"])
+    start = len(source[:source.index("missing")].encode("utf-16-le")) // 2
+    assert error["range"] == {"start": {"line": 0, "character": start},
+                              "end": {"line": 0, "character": start + len("missing")}}

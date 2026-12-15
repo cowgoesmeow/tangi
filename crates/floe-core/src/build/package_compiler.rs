@@ -5,6 +5,7 @@
 //! whose source and every dependency's source fingerprint matches the
 //! cached run.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -14,6 +15,7 @@ use crate::diagnostic::{self, Diagnostic, Severity};
 use crate::interop::TsrsResolver;
 use crate::interop::ambient::{self, AmbientDeclarations};
 use crate::parser::Parser;
+use crate::parser::ast::{ItemKind, Program};
 use crate::resolve::{self, ResolvedImports, TsconfigPaths};
 
 use super::cache::{CacheStore, ModuleInterface};
@@ -45,6 +47,8 @@ pub struct PackageCompiler {
     ambient: Option<AmbientDeclarations>,
     cache: Option<CacheStore>,
     backend: Backend,
+    syntax: RefCell<resolve::ResolveCache>,
+    resolver: Option<RefCell<TsrsResolver>>,
 }
 
 impl PackageCompiler {
@@ -59,7 +63,20 @@ impl PackageCompiler {
             ambient,
             cache: None,
             backend: Backend::default(),
+            syntax: RefCell::default(),
+            resolver: None,
         }
+    }
+
+    /// Keep a TSRS session while the host filesystem is fixed. Start a new
+    /// compiler on disk/config changes. Floe overlays may change freely.
+    pub fn in_revision(mut self) -> Self {
+        self.resolver = Some(RefCell::new(TsrsResolver::new(&self.project_dir)));
+        self
+    }
+
+    pub fn paths(&self) -> &TsconfigPaths {
+        &self.tsconfig_paths
     }
 
     /// Select the emitter used by `compile_file`.
@@ -72,7 +89,14 @@ impl PackageCompiler {
     /// want incremental `floe check` turn this on before any check
     /// runs; builders that always want fresh codegen leave it off.
     pub fn with_cache(mut self, cache_dir: PathBuf) -> Self {
-        self.cache = Some(CacheStore::new(cache_dir));
+        // Only persist closed Floe graphs. Ambient declarations and aliases
+        // can depend on inputs outside the positive source dependency set.
+        if self.ambient.is_none()
+            && self.tsconfig_paths.mappings.is_empty()
+            && self.tsconfig_paths.base_url.is_none()
+        {
+            self.cache = CacheStore::for_project(cache_dir, &self.project_dir);
+        }
         self
     }
 
@@ -82,9 +106,12 @@ impl PackageCompiler {
     pub fn compile_file(&self, path: &Path, source: String) -> CompiledFile {
         match self.analyse_path(path, &source) {
             Ok(pass) => {
-                let output =
-                    self.backend
-                        .generate(&pass.analysed.program, &pass.resolved, path, &source);
+                let output = self.backend.generate(
+                    &pass.analysed.program,
+                    &pass.analysed.resolved_imports,
+                    path,
+                    &source,
+                );
                 // Codegen's own diagnostics ride with the checker's, so a
                 // file that codegen could not emit reports it and fails
                 // the build (#1493).
@@ -116,12 +143,19 @@ impl PackageCompiler {
     /// the last clean analyse, skips the full pipeline and returns an
     /// empty diagnostic list.
     pub fn check_file(&self, path: &Path, source: &str) -> Vec<Diagnostic> {
-        if self.cache_hit(path, source) {
+        if self.cached_imports(path, source).is_some() {
             return Vec::new();
         }
         match self.analyse_path(path, source) {
             Ok(pass) => {
-                self.write_cache(path, source, &pass);
+                if !pass.foreign && pass.analysed.diagnostics.is_empty() {
+                    self.write_cache(
+                        path,
+                        source,
+                        &pass.dep_paths,
+                        pass.analysed.resolved_imports,
+                    );
+                }
                 pass.analysed.diagnostics
             }
             Err(parse_errors) => parse_errors,
@@ -141,71 +175,35 @@ impl PackageCompiler {
         let relative = self.relative_source(path)?;
         let interface = cache.read(&relative)?;
         let dep_sources = read_dep_sources(&interface.dependency_hashes);
-        if !CacheStore::is_fresh(&interface, source, &dep_sources)
-            || !self.npm_packages_unchanged(&interface)
-        {
+        if !CacheStore::is_fresh(&interface, source, &dep_sources) {
             return None;
         }
         Some(interface.resolved_imports)
     }
 
-    /// True when the cache says the module's fingerprints still match.
-    /// Corrupt / missing caches fall through as a miss so the full
-    /// pipeline runs and overwrites bad bytes.
-    fn cache_hit(&self, path: &Path, source: &str) -> bool {
-        let Some(cache) = &self.cache else {
-            return false;
-        };
-        let Some(relative) = self.relative_source(path) else {
-            return false;
-        };
-        let Some(interface) = cache.read(&relative) else {
-            return false;
-        };
-        let dep_sources = read_dep_sources(&interface.dependency_hashes);
-        if !CacheStore::is_fresh(&interface, source, &dep_sources) {
-            return false;
-        }
-
-        // Re-test what the entry recorded about `node_modules`: a
-        // `stat` each, against a whole re-analyse (#1465).
-        self.npm_packages_unchanged(&interface)
-    }
-
-    /// True when every npm package a cached entry names is in the same
-    /// state as when the entry was written. A package that went away
-    /// must re-analyse so E013 gets reported, and one that arrived must
-    /// re-analyse so its declarations get read.
-    fn npm_packages_unchanged(&self, interface: &ModuleInterface) -> bool {
-        interface.npm_packages.iter().all(|(package, installed)| {
-            crate::interop::packages::is_installed(package, &self.project_dir) == *installed
-        })
-    }
-
     /// Persist the freshly-analysed interface so the next run can skip
     /// re-analyse. Writes are best-effort — a failure here just means
     /// the next run re-analyses, which is the same state we're in now.
-    fn write_cache(&self, path: &Path, source: &str, pass: &AnalysePass) {
-        // A Floe-only fingerprint cannot prove freshness of transitive TS
-        // sources, ambient declarations, package conditions or tsconfig.
-        if pass.foreign {
-            return;
-        }
+    fn write_cache(
+        &self,
+        path: &Path,
+        source: &str,
+        dep_paths: &std::collections::HashSet<PathBuf>,
+        resolved_imports: HashMap<String, ResolvedImports>,
+    ) {
         let Some(cache) = &self.cache else { return };
         let Some(relative) = self.relative_source(path) else {
             return;
         };
-        let had_errors = pass
-            .analysed
-            .diagnostics
-            .iter()
-            .any(|d| d.severity == Severity::Error);
+        let Some(dependency_hashes) = resolve::dependency_hashes(&self.syntax.borrow(), dep_paths)
+        else {
+            return;
+        };
         let interface = ModuleInterface {
             source_hash: ModuleInterface::fingerprint(source.as_bytes()),
-            dependency_hashes: fingerprint_paths(&pass.dep_paths),
-            had_errors,
-            resolved_imports: pass.resolved.clone(),
-            npm_packages: pass.npm_packages.clone(),
+            dependency_hashes,
+            had_errors: false,
+            resolved_imports,
         };
         let _ = cache.write(&relative, &interface);
     }
@@ -219,7 +217,6 @@ impl PackageCompiler {
             .strip_prefix(&self.project_dir)
             .ok()
             .map(|p| p.to_path_buf())
-            .or(Some(canonical))
     }
 
     /// Shared setup for `compile_file` / `check_file`: parse, resolve
@@ -228,34 +225,60 @@ impl PackageCompiler {
         let program = Parser::new(source)
             .parse_program()
             .map_err(|errs| diagnostic::from_parse_errors(&errs))?;
+        Ok(self.analyse_parsed(path, program, |_| None))
+    }
+
+    /// Recovery trees deliberately skip import resolution but still have globals.
+    pub fn analyse_partial(&self, program: Program) -> analyse::AnalysedModule {
+        let mut inputs = ModuleInputs::default();
+        inputs.externs.ambient = self.ambient.clone();
+        analyse::analyse_parsed(program, inputs)
+    }
+
+    /// Shared CLI/editor semantics. Overlays shadow disk throughout the graph.
+    pub fn analyse_parsed<'a>(
+        &self,
+        path: &Path,
+        program: Program,
+        overlay: impl Fn(&Path) -> Option<&'a str>,
+    ) -> AnalysePass {
         let source_dir = path
             .parent()
             .filter(|dir| !dir.as_os_str().is_empty())
             .unwrap_or(Path::new("."))
             .canonicalize()
             .unwrap_or_else(|_| path.parent().unwrap_or(Path::new(".")).to_path_buf());
-        let (resolved, dep_paths) =
-            resolve::resolve_imports_with_paths(path, &program, &self.tsconfig_paths);
-        let mut tsrs_resolver = TsrsResolver::new(&self.project_dir);
-        let tsrs_result =
-            tsrs_resolver.resolve_imports(&program, &resolved, &source_dir, &self.tsconfig_paths);
-        let foreign = !tsrs_result.calls.is_empty()
-            || !tsrs_result.diagnostics.is_empty()
-            || !tsrs_result.exports.is_empty();
-        // Read the npm package list before `program` moves into the
-        // analyse pass. The cache stores it so a clean result stops
-        // being served once one of these packages goes away (#1465).
-        let npm_packages = crate::interop::packages::imported_package_state(
+        let (resolved, dep_paths) = resolve::resolve_imports_cached(
+            path,
             &program,
-            &resolved,
             &self.tsconfig_paths,
-            &source_dir,
-            &self.project_dir,
+            &mut self.syntax.borrow_mut(),
+            overlay,
         );
+        let foreign = self.cache.is_some()
+            && program.items.iter().any(|item| match &item.kind {
+                ItemKind::Import(decl) => !resolved.contains_key(&decl.source),
+                ItemKind::ReExport(decl) => !resolved.contains_key(&decl.source),
+                _ => false,
+            });
+        let tsrs_result = match &self.resolver {
+            Some(resolver) => resolver.borrow_mut().resolve_imports(
+                &program,
+                &resolved,
+                &source_dir,
+                &self.tsconfig_paths,
+            ),
+            None => TsrsResolver::new(&self.project_dir).resolve_imports(
+                &program,
+                &resolved,
+                &source_dir,
+                &self.tsconfig_paths,
+            ),
+        };
         let analysed = analyse::analyse_parsed(
             program,
             ModuleInputs {
-                resolved_imports: resolved.clone(),
+                resolved_imports: resolved,
                 externs: ExternTypes {
                     dts_imports: tsrs_result.exports,
                     foreign_calls: tsrs_result.calls,
@@ -267,43 +290,22 @@ impl PackageCompiler {
                 },
             },
         );
-        Ok(AnalysePass {
+        AnalysePass {
             foreign,
             analysed,
             dep_paths,
-            resolved,
-            npm_packages,
-        })
+        }
     }
 }
 
 /// One analyse pass over a module, and everything its callers need
 /// beyond the diagnostics.
-struct AnalysePass {
+pub struct AnalysePass {
     foreign: bool,
-    analysed: analyse::AnalysedModule,
+    pub analysed: analyse::AnalysedModule,
     /// The `.fl` files reached during resolution. The cache fingerprints
     /// them so an edit to a dependency invalidates this module.
-    dep_paths: std::collections::HashSet<PathBuf>,
-    resolved: HashMap<String, ResolvedImports>,
-    /// The npm packages this module imports, and whether each is
-    /// installed. The cache re-tests these to notice a change under
-    /// `node_modules` that no `.fl` fingerprint can see.
-    npm_packages: Vec<(String, bool)>,
-}
-
-/// Read every `.fl` dependency and compute its xxh3 fingerprint. Paths
-/// that can't be read drop out — the cache treats them as "missing"
-/// which forces a re-analyse next run.
-fn fingerprint_paths(paths: &std::collections::HashSet<PathBuf>) -> HashMap<PathBuf, u64> {
-    paths
-        .iter()
-        .filter_map(|path| {
-            std::fs::read(path)
-                .ok()
-                .map(|bytes| (path.clone(), ModuleInterface::fingerprint(&bytes)))
-        })
-        .collect()
+    pub dep_paths: std::collections::HashSet<PathBuf>,
 }
 
 /// Read every dependency source for freshness comparison. Missing files

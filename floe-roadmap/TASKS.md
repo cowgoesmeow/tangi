@@ -15,7 +15,7 @@ Use this file for progress, the [backlog](03-backlog.md) for scope, and the [rel
 - [x] **07 · Oxc backend** — opt-in native slice with checked TypeScript, declaration comparison, runtime parity fixtures and mapped stack traces. Legacy remains the default.
 - [x] **08 · Foreign interop and module graph** — [native calls and package evidence](#task-08--foreign-interop-and-module-graph). Compatibility remains for unmigrated forms.
 - [x] **09 · Bidirectional ABI and deterministic builds** — [prebuilt ESM and consumer verification](#task-09--bidirectional-abi-and-deterministic-builds).
-- [ ] **10 · Shared project and editor state** — after 05 and 08–09. Require clean-build equivalence, correct invalidation and accurate editor locations. Profile before choosing Salsa.
+- [x] **10 · Shared project and editor state** — [incremental checks and editor baseline](#task-10--shared-project-and-editor-state).
 
 ### Beyond the first ten tasks
 
@@ -203,3 +203,12 @@ cargo nextest run --locked --cargo-profile ci -p floe-core --test foreign_corpus
 - [x] **Consumer.** [Mixed project](../crates/floe-cli/tests/build_interop/consumer.rs): official strict TypeScript checks both the bundler graph and an independent NodeNext consumer. Delete sources before running prebuilt JS on Node and Bun.
 
 The manifest is a commit marker, not a filesystem-wide atomic snapshot for concurrent readers. Check the command status before consuming output. Deploy as an ESM package; runtime package imports stay external.
+
+## Task 10 · Shared project and editor state
+
+- [x] [ADR-002](../experiments/tsrs-interop/results/ADR-002.md): keep an explicit dependency graph and update TSRS snapshots within one filesystem revision.
+- [x] [Clean comparisons](../crates/floe-core/tests/project_state.rs): share package analysis, re-resolve edited imports against open buffers and reject unproven disk-cache hits.
+- [x] [Watch](../crates/floe-cli/tests/watch.rs): rebuild the selected scope and prune deleted outputs. [Editor](../tests/lsp/test_project_state.py): republish dependent diagnostics on edits, close and filesystem notifications.
+- [x] UTF-16 locations and live imported definitions. Disable LSP formatting until comments round-trip.
+
+Next: Phase 6 distribution smoke checks, not a release promotion.

@@ -62,6 +62,31 @@ fn position_to_offset_roundtrip() {
 }
 
 #[test]
+fn utf16_positions_after_astral_characters() {
+    let source = "\"😀é\"; value\nnext";
+    let start = source.find("value").unwrap();
+    assert_eq!(offset_to_position(source, start), Position::new(0, 7));
+    assert_eq!(position_to_offset(source, Position::new(0, 7)), start);
+    assert_eq!(
+        word_at_offset(source, position_to_offset(source, Position::new(0, 8))),
+        "value"
+    );
+    assert_eq!(
+        offset_to_range(source, start, start + 5).end,
+        Position::new(0, 12)
+    );
+    assert_eq!(position_to_offset(source, Position::new(0, 2)), 1);
+    assert_eq!(
+        position_to_offset(source, Position::new(0, 99)),
+        source.find('\n').unwrap()
+    );
+    assert_eq!(
+        position_to_offset(source, Position::new(1, 2)),
+        source.find("next").unwrap() + 2
+    );
+}
+
+#[test]
 fn word_at_offset_basic() {
     let source = "let hello = 42";
     assert_eq!(word_at_offset(source, 6), "hello");
@@ -840,7 +865,6 @@ fn an_unresolved_npm_import_is_the_checkers_diagnostic() {
         &analysed.name_types,
         &analysed.name_type_map,
     );
-    let cache = HashMap::new();
     // Use a directory that definitely has no node_modules
     let project_dir = Path::new("/tmp/no-such-project-dir");
     let source_dir = project_dir;
@@ -850,7 +874,6 @@ fn an_unresolved_npm_import_is_the_checkers_diagnostic() {
         project_dir,
         source_dir,
         &mut index,
-        &cache,
         &tsconfig_paths,
         &Default::default(),
     );
@@ -900,14 +923,12 @@ fn enrich(
         &analysed.name_types,
         &analysed.name_type_map,
     );
-    let cache = HashMap::new();
     let tsconfig_paths = floe_core::resolve::TsconfigPaths::default();
     let (diags, _) = super::resolution::enrich_from_imports(
         &analysed.program,
         project_dir,
         project_dir,
         &mut index,
-        &cache,
         &tsconfig_paths,
         &Default::default(),
     );

@@ -6,8 +6,8 @@ use tower_lsp::lsp_types::{
     DidOpenTextDocumentParams, DocumentFormattingParams, DocumentSymbolParams,
     DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverParams,
     HoverProviderCapability, InitializeParams, InitializeResult, InitializedParams, Location,
-    MessageType, OneOf, Position, PrepareRenameResponse, Range, ReferenceParams, RenameOptions,
-    RenameParams, ServerCapabilities, ServerInfo, SymbolInformation, TextDocumentPositionParams,
+    MessageType, OneOf, PrepareRenameResponse, ReferenceParams, RenameOptions, RenameParams,
+    ServerCapabilities, ServerInfo, SymbolInformation, TextDocumentPositionParams,
     TextDocumentSyncCapability, TextDocumentSyncKind, TextEdit, WorkDoneProgressOptions,
     WorkspaceEdit,
 };
@@ -17,7 +17,13 @@ use super::{FloeLsp, offset_to_range, position_to_offset, word_at_offset};
 
 #[tower_lsp::async_trait]
 impl LanguageServer for FloeLsp {
-    async fn initialize(&self, _: InitializeParams) -> Result<InitializeResult> {
+    async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
+        self.projects.lock().await.can_register = params
+            .capabilities
+            .workspace
+            .and_then(|workspace| workspace.did_change_watched_files)
+            .and_then(|watch| watch.dynamic_registration)
+            == Some(true);
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
                 text_document_sync: Some(TextDocumentSyncCapability::Kind(
@@ -37,7 +43,8 @@ impl LanguageServer for FloeLsp {
                 references_provider: Some(OneOf::Left(true)),
                 document_symbol_provider: Some(OneOf::Left(true)),
                 code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
-                document_formatting_provider: Some(OneOf::Left(true)),
+                // The formatter does not yet preserve comments, so editors must not run it.
+                document_formatting_provider: Some(OneOf::Left(false)),
                 rename_provider: Some(OneOf::Right(RenameOptions {
                     prepare_provider: Some(true),
                     work_done_progress_options: WorkDoneProgressOptions::default(),
@@ -52,6 +59,22 @@ impl LanguageServer for FloeLsp {
     }
 
     async fn initialized(&self, _: InitializedParams) {
+        if self.projects.lock().await.can_register {
+            let registration = tower_lsp::lsp_types::Registration {
+                id: "floe-project-inputs".into(),
+                method: "workspace/didChangeWatchedFiles".into(),
+                register_options: Some(serde_json::json!({"watchers":[
+                    {"globPattern":"**/*.{fl,ts,tsx,mts,cts,json}"},
+                    {"globPattern":"**/bun.{lock,lockb}"}
+                ]})),
+            };
+            let watching = self
+                .client
+                .register_capability(vec![registration])
+                .await
+                .is_ok();
+            self.projects.lock().await.watching = watching;
+        }
         let version = env!("CARGO_PKG_VERSION");
         let exe_path = std::env::current_exe()
             .map(|p| p.display().to_string())
@@ -70,22 +93,45 @@ impl LanguageServer for FloeLsp {
     }
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
-        let uri = params.text_document.uri;
-        let content = params.text_document.text;
-        self.update_document(uri, &content).await;
+        let doc = params.text_document;
+        self.edit_document(doc.uri, &doc.text, doc.version, true)
+            .await;
     }
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
         let uri = params.text_document.uri;
         if let Some(change) = params.content_changes.into_iter().next_back() {
-            self.update_document(uri.clone(), &change.text).await;
-            self.recheck_dependents(&uri).await;
+            self.edit_document(uri, &change.text, params.text_document.version, false)
+                .await;
         }
     }
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
         let uri = params.text_document.uri;
         self.forget_document(&uri).await;
+    }
+
+    async fn did_change_watched_files(
+        &self,
+        params: tower_lsp::lsp_types::DidChangeWatchedFilesParams,
+    ) {
+        let mut projects = self.projects.lock().await;
+        let mut affected = std::collections::HashSet::new();
+        for change in params.changes {
+            if change.uri.path().contains("/.floe/") || change.uri.path().contains("/.floe-") {
+                continue;
+            }
+            if change.uri.path().ends_with(".fl") {
+                affected.extend(self.dependents_of(&change.uri).await);
+            } else {
+                // TSRS owns the foreign graph. A declaration, package or config
+                // edit may change any open file, including another package.
+                projects.roots.clear();
+                affected.extend(self.documents.read().await.keys().cloned());
+                break;
+            }
+        }
+        self.recheck(&mut projects, affected).await;
     }
 
     // ── Hover ───────────────────────────────────────────────────
@@ -205,30 +251,9 @@ impl LanguageServer for FloeLsp {
 
     // ── Formatting ───────────────────────────────────────────────
 
-    async fn formatting(&self, params: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
-        let uri = params.text_document.uri;
-
-        let docs = self.documents.read().await;
-        let Some(doc) = docs.get(&uri) else {
-            return Ok(None);
-        };
-
-        let Some(formatted) = floe_core::formatter::format(&doc.content) else {
-            // Skip formatting if file has parse errors
-            return Ok(None);
-        };
-
-        if formatted == doc.content {
-            return Ok(None);
-        }
-
-        Ok(Some(vec![TextEdit {
-            range: Range {
-                start: Position::new(0, 0),
-                end: end_position(&doc.content),
-            },
-            new_text: formatted,
-        }]))
+    async fn formatting(&self, _: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
+        // Also refuse explicit requests from clients that ignore the capability.
+        Ok(None)
     }
 }
 
@@ -238,9 +263,10 @@ impl LanguageServer for FloeLsp {
 /// built from it stop one newline short and leave stray trailing blank lines
 /// behind. This counts `\n`s directly and measures the tail in UTF-16 code
 /// units, as required by the LSP spec.
-pub(crate) fn end_position(content: &str) -> Position {
+#[cfg(test)]
+pub(crate) fn end_position(content: &str) -> tower_lsp::lsp_types::Position {
     let line = content.bytes().filter(|&b| b == b'\n').count() as u32;
     let last_line_start = content.rfind('\n').map_or(0, |i| i + 1);
     let character = content[last_line_start..].encode_utf16().count() as u32;
-    Position::new(line, character)
+    tower_lsp::lsp_types::Position::new(line, character)
 }

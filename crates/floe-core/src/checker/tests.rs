@@ -4988,6 +4988,7 @@ fn for_block_same_fn_name_different_types_no_conflict() {
 
     // Simulate: for Accent { export fn fromRow() -> Accent { ... } }
     resolved.for_blocks.push(ForBlock {
+        origin: None,
         type_name: TypeExpr {
             kind: TypeExprKind::Named {
                 name: "Accent".to_string(),

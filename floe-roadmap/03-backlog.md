@@ -104,11 +104,11 @@ Each task is intended to be a reviewable issue/PR or small PR series. P0 means r
 ## 10 — Shared project state, incrementality and editor baseline (P1; correctness P0, 4–8 days)
 **Dependencies:** 05, 08–09. **Areas:** build/cache, LSP, source maps.
 
-- [ ] Profile remaining Floe work after TSRS snapshot reuse; write ADR for Salsa vs simpler dependency graph.
-- [ ] Implement revision-aware shared project state; ensure CLI/LSP use same analysis pipeline.
-- [ ] Invalidate on compiler/config/source/transitive type interface/package/lockfile changes and file deletion.
-- [ ] Compare every incremental result to clean rebuild; test watch and LSP dependency updates.
-- [ ] Fix essential UTF-16 diagnostic positioning, symbol hover and go-to-definition; disable unsafe formatter automation until comment preservation is tested.
+- [x] Profile remaining Floe work after TSRS snapshot reuse; write [ADR-002](../experiments/tsrs-interop/results/ADR-002.md) for Salsa vs simpler dependency graph.
+- [x] Implement revision-aware shared project state; ensure CLI/LSP use same analysis pipeline.
+- [x] Invalidate on compiler/config/source/transitive type interface/package/lockfile changes and file deletion.
+- [x] Compare every incremental result to clean rebuild; test watch and LSP dependency updates.
+- [x] Fix essential UTF-16 diagnostic positioning, symbol hover and go-to-definition; disable unsafe formatter automation until comment preservation is tested.
 
 **Done:** clean/incremental equivalence; no stale results; editor smoke fixtures pass. Salsa adoption optional, not an acceptance criterion. [#1518](https://github.com/floeorg/floe/issues/1518), [#1475](https://github.com/floeorg/floe/issues/1475), [#1468](https://github.com/floeorg/floe/issues/1468), [#1596](https://github.com/floeorg/floe/issues/1596).
 
