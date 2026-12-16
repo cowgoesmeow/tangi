@@ -117,8 +117,6 @@ pub enum ErrorCode {
     TryOnFloeFunction,
     /// Function uses `await` but return type is not `Promise<T>`.
     MissingPromiseReturn,
-    /// tsrs is required to resolve TypeScript imports but is not installed.
-    TsrsNotFound,
     /// Wrong number of type arguments for a generic type.
     TypeArgumentArity,
     /// Type name used where a value is expected.
@@ -210,7 +208,6 @@ impl ErrorCode {
             Self::UnknownBinding => "W006",
             Self::TryOnFloeFunction => "W007",
             Self::MissingPromiseReturn => "E041",
-            Self::TsrsNotFound => "E043",
             Self::ExportNotFound => "E044",
             Self::TypeArgumentArity => "E045",
             Self::TypeUsedAsValue => "E046",

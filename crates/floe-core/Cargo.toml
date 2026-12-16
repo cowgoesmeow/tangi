@@ -12,11 +12,9 @@ name = "floe_core"
 path = "src/lib.rs"
 
 [features]
-# Enables native-only functionality: process spawning (tsrs probe), tempfile.
-# Default-on so `cargo test` and CLI builds get full functionality.
-# floe-wasm opts out via default-features=false (WASM can't spawn processes).
+# The native compiler embeds TSRS and the deployment emitter. WASM opts out.
 default = ["native"]
-native = ["dep:tempfile", "dep:oxc_codegen", "dep:oxc_isolated_declarations", "dep:oxc_semantic", "dep:oxc_syntax", "dep:tsrs_api", "dep:tsrs_vfs", "dep:tsrs_ast", "dep:tsrs_project", "dep:oxc_sourcemap"]
+native = ["dep:oxc_codegen", "dep:oxc_isolated_declarations", "dep:oxc_semantic", "dep:oxc_syntax", "dep:tsrs_api", "dep:tsrs_vfs", "dep:tsrs_ast", "dep:tsrs_project", "dep:oxc_sourcemap"]
 
 [dependencies]
 tsrs_ast = { version = "=7.1.0-rc.1", optional = true }
@@ -35,7 +33,6 @@ oxc_span.workspace = true
 rowan.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tempfile = { workspace = true, optional = true }
 tsrs_api = { version = "=7.1.0-rc.1", optional = true }
 tsrs_vfs = { version = "=7.1.0-rc.1", optional = true }
 xxhash-rust = { version = "0.8.15", features = ["xxh3"] }

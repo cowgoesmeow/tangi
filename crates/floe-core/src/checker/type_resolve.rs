@@ -280,7 +280,9 @@ impl Checker {
                     // Accept values as type names if they represent type-like values:
                     // unions (variant constructors), records (imported TS objects),
                     // or named types. Reject arbitrary values like component functions.
-                    if matches!(ty, Type::Union { .. } | Type::Record(_) | Type::Named(_)) {
+                    if matches!(ty, Type::Error) {
+                        Type::Error
+                    } else if matches!(ty, Type::Union { .. } | Type::Record(_) | Type::Named(_)) {
                         Type::Named(name.to_string())
                     } else if matches!(ty, Type::Function { .. }) && self.is_imported_name(name) {
                         // Imported function-type aliases (hono's `type Next =

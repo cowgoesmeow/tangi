@@ -261,9 +261,10 @@ impl<'a> TypeScriptGenerator<'a> {
                     docs.push(pretty::str(if *factory { " })" } else { " }" }));
                     return pretty::concat(docs);
                 }
-                Constructor::Foreign => {
+                Constructor::Foreign { construct } => {
+                    let prefix = if *construct { "new " } else { "" };
                     return pretty::concat([
-                        pretty::str(format!("new {type_name}(")),
+                        pretty::str(format!("{prefix}{type_name}(")),
                         self.emit_args(args),
                         pretty::str(")"),
                     ]);

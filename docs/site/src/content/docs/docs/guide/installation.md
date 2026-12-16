@@ -49,9 +49,8 @@ floe --version
 floe init my-app
 cd my-app
 
-# Install dependencies and the TypeScript interop compiler
+# Install project dependencies
 bun install
-bun add --dev --exact tsrs@7.1.0-rc.1
 
 # Compile .fl files
 floe build src/
@@ -59,6 +58,8 @@ floe build src/
 # Or watch for changes
 floe watch src/
 ```
+
+Floe embeds TSRS for TypeScript interop and declaration emission. You do not need to install an external `tsrs` or `tsgo` executable. To independently check generated TypeScript, use the official TypeScript compiler (`tsc`).
 
 ## Editor Setup
 

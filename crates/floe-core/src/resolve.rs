@@ -99,40 +99,6 @@ impl ParsedTsconfig {
             paths,
         })
     }
-
-    /// Format paths and baseUrl as JSON properties for inclusion in a probe tsconfig.
-    /// Returns an empty string if no paths are configured.
-    pub fn to_probe_json_fragment(&self) -> String {
-        let mut parts = String::new();
-
-        // baseUrl as absolute path so it works from the probe temp dir
-        let base_url_json =
-            serde_json::to_string(&self.base_url.display().to_string()).unwrap_or_default();
-        parts.push_str(&format!(",\n    \"baseUrl\": {base_url_json}"));
-
-        if let Some(ref paths_obj) = self.paths {
-            // Rewrite path targets to absolute paths
-            let mut rewritten = serde_json::Map::new();
-            for (pattern, targets) in paths_obj {
-                if let Some(arr) = targets.as_array() {
-                    let abs_targets: Vec<serde_json::Value> = arr
-                        .iter()
-                        .filter_map(|t| t.as_str())
-                        .map(|t| {
-                            serde_json::Value::String(self.base_url.join(t).display().to_string())
-                        })
-                        .collect();
-                    rewritten.insert(pattern.clone(), serde_json::Value::Array(abs_targets));
-                }
-            }
-            parts.push_str(&format!(
-                ",\n    \"paths\": {}",
-                serde_json::to_string(&rewritten).unwrap_or_default()
-            ));
-        }
-
-        parts
-    }
 }
 
 /// Parsed tsconfig.json path aliases.

@@ -8,13 +8,11 @@ export CARGO_TARGET_DIR="$PWD/target"
 
 verify() {
   node --version
-  for tool in tsrs tsc; do
-    if [[ ! -x node_modules/.bin/$tool ]]; then
-      echo "Missing local $tool. Run bun install --frozen-lockfile first." >&2
-      return 2
-    fi
-    "node_modules/.bin/$tool" --version
-  done
+  if [[ ! -x node_modules/.bin/tsc ]]; then
+    echo "Missing local tsc. Run bun install --frozen-lockfile first." >&2
+    return 2
+  fi
+  node_modules/.bin/tsc --version
 
   # Select each required suite independently: an empty suite cannot be hidden
   # by a successful test from another binary.

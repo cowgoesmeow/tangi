@@ -328,9 +328,6 @@ pub struct Checker {
     /// specifier binds no name, so a trait is not a root that a dotted type
     /// name can stand on.
     imported_root_names: HashSet<String>,
-    /// Import sources that resolve to `.ts`/`.tsx` files but could not be
-    /// resolved because tsrs is not installed.
-    ts_imports_missing_tsrs: HashSet<String>,
     /// npm imports whose package is not installed, as `import specifier
     /// → package name`. `check_import` reports each one as E013 and
     /// binds its names to `Type::Error`, so one diagnostic stands in for
@@ -583,7 +580,6 @@ impl Checker {
             ambient_types: HashMap::new(),
             ambient_namespaces: HashSet::new(),
             imported_root_names: HashSet::new(),
-            ts_imports_missing_tsrs: HashSet::new(),
             missing_npm_packages: HashMap::new(),
             active_type_params: HashMap::new(),
             references: crate::reference::ReferenceTracker::new(),
@@ -644,12 +640,10 @@ impl Checker {
         fl_imports: HashMap<String, ResolvedImports>,
         dts_imports: HashMap<String, Vec<DtsExport>>,
         ambient: Option<crate::interop::ambient::AmbientDeclarations>,
-        ts_imports_missing_tsrs: HashSet<String>,
     ) -> Self {
         let mut checker = Self::new();
         checker.resolved_imports = fl_imports;
         checker.dts_imports = dts_imports;
-        checker.ts_imports_missing_tsrs = ts_imports_missing_tsrs;
         if let Some(ambient) = ambient {
             checker.register_ambient_types(ambient);
         }

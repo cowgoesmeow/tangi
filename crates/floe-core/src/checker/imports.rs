@@ -8,19 +8,6 @@ use super::{
 impl Checker {
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     pub(crate) fn check_import(&mut self, decl: &ImportDecl, item_span: Span) {
-        // If this import targets a .ts/.tsx file and tsrs is not installed,
-        // emit a hard error instead of silently falling back to unknown types.
-        if self.ts_imports_missing_tsrs.contains(&decl.source) {
-            self.emit_error_with_help(
-                "tsrs is required to resolve TypeScript imports",
-                item_span,
-                ErrorCode::TsrsNotFound,
-                "cannot resolve types without tsrs",
-                "install with: bun add --dev tsrs@7.1.0-rc.1",
-            );
-            return;
-        }
-
         // The package that would type this import is not installed.
         // Which diagnostic that deserves depends on whether the module
         // itself is there.
@@ -74,7 +61,7 @@ impl Checker {
         let is_npm = !decl.source.starts_with("./") && !decl.source.starts_with("../");
         let default_untrusted = is_npm && !decl.trusted;
         if let Some(ref default_name) = decl.default_import {
-            let ty = if package_missing {
+            let ty = if package_missing || (self.foreign_query_failed && resolved.is_none()) {
                 Type::Error
             } else if has_exports {
                 if let Some(raw_type) = self.dts_imports.resolve_export(&decl.source, "default") {

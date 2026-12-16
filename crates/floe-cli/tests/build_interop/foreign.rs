@@ -87,3 +87,63 @@ fn foreign_contextual_callback_retains_input_type() {
         "43"
     );
 }
+
+const BOX_PROJECT: &str = r#"export interface Box<T> { value: T }
+export function Box<T>(value: T): Box<T> { return { value }; }
+export default function create<T>(value: T): Box<T> { return Box(value); }
+export function map<T, U>(box: Box<T>, fn: (value: T) => U): Box<U> {
+    return Box(fn(box.value));
+}
+export function text(box: Box<string>): string { return box.value; }
+"#;
+
+#[test]
+fn foreign_default_reexport_preserves_generic_scopes_and_type_value_names() {
+    let dir = fixture(&[
+        ("lib.ts", BOX_PROJECT),
+        (
+            "index.ts",
+            "export { default, Box, map, text } from './lib';",
+        ),
+        (
+            "main.fl",
+            r#"import create from "./index"
+import { Box, map, text } from "./index"
+export let wrap<T>(value: T) -> Box<T> = { create(value) }
+export let numberValue() -> number = {
+    map(wrap(41), (value) -> Box(value + 1)).value.value
+}
+export let stringValue() -> string = { text(Box("ok")) }
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(
+        run_checked(
+            dir.path(),
+            "import {numberValue,stringValue,wrap} from './main'; console.log(numberValue(), stringValue(), wrap(true).value);"
+        )
+        .trim(),
+        "42 ok true"
+    );
+}
+
+#[test]
+fn foreign_default_reexport_rejects_inferred_wrong_generic_argument() {
+    let dir = fixture(&[
+        ("lib.ts", BOX_PROJECT),
+        ("index.ts", "export { default, text } from './lib';"),
+        (
+            "main.fl",
+            r#"import create from "./index"
+import { text } from "./index"
+export let bad() -> string = { text(create(1)) }
+"#,
+        ),
+    ]);
+    let error = rejected(dir.path(), "main.fl", &["TS2345"]);
+    assert!(
+        error.contains("main.fl") && !error.contains(".floe-foreign"),
+        "{error}"
+    );
+}

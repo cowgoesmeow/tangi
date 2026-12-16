@@ -98,3 +98,40 @@ def test_diagnostic_utf16_range_after_astral_character(lsp, tmp_path):
     start = len(source[:source.index("missing")].encode("utf-16-le")) // 2
     assert error["range"] == {"start": {"line": 0, "character": start},
                               "end": {"line": 0, "character": start + len("missing")}}
+
+
+@pytest.mark.parametrize("argument, bad_argument", [('"ok"', False), ("1", True)])
+def test_local_ts_default_reexport_infers_scoped_generics_and_callbacks(
+    lsp, tmp_path, argument, bad_argument
+):
+    (tmp_path / "lib.ts").write_text(
+        "export interface Box<T> { value: T }\n"
+        "export function Box<T>(value: T): Box<T> { return { value }; }\n"
+        "export default function create<T>(value: T): Box<T> { return Box(value); }\n"
+        "export function map<T, U>(box: Box<T>, fn: (value: T) => U): Box<U> {\n"
+        "    return Box(fn(box.value));\n"
+        "}\n"
+        "export function text(box: Box<string>): string { return box.value; }\n"
+    )
+    (tmp_path / "index.ts").write_text(
+        "export { default, Box, map, text } from './lib';\n"
+    )
+    source = '''import create from "./index"
+import { Box, map, text } from "./index"
+let wrap<T>(value: T) -> Box<T> = { create(value) }
+export let numberValue() -> number = {
+    map(wrap(41), (value) -> Box(value + 1)).value.value
+}
+export let stringValue() -> string = { text(Box(ARGUMENT)) }
+'''.replace("ARGUMENT", argument)
+    diagnostics = open_and_diagnose(
+        lsp, (tmp_path / "main.fl").as_uri(), source
+    ).errors
+    if bad_argument:
+        assert len(diagnostics) == 1, diagnostics
+        error = diagnostics[0]
+        assert error["code"] == "TS2345", error
+        assert error["range"]["start"]["line"] == 6, error
+        assert "number" in error["message"] and "string" in error["message"], error
+    else:
+        assert not diagnostics, diagnostics

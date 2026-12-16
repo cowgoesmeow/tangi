@@ -7410,48 +7410,6 @@ fn unknown_binding_no_duplicate_when_error_exists() {
     assert!(!has_warning_containing(&diags, "has type `unknown`"));
 }
 
-// ── tsrs required for TS imports ────────────────────────────
-
-#[test]
-fn tsrs_missing_emits_error_for_ts_import() {
-    let source = r#"import { useJiraStore } from "../../stores/jira-store"
-let x = useJiraStore()"#;
-    let program = Parser::new(source)
-        .parse_program()
-        .expect("parse should succeed");
-    let checker = Checker::from_context(
-        HashMap::new(),
-        HashMap::new(),
-        None,
-        HashSet::from(["../../stores/jira-store".to_string()]),
-    );
-    let diags = checker.check(&program);
-    assert!(
-        has_error(&diags, ErrorCode::TsrsNotFound),
-        "should emit TsrsNotFound error, got: {diags:?}"
-    );
-}
-
-#[test]
-fn tsrs_missing_no_error_for_npm_import() {
-    let source = r#"import { useState } from "react""#;
-    let program = Parser::new(source)
-        .parse_program()
-        .expect("parse should succeed");
-    // "react" is not in ts_imports_missing_tsrs, so no error
-    let checker = Checker::from_context(
-        HashMap::new(),
-        HashMap::new(),
-        None,
-        HashSet::from(["../../stores/jira-store".to_string()]),
-    );
-    let diags = checker.check(&program);
-    assert!(
-        !has_error(&diags, ErrorCode::TsrsNotFound),
-        "should not emit TsrsNotFound for npm imports, got: {diags:?}"
-    );
-}
-
 // ── Export not found (#976) ─────────────────────────────────
 
 #[test]
@@ -10213,12 +10171,7 @@ fn ambient_type_alias_resolves_as_type() {
 
     let source = "export let f(v: AlgorithmIdentifier) -> number = { 0 }";
     let program = Parser::new(source).parse_program().expect("parse");
-    let checker = Checker::from_context(
-        HashMap::new(),
-        HashMap::new(),
-        Some(ambient),
-        HashSet::new(),
-    );
+    let checker = Checker::from_context(HashMap::new(), HashMap::new(), Some(ambient));
     let diags = checker.check(&program);
     assert!(
         !has_error(&diags, ErrorCode::UndefinedName),
@@ -10256,12 +10209,7 @@ export let f(u: URL) -> string = {
 }
 "#;
     let program = Parser::new(source).parse_program().expect("parse");
-    let checker = Checker::from_context(
-        HashMap::new(),
-        HashMap::new(),
-        Some(ambient),
-        HashSet::new(),
-    );
+    let checker = Checker::from_context(HashMap::new(), HashMap::new(), Some(ambient));
     let diags = checker.check(&program);
     assert!(
         diags.iter().all(|d| d.severity != Severity::Error),
@@ -10607,12 +10555,7 @@ fn an_ambient_global_value_does_not_shadow_a_stdlib_type() {
 
     let source = "export let f(u: URL) -> number = { 0 }";
     let program = Parser::new(source).parse_program().expect("parse");
-    let checker = Checker::from_context(
-        HashMap::new(),
-        HashMap::new(),
-        Some(ambient),
-        HashSet::new(),
-    );
+    let checker = Checker::from_context(HashMap::new(), HashMap::new(), Some(ambient));
     let diags = checker.check(&program);
     assert!(
         !has_error_containing(&diags, "is a value, not a type"),
@@ -10695,12 +10638,7 @@ fn an_ambient_global_does_not_replace_a_stdlib_module() {
 
     let source = "export let f() -> Date = { Date.now() }";
     let program = Parser::new(source).parse_program().expect("parse");
-    let checker = Checker::from_context(
-        HashMap::new(),
-        HashMap::new(),
-        Some(ambient),
-        HashSet::new(),
-    );
+    let checker = Checker::from_context(HashMap::new(), HashMap::new(), Some(ambient));
     let diags = checker.check(&program);
     assert!(
         diags.iter().all(|d| d.severity != Severity::Error),
@@ -10837,12 +10775,7 @@ fn check_with_ambient(source: &str, interfaces: &[&str], namespaces: &[&str]) ->
         ambient.namespaces.insert((*name).to_string());
     }
     let program = Parser::new(source).parse_program().expect("parse");
-    let checker = Checker::from_context(
-        HashMap::new(),
-        HashMap::new(),
-        Some(ambient),
-        HashSet::new(),
-    );
+    let checker = Checker::from_context(HashMap::new(), HashMap::new(), Some(ambient));
 
     checker.check(&program)
 }
@@ -11122,7 +11055,7 @@ fn check_npm_import(
     dts: HashMap<String, Vec<crate::interop::DtsExport>>,
 ) -> Vec<Diagnostic> {
     let program = Parser::new(source).parse_program().expect("parse");
-    let mut checker = Checker::from_context(HashMap::new(), dts, None, HashSet::new());
+    let mut checker = Checker::from_context(HashMap::new(), dts, None);
     checker.set_missing_npm_packages(
         missing
             .iter()
@@ -11442,7 +11375,7 @@ export let main() -> unknown = { mystery(1) }
             ts_type: TsType::Named("typeof mystery".to_string()),
         }],
     );
-    let checker = Checker::from_context(HashMap::new(), dts, None, HashSet::new());
+    let checker = Checker::from_context(HashMap::new(), dts, None);
     let (diags, _types, invalid_exprs, _shadowed) = checker.check_full(&program);
 
     assert!(

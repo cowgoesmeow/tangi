@@ -237,7 +237,16 @@ impl Checker {
                 spread,
                 args,
                 syntax,
-            } => self.check_construct(type_name, spread.as_deref(), args, expr.span, *syntax),
+            } => {
+                let declared =
+                    self.check_construct(type_name, spread.as_deref(), args, expr.span, *syntax);
+                match self.foreign_calls.get(&expr.id) {
+                    Some(interop::TsType::Function { return_type, .. }) => {
+                        interop::wrap_boundary_type(return_type)
+                    }
+                    _ => declared,
+                }
+            }
             ExprKind::Member { object, field } => self.check_member(object, field, expr.span),
             ExprKind::Index { object, index } => self.check_index(object, index, expr.span),
             ExprKind::Arrow {
@@ -2339,7 +2348,9 @@ impl Checker {
                 // Recovery for an unresolved record, not a positional JS constructor.
                 return;
             } else {
-                Constructor::Foreign
+                Constructor::Foreign {
+                    construct: !self.foreign_calls.contains_key(&expr.id),
+                }
             }
         } else {
             return;

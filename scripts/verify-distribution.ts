@@ -56,9 +56,10 @@ const wrong: string = answer({ value: 41 });`);
   const bad = spawnSync(cli, ["check", "main.fl"], { cwd: dir, encoding: "utf8", timeout: 30_000,
     env: { HOME: sandbox, PATH: join(dir, "node_modules/.bin") } });
   assert.equal(bad.status, 1, bad.stderr);
-  assert.match(bad.stderr, /E001|TS2345/);
-  assert.match(bad.stderr, /main.fl:2:/);
-  assert.match(bad.stderr, /plusOne/);
+  const diagnostics = bad.stderr.replace(/\x1b\[[0-9;]*m/g, "");
+  assert.match(diagnostics, /E001|TS2345/);
+  assert.match(diagnostics, /main\.fl:2:/);
+  assert.match(diagnostics, /plusOne/);
 }
 
 try {

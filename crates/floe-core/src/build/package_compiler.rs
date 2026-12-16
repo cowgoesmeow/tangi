@@ -288,7 +288,6 @@ impl PackageCompiler {
                     foreign_diagnostics: tsrs_result.diagnostics,
                     dts_generic_params: tsrs_result.generic_param_defs,
                     ambient: self.ambient.clone(),
-                    ts_imports_missing_tsrs: tsrs_result.ts_imports_missing_tsrs,
                     missing_npm_packages: tsrs_result.missing_npm_packages,
                 },
             },

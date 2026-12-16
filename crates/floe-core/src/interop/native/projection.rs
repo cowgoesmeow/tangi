@@ -26,6 +26,12 @@ impl ForeignType<'_> {
             // TSRS also represents boolean as the union of true and false.
             256 | 8192 | 134_217_984 => TsType::Primitive("boolean".into()),
             262_144 => TsType::Primitive("never".into()),
+            524_288 => {
+                let name = self
+                    .snapshot
+                    .query("typeToString", json!({"type":self.id,"flags":0}))?;
+                TsType::Named(name.as_str().ok_or("missing type parameter name")?.into())
+            }
             1_048_576 => self.object(stack, remaining)?,
             134_217_728 => {
                 let mut parts = Vec::new();

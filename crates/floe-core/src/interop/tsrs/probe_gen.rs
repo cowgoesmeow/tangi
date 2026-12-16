@@ -91,9 +91,7 @@ fn collect_consts_from_expr<'a>(expr: &'a Expr, consts: &mut Vec<&'a ConstDecl>)
 
 /// Generate the TypeScript probe file content from a Floe program.
 ///
-/// `ts_imports` maps relative import sources to their absolute `.ts`/`.tsx`
-/// paths, so the probe can import them using absolute paths that tsrs can
-/// resolve from the temp directory.
+/// The virtual file sits in the source directory, preserving relative paths.
 #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
 pub(super) fn generate_probe(
     program: &Program,
@@ -113,6 +111,9 @@ pub(super) fn generate_probe(
             let is_ts_import = ts_imports.contains_key(&decl.source);
             if !is_relative || is_ts_import {
                 external_imports.push((decl, item));
+                if let Some(name) = &decl.default_import {
+                    imported_names.insert(name.clone(), decl.source.clone());
+                }
                 for spec in &decl.specifiers {
                     let effective_name = spec.alias.as_deref().unwrap_or(&spec.name);
                     imported_names.insert(effective_name.to_string(), decl.source.clone());
@@ -185,19 +186,13 @@ pub(super) fn generate_probe(
                 }
             })
             .collect();
-        // For relative TS imports, use a local filename that will be symlinked
-        // into the probe directory (avoids tsrs emitting .d.ts next to the originals)
-        let source = if let Some(abs_path) = ts_imports.get(&decl.source) {
-            let filename = abs_path.file_name().unwrap_or_default().to_string_lossy();
-            format!("./{filename}")
-        } else {
-            decl.source.clone()
-        };
-        lines.push(format!(
-            "import {{ {} }} from \"{}\";",
-            names.join(", "),
-            source
-        ));
+        let module = serde_json::Value::from(decl.source.as_str());
+        if let Some(name) = &decl.default_import {
+            lines.push(format!("import {name} from {module};"));
+        }
+        if !names.is_empty() {
+            lines.push(format!("import {{ {} }} from {module};", names.join(", ")));
+        }
     }
 
     // Emit npm imports from resolved .fl modules (for structural alias resolution).
@@ -1482,7 +1477,7 @@ fn collect_typeof_names(type_expr: &TypeExpr, callback: &mut dyn FnMut(&str)) {
 }
 
 /// Check if a type expression references any imported names (for type probe detection).
-fn type_expr_references_imports(
+pub(super) fn type_expr_references_imports(
     type_expr: &TypeExpr,
     imported_names: &HashMap<String, String>,
 ) -> bool {

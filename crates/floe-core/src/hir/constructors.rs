@@ -17,5 +17,7 @@ pub enum Constructor {
         owner: TypeId,
         factory: bool,
     },
-    Foreign,
+    Foreign {
+        construct: bool,
+    },
 }

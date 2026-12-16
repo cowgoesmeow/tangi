@@ -30,6 +30,7 @@ struct Plan<'a> {
     source: String,
     regions: Vec<(Range<usize>, Span)>,
     calls: Vec<Call<'a>>,
+    nested: HashMap<ExprId, usize>,
 }
 
 pub(super) fn resolve(
@@ -44,6 +45,18 @@ pub(super) fn resolve(
     let imports = plan.collect_imports(program, resolved, dir, paths)?;
     plan.collect_calls(program, &imports)?;
     let mut result = TsrsResult::default();
+    for (name, &(module, export)) in &imports {
+        if references_type(program, name) {
+            result
+                .exports
+                .entry(module.to_string())
+                .or_default()
+                .push(DtsExport {
+                    name: export.into(),
+                    ts_type: TsType::Named((*name).into()),
+                });
+        }
+    }
     if let Err((span, message)) = plan.run(root, native, dir, &mut result) {
         result.exports.clear();
         result.calls.clear();
@@ -85,16 +98,26 @@ impl<'a> Plan<'a> {
             {
                 continue;
             }
-            if decl.default_import.is_some()
-                || !decl.for_specifiers.is_empty()
-                || decl.specifiers.is_empty()
-            {
+            if !decl.for_specifiers.is_empty() {
                 return None;
             }
-            for spec in &decl.specifiers {
-                let local = spec.alias.as_ref().unwrap_or(&spec.name);
+            let default = decl
+                .default_import
+                .as_deref()
+                .map(|name| (name, "default", item.span));
+            for (local, exported, span) in
+                default
+                    .into_iter()
+                    .chain(decl.specifiers.iter().map(|spec| {
+                        (
+                            spec.alias.as_ref().unwrap_or(&spec.name).as_str(),
+                            spec.name.as_str(),
+                            spec.span,
+                        )
+                    }))
+            {
                 if imports
-                    .insert(local.as_str(), (decl.source.as_str(), spec.name.as_str()))
+                    .insert(local, (decl.source.as_str(), exported))
                     .is_some()
                 {
                     return None;
@@ -103,11 +126,11 @@ impl<'a> Plan<'a> {
                 writeln!(
                     self.source,
                     "import {{ {} as {local} }} from {};",
-                    spec.name,
+                    exported,
                     serde_json::Value::from(decl.source.as_str())
                 )
                 .ok()?;
-                self.regions.push((start..self.source.len(), spec.span));
+                self.regions.push((start..self.source.len(), span));
             }
         }
         (!imports.is_empty()).then_some(imports)
@@ -122,11 +145,10 @@ impl<'a> Plan<'a> {
         let ItemKind::Function(function) = item else {
             return None;
         };
-        if !function.type_params.is_empty() {
-            return None;
-        }
         let mut scope = Vec::with_capacity(function.params.len());
-        write!(self.source, "function $scope{index}(").ok()?;
+        write!(self.source, "function $scope{index}").ok()?;
+        type_parameters(&mut self.source, &function.type_params)?;
+        self.source.push('(');
         for param in &function.params {
             let annotation = param.type_ann.as_ref()?;
             if param.destructure.is_some() || imports.contains_key(param.name.as_str()) {
@@ -145,18 +167,20 @@ impl<'a> Plan<'a> {
         Some(scope)
     }
 
-    fn render_arguments(&mut self, args: &[Arg], scope: &[&str]) -> Option<()> {
+    fn render_arguments(&mut self, args: &[Arg], scope: &[&str], generic: bool) -> Option<()> {
         self.source.push('(');
         for arg in args {
             let Arg::Positional(arg) = arg else {
                 return None;
             };
-            let adapt = !matches!(arg.kind, ExprKind::Arrow { .. });
+            // Mapping an unconstrained T through $Present leaves a conditional type,
+            // not the scoped type parameter selected by the original call.
+            let adapt = !generic && !matches!(arg.kind, ExprKind::Arrow { .. });
             if adapt {
                 self.source.push_str("$out(");
             }
             let offset = self.source.len();
-            render(&mut self.source, arg, scope)?;
+            render(&mut self.source, arg, scope, &mut self.nested)?;
             self.regions.push((offset..self.source.len(), arg.span));
             if adapt {
                 self.source.push(')');
@@ -167,74 +191,138 @@ impl<'a> Plan<'a> {
         Some(())
     }
 
-    fn collect_calls(&mut self, program: &Program, imports: &Imports<'a>) -> Option<()> {
+    fn declare_locals<'s>(
+        &mut self,
+        program: &'s Program,
+        bindings: &mut Vec<&'s str>,
+    ) -> Option<()> {
+        for item in &program.items {
+            let ItemKind::Function(f) = &item.kind else {
+                continue;
+            };
+            let Some(ret) = &f.return_type else { continue };
+            if f.params
+                .iter()
+                .any(|p| p.type_ann.is_none() || p.destructure.is_some())
+            {
+                continue;
+            }
+            bindings.push(f.name.as_str());
+            write!(self.source, "declare function {}", f.name).ok()?;
+            type_parameters(&mut self.source, &f.type_params)?;
+            self.source.push('(');
+            for param in &f.params {
+                write!(
+                    self.source,
+                    "{}:{},",
+                    param.name,
+                    type_expr_to_ts(param.type_ann.as_ref()?)
+                )
+                .ok()?;
+            }
+            writeln!(self.source, "):{};", type_expr_to_ts(ret)).ok()?;
+        }
+        Some(())
+    }
+
+    fn declare_module<'s>(
+        &mut self,
+        program: &'s Program,
+        imports: &Imports<'s>,
+    ) -> Option<Vec<&'s str>> {
         self.source
             .push_str("type FloeOption<T> = T | null | undefined;\n");
         self.source.push_str("type $Present<T> = T extends null | undefined ? never : T extends (...args: never[]) => unknown ? T : T extends object ? { [K in keyof T]: $Present<T[K]> } : T;\ndeclare function $out<T>(value: T): $Present<T>;\n");
-        let mut references = HashSet::new();
-        let mut unused: HashSet<_> = imports.keys().copied().collect();
-        for (index, item) in program.items.iter().enumerate() {
+        let mut bindings: Vec<_> = imports.keys().copied().collect();
+        self.declare_locals(program, &mut bindings)?;
+        for item in &program.items {
             if let ItemKind::TypeDecl(decl) = &item.kind {
                 self.source.push_str(&type_decl_to_ts(decl));
                 self.source.push('\n');
-                continue;
             }
+        }
+        Some(bindings)
+    }
+
+    fn collect_calls(&mut self, program: &Program, imports: &Imports<'a>) -> Option<()> {
+        let mut references = HashSet::new();
+        let mut unused: HashSet<_> = imports.keys().copied().collect();
+        let bindings = self.declare_module(program, imports)?;
+        for (index, item) in program.items.iter().enumerate() {
+            let generic = matches!(&item.kind, ItemKind::Function(f) if !f.type_params.is_empty());
             let mut valid = true;
             let mut scope = None;
             walk_item(item, &mut |expr| {
+                // Early-return effects need the declaration projection of the whole pipeline.
+                if matches!(expr.kind, ExprKind::Unwrap(_)) {
+                    valid = false;
+                    return;
+                }
                 if let ExprKind::Identifier(name) = &expr.kind
                     && imports.contains_key(name.as_str())
                 {
                     references.insert(expr.id);
                 }
-                let ExprKind::Call {
-                    callee,
-                    args,
-                    type_args,
-                } = &expr.kind
-                else {
-                    return;
-                };
-                let (binding, member) = match &callee.kind {
-                    ExprKind::Member { object, field } => (object.as_ref(), Some(field)),
-                    _ => (callee.as_ref(), None),
-                };
-                let ExprKind::Identifier(name) = &binding.kind else {
-                    return;
+                let (binding, name, member, args, type_args) = match &expr.kind {
+                    ExprKind::Call {
+                        callee,
+                        args,
+                        type_args,
+                    } => {
+                        let (binding, member) = match &callee.kind {
+                            ExprKind::Member { object, field } => (object.as_ref(), Some(field)),
+                            _ => (callee.as_ref(), None),
+                        };
+                        let ExprKind::Identifier(name) = &binding.kind else {
+                            return;
+                        };
+                        (binding, name, member, args, type_args.as_slice())
+                    }
+                    ExprKind::Construct {
+                        type_name,
+                        spread: None,
+                        args,
+                        syntax: crate::parser::ast::ConstructSyntax::Paren,
+                    } if imports.contains_key(type_name.as_str()) => {
+                        references.insert(expr.id);
+                        (expr, type_name, None, args, &[][..])
+                    }
+                    _ => return,
                 };
                 let Some(&(module, export)) = imports.get(name.as_str()) else {
                     return;
                 };
                 if scope.is_none() {
                     scope = self.open_scope(&item.kind, index, imports);
+                    if let Some(locals) = &mut scope {
+                        locals.extend_from_slice(&bindings);
+                    }
                 }
                 let Some(scope) = &scope else {
                     valid = false;
                     return;
                 };
                 unused.remove(name.as_str());
-                let start = self.source.len();
-                self.source.push_str("const ");
-                let _ = write!(self.source, "$result{} = {name}", callee.id.0);
-                if let Some(field) = member {
-                    self.source.push('.');
-                    self.source.push_str(field);
-                }
-                if !type_args.is_empty() {
-                    self.source.push('<');
-                    for t in type_args {
-                        self.source.push_str(&type_expr_to_ts(t));
-                        self.source.push(',');
+                // The visitor is preorder. Reuse an inner call's contextual signature
+                // rather than rendering it again outside its enclosing callback.
+                let end = if let Some(end) = self.nested.remove(&expr.id) {
+                    end
+                } else {
+                    let start = self.source.len();
+                    let _ = write!(self.source, "const $result{} = {name}", binding.id.0);
+                    if let Some(field) = member {
+                        self.source.push('.');
+                        self.source.push_str(field);
                     }
-                    self.source.pop();
-                    self.source.push('>');
-                }
-                if self.render_arguments(args, scope).is_none() {
-                    valid = false;
-                    return;
-                }
-                let end = self.source.len() - 2;
-                self.regions.push((start..self.source.len(), expr.span));
+                    render_type_args(&mut self.source, type_args);
+                    if self.render_arguments(args, scope, generic).is_none() {
+                        valid = false;
+                        return;
+                    }
+                    let end = self.source.len() - 2;
+                    self.regions.push((start..self.source.len(), expr.span));
+                    end
+                };
                 self.calls.push(Call {
                     module,
                     export,
@@ -251,7 +339,8 @@ impl<'a> Plan<'a> {
                 self.source.push_str("}\n");
             }
         }
-        if !unused.is_empty()
+        if self.calls.is_empty()
+            || unused.iter().any(|name| !references_type(program, name))
             || self.calls.len() != references.len()
             || !self.calls.iter().all(|c| references.contains(&c.callee))
         {
@@ -323,28 +412,95 @@ impl<'a> Plan<'a> {
 }
 
 // Render only supported source expressions; all type evidence comes from formals.
-fn render(out: &mut String, expr: &Expr, scope: &[&str]) -> Option<()> {
+fn references_type(program: &Program, name: &str) -> bool {
+    let names = HashMap::from([(name.to_owned(), String::new())]);
+    program.items.iter().any(|item| matches!(&item.kind, ItemKind::Function(f) if f.params.iter().filter_map(|p|p.type_ann.as_ref()).chain(&f.return_type).any(|ty| super::probe_gen::type_expr_references_imports(ty, &names))))
+}
+
+fn type_parameters(out: &mut String, params: &[crate::parser::ast::TypeParam]) -> Option<()> {
+    if !params.is_empty() {
+        out.push('<');
+        for param in params {
+            if !param.bounds.is_empty() {
+                return None;
+            }
+            out.push_str(&param.name);
+            out.push(',');
+        }
+        out.push('>');
+    }
+    Some(())
+}
+
+fn render_type_args(out: &mut String, type_args: &[crate::parser::ast::TypeExpr]) {
+    if !type_args.is_empty() {
+        out.push('<');
+        for ty in type_args {
+            out.push_str(&type_expr_to_ts(ty));
+            out.push(',');
+        }
+        out.pop();
+        out.push('>');
+    }
+}
+
+fn render(
+    out: &mut String,
+    expr: &Expr,
+    scope: &[&str],
+    nested: &mut HashMap<ExprId, usize>,
+) -> Option<()> {
     match &expr.kind {
         ExprKind::Identifier(name) if scope.contains(&name.as_str()) => out.push_str(name),
+        ExprKind::Call { args, .. }
+        | ExprKind::Construct {
+            args,
+            spread: None,
+            syntax: crate::parser::ast::ConstructSyntax::Paren,
+            ..
+        } => {
+            match &expr.kind {
+                ExprKind::Call {
+                    callee, type_args, ..
+                } => {
+                    render(out, callee, scope, nested)?;
+                    render_type_args(out, type_args);
+                }
+                ExprKind::Construct { type_name, .. } if scope.contains(&type_name.as_str()) => {
+                    out.push_str(type_name)
+                }
+                _ => return None,
+            }
+            out.push('(');
+            for arg in args {
+                let Arg::Positional(arg) = arg else {
+                    return None;
+                };
+                render(out, arg, scope, nested)?;
+                out.push(',');
+            }
+            out.push(')');
+            nested.insert(expr.id, out.len());
+        }
         ExprKind::Number(n) => out.push_str(n),
         ExprKind::String(s) => out.push_str(&serde_json::to_string(s).ok()?),
         ExprKind::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         ExprKind::Member { object, field } => {
-            render(out, object, scope)?;
+            render(out, object, scope, nested)?;
             out.push('.');
             out.push_str(field);
         }
         ExprKind::Binary { left, op, right } => {
             out.push('(');
-            render(out, left, scope)?;
+            render(out, left, scope, nested)?;
             write!(out, " {} ", crate::codegen::binop_str(*op)).ok()?;
-            render(out, right, scope)?;
+            render(out, right, scope, nested)?;
             out.push(')');
         }
         ExprKind::Array(elements) => {
             out.push('[');
             for e in elements {
-                render(out, e, scope)?;
+                render(out, e, scope, nested)?;
                 out.push(',');
             }
             out.push(']');
@@ -353,7 +509,7 @@ fn render(out: &mut String, expr: &Expr, scope: &[&str]) -> Option<()> {
             out.push('{');
             for (key, e) in fields {
                 write!(out, "{}:", serde_json::to_string(key).ok()?).ok()?;
-                render(out, e, scope)?;
+                render(out, e, scope, nested)?;
                 out.push(',');
             }
             out.push('}');
@@ -380,7 +536,7 @@ fn render(out: &mut String, expr: &Expr, scope: &[&str]) -> Option<()> {
             out.push(')');
             out.push_str("=>{const ");
             out.push_str("$body = ");
-            render(out, body, &inner)?;
+            render(out, body, &inner, nested)?;
             out.push_str(";return $body;}");
             return Some(());
         }

@@ -6,7 +6,7 @@
 //! loading ambient types) and hands the result in as `ModuleInputs`;
 //! analyse stays pure so the LSP can call it without touching disk.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::checker::{Checker, Type, lower_to_typed};
@@ -18,8 +18,8 @@ use crate::parser::ast::TypedProgram;
 use crate::reference::ReferenceTracker;
 use crate::resolve::ResolvedImports;
 
-/// Types pulled from outside Floe — TypeScript `.d.ts` exports, ambient
-/// lib declarations, and the set of TS imports tsrs couldn't resolve.
+/// Types pulled from outside Floe — TypeScript `.d.ts` exports and ambient
+/// lib declarations.
 /// Grouped because they all originate from the tsrs / ambient extern
 /// pass and travel together through analyse.
 #[derive(Debug, Default, Clone)]
@@ -33,7 +33,6 @@ pub struct ExternTypes {
     /// with TypeScript's own defaults.
     pub dts_generic_params: HashMap<String, Vec<crate::interop::GenericParamInfo>>,
     pub ambient: Option<AmbientDeclarations>,
-    pub ts_imports_missing_tsrs: HashSet<String>,
     /// npm imports whose package is not installed, as `import specifier
     /// → package name`. Filled by `interop::packages`; the checker
     /// reports each one as E013.
@@ -94,7 +93,6 @@ pub fn analyse_parsed(
         inputs.resolved_imports.clone(),
         inputs.externs.dts_imports,
         inputs.externs.ambient,
-        inputs.externs.ts_imports_missing_tsrs,
     );
     if !inputs.externs.dts_generic_params.is_empty() {
         checker.set_dts_generic_params(inputs.externs.dts_generic_params);

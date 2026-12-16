@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+use floe_core::interop::native::Project;
 use oxc_sourcemap::{SourceMap, SourceMapBuilder};
 
 use super::{modules, run_checked, success, typecheck};
@@ -92,24 +94,17 @@ export let make(n: number) -> Choice = { Count(n) }
         .trim(),
         "Count"
     );
-    success(
-        Command::new(modules().join(".bin/tsrs"))
-            .current_dir(root)
-            .args([
-                "--strict",
-                "--target",
-                "es2022",
-                "--module",
-                "node16",
-                "--declaration",
-                "--emitDeclarationOnly",
-                "--outDir",
-                "tsrs",
-                "main.ts",
-            ])
-            .output()
-            .unwrap(),
-    );
+    let sources = BTreeMap::from([(
+        "main.ts".into(),
+        fs::read_to_string(root.join("main.ts")).unwrap(),
+    )]);
+    let declarations = Project::open(root).unwrap().emit(&sources, false).unwrap();
+    fs::create_dir(root.join("tsrs")).unwrap();
+    fs::write(
+        root.join("tsrs/main.d.ts"),
+        declarations.get(Path::new("main.d.ts")).unwrap(),
+    )
+    .unwrap();
     fs::create_dir(root.join("oxc")).unwrap();
     fs::rename(root.join("main.d.fl.ts"), root.join("oxc/main.d.ts")).unwrap();
     fs::write(

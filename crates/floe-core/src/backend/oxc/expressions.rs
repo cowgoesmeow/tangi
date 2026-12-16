@@ -278,7 +278,7 @@ impl<'a> Emitter<'a, '_> {
                 names.as_slice()
             }
             Constructor::Record { factory: false, .. } => &[],
-            Constructor::Record { factory: true, .. } | Constructor::Foreign => {
+            Constructor::Record { factory: true, .. } | Constructor::Foreign { .. } => {
                 return self.unsupported(origin, "factory and foreign constructors");
             }
         };
