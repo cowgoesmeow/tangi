@@ -56,6 +56,8 @@ fn number(value: &Value, key: &str) -> Result<u64, String> {
 }
 
 fn request(session: &Session, method: &str, params: &Value) -> Result<Value, String> {
+    #[cfg(all(test, target_os = "linux"))]
+    profile::request(method);
     let body = serde_json::to_vec(params).map_err(|e| e.to_string())?;
     match session
         .handle_request(method, &body)
@@ -423,6 +425,8 @@ impl<'s> ForeignType<'s> {
 
 #[cfg(test)]
 mod capabilities;
+#[cfg(all(test, target_os = "linux"))]
+mod profile;
 
 #[cfg(test)]
 mod tests {

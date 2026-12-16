@@ -20,8 +20,8 @@ Start with in-memory project reuse and per-revision query caches. Never persist 
 
 One focused PR per task against `dev`, in order. Record the PR and local verification when checking an item off. Keep hosted CI disabled. Remove superseded paths after parity; do not silently retry a failed semantic query with a less precise engine.
 
-- [ ] **41 — Audit TSRS and Oxc capabilities.** Exercise the pinned APIs, including typed Rust access versus the JSON bridge. Record supported operations, missing APIs, upstream gaps and exact callers to replace. See the first slice below.
-- [ ] **42 — Establish the baseline.** Pin positive and negative consumers, runtime behavior and emitted signatures. Record cold check, warm edit, peak memory, graph reads, query count and declaration round trips on reproducible fixtures.
+- [x] **41 — Audit TSRS and Oxc capabilities.** [#27](https://github.com/cowgoesmeow/privfloe/pull/27) · [Capability matrix](../experiments/tsrs-interop/results/semantic-audit.md). 26 focused tests and React 19 passed locally.
+- [x] **42 — Establish the baseline.** [#29](https://github.com/cowgoesmeow/privfloe/pull/29) · [Measurements and reproduction](../experiments/tsrs-interop/results/semantic-baseline.md). 12 focused tests, two profiles and five package suites passed locally.
 - [ ] **43 — Share the project lifecycle.** Use the same service implementation for CLI, watch, plugins and LSP. Test incremental edits, unsaved overlays, dependency changes, project switches and stale-handle rejection.
 - [ ] **44 — Unify virtual TS/TSX modules.** Represent calls, bindings, callbacks and JSX in lexical scope. Map expression IDs and generated ranges back to Floe, including Unicode. Replace repeated AST scans with an index where measured.
 - [ ] **45 — Keep foreign types lazy.** Use snapshot-scoped references; project only what Floe needs. Test recursive and callable types, optional fields, nested aliases, absent fields and unchecked `any`/`unknown` results.

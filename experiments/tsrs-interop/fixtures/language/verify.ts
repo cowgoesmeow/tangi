@@ -55,7 +55,9 @@ try {
 import { constrained, defaulted, overloaded, contextual, fields, nullable, conditional, result, unsafeUnknown } from "@fixture/language";
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
-${positives.map(([name, type]) => `const ${name}Value = ${name}(); type ${name} = Assert<Equal<typeof ${name}Value, ${type}>>;`).join('\n')}
+${positives.map(([name, type]) => `type ${name} = Assert<Equal<typeof ${name}, () => ${type}>>;
+// @ts-expect-error emitted wrapper accepts no arguments
+${name}(1);`).join('\n')}
 const defaults = defaulted();
 type Default = Assert<Equal<typeof defaults, string | undefined>>;
 const optional = fields().label;
