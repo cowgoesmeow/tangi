@@ -99,13 +99,16 @@ fn linked_source_edits_deletion_and_recovery_match_clean_builds() {
     .unwrap();
     let source = lib.join("src/index.fl");
     let valid = "export let value() -> number = { 42 }";
-    fs::write(&source, valid).unwrap();
+    fs::write(&source, r#"export let value() -> string = { "no" }"#).unwrap();
     fs::write(
         app.join("main.fl"),
         "import { value } from \"shared\"\nexport let answer() -> number = { value() }\n",
     )
     .unwrap();
     let watch = Watch::start(&app, "main.fl", ".floe");
+    assert!(!app.join(".floe/main.ts").exists());
+    fs::write(&source, valid).unwrap();
+    watch.rebuilt();
     fs::write(&source, "export let value() -> string = { \"no\" }").unwrap();
     watch.until("watch build failed");
     fs::remove_file(&source).unwrap();

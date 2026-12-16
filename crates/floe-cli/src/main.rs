@@ -197,7 +197,10 @@ fn compile_checked(
     path: &Path,
     source: String,
 ) -> Result<CompiledFile> {
-    let output = compiler.compile_file(path, source);
+    check_output(path, compiler.compile_file(path, source))
+}
+
+fn check_output(path: &Path, output: CompiledFile) -> Result<CompiledFile> {
     if output.has_errors() {
         report_diagnostics(&path.to_string_lossy(), &output.source, &output.diagnostics);
         bail!("compilation failed for {}", path.display());
@@ -300,13 +303,12 @@ fn cmd_build(
         let compiler = compilers
             .entry(source_project(&canonical))
             .or_insert_with_key(|root| PackageCompiler::new(root.clone()).in_revision());
-        match compile_checked(compiler, file, read_fl_file(file)?) {
-            Ok(output) => {
-                for dependency in &output.dependencies {
-                    observe(dependency)?;
-                }
-                pending.push(output);
-            }
+        let output = compiler.compile_file(file, read_fl_file(file)?);
+        for dependency in &output.dependencies {
+            observe(dependency)?;
+        }
+        match check_output(file, output) {
+            Ok(output) => pending.push(output),
             Err(e) => {
                 eprintln!("  error {}: {e}", file.display());
                 errors += 1;

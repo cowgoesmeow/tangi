@@ -56,6 +56,14 @@ try {
   assert.equal((await server.ssrLoadModule("/main.ts")).result(), 87, "workspace HMR must compile fresh source");
   await server.close();
   server = undefined;
+  const installed = join(root, "node_modules/@fixture/packed");
+  await mkdir(join(installed, "dist"), { recursive: true });
+  await writeFile(join(installed, "package.json"), JSON.stringify({
+    name: "@fixture/packed", type: "module",
+    exports: { ".": { floe: "./src/index.fl", import: "./dist/index.js" } },
+  }));
+  await writeFile(join(installed, "dist/index.js"), 'export const packed = "packed-only";');
+  await writeFile(join(root, "main.ts"), 'export { answer } from "./entry.fl"; export { packed } from "@fixture/packed";');
   const output = await build({ ...config, build: {
     write: false, minify: false,
     rollupOptions: { input: join(root, "main.ts"), preserveEntrySignatures: "strict" },
@@ -63,6 +71,7 @@ try {
   const outputs = (Array.isArray(output) ? output : [output]).flatMap((bundle) => "output" in bundle ? bundle.output : []);
   const code = outputs.filter((item) => item.type === "chunk").map((chunk) => chunk.code).join("\n");
   assert.ok(code.includes("41"), "production must bundle linked Floe source without dist artifacts");
+  assert.ok(code.includes("packed-only"), "installed packages must use their shipped JS");
   assert.ok(!code.includes("@local/alias"), "compiler aliases must resolve through Vite");
   console.log("Vite workspace smoke passed: linked exports, subpaths, aliases, TS consumers, HMR, production");
 } finally {
