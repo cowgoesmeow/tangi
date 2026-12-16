@@ -215,7 +215,7 @@ impl PackageCompiler {
 
     /// Shared setup for `compile_file` / `check_file`: parse, resolve
     /// imports, run tsrs, analyse.
-    fn analyse_path(&self, path: &Path, source: &str) -> Result<AnalysePass, Vec<Diagnostic>> {
+    pub fn analyse_path(&self, path: &Path, source: &str) -> Result<AnalysePass, Vec<Diagnostic>> {
         let program = Parser::new(source)
             .parse_program()
             .map_err(|errs| diagnostic::from_parse_errors(&errs))?;

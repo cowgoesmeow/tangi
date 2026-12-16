@@ -35,10 +35,17 @@ impl ParsedTsconfig {
     /// Parse the nearest tsconfig.json from a project directory.
     pub fn from_project_dir(project_dir: &Path) -> Option<Self> {
         let tsconfig_path = find_tsconfig_from(project_dir)?;
-        Self::from_config(&tsconfig_path, &mut HashSet::new())
+        Self::from_config(&tsconfig_path, &mut HashSet::new(), &mut None)
     }
 
-    fn from_config(path: &Path, active: &mut HashSet<PathBuf>) -> Option<Self> {
+    fn from_config(
+        path: &Path,
+        active: &mut HashSet<PathBuf>,
+        inputs: &mut Option<&mut Vec<PathBuf>>,
+    ) -> Option<Self> {
+        if let Some(inputs) = inputs.as_deref_mut() {
+            inputs.push(dependency_path(path));
+        }
         let path = path.canonicalize().ok()?;
         if !active.insert(path.clone()) {
             return None;
@@ -47,6 +54,7 @@ impl ParsedTsconfig {
         let json: serde_json::Value = serde_json::from_str(&strip_jsonc_comments(&content)).ok()?;
         let dir = path.parent()?;
         let mut inherited: Option<Self> = None;
+        let mut invalid_base = false;
         let bases: Vec<&str> = match json.get("extends") {
             Some(serde_json::Value::String(base)) => vec![base.as_str()],
             Some(serde_json::Value::Array(bases)) => {
@@ -60,9 +68,23 @@ impl ParsedTsconfig {
             if base.starts_with('.') || Path::new(base).is_absolute() {
                 let mut base_path = dir.join(base);
                 if !base_path.is_file() {
-                    base_path = PathBuf::from(format!("{}.json", base_path.display()));
+                    if let Some(inputs) = inputs.as_deref_mut() {
+                        let missing = dependency_path(&base_path);
+                        base_path.as_mut_os_string().push(".json");
+                        if !base_path.is_file() {
+                            inputs.push(missing);
+                        }
+                    } else {
+                        base_path.as_mut_os_string().push(".json");
+                    }
                 }
-                let parsed = Self::from_config(&base_path, active)?;
+                let Some(parsed) = Self::from_config(&base_path, active, inputs) else {
+                    if inputs.is_none() {
+                        return None;
+                    }
+                    invalid_base = true;
+                    continue;
+                };
                 if let Some(previous) = &mut inherited {
                     if parsed.explicit_base_url.is_some() {
                         previous.explicit_base_url = parsed.explicit_base_url;
@@ -75,6 +97,10 @@ impl ParsedTsconfig {
                     inherited = Some(parsed);
                 }
             }
+        }
+        if invalid_base {
+            active.remove(&path);
+            return None;
         }
         let explicit_base_url = json
             .pointer("/compilerOptions/baseUrl")
@@ -417,6 +443,52 @@ pub fn find_tsconfig_from(dir: &Path) -> Option<PathBuf> {
             return None;
         }
     }
+}
+
+/// Files that control a project's resolution and package environment.
+///
+/// Existing inputs are canonical; missing relative config bases are retained as
+/// absolute paths so watchers can recover when a broken inheritance chain is fixed.
+pub fn project_inputs(dir: &Path) -> Vec<PathBuf> {
+    let dir = dependency_path(dir);
+    let mut inputs = Vec::new();
+    if let Some(config) = find_tsconfig_from(&dir) {
+        ParsedTsconfig::from_config(&config, &mut HashSet::new(), &mut Some(&mut inputs));
+    }
+
+    let mut found_package = false;
+    let mut found_lock = false;
+    let mut found_workspace = false;
+    for ancestor in dir.ancestors() {
+        let package = ancestor.join("package.json");
+        if package.is_file() {
+            let workspace = !found_workspace
+                && std::fs::read(&package)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                    .is_some_and(|json| json.get("workspaces").is_some());
+            if !found_package || workspace {
+                inputs.push(dependency_path(&package));
+            }
+            found_package = true;
+            found_workspace |= workspace;
+        }
+        if !found_lock {
+            for name in ["bun.lock", "bun.lockb"] {
+                let lock = ancestor.join(name);
+                if lock.is_file() {
+                    inputs.push(dependency_path(&lock));
+                    found_lock = true;
+                }
+            }
+            if found_lock && package.is_file() {
+                inputs.push(dependency_path(&package));
+            }
+        }
+    }
+    inputs.sort();
+    inputs.dedup();
+    inputs
 }
 
 /// Symbols exported from a resolved module.
@@ -1593,6 +1665,80 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
+
+    #[test]
+    fn project_inputs_tracks_inheritance_and_workspace_environment() {
+        let (_dir, base) = setup_files(&[
+            ("package.json", r#"{"workspaces":["packages/*"]}"#),
+            ("bun.lock", ""),
+            ("bun.lockb", ""),
+            ("tsconfig.json", "{}"),
+            ("config/shared.json", "{}"),
+            ("config/first.json", r#"{"extends":"./shared.json"}"#),
+            ("config/second.json", r#"{"extends":"./shared.json"}"#),
+            ("packages/app/package.json", "{}"),
+            (
+                "packages/app/tsconfig.json",
+                r#"{"extends":["../../config/first","../../config/second.json","@vendor/config"]}"#,
+            ),
+            ("packages/app/src/main.fl", ""),
+            ("packages/other/package.json", "{}"),
+        ]);
+        let mut expected = [
+            "package.json",
+            "bun.lock",
+            "bun.lockb",
+            "config/shared.json",
+            "config/first.json",
+            "config/second.json",
+            "packages/app/package.json",
+            "packages/app/tsconfig.json",
+        ]
+        .map(|path| base.join(path).canonicalize().unwrap())
+        .to_vec();
+        expected.sort();
+        assert_eq!(project_inputs(&base.join("packages/app/src")), expected);
+        let other = project_inputs(&base.join("packages/other"));
+        assert!(other.contains(&base.join("tsconfig.json").canonicalize().unwrap()));
+        assert!(!other.contains(&base.join("packages/app/tsconfig.json")));
+    }
+
+    #[test]
+    fn project_inputs_keeps_broken_bases_for_recovery() {
+        let (_dir, base) = setup_files(&[
+            (
+                "tsconfig.json",
+                r#"{"extends":["./missing","./bad.json","./cycle.json","./good.json"]}"#,
+            ),
+            ("bad.json", "{"),
+            ("cycle.json", r#"{"extends":"./tsconfig.json"}"#),
+            ("good.json", r#"{"extends":"./nested/base.json"}"#),
+        ]);
+        let inputs = project_inputs(&base);
+        for path in [
+            "tsconfig.json",
+            "missing",
+            "missing.json",
+            "bad.json",
+            "cycle.json",
+            "good.json",
+            "nested/base.json",
+            "nested/base.json.json",
+        ] {
+            assert!(
+                inputs.contains(&dependency_path(&base.join(path))),
+                "{path}"
+            );
+        }
+        fs::write(base.join("missing.json"), "{}").unwrap();
+        fs::write(base.join("bad.json"), "{}").unwrap();
+        fs::write(base.join("cycle.json"), "{}").unwrap();
+        fs::create_dir(base.join("nested")).unwrap();
+        fs::write(base.join("nested/base.json"), "{}").unwrap();
+        let recovered = project_inputs(&base);
+        assert!(recovered.contains(&base.join("nested/base.json").canonicalize().unwrap()));
+        assert!(!recovered.contains(&base.join("nested/base.json.json")));
+    }
 
     #[test]
     fn inherited_aliases_keep_the_declaring_config_directory() {

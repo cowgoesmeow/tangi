@@ -9,16 +9,22 @@ const EDITED: &str = "export type Todo = {\n    done: boolean,\n}\n";
 
 struct Watch {
     child: Child,
+    stderr: tempfile::NamedTempFile,
     lines: Receiver<String>,
 }
 
 impl Watch {
     fn start(root: &Path, scope: &str, output: &str) -> Self {
+        Self::with_args(root, &["watch", scope, "--out-dir", output])
+    }
+
+    fn with_args(root: &Path, args: &[&str]) -> Self {
+        let stderr = tempfile::NamedTempFile::new().unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_floe"))
             .current_dir(root)
-            .args(["watch", scope, "--out-dir", output])
+            .args(args)
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+            .stderr(stderr.reopen().unwrap())
             .spawn()
             .unwrap();
         let stdout = child.stdout.take().unwrap();
@@ -30,7 +36,11 @@ impl Watch {
                 }
             }
         });
-        let watch = Self { child, lines };
+        let watch = Self {
+            child,
+            lines,
+            stderr,
+        };
         watch.until("watching ");
         watch
     }
@@ -50,6 +60,31 @@ impl Watch {
 
     fn rebuilt(&self) {
         self.until("watch build complete");
+    }
+
+    fn same_diagnostics(&self, root: &Path, args: &[&str]) {
+        let clean = Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!clean.status.success());
+        let diagnostics = |bytes: &[u8]| {
+            String::from_utf8_lossy(bytes)
+                .lines()
+                .take_while(|line| !line.starts_with("Error:") && !line.starts_with("  error"))
+                .collect::<Vec<_>>()
+                .join(
+                    "
+",
+                )
+        };
+        let expected = diagnostics(&clean.stderr);
+        assert!(expected.contains("Error:"), "{expected}");
+        assert_eq!(
+            diagnostics(&std::fs::read(self.stderr.path()).unwrap()),
+            expected
+        );
     }
 }
 
@@ -236,4 +271,102 @@ fn dependency_outside_single_file_scope_updates_consumer_declarations() {
         std::fs::read(root.join(".floe/main.d.fl.ts")).unwrap()
     );
     assert_clean(root, "main.fl", ".floe", &["main.ts", "main.d.fl.ts"]);
+}
+
+#[test]
+fn js_watch_keeps_the_last_graph_then_replaces_maps_and_prunes() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    let main = root.join("src/main.fl");
+    let other = root.join("src/other.fl");
+    fs::write(&main, "export let run() -> number = { 1 }\n").unwrap();
+    fs::write(&other, SOURCE).unwrap();
+    let watch = Watch::with_args(root, &["watch", "src", "--emit", "js", "--out-dir", "dist"]);
+    let names = [
+        "main.js",
+        "main.d.ts",
+        "main.js.map",
+        "other.js",
+        "other.d.ts",
+        "other.js.map",
+    ];
+    let snapshot = || names.map(|name| fs::read(root.join("dist/src").join(name)).ok());
+    let before = snapshot();
+    assert!(before.iter().all(Option::is_some));
+    fs::write(&main, "export let run() -> number = { \"no\" }\n").unwrap();
+    watch.until("watch build failed");
+    watch.same_diagnostics(
+        root,
+        &["build", "src", "--emit", "js", "--out-dir", "clean"],
+    );
+    fs::remove_file(other).unwrap();
+    watch.until("watch build failed");
+    assert_eq!(snapshot(), before);
+    fs::write(&main, "\nexport let run() -> string = { \"updated\" }\n").unwrap();
+    watch.rebuilt();
+    let after = snapshot();
+    for i in 0..3 {
+        assert_ne!(before[i], after[i]);
+        assert!(after[i + 3].is_none());
+    }
+    let clean = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root)
+        .args(["build", "src", "--emit", "js", "--out-dir", "clean"])
+        .output()
+        .unwrap();
+    assert!(clean.status.success(), "{clean:?}");
+    assert_eq!(
+        after,
+        names.map(|name| fs::read(root.join("clean/src").join(name)).ok())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn check_watch_tracks_external_inputs_and_recovers_without_writes() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = root.join("app");
+    let lib = root.join("lib");
+    fs::create_dir_all(app.join("node_modules")).unwrap();
+    fs::create_dir(app.join("src")).unwrap();
+    fs::create_dir(&lib).unwrap();
+    fs::create_dir(root.join("config")).unwrap();
+    fs::write(root.join("bun.lock"), "{}").unwrap();
+    fs::write(root.join("config/base.json"), "{}").unwrap();
+    fs::write(
+        app.join("tsconfig.json"),
+        r#"{"extends":"../config/base.json"}"#,
+    )
+    .unwrap();
+    fs::write(
+        lib.join("package.json"),
+        r#"{"name":"shared","exports":{"types":"./index.d.ts","import":"./index.js"}}"#,
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&lib, app.join("node_modules/shared")).unwrap();
+    let declaration = lib.join("index.d.ts");
+    let valid = "export declare function value(): number;";
+    fs::write(&declaration, valid).unwrap();
+    fs::write(
+        app.join("src/main.fl"),
+        "import trusted { value } from \"shared\"\nexport let run() -> number = { value() }\n",
+    )
+    .unwrap();
+    let watch = Watch::with_args(&app, &["check", "src", "--watch"]);
+    for input in ["config/base.json", "bun.lock"] {
+        fs::write(root.join(input), "{ }\n").unwrap();
+        watch.until("watch check complete");
+    }
+    fs::write(&declaration, "export declare function value(): string;").unwrap();
+    watch.until("watch check failed");
+    assert!(!app.join(".floe").exists());
+    watch.same_diagnostics(&app, &["check", "src"]);
+    fs::write(&declaration, valid).unwrap();
+    watch.until("watch check complete");
+    assert!(!app.join(".floe").exists());
 }

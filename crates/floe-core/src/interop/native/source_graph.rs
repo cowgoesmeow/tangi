@@ -56,13 +56,17 @@ impl SourceGraph {
         Ok(hash.finish())
     }
 
-    fn load(&mut self, target: &Path, projected: &Path, floe: bool) -> Result<(), String> {
+    fn track_source(&mut self, target: &Path) {
         self.dependencies.push(target.to_owned());
         if let Some(manifest) = crate::resolve::workspace::manifest(target)
             && self.seen.insert(manifest.clone())
         {
             self.dependencies.push(manifest);
         }
+    }
+
+    fn load(&mut self, target: &Path, projected: &Path, floe: bool) -> Result<(), String> {
+        self.track_source(target);
         let content =
             std::fs::read_to_string(target).map_err(|e| format!("{}: {e}", target.display()))?;
         if !floe {
@@ -98,6 +102,40 @@ impl SourceGraph {
         Ok(())
     }
 
+    // Declarations are filesystem inputs, not virtual source replacements.
+    fn track_declaration(&mut self, dir: &Path, module: &str, relative: bool) {
+        let file = if relative {
+            let base = dir.join(module);
+            [base.with_extension("d.ts"), base.join("index.d.ts")]
+                .into_iter()
+                .find(|p| p.is_file())
+        } else {
+            dir.ancestors()
+                .find_map(|dir| crate::interop::package_exports::find_package_dts(dir, module))
+        };
+        if let Some(path) = file.and_then(|file| file.canonicalize().ok())
+            && self.seen.insert(path.clone())
+        {
+            self.track_source(&path);
+        }
+    }
+
+    fn source_target(
+        dir: &Path,
+        module: &str,
+        relative: bool,
+        aliases: &crate::resolve::TsconfigPaths,
+    ) -> Result<Option<PathBuf>, String> {
+        if Path::new(module).is_absolute() {
+            return Ok(Some(PathBuf::from(module)));
+        }
+        let candidate = crate::resolve::classify_source(dir, module, aliases, Path::is_file)?;
+        if relative && candidate.is_none() {
+            return Ok(crate::resolve::resolve_ts_path(dir, module));
+        }
+        Ok(candidate)
+    }
+
     fn visit(&mut self, file: &Path, source: &str, query: bool) -> Result<(), String> {
         let dir = file
             .parent()
@@ -129,18 +167,13 @@ impl SourceGraph {
             if query && self.deployment && relative {
                 continue;
             }
-            let target = if Path::new(module).is_absolute() {
-                Some(PathBuf::from(module))
-            } else {
-                let candidate =
-                    crate::resolve::classify_source(dir, module, &aliases, Path::is_file)?;
-                if relative && candidate.is_none() {
-                    crate::resolve::resolve_ts_path(dir, module)
-                } else {
-                    candidate
+            let target = Self::source_target(dir, module, relative, &aliases)?;
+            let Some(target) = target else {
+                if !self.deployment {
+                    self.track_declaration(dir, module, relative);
                 }
+                continue;
             };
-            let Some(target) = target else { continue };
             let floe = self.deployment && target.extension().is_some_and(|ext| ext == "fl");
             if !floe
                 && !matches!(
@@ -153,9 +186,13 @@ impl SourceGraph {
             let target = target
                 .canonicalize()
                 .map_err(|e| format!("{}: {e}", target.display()))?;
-            if target.to_string_lossy().contains("/node_modules/")
-                || target.to_string_lossy().ends_with(".d.ts")
-            {
+            if target.to_string_lossy().ends_with(".d.ts") {
+                if !self.deployment && self.seen.insert(target.clone()) {
+                    self.track_source(&target);
+                }
+                continue;
+            }
+            if target.to_string_lossy().contains("/node_modules/") {
                 continue;
             }
             let projected = if floe {

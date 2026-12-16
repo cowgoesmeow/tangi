@@ -8,7 +8,8 @@ use anyhow::Result;
 use notify::{RecursiveMode, Watcher};
 
 use crate::{
-    Emit, cmd_build, current_working_dir, find_project_dir, publish, source_relative_to_cwd,
+    Emit, cmd_build, cmd_check, current_working_dir, find_project_dir, publish,
+    source_relative_to_cwd,
 };
 use floe_core::build::ModuleInterface;
 
@@ -22,31 +23,56 @@ fn relevant(path: &Path) -> bool {
     )
 }
 
-// Watch directories rather than files so an atomic save or recreation keeps
-// the watch alive. Do not recursively watch a sibling's node_modules or dist.
-fn watch_peer(
-    watcher: &mut impl Watcher,
-    watched: &mut BTreeSet<PathBuf>,
-    project: &Path,
-    dependency: &Path,
-) -> Result<()> {
-    if !dependency.starts_with(project)
-        && let Some(dir) = dependency.parent()
-        && !watched.contains(dir)
-        && dir.is_dir()
-    {
-        watcher.watch(dir, RecursiveMode::NonRecursive)?;
-        watched.insert(dir.to_owned());
-    }
-    Ok(())
+pub(super) enum Mode {
+    Check,
+    Build {
+        out_dir: Option<PathBuf>,
+        emit: Emit,
+    },
 }
 
-pub(super) fn run(path: &Path, out_dir: Option<&Path>) -> Result<()> {
-    let cwd = current_working_dir()?;
-    let output = cwd.join(out_dir.unwrap_or(Path::new(".floe")));
+pub(super) struct Inputs {
+    watcher: notify::RecommendedWatcher,
+    project: PathBuf,
+    peers: BTreeSet<PathBuf>,
+}
+
+impl Inputs {
+    // Observe directories, not files: atomic replacement must keep working.
+    // For missing inputs, watch the closest existing parent until recovery.
+    pub(super) fn observe<'a>(
+        &mut self,
+        paths: impl IntoIterator<Item = &'a PathBuf>,
+    ) -> Result<()> {
+        for path in paths {
+            if !path.starts_with(&self.project)
+                && let Some(dir) = path.ancestors().skip(1).find(|p| p.is_dir())
+                && !self.peers.contains(dir)
+            {
+                self.watcher.watch(dir, RecursiveMode::NonRecursive)?;
+                self.peers.insert(dir.to_owned());
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn run(path: &Path, mode: Mode) -> Result<()> {
     let source = path.canonicalize()?;
-    let scope = source_relative_to_cwd(&source, &cwd)?;
-    let project = find_project_dir(&cwd);
+    let cwd = current_working_dir()?;
+    let project = find_project_dir(if source.starts_with(&cwd) {
+        &cwd
+    } else {
+        source.parent().unwrap_or(&source)
+    });
+    let build = match mode {
+        Mode::Check => None,
+        Mode::Build { out_dir, emit } => Some((
+            cwd.join(out_dir.as_deref().unwrap_or(Path::new(".floe"))),
+            source_relative_to_cwd(&source, &cwd)?,
+            emit,
+        )),
+    };
     let (tx, rx) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         if !matches!(&event, Ok(event) if event.kind.is_access()) {
@@ -55,38 +81,18 @@ pub(super) fn run(path: &Path, out_dir: Option<&Path>) -> Result<()> {
     })?;
     // Register before the initial build: no edit can fall into a startup gap.
     watcher.watch(&project, RecursiveMode::Recursive)?;
-    if let Some(workspace) = project
-        .ancestors()
-        .skip(1)
-        .find(|p| p.join("bun.lock").exists())
-    {
-        watcher.watch(workspace, RecursiveMode::NonRecursive)?;
-    }
-    let mut generated = BTreeSet::new();
-    let mut seen: HashMap<PathBuf, Option<u64>> = HashMap::new();
-    let mut watched = BTreeSet::new();
-    let mut rebuild = |generated: &mut BTreeSet<PathBuf>| -> Result<()> {
-        let result = if source.try_exists()? {
-            cmd_build(path, Some(&output), Emit::Ts, |dependency| {
-                watch_peer(&mut watcher, &mut watched, &project, dependency)
-            })
-        } else {
-            // Only a previously observed scope can be pruned. A typo at
-            // startup must fail rather than claim a successful empty build.
-            publish::publish(&output, scope, Default::default())
-        };
-        if let Err(error) = result {
-            eprintln!("  error: {error}");
-            println!("watch build failed");
-        } else {
-            generated.extend(publish::generated_paths(&output)?);
-            println!("watch build complete");
-        }
-        std::io::stdout().flush()?;
-        Ok(())
+    let mut inputs = Inputs {
+        watcher,
+        project,
+        peers: BTreeSet::new(),
     };
-    generated.extend(publish::generated_paths(&output)?);
-    rebuild(&mut generated)?;
+    inputs.observe(&floe_core::resolve::project_inputs(&inputs.project))?;
+    let mut generated = BTreeSet::new();
+    if let Some((root, ..)) = &build {
+        generated.extend(publish::generated_paths(root)?);
+    }
+    let mut seen: HashMap<PathBuf, Option<u64>> = HashMap::new();
+    rebuild(path, &source, build.as_ref(), &mut inputs, &mut generated)?;
     println!("watching {} for changes...", path.display());
     std::io::stdout().flush()?;
     while let Ok(first) = rx.recv() {
@@ -102,7 +108,7 @@ pub(super) fn run(path: &Path, out_dir: Option<&Path>) -> Result<()> {
                     dirty |= event.need_rescan();
                     for path in event.paths {
                         if path
-                            .strip_prefix(&project)
+                            .strip_prefix(&inputs.project)
                             .unwrap_or_else(|_| Path::new(path.file_name().unwrap_or_default()))
                             .components()
                             .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
@@ -114,7 +120,10 @@ pub(super) fn run(path: &Path, out_dir: Option<&Path>) -> Result<()> {
                         } else if matches!(
                             event.kind,
                             notify::EventKind::Remove(notify::event::RemoveKind::Folder)
-                        ) || path.is_dir() && !path.starts_with(&output)
+                        ) || path.is_dir()
+                            && !build
+                                .as_ref()
+                                .is_some_and(|(output, ..)| path.starts_with(output))
                         {
                             dirty = true;
                         }
@@ -138,8 +147,39 @@ pub(super) fn run(path: &Path, out_dir: Option<&Path>) -> Result<()> {
             dirty |= seen.insert(path.clone(), stamp) != Some(stamp);
         }
         if dirty {
-            rebuild(&mut generated)?;
+            rebuild(path, &source, build.as_ref(), &mut inputs, &mut generated)?;
         }
     }
+    Ok(())
+}
+
+fn rebuild(
+    path: &Path,
+    source: &Path,
+    build: Option<&(PathBuf, &Path, Emit)>,
+    inputs: &mut Inputs,
+    generated: &mut BTreeSet<PathBuf>,
+) -> Result<()> {
+    let (action, result) = if let Some((output, scope, emit)) = build {
+        let result = if source.try_exists()? {
+            cmd_build(path, Some(output), *emit, Some(inputs))
+        } else {
+            // Only a scope observed at startup may be pruned.
+            publish::publish(output, scope, Default::default())
+        };
+        if result.is_ok() {
+            generated.extend(publish::generated_paths(output)?);
+        }
+        ("build", result)
+    } else {
+        ("check", cmd_check(path, Some(inputs)))
+    };
+    if let Err(error) = result {
+        eprintln!("  error: {error}");
+        println!("watch {action} failed");
+    } else {
+        println!("watch {action} complete");
+    }
+    std::io::stdout().flush()?;
     Ok(())
 }

@@ -96,6 +96,9 @@ enum Command {
     Check {
         /// File or directory to check
         path: PathBuf,
+        /// Recheck changes without writing build artifacts or a disk cache
+        #[arg(long)]
+        watch: bool,
     },
     /// Watch .fl files and recompile on change
     Watch {
@@ -104,6 +107,9 @@ enum Command {
         /// Output directory (defaults to .floe/ in the working directory)
         #[arg(short, long)]
         out_dir: Option<PathBuf>,
+        /// Emit bundler TypeScript or ESM with declarations and source maps
+        #[arg(long, value_enum, default_value_t = Emit::Ts)]
+        emit: Emit,
     },
     /// Create a standalone app, package or React 19 project
     Init {
@@ -168,13 +174,18 @@ fn main() -> Result<()> {
             } else if emit_stdout {
                 cmd_build_file_stdout(&path)
             } else {
-                cmd_build(&path, out_dir.as_deref(), emit, |_| Ok(()))
+                cmd_build(&path, out_dir.as_deref(), emit, None)
             }
         }
-        Command::Check { path } => cmd_check(&path),
+        Command::Check { path, watch: false } => cmd_check(&path, None),
+        Command::Check { path, watch: true } => watch::run(&path, watch::Mode::Check),
         Command::Test { path } => cmd_test(&path),
         Command::Fmt { path, check } => cmd_fmt(&path, check),
-        Command::Watch { path, out_dir } => cmd_watch(&path, out_dir.as_deref()),
+        Command::Watch {
+            path,
+            out_dir,
+            emit,
+        } => watch::run(&path, watch::Mode::Build { out_dir, emit }),
         Command::Init {
             path,
             template,
@@ -227,6 +238,11 @@ fn cmd_module(path: &Path, resolve_imports: bool) -> Result<()> {
     }
     let compiler = PackageCompiler::new(source_project(&path));
     let mut module = compile_checked(&compiler, &path, read_fl_file(&path)?)?;
+    module
+        .dependencies
+        .extend(floe_core::resolve::project_inputs(
+            path.parent().context("missing source directory")?,
+        ));
     let resolutions = emit::bundler_imports(&path, &mut module.code, &compiler, resolve_imports)?;
     let mut dependencies: Vec<_> = module.dependencies.into_iter().collect();
     dependencies.sort_unstable();
@@ -291,7 +307,7 @@ fn cmd_build(
     path: &Path,
     out_dir: Option<&Path>,
     emit: Emit,
-    mut observe: impl FnMut(&Path) -> Result<()>,
+    mut inputs: Option<&mut watch::Inputs>,
 ) -> Result<()> {
     let files = discover_fl_files(path)?;
     let cwd = current_working_dir()?;
@@ -304,12 +320,10 @@ fn cmd_build(
     for file in &files {
         let canonical = file.canonicalize()?;
         source_relative_to_cwd(&canonical, &cwd)?;
-        let compiler = compilers
-            .entry(source_project(&canonical))
-            .or_insert_with_key(|root| PackageCompiler::new(root.clone()).in_revision());
+        let compiler = package(&mut compilers, &canonical, &mut inputs, false)?;
         let output = compiler.compile_file(file, read_fl_file(file)?);
-        for dependency in &output.dependencies {
-            observe(dependency)?;
+        if let Some(inputs) = &mut inputs {
+            inputs.observe(&output.dependencies)?;
         }
         match check_output(file, output) {
             Ok(output) => pending.push(output),
@@ -333,7 +347,7 @@ fn cmd_build(
 
 // ── Check ────────────────────────────────────────────────────────
 
-fn cmd_check(path: &Path) -> Result<()> {
+fn cmd_check(path: &Path, mut inputs: Option<&mut watch::Inputs>) -> Result<()> {
     let files = ensure_fl_files_found(path)?;
 
     // One session per package: sibling tsconfig paths must not leak into each other.
@@ -343,16 +357,20 @@ fn cmd_check(path: &Path) -> Result<()> {
     let mut errors = 0;
 
     for file in &files {
-        let compiler = compilers
-            .entry(source_project(file))
-            .or_insert_with_key(|root| {
-                PackageCompiler::new(root.clone())
-                    .in_revision()
-                    .with_cache(root.join(".floe/cache"))
-            });
+        let compiler = package(&mut compilers, file, &mut inputs, true)?;
         let source = read_fl_file(file)?;
         let filename = file.to_string_lossy();
-        let diagnostics = compiler.check_file(file, &source);
+        let diagnostics = if let Some(inputs) = &mut inputs {
+            match compiler.analyse_path(file, &source) {
+                Ok(pass) => {
+                    inputs.observe(&pass.dep_paths)?;
+                    pass.analysed.diagnostics
+                }
+                Err(diagnostics) => diagnostics,
+            }
+        } else {
+            compiler.check_file(file, &source)
+        };
         if has_errors(&diagnostics) {
             report_diagnostics(&filename, &source, &diagnostics);
             errors += 1;
@@ -514,10 +532,28 @@ fn cmd_fmt(path: &Path, check_only: bool) -> Result<()> {
     Ok(())
 }
 
-// ── Watch ────────────────────────────────────────────────────────
-
-fn cmd_watch(path: &Path, out_dir: Option<&Path>) -> Result<()> {
-    watch::run(path, out_dir)
+// Share each package's compiler only within one filesystem revision.
+fn package<'a>(
+    compilers: &'a mut std::collections::HashMap<PathBuf, PackageCompiler>,
+    file: &Path,
+    inputs: &mut Option<&mut watch::Inputs>,
+    check: bool,
+) -> Result<&'a PackageCompiler> {
+    use std::collections::hash_map::Entry;
+    match compilers.entry(source_project(file)) {
+        Entry::Occupied(entry) => Ok(entry.into_mut()),
+        Entry::Vacant(entry) => {
+            let root = entry.key();
+            if let Some(inputs) = inputs {
+                inputs.observe(&floe_core::resolve::project_inputs(root))?;
+            }
+            let mut compiler = PackageCompiler::new(root.clone()).in_revision();
+            if check && inputs.is_none() {
+                compiler = compiler.with_cache(root.join(".floe/cache"));
+            }
+            Ok(entry.insert(compiler))
+        }
+    }
 }
 
 // ── File I/O Helpers ─────────────────────────────────────────────
