@@ -653,9 +653,8 @@ impl Checker {
         }
 
         let obj_ty = self.check_expr(object);
-        // A fluent receiver is a call rather than an imported identifier. Its
-        // selected member is specific to this occurrence, not the whole type.
-        if matches!(object.kind, ExprKind::Call { .. })
+        // A selected foreign member belongs to this receiver occurrence only.
+        if matches!(object.kind, ExprKind::Call { .. } | ExprKind::Member { .. })
             && !obj_ty.is_result()
             && let Some(raw) = self.foreign_calls.get(&object.id).cloned()
         {

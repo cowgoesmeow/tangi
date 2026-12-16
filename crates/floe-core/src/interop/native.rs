@@ -267,7 +267,7 @@ impl Snapshot<'_> {
         &self,
         end: usize,
         args: &[crate::parser::ast::Arg],
-    ) -> Result<crate::interop::TsType, String> {
+    ) -> Result<(crate::interop::TsType, ForeignType<'_>), String> {
         // Response handles include the syntax kind and path; requests use only
         // the node table index and snapshot-local source ID (tsrs_api_codec).
         fn request_handle(response: &str) -> Result<String, String> {
@@ -341,10 +341,12 @@ impl Snapshot<'_> {
             "getReturnTypeOfSignature",
             json!({"objectId":signature["id"]}),
         )?;
-        Ok(crate::interop::TsType::Function {
+        let returned = self.foreign(&returned)?;
+        let signature = crate::interop::TsType::Function {
             params,
-            return_type: Box::new(self.foreign(&returned)?.project()?),
-        })
+            return_type: Box::new(returned.project()?),
+        };
+        Ok((signature, returned))
     }
 
     pub fn type_at(&self, byte: usize) -> Result<ForeignType<'_>, String> {
@@ -380,13 +382,20 @@ impl<'s> ForeignType<'s> {
     }
 
     pub fn property(&self, name: &str) -> Result<Self, String> {
+        self.lookup_property(name)?
+            .map(|(ty, _)| ty)
+            .ok_or_else(|| format!("missing property `{name}`"))
+    }
+
+    pub(crate) fn lookup_property(&self, name: &str) -> Result<Option<(Self, bool)>, String> {
         let symbol = self
             .snapshot
             .query("getPropertyOfType", json!({"type":self.id,"name":name}))?;
-        let reference = symbol
-            .get("reference")
-            .ok_or_else(|| format!("missing property `{name}`"))?;
-        self.snapshot.symbol_type(reference)
+        if symbol.is_null() {
+            return Ok(None);
+        }
+        let ty = self.snapshot.symbol_type(&symbol["reference"])?;
+        Ok(Some((ty, number(&symbol, "flags")? & (1 << 24) != 0)))
     }
 
     pub fn members(&self) -> Result<Vec<Self>, String> {

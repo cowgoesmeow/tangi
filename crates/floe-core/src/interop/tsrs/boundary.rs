@@ -18,6 +18,7 @@ use super::TsrsResult;
 use super::probe_gen::{type_decl_to_ts, type_expr_to_ts};
 
 struct Call<'a> {
+    id: ExprId,
     import: Option<(&'a str, &'a str)>,
     args: &'a [Arg],
     callee: ExprId,
@@ -32,6 +33,41 @@ struct Plan<'a> {
     regions: Vec<(Range<usize>, Span)>,
     calls: Vec<Call<'a>>,
     nested: HashMap<ExprId, usize>,
+    reads: FieldReads<'a>,
+}
+
+#[derive(Default)]
+struct FieldReads<'a> {
+    bindings: Vec<(&'a str, Option<ExprId>)>,
+    method: Option<ExprId>,
+    by_source: HashMap<ExprId, Vec<&'a Expr>>,
+}
+
+impl<'a> FieldReads<'a> {
+    fn source(&self, expr: &Expr) -> ExprId {
+        if let ExprKind::Identifier(name) = &expr.kind
+            && let Some((_, id)) = self.bindings.iter().rev().find(|(n, _)| *n == name)
+        {
+            return id.unwrap_or(expr.id);
+        }
+        expr.id
+    }
+
+    fn observe(&mut self, expr: &'a Expr, names: &HashMap<ExprId, &'a str>) {
+        // Preorder visits the callee immediately after its call. A method
+        // invocation uses the selected signature instead of a field query.
+        if let ExprKind::Call { callee, .. } = &expr.kind {
+            self.method = Some(callee.id);
+        } else if let ExprKind::Member { object, .. } = &expr.kind
+            && self.method.take() != Some(expr.id)
+        {
+            let source = self.source(object);
+            self.by_source.entry(source).or_default().push(expr);
+        }
+        if let Some(name) = names.get(&expr.id) {
+            self.bindings.push((name, Some(self.source(expr))));
+        }
+    }
 }
 
 pub(super) fn resolve(
@@ -341,6 +377,25 @@ impl<'a> Plan<'a> {
         Some(self.source.len() - 2)
     }
 
+    fn call_parts(
+        expr: &'a Expr,
+        imports: &Imports<'_>,
+    ) -> Option<(&'a Expr, Option<&'a str>, &'a [Arg])> {
+        match &expr.kind {
+            ExprKind::Call { callee, args, .. } => match &callee.kind {
+                ExprKind::Member { object, field } => Some((object, Some(field), args)),
+                _ => Some((callee, None, args)),
+            },
+            ExprKind::Construct {
+                type_name,
+                spread: None,
+                args,
+                syntax: crate::parser::ast::ConstructSyntax::Paren,
+            } if imports.contains_key(type_name.as_str()) => Some((expr, None, args)),
+            _ => None,
+        }
+    }
+
     fn collect_calls(&mut self, program: &'a Program, imports: &Imports<'a>) -> Option<()> {
         let mut references = HashSet::new();
         let mut unused: HashSet<_> = imports.keys().copied().collect();
@@ -350,7 +405,15 @@ impl<'a> Plan<'a> {
             let names = Self::binding_names(&item.kind);
             let module_scope = matches!(item.kind, ItemKind::Const(_));
             let inherited = bindings.len();
-            let generic = matches!(&item.kind, ItemKind::Function(f) if !f.type_params.is_empty());
+            let inherited_reads = self.reads.bindings.len();
+            let generic = if let ItemKind::Function(f) = &item.kind {
+                self.reads
+                    .bindings
+                    .extend(f.params.iter().map(|p| (p.name.as_str(), None)));
+                !f.type_params.is_empty()
+            } else {
+                false
+            };
             let mut valid = true;
             let mut scope = None;
             walk_item(item, &mut |expr| {
@@ -364,27 +427,17 @@ impl<'a> Plan<'a> {
                 {
                     references.insert(expr.id);
                 }
-                let (binding, member, args, root) = match &expr.kind {
-                    ExprKind::Call { callee, args, .. } => {
-                        let (binding, member) = match &callee.kind {
-                            ExprKind::Member { object, field } => (object.as_ref(), Some(field)),
-                            _ => (callee.as_ref(), None),
-                        };
-                        let Some(root) = call_root(binding) else {
-                            return;
-                        };
-                        (binding, member, args, root)
-                    }
-                    ExprKind::Construct {
-                        type_name,
-                        spread: None,
-                        args,
-                        syntax: crate::parser::ast::ConstructSyntax::Paren,
-                    } if imports.contains_key(type_name.as_str()) => {
-                        references.insert(expr.id);
-                        (expr, None, args, type_name.as_str())
-                    }
-                    _ => return,
+                self.reads.observe(expr, &names);
+                let Some((binding, member, args)) = Self::call_parts(expr, imports) else {
+                    return;
+                };
+                let root = if let ExprKind::Construct { type_name, .. } = &expr.kind {
+                    references.insert(expr.id);
+                    type_name.as_str()
+                } else if let Some(root) = call_root(binding) {
+                    root
+                } else {
+                    return;
                 };
                 let import = imports.get(root).copied();
                 if import.is_none() && !bindings[declared..].contains(&root) {
@@ -418,10 +471,11 @@ impl<'a> Plan<'a> {
                     bindings.push(name);
                 }
                 self.calls.push(Call {
+                    id: expr.id,
                     import: if direct { import } else { None },
                     args,
                     callee: binding.id,
-                    member: member.map(String::as_str),
+                    member,
                     span: expr.span,
                     end,
                 });
@@ -431,18 +485,16 @@ impl<'a> Plan<'a> {
             }
             if !module_scope {
                 bindings.truncate(inherited);
+                self.reads.bindings.truncate(inherited_reads);
             }
             if scope.is_some() && !module_scope {
                 self.source.push_str("}\n");
             }
         }
-        if self.calls.is_empty()
-            || unused.iter().any(|name| !references_type(program, name))
-            || self.calls.iter().filter(|c| c.import.is_some()).count() != references.len()
-        {
-            return None;
-        }
-        Some(())
+        (!self.calls.is_empty()
+            && unused.iter().all(|name| references_type(program, name))
+            && self.calls.iter().filter(|c| c.import.is_some()).count() == references.len())
+        .then_some(())
     }
 
     fn run(
@@ -480,9 +532,12 @@ impl<'a> Plan<'a> {
             return Ok(());
         }
         for call in &self.calls {
-            let ts_type = snapshot
+            let (ts_type, returned) = snapshot
                 .call_signature(call.end, call.args)
                 .map_err(|e| (call.span, e))?;
+            if let TsType::Function { return_type, .. } = &ts_type {
+                self.resolve_reads(call.id, &returned, return_type, result)?;
+            }
             // Only project the requested namespace member, not the entire
             // package (which can be recursive or contain unrelated overloads).
             let ts_type = if let Some(name) = call.member {
@@ -504,6 +559,53 @@ impl<'a> Plan<'a> {
                 }
             }
             result.calls.insert(call.callee, ts_type);
+        }
+        Ok(())
+    }
+
+    // Keep the full return type on the producer. Only the receiver occurrence
+    // gets a selected field, so separate reads cannot overwrite each other.
+    fn resolve_reads(
+        &self,
+        id: ExprId,
+        receiver: &crate::interop::native::ForeignType<'_>,
+        projected: &TsType,
+        result: &mut TsrsResult,
+    ) -> Result<(), (Span, String)> {
+        let Some(members) = self.reads.by_source.get(&id) else {
+            return Ok(());
+        };
+        let opaque = matches!(projected, TsType::Named(_));
+        for member in members {
+            let ExprKind::Member { object, field } = &member.kind else {
+                unreachable!()
+            };
+            if !(opaque
+                || matches!(projected, TsType::Object(_))
+                    && self.reads.by_source.contains_key(&member.id))
+            {
+                continue;
+            }
+            let selected = receiver
+                .lookup_property(field)
+                .map_err(|e| (member.span, e))?;
+            if let Some((ty, optional)) = selected {
+                let value = ty.project().map_err(|e| (member.span, e))?;
+                self.resolve_reads(member.id, &ty, &value, result)?;
+                if opaque {
+                    result.calls.insert(
+                        object.id,
+                        TsType::Object(vec![ObjectField {
+                            name: field.clone(),
+                            ty: value,
+                            optional,
+                        }]),
+                    );
+                }
+            } else if opaque {
+                // Let the checker report the usual missing-field diagnostic.
+                result.calls.insert(object.id, TsType::Object(Vec::new()));
+            }
         }
         Ok(())
     }

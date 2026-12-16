@@ -87,6 +87,48 @@ export let greeting() -> string = { read().greet() }"#;
 }
 
 #[test]
+fn opaque_receivers_check_each_selected_field() {
+    let sdk = r#"export interface Person {
+    label: string; age: number; payload: unknown; next(): Person; child: Person
+}
+export function read(): Person {
+    return { label: "Ada", age: 37, payload: null, next() { return this }, get child() { return this } };
+}"#;
+    let source = r#"import trusted { read } from "./sdk"
+let person = read()
+export let direct() -> string = { read().label }
+export let age() -> number = { person.age }
+export let label() -> string = { person.label }
+export let nested() -> string = { person.child.label }
+export let chained() -> string = {
+    let local = read()
+    local.next().label
+}"#;
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(
+        run_checked(
+            dir.path(),
+            "import {direct,age,label,nested,chained} from './main'; console.log(direct(),age(),label(),nested(),chained());"
+        ).trim(),
+        "Ada 37 Ada Ada Ada"
+    );
+    for (body, codes) in [
+        ("read().missing", &["E021", "E059"][..]),
+        ("person.missing", &["E021", "E059"]),
+        ("read().payload", &["E059"]),
+        ("person.child.payload", &["E059"]),
+        ("let alias = person\n    alias.payload", &["E059"]),
+        ("let child = person.child\n    child.payload", &["E059"]),
+        ("person.next().payload", &["E059"]),
+    ] {
+        let invalid = format!("{source}\nexport let bad() = {{ {body} }}");
+        let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
+        rejected(dir.path(), "main.fl", codes);
+    }
+}
+
+#[test]
 fn fluent_generic_methods_keep_their_own_receiver_and_check_results() {
     let sdk = r#"
         interface Reader<T> { next(): Reader<T>; get(): T; unchecked(): unknown }
