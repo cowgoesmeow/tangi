@@ -159,6 +159,7 @@ fn prepare_manifest(
     scope: &Path,
     old: &BTreeMap<PathBuf, Entry>,
     artifacts: &mut BTreeMap<PathBuf, String>,
+    skipped: &[PathBuf],
 ) -> Result<BTreeMap<PathBuf, Entry>> {
     for path in artifacts.keys() {
         relative(path, false)?;
@@ -179,7 +180,14 @@ fn prepare_manifest(
         }
     }
     let mut next = old.clone();
-    next.retain(|path, entry| !in_scope(path, &entry.scope, scope));
+    // An earlier explicit build may own a whole tree, including packages
+    // that the current implicit build deliberately did not visit.
+    next.retain(|path, entry| {
+        !in_scope(path, &entry.scope, scope)
+            || skipped
+                .iter()
+                .any(|dir| path.starts_with(dir) || entry.scope.starts_with(dir))
+    });
     for (path, content) in artifacts.iter() {
         next.insert(
             path.clone(),
@@ -215,7 +223,16 @@ fn encode_manifest(next: &BTreeMap<PathBuf, Entry>) -> Result<Vec<u8>> {
 pub(super) fn publish(
     root: &Path,
     scope: &Path,
+    artifacts: BTreeMap<PathBuf, String>,
+) -> Result<()> {
+    publish_excluding(root, scope, artifacts, &[])
+}
+
+pub(super) fn publish_excluding(
+    root: &Path,
+    scope: &Path,
     mut artifacts: BTreeMap<PathBuf, String>,
+    skipped: &[PathBuf],
 ) -> Result<()> {
     if !root.is_absolute() {
         bail!("output root must be absolute");
@@ -236,7 +253,7 @@ pub(super) fn publish(
         directory
     };
     let old = read_manifest(root)?;
-    let next = prepare_manifest(root, scope, &old, &mut artifacts)?;
+    let next = prepare_manifest(root, scope, &old, &mut artifacts, skipped)?;
     if artifacts.is_empty() && old == next {
         return Ok(());
     }

@@ -324,7 +324,11 @@ fn cmd_build_stdin() -> Result<()> {
 
 fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Result<()> {
     let path = &project.source;
-    let files = discover_fl_files(path, project.implicit)?;
+    let mut skipped = Vec::new();
+    let files = discover_fl_files(path, project.implicit, &mut |dir| {
+        skipped.push(dir.strip_prefix(&project.root)?.to_owned());
+        Ok(())
+    })?;
     if project.implicit && files.is_empty() && inputs.is_none() {
         bail!("no .fl files found in {}", path.display());
     }
@@ -357,7 +361,7 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
     let source = path.canonicalize()?;
     let scope = source_relative_to_cwd(&source, cwd)?;
     let artifacts = emit::artifacts(cwd, pending, project.emit)?;
-    publish::publish(&project.output, scope, artifacts)?;
+    publish::publish_excluding(&project.output, scope, artifacts, &skipped)?;
     println!("\n{} file(s) compiled successfully", files.len());
     Ok(())
 }
@@ -586,7 +590,7 @@ fn read_fl_file(path: &Path) -> Result<String> {
 /// none are found. Use this from any subcommand that needs at least one
 /// .fl file to do its work.
 fn ensure_fl_files_found(path: &Path, implicit: bool) -> Result<Vec<PathBuf>> {
-    let files = discover_fl_files(path, implicit)?;
+    let files = discover_fl_files(path, implicit, &mut |_| Ok(()))?;
     if files.is_empty() {
         bail!("no .fl files found in {}", path.display());
     }
@@ -606,7 +610,11 @@ fn report_diagnostics(filename: &str, source: &str, diags: &[diagnostic::Diagnos
     eprint!("{rendered}");
 }
 
-fn discover_fl_files(path: &Path, implicit: bool) -> Result<Vec<PathBuf>> {
+fn discover_fl_files(
+    path: &Path,
+    implicit: bool,
+    skip_package: &mut dyn FnMut(&Path) -> Result<()>,
+) -> Result<Vec<PathBuf>> {
     if path.is_file() {
         if path.extension().is_some_and(|ext| ext == "fl") {
             return Ok(vec![path.to_path_buf()]);
@@ -619,12 +627,17 @@ fn discover_fl_files(path: &Path, implicit: bool) -> Result<Vec<PathBuf>> {
     }
 
     let mut files = Vec::new();
-    collect_fl_files(path, &mut files, implicit)?;
+    collect_fl_files(path, &mut files, implicit, skip_package)?;
     files.sort();
     Ok(files)
 }
 
-fn collect_fl_files(dir: &Path, files: &mut Vec<PathBuf>, implicit: bool) -> Result<()> {
+fn collect_fl_files(
+    dir: &Path,
+    files: &mut Vec<PathBuf>,
+    implicit: bool,
+    skip_package: &mut dyn FnMut(&Path) -> Result<()>,
+) -> Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
@@ -643,9 +656,10 @@ fn collect_fl_files(dir: &Path, files: &mut Vec<PathBuf>, implicit: bool) -> Res
                 continue;
             }
             if implicit && path.join("package.json").is_file() {
+                skip_package(&path)?;
                 continue;
             }
-            collect_fl_files(&path, files, implicit)?;
+            collect_fl_files(&path, files, implicit, skip_package)?;
         } else if path.extension().is_some_and(|ext| ext == "fl") {
             files.push(path);
         }

@@ -103,6 +103,68 @@ fn nested_package_commands_ignore_siblings_children_and_generated_trees() {
 }
 
 #[test]
+fn implicit_build_prunes_stale_files_but_keeps_skipped_package_ownership() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(root, "src/main.fl", SOURCE);
+    put(root, "src/stale.fl", SOURCE);
+    put(root, "src/child/package.json", "{}");
+    put(root, "src/child/api.fl", SOURCE);
+    success(root, &["build", "src"]);
+    let child = root.join(".floe/src/child/api.ts");
+    let original = fs::read(&child).unwrap();
+    fs::remove_file(root.join("src/stale.fl")).unwrap();
+    put(root, "src/child/api.fl", INVALID);
+    success(root, &["build"]);
+    assert!(!root.join(".floe/src/stale.ts").exists());
+    assert_eq!(fs::read(&child).unwrap(), original);
+    assert!(root.join(".floe/src/child/api.d.fl.ts").is_file());
+    // The child's next explicit build must still own its files.
+    put(root, "src/child/api.fl", &SOURCE.replace('1', "2"));
+    success(root, &["build", "src/child"]);
+    assert_ne!(fs::read(&child).unwrap(), original);
+    success(root, &["build"]);
+    assert!(child.is_file());
+}
+
+#[test]
+fn nested_js_build_resolves_transitive_imports_beside_their_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(
+        root,
+        "package.json",
+        r#"{"type":"module","floe":{"emit":"js"}}"#,
+    );
+    put(
+        root,
+        "src/main.fl",
+        "import { answer } from \"../lib/api\"\nexport let run() -> number = { answer() }\n",
+    );
+    put(
+        root,
+        "lib/api.fl",
+        "import { value } from \"./value\"\nexport let answer() -> number = { value() }\n",
+    );
+    put(root, "lib/value.fl", SOURCE);
+    let cwd = root.join("tools/nested");
+    fs::create_dir_all(&cwd).unwrap();
+    success(&cwd, &["build"]);
+    let result = Command::new("node")
+        .current_dir(root)
+        .args([
+            "--input-type=module",
+            "-e",
+            "import { run } from './.floe/src/main.js'; console.log(run())",
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stdout, b"1\n");
+}
+
+#[test]
 fn package_settings_override_tsconfig_and_cli_overrides_package_settings() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
