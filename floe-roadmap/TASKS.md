@@ -38,7 +38,7 @@ The networked script checks both new and existing starters, strict TS, productio
 
 **P0 · Reuse 31’s file planning and conflict handling.**
 
-- [x] Support `floe init my-project`, `--template library` and `floe init packages/domain --template workspace`. Document the default and any migration from 31. Detect the enclosing Bun workspace and validate membership without silently editing unrelated roots.
+- [x] Support `floe init my-project`, `--template library` and `--workspace` with standalone, library, React and TanStack Start. Document the default and migration from 31. Validate membership before generation and leave installation to the workspace root.
 - [x] Generate a valid sample, package scripts, TS configuration, ignore rules and matching ESM/type exports. Preserve user settings on rerun.
 - [x] Generate `integration.md` for the selected layout: dependency declaration, `workspace:*` imports, trusted vs fallible calls, Floe and TS consumers, exported functions/types, build order, dev/test/production commands and resolution troubleshooting.
 - [x] Replay the generated instructions outside the repo. Install, build, type-check a positive and negative consumer, and execute on Bun and Node. Use compiled sibling exports until 33 is verified.

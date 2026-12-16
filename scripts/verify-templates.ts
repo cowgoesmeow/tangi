@@ -1,6 +1,6 @@
 // Opt-in: exercise the instructions from the generated files, outside the repo.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -64,8 +64,18 @@ try {
   const sdk = join(repo, "packages/scale");
   const app = join(repo, "packages/app");
   const devDependencies = { typescript: "6.0.3" };
-  manifest(repo, { workspaces: ["packages/*"] });
-  run(repo, "floe", "init", "packages/domain", "--template", "workspace");
+  manifest(repo, { workspaces: ["packages/*", "apps/*"] });
+  const original = readFileSync(join(repo, "package.json"), "utf8");
+  for (const [path, template] of [["packages/domain", "library"], ["apps/cli", "standalone"], ["apps/web", "react"], ["apps/site", "tanstack"]]) {
+    run(repo, "floe", "init", path, "--template", template, "--workspace");
+    const dir = join(repo, path);
+    for (const file of ["node_modules", "bun.lock", "bun.lockb"]) {
+      assert(!existsSync(join(dir, file)), path + "/" + file);
+      assert(!existsSync(join(repo, file)), file);
+    }
+    assert.equal(readFileSync(join(repo, "package.json"), "utf8"), original);
+    assert.match(guide(dir), /bun install` at the workspace root/);
+  }
   manifest(sdk, { name: "@example/scale", devDependencies, exports: { ".": { types: "./dist/index.d.ts", import: "./dist/index.js" } } });
   mkdirSync(join(sdk, "src"));
   write(sdk, "src/index.ts", "export function twice(n: number): number { return n * 2; }");
@@ -73,6 +83,15 @@ try {
   run(repo, "bun", "install");
   run(sdk, "bun", "x", "tsc", "--ignoreConfig", "--strict", "--module", "NodeNext", "--target", "ES2022", "--declaration", "--outDir", "dist", "src/index.ts");
   replay(domain);
+  const cli = join(repo, "apps/cli");
+  run(cli, "bun", "run", "test");
+  assert.equal(run(cli, "bun", "run", "start"), "Hello, Floe!");
+  for (const name of ["web", "site"]) {
+    const dir = join(repo, "apps", name);
+    run(dir, "bun", "run", "floe:check");
+    run(dir, "bun", "run", "build");
+    run(dir, "bun", "x", "tsc", name === "web" ? "-b" : "--noEmit");
+  }
   mkdirSync(join(app, "src"));
   const samples = blocks(domain, "floe");
   assert.equal(samples.length, 3);
@@ -87,7 +106,7 @@ try {
     assert.equal(run(app, runtime, "consume.mjs"), "Hello, Ada! 42");
     assert.equal(run(app, runtime, ...(runtime === "node" ? ["--experimental-strip-types"] : []), "app.ts"), "Hello, Ada!");
   }
-  console.log("Verified standalone, packed library, workspace and compiled TypeScript sibling on Bun and Node");
+  console.log("Verified standalone, packed library, all four Bun workspace layouts and compiled sibling imports on Bun and Node");
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

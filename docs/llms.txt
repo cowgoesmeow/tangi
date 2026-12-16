@@ -1033,7 +1033,9 @@ floe test src/               # run inline test blocks
 floe watch src/              # rebuild scope on source, config, declaration or Bun lock changes
 floe init [path]             # standalone app; bun install, bun run test, bun run start
 floe init my-lib --template library  # ESM + declarations; bun install, bun run build
-floe init packages/domain --template workspace  # must match enclosing workspaces
+floe init packages/domain --template library --workspace
+floe init apps/web --template react --workspace  # also tanstack or standalone
+# --workspace requires matching membership, skips install and local lockfile.
 # Install at root; declare "@local/domain": "workspace:*" in consumer; build producer first.
 # Package builds export dist/src/index.js and index.d.ts. See generated integration.md.
 floe init my-app --template react     # previous default: Vite React 19, installs with Bun

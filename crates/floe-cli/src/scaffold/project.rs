@@ -6,11 +6,11 @@ use anyhow::{Context, Result, bail, ensure};
 use globset::GlobBuilder;
 use serde_json::Value;
 
-use super::{Plan, Template};
+use super::{Layout, Plan, Template};
 
 /// Resolve the nearest workspace, not a more distant root that happens to
 /// match. An ancestor symlink must not turn a member into an external write.
-fn workspace(target: &Path) -> Result<&Path> {
+pub(super) fn workspace(target: &Path) -> Result<&Path> {
     ensure!(
         !target.components().any(|c| c == Component::ParentDir),
         "use a workspace path without '..'"
@@ -69,21 +69,19 @@ fn workspace(target: &Path) -> Result<&Path> {
     bail!("no enclosing Bun workspace; define workspaces in the root package.json first")
 }
 
-pub(super) fn init(root: &Path, name: &str, template: Template, dry_run: bool) -> Result<()> {
-    ensure!(
-        !root.is_symlink(),
-        "refusing symlink target {}",
-        root.display()
-    );
-    let (layout, setup) = match template {
-        Template::Workspace => {
-            let parent = workspace(root)?;
-            println!("Bun workspace: {}", parent.display());
-            (
-                "workspace package",
-                "Run `bun install` at the workspace root, then return to this package. The root manifest and lockfile are not changed by `floe init`.",
-            )
-        }
+const ROOT_INSTALL: &str = "Run `bun install` at the workspace root, then return to this member. Do not create a nested lockfile. Build sibling dependencies before checking or running this project.";
+
+pub(super) fn init(
+    root: &Path,
+    name: &str,
+    template: Template,
+    layout: Layout,
+    dry_run: bool,
+) -> Result<()> {
+    let member = layout == Layout::Workspace;
+    let (kind, setup) = match template {
+        Template::Library if member => ("workspace library", ROOT_INSTALL),
+        Template::Standalone if member => ("workspace app", ROOT_INSTALL),
         Template::Library => (
             "library",
             "Run `bun install` here. After building, run `bun pm pack` and install the tarball in a consumer with `bun add /path/to/package.tgz`.",
@@ -96,7 +94,7 @@ pub(super) fn init(root: &Path, name: &str, template: Template, dry_run: bool) -
     };
     // Bare folder names such as domain and path resolve to Node built-ins.
     let name = &format!("@local/{name}");
-    let heading = format!("# Floe {layout}: {name}");
+    let heading = format!("# Floe {kind}: {name}");
     if root.try_exists()? && fs::read_dir(root)?.next().is_some() {
         // Never reconcile an edited starter against defaults: even a deleted
         // sample or script may be intentional.
@@ -119,7 +117,7 @@ pub(super) fn init(root: &Path, name: &str, template: Template, dry_run: bool) -
         .replace("$NAME", name)
         .replace(
             "$PRIVATE",
-            if matches!(template, Template::Library) {
+            if !member && matches!(template, Template::Library) {
                 "false"
             } else {
                 "true"
@@ -160,14 +158,18 @@ pub(super) fn init(root: &Path, name: &str, template: Template, dry_run: bool) -
     Ok(())
 }
 
-pub(super) fn react_guide(tanstack: bool) -> String {
+pub(super) fn react_guide(tanstack: bool, layout: Layout) -> String {
+    let install = match layout {
+        Layout::Workspace => ROOT_INSTALL,
+        Layout::Independent => "Bun installed the dependencies.",
+    };
     let (entry, check) = if tanstack {
         ("src/routes/index.tsx", "bun x tsc --noEmit")
     } else {
         ("src/App.tsx", "bun x tsc -b")
     };
     format!(
-        "# Floe in React 19\n\nBun installed the dependencies. Run `bun run dev` and click the counter in `{entry}`. It imports the typed `FloeCounter` from `src/FloeCounter.fl` through the local Vite plugin. Keep `floe` on PATH.\n\nRun `bun run floe:fmt`, `bun run floe:check`, `bun run build` and `{check}` to test changes. Build before type-checking so generated declarations and routes exist. Use `bun run floe:build` to refresh declarations while developing.\n\n{}",
+        "# Floe in React 19\n\n{install} Run `bun run dev` and click the counter in `{entry}`. It imports the typed `FloeCounter` from `src/FloeCounter.fl` through the local Vite plugin. Keep `floe` on PATH.\n\nRun `bun run floe:fmt`, `bun run floe:check`, `bun run build` and `{check}` to test changes. Build before type-checking so generated declarations and routes exist. Use `bun run floe:build` to refresh declarations while developing.\n\n{}",
         include_str!("project/interop.md.in")
     )
 }

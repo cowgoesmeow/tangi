@@ -60,7 +60,13 @@ fn package_init_preserves_edits_and_rejects_unrelated_directories() {
 fn workspace_membership_uses_the_nearest_root_and_never_installs() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let member = |path: &str, ok| run(root, &["init", path, "--template", "workspace"], ok);
+    let member = |path: &str, ok| {
+        run(
+            root,
+            &["init", path, "--template", "library", "--workspace"],
+            ok,
+        )
+    };
     member("packages/domain", false);
     let manifest = r#"{"workspaces":{"packages":["./packages/*", "!packages/skip", "inner/**"]}}"#;
     fs::write(root.join("package.json"), manifest).unwrap();
@@ -86,7 +92,8 @@ fn workspace_membership_uses_the_nearest_root_and_never_installs() {
             "init",
             "packages/domain",
             "--template",
-            "workspace",
+            "library",
+            "--workspace",
             "--dry-run",
         ],
         true,
@@ -104,6 +111,41 @@ fn workspace_membership_uses_the_nearest_root_and_never_installs() {
         serde_json::from_slice(&fs::read(root.join("packages/domain/package.json")).unwrap())
             .unwrap();
     assert_eq!(domain["name"], "@local/domain");
+    assert_eq!(domain["private"], true);
+    run(
+        root,
+        &["init", "packages/legacy", "--template", "workspace"],
+        false,
+    );
+    for template in ["standalone", "library", "react", "tanstack"] {
+        run(
+            root,
+            &[
+                "init",
+                "outside/web",
+                "--template",
+                template,
+                "--workspace",
+                "--dry-run",
+            ],
+            false,
+        );
+        run(
+            root,
+            &[
+                "init",
+                "packages/web",
+                "--template",
+                template,
+                "--workspace",
+                "--dry-run",
+            ],
+            true,
+        );
+    }
+    assert!(!root.join("packages/web").exists());
+    run(root, &["init", "packages/cli", "--workspace"], true);
+    assert!(root.join("packages/cli/main.mjs").is_file());
 }
 
 #[test]

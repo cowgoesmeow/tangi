@@ -109,6 +109,9 @@ enum Command {
         /// Choose a project layout (use react for the Vite starter)
         #[arg(long, value_enum, default_value_t = scaffold::Template::Standalone)]
         template: scaffold::Template,
+        /// Require Bun workspace membership and leave installation to the root
+        #[arg(long)]
+        workspace: bool,
         /// Show the generator and integration steps without writing or installing
         #[arg(long)]
         dry_run: bool,
@@ -171,8 +174,14 @@ fn main() -> Result<()> {
         Command::Init {
             path,
             template,
+            workspace,
             dry_run,
-        } => scaffold::init(path.as_deref().unwrap_or(Path::new(".")), template, dry_run),
+        } => scaffold::init(
+            path.as_deref().unwrap_or(Path::new(".")),
+            template,
+            workspace,
+            dry_run,
+        ),
         Command::Add { template, dry_run } => scaffold::add(template, dry_run),
         Command::Lsp => {
             tokio::runtime::Runtime::new()?.block_on(floe_lsp::run_lsp());

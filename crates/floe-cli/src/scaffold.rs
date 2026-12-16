@@ -17,7 +17,6 @@ use serde_json::Value;
 pub(super) enum Template {
     Standalone,
     Library,
-    Workspace,
     React,
     Tanstack,
 }
@@ -26,6 +25,12 @@ pub(super) enum Template {
 pub(super) enum Framework {
     React,
     Tanstack,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layout {
+    Independent,
+    Workspace,
 }
 
 const COUNTER: &str = include_str!("scaffold/FloeCounter.fl");
@@ -43,8 +48,20 @@ fn bun(dir: &Path, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn init(path: &Path, template: Template, dry_run: bool) -> Result<()> {
+pub(super) fn init(path: &Path, template: Template, workspace: bool, dry_run: bool) -> Result<()> {
     let target = std::path::absolute(path)?;
+    ensure!(
+        !target.is_symlink(),
+        "refusing symlink target {}",
+        target.display()
+    );
+    let layout = if workspace {
+        let parent = project::workspace(&target)?;
+        println!("Bun workspace: {}", parent.display());
+        Layout::Workspace
+    } else {
+        Layout::Independent
+    };
     let name = target
         .file_name()
         .context("expected a project directory")?
@@ -64,13 +81,23 @@ pub(super) fn init(path: &Path, template: Template, dry_run: bool) -> Result<()>
     let template = match template {
         Template::React => Framework::React,
         Template::Tanstack => Framework::Tanstack,
-        _ => return project::init(&target, name, template, dry_run),
+        _ => return project::init(&target, name, template, layout, dry_run),
     };
-    if path.try_exists()? {
+    framework(&target, name, template, layout, dry_run)
+}
+
+fn framework(
+    target: &Path,
+    name: &str,
+    template: Framework,
+    layout: Layout,
+    dry_run: bool,
+) -> Result<()> {
+    if target.try_exists()? {
         ensure!(
-            path.is_dir() && fs::read_dir(path)?.next().is_none(),
+            target.is_dir() && fs::read_dir(target)?.next().is_none(),
             "{} is not an empty directory; use floe add in an existing app",
-            path.display()
+            target.display()
         );
     }
     let args: &[&str] = match template {
@@ -102,10 +129,16 @@ pub(super) fn init(path: &Path, template: Template, dry_run: bool) -> Result<()>
         ],
     };
     println!("{}: bun {}", target.display(), args.join(" "));
+    let next = match layout {
+        Layout::Workspace => "Run bun install at the workspace root, then bun run dev in the app.",
+        Layout::Independent => "Run bun run dev in the app.",
+    };
     if dry_run {
-        println!(
-            "Integrate the Floe Vite plugin, strict TypeScript and src/FloeCounter.fl; run bun install"
-        );
+        println!("Integrate the Floe Vite plugin, strict TypeScript and src/FloeCounter.fl.");
+        if layout == Layout::Independent {
+            println!("Install dependencies with bun install.");
+        }
+        println!("{next}");
         return Ok(());
     }
     // Generate under a safe package name, even for `.` or paths with spaces.
@@ -115,13 +148,15 @@ pub(super) fn init(path: &Path, template: Template, dry_run: bool) -> Result<()>
     let staging = tempfile::tempdir_in(parent)?;
     bun(staging.path(), args)?;
     let app = staging.path().join(name);
-    integrate(&app, template, false, true)?;
-    bun(&app, &["install"])?;
+    integrate(&app, template, false, Some(layout))?;
+    if layout == Layout::Independent {
+        bun(&app, &["install"])?;
+    }
     if target.exists() {
         // Renaming over the current directory would leave the invoking shell
         // inside an unlinked directory. Move the generated entries instead.
         ensure!(
-            fs::read_dir(&target)?.next().is_none(),
+            fs::read_dir(target)?.next().is_none(),
             "destination changed during generation"
         );
         for entry in fs::read_dir(&app)? {
@@ -129,17 +164,17 @@ pub(super) fn init(path: &Path, template: Template, dry_run: bool) -> Result<()>
             fs::rename(entry.path(), target.join(entry.file_name()))?;
         }
     } else {
-        fs::rename(&app, &target)?;
+        fs::rename(&app, target)?;
     }
-    println!("Created {}. Run bun run dev there.", target.display());
+    println!("Created {}. {next}", target.display());
     Ok(())
 }
 
 pub(super) fn add(template: Framework, dry_run: bool) -> Result<()> {
-    integrate(Path::new("."), template, dry_run, false)
+    integrate(Path::new("."), template, dry_run, None)
 }
 
-fn package(source: &str, fresh: bool) -> Result<String> {
+fn package(source: &str, fresh: Option<Layout>) -> Result<String> {
     let mut pkg: Value = serde_json::from_str(source).context("invalid package.json")?;
     for key in ["react", "react-dom"] {
         let version = pkg["dependencies"][key]
@@ -163,8 +198,17 @@ fn package(source: &str, fresh: bool) -> Result<String> {
             "missing {dependency} in package.json"
         );
     }
-    if fresh && let Some(map) = pkg.as_object_mut() {
+    if fresh.is_some()
+        && let Some(map) = pkg.as_object_mut()
+    {
         map.remove("pnpm");
+        if fresh == Some(Layout::Workspace) {
+            let name = map
+                .get("name")
+                .and_then(Value::as_str)
+                .context("missing generated app name")?;
+            map.insert("name".into(), Value::from(format!("@local/{name}")));
+        }
     }
     let scripts = pkg["scripts"]
         .as_object_mut()
@@ -189,7 +233,7 @@ fn package(source: &str, fresh: bool) -> Result<String> {
             *script = Value::from(format!("floe build src && {cmd}"));
         }
     }
-    if fresh {
+    if fresh.is_some() {
         return Ok(serde_json::to_string_pretty(&pkg)? + "\n");
     }
     typescript::replace_scripts(source, &pkg["scripts"])
@@ -225,7 +269,7 @@ impl Plan<'_> {
     }
 }
 
-fn integrate(root: &Path, template: Framework, dry_run: bool, fresh: bool) -> Result<()> {
+fn integrate(root: &Path, template: Framework, dry_run: bool, fresh: Option<Layout>) -> Result<()> {
     let tanstack = matches!(template, Framework::Tanstack);
     let mut plan = Plan {
         root,
@@ -284,8 +328,8 @@ fn integrate(root: &Path, template: Framework, dry_run: bool, fresh: bool) -> Re
     } else {
         plan.create(".gitignore", ".floe/\n")?;
     }
-    if fresh {
-        plan.create("integration.md", &project::react_guide(tanstack))?;
+    if let Some(layout) = fresh {
+        plan.create("integration.md", &project::react_guide(tanstack, layout))?;
     }
     plan.apply(dry_run)
 }

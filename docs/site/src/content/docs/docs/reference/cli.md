@@ -130,15 +130,20 @@ Create a project in a new or empty directory. **The default is now a standalone 
 ```bash
 floe init my-project               # or floe init in an empty directory
 floe init my-lib --template library
-floe init packages/domain --template workspace --dry-run
-floe init packages/domain --template workspace
+floe init packages/domain --template library --workspace --dry-run
+floe init packages/domain --template library --workspace
+floe init apps/cli --workspace
+floe init apps/web --template react --workspace
+floe init apps/site --template tanstack --workspace
 ```
 
-These three templates write files only. Run `bun install` in the project (at the workspace root for a member), then `bun run test` inside the package. Run `bun run start` for the standalone app. The library is packable with `bun pm pack`; apps and workspace members are private. Repeat initialization leaves edited files alone and refuses unrelated nonempty directories.
+`--workspace` works with every template. It validates membership before generation and skips dependency installation, leaving the root manifest and lockfile alone. Run `bun install` once at the workspace root, then run scripts inside each member. Apps and workspace libraries are private.
+
+Standalone and library templates write files only. Outside a workspace, run `bun install` in the project. Run `bun run test` to build and check the package, then `bun run start` for the standalone app or `bun pm pack` for a distributable library. Repeat initialization leaves edited files alone and refuses unrelated nonempty directories.
 
 A workspace target must match the nearest enclosing `package.json` workspace patterns, e.g. `"workspaces": ["packages/*"]`. Floe never changes the root manifest. Generated package names use `@local/` to avoid collisions with built-ins such as `node:domain`. Declare `"@local/domain": "workspace:*"` in the consumer’s `dependencies`, install at the root and run `bun run build` in the producer first. Imports use compiled ESM and declarations under `dist/src`. Watch mode writes TypeScript to `.floe`, so rebuild to refresh package exports.
 
-For React 19 TypeScript apps, Bun runs the official generator and installs dependencies:
+For React 19 TypeScript apps, Bun runs the official generator and installs dependencies unless `--workspace` is set:
 
 ```bash
 floe init my-app --template react  # create-vite@9.4.1
