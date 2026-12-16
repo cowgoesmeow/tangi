@@ -1031,8 +1031,12 @@ floe fmt src/                # preserves comments; editor formatting requires st
 floe fmt --check src/        # check formatting without modifying (CI)
 floe test src/               # run inline test blocks
 floe watch src/              # rebuild scope on source, config, declaration or Bun lock changes
-floe init                    # scaffold a new project in current directory
-floe init my-app             # scaffold in a new directory
+floe init [path]             # empty or new directory; React 19 + Vite TS, installs with Bun
+floe init my-app --template tanstack  # TanStack Start instead of default react
+floe add react --dry-run     # preview in an existing starter; no installs or writes
+floe add tanstack            # or floe add react; current app, no install
+# From the app: bun run floe:fmt / floe:check / floe:build / dev / build
+# TSX imports { FloeCounter } from "./FloeCounter.fl"; rootDirs: ["./src", "./.floe/src"]
 floe lsp                     # start language server (used by editors)
 ```
 

@@ -45,19 +45,13 @@ floe --version
 ## Create a Project
 
 ```bash
-# Scaffold a new Floe project
+# Generate and install a React 19 + Vite TypeScript app with Bun
 floe init my-app
 cd my-app
-
-# Install project dependencies
-bun install
-
-# Compile .fl files
-floe build src/
-
-# Or watch for changes
-floe watch src/
+bun run dev
 ```
+
+Use `floe init my-app --template tanstack` for TanStack Start. In an existing starter, preview changes with `floe add react --dry-run` or `floe add tanstack --dry-run`.
 
 Floe embeds TSRS for TypeScript interop and declaration emission. You do not need to install an external `tsrs` or `tsgo` executable. To independently check generated TypeScript, use the official TypeScript compiler (`tsc`).
 

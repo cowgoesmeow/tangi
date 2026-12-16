@@ -1,5 +1,6 @@
 mod emit;
 mod publish;
+mod scaffold;
 mod watch;
 
 use emit::Emit;
@@ -101,10 +102,24 @@ enum Command {
         #[arg(short, long)]
         out_dir: Option<PathBuf>,
     },
-    /// Scaffold a new Floe project
+    /// Create a React 19 app using the official Vite or TanStack Start generator
     Init {
         /// Project directory (defaults to current directory)
         path: Option<PathBuf>,
+        /// Choose the React TypeScript starter
+        #[arg(long, value_enum, default_value_t = scaffold::Template::React)]
+        template: scaffold::Template,
+        /// Show the generator and integration steps without writing or installing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Integrate Floe into a React 19 app in the current directory
+    Add {
+        #[arg(value_enum)]
+        template: scaffold::Template,
+        /// Validate configuration and list changes without writing or installing
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Run inline test blocks
     Test {
@@ -153,7 +168,12 @@ fn main() -> Result<()> {
         Command::Test { path } => cmd_test(&path),
         Command::Fmt { path, check } => cmd_fmt(&path, check),
         Command::Watch { path, out_dir } => cmd_watch(&path, out_dir.as_deref()),
-        Command::Init { path } => cmd_init(path.as_deref()),
+        Command::Init {
+            path,
+            template,
+            dry_run,
+        } => scaffold::init(path.as_deref().unwrap_or(Path::new(".")), template, dry_run),
+        Command::Add { template, dry_run } => scaffold::add(template, dry_run),
         Command::Lsp => {
             tokio::runtime::Runtime::new()?.block_on(floe_lsp::run_lsp());
             Ok(())
@@ -467,69 +487,6 @@ fn cmd_fmt(path: &Path, check_only: bool) -> Result<()> {
 
 fn cmd_watch(path: &Path, out_dir: Option<&Path>) -> Result<()> {
     watch::run(path, out_dir)
-}
-
-// ── Init ─────────────────────────────────────────────────────────
-
-fn cmd_init(path: Option<&Path>) -> Result<()> {
-    let dir = path.unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)?;
-
-    let src_dir = dir.join("src");
-    std::fs::create_dir_all(&src_dir)?;
-
-    // Create a sample main.fl
-    let main_zs = src_dir.join("main.fl");
-    if !main_zs.exists() {
-        std::fs::write(
-            &main_zs,
-            r#"import { useState } from "react"
-
-type Todo = {
-  id: string,
-  text: string,
-  done: bool,
-}
-
-export function App() {
-  let (todos, setTodos) = useState([])
-
-  return <div>
-    <h1>Floe App</h1>
-    {todos |> map(t => <p key={t.id}>{t.text}</p>)}
-  </div>
-}
-"#,
-        )?;
-        println!("  created {}", main_zs.display());
-    }
-
-    // Create tsconfig.json if missing
-    let tsconfig = dir.join("tsconfig.json");
-    if !tsconfig.exists() {
-        std::fs::write(
-            &tsconfig,
-            r#"{
-  "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "jsx": "react-jsx",
-    "strict": true,
-    "skipLibCheck": true
-  },
-  "include": ["src/**/*.ts", "src/**/*.tsx"]
-}
-"#,
-        )?;
-        println!("  created {}", tsconfig.display());
-    }
-
-    println!("\nFloe project initialized!");
-    println!("  floe build src/   - compile .fl files");
-    println!("  floe watch src/   - watch and recompile");
-
-    Ok(())
 }
 
 // ── File I/O Helpers ─────────────────────────────────────────────

@@ -4,7 +4,7 @@ Both runs passed all 25 gates. The second started from a clean checkout of the s
 
 Nextest run IDs: `35ac04be-0ade-424d-958e-b8a85608ccb0` (first), `2092ee4f-6cc9-4bb7-b033-c15b0a0191a2` (clean repeat).
 
-Source snapshot `e2c96a1f506a48df008d19d93fdd2a07336f0118` (local JJ revision before this report), Linux x86_64. This measures the Bun/TSRS fork, not upstream. Use the [01a tool setup and lockfile hashes](TASKS.md#01a--freeze-the-inputs). Both the Vite loader fix and the import-path Clippy fix are included.
+Source snapshot `e2c96a1f506a48df008d19d93fdd2a07336f0118` (local JJ revision before this report), Linux x86_64. This measures the Bun/TSRS fork, not upstream. Use the [01a tool setup and lockfile hashes](STABILIZATION.md#01a--freeze-the-inputs). Both the Vite loader fix and the import-path Clippy fix are included.
 
 ## Inputs
 

@@ -1,0 +1,289 @@
+//! Delegate framework files to official generators. Plan every integration edit
+//! before touching an existing project, including on a dry run.
+mod entry;
+mod typescript;
+mod vite;
+
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::Value;
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(super) enum Template {
+    React,
+    Tanstack,
+}
+
+const COUNTER: &str = include_str!("scaffold/FloeCounter.fl");
+const CORE: &str = include_str!("../../../integrations/core/src/index.ts");
+const VITE: &str = include_str!("../../../integrations/vite-plugin/src/index.ts");
+
+fn bun(dir: &Path, args: &[&str]) -> Result<()> {
+    let status = Command::new("bun")
+        .current_dir(dir)
+        .args(args)
+        .stdin(Stdio::null())
+        .status()
+        .context("could not start Bun; install Bun and put bun on PATH")?;
+    ensure!(status.success(), "bun {} failed ({status})", args.join(" "));
+    Ok(())
+}
+
+pub(super) fn init(path: &Path, template: Template, dry_run: bool) -> Result<()> {
+    if path.try_exists()? {
+        ensure!(
+            path.is_dir() && fs::read_dir(path)?.next().is_none(),
+            "{} is not an empty directory; use floe add in an existing app",
+            path.display()
+        );
+    }
+    let target = std::path::absolute(path)?;
+    let name = target
+        .file_name()
+        .context("expected a project directory")?
+        .to_string_lossy();
+    let slug: String = name
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() {
+                ch.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let slug = slug.trim_matches('-');
+    let name = if slug.is_empty() { "floe-app" } else { slug };
+    let args: &[&str] = match template {
+        Template::React => &[
+            "x",
+            "create-vite@9.4.1",
+            name,
+            "--template",
+            "react-ts",
+            "--no-interactive",
+            "--no-immediate",
+        ],
+        Template::Tanstack => &[
+            "x",
+            "@tanstack/cli@0.72.16",
+            "create",
+            name,
+            "--framework",
+            "React",
+            "--build-tool",
+            "vite",
+            "--package-manager",
+            "bun",
+            "--blank",
+            "--no-install",
+            "--no-git",
+            "--no-intent",
+            "--non-interactive",
+        ],
+    };
+    println!("{}: bun {}", target.display(), args.join(" "));
+    if dry_run {
+        println!(
+            "Integrate the Floe Vite plugin, strict TypeScript and src/FloeCounter.fl; run bun install"
+        );
+        return Ok(());
+    }
+    // Generate under a safe package name, even for `.` or paths with spaces.
+    // The generator never sees the user's existing files or an overwrite flag.
+    let parent = target.parent().context("expected a project directory")?;
+    fs::create_dir_all(parent)?;
+    let staging = tempfile::tempdir_in(parent)?;
+    bun(staging.path(), args)?;
+    let app = staging.path().join(name);
+    integrate(&app, template, false, true)?;
+    bun(&app, &["install"])?;
+    if target.exists() {
+        // Renaming over the current directory would leave the invoking shell
+        // inside an unlinked directory. Move the generated entries instead.
+        ensure!(
+            fs::read_dir(&target)?.next().is_none(),
+            "destination changed during generation"
+        );
+        for entry in fs::read_dir(&app)? {
+            let entry = entry?;
+            fs::rename(entry.path(), target.join(entry.file_name()))?;
+        }
+    } else {
+        fs::rename(&app, &target)?;
+    }
+    println!("Created {}. Run bun run dev there.", target.display());
+    Ok(())
+}
+
+pub(super) fn add(template: Template, dry_run: bool) -> Result<()> {
+    integrate(Path::new("."), template, dry_run, false)
+}
+
+fn package(source: &str, fresh: bool) -> Result<String> {
+    let mut pkg: Value = serde_json::from_str(source).context("invalid package.json")?;
+    for key in ["react", "react-dom"] {
+        let version = pkg["dependencies"][key]
+            .as_str()
+            .or_else(|| pkg["devDependencies"][key].as_str());
+        ensure!(
+            version.is_some_and(|s| s.trim_start_matches(['~', '^']).starts_with("19.")),
+            "expected React 19 ({key}) in package.json"
+        );
+    }
+    for dependency in [
+        "typescript",
+        "vite",
+        "@types/react",
+        "@types/react-dom",
+        "@types/node",
+    ] {
+        ensure!(
+            pkg["dependencies"][dependency].is_string()
+                || pkg["devDependencies"][dependency].is_string(),
+            "missing {dependency} in package.json"
+        );
+    }
+    if fresh && let Some(map) = pkg.as_object_mut() {
+        map.remove("pnpm");
+    }
+    let scripts = pkg["scripts"]
+        .as_object_mut()
+        .context("expected scripts in package.json")?;
+    for (name, cmd) in [
+        ("floe:fmt", "floe fmt src"),
+        ("floe:check", "floe check src"),
+        ("floe:build", "floe build src"),
+    ] {
+        ensure!(
+            scripts.get(name).is_none_or(|value| value == cmd),
+            "conflicting script: {name}"
+        );
+        scripts.insert(name.to_owned(), Value::from(cmd));
+    }
+    for name in ["dev", "build"] {
+        let script = scripts
+            .get_mut(name)
+            .with_context(|| format!("missing {name} script"))?;
+        let cmd = script.as_str().context("invalid package script")?;
+        if !cmd.starts_with("floe build src && ") {
+            *script = Value::from(format!("floe build src && {cmd}"));
+        }
+    }
+    if fresh {
+        return Ok(serde_json::to_string_pretty(&pkg)? + "\n");
+    }
+    typescript::replace_scripts(source, &pkg["scripts"])
+}
+
+struct Plan<'a> {
+    root: &'a Path,
+    writes: Vec<(PathBuf, String)>,
+}
+
+impl Plan<'_> {
+    fn edit(&mut self, file: &str, transform: impl FnOnce(&str) -> Result<String>) -> Result<()> {
+        let path = self.root.join(file);
+        let input = fs::read_to_string(&path).with_context(|| format!("cannot read {file}"))?;
+        let output = transform(&input).with_context(|| format!("cannot integrate {file}"))?;
+        if output != input {
+            self.writes.push((path, output));
+        }
+        Ok(())
+    }
+
+    fn create(&mut self, file: &str, contents: &str) -> Result<()> {
+        let path = self.root.join(file);
+        match fs::read_to_string(&path) {
+            Ok(text) if text == contents => (),
+            Ok(_) => bail!("refusing to overwrite {file}"),
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                self.writes.push((path, contents.to_owned()))
+            }
+            Err(e) => return Err(e.into()),
+        }
+        Ok(())
+    }
+}
+
+fn integrate(root: &Path, template: Template, dry_run: bool, fresh: bool) -> Result<()> {
+    let tanstack = matches!(template, Template::Tanstack);
+    let mut plan = Plan {
+        root,
+        writes: Vec::new(),
+    };
+    let config = if root.join("tsconfig.app.json").exists() {
+        "tsconfig.app.json"
+    } else {
+        "tsconfig.json"
+    };
+    let app = if tanstack {
+        "src/routes/index.tsx"
+    } else {
+        "src/App.tsx"
+    };
+    for file in [
+        "src",
+        "src/routes",
+        "floe",
+        "package.json",
+        "vite.config.ts",
+        config,
+        app,
+        "src/FloeCounter.fl",
+        "floe/core.ts",
+        "floe/vite.ts",
+        ".gitignore",
+    ] {
+        ensure!(
+            !root.join(file).is_symlink(),
+            "refusing to follow symlink: {file}"
+        );
+    }
+    ensure!(
+        !root.join("floe").exists() || root.join("floe").is_dir(),
+        "expected floe/ directory"
+    );
+    plan.edit("package.json", |s| package(s, fresh))?;
+    plan.edit("vite.config.ts", |s| vite::integrate(s, tanstack))?;
+    plan.edit(config, typescript::integrate)?;
+    plan.edit(app, |s| entry::integrate(s, tanstack))?;
+    plan.create("src/FloeCounter.fl", COUNTER)?;
+    // Ship the matching integration sources inside the standalone binary.
+    // Vite bundles these two TS files with its config, not with the client.
+    plan.create("floe/core.ts", CORE)?;
+    plan.create("floe/vite.ts", &VITE.replace("@floeorg/core", "./core.ts"))?;
+    let ignore = root.join(".gitignore");
+    if ignore.try_exists()? {
+        plan.edit(".gitignore", |s| {
+            Ok(if s.lines().any(|l| l.trim_matches('/') == ".floe") {
+                s.to_owned()
+            } else {
+                format!("{s}\n.floe/\n")
+            })
+        })?;
+    } else {
+        plan.create(".gitignore", ".floe/\n")?;
+    }
+    if plan.writes.is_empty() {
+        println!("Floe is already configured.");
+    }
+    for (path, text) in plan.writes {
+        println!(
+            "{} {}",
+            if dry_run { "Would write" } else { "Writing" },
+            path.display()
+        );
+        if !dry_run {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(path, text)?;
+        }
+    }
+    Ok(())
+}

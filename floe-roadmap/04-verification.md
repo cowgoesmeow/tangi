@@ -82,7 +82,7 @@ Each project should have a clean rebuild, rollback to last pinned compiler, gene
 - [x] Determinism, stale-file pruning, watch invalidation and clean equivalence tested.
 - [x] Source maps and essential editor diagnostics tested; format-on-save remains guarded.
 - [x] TSRS/Oxc, toolchain and lockfiles pinned; notices checked and Linux x64 packs reproducible on the same host.
-- [x] [Both services](TASKS.md#task-22--release-readiness) tested in fresh trees before, during and after rollback.
+- [x] [Both services](STABILIZATION.md#task-22--release-readiness) tested in fresh trees before, during and after rollback.
 - [x] [Release notes](../CHANGELOG.md#unreleased) state limitations, compatibility matrix and migration instructions.
 
 - [x] Local strict Clippy gate: `cargo clippy --locked --profile ci -- -D warnings`.
