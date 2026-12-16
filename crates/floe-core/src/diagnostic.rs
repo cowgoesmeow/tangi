@@ -104,7 +104,9 @@ pub fn render_diagnostics(filename: &str, source: &str, diagnostics: &[Diagnosti
         };
 
         let span = (filename, diag.span.start..diag.span.end);
-        let mut builder = Report::build(kind, span.clone());
+        // Compiler spans are UTF-8 bytes, not Unicode scalar indices.
+        let mut builder = Report::build(kind, span.clone())
+            .with_config(ariadne::Config::default().with_index_type(ariadne::IndexType::Byte));
 
         if let Some(code) = &diag.code {
             builder = builder.with_code(code);
@@ -195,6 +197,15 @@ mod tests {
     fn warning_display() {
         let diag = Diagnostic::warning("unused variable", Span::new(5, 8, 1, 6));
         assert!(diag.to_string().contains("warning"));
+    }
+
+    #[test]
+    fn rendered_location_counts_characters_before_the_label() {
+        let source = r#"let s = ["𝄞", missing]"#;
+        let start = source.find("missing").unwrap();
+        let diag = Diagnostic::error("unknown", Span::new(start, start + 7, 1, 1));
+        let output = render_diagnostics("unicode.fl", source, &[diag]);
+        assert!(output.contains("unicode.fl:1:15"), "{output}");
     }
 
     #[test]

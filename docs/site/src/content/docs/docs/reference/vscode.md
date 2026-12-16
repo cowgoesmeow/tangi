@@ -37,12 +37,15 @@ Full IDE features powered by `floe lsp`:
 
 - **Diagnostics** - parse errors, type errors, unused variable/import warnings
 - **Hover** - type signatures and documentation
+- **Signature help** - generic TypeScript parameters and documentation at imported calls
 - **Completions** - symbols, keywords, builtins, cross-file with auto-import
 - **Pipe-aware autocomplete** - type `|>` and see functions that match the piped type
 - **Go to Definition** - jump to symbol definitions across files
 - **Find References** - find all usages of a symbol
 - **Document Symbols** - outline view of functions, types, and constants
 - **Quick Fix: Add return type** - auto-insert inferred return type on exported functions
+
+Enable `"[floe]": { "editor.formatOnSave": true }` in VS Code settings for comment-preserving formatting. Save TypeScript changes before checking them from a Floe buffer.
 
 ### Snippets
 

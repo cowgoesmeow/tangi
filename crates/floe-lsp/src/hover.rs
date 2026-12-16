@@ -86,6 +86,29 @@ impl FloeLsp {
             .iter()
             .find(|s| offset >= s.start && offset <= s.end);
 
+        if !is_member_access
+            && doc
+                .references
+                .definition_at_offset(offset)
+                .is_none_or(|span| doc.index.covers_import(span.start, span.end))
+            && let Some((symbol, specifier)) = symbols.iter().find_map(|symbol| {
+                symbol
+                    .import_source
+                    .as_deref()
+                    .map(|specifier| (symbol, specifier))
+            })
+            && let Some(foreign) = super::foreign::resolve_symbol(
+                &docs,
+                &uri,
+                specifier,
+                super::goto_def::imported_name(symbol, &doc.content),
+            )
+        {
+            return Ok(Some(markdown_hover(format!(
+                "```typescript\n{}\n```\n\n{}",
+                foreign.signature, foreign.documentation
+            ))));
+        }
         // Resolve imported bindings against the live target buffer, not its disk snapshot.
         if !is_member_access
             && doc
@@ -252,4 +275,118 @@ impl FloeLsp {
 
         Ok(Some(markdown_hover(hover_text)))
     }
+
+    pub(super) async fn handle_signature_help(
+        &self,
+        params: tower_lsp::lsp_types::SignatureHelpParams,
+    ) -> Result<Option<tower_lsp::lsp_types::SignatureHelp>> {
+        use tower_lsp::lsp_types::{
+            Documentation, ParameterInformation, ParameterLabel, SignatureHelp,
+            SignatureInformation,
+        };
+        let uri = params.text_document_position_params.text_document.uri;
+        let docs = self.documents.read().await;
+        let Some(doc) = docs.get(&uri) else {
+            return Ok(None);
+        };
+        let offset =
+            position_to_offset(&doc.content, params.text_document_position_params.position);
+        let Some((name, active, callee)) = call_at_offset(&doc.content, offset) else {
+            return Ok(None);
+        };
+        let symbols = doc.index.find_by_name(name);
+        let Some((symbol, specifier)) = symbols.iter().find_map(|symbol| {
+            symbol
+                .import_source
+                .as_deref()
+                .map(|specifier| (symbol, specifier))
+        }) else {
+            return Ok(None);
+        };
+        if doc
+            .references
+            .definition_at_offset(callee)
+            .is_some_and(|span| !doc.index.covers_import(span.start, span.end))
+        {
+            return Ok(None);
+        }
+        let Some(foreign) = super::foreign::resolve_symbol(
+            &docs,
+            &uri,
+            specifier,
+            super::goto_def::imported_name(symbol, &doc.content),
+        ) else {
+            return Ok(None);
+        };
+        let active = active.min(foreign.parameters.len().saturating_sub(1) as u32);
+        Ok(Some(SignatureHelp {
+            signatures: vec![SignatureInformation {
+                label: foreign.signature,
+                documentation: Some(Documentation::MarkupContent(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: foreign.documentation,
+                })),
+                parameters: Some(
+                    foreign
+                        .parameters
+                        .into_iter()
+                        .map(|label| ParameterInformation {
+                            label: ParameterLabel::Simple(label),
+                            documentation: None,
+                        })
+                        .collect(),
+                ),
+                active_parameter: Some(active),
+            }],
+            active_signature: Some(0),
+            active_parameter: Some(active),
+        }))
+    }
+}
+
+/// Use compiler tokens so commas and parentheses in strings/comments never
+/// affect the active argument, including in an unfinished call.
+fn call_at_offset(source: &str, offset: usize) -> Option<(&str, u32, usize)> {
+    use floe_core::lexer::{Lexer, token::TokenKind};
+    let tokens = Lexer::new(source.get(..offset)?).tokenize();
+    let mut stack: Vec<(usize, u32)> = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        match token.kind {
+            TokenKind::LeftParen | TokenKind::LeftBracket | TokenKind::LeftBrace => {
+                stack.push((index, 0));
+            }
+            TokenKind::RightParen | TokenKind::RightBracket | TokenKind::RightBrace => {
+                stack.pop();
+            }
+            TokenKind::Comma => {
+                if let Some((_, active)) = stack.last_mut() {
+                    *active += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    for (open, active) in stack.into_iter().rev() {
+        if !matches!(tokens[open].kind, TokenKind::LeftParen) {
+            continue;
+        }
+        let mut callee = open.checked_sub(1)?;
+        if matches!(tokens[callee].kind, TokenKind::GreaterThan) {
+            let mut depth = 1;
+            while callee > 0 && depth > 0 {
+                callee -= 1;
+                match tokens[callee].kind {
+                    TokenKind::GreaterThan => depth += 1,
+                    TokenKind::LessThan => depth -= 1,
+                    _ => {}
+                }
+            }
+            callee = callee.checked_sub(1)?;
+        }
+        if matches!(tokens[callee].kind, TokenKind::Identifier(_)) {
+            let span = tokens[callee].span;
+            return Some((&source[span.start..span.end], active, span.start));
+        }
+    }
+    None
 }

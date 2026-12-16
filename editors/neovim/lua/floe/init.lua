@@ -2,7 +2,7 @@ local M = {}
 
 local defaults = {
   cmd = { "floe", "lsp" },
-  root_markers = { "floe.toml", ".git" },
+  root_markers = { "floe.toml", "bun.lock", "bun.lockb", ".git" },
   auto_install_parser = true,
   on_attach = nil,
   capabilities = nil,

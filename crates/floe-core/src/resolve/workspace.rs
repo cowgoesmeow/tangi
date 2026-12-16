@@ -31,6 +31,48 @@ pub fn resolve(base_dir: &Path, specifier: &str) -> Result<Option<PathBuf>, Stri
     {
         return Ok(None);
     }
+    let Some((root, package)) = linked_package(base_dir, name)? else {
+        return Ok(None);
+    };
+    entry(&root, &package, &subpath).map_err(|err| {
+        format!(
+            "{}: {specifier}: {err}",
+            root.join("package.json").display()
+        )
+    })
+}
+
+/// Offer concrete public entry points only; wildcards do not identify a file.
+pub fn linked_entries(base_dir: &Path, name: &str) -> Vec<(String, PathBuf)> {
+    if !crate::interop::package_exports::is_valid_package_name(name)
+        || crate::interop::packages::is_node_builtin(name)
+    {
+        return Vec::new();
+    }
+    let Ok(Some((root, package))) = linked_package(base_dir, name) else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    if let Ok(Some(path)) = entry(&root, &package, ".") {
+        entries.push((name.to_owned(), path));
+    }
+    if let Some(keys) = package.get("exports").and_then(Value::as_object) {
+        for key in keys.keys() {
+            if let Some(subpath) = key.strip_prefix("./")
+                && !subpath.contains(['*', ':', '\\', '"', '\n', '\r'])
+                && !subpath
+                    .split('/')
+                    .any(|p| matches!(p, "" | "." | ".." | "node_modules"))
+                && let Ok(Some(path)) = entry(&root, &package, key)
+            {
+                entries.push((format!("{name}/{subpath}"), path));
+            }
+        }
+    }
+    entries
+}
+
+fn linked_package(base_dir: &Path, name: &str) -> Result<Option<(PathBuf, Value)>, String> {
     let Some(link) = base_dir
         .ancestors()
         .map(|dir| dir.join("node_modules").join(name))
@@ -54,8 +96,7 @@ pub fn resolve(base_dir: &Path, specifier: &str) -> Result<Option<PathBuf>, Stri
     let read = std::fs::read(&file).map_err(|error| format!("{}: {error}", file.display()))?;
     let package: Value =
         serde_json::from_slice(&read).map_err(|error| format!("{}: {error}", file.display()))?;
-    entry(&root, &package, &subpath)
-        .map_err(|err| format!("{}: {specifier}: {err}", file.display()))
+    Ok(Some((root, package)))
 }
 
 fn condition(entry: &Value) -> Option<&str> {

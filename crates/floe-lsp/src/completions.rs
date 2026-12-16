@@ -1,7 +1,9 @@
+use super::completion::workspace;
+
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::{
     CompletionItem, CompletionItemKind, CompletionParams, CompletionResponse, InsertTextFormat,
-    Position, Range, SymbolKind, TextEdit,
+    SymbolKind,
 };
 
 use floe_core::stdlib::StdlibRegistry;
@@ -134,10 +136,9 @@ impl FloeLsp {
 
         // ── JSX attribute completions (#144) ─────────────────────
         if is_in_jsx_tag(&doc.content, offset) {
-            let items = jsx_attribute_completions(&prefix);
-            if !items.is_empty() {
-                return Ok(Some(CompletionResponse::Array(items)));
-            }
+            let items = typed_jsx_attributes(&doc.content, offset, &prefix, &doc.index)
+                .unwrap_or_else(|| jsx_attribute_completions(&prefix));
+            return Ok(Some(CompletionResponse::Array(items)));
         }
 
         // ── Lambda event completions (#145) ──────────────────────
@@ -165,45 +166,38 @@ impl FloeLsp {
             });
         }
 
-        // Symbols from other open documents (cross-file completions + auto-import)
+        let mut seen: std::collections::HashSet<String> =
+            items.iter().map(|item| item.label.clone()).collect();
+        for item in workspace::auto_imports(&uri, &prefix, &docs) {
+            if seen.insert(item.label.clone()) {
+                items.push(item);
+            }
+        }
+        let directory = uri
+            .to_file_path()
+            .ok()
+            .and_then(|path| path.parent().map(std::path::Path::to_path_buf));
         for (other_uri, other_doc) in docs.iter() {
             if other_uri == &uri {
                 continue;
             }
-            for sym in &other_doc.index.symbols {
-                if sym.import_source.is_some() {
-                    continue;
+            let Ok(path) = other_uri.to_file_path() else {
+                continue;
+            };
+            let Some(directory) = &directory else {
+                continue;
+            };
+            let Ok(relative) = path.strip_prefix(directory) else {
+                continue;
+            };
+            let specifier = format!("./{}", relative.with_extension("").to_string_lossy());
+            let Some(program) = &other_doc.typed_program else {
+                continue;
+            };
+            for (name, kind) in workspace::exported_names(program) {
+                if name.starts_with(&prefix) && seen.insert(name.clone()) {
+                    items.push(workspace::import_item(name, kind, &specifier));
                 }
-                if !prefix.is_empty() && !sym.name.starts_with(&prefix) {
-                    continue;
-                }
-                let relative_path = other_uri
-                    .path_segments()
-                    .and_then(|mut s| s.next_back())
-                    .unwrap_or("unknown")
-                    .trim_end_matches(".fl");
-
-                let import_edit =
-                    format!("import {{ {} }} from \"./{}\"\n", sym.name, relative_path);
-
-                items.push(CompletionItem {
-                    label: sym.name.clone(),
-                    kind: Some(symbol_kind_to_completion(sym.kind)),
-                    detail: Some(format!(
-                        "{} (auto-import from {})",
-                        sym.detail, relative_path
-                    )),
-                    insert_text: Some(sym.name.clone()),
-                    insert_text_format: Some(InsertTextFormat::PLAIN_TEXT),
-                    additional_text_edits: Some(vec![TextEdit {
-                        range: Range {
-                            start: Position::new(0, 0),
-                            end: Position::new(0, 0),
-                        },
-                        new_text: import_edit,
-                    }]),
-                    ..Default::default()
-                });
             }
         }
 
@@ -440,6 +434,54 @@ pub(super) fn jsx_attribute_completions(prefix: &str) -> Vec<CompletionItem> {
     }
 
     items
+}
+
+fn typed_jsx_attributes(
+    source: &str,
+    offset: usize,
+    prefix: &str,
+    index: &SymbolIndex,
+) -> Option<Vec<CompletionItem>> {
+    let tag = source[..offset].rsplit_once('<')?.1;
+    let name = tag.split_whitespace().next()?;
+    if !name.starts_with(char::is_uppercase) || tag.len() == name.len() {
+        return None;
+    }
+    let symbol = index.symbols.iter().find(|symbol| symbol.name == name)?;
+    let props = symbol.first_param_type.as_deref()?;
+    let fields = match props {
+        floe_core::checker::Type::Record(fields) => fields
+            .iter()
+            .map(|(name, ty)| (name.clone(), ty.to_string()))
+            .collect::<Vec<_>>(),
+        floe_core::checker::Type::Named(owner) => index
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.owner_type.as_deref() == Some(owner.as_str()))
+            .map(|symbol| (symbol.name.clone(), symbol.detail.clone()))
+            .collect(),
+        _ => return None,
+    };
+    Some(
+        fields
+            .iter()
+            .filter(|(name, _)| {
+                name.starts_with(prefix)
+                    && !tag
+                        .split_whitespace()
+                        .skip(1)
+                        .any(|attribute| attribute.split('=').next() == Some(name.as_str()))
+            })
+            .map(|(name, ty)| CompletionItem {
+                label: name.clone(),
+                kind: Some(CompletionItemKind::PROPERTY),
+                detail: Some(format!("{name}: {ty}")),
+                insert_text: Some(format!("{name}={{$1}}")),
+                insert_text_format: Some(InsertTextFormat::SNIPPET),
+                ..Default::default()
+            })
+            .collect(),
+    )
 }
 
 /// Detect if cursor is inside a lambda body used as an event handler callback,
