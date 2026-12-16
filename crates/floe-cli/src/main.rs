@@ -128,7 +128,7 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Integrate one or more build tools or a React 19 starter without installing packages
+    /// Integrate build tools, formatters, linters or a React 19 starter without installing packages
     Add {
         #[arg(value_enum, required=true, num_args=1..)]
         targets: Vec<scaffold::Target>,
@@ -145,8 +145,8 @@ enum Command {
     Doctor,
     /// Format .fl files
     Fmt {
-        /// File or directory to format
-        path: PathBuf,
+        /// File or directory to format (default: package sources)
+        path: Option<PathBuf>,
         /// Check formatting without writing (exit 1 if unformatted)
         #[arg(long)]
         check: bool,
@@ -196,7 +196,10 @@ fn main() -> Result<()> {
         }
         Command::Doctor => doctor::run(),
         Command::Test { path } => cmd_test(&Project::resolve(path, None, None)?),
-        Command::Fmt { path, check } => cmd_fmt(&path, check),
+        Command::Fmt { path, check } => match path {
+            Some(path) => cmd_fmt(&path, false, check),
+            None => cmd_fmt(&Project::load()?.source, true, check),
+        },
         Command::Watch {
             path,
             out_dir,
@@ -495,8 +498,8 @@ fn cmd_test(project: &Project) -> Result<()> {
 
 // ── Fmt ──────────────────────────────────────────────────────────
 
-fn cmd_fmt(path: &Path, check_only: bool) -> Result<()> {
-    let files = ensure_fl_files_found(path, false)?;
+fn cmd_fmt(path: &Path, implicit: bool, check_only: bool) -> Result<()> {
+    let files = ensure_fl_files_found(path, implicit)?;
     let mut unformatted = 0;
     let mut formatted = 0;
     let mut skipped = 0;

@@ -251,6 +251,10 @@ struct Plan<'a> {
 impl Plan<'_> {
     fn edit(&mut self, file: &str, transform: impl FnOnce(&str) -> Result<String>) -> Result<()> {
         let path = self.root.join(file);
+        if let Some((_, text)) = self.writes.iter_mut().find(|(file, _)| file == &path) {
+            *text = transform(text).with_context(|| format!("cannot integrate {file}"))?;
+            return Ok(());
+        }
         let input = fs::read_to_string(&path).with_context(|| format!("cannot read {file}"))?;
         let output = transform(&input).with_context(|| format!("cannot integrate {file}"))?;
         if output != input {

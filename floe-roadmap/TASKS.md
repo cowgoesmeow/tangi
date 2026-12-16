@@ -1,6 +1,6 @@
 # Phase 9 tasks — Developer experience and ecosystem integration
 
-**38 · Project defaults and doctor is in [PR #10](https://github.com/cowgoesmeow/privfloe/pull/10).** Next: 39 · Optional formatting and lint integration. [Draft release #3](https://github.com/cowgoesmeow/privfloe/pull/3) · [Roadmap](README.md) · [Previous tasks](STABILIZATION.md)
+**39 · Optional formatting and lint integration is in [PR #11](https://github.com/cowgoesmeow/privfloe/pull/11).** Next: 40 · Adoption and release gate. [Draft release #3](https://github.com/cowgoesmeow/privfloe/pull/3) · [Roadmap](README.md) · [Previous tasks](STABILIZATION.md)
 
 Each section is one PR against `dev`. Commands are proposed interfaces. Check items only after local verification; record the PR, revision, checks and any limitations under the section. Keep the existing [release checks](04-verification.md) green. Do not enable hosted CI.
 
@@ -112,14 +112,16 @@ Verified `bun run verify:tools` with both debug and installed release CLIs, six 
 - [x] Resolve no-argument build, check, watch and test from package boundaries. Define precedence for CLI flags, optional `package.json` Floe settings (`source`, `outDir`, `emit`), tsconfig and defaults.
 - [x] Implement read-only `floe doctor` reporting version, roots, workspace membership, resolution failures, conflicting settings and missing integrations. Verify nested and misconfigured projects.
 
-[PR #10 → dev](https://github.com/cowgoesmeow/privfloe/pull/10) · `457c04c2`. Verified 128 focused Rust tests, strict Clippy, formatting and three example builds. Replayed `floe doctor` and pathless commands in fresh standalone and nested workspace projects; a non-member failed without writes. Explicit inputs remain cwd-relative, `tsc` output is independent, and watch selects its scope and output settings at startup.
+[PR #10 merged into dev](https://github.com/cowgoesmeow/privfloe/pull/10) · `293e966d`. Verified 128 focused Rust tests, strict Clippy, formatting and three example builds. Replayed `floe doctor` and pathless commands in fresh standalone and nested workspace projects; a non-member failed without writes. Explicit inputs remain cwd-relative, `tsc` output is independent, and watch selects its scope and output settings at startup.
 
 ## 39 Optional formatting and lint integration
 
 **P2 · May defer without blocking release.**
 
-- [ ] Offer composable scripts for `floe fmt`, `floe check`, Oxfmt and Oxlint. Keep Floe sources with Floe tools and TS/JS with the external tools. Exclude generated output.
-- [ ] Test existing ignore rules, absent optional tools and repeated setup. No custom parser plugins required.
+- [x] Offer composable scripts for `floe fmt`, `floe check`, Oxfmt and Oxlint. Keep Floe sources with Floe tools and TS/JS with the external tools. Exclude generated output.
+- [x] Test existing ignore rules, absent optional tools and repeated setup. No custom parser plugins required.
+
+[PR #11 → dev](https://github.com/cowgoesmeow/privfloe/pull/11) · `76835870`. Verified 38 focused Rust tests, strict Clippy, formatting and three example builds. Replayed setup without either tool, then ran Oxfmt 0.83.0 and Oxlint 1.98.0 against native ignores, generated files, linked dependencies and a deliberate lint error. Update script exclusions if `floe.outDir` changes.
 
 ## 40 Adoption and release gate
 

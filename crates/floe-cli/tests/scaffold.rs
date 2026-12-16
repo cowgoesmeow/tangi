@@ -29,6 +29,62 @@ fn run(root: &Path, args: &[&str], success: bool) -> Output {
 }
 
 #[test]
+fn quality_scripts_compose_without_installs_or_changes_to_ignore_rules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = root.join("package.json");
+    let manifest = r#"{"exports":{"node":"./a.js","default":"./b.js"},"scripts":{"lint":"mine"}}"#;
+    fs::write(&path, manifest).unwrap();
+    for file in [".gitignore", ".prettierignore", ".eslintignore"] {
+        fs::write(root.join(file), "src/vendor/\n").unwrap();
+    }
+    run(root, &["add", "oxfmt", "--dry-run"], true);
+    assert_eq!(fs::read_to_string(&path).unwrap(), manifest);
+    run(root, &["add", "oxfmt"], true);
+    let first = fs::read_to_string(&path).unwrap();
+    assert!(!first.contains("oxlint"));
+    run(root, &["add", "oxlint"], true);
+    let second = fs::read_to_string(&path).unwrap();
+    assert!(second.contains(r#""exports":{"node":"./a.js","default":"./b.js"}"#));
+    let pkg: serde_json::Value = serde_json::from_str(&second).unwrap();
+    assert_eq!(pkg["scripts"]["lint"], "mine");
+    assert!(pkg["scripts"]["fmt:all"].is_string());
+    assert!(pkg["scripts"]["lint:all"].is_string());
+    run(root, &["add", "oxlint", "oxfmt"], true);
+    assert_eq!(fs::read_to_string(&path).unwrap(), second);
+    assert_eq!(fs::read_dir(root).unwrap().count(), 4);
+    for file in [".gitignore", ".prettierignore", ".eslintignore"] {
+        assert_eq!(
+            fs::read_to_string(root.join(file)).unwrap(),
+            "src/vendor/\n"
+        );
+    }
+}
+
+#[test]
+fn quality_conflicts_prevent_partial_build_setup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = root.join("package.json");
+    for manifest in [
+        r#"{"scripts":{"lint:all":"mine"}}"#,
+        r#"{"scripts":false}"#,
+        r#"{"floe":{"outDir":"out' && echo unsafe #"}}"#,
+    ] {
+        fs::write(&path, manifest).unwrap();
+        run(root, &["add", "bun", "oxfmt", "oxlint"], false);
+        assert_eq!(fs::read_to_string(&path).unwrap(), manifest);
+        assert!(!root.join("floe").exists());
+    }
+    for manifest in ["{}", r#"{"name":"example"}"#] {
+        fs::write(&path, manifest).unwrap();
+        run(root, &["add", "oxlint"], true);
+        let pkg: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(pkg["scripts"]["lint:all"].is_string());
+    }
+}
+
+#[test]
 fn combined_tools_preflight_all_configs_and_share_plugins() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -299,8 +355,10 @@ fn plan_checks_conflicts_before_writing_and_reruns_are_clean() {
         assert_eq!(read("vite.config.ts"), config);
         assert_eq!(read(entry), body);
         assert!(!root.join("floe").exists());
-        run(root, &["add", template], true);
-        let second = run(root, &["add", template], true);
+        let args = ["add", template, "oxfmt", "oxlint"];
+        run(root, &args, true);
+        let second = run(root, &args, true);
+        assert!(read("package.json").contains("fmt:all"));
         assert!(String::from_utf8_lossy(&second.stdout).contains("already configured"));
         assert_eq!(read("src/main.fl"), "keep me");
         assert!(read(entry).contains("Mine"));

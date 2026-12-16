@@ -6,14 +6,18 @@ use anyhow::{Result, bail, ensure};
 // conditional exports and package import resolution.
 pub(super) fn replace_scripts(source: &str, scripts: &serde_json::Value) -> Result<String> {
     let root = Parser { source, at: 0 }.value(0)?;
-    let (_, node) = root
-        .object("package.json")?
-        .iter()
-        .find(|(key, _)| key == "scripts")
-        .ok_or_else(|| anyhow::anyhow!("missing scripts"))?;
+    let fields = root.object("package.json")?;
     let mut result = source.to_owned();
     let text = serde_json::to_string_pretty(scripts)?.replace('\n', "\n  ");
-    result.replace_range(node.span.clone(), &text);
+    if let Some((_, node)) = fields.iter().find(|(key, _)| key == "scripts") {
+        result.replace_range(node.span.clone(), &text);
+    } else {
+        let comma = if fields.is_empty() { "" } else { "," };
+        let at = fields
+            .last()
+            .map_or(root.span.start + 1, |(_, v)| v.span.end);
+        result.insert_str(at, &format!("{comma}\n  \"scripts\": {text}\n"));
+    }
     Ok(result)
 }
 
