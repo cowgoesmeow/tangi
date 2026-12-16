@@ -79,6 +79,129 @@ fn reused_queries_match_clean_calls_across_success_error_and_recovery() {
     }
 }
 
+// Compare the single-entry build, not just parsing or cache lookups. A
+// revision can reuse TSRS across editor buffers, never across disk changes.
+#[test]
+fn mixed_graph_matches_clean_builds() {
+    compare_mixed_graph(1);
+}
+
+#[test]
+#[ignore = "manual task 27 mixed graph profile"]
+fn profile_mixed_graph() {
+    compare_mixed_graph(20);
+}
+
+fn compare_mixed_graph(rounds: usize) {
+    use std::collections::BTreeMap;
+    use std::fmt::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let entry = root.join("main.fl");
+    let dep = root.join("dep.fl");
+    let foreign = root.join("sdk.ts");
+    let sdk = "export function inc(x: number): number { return x + 1; }";
+    fs::write(&foreign, sdk).unwrap();
+    let mut imports =
+        String::from("import trusted { inc } from \"./sdk\"\nimport { value } from \"./dep\"\n");
+    let mut sum = String::from("value()");
+    for i in 0..16 {
+        fs::write(
+            root.join(format!("n{i}.fl")),
+            format!("export let n{i}() -> number = {{ {i} }}\n"),
+        )
+        .unwrap();
+        writeln!(imports, "import {{ n{i} }} from \"./n{i}\"").unwrap();
+        write!(sum, " + n{i}()").unwrap();
+    }
+    let mut timings = BTreeMap::<_, Vec<_>>::new();
+    let mut compare = |case, compiler: Option<&PackageCompiler>, input: &str, errors| {
+        let t = Instant::now();
+        let fresh;
+        let project = match compiler {
+            Some(p) => p,
+            None => {
+                fresh = PackageCompiler::new(root.into()).with_cache(root.join("cache"));
+                &fresh
+            }
+        };
+        let actual = project.compile_file(&entry, input.into());
+        timings
+            .entry(case)
+            .or_default()
+            .push(t.elapsed().as_micros());
+        let clean = PackageCompiler::new(root.into()).compile_file(&entry, input.into());
+        assert_eq!(
+            actual.has_errors(),
+            errors,
+            "{case}: {:?}",
+            actual.diagnostics
+        );
+        assert_eq!(actual.dependencies, clean.dependencies, "{case}");
+        assert_eq!(
+            (actual.code, actual.dts, actual.diagnostics),
+            (clean.code, clean.dts, clean.diagnostics),
+            "{case}"
+        );
+    };
+    for round in 0..rounds {
+        let source = format!("{imports}export let run() -> number = {{ inc({round}) + {sum} }}\n");
+        fs::write(&dep, NUMBER).unwrap();
+        compare("cold", None, &source, false);
+        let revision = PackageCompiler::new(root.into()).in_revision();
+        revision.compile_file(&entry, source.replace("inc(", "inc(1 + "));
+        compare("edit", Some(&revision), &source, false);
+        drop(revision);
+        let disk = PackageCompiler::new(root.into());
+        compare("prime", Some(&disk), &source, false);
+        fs::write(&dep, STRING).unwrap();
+        compare("export", Some(&disk), &source, true);
+        fs::remove_file(&dep).unwrap();
+        compare("delete", Some(&disk), &source, true);
+        fs::write(&dep, NUMBER).unwrap();
+        fs::write(
+            &foreign,
+            sdk.replace("number", "string").replace("x + 1", "x"),
+        )
+        .unwrap();
+        compare("foreign", Some(&disk), &source, true);
+        fs::write(&foreign, sdk).unwrap();
+        fs::write(
+            root.join("tsconfig.json"),
+            format!(
+                "{{\"compilerOptions\":{{\"strict\":{},\"types\":[]}}}}",
+                round % 2 == 0
+            ),
+        )
+        .unwrap();
+        compare("config", None, &source, false);
+        fs::write(root.join("bun.lock"), format!(r#"{{"lockfileVersion":1,"workspaces":{{"":{{"name":"mixed-{round}"}}}},"packages":{{}}}}"#)).unwrap();
+        compare("lock", None, &source, false);
+    }
+    if rounds == 1 {
+        return;
+    }
+    for (name, mut samples) in timings {
+        samples.sort_unstable();
+        eprintln!(
+            "{name} n={} p50={}us p95={}us",
+            samples.len(),
+            samples[rounds.div_ceil(2) - 1],
+            samples[(rounds * 95).div_ceil(100) - 1]
+        );
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(status) = fs::read_to_string("/proc/self/status") {
+        eprintln!(
+            "{}",
+            status
+                .lines()
+                .find(|line| line.starts_with("VmHWM:"))
+                .unwrap()
+        );
+    }
+}
+
 #[test]
 #[ignore = "manual task 10 microprofile; no wall-clock assertions"]
 fn profile_revision() {
