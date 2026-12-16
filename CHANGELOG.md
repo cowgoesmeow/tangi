@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.3.0-privfloe.3`
+
+- Preserve local React state across compatible Floe edits in Vite React and TanStack Start starters. Existing projects can include `.fl` in the React plugin filter: `react({ include: /\.(?:[jt]sx?|fl)$/ })`.
+
 ### Private fork release `0.3.0-privfloe.2`
 
 - JavaScript builds and watch now write `src/index.fl` to `dist/index.js`, `dist/index.d.ts` and `dist/index.js.map` with `--emit js --out-dir dist`. Nested directories are preserved. TypeScript output still mirrors the project tree.
