@@ -11,8 +11,6 @@ use oxc_parser::Parser;
 use oxc_span::SourceType;
 use std::collections::HashMap;
 
-const FLOE_MODULE: &str = "./floe/vite.ts";
-
 #[derive(Default)]
 struct Names {
     bindings: HashMap<String, usize>,
@@ -54,11 +52,20 @@ fn callee_name<'a>(call: &'a CallExpression<'_>) -> Option<&'a str> {
 
 /// Plan byte insertions only: the existing configuration is never printed or reformatted.
 pub(super) fn integrate(source: &str, tanstack: bool) -> Result<String> {
+    install(source, "vite", "./floe/vite.ts", Some(tanstack))
+}
+
+pub(super) fn install(
+    source: &str,
+    tool: &str,
+    plugin: &str,
+    starter: Option<bool>,
+) -> Result<String> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
     ensure!(
         parsed.errors.is_empty(),
-        "cannot integrate an invalid Vite configuration"
+        "cannot integrate an invalid {tool} configuration"
     );
     let program = &parsed.program;
     let mut names = Names::default();
@@ -68,8 +75,12 @@ pub(super) fn integrate(source: &str, tanstack: bool) -> Result<String> {
         react,
         start,
         floe_import,
-    } = imports(program, &names, tanstack)?;
-    let plugins = plugin_array(program, &names, define)?;
+    } = imports(program, &names, tool, plugin, starter)?;
+    let (position, plugins) = plugin_array(program, &names, define)?;
+    ensure!(
+        plugins.is_some() || starter.is_none(),
+        "expected a static plugins array"
+    );
     let floe_calls = validate_plugins(plugins, &names, react, start, floe_import)?;
     if floe_import && floe_calls == 1 {
         return Ok(source.to_owned());
@@ -82,7 +93,11 @@ pub(super) fn integrate(source: &str, tanstack: bool) -> Result<String> {
     };
     let mut result = source.to_owned();
     if floe_calls == 0 {
-        result.insert_str(plugins.span.start as usize + 1, "floe(), ");
+        if let Some(array) = plugins {
+            result.insert_str(array.span.start as usize + 1, "floe(), ");
+        } else {
+            result.insert_str(position, "plugins: [floe()], ");
+        }
     }
     if !floe_import {
         // Insert before the first statement, leaving a hashbang and leading comments intact.
@@ -90,22 +105,25 @@ pub(super) fn integrate(source: &str, tanstack: bool) -> Result<String> {
             use oxc_span::GetSpan;
             statement.span().start as usize
         });
-        result.insert_str(
-            position,
-            &format!("import floe from './floe/vite.ts'{newline}"),
-        );
+        result.insert_str(position, &format!("import floe from '{plugin}'{newline}"));
     }
     Ok(result)
 }
 
 struct Imports<'a> {
     define: &'a str,
-    react: &'a str,
+    react: Option<&'a str>,
     start: Option<&'a str>,
     floe_import: bool,
 }
 
-fn imports<'a>(program: &'a Program<'_>, names: &Names, tanstack: bool) -> Result<Imports<'a>> {
+fn imports<'a>(
+    program: &'a Program<'_>,
+    names: &Names,
+    tool: &str,
+    plugin: &str,
+    starter: Option<bool>,
+) -> Result<Imports<'a>> {
     let mut define = None;
     let mut react = None;
     let mut start = None;
@@ -115,10 +133,19 @@ fn imports<'a>(program: &'a Program<'_>, names: &Names, tanstack: bool) -> Resul
             continue;
         };
         let module = import.source.value.as_str();
-        let is_floe = matches!(module, "./floe/vite" | "./floe/vite.ts" | "./floe/vite.js");
+        ensure!(
+            !matches!(
+                module,
+                "@floeorg/vite-plugin" | "@floeorg/bun-plugin" | "@floeorg/rolldown-plugin"
+            ),
+            "existing Floe plugin import"
+        );
+        let is_floe = module.starts_with("./floe/")
+            && module.trim_end_matches(".js").trim_end_matches(".ts")
+                == plugin.trim_end_matches(".ts");
         if is_floe {
             ensure!(
-                !floe_import && module == FLOE_MODULE,
+                !floe_import && module == plugin,
                 "conflicting or duplicate Floe import"
             );
             let Some(specifiers) = &import.specifiers else {
@@ -145,16 +172,16 @@ fn imports<'a>(program: &'a Program<'_>, names: &Names, tanstack: bool) -> Resul
                 ImportDeclarationSpecifier::ImportSpecifier(spec)
                     if spec.import_kind == ImportOrExportKind::Value =>
                 {
-                    let slot =
-                        if module == "vite" && imported_name(&spec.imported) == "defineConfig" {
-                            Some(&mut define)
-                        } else if module == "@tanstack/react-start/plugin/vite"
-                            && imported_name(&spec.imported) == "tanstackStart"
-                        {
-                            Some(&mut start)
-                        } else {
-                            None
-                        };
+                    let slot = if module == tool && imported_name(&spec.imported) == "defineConfig"
+                    {
+                        Some(&mut define)
+                    } else if module == "@tanstack/react-start/plugin/vite"
+                        && imported_name(&spec.imported) == "tanstackStart"
+                    {
+                        Some(&mut start)
+                    } else {
+                        None
+                    };
                     if let Some(slot) = slot {
                         ensure!(slot.is_none(), "duplicate framework/config import");
                         *slot = Some(spec.local.name.as_str());
@@ -171,13 +198,15 @@ fn imports<'a>(program: &'a Program<'_>, names: &Names, tanstack: bool) -> Resul
         }
     }
     let define =
-        define.ok_or_else(|| anyhow::anyhow!("expected defineConfig imported from vite"))?;
-    let react = react.ok_or_else(|| anyhow::anyhow!("expected an official Vite React plugin"))?;
-    ensure!(
-        start.is_some() == tanstack,
-        "template does not match TanStack Start plugin configuration"
-    );
-    for name in [Some(define), Some(react), start].into_iter().flatten() {
+        define.ok_or_else(|| anyhow::anyhow!("expected defineConfig imported from {tool}"))?;
+    if let Some(tanstack) = starter {
+        ensure!(react.is_some(), "expected an official Vite React plugin");
+        ensure!(
+            start.is_some() == tanstack,
+            "template does not match TanStack Start plugin configuration"
+        );
+    }
+    for name in [Some(define), react, start].into_iter().flatten() {
         ensure!(
             name != "floe" && names.bindings.get(name) == Some(&1),
             "conflicting or shadowed plugin/config binding: {name}"
@@ -199,7 +228,7 @@ fn plugin_array<'a>(
     program: &'a Program<'a>,
     names: &Names,
     define: &str,
-) -> Result<&'a ArrayExpression<'a>> {
+) -> Result<(usize, Option<&'a ArrayExpression<'a>>)> {
     let exports: Vec<_> = program
         .body
         .iter()
@@ -213,7 +242,7 @@ fn plugin_array<'a>(
         .collect();
     ensure!(
         exports.len() == 1,
-        "expected one default Vite configuration export"
+        "expected one default configuration export"
     );
     let call = match &exports[0].declaration {
         ExportDefaultDeclarationKind::CallExpression(call) => call.as_ref(),
@@ -250,12 +279,12 @@ fn plugin_array<'a>(
         "expected one static defineConfig call"
     );
     let Argument::ObjectExpression(config) = &call.arguments[0] else {
-        bail!("dynamic Vite configurations are unsupported")
+        bail!("dynamic configurations are unsupported")
     };
     let mut plugins = None;
     for property in &config.properties {
         let ObjectPropertyKind::ObjectProperty(property) = property else {
-            bail!("spread Vite configurations are unsupported")
+            bail!("spread configurations are unsupported")
         };
         ensure!(
             !property.computed,
@@ -277,19 +306,18 @@ fn plugin_array<'a>(
             plugins = Some(array.as_ref());
         }
     }
-    let plugins = plugins.ok_or_else(|| anyhow::anyhow!("expected a static plugins array"))?;
-    Ok(plugins)
+    Ok((config.span.start as usize + 1, plugins))
 }
 
 fn validate_plugins(
-    plugins: &ArrayExpression<'_>,
+    plugins: Option<&ArrayExpression<'_>>,
     names: &Names,
-    react: &str,
+    react: Option<&str>,
     start: Option<&str>,
     floe_import: bool,
 ) -> Result<usize> {
     let mut plugin_names = HashMap::<&str, usize>::new();
-    for element in &plugins.elements {
+    for element in plugins.into_iter().flat_map(|array| &array.elements) {
         let ArrayExpressionElement::CallExpression(call) = element else {
             bail!("dynamic plugin array entries are unsupported")
         };
@@ -302,10 +330,12 @@ fn validate_plugins(
             );
         }
     }
-    ensure!(
-        plugin_names.get(react) == Some(&1),
-        "expected exactly one React plugin in plugins"
-    );
+    if let Some(react) = react {
+        ensure!(
+            plugin_names.get(react) == Some(&1),
+            "expected exactly one React plugin in plugins"
+        );
+    }
     if let Some(start) = start {
         ensure!(
             plugin_names.get(start) == Some(&1),

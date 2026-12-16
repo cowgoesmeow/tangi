@@ -29,6 +29,68 @@ fn run(root: &Path, args: &[&str], success: bool) -> Output {
 }
 
 #[test]
+fn combined_tools_preflight_all_configs_and_share_plugins() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = r#"{"scripts":{"build":"keep"}}"#;
+    fs::write(root.join("package.json"), manifest).unwrap();
+    let vite = "import {defineConfig as config} from 'vite'\r\nexport default config({/*keep*/base:'/app/'})\r\n";
+    fs::write(root.join("vite.config.mts"), vite).unwrap();
+    let bunup = root.join("bunup.config.ts");
+    fs::write(&bunup, "export default makeConfig()").unwrap();
+    let args = [
+        "add",
+        "bun",
+        "bun-build",
+        "vite",
+        "tsdown",
+        "bunup",
+        "esbuild",
+        "bun",
+    ];
+    run(root, &args, false);
+    assert!(!root.join("floe").exists());
+    assert_eq!(
+        fs::read_to_string(root.join("vite.config.mts")).unwrap(),
+        vite
+    );
+    fs::remove_file(bunup).unwrap();
+    let mut preview = args.to_vec();
+    preview.push("--dry-run");
+    run(root, &preview, true);
+    assert!(!root.join("floe").exists());
+    run(root, &args, true);
+    let second = run(root, &args, true);
+    assert!(String::from_utf8_lossy(&second.stdout).contains("already configured"));
+    assert_eq!(
+        fs::read_to_string(root.join("package.json")).unwrap(),
+        manifest
+    );
+    let result = fs::read_to_string(root.join("vite.config.mts")).unwrap();
+    assert!(result.contains("plugins: [floe()], /*keep*/base:'/app/'"));
+    assert!(!root.join("vite.config.ts").exists());
+    fs::write(root.join("floe/bun.ts"), "mine").unwrap();
+    run(root, &["add", "bunup"], false);
+    assert_eq!(
+        fs::read_to_string(root.join("floe/bun.ts")).unwrap(),
+        "mine"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn tool_setup_refuses_links_including_dangling_outputs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::create_dir(root.join("floe")).unwrap();
+    std::os::unix::fs::symlink("../victim", root.join("floe/preload.ts")).unwrap();
+    run(root, &["add", "bun"], false);
+    assert!(!root.join("victim").exists());
+    assert!(!root.join("floe/core.ts").exists());
+}
+
+#[test]
 fn package_init_preserves_edits_and_rejects_unrelated_directories() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

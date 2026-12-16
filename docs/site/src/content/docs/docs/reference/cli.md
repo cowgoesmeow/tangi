@@ -162,6 +162,31 @@ floe init my-app --template react  # create-vite@9.4.1
 floe init my-site --template tanstack  # @tanstack/cli@0.72.16, blank Start app
 ```
 
+#### Build tools
+
+Run `floe add` in the package containing `package.json`. Choose only the tools you use. This example starts with an ESM library containing `src/index.fl`:
+
+```bash
+bun add -d tsdown rolldown bunup esbuild
+floe add bun bun-build esbuild tsdown bunup --dry-run
+floe add bun bun-build esbuild tsdown bunup
+bun --preload ./floe/preload.ts ./src/index.fl
+bun floe/bun-build.ts             # dist/bun
+bun floe/esbuild-build.ts         # dist/esbuild
+bun run tsdown                    # dist/tsdown
+bun run bunup                     # dist/bunup
+```
+
+The Bun and esbuild scripts take an optional entry path. The preload enables `.fl` imports without changing `bunfig.toml`. Bunup uses the native Bun plugin, not esbuild. tsdown uses the Rolldown plugin. Use `bun run tsdown --watch` or `bun run bunup --watch` while editing. Bunup watches the entry directory; restart for changes outside it. Bun runtime caches imports; rerun the process for fresh modules.
+
+For an existing Vite app, use `floe add vite`, then `bun run vite` or `bun run vite build`. This does not require React or change your UI. New Vite configurations output to `dist/vite`. Keep your existing app entry (normally `index.html`). The React starters below already include Vite integration.
+
+The CLI embeds matching development plugins under `floe/`. It never installs dependencies, changes your build scripts for these tool targets or overwrites edited adapters. Existing Vite, tsdown and Bunup configs must use an imported `defineConfig` with a static object and, if present, a static array of plugin calls. Unsupported configs stop the whole plan before any writes. Repeating the same command makes no further changes.
+
+**Publishing a typed library:** bundle source directly for development, or run `floe build src --emit js --out-dir release` once and bundle `release/src/index.js` for distribution. Point the package’s `types` export at `./release/src/index.d.ts` and `import` at the bundled ESM file. Include the declaration graph in the pack. The generated tsdown and Bunup configs disable their declaration generators because they cannot infer Floe declarations. Do not run both a source plugin and a separate Floe prebuild on the same entry.
+
+#### React starters
+
 For an existing React 19 TypeScript starter, run **one** of these in the app root. `add` uses the app's dependencies and never installs packages. Both commands accept `--dry-run` without writing or installing.
 
 ```bash

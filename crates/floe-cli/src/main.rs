@@ -82,6 +82,9 @@ enum Command {
         /// Return one bundler module and its dependencies as JSON, without writing files
         #[arg(long, conflicts_with_all = ["emit_stdout", "out_dir", "emit"])]
         module_json: bool,
+        /// Resolve linked sources in the emitted module for runtimes without resolver hooks
+        #[arg(long, requires = "module_json")]
+        resolve_imports: bool,
         /// Emit bundler TypeScript or ESM with declarations and source maps
         #[arg(long, value_enum, default_value_t = Emit::Ts)]
         emit: Emit,
@@ -116,10 +119,10 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Integrate Floe into a React 19 app in the current directory
+    /// Integrate one or more build tools or a React 19 starter without installing packages
     Add {
-        #[arg(value_enum)]
-        template: scaffold::Framework,
+        #[arg(value_enum, required=true, num_args=1..)]
+        targets: Vec<scaffold::Target>,
         /// Validate configuration and list changes without writing or installing
         #[arg(long)]
         dry_run: bool,
@@ -150,11 +153,12 @@ fn main() -> Result<()> {
             out_dir,
             emit_stdout,
             module_json,
+            resolve_imports,
             emit,
             backend: _,
         } => {
             if module_json {
-                return cmd_module(&path);
+                return cmd_module(&path, resolve_imports);
             }
             if emit == Emit::Js && (emit_stdout || path.as_os_str() == "-") {
                 bail!("--emit js requires a filesystem input and output directory");
@@ -182,7 +186,7 @@ fn main() -> Result<()> {
             workspace,
             dry_run,
         ),
-        Command::Add { template, dry_run } => scaffold::add(template, dry_run),
+        Command::Add { targets, dry_run } => scaffold::add(&targets, dry_run),
         Command::Lsp => {
             tokio::runtime::Runtime::new()?.block_on(floe_lsp::run_lsp());
             Ok(())
@@ -210,7 +214,7 @@ fn check_output(path: &Path, output: CompiledFile) -> Result<CompiledFile> {
 
 // ── Build (file -> stdout) ────────────────────────────────────────
 
-fn cmd_module(path: &Path) -> Result<()> {
+fn cmd_module(path: &Path, resolve_imports: bool) -> Result<()> {
     let root = current_working_dir()?;
     let path = path.canonicalize()?;
     // A module request is read-only. Vite may load sibling sources but not
@@ -223,7 +227,7 @@ fn cmd_module(path: &Path) -> Result<()> {
     }
     let compiler = PackageCompiler::new(source_project(&path));
     let mut module = compile_checked(&compiler, &path, read_fl_file(&path)?)?;
-    let resolutions = emit::bundler_imports(&path, &mut module.code, &compiler)?;
+    let resolutions = emit::bundler_imports(&path, &mut module.code, &compiler, resolve_imports)?;
     let mut dependencies: Vec<_> = module.dependencies.into_iter().collect();
     dependencies.sort_unstable();
     serde_json::to_writer(

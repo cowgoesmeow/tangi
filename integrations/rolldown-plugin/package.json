@@ -1,0 +1,31 @@
+{
+  "name": "@floeorg/rolldown-plugin",
+  "version": "0.2.0-privfloe.1",
+  "description": "Rolldown and tsdown plugin for Floe - resolves and compiles .fl imports",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc",
+    "test": "bun run smoke.ts",
+    "prepublishOnly": "bun run build"
+  },
+  "keywords": ["floe", "rolldown", "rolldown-plugin", "tsdown"],
+  "license": "MIT",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/floeorg/floe.git",
+    "directory": "integrations/rolldown-plugin"
+  },
+  "homepage": "https://github.com/floeorg/floe",
+  "peerDependencies": { "rolldown": ">=1.0.0" },
+  "dependencies": { "@floeorg/core": "workspace:*" },
+  "devDependencies": {
+    "@types/node": "^25.9.5",
+    "rolldown": "^1.0.0",
+    "tsdown": "^0.23.9",
+    "typescript": "^6.0.3"
+  }
+}
