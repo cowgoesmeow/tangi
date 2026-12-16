@@ -303,7 +303,7 @@ fn js_watch_keeps_the_last_graph_then_replaces_maps_and_prunes() {
         "other.d.ts",
         "other.js.map",
     ];
-    let snapshot = || names.map(|name| fs::read(root.join("dist/src").join(name)).ok());
+    let snapshot = || names.map(|name| fs::read(root.join("dist").join(name)).ok());
     let before = snapshot();
     assert!(before.iter().all(Option::is_some));
     fs::write(&main, "export let run() -> number = { \"no\" }\n").unwrap();
@@ -330,7 +330,7 @@ fn js_watch_keeps_the_last_graph_then_replaces_maps_and_prunes() {
     assert!(clean.status.success(), "{clean:?}");
     assert_eq!(
         after,
-        names.map(|name| fs::read(root.join("clean/src").join(name)).ok())
+        names.map(|name| fs::read(root.join("clean").join(name)).ok())
     );
 }
 
@@ -429,10 +429,10 @@ fn no_path_watch_uses_package_settings_and_recovers_in_its_startup_scope() {
     fs::write(&main, "export let run() -> number = { 1 }\n").unwrap();
     let watch = Watch::with_args(&root.join("tools/nested"), &["watch"]);
     let names = ["main.js", "main.d.ts", "main.js.map"];
-    let snapshot = || names.map(|name| fs::read(root.join("dist/lib").join(name)).ok());
+    let snapshot = || names.map(|name| fs::read(root.join("dist").join(name)).ok());
     let before = snapshot();
     assert!(before.iter().all(Option::is_some));
-    assert!(!root.join("dist/lib/child/bad.js").exists());
+    assert!(!root.join("dist/child/bad.js").exists());
     fs::write(&main, invalid).unwrap();
     watch.until("watch build failed");
     assert_eq!(snapshot(), before);
@@ -482,4 +482,71 @@ fn no_path_check_watch_resolves_package_root_and_recovers_without_emitting() {
     watch.until("watch check complete");
     assert!(!root.join("app/.floe").exists());
     assert!(!root.join("app/tools/nested/.floe").exists());
+}
+
+#[test]
+fn js_watch_transitive_root_escape_keeps_last_output_and_recovers() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::create_dir(root.join("shared")).unwrap();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::write(
+        root.join("src/main.fl"),
+        "import { value } from \"./api\"\nexport let run() -> number = { value() }\n",
+    )
+    .unwrap();
+    let api = root.join("src/api.fl");
+    let valid = "export let value() -> number = { 1 }\n";
+    fs::write(&api, valid).unwrap();
+    fs::write(root.join("shared/value.fl"), valid).unwrap();
+    let watch = Watch::with_args(root, &["watch", "src", "--emit", "js"]);
+    let output = root.join(".floe/main.js");
+    let before = fs::read(&output).unwrap();
+    fs::write(
+        &api,
+        "import { value as shared } from \"../shared/value\"\nexport let value() -> number = { shared() }\n",
+    )
+    .unwrap();
+    watch.until("watch build failed");
+    assert_eq!(fs::read(&output).unwrap(), before);
+    assert!(!root.join(".floe/shared/value.js").exists());
+    fs::write(&api, "export let value() -> number = { 2 }\n").unwrap();
+    watch.rebuilt();
+    assert!(output.is_file());
+    assert!(
+        fs::read_to_string(root.join(".floe/api.js"))
+            .unwrap()
+            .contains('2')
+    );
+}
+
+#[test]
+fn js_single_file_watch_respects_explicit_root_for_edits_and_deletion() {
+    use std::fs;
+    for (root_args, path) in [
+        (Vec::<&str>::new(), ".floe/main.js"),
+        (vec!["--root-dir", "."], ".floe/src/main.js"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("package.json"), "{}").unwrap();
+        let source = root.join("src/main.fl");
+        fs::write(&source, "export let value() -> number = { 1 }\n").unwrap();
+        let mut args = vec!["watch", "src/main.fl", "--emit", "js"];
+        args.extend(root_args);
+        let watch = Watch::with_args(root, &args);
+        let output = root.join(path);
+        let before = fs::read(&output).unwrap();
+        fs::write(&source, "export let value() -> number = { 2 }\n").unwrap();
+        watch.rebuilt();
+        assert_ne!(fs::read(&output).unwrap(), before);
+        fs::remove_file(source).unwrap();
+        watch.rebuilt();
+        assert!(!output.exists());
+        assert!(!output.with_extension("d.ts").exists());
+        assert!(!output.with_extension("js.map").exists());
+    }
 }

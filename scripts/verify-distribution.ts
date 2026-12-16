@@ -141,15 +141,15 @@ try {
   build();
   const library = join(app, "lib");
   const manifest = json(library, ".floe-manifest.json");
-  for (const suffix of [".js", ".js.map", ".d.ts"]) assert(Object.hasOwn(manifest.files, "src/main" + suffix));
-  assert(json(library, "src/main.js.map").mappings.length > 0);
+  for (const suffix of [".js", ".js.map", ".d.ts"]) assert(Object.hasOwn(manifest.files, "main" + suffix));
+  assert(json(library, "main.js.map").mappings.length > 0);
   rmSync(library, { recursive: true });
   build();
   assert.deepEqual(json(library, ".floe-manifest.json"), manifest);
   write(library, "package.json", JSON.stringify({ name: "built-math", version: "1.0.0", type: "module",
-    dependencies: { "@example/scale": "1.0.0" }, files: ["src"], exports: {
-      ".": { types: "./src/main.d.ts", import: "./src/main.js" },
-      "./math": { types: "./src/math.d.ts", import: "./src/math.js" },
+    dependencies: { "@example/scale": "1.0.0" }, files: ["*.js", "*.js.map", "*.d.ts"], exports: {
+      ".": { types: "./main.d.ts", import: "./main.js" },
+      "./math": { types: "./math.d.ts", import: "./math.js" },
     } }));
   const tarball = join(sandbox, "math.tgz");
   run(library, bun, "pm", "pack", "--filename", tarball);
@@ -160,10 +160,11 @@ try {
   install(consumer);
   assert(!existsSync(join(consumer, "node_modules/@floeorg")));
   const installed = join(consumer, "node_modules/built-math");
+  assert(!existsSync(join(installed, ".floe-manifest.json")));
   for (const module of ["main", "math"]) {
-    const map = json(installed, "src/" + module + ".js.map");
+    const map = json(installed, module + ".js.map");
     assert(map.mappings && map.sources.some((path: string) => path.endsWith(module + ".fl")));
-    assert(!existsSync(join(installed, "src/" + module + ".fl")));
+    assert(!existsSync(join(installed, module + ".fl")));
   }
   const body = 'import { answer } from "built-math"; import { inc } from "built-math/math"; console.log(inc(answer()));';
   write(consumer, "main.mjs", body);
