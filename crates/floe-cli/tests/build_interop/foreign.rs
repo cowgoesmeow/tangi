@@ -54,6 +54,39 @@ fn foreign_overload_failures_are_reported_on_floe_source() {
 }
 
 #[test]
+fn foreign_records_with_methods_keep_checked_fields() {
+    let sdk = r#"export interface Person { label: string; greet(): string }
+export function read(): Person {
+    return { label: "Ada", greet() { return this.label; } };
+}"#;
+    let source = r#"import trusted { read } from "./sdk"
+export let direct() -> string = { read().label }
+export let bound() -> string = {
+    let person = read()
+    person.label
+}
+export let greeting() -> string = { read().greet() }"#;
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(
+        run_checked(
+            dir.path(),
+            "import {direct,bound,greeting} from './main'; console.log(direct(),bound(),greeting());"
+        )
+        .trim(),
+        "Ada Ada Ada"
+    );
+    for (body, codes) in [
+        ("bad() = { read().missing }", &["E021", "E059"][..]),
+        ("bad() -> number = { read().label }", &["E001"]),
+    ] {
+        let invalid = format!("import trusted {{ read }} from \"./sdk\"\nexport let {body}");
+        let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
+        rejected(dir.path(), "main.fl", codes);
+    }
+}
+
+#[test]
 fn fluent_generic_methods_keep_their_own_receiver_and_check_results() {
     let sdk = r#"
         interface Reader<T> { next(): Reader<T>; get(): T; unchecked(): unknown }

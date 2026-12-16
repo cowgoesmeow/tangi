@@ -142,23 +142,12 @@ impl ForeignType<'_> {
         let signatures = snapshot.query("getSignaturesOfType", json!({"type":self.id,"kind":0}))?;
         let properties = snapshot.query("getPropertiesOfType", params)?;
         let fields = properties.as_array().ok_or("TSRS: missing object fields")?;
-        // An instance with methods is a foreign API, not a Floe record. Keep its
-        // nominal identity; each invocation has its own resolved signature.
-        const METHOD: u64 = 1 << 13;
-        if (!fields.is_empty() && signatures.as_array().is_some_and(|s| !s.is_empty()))
-            || fields.iter().any(|field| {
-                field["flags"]
-                    .as_u64()
-                    .is_some_and(|flags| flags & METHOD != 0)
-            })
+        // A callable with properties cannot be represented as a Floe record.
+        if !fields.is_empty()
+            && signatures.as_array().is_some_and(|s| !s.is_empty())
+            && let Some(ty) = self.nominal_type()?
         {
-            let display = snapshot.query("typeToString", json!({"type":self.id,"flags":0}))?;
-            if let Some(name) = display
-                .as_str()
-                .filter(|s| s.starts_with(char::is_alphabetic))
-            {
-                return Ok(TsType::Named(name.into()));
-            }
+            return Ok(ty);
         }
         match signatures
             .as_array()
@@ -194,6 +183,42 @@ impl ForeignType<'_> {
                 );
             }
         }
+        // Prefer a structural result even when a record also declares methods.
+        // Recursive builders can still use per-call signatures. Discard frames
+        // left by a failed projection, but keep the work charged to the budget.
+        let depth = stack.len();
+        let record = self.record(fields, stack, remaining);
+        const METHOD: u64 = 1 << 13;
+        if record.is_err()
+            && fields.iter().any(|field| {
+                field["flags"]
+                    .as_u64()
+                    .is_some_and(|flags| flags & METHOD != 0)
+            })
+            && let Some(ty) = self.nominal_type()?
+        {
+            stack.truncate(depth);
+            return Ok(ty);
+        }
+        record
+    }
+
+    fn nominal_type(&self) -> Result<Option<TsType>, String> {
+        let display = self
+            .snapshot
+            .query("typeToString", json!({"type":self.id,"flags":0}))?;
+        Ok(display
+            .as_str()
+            .filter(|s| s.starts_with(char::is_alphabetic))
+            .map(|name| TsType::Named(name.into())))
+    }
+
+    fn record(
+        &self,
+        fields: &[serde_json::Value],
+        stack: &mut Vec<u64>,
+        remaining: &mut usize,
+    ) -> Result<TsType, String> {
         if fields.is_empty() || fields.len() > *remaining {
             return Err(
                 "opaque or oversized object; select a member or use a typed wrapper".into(),
@@ -202,7 +227,8 @@ impl ForeignType<'_> {
         let mut result = Vec::with_capacity(fields.len());
         for field in fields {
             let name = field["name"].as_str().ok_or("TSRS: missing field name")?;
-            let ty = snapshot
+            let ty = self
+                .snapshot
                 .symbol_type(&field["reference"])?
                 .materialize(stack, remaining)?;
             let optional = super::number(field, "flags")? & (1 << 24) != 0;
