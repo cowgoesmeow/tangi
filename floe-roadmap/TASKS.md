@@ -1,6 +1,6 @@
 # Phase 9 tasks — Developer experience and ecosystem integration
 
-**37 · Editor experience is in [PR #9](https://github.com/cowgoesmeow/privfloe/pull/9).** Next: 38 · Project defaults and doctor. [Draft release #3](https://github.com/cowgoesmeow/privfloe/pull/3) · [Roadmap](README.md) · [Previous tasks](STABILIZATION.md)
+**38 · Project defaults and doctor is in [PR #10](https://github.com/cowgoesmeow/privfloe/pull/10).** Next: 39 · Optional formatting and lint integration. [Draft release #3](https://github.com/cowgoesmeow/privfloe/pull/3) · [Roadmap](README.md) · [Previous tasks](STABILIZATION.md)
 
 Each section is one PR against `dev`. Commands are proposed interfaces. Check items only after local verification; record the PR, revision, checks and any limitations under the section. Keep the existing [release checks](04-verification.md) green. Do not enable hosted CI.
 
@@ -103,14 +103,16 @@ Verified `bun run verify:tools` with both debug and installed release CLIs, six 
 - [x] Exercise cross-language definitions, workspace auto-imports, contextual completion, generic signatures, TS documentation hovers, JSX attributes, references and safe rename.
 - [x] Verify diagnostic parity, Unicode ranges, unsaved edits, recovery and comment-preserving format-on-save in LSP fixtures and an editor smoke test.
 
-[PR #9 → dev](https://github.com/cowgoesmeow/privfloe/pull/9) · `afaba677`. Verified 378 LSP cases, 282 focused Rust tests including the linked TypeScript oracle, strict Clippy, formatting and three example builds. Replay with the built CLI on PATH: `nvim --headless -u NONE -i NONE -l scripts/verify-editor.lua`. Auto-imports enumerate concrete package exports, not wildcard subpaths. Rename follows open Floe buffers and refuses possible capture or changes to foreign exports.
+[PR #9 merged into dev](https://github.com/cowgoesmeow/privfloe/pull/9) · `dab7a8e3`. Verified 378 LSP cases, 282 focused Rust tests including the linked TypeScript oracle, strict Clippy, formatting and three example builds. Replay with the built CLI on PATH: `nvim --headless -u NONE -i NONE -l scripts/verify-editor.lua`. Auto-imports enumerate concrete package exports, not wildcard subpaths. Rename follows open Floe buffers and refuses possible capture or changes to foreign exports.
 
 ## 38 Project defaults and doctor
 
 **P1 · No mandatory configuration file.**
 
-- [ ] Resolve no-argument build, check, watch and test from package boundaries. Define precedence for CLI flags, optional `package.json` Floe settings (`source`, `outDir`, `emit`), tsconfig and defaults.
-- [ ] Implement read-only `floe doctor` reporting version, roots, workspace membership, resolution failures, conflicting settings and missing integrations. Verify nested and misconfigured projects.
+- [x] Resolve no-argument build, check, watch and test from package boundaries. Define precedence for CLI flags, optional `package.json` Floe settings (`source`, `outDir`, `emit`), tsconfig and defaults.
+- [x] Implement read-only `floe doctor` reporting version, roots, workspace membership, resolution failures, conflicting settings and missing integrations. Verify nested and misconfigured projects.
+
+[PR #10 → dev](https://github.com/cowgoesmeow/privfloe/pull/10) · `457c04c2`. Verified 128 focused Rust tests, strict Clippy, formatting and three example builds. Replayed `floe doctor` and pathless commands in fresh standalone and nested workspace projects; a non-member failed without writes. Explicit inputs remain cwd-relative, `tsc` output is independent, and watch selects its scope and output settings at startup.
 
 ## 39 Optional formatting and lint integration
 
