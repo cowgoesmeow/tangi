@@ -9,6 +9,27 @@ import trusted {
     honoValue,
 } from "./sdk"
 import trusted { stringWidth } from "bun"
+import trusted { z } from "zod"
+
+let userSchema = z.object({ label: z.string().trim().min(2), age: z.number() })
+
+export let userLabel(label: string, age: number) -> string = {
+    let user = userSchema.parse({ label: label, age: age })
+
+    user.label
+}
+
+export let email(input: string) -> string = {
+    let schema = z.string().min(3).email()
+
+    schema.parse(input)
+}
+
+export let validLabel(input: string) -> boolean = {
+    let schema = z.string().min(2)
+
+    schema.safeParse(input).success
+}
 
 export async let router(id: string) -> string = {
     routerPath(id) |> Promise.await

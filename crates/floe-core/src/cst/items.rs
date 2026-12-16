@@ -240,7 +240,10 @@ impl<'src> CstParser<'src> {
     /// - `{ for Type }` — import the for-block extension methods for Type
     ///   (needed for foreign-type inherent like `for Array<T>` or `for string`)
     fn parse_import_specifier_or_for(&mut self) {
-        if self.at(&TokenKind::For) {
+        if self.at(&TokenKind::For)
+            && self.peek_nth_non_trivia_kind(1)
+                != Some(TokenKind::Banned(crate::lexer::token::BannedKeyword::As))
+        {
             self.builder
                 .start_node(SyntaxKind::IMPORT_FOR_SPECIFIER.into());
             self.bump(); // `for`
@@ -255,11 +258,27 @@ impl<'src> CstParser<'src> {
     fn parse_import_specifier(&mut self) {
         self.builder.start_node(SyntaxKind::IMPORT_SPECIFIER.into());
         // `trusted foo` — per-specifier trusted
-        if self.at(&TokenKind::Trusted) && self.peek_is_ident() {
+        if self.at(&TokenKind::Trusted)
+            && self.peek_nth_non_trivia_kind(1).is_some_and(|kind| {
+                kind.can_name_member()
+                    && kind != TokenKind::Banned(crate::lexer::token::BannedKeyword::As)
+            })
+        {
             self.bump(); // trusted
             self.eat_trivia();
         }
-        self.expect_ident();
+        // The exported name is a property; only the local binding must be legal.
+        // Remap it to IDENT so lowering, formatting and symbol indexing retain it.
+        if self.peek_nth_non_trivia_kind(1)
+            == Some(TokenKind::Banned(crate::lexer::token::BannedKeyword::As))
+            && self
+                .current_kind()
+                .is_some_and(|kind| kind.can_name_property() || matches!(kind, TokenKind::Bool(_)))
+        {
+            self.bump_remap(SyntaxKind::IDENT);
+        } else {
+            self.expect_import_binding_name();
+        }
         self.eat_trivia();
 
         // Check for `as alias` — "as" is a banned keyword but used contextually here
@@ -268,10 +287,59 @@ impl<'src> CstParser<'src> {
         {
             self.bump();
             self.eat_trivia();
-            self.expect_ident();
+            self.expect_import_binding_name();
         }
 
         self.builder.finish_node();
+    }
+
+    fn expect_import_binding_name(&mut self) {
+        // These words remain lexer identifiers for contextual Floe syntax.
+        if matches!(
+            self.current_text(),
+            "default"
+                | "break"
+                | "case"
+                | "catch"
+                | "continue"
+                | "debugger"
+                | "delete"
+                | "do"
+                | "extends"
+                | "finally"
+                | "in"
+                | "instanceof"
+                | "new"
+                | "super"
+                | "switch"
+                | "this"
+                | "try"
+                | "var"
+                | "while"
+                | "with"
+                | "yield"
+                | "await"
+                | "implements"
+                | "interface"
+                | "package"
+                | "private"
+                | "protected"
+                | "public"
+                | "static"
+                | "true"
+                | "false"
+        ) {
+            self.error_kind(
+                &format!(
+                    "`{}` is reserved in JavaScript and cannot be an import binding; use a legal alias",
+                    self.current_text()
+                ),
+                crate::cst::CstErrorKind::ReservedWord,
+            );
+            self.bump();
+        } else {
+            self.expect_binding_name();
+        }
     }
 
     // ── Const Declaration ────────────────────────────────────────

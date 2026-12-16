@@ -918,11 +918,29 @@ mod tests {
 
     #[test]
     fn import_aliased() {
-        // "as" is a banned keyword but allowed contextually in imports
-        let parse = cst_parse("import { foo as f } from \"./module\"");
-        // Should have at most an error for "as" being banned, but still parses
-        let text = parse.syntax().text().to_string();
-        assert_eq!(text, "import { foo as f } from \"./module\"");
+        for source in [
+            "import { foo as f } from \"./module\"",
+            "import trusted { type } from \"arktype\"",
+            "import { type as arkType, default as factory, for as loop } from \"pkg\"",
+            "import { trusted type, trusted default as factory } from \"pkg\"",
+        ] {
+            assert_no_errors(source);
+            assert_lossless(source);
+        }
+    }
+
+    #[test]
+    fn import_rejects_reserved_local_bindings() {
+        for source in [
+            "import { default } from \"pkg\"",
+            "import { type as class } from \"pkg\"",
+            "import { default as let } from \"pkg\"",
+            "import { default as default } from \"pkg\"",
+            "import { await } from \"pkg\"",
+            "import { value as switch } from \"pkg\"",
+        ] {
+            assert!(!cst_parse(source).errors.is_empty(), "{source}");
+        }
     }
 
     // ── Exports ───────────────────────────────────────────────────

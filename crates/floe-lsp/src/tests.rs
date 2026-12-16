@@ -29,6 +29,44 @@ fn build_index(source: &str) -> SymbolIndex {
 }
 
 #[test]
+fn relative_ts_result_pattern_diagnostics_preserve_direct_import_semantics() {
+    use floe_core::interop::{DtsExport, TsType};
+    let source = r#"import { person } from "./person"
+let name() -> string = {
+    match person() {
+        Ok(p) -> p.name,
+        Err(_) -> "missing",
+    }
+}
+"#;
+    let mut inputs = ModuleInputs::default();
+    inputs.externs.dts_imports.insert(
+        "./person".into(),
+        vec![DtsExport {
+            name: "person".into(),
+            ts_type: TsType::Function {
+                params: vec![],
+                return_type: Box::new(TsType::Named("Person".into())),
+            },
+        }],
+    );
+    let analysed = analyse::analyse_module(source, inputs);
+    let errors: Vec<_> = analysed
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    for (diagnostic, pattern) in errors.iter().zip(["Ok(p)", "Err(_)"]) {
+        assert!(
+            diagnostic.message.contains("does not belong to type"),
+            "{diagnostic:?}"
+        );
+        assert_eq!(&source[diagnostic.span.start..diagnostic.span.end], pattern);
+    }
+}
+
+#[test]
 fn offset_to_position_first_line() {
     let source = "let x = 42";
     let pos = offset_to_position(source, 6);
@@ -120,6 +158,26 @@ fn banned_keyword_produces_parse_error() {
     let floe_diags = floe_diag::from_parse_errors(&errs);
     assert!(!floe_diags.is_empty());
     assert_eq!(floe_diags[0].severity, Severity::Error);
+}
+
+#[test]
+fn reserved_named_imports_index_local_names() {
+    let source = "import trusted { type, type as arkType, default as factory } from \"pkg\"\n\
+                  export let build() = { (type(\"string\"), arkType(\"number\"), factory()) }";
+    let index = build_index(source);
+    for name in ["type", "arkType", "factory"] {
+        let symbols = index.find_by_name(name);
+        assert_eq!(symbols.len(), 1, "{name}");
+        assert!(symbols[0].detail.contains("from \"pkg\""));
+    }
+    assert!(index.find_by_name("default").is_empty());
+    let errors = Parser::new("import { default as class } from \"pkg\"")
+        .parse_program()
+        .unwrap_err();
+    let diagnostics = floe_diag::from_parse_errors(&errors);
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.severity == Severity::Error && diagnostic.message.contains("class")
+    }));
 }
 
 #[test]
@@ -1385,6 +1443,37 @@ fn end_position_utf16_surrogate_pair_on_last_line() {
     // offsets must count code units, not chars.
     let pos = end_position("let s = \"𝕊\"");
     assert_eq!(pos, Position::new(0, 12));
+}
+
+#[test]
+fn fluent_method_hover_uses_the_instantiated_receiver() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("sdk.ts"),
+        r#"
+        interface Decoder<T> { min(n: number | { limit: number; metadata: unknown }): Decoder<T>; parse(input: unknown): T }
+        export declare function decoder<T>(example: T): Decoder<T>;
+    "#,
+    )
+    .unwrap();
+    let source = r#"import trusted { decoder } from "./sdk"
+export let read(input: string) -> string = {
+    let schema = decoder("example").min(2)
+    schema.parse(input)
+}"#;
+    let compiler = PackageCompiler::new(dir.path().to_owned());
+    let module = compiler
+        .analyse_parsed(
+            &dir.path().join("main.fl"),
+            Parser::new(source).parse_program().unwrap(),
+            |_| None,
+        )
+        .analysed;
+    assert!(module.diagnostics.is_empty(), "{:?}", module.diagnostics);
+    let (_, ty) =
+        find_enclosing_call_method_sig(&module.program, source.find("parse(").unwrap(), "parse")
+            .unwrap();
+    assert_eq!(ty, Type::String);
 }
 
 // ── Ambient cache fingerprint (#1431) ───────────────────────────

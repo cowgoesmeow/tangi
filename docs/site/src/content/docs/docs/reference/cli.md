@@ -9,11 +9,11 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.3.0-privfloe.2.tgz
+bun add -d ./linux-x64/cli-0.3.0-privfloe.3.tgz
 bunx --no-install floe --version
 ```
 
-The current fork release is `0.3.0-privfloe.2`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The current fork release is `0.3.0-privfloe.3`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
@@ -241,6 +241,8 @@ floe add react                     # or: floe add tanstack
 ```
 
 The supported layouts have a static `defineConfig` plugin array in `vite.config.ts` and a function returning JSX: `App` in `src/App.tsx` or `Home` in `src/routes/index.tsx`. Floe checks for conflicts before writing. It adds a typed `src/FloeCounter.fl` button alongside the existing UI, embeds the matching Vite plugin under `floe/`, and configures strict TypeScript with automatic JSX and declaration lookup. No upstream Floe package is downloaded.
+With Vite 8 and `@vitejs/plugin-react` 6, compatible JSX and handler edits preserve local state. Changing hooks can reset state. For an older starter, include Floe files in the React plugin in `vite.config.ts`: `react({ include: /\.(?:[jt]sx?|fl)$/ })`. Keep `floe()` first. Floe leaves custom filters, dynamic options and SWC settings alone; extend your filter manually if needed.
+
 
 ```bash
 cd my-app

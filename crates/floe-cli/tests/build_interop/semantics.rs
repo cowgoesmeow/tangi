@@ -1,6 +1,101 @@
 use super::{RECORDER, compile, fixture, rejected, run_checked};
 
 #[test]
+fn relative_typescript_values_are_direct_and_validate_explicitly() {
+    let dir = fixture(&[
+        (
+            "person.ts",
+            "export interface Person { name: string; age: number }\nexport function person(): Person { return { name: 'Ada', age: 37 }; }\n",
+        ),
+        (
+            "main.fl",
+            r#"import { person } from "./person"
+type Person = { name: string, age: number }
+export let direct() -> string = {
+    let p = person()
+    p.name
+}
+export let validated() -> Result<number, Error> = {
+    let p = parse<Person>(person())?
+    Ok(p.age)
+}
+export let matched() -> number = {
+    match parse<Person>(person()) {
+        Ok(p) -> p.age,
+        Err(_) -> 0,
+    }
+}
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        "import {direct, validated, matched} from './main'; console.log(JSON.stringify([direct(), validated(), matched()]));",
+    );
+    assert_eq!(result.trim(), r#"["Ada",{"ok":true,"value":37},37]"#);
+}
+
+#[test]
+fn relative_typescript_result_patterns_fail_before_emission() {
+    let dir = fixture(&[
+        (
+            "person.ts",
+            "export interface Person { name: string }\nexport function person(): Person { return { name: 'Ada' }; }\n",
+        ),
+        (
+            "main.fl",
+            r#"import { person } from "./person"
+export let name() -> string = {
+    match person() {
+        Ok(p) -> p.name,
+        Err(_) -> "missing",
+    }
+}
+"#,
+        ),
+    ]);
+    let diagnostics = rejected(dir.path(), "main.fl", &["E001", "E001"]);
+    assert!(
+        diagnostics.contains("does not belong to type"),
+        "{diagnostics}"
+    );
+    assert!(!diagnostics.contains("E025"), "{diagnostics}");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(dir.path())
+        .args(["check", "main.fl"])
+        .output()
+        .expect("run floe check");
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("does not belong to type"), "{stderr}");
+}
+
+#[test]
+fn relative_typescript_values_cannot_use_try() {
+    let dir = fixture(&[
+        (
+            "person.ts",
+            "export interface Person { name: string }\nexport function person(): Person { return { name: 'Ada' }; }\n",
+        ),
+        (
+            "main.fl",
+            r#"import { person } from "./person"
+export let name() -> Result<string, Error> = {
+    let p = person()?
+    Ok(p.name)
+}
+"#,
+        ),
+    ]);
+    let diagnostics = rejected(dir.path(), "main.fl", &["E005", "E059"]);
+    assert!(
+        diagnostics.contains("not a `Result` or `Option`"),
+        "{diagnostics}"
+    );
+}
+
+#[test]
 fn partial_application_captures_fixed_arguments_once() {
     let dir = fixture(&[
         ("counter.ts", RECORDER),

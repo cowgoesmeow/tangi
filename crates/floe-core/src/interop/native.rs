@@ -262,8 +262,12 @@ impl Snapshot<'_> {
         Ok(problems)
     }
 
-    /// Project the instantiated formal signature, never the supplied arguments.
-    pub fn call_signature(&self, end: usize) -> Result<crate::interop::TsType, String> {
+    /// Project the selected signature after TSRS validates the complete call.
+    pub fn call_signature(
+        &self,
+        end: usize,
+        args: &[crate::parser::ast::Arg],
+    ) -> Result<(crate::interop::TsType, ForeignType<'_>), String> {
         // Response handles include the syntax kind and path; requests use only
         // the node table index and snapshot-local source ID (tsrs_api_codec).
         fn request_handle(response: &str) -> Result<String, String> {
@@ -307,13 +311,9 @@ impl Snapshot<'_> {
             "getParametersOfSignature",
             json!({"objectId":signature["id"]}),
         )?;
-        for symbol in symbols.as_array().into_iter().flatten() {
+        // TSRS checked arity. Unsupplied options may refer to a library's entire type graph.
+        for (symbol, arg) in symbols.as_array().into_iter().flatten().zip(args) {
             let formal = self.symbol_type(&symbol["reference"])?;
-            // An unknown input accepts any value. Unknown results still require validation.
-            let mut ty = match formal.flags() {
-                1 | 2 => crate::interop::TsType::Unknown,
-                _ => formal.project()?,
-            };
             let declaration = symbol["valueDeclaration"]
                 .as_str()
                 .or_else(|| symbol["declarations"].as_array()?.first()?.as_str());
@@ -325,10 +325,11 @@ impl Snapshot<'_> {
                 })
                 .transpose()?
                 .filter(|n| n.kind() == tsrs_ast::Kind::Parameter);
-            let optional = node.is_some_and(|n| {
+            let mut optional = node.is_some_and(|n| {
                 n.as_parameter_declaration().question_token().is_some()
                     || n.as_parameter_declaration().initializer().is_some()
             });
+            let mut ty = formal.project_input(arg, &mut optional)?;
             if node.is_some_and(|n| n.as_parameter_declaration().dot_dot_dot_token().is_some())
                 && let crate::interop::TsType::Array(inner) = ty
             {
@@ -340,10 +341,12 @@ impl Snapshot<'_> {
             "getReturnTypeOfSignature",
             json!({"objectId":signature["id"]}),
         )?;
-        Ok(crate::interop::TsType::Function {
+        let returned = self.foreign(&returned)?;
+        let signature = crate::interop::TsType::Function {
             params,
-            return_type: Box::new(self.foreign(&returned)?.project()?),
-        })
+            return_type: Box::new(returned.project()?),
+        };
+        Ok((signature, returned))
     }
 
     pub fn type_at(&self, byte: usize) -> Result<ForeignType<'_>, String> {
@@ -379,13 +382,20 @@ impl<'s> ForeignType<'s> {
     }
 
     pub fn property(&self, name: &str) -> Result<Self, String> {
+        self.lookup_property(name)?
+            .map(|(ty, _)| ty)
+            .ok_or_else(|| format!("missing property `{name}`"))
+    }
+
+    pub(crate) fn lookup_property(&self, name: &str) -> Result<Option<(Self, bool)>, String> {
         let symbol = self
             .snapshot
             .query("getPropertyOfType", json!({"type":self.id,"name":name}))?;
-        let reference = symbol
-            .get("reference")
-            .ok_or_else(|| format!("missing property `{name}`"))?;
-        self.snapshot.symbol_type(reference)
+        if symbol.is_null() {
+            return Ok(None);
+        }
+        let ty = self.snapshot.symbol_type(&symbol["reference"])?;
+        Ok(Some((ty, number(&symbol, "flags")? & (1 << 24) != 0)))
     }
 
     pub fn members(&self) -> Result<Vec<Self>, String> {
