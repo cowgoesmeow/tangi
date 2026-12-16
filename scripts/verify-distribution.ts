@@ -66,7 +66,15 @@ try {
   execFileSync("sha256sum", ["--check", "SHA256SUMS"], { cwd: out, stdio: "inherit" });
   mkdirSync(join(app, "src"), { recursive: true });
   const local = (name: string) => "file:" + join(out, name + "-" + version + ".tgz");
+  const scale = join(app, "packages/scale");
+  mkdirSync(scale, { recursive: true });
+  write(scale, "package.json", JSON.stringify({ name: "@example/scale", version: "1.0.0", type: "module",
+    exports: { ".": { types: "./index.d.ts", import: "./index.js" } } }));
+  write(scale, "index.d.ts", "export declare function twice(n: number): number;");
+  write(scale, "index.js", "export function twice(n) { return n * 2; }");
+  const scalePack = join(sandbox, "scale.tgz");
   write(app, "package.json", JSON.stringify({ name: "producer", type: "module", private: true,
+    workspaces: ["packages/*"], dependencies: { "@example/scale": "workspace:*" },
     devDependencies: { "@floeorg/cli": local("cli"), "@floeorg/core": local("core"), "@floeorg/bun-plugin": local("bun-plugin"),
       "@floeorg/vite-plugin": local("vite-plugin"), "@floeorg/esbuild-plugin": local("esbuild-plugin"),
       // Only peer tools are linked. The Floe packages themselves must install
@@ -99,6 +107,18 @@ try {
       env: { ...process.env, PATH: join(app, "node_modules/.bin") + ":" + process.env.PATH }, timeout: 45_000 });
   }
   assert(!existsSync(join(app, ".floe")), "imports must not publish files");
+  run(scale, bun, "pm", "pack", "--filename", scalePack);
+  // Only the ancestor config defines this alias. Package resolution alone
+  // must not be enough for the nested check to succeed.
+  const nested = join(app, "tools/nested");
+  mkdirSync(nested, { recursive: true });
+  write(app, "tsconfig.json", JSON.stringify({ compilerOptions: { strict: true, module: "esnext",
+    moduleResolution: "bundler", paths: { "#math": ["./src/math.fl"] } } }));
+  write(nested, "entry.fl", 'import { inc } from "#math"\nimport trusted { twice } from "@example/scale"\nexport let compute(n: number) -> number = { twice(inc(n)) }\n');
+  run(nested, cli, "check", "entry.fl");
+  run(nested, cli, "build", "entry.fl", "--out-dir", "generated");
+  assert(existsSync(join(nested, "generated/entry.ts")));
+  write(app, "src/main.fl", 'import { inc } from "./math"\nimport trusted { twice } from "@example/scale"\nexport let answer() -> number = { twice(inc(20)) }\n');
   run(app, cli, "check", "src");
   const build = () => run(app, cli, "build", "src", "--emit", "js", "--out-dir", "lib");
   build();
@@ -110,19 +130,29 @@ try {
   build();
   assert.deepEqual(json(library, ".floe-manifest.json"), manifest);
   write(library, "package.json", JSON.stringify({ name: "built-math", version: "1.0.0", type: "module",
-    files: ["src"], exports: { ".": { types: "./src/main.d.ts", import: "./src/main.js" } } }));
+    dependencies: { "@example/scale": "1.0.0" }, files: ["src"], exports: {
+      ".": { types: "./src/main.d.ts", import: "./src/main.js" },
+      "./math": { types: "./src/math.d.ts", import: "./src/math.js" },
+    } }));
   const tarball = join(sandbox, "math.tgz");
   run(library, bun, "pm", "pack", "--filename", tarball);
   rmSync(app, { recursive: true });
   mkdirSync(consumer);
-  write(consumer, "package.json", JSON.stringify({ type: "module", dependencies: { "built-math": "file:" + tarball } }));
+  write(consumer, "package.json", JSON.stringify({ type: "module", dependencies: { "built-math": "file:" + tarball },
+    overrides: { "@example/scale": "file:" + scalePack } }));
   install(consumer);
   assert(!existsSync(join(consumer, "node_modules/@floeorg")));
-  const body = 'import { answer } from "built-math"; console.log(answer());';
+  const installed = join(consumer, "node_modules/built-math");
+  for (const module of ["main", "math"]) {
+    const map = json(installed, "src/" + module + ".js.map");
+    assert(map.mappings && map.sources.some((path: string) => path.endsWith(module + ".fl")));
+    assert(!existsSync(join(installed, "src/" + module + ".fl")));
+  }
+  const body = 'import { answer } from "built-math"; import { inc } from "built-math/math"; console.log(inc(answer()));';
   write(consumer, "main.mjs", body);
   write(consumer, "check.ts", body + '\nconst n: number = answer();\n// @ts-expect-error a number is not a string\nconst s: string = answer();');
   run(consumer, node, join(repo, "node_modules/typescript/bin/tsc"), "--strict", "--noEmit", "--module", "nodenext", "check.ts");
-  for (const runtime of [node, bun]) assert.equal(run(consumer, runtime, "main.mjs"), "42");
+  for (const runtime of [node, bun]) assert.equal(run(consumer, runtime, "main.mjs"), "43");
   console.log("PASS: isolated CLI, packaged Bun plugin and compiler-free Node/Bun + strict TS consumers");
 } finally {
   rmSync(sandbox, { recursive: true, force: true });
