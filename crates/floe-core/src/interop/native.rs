@@ -422,6 +422,9 @@ impl<'s> ForeignType<'s> {
 }
 
 #[cfg(test)]
+mod capabilities;
+
+#[cfg(test)]
 mod tests {
     use super::Project;
     use crate::interop::TsType;

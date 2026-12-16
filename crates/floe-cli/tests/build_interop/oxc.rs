@@ -82,6 +82,34 @@ fn option_equality_handles_nullish_values_without_confusing_false_or_zero() {
 }
 
 #[test]
+fn inferred_call_export_requires_semantic_declaration_emit() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "declare function size(): number; export const count = size();";
+    let arena = Allocator::default();
+    let parsed = Parser::new(&arena, source, SourceType::ts()).parse();
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let isolated = IsolatedDeclarations::new(&arena, Default::default()).build(&parsed.program);
+    assert!(
+        isolated
+            .errors
+            .iter()
+            .any(|e| e.to_string().contains("TS9010")),
+        "{:?}",
+        isolated.errors
+    );
+    let sources = BTreeMap::from([("main.ts".into(), source.into())]);
+    let declarations = Project::open(dir.path())
+        .unwrap()
+        .emit(&sources, false)
+        .unwrap();
+    let text = &declarations[Path::new("main.d.ts")];
+    assert!(
+        text.contains("export declare const count: number"),
+        "{text}"
+    );
+}
+
+#[test]
 fn isolated_and_tsrs_declarations_have_the_same_consumer_contract() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
