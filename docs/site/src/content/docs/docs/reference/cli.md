@@ -9,15 +9,32 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.2.0-privfloe.1.tgz
+bun add -d ./linux-x64/cli-0.3.0-privfloe.1.tgz
 bunx --no-install floe --version
 ```
 
-The fork candidate is `0.2.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The fork candidate is `0.3.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
 ## Commands
+
+### Package commands
+
+```bash
+floe doctor
+floe check
+floe build
+floe watch
+floe check --watch
+floe test
+```
+
+Omit the path to use [package defaults](/docs/reference/configuration/#package-defaults). These commands work from a nested directory. Supply a path to select a file or directory relative to the working directory instead.
+
+### `floe doctor`
+
+Print the CLI version, selected roots and output format, TypeScript config, and Bun workspace membership. Check the same sources and imports as `floe check` without writing a disk cache, building, installing packages or modifying configuration. Invalid settings and failed checks return a nonzero exit status. Missing optional build integrations are advisory.
 
 ### `floe build`
 
@@ -81,13 +98,16 @@ Type-check files without generating output.
 ```bash
 floe check src/
 floe check src/main.fl
+floe check src/ --watch
 ```
 
 `floe check` exits non-zero when any file reported an error, and zero when the files hold only warnings.
 
+With `--watch`, the process stays alive after errors and rechecks the whole scope on edits, including linked workspace dependencies. It writes neither build artifacts nor the on-disk check cache.
+
 ### `floe fmt`
 
-Format `.fl` files in place.
+Format `.fl` files in place. Without a path, use the same package source and nested-package boundaries as `floe check`.
 
 ```bash
 floe fmt src/
@@ -119,25 +139,108 @@ Run an initial checked Oxc build, then rebuild the requested file or directory w
 ```bash
 floe watch src/
 floe watch src/ --out-dir dist/
+floe watch src/ --emit js --out-dir dist/
 ```
 
-This is the recommended way to develop with Floe. Run it alongside your dev server (Vite, wrangler, node, bun, etc.) -- any tool that handles TypeScript picks up the compiled output from `.floe/` automatically.
+TypeScript is the default. Use `--emit js` to refresh ESM, declarations and source maps together. Watch tracks linked sources and project inputs, including inherited local tsconfigs and Bun locks. Unchanged artifacts are not replaced. For the Vite plugin, use `floe check src/ --watch` alongside Vite instead: Vite already compiles the source in memory.
 
-### `floe init`
+### `floe init` and `floe add`
 
-Scaffold a new Floe project.
+Create a project in a new or empty directory. **The default is now a standalone Floe app**, not React. Use `--template react` for the previous Vite default. Existing apps need no migration. Each new project includes `integration.md` with its own build, dependency and import examples. Keep `floe` on PATH for development.
 
 ```bash
-# In current directory
-floe init
-
-# In a new directory
-floe init my-app
+floe init my-project               # or floe init in an empty directory
+floe init my-lib --template library
+floe init packages/domain --template library --workspace --dry-run
+floe init packages/domain --template library --workspace
+floe init apps/cli --workspace
+floe init apps/web --template react --workspace
+floe init apps/site --template tanstack --workspace
 ```
 
-Creates:
-- `src/main.fl` - sample Floe file
-- `tsconfig.json` - TypeScript configuration
+`--workspace` works with every template. It validates membership before generation and skips dependency installation, leaving the root manifest and lockfile alone. Run `bun install` once at the workspace root, then run scripts inside each member. Apps and workspace libraries are private.
+
+Standalone and library templates write files only. Outside a workspace, run `bun install` in the project. Run `bun run test` to build and check the package, then `bun run start` for the standalone app or `bun pm pack` for a distributable library. Repeat initialization leaves edited files alone and refuses unrelated nonempty directories.
+
+A workspace target must match the nearest enclosing `package.json` workspace patterns, e.g. `"workspaces": ["packages/*"]`. Generated names use `@local/` to avoid collisions with built-ins such as `node:domain`. Add `"@local/domain": "workspace:*"` to the consumer’s dependencies and run `bun install` at the root.
+
+### Linked sources
+
+No prebuild is needed for `floe check` or the Floe Vite plugin. Keep the development condition first in each public export:
+
+```json
+{"exports": {".": {"floe": "./src/index.fl", "types": "./dist/src/index.d.ts", "import": "./dist/src/index.js"}}}
+```
+
+Use a normal Floe import for `.fl`. A TS or TSX sibling can expose `./src/index.ts` or `./src/index.tsx` under the same condition; the usual foreign-call rules apply. Exact and wildcard subpaths respect the package export map. For conventional `dist/foo.js` targets Floe can infer a unique `foo` source in the package root or `src`. Set `floe` explicitly if several files match.
+
+Each package uses its own tsconfig aliases. A path alias does not create a runtime package. For deployment, use package names, build dependencies before consumers and publish JavaScript and declarations. Omit development conditions when publishing without sources. Plain Node and tsc use the built exports. Watch mode writes TypeScript into `.floe`, not the distribution directory.
+
+For React 19 TypeScript apps, Bun runs the official generator and installs dependencies unless `--workspace` is set:
+
+```bash
+floe init my-app --template react  # create-vite@9.4.1
+floe init my-site --template tanstack  # @tanstack/cli@0.72.16, blank Start app
+```
+
+#### Optional formatting and linting
+
+Run in the package you want to format. Choose either tool or both:
+
+```bash
+floe add oxfmt oxlint --dry-run
+floe add oxfmt oxlint
+bun add -d oxfmt oxlint
+bun run fmt:all   # floe fmt, then Oxfmt on JS/TS
+bun run lint:all  # floe check, then Oxlint on JS/TS
+```
+
+Setup needs neither tool installed. It preserves existing `fmt`, `lint` and `check` scripts and refuses conflicting `:all` scripts. Install the selected tools before running their scripts. The external tools keep their own ignore rules. Both skip `.floe/`, `dist/`, `floe/` adapters, TanStack output and the package's `floe.outDir` at setup time. If you change that directory, update both exclusions. Add other build outputs to your tools' ignore rules.
+
+#### Build tools
+
+Run `floe add` in the package containing `package.json`. Choose only the tools you use. This example starts with an ESM library containing `src/index.fl`:
+
+```bash
+bun add -d tsdown rolldown bunup esbuild
+floe add bun bun-build esbuild tsdown bunup --dry-run
+floe add bun bun-build esbuild tsdown bunup
+bun --preload ./floe/preload.ts ./src/index.fl
+bun floe/bun-build.ts             # dist/bun
+bun floe/esbuild-build.ts         # dist/esbuild
+bun run tsdown                    # dist/tsdown
+bun run bunup                     # dist/bunup
+```
+
+The Bun and esbuild scripts take an optional entry path. The preload enables `.fl` imports without changing `bunfig.toml`. Bunup uses the native Bun plugin, not esbuild. tsdown uses the Rolldown plugin. Use `bun run tsdown --watch` or `bun run bunup --watch` while editing. Bunup watches the entry directory; restart for changes outside it. Bun runtime caches imports; rerun the process for fresh modules.
+
+For an existing Vite app, use `floe add vite`, then `bun run vite` or `bun run vite build`. This does not require React or change your UI. New Vite configurations output to `dist/vite`. Keep your existing app entry (normally `index.html`). The React starters below already include Vite integration.
+
+The CLI embeds matching development plugins under `floe/`. It never installs dependencies, changes your build scripts for these tool targets or overwrites edited adapters. Existing Vite, tsdown and Bunup configs must use an imported `defineConfig` with a static object and, if present, a static array of plugin calls. Unsupported configs stop the whole plan before any writes. Repeating the same command makes no further changes.
+
+**Publishing a typed library:** bundle source directly for development, or run `floe build src --emit js --out-dir release` once and bundle `release/src/index.js` for distribution. Point the package’s `types` export at `./release/src/index.d.ts` and `import` at the bundled ESM file. Include the declaration graph in the pack. The generated tsdown and Bunup configs disable their declaration generators because they cannot infer Floe declarations. Do not run both a source plugin and a separate Floe prebuild on the same entry.
+
+#### React starters
+
+For an existing React 19 TypeScript starter, run **one** of these in the app root. `add` uses the app's dependencies and never installs packages. Both commands accept `--dry-run` without writing or installing.
+
+```bash
+floe add react --dry-run
+floe add react                     # or: floe add tanstack
+```
+
+The supported layouts have a static `defineConfig` plugin array in `vite.config.ts` and a function returning JSX: `App` in `src/App.tsx` or `Home` in `src/routes/index.tsx`. Floe checks for conflicts before writing. It adds a typed `src/FloeCounter.fl` button alongside the existing UI, embeds the matching Vite plugin under `floe/`, and configures strict TypeScript with automatic JSX and declaration lookup. No upstream Floe package is downloaded.
+
+```bash
+cd my-app
+bun run floe:fmt
+bun run floe:check
+bun run floe:build
+bun run dev      # click Floe count, then edit src/FloeCounter.fl
+bun run build    # production build; also generates Start's route tree
+```
+
+Vite's build runs `tsc -b`. For Start, run `bun x tsc --noEmit` after the first build. Use `bun run floe:build` to refresh TypeScript declarations after changing exported types.
 
 ### `floe lsp`
 

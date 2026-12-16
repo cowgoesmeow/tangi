@@ -1,0 +1,177 @@
+//! Resolve a command once, before file discovery or watch registration.
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use anyhow::{Context, Result, ensure};
+use clap::ValueEnum;
+use serde_json::Value;
+
+use floe_core::resolve::{find_tsconfig_from, strip_jsonc_comments};
+
+use crate::{Emit, current_working_dir};
+
+pub(super) struct Project {
+    pub root: PathBuf,
+    pub source: PathBuf,
+    pub output: PathBuf,
+    pub emit: Emit,
+    pub manifest: Option<Value>,
+    pub tsconfig: Option<PathBuf>,
+    pub config: Option<Value>,
+    pub implicit: bool,
+}
+
+impl Project {
+    pub fn load() -> Result<Self> {
+        Self::resolve(None, None, None)
+    }
+
+    pub fn resolve(
+        path: Option<PathBuf>,
+        out_dir: Option<PathBuf>,
+        emit: Option<Emit>,
+    ) -> Result<Self> {
+        let cwd = current_working_dir()?;
+        let implicit = path.is_none();
+        // Explicit paths keep their historical cwd-relative artifact layout,
+        // including builds spanning multiple packages.
+        let root = if implicit {
+            cwd.ancestors()
+                .find(|dir| dir.join("package.json").is_file())
+                .or_else(|| {
+                    cwd.ancestors()
+                        .find(|dir| dir.join("tsconfig.json").is_file())
+                })
+                .map(Path::to_owned)
+                .unwrap_or(cwd)
+        } else {
+            cwd
+        };
+        let package = root.join("package.json");
+        let manifest = package
+            .try_exists()?
+            .then(|| read_object(&package, false))
+            .transpose()?;
+        // A string-valued `floe` is a linked package entry point, not settings.
+        let settings = manifest
+            .as_ref()
+            .and_then(|v| v.get("floe"))
+            .filter(|v| !v.is_string());
+        ensure!(
+            settings.is_none_or(Value::is_object),
+            "{}: expected a floe settings object or entry point string",
+            package.display()
+        );
+        let setting = |key: &str| -> Result<Option<&str>> {
+            settings
+                .and_then(|v| v.get(key))
+                .map(|value| {
+                    value
+                        .as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .with_context(|| {
+                            format!(
+                                "{}: floe.{key} must be a non-empty string",
+                                package.display()
+                            )
+                        })
+                })
+                .transpose()
+        };
+        let tsconfig = find_tsconfig_from(&root);
+        let config = tsconfig
+            .as_ref()
+            .filter(|_| implicit)
+            .map(|file| read_object(file, true))
+            .transpose()?;
+        // A shared workspace config controls types, never a package's source tree.
+        let local = config
+            .as_ref()
+            .filter(|_| tsconfig.as_deref().and_then(Path::parent) == Some(&root));
+        let source = if let Some(path) = path {
+            path
+        } else {
+            let source = if let Some(source) = setting("source")? {
+                relative(&root, source, "floe.source")?
+            } else if let Some(dir) = local.and_then(|v| v.pointer("/compilerOptions/rootDir")) {
+                relative(
+                    &root,
+                    dir.as_str()
+                        .context("tsconfig.json rootDir must be a string")?,
+                    "tsconfig.json rootDir",
+                )?
+            } else if root.join("src").is_dir() {
+                root.join("src")
+            } else {
+                root.clone()
+            };
+            check_boundary(&root, &source, "source")?;
+            source
+        };
+        let output = if let Some(dir) = out_dir {
+            root.join(dir)
+        } else {
+            let output = relative(&root, setting("outDir")?.unwrap_or(".floe"), "floe.outDir")?;
+            ensure!(output != root, "floe.outDir cannot be the package root");
+            check_boundary(&root, &output, "output")?;
+            output
+        };
+        let emit = match emit {
+            Some(emit) => emit,
+            None => Emit::from_str(setting("emit")?.unwrap_or("ts"), false).map_err(|_| {
+                anyhow::anyhow!("{}: floe.emit must be ts or js", package.display())
+            })?,
+        };
+        Ok(Self {
+            root,
+            source,
+            output,
+            emit,
+            manifest,
+            tsconfig,
+            config,
+            implicit,
+        })
+    }
+}
+
+fn check_boundary(root: &Path, path: &Path, kind: &str) -> Result<()> {
+    for dir in path.ancestors().take_while(|dir| *dir != root) {
+        ensure!(
+            !dir.is_symlink() && !dir.join("package.json").is_file(),
+            "{kind} {} crosses a package boundary or symlink at {}",
+            path.display(),
+            dir.display()
+        );
+    }
+    Ok(())
+}
+
+fn relative(root: &Path, value: &str, name: &str) -> Result<PathBuf> {
+    let path = Path::new(value);
+    ensure!(
+        !value.is_empty()
+            && path
+                .components()
+                .all(|c| matches!(c, Component::Normal(_) | Component::CurDir)),
+        "{name} must be a package-relative path without '..': {value}"
+    );
+    Ok(root.join(path))
+}
+
+fn read_object(path: &Path, jsonc: bool) -> Result<Value> {
+    let text = fs::read_to_string(path).with_context(|| path.display().to_string())?;
+    let text = if jsonc {
+        strip_jsonc_comments(&text)
+    } else {
+        text
+    };
+    let value: Value =
+        serde_json::from_str(&text).with_context(|| format!("invalid {}", path.display()))?;
+    ensure!(
+        value.is_object(),
+        "{} must contain an object",
+        path.display()
+    );
+    Ok(value)
+}

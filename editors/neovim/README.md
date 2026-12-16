@@ -26,7 +26,7 @@ All options are optional. Defaults:
 ```lua
 require("floe").setup({
   cmd = { "floe", "lsp" },             -- command to start the LSP
-  root_markers = { "floe.toml", ".git" }, -- used to locate project root
+  root_markers = { "floe.toml", "bun.lock", "bun.lockb", ".git" },
   auto_install_parser = true,           -- run :TSInstall floe on first .fl open
   on_attach = nil,                      -- function(client, bufnr) for keymaps
   capabilities = nil,                   -- override LSP capabilities (e.g. nvim-cmp)
@@ -54,6 +54,23 @@ require("floe").setup({
   end,
 })
 ```
+
+### Format on save
+
+Set this `on_attach` in `require("floe").setup` to format only Floe buffers. Incomplete code stays untouched; comments are preserved.
+
+```lua
+on_attach = function(client, buf)
+  vim.api.nvim_create_autocmd("BufWritePre", {
+    buffer = buf,
+    callback = function()
+      vim.lsp.buf.format({ bufnr = buf, id = client.id, async = false })
+    end,
+  })
+end,
+```
+
+From the checkout with the matching CLI on PATH, run `nvim --headless -u NONE -i NONE -l scripts/verify-editor.lua` (Neovim 0.11+). It opens a temporary package and tests real editor requests and saves.
 
 ## Tree-sitter parser
 

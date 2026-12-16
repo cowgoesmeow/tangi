@@ -160,6 +160,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "843867be96c8daad0d758b57df9392b6d8d271134fce549de6ce169ff98a92af"
 
 [[package]]
+name = "bstr"
+version = "1.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a680398c10c7bc0488067c4612226ea905a85f607134b69f3068d505d58c4214"
+dependencies = [
+ "memchr",
+ "serde_core",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -366,15 +376,18 @@ checksum = "37909eebbb50d72f9059c3b6d82c0463f2ff062c9e95845c43a6c9c0355411be"
 
 [[package]]
 name = "floe"
-version = "0.2.0-privfloe.1"
+version = "0.3.0-privfloe.1"
 dependencies = [
  "anyhow",
  "base64-simd",
  "clap",
  "floe-core",
  "floe-lsp",
+ "globset",
  "notify",
  "oxc_allocator",
+ "oxc_ast",
+ "oxc_ast_visit",
  "oxc_codegen",
  "oxc_isolated_declarations",
  "oxc_parser",
@@ -387,7 +400,7 @@ dependencies = [
 
 [[package]]
 name = "floe-core"
-version = "0.2.0-privfloe.1"
+version = "0.3.0-privfloe.1"
 dependencies = [
  "ariadne",
  "bincode",
@@ -413,7 +426,7 @@ dependencies = [
 
 [[package]]
 name = "floe-doc-check"
-version = "0.2.0-privfloe.1"
+version = "0.3.0-privfloe.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -423,10 +436,14 @@ dependencies = [
 
 [[package]]
 name = "floe-lsp"
-version = "0.2.0-privfloe.1"
+version = "0.3.0-privfloe.1"
 dependencies = [
  "floe-core",
  "insta",
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_parser",
+ "oxc_span",
  "serde_json",
  "tempfile",
  "tokio",
@@ -435,14 +452,14 @@ dependencies = [
 
 [[package]]
 name = "floe-test-helpers"
-version = "0.2.0-privfloe.1"
+version = "0.3.0-privfloe.1"
 dependencies = [
  "floe-core",
 ]
 
 [[package]]
 name = "floe-wasm"
-version = "0.2.0-privfloe.1"
+version = "0.3.0-privfloe.1"
 dependencies = [
  "floe-core",
  "serde",
@@ -562,6 +579,19 @@ dependencies = [
  "r-efi",
  "wasip2",
  "wasip3",
+]
+
+[[package]]
+name = "globset"
+version = "0.4.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "71217a07f20b48b4938c14203b77b610f8a7fa6762c3f75394a10c5f31e5aee0"
+dependencies = [
+ "aho-corasick",
+ "bstr",
+ "log",
+ "regex-automata",
+ "regex-syntax",
 ]
 
 [[package]]

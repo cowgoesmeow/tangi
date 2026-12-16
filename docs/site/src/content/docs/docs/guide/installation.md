@@ -45,19 +45,14 @@ floe --version
 ## Create a Project
 
 ```bash
-# Scaffold a new Floe project
 floe init my-app
 cd my-app
-
-# Install project dependencies
 bun install
-
-# Compile .fl files
-floe build src/
-
-# Or watch for changes
-floe watch src/
+bun run test
+bun run start
 ```
+
+Read `integration.md` in the generated app. Choose `--template library` for an ESM library, `--template react` for Vite or `--template tanstack` for Start. Add `--workspace` to any template inside a Bun workspace. In that case run `bun install` at the root before running scripts in the member. For React apps run `bun run dev`. Preview changes to existing starters with `floe add react --dry-run` or `floe add tanstack --dry-run`.
 
 Floe embeds TSRS for TypeScript interop and declaration emission. You do not need to install an external `tsrs` or `tsgo` executable. To independently check generated TypeScript, use the official TypeScript compiler (`tsc`).
 

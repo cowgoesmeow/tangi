@@ -187,6 +187,48 @@ fn bundler_checks_against_hoisted_package_signatures() {
 }
 
 #[test]
+fn bundler_runtime_resolves_only_the_alias_import_not_matching_data() {
+    let project = fixture(&[
+        (
+            "tsconfig.json",
+            r##"{"compilerOptions":{"paths":{"#math":["./src/math.fl"]}}}"##,
+        ),
+        (
+            "src/math.fl",
+            "export let inc(n: number) -> number = { n + 1 }\n",
+        ),
+        (
+            "main.fl",
+            r##"import { inc } from "#math"
+export let label() -> string = { "#math" }
+export let answer() -> number = { inc(41) }
+"##,
+        ),
+    ]);
+    let root = project.path();
+    let target = root.join("src/math.fl");
+    for link in [false, true] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_floe"));
+        command
+            .current_dir(root)
+            .args(["build", "--module-json", "main.fl"]);
+        if link {
+            command.arg("--resolve-imports");
+        }
+        let module: serde_json::Value =
+            serde_json::from_str(&success(command.output().unwrap())).unwrap();
+        let code = module["code"].as_str().unwrap();
+        if link {
+            assert!(code.contains(target.to_str().unwrap()), "{code}");
+            assert_eq!(code.matches("#math").count(), 1, "{code}");
+        } else {
+            assert_eq!(module["resolutions"]["#math"], serde_json::json!(target));
+            assert!(!code.contains(target.to_str().unwrap()));
+        }
+    }
+}
+
+#[test]
 fn bundler_module_tracks_transitive_edits_without_publishing() {
     let project = fixture(&[
         ("src/leaf.fl", "export let value() -> number = { 41 }\n"),
@@ -210,7 +252,11 @@ fn bundler_module_tracks_transitive_edits_without_publishing() {
     let module: serde_json::Value = serde_json::from_str(&success(request("src/main.fl"))).unwrap();
     assert_eq!(
         module["dependencies"],
-        serde_json::json!([root.join("src/leaf.fl"), root.join("src/math.fl")])
+        serde_json::json!([
+            root.join("package.json"),
+            root.join("src/leaf.fl"),
+            root.join("src/math.fl")
+        ])
     );
     assert!(
         module["code"]

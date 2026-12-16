@@ -1,3 +1,5 @@
+pub(super) mod workspace;
+
 use std::collections::HashMap;
 
 use tower_lsp::lsp_types::{CompletionItem, CompletionItemKind, InsertTextFormat, SymbolKind, Url};

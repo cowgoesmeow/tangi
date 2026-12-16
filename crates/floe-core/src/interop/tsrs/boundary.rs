@@ -1,6 +1,7 @@
 //! Direct named calls with representable input expressions. Decide eligibility
 //! for the entire file first: mixing partial evidence from two engines can
 //! accidentally give every use of a generic the first call's result.
+pub(super) mod jsx;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::ops::Range;
@@ -142,6 +143,13 @@ impl<'a> Plan<'a> {
         index: usize,
         imports: &Imports<'_>,
     ) -> Option<Vec<&'s str>> {
+        if let ItemKind::Const(decl) = item
+            && matches!(decl.binding, crate::parser::ast::ConstBinding::Name(_))
+            && matches!(decl.value.kind, ExprKind::Call { .. })
+        {
+            self.source.push_str("{\n");
+            return Some(Vec::new());
+        }
         let ItemKind::Function(function) = item else {
             return None;
         };
@@ -176,10 +184,10 @@ impl<'a> Plan<'a> {
             // Mapping an unconstrained T through $Present leaves a conditional type,
             // not the scoped type parameter selected by the original call.
             let adapt = !generic && !matches!(arg.kind, ExprKind::Arrow { .. });
+            let offset = self.source.len();
             if adapt {
                 self.source.push_str("$out(");
             }
-            let offset = self.source.len();
             render(&mut self.source, arg, scope, &mut self.nested)?;
             self.regions.push((offset..self.source.len(), arg.span));
             if adapt {
@@ -230,6 +238,11 @@ impl<'a> Plan<'a> {
         program: &'s Program,
         imports: &Imports<'s>,
     ) -> Option<Vec<&'s str>> {
+        // Projected function signatures need the same React 19 namespace as emitted TSX.
+        use crate::type_layout::{JSX_NAMESPACE, JSX_TYPE_IMPORT};
+        if !imports.contains_key(JSX_NAMESPACE) && references_type(program, JSX_NAMESPACE) {
+            writeln!(self.source, "{JSX_TYPE_IMPORT}").ok()?;
+        }
         self.source
             .push_str("type FloeOption<T> = T | null | undefined;\n");
         self.source.push_str("type $Present<T> = T extends null | undefined ? never : T extends (...args: never[]) => unknown ? T : T extends object ? { [K in keyof T]: $Present<T[K]> } : T;\ndeclare function $out<T>(value: T): $Present<T>;\n");
@@ -452,6 +465,12 @@ fn render(
 ) -> Option<()> {
     match &expr.kind {
         ExprKind::Identifier(name) if scope.contains(&name.as_str()) => out.push_str(name),
+        // Use the same present-value query as for an Option parameter. TSRS
+        // selects the formal; the checker enforces optionality and codegen
+        // chooses the formal's null or undefined representation.
+        ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE => {
+            out.push_str("undefined")
+        }
         ExprKind::Call { args, .. }
         | ExprKind::Construct {
             args,
@@ -468,6 +487,14 @@ fn render(
                 }
                 ExprKind::Construct { type_name, .. } if scope.contains(&type_name.as_str()) => {
                     out.push_str(type_name)
+                }
+                ExprKind::Construct { type_name, .. }
+                    if type_name == crate::type_layout::VARIANT_SOME =>
+                {
+                    let [Arg::Positional(value)] = args.as_slice() else {
+                        return None;
+                    };
+                    return render(out, value, scope, nested);
                 }
                 _ => return None,
             }
@@ -519,28 +546,36 @@ fn render(
             params,
             body,
         } => {
-            let mut inner = scope.to_vec();
-            out.push('(');
-            for p in params {
-                if p.default.is_some() || p.destructure.is_some() {
-                    return None;
-                }
-                inner.push(&p.name);
-                out.push_str(&p.name);
-                if let Some(ty) = &p.type_ann {
-                    out.push(':');
-                    out.push_str(&type_expr_to_ts(ty));
-                }
-                out.push(',');
-            }
-            out.push(')');
-            out.push_str("=>{const ");
-            out.push_str("$body = ");
-            render(out, body, &inner, nested)?;
-            out.push_str(";return $body;}");
-            return Some(());
+            render_callback(out, params, body, scope, nested)?;
         }
         _ => return None,
     }
+    Some(())
+}
+
+fn render_callback(
+    out: &mut String,
+    params: &[crate::parser::ast::Param],
+    body: &Expr,
+    scope: &[&str],
+    nested: &mut HashMap<ExprId, usize>,
+) -> Option<()> {
+    let mut inner = scope.to_vec();
+    out.push('(');
+    for p in params {
+        if p.default.is_some() || p.destructure.is_some() {
+            return None;
+        }
+        inner.push(&p.name);
+        out.push_str(&p.name);
+        if let Some(ty) = &p.type_ann {
+            out.push(':');
+            out.push_str(&type_expr_to_ts(ty));
+        }
+        out.push(',');
+    }
+    out.push_str(")=>{const $body = ");
+    render(out, body, &inner, nested)?;
+    out.push_str(";return $body;}");
     Some(())
 }

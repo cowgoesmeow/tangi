@@ -68,7 +68,7 @@ try {
   writeFileSync(join(cli, "THIRD-PARTY-NOTICES"), notices());
   pack("cli", { name: "@floeorg/cli", version, private: true, license: "MIT", os: ["linux"], cpu: ["x64"],
     libc: ["glibc"], bin: { floe: "./floe" }, files: ["floe", "THIRD-PARTY-NOTICES"] }, cli);
-  for (const name of ["core", "bun-plugin", "vite-plugin", "esbuild-plugin"]) {
+  for (const name of ["core", "bun-plugin", "vite-plugin", "esbuild-plugin", "rolldown-plugin"]) {
     const source = join("integrations", name);
     const manifest = JSON.parse(read(join(source, "package.json")));
     assert.equal(manifest.version, version, name + " must match the CLI");

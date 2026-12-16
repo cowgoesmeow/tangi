@@ -15,11 +15,7 @@ mod typeof_resolve;
 use std::collections::HashMap;
 #[cfg(any(feature = "native", test))]
 use std::collections::HashSet;
-#[cfg(any(feature = "native", test))]
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::Path;
-#[cfg(any(feature = "native", test))]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(any(feature = "native", test))]
 use crate::parser::ast::ItemKind;
@@ -58,6 +54,8 @@ pub struct TsrsResult {
     /// that is installed but ships no declarations never lands here.
     /// The native adapter reports the type-resolution error separately.
     pub missing_npm_packages: HashMap<String, String>,
+    /// Canonical TS/TSX sources and manifests required by this query.
+    pub dependencies: Vec<PathBuf>,
 }
 
 /// Select structured call queries or an in-memory declaration projection per module.
@@ -65,9 +63,9 @@ pub struct TsrsResolver {
     #[cfg(feature = "native")]
     project_dir: PathBuf,
     #[cfg(feature = "native")]
-    cache: HashMap<u64, Vec<DtsExport>>,
-    #[cfg(feature = "native")]
     native: Option<super::native::Project>,
+    #[cfg(feature = "native")]
+    dependencies: Vec<PathBuf>,
 }
 
 impl TsrsResolver {
@@ -78,9 +76,9 @@ impl TsrsResolver {
             #[cfg(feature = "native")]
             project_dir: project_dir.to_path_buf(),
             #[cfg(feature = "native")]
-            cache: HashMap::new(),
-            #[cfg(feature = "native")]
             native: None,
+            #[cfg(feature = "native")]
+            dependencies: Vec::new(),
         }
     }
 
@@ -93,15 +91,20 @@ impl TsrsResolver {
         tsconfig_paths: &crate::resolve::TsconfigPaths,
     ) -> TsrsResult {
         #[cfg(feature = "native")]
-        if let Some(result) = boundary::resolve(
-            &self.project_dir,
-            &mut self.native,
-            program,
-            resolved_imports,
-            source_dir,
-            tsconfig_paths,
-        ) {
-            return result;
+        {
+            if let Some(mut result) = boundary::resolve(
+                &self.project_dir,
+                &mut self.native,
+                program,
+                resolved_imports,
+                source_dir,
+                tsconfig_paths,
+            ) {
+                if let Some(native) = &self.native {
+                    result.dependencies = native.dependencies().to_vec();
+                }
+                return result;
+            }
         }
         self.declaration_imports(program, resolved_imports, source_dir, tsconfig_paths)
     }
@@ -161,9 +164,17 @@ impl TsrsResolver {
             // I extends Input = {}>`).
             let generic_param_defs = self.collect_generic_param_defs(program, resolved_imports);
             TsrsResult {
+                diagnostics: boundary::jsx::check(
+                    &self.project_dir,
+                    program,
+                    resolved_imports,
+                    source_dir,
+                    tsconfig_paths,
+                ),
                 exports: result,
                 generic_param_defs,
                 missing_npm_packages,
+                dependencies: self.dependencies.clone(),
                 ..TsrsResult::default()
             }
         }
@@ -216,23 +227,15 @@ impl TsrsResolver {
         ts_imports: &HashMap<String, PathBuf>,
         source_dir: &Path,
     ) -> Result<HashMap<String, Vec<DtsExport>>, String> {
+        self.dependencies.clear();
         let probe = generate_probe(program, resolved_imports, ts_imports);
         if probe.is_empty() {
             return Ok(HashMap::new());
         }
 
-        let hash = {
-            let mut hasher = DefaultHasher::new();
-            source_dir.hash(&mut hasher);
-            probe.hash(&mut hasher);
-            hasher.finish()
-        };
-        if let Some(cached) = self.cache.get(&hash) {
-            return Ok(build_specifier_map(program, cached, ts_imports));
-        }
-
-        let dts_content = super::native::Project::open(&self.project_dir)?
+        let (dts_content, dependencies) = super::native::Project::open(&self.project_dir)?
             .probe_declarations(source_dir, probe)?;
+        self.dependencies = dependencies;
 
         if std::env::var("FLOE_DEBUG_PROBE").is_ok() {
             eprintln!("[floe] DTS OUTPUT:\n{dts_content}");
@@ -251,7 +254,6 @@ impl TsrsResolver {
         self.expand_cross_module_aliases_in(&mut exports);
 
         let mapped = build_specifier_map(program, &exports, ts_imports);
-        self.cache.insert(hash, exports);
         Ok(mapped)
     }
 
@@ -442,6 +444,15 @@ fn find_relative_ts_imports(
                 if matches!(ext, Some("ts" | "tsx")) {
                     ts_imports.insert(decl.source.clone(), resolved_path);
                 }
+            }
+            if !ts_imports.contains_key(&decl.source)
+                && let Ok(Some(path)) = crate::resolve::workspace::resolve(source_dir, &decl.source)
+                && matches!(
+                    path.extension().and_then(|e| e.to_str()),
+                    Some("ts" | "tsx")
+                )
+            {
+                ts_imports.insert(decl.source.clone(), path);
             }
         }
     }
@@ -1259,6 +1270,77 @@ export let handler(c: Context<{ Bindings: Bindings }>) -> string = {
         assert!(
             probe.contains("declare const __chain_base_Context: Context<{ Bindings: Bindings }>;"),
             "probe must preserve nested generic type args, got:\n{probe}"
+        );
+    }
+    #[cfg(feature = "native")]
+    #[test]
+    fn module_initializers_reject_opaque_results_at_the_call() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut resolver = TsrsResolver::new(root);
+        let source = r#"import trusted { read } from "./sdk"
+export let answer = read()"#;
+        let program = Parser::new(source).parse_program().unwrap();
+        for ty in ["any", "unknown", "number"] {
+            std::fs::write(
+                root.join("sdk.ts"),
+                format!("export function read(): {ty} {{return 1;}}"),
+            )
+            .unwrap();
+            let result =
+                resolver.resolve_imports(&program, &HashMap::new(), root, &Default::default());
+            if ty == "number" {
+                assert!(result.diagnostics.is_empty());
+                assert!(
+                    matches!(result.calls.values().next(), Some(TsType::Function {return_type,..}) if **return_type == TsType::Primitive("number".into()))
+                );
+            } else {
+                let [error] = result.diagnostics.as_slice() else {
+                    panic!("{:?}", result.diagnostics)
+                };
+                assert_eq!(error.code.as_deref(), Some("E059"));
+                assert_eq!(&source[error.span.start..error.span.end], "read()");
+            }
+        }
+    }
+
+    #[cfg(all(feature = "native", unix))]
+    #[test]
+    fn linked_source_calls_refresh_formals_and_diagnostics() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let package = root.join("linked");
+        let app = root.join("app");
+        std::fs::create_dir_all(package.join("src")).unwrap();
+        std::fs::create_dir_all(app.join("node_modules")).unwrap();
+        std::fs::write(package.join("package.json"), r#"{"name":"linked","exports":{".":{"source":"./src/index.ts","import":"./dist/index.js"}}}"#).unwrap();
+        let input = package.join("src/index.ts");
+        std::fs::write(
+            &input,
+            "export function convert(value: number): number { return value; }",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&package, app.join("node_modules/linked")).unwrap();
+        let program =
+            Parser::new("import trusted { convert as invoke } from \"linked\"\nexport let run() -> number = { invoke(1) }")
+                .parse_program()
+                .unwrap();
+        let mut resolver = TsrsResolver::new(&app);
+        let result = resolver.resolve_imports(&program, &HashMap::new(), &app, &Default::default());
+        assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+        assert!(!result.calls.is_empty());
+        assert!(result.dependencies.contains(&input.canonicalize().unwrap()));
+        std::fs::write(
+            &input,
+            "export function convert(value: string): string { return value; }",
+        )
+        .unwrap();
+        let result = resolver.resolve_imports(&program, &HashMap::new(), &app, &Default::default());
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|d| d.code.as_deref() == Some("TS2345"))
         );
     }
 }

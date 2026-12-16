@@ -1,15 +1,15 @@
-# Next ten engineering tasks
+# Stabilization archive — Original criteria for Tasks 01–10
 
-Each task is intended to be a reviewable issue/PR or small PR series. P0 means release-blocking within the supported subset. Estimates are focused engineering days, highly uncertain and not additive commitments. Tasks 02–03 may run in parallel with 01; Task 07 may be prototyped before the full semantic refactor. Do not begin a broad rewrite until Task 03's ADR is accepted.
+These are historical requirements, not upcoming work. See the [outcomes](STABILIZATION.md) and [current roadmap](README.md).
 
 ## 01 — Baseline and regression harness (P0, 2–3 days)
 **Dependencies:** none. **Areas:** local checks, core tests, CLI tests, `scripts/typecheck-emitted.sh`.
 
-- [x] [01a](TASKS.md#01a--freeze-the-inputs): pin the toolchain, Node/Bun, package manager, lockfiles and official TS oracle.
+- [x] [01a](STABILIZATION.md#01a--freeze-the-inputs): pin the toolchain, Node/Bun, package manager, lockfiles and official TS oracle.
 - [x] [01b](01b-baseline.md): record the source snapshot and clean repeat of Rust, LSP, example, tree-sitter and emitted-typecheck checks.
-- [x] [01c](TASKS.md#01c--extend-existing-fixtures): extend compile-pass/fail, strict emitted TS, runtime and multi-file/npm tests.
-- [x] [01d](TASKS.md#01d--characterize-six-suspected-regressions): reproduced all six blockers with local fixtures and recorded the passing controls.
-- [x] [01e](TASKS.md#01e--enforce-the-baseline): run `bun run verify` locally; pin known failure signatures and lower legacy allowances as errors disappear.
+- [x] [01c](STABILIZATION.md#01c--extend-existing-fixtures): extend compile-pass/fail, strict emitted TS, runtime and multi-file/npm tests.
+- [x] [01d](STABILIZATION.md#01d--characterize-six-suspected-regressions): reproduced all six blockers with local fixtures and recorded the passing controls.
+- [x] [01e](STABILIZATION.md#01e--enforce-the-baseline): run `bun run verify` locally; pin known failure signatures and lower legacy allowances as errors disappear.
 
 **Done:** reproducible command runs from clean checkout; negative fixtures assert diagnostic code/span; runtime fixtures assert behavior; the local command reports the baseline and fails on regressions. Link [#1490](https://github.com/floeorg/floe/issues/1490), [#1497](https://github.com/floeorg/floe/issues/1497), [#1523](https://github.com/floeorg/floe/issues/1523).
 
@@ -41,7 +41,7 @@ Each task is intended to be a reviewable issue/PR or small PR series. P0 means r
 - [x] Inventory current syntax and runtime representation; document supported subset and excluded features.
 - [x] Resolve Option/null/undefined/Settable, Result/error/Promise behavior, trusted/untrusted conversion, nominal identity, equality, evaluation order and validation semantics.
 - [x] Specify exported public types, module paths, compatibility and migration policy.
-- [x] Convert semantic decisions to positive and negative tests. [Contract and reproduction](../docs/spec/semantics.md) · [Conformance gaps](TASKS.md#task-04--supported-semantics-and-abi).
+- [x] Convert semantic decisions to positive and negative tests. [Contract and reproduction](../docs/spec/semantics.md) · [Conformance gaps](STABILIZATION.md#task-04--supported-semantics-and-abi).
 
 **Done:** spec and fixtures agree; ambiguous cases explicitly rejected or resolved. Existing syntax preserved except documented compatibility changes. Addresses [#1517](https://github.com/floeorg/floe/issues/1517), [#1524](https://github.com/floeorg/floe/issues/1524).
 
@@ -86,7 +86,7 @@ Each task is intended to be a reviewable issue/PR or small PR series. P0 means r
 - [x] Replace probes/hover/DTS reconstruction only as equivalent tests pass; keep compatibility adapter behind same interface.
 - [x] Centralize `.fl` source and foreign type resolution; use TSRS as authority for foreign types, Oxc/runtime resolver for runtime paths as needed.
 - [x] Test tsconfig inheritance, aliases, workspace packages, reexports, package conditions/typesVersions and Node/Bun APIs.
-- [x] Run required npm fixture corpus (local generic, date-fns, Zod, Hono, React hooks); [document stretch package limitations](TASKS.md#task-08--foreign-interop-and-module-graph).
+- [x] Run required npm fixture corpus (local generic, date-fns, Zod, Hono, React hooks); [document stretch package limitations](STABILIZATION.md#task-08--foreign-interop-and-module-graph).
 
 **Done:** no unchecked fallbacks, diagnostics agree with reference TS for supported cases, mixed multi-file project resolves reproducibly. [#1555](https://github.com/floeorg/floe/issues/1555), [#1466](https://github.com/floeorg/floe/issues/1466), [#1467](https://github.com/floeorg/floe/issues/1467), [#1473](https://github.com/floeorg/floe/issues/1473), [#796](https://github.com/floeorg/floe/issues/796).
 
@@ -111,16 +111,3 @@ Each task is intended to be a reviewable issue/PR or small PR series. P0 means r
 - [x] Fix essential UTF-16 diagnostic positioning, symbol hover and go-to-definition; disable unsafe formatter automation until comment preservation is tested.
 
 **Done:** clean/incremental equivalence; no stale results; editor smoke fixtures pass. Salsa adoption optional, not an acceptance criterion. [#1518](https://github.com/floeorg/floe/issues/1518), [#1475](https://github.com/floeorg/floe/issues/1475), [#1468](https://github.com/floeorg/floe/issues/1468), [#1596](https://github.com/floeorg/floe/issues/1596).
-
-## Subsequent backlog (after ten tasks)
-
-- Native napi-rs compiler API and Bun plugin (#1007); ensure async calls and snapshot lifetimes do not block JS event loop.
-- Vite 8 integration and working-directory fixes (#1567, #1602); React automatic JSX runtime (#1590).
-- Project config/library publishing (#270), CLI multi-path support as needed.
-- Formatter comment preservation (#1570–1575), LSP correctness/performance and tree-sitter parity.
-- Expand supported foreign package corpus to Kysely, Drizzle, Zustand, AI SDK and Effect; defer unsupported advanced types explicitly.
-- Fuzz parser/checker/lowering, profile memory, release pinned binaries, dogfood two projects.
-
-## Suggested first PR sequence
-
-PR1 baseline; PR2 TSRS native session; PR3 virtual files and snapshot tests; PR4 checker architecture ADR; PR5 semantics fixtures; PR6 symbol identities vertical slice; PR7 typed call resolution; PR8 lower pipes/match; PR9 Oxc backend slice; PR10 mixed project end-to-end. These are smaller review increments, not a second conflicting roadmap.

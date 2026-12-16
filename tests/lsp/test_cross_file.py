@@ -162,3 +162,21 @@ class TestReferenceBindingIdentity:
         open_doc(lsp, URI_B, source)
         line, col = at(source, "missing")
         assert lsp.rename(URI_B, line, col, "renamed")["result"] is None
+
+
+def test_definition_finds_exported_async_binding(lsp, tmp_path):
+    target = tmp_path / "worker.fl"
+    target.write_text(
+        '// export async let fetch() -> number = { 0 }\n'
+        'export async let fetchExtra() -> number = { 0 }\n'
+        'export async let fetch() -> number = { 42 }\n'
+    )
+    source = 'import { fetch as load } from "./worker"\nlet result = load()\n'
+    uri = (tmp_path / "main.fl").as_uri()
+    open_doc(lsp, uri, source)
+    for occurrence in (0, 1):
+        locations = def_locations(lsp.goto_definition(uri, *at(source, "load", nth=occurrence)))
+        assert locations == [{"uri": target.as_uri(), "range": {
+            "start": {"line": 2, "character": 17},
+            "end": {"line": 2, "character": 22},
+        }}]

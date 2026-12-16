@@ -20,10 +20,13 @@ floe-core = { path = "../floe-core" }
 floe-lsp = { path = "../floe-lsp" }
 anyhow.workspace = true
 clap.workspace = true
+globset = "0.4"
 notify.workspace = true
 tokio.workspace = true
 
 oxc_allocator.workspace = true
+oxc_ast.workspace = true
+oxc_ast_visit.workspace = true
 oxc_parser.workspace = true
 oxc_span.workspace = true
 serde_json.workspace = true

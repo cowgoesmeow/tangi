@@ -1,8 +1,12 @@
+mod doctor;
 mod emit;
+mod project;
 mod publish;
+mod scaffold;
 mod watch;
 
 use emit::Emit;
+use project::Project;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -70,9 +74,9 @@ struct Cli {
 enum Command {
     /// Compile .fl files to TypeScript or deployable ESM
     Build {
-        /// File or directory to compile ("-" for stdin)
-        path: PathBuf,
-        /// Output directory (defaults to .floe/ in the working directory)
+        /// File or directory to compile (default: package sources; "-" for stdin)
+        path: Option<PathBuf>,
+        /// Override the package output directory (default: .floe/)
         #[arg(short, long)]
         out_dir: Option<PathBuf>,
         /// Emit compiled output to stdout instead of writing files
@@ -81,40 +85,68 @@ enum Command {
         /// Return one bundler module and its dependencies as JSON, without writing files
         #[arg(long, conflicts_with_all = ["emit_stdout", "out_dir", "emit"])]
         module_json: bool,
+        /// Resolve linked sources in the emitted module for runtimes without resolver hooks
+        #[arg(long, requires = "module_json")]
+        resolve_imports: bool,
         /// Emit bundler TypeScript or ESM with declarations and source maps
-        #[arg(long, value_enum, default_value_t = Emit::Ts)]
-        emit: Emit,
+        #[arg(long, value_enum)]
+        emit: Option<Emit>,
         /// Code generation backend (Oxc)
         #[arg(long, default_value = "oxc", value_parser = ["oxc"])]
         backend: String,
     },
     /// Type-check .fl files without emitting output
     Check {
-        /// File or directory to check
-        path: PathBuf,
+        /// File or directory to check (default: package sources)
+        path: Option<PathBuf>,
+        /// Recheck changes without writing build artifacts or a disk cache
+        #[arg(long)]
+        watch: bool,
     },
     /// Watch .fl files and recompile on change
     Watch {
-        /// File or directory to watch
-        path: PathBuf,
-        /// Output directory (defaults to .floe/ in the working directory)
+        /// File or directory to watch (default: package sources)
+        path: Option<PathBuf>,
+        /// Override the package output directory (default: .floe/)
         #[arg(short, long)]
         out_dir: Option<PathBuf>,
+        /// Emit bundler TypeScript or ESM with declarations and source maps
+        #[arg(long, value_enum)]
+        emit: Option<Emit>,
     },
-    /// Scaffold a new Floe project
+    /// Create a standalone app, package or React 19 project
     Init {
         /// Project directory (defaults to current directory)
         path: Option<PathBuf>,
+        /// Choose a project layout (use react for the Vite starter)
+        #[arg(long, value_enum, default_value_t = scaffold::Template::Standalone)]
+        template: scaffold::Template,
+        /// Require Bun workspace membership and leave installation to the root
+        #[arg(long)]
+        workspace: bool,
+        /// Show the generator and integration steps without writing or installing
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Integrate build tools, formatters, linters or a React 19 starter without installing packages
+    Add {
+        #[arg(value_enum, required=true, num_args=1..)]
+        targets: Vec<scaffold::Target>,
+        /// Validate configuration and list changes without writing or installing
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Run inline test blocks
     Test {
-        /// File or directory to test
-        path: PathBuf,
+        /// File or directory to test (default: package sources)
+        path: Option<PathBuf>,
     },
+    /// Explain package settings and check integrations and imports without writing
+    Doctor,
     /// Format .fl files
     Fmt {
-        /// File or directory to format
-        path: PathBuf,
+        /// File or directory to format (default: package sources)
+        path: Option<PathBuf>,
         /// Check formatting without writing (exit 1 if unformatted)
         #[arg(long)]
         check: bool,
@@ -132,28 +164,59 @@ fn main() -> Result<()> {
             out_dir,
             emit_stdout,
             module_json,
+            resolve_imports,
             emit,
             backend: _,
         } => {
             if module_json {
-                return cmd_module(&path);
+                return cmd_module(
+                    path.as_deref().context("--module-json requires a file")?,
+                    resolve_imports,
+                );
             }
-            if emit == Emit::Js && (emit_stdout || path.as_os_str() == "-") {
+            let stdin = path.as_deref() == Some(Path::new("-"));
+            if emit == Some(Emit::Js) && (emit_stdout || stdin) {
                 bail!("--emit js requires a filesystem input and output directory");
             }
-            if path.as_os_str() == "-" {
+            if stdin {
                 cmd_build_stdin()
             } else if emit_stdout {
-                cmd_build_file_stdout(&path)
+                cmd_build_file_stdout(path.as_deref().context("--emit-stdout requires a file")?)
             } else {
-                cmd_build(&path, out_dir.as_deref(), emit)
+                cmd_build(&Project::resolve(path, out_dir, emit)?, None)
             }
         }
-        Command::Check { path } => cmd_check(&path),
-        Command::Test { path } => cmd_test(&path),
-        Command::Fmt { path, check } => cmd_fmt(&path, check),
-        Command::Watch { path, out_dir } => cmd_watch(&path, out_dir.as_deref()),
-        Command::Init { path } => cmd_init(path.as_deref()),
+        Command::Check { path, watch } => {
+            let project = Project::resolve(path, None, None)?;
+            if watch {
+                watch::run(&project, watch::Mode::Check)
+            } else {
+                cmd_check(&project, None, true)
+            }
+        }
+        Command::Doctor => doctor::run(),
+        Command::Test { path } => cmd_test(&Project::resolve(path, None, None)?),
+        Command::Fmt { path, check } => match path {
+            Some(path) => cmd_fmt(&path, false, check),
+            None => cmd_fmt(&Project::load()?.source, true, check),
+        },
+        Command::Watch {
+            path,
+            out_dir,
+            emit,
+        } => watch::run(&Project::resolve(path, out_dir, emit)?, watch::Mode::Build),
+        Command::Init {
+            path,
+            template,
+            workspace,
+            dry_run,
+        } => scaffold::init(
+            path.as_deref().unwrap_or(Path::new(".")),
+            template,
+            workspace,
+            dry_run,
+        ),
+        Command::Add { targets, dry_run } => scaffold::add(&targets, dry_run),
         Command::Lsp => {
             tokio::runtime::Runtime::new()?.block_on(floe_lsp::run_lsp());
             Ok(())
@@ -168,7 +231,10 @@ fn compile_checked(
     path: &Path,
     source: String,
 ) -> Result<CompiledFile> {
-    let output = compiler.compile_file(path, source);
+    check_output(path, compiler.compile_file(path, source))
+}
+
+fn check_output(path: &Path, output: CompiledFile) -> Result<CompiledFile> {
     if output.has_errors() {
         report_diagnostics(&path.to_string_lossy(), &output.source, &output.diagnostics);
         bail!("compilation failed for {}", path.display());
@@ -178,15 +244,25 @@ fn compile_checked(
 
 // ── Build (file -> stdout) ────────────────────────────────────────
 
-fn cmd_module(path: &Path) -> Result<()> {
+fn cmd_module(path: &Path, resolve_imports: bool) -> Result<()> {
     let root = current_working_dir()?;
     let path = path.canonicalize()?;
-    source_relative_to_cwd(&path, &root)?;
-    // The bundler's root scopes inputs; semantic resolution must also see
-    // workspace dependencies hoisted above that directory, just like build.
+    // A module request is read-only. Vite may load sibling sources but not
+    // arbitrary files outside the app or its declared workspace members.
+    if !path.starts_with(&root) {
+        let member = floe_core::resolve::workspace::manifest(&path)
+            .context("no package for external module")?;
+        let workspace = scaffold::workspace(member.parent().context("missing package directory")?)?;
+        source_relative_to_cwd(&root, workspace)?;
+    }
     let compiler = PackageCompiler::new(source_project(&path));
     let mut module = compile_checked(&compiler, &path, read_fl_file(&path)?)?;
-    emit::bundler_imports(&path, &mut module.code, &compiler)?;
+    module
+        .dependencies
+        .extend(floe_core::resolve::project_inputs(
+            path.parent().context("missing source directory")?,
+        ));
+    let resolutions = emit::bundler_imports(&path, &mut module.code, &compiler, resolve_imports)?;
     let mut dependencies: Vec<_> = module.dependencies.into_iter().collect();
     dependencies.sort_unstable();
     serde_json::to_writer(
@@ -196,6 +272,7 @@ fn cmd_module(path: &Path) -> Result<()> {
             "source": path,
             "code": module.code,
             "dependencies": dependencies,
+            "resolutions": resolutions,
         }),
     )?;
     Ok(())
@@ -208,7 +285,7 @@ fn cmd_build_file_stdout(path: &Path) -> Result<()> {
     let cwd = current_working_dir()?;
     let canonical = path.canonicalize()?;
     let relative = source_relative_to_cwd(&canonical, &cwd)?;
-    let mut artifacts = emit::artifacts(&cwd, &compiler, vec![output], Emit::Ts)?;
+    let mut artifacts = emit::artifacts(&cwd, vec![output], Emit::Ts)?;
     let body = artifacts
         .remove(&relative.with_extension("ts"))
         .or_else(|| artifacts.remove(&relative.with_extension("tsx")))
@@ -245,22 +322,31 @@ fn cmd_build_stdin() -> Result<()> {
 
 // ── Build ────────────────────────────────────────────────────────
 
-fn cmd_build(path: &Path, out_dir: Option<&Path>, emit: Emit) -> Result<()> {
-    let files = discover_fl_files(path)?;
-    let cwd = current_working_dir()?;
-    let root = cwd.join(out_dir.unwrap_or(Path::new(".floe")));
-    let project = files
-        .first()
-        .map_or_else(|| find_project_dir(&cwd), |file| source_project(file));
-    let compiler = PackageCompiler::new(project).in_revision();
+fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Result<()> {
+    let path = &project.source;
+    let mut skipped = Vec::new();
+    let files = discover_fl_files(path, project.implicit, &mut |dir| {
+        skipped.push(dir.strip_prefix(&project.root)?.to_owned());
+        Ok(())
+    })?;
+    if project.implicit && files.is_empty() && inputs.is_none() {
+        bail!("no .fl files found in {}", path.display());
+    }
+    let cwd = &project.root;
+    let mut compilers = std::collections::HashMap::new();
     // Validate the entire input before publishing even the first module.
     let mut pending = Vec::with_capacity(files.len());
     let mut errors = 0;
 
     for file in &files {
         let canonical = file.canonicalize()?;
-        source_relative_to_cwd(&canonical, &cwd)?;
-        match compile_checked(&compiler, file, read_fl_file(file)?) {
+        source_relative_to_cwd(&canonical, cwd)?;
+        let compiler = package(&mut compilers, &canonical, &mut inputs, false)?;
+        let output = compiler.compile_file(file, read_fl_file(file)?);
+        if let Some(inputs) = &mut inputs {
+            inputs.observe(&output.dependencies)?;
+        }
+        match check_output(file, output) {
             Ok(output) => pending.push(output),
             Err(e) => {
                 eprintln!("  error {}: {e}", file.display());
@@ -273,35 +359,39 @@ fn cmd_build(path: &Path, out_dir: Option<&Path>, emit: Emit) -> Result<()> {
         bail!("no output written, {errors} failed");
     }
     let source = path.canonicalize()?;
-    let scope = source_relative_to_cwd(&source, &cwd)?;
-    let artifacts = emit::artifacts(&cwd, &compiler, pending, emit)?;
-    publish::publish(&root, scope, artifacts)?;
+    let scope = source_relative_to_cwd(&source, cwd)?;
+    let artifacts = emit::artifacts(cwd, pending, project.emit)?;
+    publish::publish_excluding(&project.output, scope, artifacts, &skipped)?;
     println!("\n{} file(s) compiled successfully", files.len());
     Ok(())
 }
 
 // ── Check ────────────────────────────────────────────────────────
 
-fn cmd_check(path: &Path) -> Result<()> {
-    let files = ensure_fl_files_found(path)?;
+fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: bool) -> Result<()> {
+    let files = ensure_fl_files_found(&project.source, project.implicit)?;
 
-    // All files in a check run share the project root, so one compiler
-    // instance serves the whole pass — ambient types and tsconfig paths
-    // load once instead of once per file. The on-disk cache skips
-    // unchanged modules on subsequent runs.
-    let first_project_dir = source_project(&files[0]);
-    let cache_dir = first_project_dir.join(".floe").join("cache");
-    let compiler = PackageCompiler::new(first_project_dir)
-        .in_revision()
-        .with_cache(cache_dir);
+    // One session per package: sibling tsconfig paths must not leak into each other.
+    let mut compilers = std::collections::HashMap::new();
 
     let mut checked = 0;
     let mut errors = 0;
 
     for file in &files {
+        let compiler = package(&mut compilers, file, &mut inputs, cache)?;
         let source = read_fl_file(file)?;
         let filename = file.to_string_lossy();
-        let diagnostics = compiler.check_file(file, &source);
+        let diagnostics = if let Some(inputs) = &mut inputs {
+            match compiler.analyse_path(file, &source) {
+                Ok(pass) => {
+                    inputs.observe(&pass.dep_paths)?;
+                    pass.analysed.diagnostics
+                }
+                Err(diagnostics) => diagnostics,
+            }
+        } else {
+            compiler.check_file(file, &source)
+        };
         if has_errors(&diagnostics) {
             report_diagnostics(&filename, &source, &diagnostics);
             errors += 1;
@@ -321,8 +411,8 @@ fn cmd_check(path: &Path) -> Result<()> {
 // ── Test ─────────────────────────────────────────────────────────
 
 #[allow(clippy::too_many_lines)]
-fn cmd_test(path: &Path) -> Result<()> {
-    let files = ensure_fl_files_found(path)?;
+fn cmd_test(project: &Project) -> Result<()> {
+    let files = ensure_fl_files_found(&project.source, project.implicit)?;
 
     // Find all files that contain test blocks
     let mut test_files = Vec::new();
@@ -412,8 +502,8 @@ fn cmd_test(path: &Path) -> Result<()> {
 
 // ── Fmt ──────────────────────────────────────────────────────────
 
-fn cmd_fmt(path: &Path, check_only: bool) -> Result<()> {
-    let files = ensure_fl_files_found(path)?;
+fn cmd_fmt(path: &Path, implicit: bool, check_only: bool) -> Result<()> {
+    let files = ensure_fl_files_found(path, implicit)?;
     let mut unformatted = 0;
     let mut formatted = 0;
     let mut skipped = 0;
@@ -463,73 +553,28 @@ fn cmd_fmt(path: &Path, check_only: bool) -> Result<()> {
     Ok(())
 }
 
-// ── Watch ────────────────────────────────────────────────────────
-
-fn cmd_watch(path: &Path, out_dir: Option<&Path>) -> Result<()> {
-    watch::run(path, out_dir)
-}
-
-// ── Init ─────────────────────────────────────────────────────────
-
-fn cmd_init(path: Option<&Path>) -> Result<()> {
-    let dir = path.unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir)?;
-
-    let src_dir = dir.join("src");
-    std::fs::create_dir_all(&src_dir)?;
-
-    // Create a sample main.fl
-    let main_zs = src_dir.join("main.fl");
-    if !main_zs.exists() {
-        std::fs::write(
-            &main_zs,
-            r#"import { useState } from "react"
-
-type Todo = {
-  id: string,
-  text: string,
-  done: bool,
-}
-
-export function App() {
-  let (todos, setTodos) = useState([])
-
-  return <div>
-    <h1>Floe App</h1>
-    {todos |> map(t => <p key={t.id}>{t.text}</p>)}
-  </div>
-}
-"#,
-        )?;
-        println!("  created {}", main_zs.display());
+// Share each package's compiler only within one filesystem revision.
+fn package<'a>(
+    compilers: &'a mut std::collections::HashMap<PathBuf, PackageCompiler>,
+    file: &Path,
+    inputs: &mut Option<&mut watch::Inputs>,
+    cache: bool,
+) -> Result<&'a PackageCompiler> {
+    use std::collections::hash_map::Entry;
+    match compilers.entry(source_project(file)) {
+        Entry::Occupied(entry) => Ok(entry.into_mut()),
+        Entry::Vacant(entry) => {
+            let root = entry.key();
+            if let Some(inputs) = inputs {
+                inputs.observe(&floe_core::resolve::project_inputs(root))?;
+            }
+            let mut compiler = PackageCompiler::new(root.clone()).in_revision();
+            if cache {
+                compiler = compiler.with_cache(root.join(".floe/cache"));
+            }
+            Ok(entry.insert(compiler))
+        }
     }
-
-    // Create tsconfig.json if missing
-    let tsconfig = dir.join("tsconfig.json");
-    if !tsconfig.exists() {
-        std::fs::write(
-            &tsconfig,
-            r#"{
-  "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "jsx": "react-jsx",
-    "strict": true,
-    "skipLibCheck": true
-  },
-  "include": ["src/**/*.ts", "src/**/*.tsx"]
-}
-"#,
-        )?;
-        println!("  created {}", tsconfig.display());
-    }
-
-    println!("\nFloe project initialized!");
-    println!("  floe build src/   - compile .fl files");
-    println!("  floe watch src/   - watch and recompile");
-
-    Ok(())
 }
 
 // ── File I/O Helpers ─────────────────────────────────────────────
@@ -544,8 +589,8 @@ fn read_fl_file(path: &Path) -> Result<String> {
 /// Discover .fl files under `path` and bail with a friendly error if
 /// none are found. Use this from any subcommand that needs at least one
 /// .fl file to do its work.
-fn ensure_fl_files_found(path: &Path) -> Result<Vec<PathBuf>> {
-    let files = discover_fl_files(path)?;
+fn ensure_fl_files_found(path: &Path, implicit: bool) -> Result<Vec<PathBuf>> {
+    let files = discover_fl_files(path, implicit, &mut |_| Ok(()))?;
     if files.is_empty() {
         bail!("no .fl files found in {}", path.display());
     }
@@ -565,7 +610,11 @@ fn report_diagnostics(filename: &str, source: &str, diags: &[diagnostic::Diagnos
     eprint!("{rendered}");
 }
 
-fn discover_fl_files(path: &Path) -> Result<Vec<PathBuf>> {
+fn discover_fl_files(
+    path: &Path,
+    implicit: bool,
+    skip_package: &mut dyn FnMut(&Path) -> Result<()>,
+) -> Result<Vec<PathBuf>> {
     if path.is_file() {
         if path.extension().is_some_and(|ext| ext == "fl") {
             return Ok(vec![path.to_path_buf()]);
@@ -578,16 +627,25 @@ fn discover_fl_files(path: &Path) -> Result<Vec<PathBuf>> {
     }
 
     let mut files = Vec::new();
-    collect_fl_files(path, &mut files)?;
+    collect_fl_files(path, &mut files, implicit, skip_package)?;
     files.sort();
     Ok(files)
 }
 
-fn collect_fl_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+fn collect_fl_files(
+    dir: &Path,
+    files: &mut Vec<PathBuf>,
+    implicit: bool,
+    skip_package: &mut dyn FnMut(&Path) -> Result<()>,
+) -> Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
-        if entry.file_type()?.is_symlink() && path.is_dir() {
+        let kind = entry.file_type()?;
+        if implicit && kind.is_symlink() {
+            continue;
+        }
+        if kind.is_symlink() && path.is_dir() {
             bail!("cannot traverse symlinked directory {}", path.display());
         }
         if path.is_dir() {
@@ -597,7 +655,11 @@ fn collect_fl_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
             {
                 continue;
             }
-            collect_fl_files(&path, files)?;
+            if implicit && path.join("package.json").is_file() {
+                skip_package(&path)?;
+                continue;
+            }
+            collect_fl_files(&path, files, implicit, skip_package)?;
         } else if path.extension().is_some_and(|ext| ext == "fl") {
             files.push(path);
         }

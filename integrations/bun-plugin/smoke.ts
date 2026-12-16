@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -16,8 +16,18 @@ try {
   await writeFile(join(root, "package.json"), '{"type":"module"}');
   const dependency = join(src, "dependency.fl");
   const module = join(src, "answer.fl");
+  const library = join(root, "library");
+  await mkdir(library, { recursive: true });
+  await mkdir(join(root, "node_modules", "@fixture"), { recursive: true });
+  await symlink(library, join(root, "node_modules", "@fixture", "library"), "dir");
+  await writeFile(join(library, "package.json"), JSON.stringify({
+    name: "@fixture/library", type: "module",
+    exports: { ".": { floe: "./index.fl", import: "./index.js" } },
+  }));
+  await writeFile(join(library, "index.fl"), "export let offset() -> number = { 0 }\n");
+  await writeFile(join(library, "index.js"), "export const offset = () => 999;\n");
   await writeFile(dependency, "export let value() -> number = { 42 }\n");
-  await writeFile(module, 'import { value } from "./dependency"\nexport let answer() -> number = { value() }\n');
+  await writeFile(module, 'import { value } from "./dependency"\nimport { offset } from "@fixture/library"\nexport let answer() -> number = { value() + offset() }\n');
   await writeFile(join(src, "native.fl"), "export let native() -> number = { 999 }\n");
   await writeFile(join(src, "native.ts"), "export const native = () => 7;\n");
   await writeFile(join(src, "javascript.fl"), "export let javascript() -> number = { 999 }\n");
@@ -51,10 +61,22 @@ await import(${JSON.stringify(pathToFileURL(runtimeEntry).href)});
   }
   const plugin = floe();
   async function bundle(expected: number[]) {
-    const result = await Bun.build({ entrypoints: [entry], target: "bun", plugins: [plugin] });
+    const loads = new Map<string, number>();
+    const result = await Bun.build({ entrypoints: [entry], target: "bun", plugins: [{
+      name: "count-floe-loads",
+      setup(build) {
+        build.onLoad({ filter: /\.fl$/ }, args => {
+          loads.set(args.path, (loads.get(args.path) ?? 0) + 1);
+        });
+      },
+    }, plugin], sourcemap: "external" });
     assert.equal(result.success, true, result.logs.map(String).join("\n"));
+    assert.ok(loads.has(module), "The observer must see the Floe entry");
+    assert.ok([...loads.values()].every(count => count === 1), "Each canonical module must compile only once per build");
+    const sourceMap = JSON.parse(await result.outputs.find(output => output.path.endsWith(".map"))!.text());
+    assert.ok(sourceMap.sources.some((source: string) => source.endsWith("answer.fl")), "Build maps must retain Floe sources");
     const output = join(temporary, "bundle.mjs");
-    await writeFile(output, await result.outputs[0].text());
+    await writeFile(output, await result.outputs.find(output => !output.path.endsWith(".map"))!.text());
     const process = Bun.spawn([bun, output], { cwd: temporary, stdout: "pipe", stderr: "pipe" });
     const [stdout, stderr, status] = await Promise.all([
       new Response(process.stdout).text(), new Response(process.stderr).text(), process.exited,

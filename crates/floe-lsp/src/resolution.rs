@@ -44,7 +44,7 @@ pub(super) fn resolve_relative_import(specifier: &str, source_dir: &Path) -> Opt
         "/index.d.ts",
     ] {
         let path = PathBuf::from(format!("{}{}", base.display(), ext));
-        if path.exists() {
+        if path.is_file() {
             return path.canonicalize().ok();
         }
     }
@@ -116,6 +116,14 @@ pub(super) fn enrich_from_imports<T>(
             // Path aliases are resolved as local files, not npm packages
             continue;
         }
+        // Linked packages expose their live source, never stale declarations.
+        // The compiler owns source resolution and its diagnostics.
+        if !matches!(
+            floe_core::resolve::workspace::resolve(source_dir, specifier),
+            Ok(None)
+        ) {
+            continue;
+        }
 
         // npm package — try to resolve .d.ts
         let exports = if let Some(dts_path) = resolve_npm_dts(specifier, project_dir) {
@@ -138,7 +146,13 @@ pub(super) fn enrich_from_imports<T>(
             if sym.import_source.as_deref() != Some(specifier) {
                 continue;
             }
-            let Some(dts_export) = exports.iter().find(|e| e.name == sym.name) else {
+            let imported = decl.specifiers.iter().find(|spec| {
+                spec.alias.as_ref().unwrap_or(&spec.name) == &sym.name
+                    && spec.span.start == sym.start
+                    && spec.span.end == sym.end
+            });
+            let export_name = imported.map_or(sym.name.as_str(), |spec| spec.name.as_str());
+            let Some(dts_export) = exports.iter().find(|e| e.name == export_name) else {
                 continue;
             };
             let type_str = interop::ts_type_to_string(&dts_export.ts_type);

@@ -7,9 +7,9 @@ use tower_lsp::lsp_types::{
     DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverParams,
     HoverProviderCapability, InitializeParams, InitializeResult, InitializedParams, Location,
     MessageType, OneOf, PrepareRenameResponse, ReferenceParams, RenameOptions, RenameParams,
-    ServerCapabilities, ServerInfo, SymbolInformation, TextDocumentPositionParams,
-    TextDocumentSyncCapability, TextDocumentSyncKind, TextEdit, WorkDoneProgressOptions,
-    WorkspaceEdit,
+    ServerCapabilities, ServerInfo, SignatureHelp, SignatureHelpOptions, SignatureHelpParams,
+    SymbolInformation, TextDocumentPositionParams, TextDocumentSyncCapability,
+    TextDocumentSyncKind, TextEdit, WorkDoneProgressOptions, WorkspaceEdit,
 };
 
 use super::rename::{for_each_symbol_site, resolve_def_span};
@@ -18,6 +18,34 @@ use super::{FloeLsp, offset_to_range, position_to_offset, word_at_offset};
 #[tower_lsp::async_trait]
 impl LanguageServer for FloeLsp {
     async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
+        let mut watch_roots = Vec::new();
+        for uri in params
+            .workspace_folders
+            .iter()
+            .flatten()
+            .map(|folder| &folder.uri)
+            .chain(params.root_uri.iter())
+        {
+            let Ok(path) = uri.to_file_path() else {
+                continue;
+            };
+            // A package can be the editor root while its linked sources live in
+            // siblings. Register at the Bun workspace root in that case.
+            if let Some(root) = path
+                .ancestors()
+                .find(|dir| {
+                    std::fs::read(dir.join("package.json"))
+                        .ok()
+                        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                        .is_some_and(|manifest| manifest.get("workspaces").is_some())
+                })
+                .and_then(|root| tower_lsp::lsp_types::Url::from_file_path(root).ok())
+                && !watch_roots.contains(&root)
+            {
+                watch_roots.push(root);
+            }
+        }
+        self.projects.lock().await.watch_roots = watch_roots;
         self.projects.lock().await.can_register = params
             .capabilities
             .workspace
@@ -30,6 +58,10 @@ impl LanguageServer for FloeLsp {
                     TextDocumentSyncKind::FULL,
                 )),
                 hover_provider: Some(HoverProviderCapability::Simple(true)),
+                signature_help_provider: Some(SignatureHelpOptions {
+                    trigger_characters: Some(vec!["(".into(), ",".into()]),
+                    ..Default::default()
+                }),
                 completion_provider: Some(CompletionOptions {
                     trigger_characters: Some(vec![
                         ".".to_string(),
@@ -59,13 +91,19 @@ impl LanguageServer for FloeLsp {
 
     async fn initialized(&self, _: InitializedParams) {
         if self.projects.lock().await.can_register {
+            let mut watchers = vec![
+                serde_json::json!({"globPattern":"**/*.{fl,ts,tsx,mts,cts,json}"}),
+                serde_json::json!({"globPattern":"**/bun.{lock,lockb}"}),
+            ];
+            for root in &self.projects.lock().await.watch_roots {
+                watchers.push(serde_json::json!({
+                    "globPattern": {"baseUri":root, "pattern":"**/*.{fl,ts,tsx,mts,cts,json,lock,lockb}"}
+                }));
+            }
             let registration = tower_lsp::lsp_types::Registration {
                 id: "floe-project-inputs".into(),
                 method: "workspace/didChangeWatchedFiles".into(),
-                register_options: Some(serde_json::json!({"watchers":[
-                    {"globPattern":"**/*.{fl,ts,tsx,mts,cts,json}"},
-                    {"globPattern":"**/bun.{lock,lockb}"}
-                ]})),
+                register_options: Some(serde_json::json!({"watchers":watchers})),
             };
             let watching = self
                 .client
@@ -120,11 +158,14 @@ impl LanguageServer for FloeLsp {
             if change.uri.path().contains("/.floe/") || change.uri.path().contains("/.floe-") {
                 continue;
             }
-            if change.uri.path().ends_with(".fl") {
+            if change.uri.path().ends_with(".fl")
+                && change.typ == tower_lsp::lsp_types::FileChangeType::CHANGED
+            {
                 affected.extend(self.dependents_of(&change.uri).await);
             } else {
-                // TSRS owns the foreign graph. A declaration, package or config
-                // edit may change any open file, including another package.
+                // Creation/deletion can change candidate ordering or repair an
+                // unresolved import with no reverse edge. Foreign/config inputs
+                // can also affect sibling projects.
                 projects.roots.clear();
                 affected.extend(self.documents.read().await.keys().cloned());
                 break;
@@ -137,6 +178,10 @@ impl LanguageServer for FloeLsp {
 
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
         self.handle_hover(params).await
+    }
+
+    async fn signature_help(&self, params: SignatureHelpParams) -> Result<Option<SignatureHelp>> {
+        self.handle_signature_help(params).await
     }
 
     // ── Completion ──────────────────────────────────────────────

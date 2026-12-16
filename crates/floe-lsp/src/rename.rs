@@ -26,6 +26,9 @@ impl FloeLsp {
         if word.is_empty() {
             return Ok(None);
         }
+        if !is_safe_rename_origin(&docs, &params.text_document.uri, doc, offset, word) {
+            return Ok(None);
+        }
 
         let Some((name_start, name_end)) = renameable_word_range(doc, offset, word) else {
             return Ok(None);
@@ -66,6 +69,9 @@ impl FloeLsp {
         let Some(def_span) = resolve_def_span(doc, offset, word) else {
             return Ok(None);
         };
+        if !is_safe_rename_origin(&docs, &uri, doc, offset, word) {
+            return Ok(None);
+        }
         // Never reinterpret an unresolved imported name as its local alias.
         let mut origin = (&uri, def_span);
         if let Some(sym) = import_at(doc, def_span)
@@ -91,6 +97,23 @@ impl FloeLsp {
                 });
             },
         );
+        // The tracker records binding identities, not lexical scope extents.
+        // Without proof that an existing spelling is outside every affected
+        // scope, refuse the operation instead of silently capturing it.
+        if changes.keys().any(|uri| {
+            let doc = &docs[uri];
+            contains_name(doc, &params.new_name)
+                && changes[uri].iter().any(|edit| {
+                    let start = position_to_offset(&doc.content, edit.range.start);
+                    let end = position_to_offset(&doc.content, edit.range.end);
+                    doc.content.get(start..end) != Some(params.new_name.as_str())
+                })
+        }) {
+            return Err(Error::invalid_params(format!(
+                "`{}` already occurs in an affected document",
+                params.new_name
+            )));
+        }
 
         if changes.is_empty() {
             return Ok(None);
@@ -105,7 +128,12 @@ impl FloeLsp {
 
 /// Resolve tracker uses or the exact declaration name token.
 pub(super) fn resolve_def_span(doc: &Document, offset: usize, word: &str) -> Option<Span> {
-    if let Some(span) = doc.references.definition_at_offset(offset) {
+    if let Some(span) = doc.references.definition_at_offset(offset)
+        && doc.references.find_references(span).iter().any(|site| {
+            (site.start..=site.end).contains(&offset)
+                && doc.content.get(site.start..site.end) == Some(word)
+        })
+    {
         return Some(span);
     }
     for sym in &doc.index.symbols {
@@ -161,8 +189,13 @@ fn import_target<'a>(
     uri: &Url,
     sym: &super::index::Symbol,
 ) -> Option<(&'a Url, Span)> {
+    // Foreign modules have no Floe binding tracker. Never fall back to
+    // editing the exported spelling in an import of a TS/JS declaration.
     let name = super::goto_def::imported_name(sym, &docs[uri].content);
     let path = FloeLsp::resolve_editor_import(docs, uri, sym.import_source.as_ref()?)?;
+    if path.extension().and_then(|ext| ext.to_str()) != Some("fl") {
+        return None;
+    }
     let (target, doc) = docs.get_key_value(&Url::from_file_path(path).ok()?)?;
     let span = doc
         .references
@@ -212,7 +245,9 @@ pub(super) fn for_each_symbol_site<F>(
         }
         if uses {
             for site in doc.references.find_references(span) {
-                visit(uri, &doc.content, site.start, site.end);
+                if doc.content.get(site.start..site.end) == Some(label) {
+                    visit(uri, &doc.content, site.start, site.end);
+                }
             }
         }
     };
@@ -258,6 +293,60 @@ fn renameable_word_range(doc: &Document, offset: usize, word: &str) -> Option<(u
     word_range_at_offset(&doc.content, offset)
 }
 
+fn is_safe_rename_origin(
+    docs: &HashMap<Url, Document>,
+    uri: &Url,
+    doc: &Document,
+    offset: usize,
+    word: &str,
+) -> bool {
+    let Some(span) = resolve_def_span(doc, offset, word) else {
+        return false;
+    };
+    let Some(sym) = import_at(doc, span) else {
+        return true;
+    };
+    let imported = super::goto_def::imported_name(sym, &doc.content);
+    // Only an explicit local alias can be renamed independently of a
+    // foreign or unresolved export.
+    (sym.name != imported && word == sym.name) || import_target(docs, uri, sym).is_some()
+}
+
+fn contains_name(doc: &Document, name: &str) -> bool {
+    if doc
+        .references
+        .definitions()
+        .any(|(binding, _)| binding == name)
+    {
+        return true;
+    }
+    let mut lexer = floe_core::lexer::Lexer::new(&doc.content);
+    loop {
+        let token = lexer.next_token();
+        if token.kind == floe_core::lexer::token::TokenKind::Eof {
+            return false;
+        }
+        if token_contains_name(&token.kind, name) {
+            return true;
+        }
+    }
+}
+
+fn token_contains_name(kind: &floe_core::lexer::token::TokenKind, name: &str) -> bool {
+    use floe_core::lexer::token::{TemplatePart, TokenKind, lookup_keyword};
+
+    match kind {
+        TokenKind::Identifier(identifier) => identifier == name,
+        TokenKind::TemplateLiteral(parts) => parts.iter().any(|part| match part {
+            TemplatePart::Interpolation(tokens) => tokens
+                .iter()
+                .any(|token| token_contains_name(&token.kind, name)),
+            TemplatePart::Raw(_) => false,
+        }),
+        _ => kind.can_bind() && lookup_keyword(name).as_ref() == Some(kind),
+    }
+}
+
 fn is_valid_identifier(s: &str) -> bool {
     let mut chars = s.chars();
     let Some(first) = chars.next() else {
@@ -267,6 +356,7 @@ fn is_valid_identifier(s: &str) -> bool {
         return false;
     }
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && floe_core::lexer::Lexer::new(s).next_token().kind.can_bind()
 }
 
 #[cfg(test)]

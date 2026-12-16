@@ -864,6 +864,8 @@ export let Card(props: CardProps) -> JSX.Element = {
 <ListBox.Item key="a">Alpha</ListBox.Item>
 ```
 
+Imported React 19 components: simple JSX props (including `ref`) and children are checked against TypeScript declarations. Spreads and local expressions can fall back to compatibility checks. Intrinsic event handlers support `event.preventDefault()`; use a typed TSX handler for element-specific `event.currentTarget`. Keep generic builders, middleware and schema objects in TS and expose concrete functions. Direct named calls in module initializers reject `any`/`unknown` results with E059; validate in the adapter.
+
 You write `JSX.Element`. React 19 declares no global `JSX` namespace, so the
 compiler puts `import type { JSX } from "react";` at the top of every emitted
 file that names the type. The import is type-only and erases at build time.
@@ -1021,19 +1023,51 @@ blocks, not object literals.
 ## CLI Commands
 
 ```bash
+floe doctor                  # read-only roots, workspace membership, integration hints and import checks
+# Omit the path for build/check/watch/check --watch/test: nearest package.json > tsconfig directory > cwd.
+# package.json: "floe": {"source":"lib","outDir":"generated","emit":"js"}; all optional.
+# Source: explicit path > floe.source > local tsconfig rootDir > src > package root. Skip nested packages by default.
+# --out-dir / --emit override package settings, then .floe / ts. tsc outDir is independent.
+# Explicit paths use cwd; implicit inputs mirror paths from package root. Restart watch to change scope.
 floe build src/              # compilation errors exit nonzero without replacing previous output
 floe build src/ --out-dir dist/  # specify output directory
 floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/src/; include reachable local TS
 floe build src/ --backend oxc  # explicit spelling of the sole default TS/TSX target
 floe build --module-json src/main.fl  # checked TS/TSX + inline map and dependency paths, no writes
 floe check src/              # type-check without generating output
+floe check src/ --watch      # continuous diagnostics; no artifacts or disk cache
+floe fmt                     # same package boundaries as pathless check
 floe fmt src/                # preserves comments; editor formatting requires stable, token-preserving output
 floe fmt --check src/        # check formatting without modifying (CI)
 floe test src/               # run inline test blocks
 floe watch src/              # rebuild scope on source, config, declaration or Bun lock changes
-floe init                    # scaffold a new project in current directory
-floe init my-app             # scaffold in a new directory
-floe lsp                     # start language server (used by editors)
+floe watch src/ --emit js --out-dir dist/  # ESM, .d.ts and maps; preserve last good build on errors
+floe init [path]             # standalone app; bun install, bun run test, bun run start
+floe init my-lib --template library  # ESM + declarations; bun install, bun run build
+floe init packages/domain --template library --workspace
+floe init apps/web --template react --workspace  # also tanstack or standalone
+# --workspace requires matching membership, skips install and local lockfile.
+# Install at root; declare "@local/domain": "workspace:*" in the consumer.
+# Linked exports: {".":{"floe":"./src/index.fl","types":"./dist/src/index.d.ts","import":"./dist/src/index.js"}}
+# Floe and Vite read .fl/.ts/.tsx source before build. Native .fl imports need no trusted.
+# Build dependencies for plain tsc/Node and distribution; keep runtime imports package-relative.
+# Package builds export dist/src/index.js and index.d.ts. See generated integration.md.
+floe init my-app --template react     # previous default: Vite React 19, installs with Bun
+floe init my-app --template tanstack  # TanStack Start
+floe add react --dry-run     # preview in an existing starter; no installs or writes
+floe add tanstack            # or floe add react; current app, no install
+floe add bun bun-build vite tsdown bunup esbuild --dry-run  # choose any subset; omit --dry-run to apply
+floe add oxfmt oxlint        # either or both; no install. bun add -d oxfmt oxlint before use
+bun run fmt:all              # floe fmt then Oxfmt on JS/TS; excludes generated output
+bun run lint:all             # floe check then Oxlint; preserves native ignores
+# Install chosen peers with Bun. Configs use static defineConfig objects. No package scripts changed.
+bun --preload ./floe/preload.ts ./src/index.fl
+bun floe/bun-build.ts src/index.fl   # or bun floe/esbuild-build.ts src/index.fl
+# bun run vite build | bun run tsdown | bun run bunup. tsdown uses Rolldown; Bunup uses Bun.
+# Publish: bundle the JS from floe build src --emit js, ship matching .d.ts; do not compile twice.
+# React apps: bun run floe:fmt / floe:check / floe:build / dev / build
+# TSX imports { FloeCounter } from "./FloeCounter.fl"; rootDirs: ["./src", "./.floe/src"]
+floe lsp                     # editor server: linked imports, TS definitions/docs/signatures, UTF-16 ranges
 ```
 
 All file builds use the checked Oxc TypeScript/TSX target, without `@ts-nocheck`.

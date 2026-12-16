@@ -19,12 +19,7 @@ pub(super) enum Emit {
 
 type Files = BTreeMap<PathBuf, String>;
 
-pub(super) fn artifacts(
-    cwd: &Path,
-    compiler: &PackageCompiler,
-    inputs: Vec<CompiledFile>,
-    mode: Emit,
-) -> Result<Files> {
+pub(super) fn artifacts(cwd: &Path, inputs: Vec<CompiledFile>, mode: Emit) -> Result<Files> {
     if inputs.is_empty() {
         return Ok(Files::new());
     }
@@ -62,7 +57,8 @@ pub(super) fn artifacts(
                     path.set_extension("tsx");
                 }
                 if !sources.contains_key(&path) {
-                    let compiled = compile_checked(compiler, rel, read_fl_file(&file)?)?;
+                    let compiler = PackageCompiler::new(super::source_project(&file));
+                    let compiled = compile_checked(&compiler, &file, read_fl_file(&file)?)?;
                     if compiled.has_jsx {
                         path.set_extension("tsx");
                     }
@@ -119,10 +115,27 @@ pub(super) fn bundler_imports(
     file: &Path,
     code: &mut String,
     compiler: &PackageCompiler,
-) -> Result<()> {
-    use floe_core::resolve::{ImportSource, classify_import};
+    resolve_imports: bool,
+) -> Result<BTreeMap<String, PathBuf>> {
+    use floe_core::resolve::{ImportSource, classify_import, classify_source};
+    let mut resolutions = BTreeMap::new();
     let dir = file.parent().context("missing module directory")?;
     rewrite(file, code, |name| {
+        if !name.starts_with('.') {
+            if let Some(target) = classify_source(dir, name, compiler.paths(), Path::is_file)
+                .map_err(anyhow::Error::msg)?
+                && !target.to_string_lossy().ends_with(".d.ts")
+            {
+                let target = target.canonicalize()?;
+                if resolve_imports {
+                    return Ok(Some(
+                        target.to_str().context("non-UTF-8 import path")?.to_owned(),
+                    ));
+                }
+                resolutions.insert(name.to_owned(), target);
+            }
+            return Ok(None);
+        }
         if Path::new(name).extension().is_none()
             && let ImportSource::Floe(path) = classify_import(dir, name, compiler.paths())
         {
@@ -134,7 +147,8 @@ pub(super) fn bundler_imports(
             return Ok(Some(format!("{name}{suffix}")));
         }
         Ok(None)
-    })
+    })?;
+    Ok(resolutions)
 }
 
 // Only touch module-request spans. A literal in an expression or a comment
@@ -157,9 +171,6 @@ fn rewrite(
     let mut edits = Vec::new();
     let mut request = |name: &str, span: oxc_span::Span| -> Result<()> {
         ensure!(!Path::new(name).is_absolute(), "absolute import: {name}");
-        if !name.starts_with("./") && !name.starts_with("../") {
-            return Ok(());
-        }
         if let Some(target) = target(name)? {
             edits.push((span, serde_json::to_string(&target)?));
         }
@@ -194,6 +205,9 @@ fn deployment_target(
     name: &str,
     pending: &mut BTreeSet<PathBuf>,
 ) -> Result<Option<String>> {
+    if !name.starts_with("./") && !name.starts_with("../") {
+        return Ok(None);
+    }
     let stem = [".fl", ".tsx", ".ts", ".js"]
         .iter()
         .find_map(|ext| name.strip_suffix(ext))

@@ -89,6 +89,11 @@ class LspClient:
         self.proc.stdin.flush()
         return msg_id
 
+    def respond(self, msg_id: int, result=None):
+        body = json.dumps({"jsonrpc": "2.0", "id": msg_id, "result": result}).encode()
+        self.proc.stdin.write(f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+        self.proc.stdin.flush()
+
     def wait_response(self, msg_id: int, timeout: float = 5.0) -> dict | None:
         deadline = time.time() + timeout
         while time.time() < deadline:

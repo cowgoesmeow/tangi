@@ -1,0 +1,346 @@
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+const SOURCE: &str = "export let value() -> number = { 1 }\n";
+const INVALID: &str = "export let value() -> number = { \"wrong\" }\n";
+
+fn put(root: &Path, path: &str, text: &str) {
+    let path = root.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn run(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn success(root: &Path, args: &[&str]) -> Output {
+    let output = run(root, args);
+    assert!(output.status.success(), "{args:?}: {output:?}");
+    output
+}
+
+#[test]
+fn package_formatting_changes_only_the_selected_floe_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", r#"{"floe":{"source":"lib"}}"#);
+    put(root, "lib/child/package.json", "{}");
+    let raw = "export let value()->number={1}\n";
+    for path in ["lib/main.fl", "lib/child/other.fl", "src/other.fl"] {
+        put(root, path, raw);
+    }
+    let cwd = root.join("src");
+    assert!(!run(&cwd, &["fmt", "--check"]).status.success());
+    success(&cwd, &["fmt"]);
+    success(&cwd, &["fmt", "--check"]);
+    assert_ne!(fs::read_to_string(root.join("lib/main.fl")).unwrap(), raw);
+    for path in ["lib/child/other.fl", "src/other.fl"] {
+        assert_eq!(fs::read_to_string(root.join(path)).unwrap(), raw);
+    }
+}
+
+#[test]
+fn invalid_settings_report_the_key_and_explicit_flags_override_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "src/main.fl", SOURCE);
+    for (field, invalid, flag, value) in [
+        ("emit", r#""invalid""#, "--emit", "ts"),
+        ("outDir", "false", "--out-dir", "generated"),
+    ] {
+        put(
+            root,
+            "package.json",
+            &format!(r#"{{"floe":{{"{field}":{invalid}}}}}"#),
+        );
+        let output = run(root, &["build"]);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(&format!("floe.{field}")));
+        success(root, &["build", flag, value]);
+    }
+    assert!(root.join("generated/src/main.ts").is_file());
+}
+
+#[test]
+fn nested_package_commands_ignore_siblings_children_and_generated_trees() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(root, "sibling/bad.fl", INVALID);
+    put(
+        root,
+        "app/src/defaults_nested_case.fl",
+        "test \"package defaults\" { assert true }\n",
+    );
+    put(root, "app/package.json", "{}");
+    put(root, "app/src/main.fl", SOURCE);
+    for path in [
+        "app/src/child/bad.fl",
+        "app/src/node_modules/bad.fl",
+        "app/src/target/bad.fl",
+        "app/src/.hidden/bad.fl",
+    ] {
+        put(root, path, INVALID);
+    }
+    put(root, "app/src/child/package.json", "{}");
+    fs::create_dir_all(root.join("app/tools/nested")).unwrap();
+    let cwd = root.join("app/tools/nested");
+    success(&cwd, &["check"]);
+    let tests = success(&cwd, &["test"]);
+    assert!(String::from_utf8_lossy(&tests.stdout).contains("all passed"));
+    success(&cwd, &["build"]);
+    assert!(root.join("app/.floe/src/main.ts").is_file());
+    assert!(!cwd.join(".floe").exists());
+    assert!(!root.join("app/.floe/src/child/bad.ts").exists());
+    assert!(!root.join(".floe").exists());
+    assert!(!run(&cwd, &["check", "../../src/child"]).status.success());
+}
+
+#[test]
+fn implicit_build_prunes_stale_files_but_keeps_skipped_package_ownership() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(root, "src/main.fl", SOURCE);
+    put(root, "src/stale.fl", SOURCE);
+    put(root, "src/child/package.json", "{}");
+    put(root, "src/child/api.fl", SOURCE);
+    success(root, &["build", "src"]);
+    let child = root.join(".floe/src/child/api.ts");
+    let original = fs::read(&child).unwrap();
+    fs::remove_file(root.join("src/stale.fl")).unwrap();
+    put(root, "src/child/api.fl", INVALID);
+    success(root, &["build"]);
+    assert!(!root.join(".floe/src/stale.ts").exists());
+    assert_eq!(fs::read(&child).unwrap(), original);
+    assert!(root.join(".floe/src/child/api.d.fl.ts").is_file());
+    // The child's next explicit build must still own its files.
+    put(root, "src/child/api.fl", &SOURCE.replace('1', "2"));
+    success(root, &["build", "src/child"]);
+    assert_ne!(fs::read(&child).unwrap(), original);
+    success(root, &["build"]);
+    assert!(child.is_file());
+}
+
+#[test]
+fn nested_js_build_resolves_transitive_imports_beside_their_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(
+        root,
+        "package.json",
+        r#"{"type":"module","floe":{"emit":"js"}}"#,
+    );
+    put(
+        root,
+        "src/main.fl",
+        "import { answer } from \"../lib/api\"\nexport let run() -> number = { answer() }\n",
+    );
+    put(
+        root,
+        "lib/api.fl",
+        "import { value } from \"./value\"\nexport let answer() -> number = { value() }\n",
+    );
+    put(root, "lib/value.fl", SOURCE);
+    let cwd = root.join("tools/nested");
+    fs::create_dir_all(&cwd).unwrap();
+    success(&cwd, &["build"]);
+    let result = Command::new("node")
+        .current_dir(root)
+        .args([
+            "--input-type=module",
+            "-e",
+            "import { run } from './.floe/src/main.js'; console.log(run())",
+        ])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stdout, b"1\n");
+}
+
+#[test]
+fn package_settings_override_tsconfig_and_cli_overrides_package_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(
+        root,
+        "package.json",
+        r#"{"floe":{"source":"lib","outDir":"generated","emit":"js"}}"#,
+    );
+    put(
+        root,
+        "tsconfig.json",
+        r#"{"compilerOptions":{"rootDir":"tsroot","outDir":"ts-output"}}"#,
+    );
+    put(root, "lib/main.fl", SOURCE);
+    put(root, "tsroot/bad.fl", INVALID);
+    put(root, "src/bad.fl", INVALID);
+    put(root, "tools/manual.fl", SOURCE);
+    let cwd = root.join("tools");
+    success(&cwd, &["check"]);
+    success(&cwd, &["build"]);
+    for name in ["main.js", "main.d.ts", "main.js.map"] {
+        assert!(root.join("generated/lib").join(name).is_file(), "{name}");
+    }
+    assert!(!root.join("generated/lib/main.ts").exists());
+    assert!(!root.join("ts-output").exists());
+    success(
+        &cwd,
+        &[
+            "build",
+            "manual.fl",
+            "--emit",
+            "ts",
+            "--out-dir",
+            "explicit",
+        ],
+    );
+    assert!(cwd.join("explicit/manual.ts").is_file());
+    assert!(!cwd.join("explicit/manual.js").exists());
+    success(&cwd, &["check", "manual.fl"]);
+    success(&cwd, &["test", "manual.fl"]);
+}
+
+#[test]
+fn root_dir_then_src_then_package_root_supply_implicit_sources() {
+    for (config, source) in [
+        (
+            Some(r#"{"compilerOptions":{"rootDir":"code","outDir":"ignored"}}"#),
+            "code/main.fl",
+        ),
+        (None, "src/main.fl"),
+        (None, "main.fl"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        // A legacy package entry is not project configuration.
+        put(root, "package.json", r#"{"floe":"missing-entry.fl"}"#);
+        if let Some(config) = config {
+            put(root, "tsconfig.json", config);
+            put(root, "src/bad.fl", INVALID);
+        }
+        put(root, source, SOURCE);
+        fs::create_dir_all(root.join("tools/nested")).unwrap();
+        success(&root.join("tools/nested"), &["build"]);
+        assert!(
+            root.join(".floe")
+                .join(source)
+                .with_extension("ts")
+                .is_file()
+        );
+        assert!(!root.join("ignored").exists());
+    }
+}
+
+#[test]
+fn tsconfig_is_boundary_without_a_package_and_flat_directory_needs_no_config() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(
+        root,
+        "project/tsconfig.json",
+        r#"{"compilerOptions":{"rootDir":"code"}}"#,
+    );
+    put(root, "project/code/main.fl", SOURCE);
+    put(root, "outside.fl", INVALID);
+    fs::create_dir_all(root.join("project/tools/nested")).unwrap();
+    success(&root.join("project/tools/nested"), &["build"]);
+    assert!(root.join("project/.floe/code/main.ts").is_file());
+    let flat = tempfile::tempdir().unwrap();
+    put(flat.path(), "main.fl", SOURCE);
+    success(flat.path(), &["check"]);
+    success(flat.path(), &["test"]);
+    success(flat.path(), &["build"]);
+    assert!(flat.path().join(".floe/main.ts").is_file());
+}
+
+#[test]
+fn invalid_package_setting_paths_fail_without_writing_outputs() {
+    for (field, value) in [
+        ("source", "../outside"),
+        ("source", "/tmp/floe-outside"),
+        ("outDir", "../outside"),
+        ("outDir", "/tmp/floe-outside"),
+        ("outDir", "."),
+        ("outDir", "src/.."),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        put(
+            root,
+            "package.json",
+            &format!(r#"{{"floe":{{"{field}":"{value}"}}}}"#),
+        );
+        put(root, "src/main.fl", SOURCE);
+        let output = run(root, &["build"]);
+        assert!(!output.status.success(), "{field}={value}: {output:?}");
+        assert!(!root.join(".floe").exists());
+        assert!(!root.join("src/main.ts").exists());
+    }
+}
+
+#[test]
+fn default_check_failure_recovers_and_default_js_build_replaces_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(
+        root,
+        "package.json",
+        r#"{"floe":{"emit":"js","outDir":"dist"}}"#,
+    );
+    put(root, "src/main.fl", INVALID);
+    assert!(!run(root, &["check"]).status.success());
+    assert!(!run(root, &["build"]).status.success());
+    assert!(!root.join("dist/src/main.js").exists());
+    put(root, "src/main.fl", SOURCE);
+    success(root, &["check"]);
+    success(root, &["build"]);
+    assert!(root.join("dist/src/main.js").is_file());
+    assert!(root.join("dist/src/main.d.ts").is_file());
+}
+
+#[test]
+fn shared_tsconfig_does_not_redirect_member_or_cross_nested_boundaries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(
+        root,
+        "tsconfig.json",
+        r#"{"compilerOptions":{"rootDir":"workspace-src"}}"#,
+    );
+    put(root, "member/package.json", "{}");
+    put(root, "member/src/main.fl", SOURCE);
+    put(root, "member/child/package.json", "{}");
+    put(root, "member/child/src/main.fl", SOURCE);
+    let member = root.join("member");
+    success(&member, &["check"]);
+    for key in ["source", "outDir"] {
+        put(
+            &member,
+            "package.json",
+            &format!(r#"{{"floe":{{"{key}":"child/src"}}}}"#),
+        );
+        let failed = run(&member, &["build"]);
+        assert!(!failed.status.success());
+        assert!(String::from_utf8_lossy(&failed.stderr).contains("package boundary"));
+    }
+    assert!(!member.join("child/src/src/main.ts").exists());
+}
+
+#[test]
+fn single_file_protocols_still_require_a_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    put(tmp.path(), "src/main.fl", SOURCE);
+    for flag in ["--emit-stdout", "--module-json"] {
+        let output = run(tmp.path(), &["build", flag]);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+    }
+    assert!(!tmp.path().join(".floe").exists());
+}

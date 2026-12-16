@@ -1,44 +1,44 @@
-# Floe: production stabilization roadmap
+# Phase 9 — Floe in TypeScript projects
 
-**Status:** Phase 7 verified locally. [Phase 8](TASKS.md#phase-8--production-readiness) tracks the remaining production gaps. **Target:** personal use in mixed TypeScript/Floe projects on Linux, Node and Bun. Preserve syntax and incremental adoption; do not promise full TypeScript parity.
+**Release:** `0.3.0-privfloe.1` · [Completed tasks and verification](TASKS.md) · [Migration and rollback](../CHANGELOG.md). The commands below describe the original goals; see the [CLI reference](../docs/site/src/content/docs/docs/reference/cli.md) for current usage.
 
-## Executive decision
+A developer should be able to add one Floe module to an existing Bun application, import a sibling workspace package, get accurate editor feedback, and ship ordinary ESM and declarations. The consumer should not need Floe installed. No new language syntax is required for this phase.
 
-Keep Floe responsible for language semantics and TSRS responsible for foreign queries ([ADR-001](../experiments/tsrs-interop/results/ADR-001.md)). Keep legacy emission until Oxc passes the same consumer and runtime contracts. See the [architecture audit](TASKS.md#task-23--architecture-audit) for the remaining compatibility paths.
+## Starting point
 
-| Document | Purpose |
-|---|---|
-| [01 Architecture](01-architecture.md) | Compiler boundaries, IR, ABI, module resolution, build and tooling contracts |
-| [02 TSRS experiments](02-tsrs-experiments.md) | Time-boxed feasibility experiments and architecture decision gates |
-| [03 Implementation backlog](03-backlog.md) | Next ten actionable tasks with dependencies, deliverables and acceptance criteria |
-| [04 Verification and rollout](04-verification.md) | Regression matrix, local checks, packaging, dogfooding and release gates |
+The private [0.2 release](../CHANGELOG.md#migration) checks foreign types with embedded TSRS and builds deployable ESM. The [workspace replay](../scripts/verify-templates.ts) checks linked Floe and TypeScript sources before build, then runs the packed exports without producer sources. `floe watch` rebuilds TypeScript rather than the deployable JS target.
 
-## Historical baseline before stabilization
+## Delivery order
 
-Floe main is a Rust workspace; its Cargo manifest already includes Oxc allocator, AST, parser and span (0.129.0 at inspection). It uses Oxc for declaration parsing, Rowan for syntax, a custom checker, a typed AST, custom code generation and a TS interop resolver combining declaration extraction, tsgo probes and LSP queries. The repository already has CI, compiler fixtures, examples, language server, formatter, and a TypeScript diagnostic ratchet. The upstream warning explicitly says the language is experimental. The last published release observed was alpha.5 (2026-05-04); the last repository push observed was 2026-11-03. Do not equate main with that release.
-
-TSRS is a Rust port of TypeScript, currently targeting a TypeScript 7.1 release candidate in the inspected workspace. Its API crate exposes Session and SessionOptions and structured checker requests; the checker documentation describes 148 tested methods for its baseline, not complete conformance. The workspace requires Rust 1.100 in the inspected manifest. It has its own AST, parser, binder, project and VFS infrastructure; it is not an Oxc AST consumer. Its Rust embedding ergonomics, exact API surface and performance in Floe remain unverified. External PRs were closed at inspection. Apache-2.0 notices must be retained for applicable distributions; Floe is MIT.
-
-No local compiler build, benchmark or embedding prototype has been performed for this design. Pin exact revisions before implementation, verify every API against those revisions, and record deviations in ADRs. All proposed commands and Rust interfaces below are specifications, not claims about existing APIs.
-
-## Roadmap and milestones
-
-| Phase | Result | Exit gate |
+| PR | Priority | Outcome |
 |---|---|---|
-| 0 — Baseline | Repeatable compiler and test oracle | Known regressions captured; no new diagnostic failures |
-| 1 — Feasibility | TSRS embedding + virtual module + checker comparison | ADR selects hybrid or TS-backed checker on evidence |
-| 2 — Semantics | Explicit language subset, ABI, resolved HIR | Checker decisions available without backend inference |
-| 3 — Oxc | Vertical slice and semantic lowering | Runtime parity, valid TS and source maps |
-| 4 — Interop | Real packages, bidirectional imports, declarations | Strict independent TypeScript validation and runtime fixtures |
-| 5 — Build/tooling | Clean builds, watch, diagnostics, optional incremental DB | Clean/incremental equivalence; editor smoke tests |
-| 6 — Distribution | Native CLI and optional napi-rs, Bun/Vite integration | Reproducible packaged consumer builds |
-| 7 — Personal stable | Two real projects, no known critical bugs in supported subset | Release checklist in document 04 |
-| 8 — Production readiness | Standalone mixed builds and backend parity | [Tasks 24–30](TASKS.md#tasks-2430--exit-criteria) |
+| 31 | P0 | Start or adopt a React 19 app using Vite or TanStack Start. |
+| 32 | P0 | Generate standalone apps, libraries and Bun workspace packages with project-specific `integration.md` instructions. |
+| 33 | P0 | Resolve sibling TypeScript and Floe sources without prebuilding packages. |
+| 34 | P0 | Check foreign calls and exported types against independent TypeScript consumers. |
+| 35 | P0 | Configure Bun runtime and build, Vite, tsdown, Bunup and esbuild from one CLI. |
+| 36 | P0 | Keep diagnostics, HMR and ESM output current across workspace edits. |
+| 37 | P1 | Make editor navigation and diagnostics agree with the CLI. |
+| 38 | P1 | Infer project defaults and explain resolution with `floe doctor`. |
+| 39 | P2 | Coordinate optional Oxfmt and Oxlint scripts without processing generated files. |
+| 40 | P0 | Verify three fresh installations, packaging and rollback outside this repository. |
 
-**Current critical path:** isolate mixed-package failures → remove the external TSRS requirement → complete Oxc parity → verify standalone adoption. Salsa and N-API remain conditional on measurements.
+## Design decisions
 
-## Reference links (inspected during discussion)
+- **Delegate framework setup.** Official generators own framework boilerplate and routing. Floe owns the plugin, a working component, type resolution and scripts. Reuse the same integration steps for new and existing projects.
+- **Make edits predictable.** Show planned changes with `--dry-run`. Preserve user files, fail explicitly on conflicting configuration and make repeat runs safe. Use Bun for dependency management. Never silently substitute upstream alpha packages for local fork packs.
+- **Keep one compiler path.** Share resolution, diagnostics, dependency tracking and maps across CLI, plugins and editor. Preserve native semantics between Floe modules. Keep foreign type queries in TSRS and use official TypeScript independently to catch incorrect output.
+- **Separate development from distribution.** Source-first resolution is a development convenience, not permission to leak source paths into published ESM or types. Verify consumers after deleting the producer.
+- **Avoid new mandatory config.** Prefer `package.json`, `tsconfig.json` and existing workspace metadata. Reuse Rolldown-compatible hooks where verified rather than cloning bundler implementations.
 
-- [Floe repository](https://github.com/floeorg/floe), [Cargo workspace](https://github.com/floeorg/floe/blob/main/Cargo.toml), [analysis boundary](https://github.com/floeorg/floe/blob/main/crates/floe-core/src/analyse.rs), [generator](https://github.com/floeorg/floe/blob/main/crates/floe-core/src/codegen/typescript/generator.rs), [interop](https://github.com/floeorg/floe/blob/main/crates/floe-core/src/interop/tsgo.rs), [CI](https://github.com/floeorg/floe/blob/main/.github/workflows/ci.yml)
-- [TSRS](https://github.com/oxc-project/tsrs), [workspace](https://github.com/oxc-project/tsrs/blob/main/Cargo.toml), [API crate](https://github.com/oxc-project/tsrs/tree/main/crates/tsrs_api), [checker API contract](https://github.com/oxc-project/tsrs/blob/main/crates/tsrs_api/src/checker/README.md), [programmatic API](https://github.com/oxc-project/tsrs/blob/main/docs/NODE_API.md), [compatibility](https://github.com/oxc-project/tsrs/blob/main/docs/COMPATIBILITY.md)
-- [Oxc](https://github.com/oxc-project/oxc), [Oxc Resolver](https://github.com/oxc-project/oxc-resolver), [Salsa](https://github.com/salsa-rs/salsa), [napi-rs](https://github.com/napi-rs/napi-rs)
+## Release policy
+
+One PR per numbered task, based on `dev`. Run focused local checks before each PR; keep hosted CI disabled. P0 items block the candidate. Record any deferred P1/P2 items explicitly. Promote to `main` only after Task 40 and a separate release decision. Publishing is separate.
+
+## After Phase 9
+
+Consider `floe run src/main.fl`, `floe test --watch` and `floe test --filter`, and opt-in adapters such as `floe add drizzle` or `floe add hono` only where direct interop has a demonstrated gap. Native lint rules and custom Oxfmt/Oxlint plugins are not release requirements.
+
+## References
+
+[Completed stabilization work, Tasks 01–30](STABILIZATION.md) · [Architecture](01-architecture.md) · [TSRS experiments](02-tsrs-experiments.md) · [Checker decision](../experiments/tsrs-interop/results/ADR-001.md) · [Verification and release gates](04-verification.md) · [Current CLI](../docs/site/src/content/docs/docs/reference/cli.md)
