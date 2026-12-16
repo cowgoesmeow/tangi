@@ -1,8 +1,6 @@
 //! npm / .d.ts interop module.
 //!
-//! Resolves npm modules by shelling out to `tsc`, parses the type
-//! declarations from `.d.ts` files, and wraps types at the import
-//! boundary so they conform to Floe semantics.
+//! Resolve foreign modules in-process and wrap their types at the Floe boundary.
 //!
 //! Boundary conversions:
 //! - `T | null`          -> `Option<T>`
@@ -12,12 +10,12 @@
 
 pub mod ambient;
 mod dts;
+#[cfg(feature = "native")]
+pub mod native;
 pub mod package_exports;
 pub mod packages;
 mod ts_types;
-pub mod tsgo;
-#[cfg(feature = "native")]
-pub mod tsgo_lsp;
+pub mod tsrs;
 mod wrapper;
 
 #[cfg(test)]
@@ -25,7 +23,6 @@ mod tests;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::checker::Type;
 
@@ -39,7 +36,30 @@ pub use dts::{
 // tests read it.
 pub use package_exports::find_package_dts;
 pub use ts_types::{FunctionParam, ObjectField, TsType, ts_type_to_string};
-pub use tsgo::{TsgoResolver, TsgoResult};
+pub use tsrs::{TsrsResolver, TsrsResult};
+
+/// One immutable batch of raw TSRS projections for the module being checked.
+/// Borrowed answers cannot outlive this revision; only Floe facts enter HIR.
+pub(crate) trait ForeignTypeEngine {
+    fn resolve_export(&self, module: &str, name: &str) -> Option<&TsType>;
+    fn expression_type(&self, probe: &str) -> Option<&TsType>;
+}
+
+impl ForeignTypeEngine for HashMap<String, Vec<DtsExport>> {
+    fn resolve_export(&self, module: &str, name: &str) -> Option<&TsType> {
+        self.get(module)?
+            .iter()
+            .find(|e| e.name == name)
+            .map(|e| &e.ts_type)
+    }
+
+    fn expression_type(&self, probe: &str) -> Option<&TsType> {
+        self.values()
+            .flatten()
+            .find(|e| e.name == probe)
+            .map(|e| &e.ts_type)
+    }
+}
 pub use wrapper::{
     IMPLICIT_OBJECT_METHOD_NAMES, inject_implicit_object_methods, is_implicit_object_method,
     wrap_boundary_type,
@@ -76,76 +96,14 @@ pub struct ModuleExports {
     pub specifier: String,
 }
 
-/// Resolves an npm module specifier to its .d.ts file path using tsc.
-///
-/// Runs `tsc --moduleResolution bundler --noEmit --traceResolution` to find
-/// the declaration file for a given module specifier.
+/// Resolve the package declaration without invoking a global TypeScript installation.
 pub fn resolve_module(specifier: &str, project_dir: &Path) -> Result<ResolvedModule, String> {
-    // First try: look for a tsconfig.json and use tsc's resolution
-    let tsconfig = crate::resolve::find_tsconfig_from(project_dir);
-
-    let mut cmd = Command::new("tsc");
-    cmd.current_dir(project_dir);
-
-    if let Some(tsconfig_path) = &tsconfig {
-        cmd.arg("--project").arg(tsconfig_path);
-    }
-
-    cmd.args(["--noEmit", "--traceResolution"]);
-
-    // Create a temp file that imports the module so tsc resolves it
-    let probe_content = format!("import {{}} from \"{specifier}\";");
-    let probe_path = project_dir.join("__floe_probe__.ts");
-
-    if std::fs::write(&probe_path, &probe_content).is_err() {
-        return Err(format!(
-            "failed to create probe file for module '{specifier}'"
-        ));
-    }
-
-    cmd.arg(&probe_path);
-
-    let output = cmd.output().map_err(|e| {
-        let _ = std::fs::remove_file(&probe_path);
-        format!("failed to run tsc: {e}. Is TypeScript installed?")
-    })?;
-
-    let _ = std::fs::remove_file(&probe_path);
-
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let combined = format!("{stdout}\n{stderr}");
-
-    // Parse tsc's trace resolution output to find the .d.ts path
-    // Look for lines like: "File '.../node_modules/@types/react/index.d.ts' exists"
-    // or "Resolution for module 'react' was found in cache from location..."
-    parse_resolved_path(&combined, specifier)
-}
-
-/// Parses tsc trace output to extract the resolved .d.ts path.
-fn parse_resolved_path(trace: &str, specifier: &str) -> Result<ResolvedModule, String> {
-    // Pattern 1: "======== Module name 'X' was successfully resolved to 'Y'. ========"
-    let success_marker = "was successfully resolved to '";
-    for line in trace.lines() {
-        if line.contains(&format!("Module name '{specifier}'"))
-            && let Some(start) = line.find(success_marker)
-        {
-            let rest = &line[start + success_marker.len()..];
-            if let Some(end) = rest.find("'.") {
-                let dts_path = &rest[..end];
-                return Ok(ResolvedModule {
-                    dts_path: PathBuf::from(dts_path),
-                    specifier: specifier.to_string(),
-                });
-            }
-        }
-    }
-
-    // Pattern 2: look for resolved .d.ts in node_modules
-    // Try common locations directly
-    Err(format!(
-        "could not resolve module '{specifier}'. Make sure the package is installed (npm install)"
-    ))
+    let dts_path = find_package_dts(project_dir, specifier)
+        .ok_or_else(|| format!("could not resolve module '{specifier}'"))?;
+    Ok(ResolvedModule {
+        dts_path,
+        specifier: specifier.to_owned(),
+    })
 }
 
 /// Resolves a module specifier and returns wrapped Floe types for its exports.

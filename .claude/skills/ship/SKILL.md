@@ -57,7 +57,7 @@ Check `.claude/rules/` for the specific quality gate commands for each technolog
 
 Common patterns:
 - **Rust**: `cargo fmt -p <pkg>`, `cargo clippy -p <pkg> -- -D warnings`, `cargo nextest run -p <pkg>`
-- **Frontend**: `cd <app-dir> && pnpm lint:fix`, `cd <app-dir> && pnpm check`
+- **Frontend**: `cd <app-dir> && bun run lint:fix`, `cd <app-dir> && bun run check`
 
 Commit any fixes from this step.
 

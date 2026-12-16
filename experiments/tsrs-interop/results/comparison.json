@@ -1,0 +1,1022 @@
+{
+  "hybrid": {
+    "cases": [
+      {
+        "case": "stdlib_pipe_argument",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "Array<number>",
+        "valid": true
+      },
+      {
+        "case": "stdlib_pipe_argument",
+        "errors": [],
+        "matched": false,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "Array<number>",
+        "valid": false
+      },
+      {
+        "case": "immutable_array",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "number",
+        "valid": true
+      },
+      {
+        "case": "immutable_array",
+        "errors": [
+          [
+            "immutable-array",
+            50,
+            57
+          ],
+          [
+            "E021",
+            50,
+            57
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "<error>",
+        "valid": false
+      },
+      {
+        "case": "primitive_arithmetic",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "number",
+        "valid": true
+      },
+      {
+        "case": "primitive_arithmetic",
+        "errors": [],
+        "matched": false,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "number",
+        "valid": false
+      },
+      {
+        "case": "inferred_closure_parameter",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "number",
+        "valid": true
+      },
+      {
+        "case": "inferred_closure_parameter",
+        "errors": [],
+        "matched": false,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "number",
+        "valid": false
+      },
+      {
+        "case": "polymorphic_identity",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "number",
+        "valid": true
+      },
+      {
+        "case": "polymorphic_identity",
+        "errors": [
+          [
+            "E001",
+            113,
+            128
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "boolean",
+        "valid": false
+      },
+      {
+        "case": "recursive_function",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "number",
+        "valid": true
+      },
+      {
+        "case": "recursive_function",
+        "errors": [
+          [
+            "E001",
+            89,
+            101
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "number",
+        "valid": false
+      },
+      {
+        "case": "generic_record",
+        "errors": [
+          [
+            "E002",
+            23,
+            25
+          ],
+          [
+            "E002",
+            23,
+            25
+          ],
+          [
+            "E001",
+            108,
+            118
+          ]
+        ],
+        "matched": false,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "T",
+        "valid": true
+      },
+      {
+        "case": "generic_record",
+        "errors": [
+          [
+            "E002",
+            23,
+            25
+          ],
+          [
+            "E002",
+            23,
+            25
+          ],
+          [
+            "E001",
+            114,
+            124
+          ]
+        ],
+        "matched": false,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "T",
+        "valid": false
+      },
+      {
+        "case": "generic_imported_callback",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 7,
+        "result": "number",
+        "valid": true
+      },
+      {
+        "case": "generic_imported_callback",
+        "errors": [
+          [
+            "TS2365",
+            91,
+            99
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 7,
+        "result": "number",
+        "valid": false
+      },
+      {
+        "case": "pipe_with_shadowing",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "number",
+        "valid": true
+      },
+      {
+        "case": "pipe_with_shadowing",
+        "errors": [
+          [
+            "E001",
+            115,
+            121
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "number",
+        "valid": false
+      },
+      {
+        "case": "partial_application",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "number",
+        "valid": true
+      },
+      {
+        "case": "partial_application",
+        "errors": [
+          [
+            "E001",
+            117,
+            132
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "number",
+        "valid": false
+      },
+      {
+        "case": "adt_constructor",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "Shape",
+        "valid": true
+      },
+      {
+        "case": "adt_constructor",
+        "errors": [
+          [
+            "E001",
+            70,
+            85
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "Shape",
+        "valid": false
+      },
+      {
+        "case": "nonexhaustive_match",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "number",
+        "valid": true
+      },
+      {
+        "case": "nonexhaustive_match",
+        "errors": [
+          [
+            "E004",
+            84,
+            121
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "number",
+        "valid": false
+      },
+      {
+        "case": "same_named_nominal_types",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "LeftItem",
+        "valid": true
+      },
+      {
+        "case": "same_named_nominal_types",
+        "errors": [
+          [
+            "nominal-mismatch",
+            155,
+            156
+          ],
+          [
+            "E001",
+            155,
+            157
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "RightItem",
+        "valid": false
+      },
+      {
+        "case": "result_early_return",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "Result<number, string>",
+        "valid": true
+      },
+      {
+        "case": "result_early_return",
+        "errors": [
+          [
+            "E005",
+            78,
+            84
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "number",
+        "valid": false
+      },
+      {
+        "case": "nullable_foreign_call",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 4,
+        "result": "number",
+        "valid": true
+      },
+      {
+        "case": "nullable_foreign_call",
+        "errors": [
+          [
+            "E001",
+            73,
+            85
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 4,
+        "result": "Option<number>",
+        "valid": false
+      },
+      {
+        "case": "async_rejection",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 5,
+        "result": "Result<number, Error>",
+        "valid": true
+      },
+      {
+        "case": "async_rejection",
+        "errors": [
+          [
+            "E001",
+            109,
+            120
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 5,
+        "result": "Result<number, Error>",
+        "valid": false
+      },
+      {
+        "case": "trait_method_ambiguity",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "number",
+        "valid": true
+      },
+      {
+        "case": "trait_method_ambiguity",
+        "errors": [
+          [
+            "ambiguous-trait",
+            307,
+            314
+          ],
+          [
+            "E016",
+            188,
+            261
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "number",
+        "valid": false
+      },
+      {
+        "case": "native_option_handling",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "number",
+        "valid": true
+      },
+      {
+        "case": "native_option_handling",
+        "errors": [
+          [
+            "E001",
+            54,
+            64
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "Option<number>",
+        "valid": false
+      },
+      {
+        "case": "same_type_equality",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "boolean",
+        "valid": true
+      },
+      {
+        "case": "same_type_equality",
+        "errors": [
+          [
+            "E008",
+            43,
+            56
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 0,
+        "result": "boolean",
+        "valid": false
+      }
+    ],
+    "p50_us": 121,
+    "p95_us": 78156
+  },
+  "ts_backed": {
+    "cases": [
+      {
+        "case": "stdlib_pipe_argument",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:1048576",
+        "valid": true
+      },
+      {
+        "case": "stdlib_pipe_argument",
+        "errors": [
+          [
+            "TS2345",
+            64,
+            69
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:1048576",
+        "valid": false
+      },
+      {
+        "case": "immutable_array",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": true
+      },
+      {
+        "case": "immutable_array",
+        "errors": [
+          [
+            "immutable-array",
+            50,
+            57
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": false
+      },
+      {
+        "case": "primitive_arithmetic",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": true
+      },
+      {
+        "case": "primitive_arithmetic",
+        "errors": [
+          [
+            "TS2365",
+            42,
+            50
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 9,
+        "result": "flags:1",
+        "valid": false
+      },
+      {
+        "case": "inferred_closure_parameter",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": true
+      },
+      {
+        "case": "inferred_closure_parameter",
+        "errors": [
+          [
+            "TS2365",
+            100,
+            108
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": false
+      },
+      {
+        "case": "polymorphic_identity",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": true
+      },
+      {
+        "case": "polymorphic_identity",
+        "errors": [
+          [
+            "TS2322",
+            66,
+            129
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 9,
+        "result": "flags:134217984",
+        "valid": false
+      },
+      {
+        "case": "recursive_function",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": true
+      },
+      {
+        "case": "recursive_function",
+        "errors": [
+          [
+            "TS2345",
+            33,
+            109
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": false
+      },
+      {
+        "case": "generic_record",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": true
+      },
+      {
+        "case": "generic_record",
+        "errors": [
+          [
+            "TS2322",
+            58,
+            125
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": false
+      },
+      {
+        "case": "generic_imported_callback",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": true
+      },
+      {
+        "case": "generic_imported_callback",
+        "errors": [
+          [
+            "TS2365",
+            91,
+            99
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:1",
+        "valid": false
+      },
+      {
+        "case": "pipe_with_shadowing",
+        "errors": [
+          [
+            "TS7022",
+            75,
+            118
+          ],
+          [
+            "TS2448",
+            75,
+            118
+          ]
+        ],
+        "matched": false,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:1",
+        "valid": true
+      },
+      {
+        "case": "pipe_with_shadowing",
+        "errors": [
+          [
+            "TS7022",
+            75,
+            123
+          ],
+          [
+            "TS2448",
+            75,
+            123
+          ]
+        ],
+        "matched": false,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:1",
+        "valid": false
+      },
+      {
+        "case": "partial_application",
+        "errors": [
+          [
+            "TS7006",
+            83,
+            128
+          ]
+        ],
+        "matched": false,
+        "native_policy_pass": false,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": true
+      },
+      {
+        "case": "partial_application",
+        "errors": [
+          [
+            "TS7006",
+            83,
+            134
+          ]
+        ],
+        "matched": false,
+        "native_policy_pass": false,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": false
+      },
+      {
+        "case": "adt_constructor",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:1048576",
+        "valid": true
+      },
+      {
+        "case": "adt_constructor",
+        "errors": [
+          [
+            "TS2322",
+            68,
+            87
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:1048576",
+        "valid": false
+      },
+      {
+        "case": "nonexhaustive_match",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": true
+      },
+      {
+        "case": "nonexhaustive_match",
+        "errors": [
+          [
+            "E004",
+            84,
+            121
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": false
+      },
+      {
+        "case": "same_named_nominal_types",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:1048576",
+        "valid": true
+      },
+      {
+        "case": "same_named_nominal_types",
+        "errors": [
+          [
+            "nominal-mismatch",
+            155,
+            156
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:1048576",
+        "valid": false
+      },
+      {
+        "case": "result_early_return",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:134217728",
+        "valid": true
+      },
+      {
+        "case": "result_early_return",
+        "errors": [
+          [
+            "TS2322",
+            60,
+            100
+          ],
+          [
+            "E005",
+            78,
+            84
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:134217728",
+        "valid": false
+      },
+      {
+        "case": "nullable_foreign_call",
+        "errors": [
+          [
+            "TS2322",
+            71,
+            147
+          ]
+        ],
+        "matched": false,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:134217728",
+        "valid": true
+      },
+      {
+        "case": "nullable_foreign_call",
+        "errors": [
+          [
+            "TS2531",
+            73,
+            80
+          ]
+        ],
+        "matched": false,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": false
+      },
+      {
+        "case": "async_rejection",
+        "errors": [
+          [
+            "TS2339",
+            84,
+            163
+          ],
+          [
+            "TS2322",
+            84,
+            163
+          ],
+          [
+            "TS2551",
+            84,
+            163
+          ]
+        ],
+        "matched": false,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:1048576",
+        "valid": true
+      },
+      {
+        "case": "async_rejection",
+        "errors": [],
+        "matched": false,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:1048576",
+        "valid": false
+      },
+      {
+        "case": "trait_method_ambiguity",
+        "errors": [
+          [
+            "TS2353",
+            74,
+            142
+          ]
+        ],
+        "matched": false,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": true
+      },
+      {
+        "case": "trait_method_ambiguity",
+        "errors": [
+          [
+            "ambiguous-trait",
+            307,
+            314
+          ],
+          [
+            "TS2323",
+            119,
+            187
+          ],
+          [
+            "TS2393",
+            119,
+            187
+          ],
+          [
+            "TS2353",
+            119,
+            187
+          ],
+          [
+            "TS1117",
+            119,
+            187
+          ],
+          [
+            "TS2323",
+            119,
+            187
+          ],
+          [
+            "TS2393",
+            119,
+            187
+          ]
+        ],
+        "matched": false,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": false
+      },
+      {
+        "case": "native_option_handling",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": true,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": true
+      },
+      {
+        "case": "native_option_handling",
+        "errors": [
+          [
+            "TS18049",
+            54,
+            59
+          ]
+        ],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 9,
+        "result": "flags:64",
+        "valid": false
+      },
+      {
+        "case": "same_type_equality",
+        "errors": [],
+        "matched": true,
+        "native_policy_pass": false,
+        "requests": 9,
+        "result": "flags:134217984",
+        "valid": true
+      },
+      {
+        "case": "same_type_equality",
+        "errors": [],
+        "matched": false,
+        "native_policy_pass": false,
+        "requests": 9,
+        "result": "flags:134217984",
+        "valid": false
+      }
+    ],
+    "p50_us": 83632,
+    "p95_us": 108781
+  }
+}

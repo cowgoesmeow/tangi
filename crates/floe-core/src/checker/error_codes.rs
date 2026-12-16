@@ -117,8 +117,6 @@ pub enum ErrorCode {
     TryOnFloeFunction,
     /// Function uses `await` but return type is not `Promise<T>`.
     MissingPromiseReturn,
-    /// tsgo is required to resolve TypeScript imports but is not installed.
-    TsgoNotFound,
     /// Wrong number of type arguments for a generic type.
     TypeArgumentArity,
     /// Type name used where a value is expected.
@@ -173,7 +171,7 @@ impl ErrorCode {
             Self::UnusedImport => "E009",
             // E010 (`MissingReturnType`) retired — Floe now infers and
             // exports return types from the body, including narrow
-            // tsgo-resolved shapes a user couldn't write manually.
+            // tsrs-resolved shapes a user couldn't write manually.
             Self::MissingReturnValue => "E011",
             Self::ModuleNotFound => "E012",
             Self::PackageNotFound => "E013",
@@ -210,7 +208,6 @@ impl ErrorCode {
             Self::UnknownBinding => "W006",
             Self::TryOnFloeFunction => "W007",
             Self::MissingPromiseReturn => "E041",
-            Self::TsgoNotFound => "E043",
             Self::ExportNotFound => "E044",
             Self::TypeArgumentArity => "E045",
             Self::TypeUsedAsValue => "E046",

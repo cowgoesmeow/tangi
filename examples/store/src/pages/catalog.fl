@@ -2,12 +2,12 @@ import trusted { useState, Suspense } from "react"
 import trusted { useSuspenseQuery, QueryErrorResetBoundary } from "@tanstack/react-query"
 import trusted { ErrorBoundary } from "react-error-boundary"
 import trusted { Link } from "@tanstack/react-router"
-import { Product, SortOrder, PriceRange, Discountable } from "../types"
+import { Product, SortOrder, PriceRange, Discountable, productIdValue } from "../types"
 import { for Product, sortProducts, matchesPrice, formatPrice } from "../product"
 import { fetchProducts, fetchCategories, CategoryResponse } from "../api"
+import { errorMessage } from "../errors"
 
 // ── Prop types ─────────────────────────────────────────
-
 type ProductCardProps = {
     product: Product,
     onAddToCart: (product: Product) -> (),
@@ -49,11 +49,12 @@ type CatalogPageProps = {
 let ProductCard(props: ProductCardProps) -> JSX.Element = {
     let product = props.product
     let hasDiscount = product.discountPercentage > 0
+    let params = { productId: `${productIdValue(product.id)}` }
 
     <div
         className="group rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 transition-all hover:border-zinc-700 hover:bg-zinc-900"
     >
-        <Link to={`/product/${product.id}`} className="block">
+        <Link to="/product/$productId" params={params} className="block">
             <img
                 src={product.thumbnail}
                 alt={product.title}
@@ -62,7 +63,8 @@ let ProductCard(props: ProductCardProps) -> JSX.Element = {
         </Link>
         <div className="mb-2 flex items-start justify-between gap-2">
             <Link
-                to={`/product/${product.id}`}
+                to="/product/$productId"
+                params={params}
                 className="font-semibold text-zinc-100 line-clamp-2 hover:text-indigo-300 transition-colors"
             >
                 {product.title}
@@ -222,12 +224,7 @@ let FilterSidebar(props: FilterSidebarProps) -> JSX.Element = {
 // ── Category loader ────────────────────────────────────
 
 let CategoryList(props: CategoryListProps) -> JSX.Element = {
-    let { data } = useSuspenseQuery(
-        {
-        queryKey: ["categories"],
-        queryFn: () -> fetchCategories(),
-    },
-    )
+    let { data } = useSuspenseQuery({ queryKey: ["categories"], queryFn: () -> fetchCategories() })
 
     let categories = data |> match {
         Ok(cats) -> cats,
@@ -250,9 +247,9 @@ let CategoryList(props: CategoryListProps) -> JSX.Element = {
 let ProductGrid(props: ProductGridProps) -> JSX.Element = {
     let { data } = useSuspenseQuery(
         {
-        queryKey: ["products", props.category, props.search],
-        queryFn: () -> fetchProducts(category: props.category, search: props.search, limit: 30),
-    },
+            queryKey: ["products", props.category, props.search],
+            queryFn: () -> fetchProducts(category: props.category, search: props.search, limit: 30),
+        },
     )
 
     let (products, _total) = data |> match {
@@ -270,7 +267,7 @@ let ProductGrid(props: ProductGridProps) -> JSX.Element = {
         >
             {sorted |> Array.map((product) ->
                 <ProductCard
-                    key={product.id}
+                    key={productIdValue(product.id)}
                     product={product}
                     onAddToCart={props.onAddToCart}
                  />
@@ -351,7 +348,7 @@ export let CatalogPage(props: CatalogPageProps) -> JSX.Element = {
                                 <div
                                     className="rounded-lg border border-red-900/50 bg-red-950/30 p-6 text-center"
                                 >
-                                    <p className="mb-3 text-red-400">{`Failed to load products: ${error.message}`}</p>
+                                    <p className="mb-3 text-red-400">{`Failed to load products: ${errorMessage(error)}`}</p>
                                     <button
                                         onClick={resetErrorBoundary}
                                         className="rounded bg-red-600 px-4 py-2 text-sm text-white hover:bg-red-500"

@@ -8,19 +8,6 @@ use super::{
 impl Checker {
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     pub(crate) fn check_import(&mut self, decl: &ImportDecl, item_span: Span) {
-        // If this import targets a .ts/.tsx file and tsgo is not installed,
-        // emit a hard error instead of silently falling back to unknown types.
-        if self.ts_imports_missing_tsgo.contains(&decl.source) {
-            self.emit_error_with_help(
-                "tsgo is required to resolve TypeScript imports",
-                item_span,
-                ErrorCode::TsgoNotFound,
-                "cannot resolve types without tsgo",
-                "install with: npm i -g @typescript/native-preview",
-            );
-            return;
-        }
-
         // The package that would type this import is not installed.
         // Which diagnostic that deserves depends on whether the module
         // itself is there.
@@ -65,7 +52,8 @@ impl Checker {
 
         // Look up resolved symbols for this import source
         let resolved = self.resolved_imports.get(&decl.source).cloned();
-        let dts_exports = self.dts_imports.get(&decl.source).cloned();
+        use crate::interop::ForeignTypeEngine;
+        let has_exports = self.dts_imports.contains_key(&decl.source);
 
         // Handle default import: `import X from "module"`
         // Trust follows the `import` declaration and specifier — trusted unless
@@ -73,11 +61,22 @@ impl Checker {
         let is_npm = !decl.source.starts_with("./") && !decl.source.starts_with("../");
         let default_untrusted = is_npm && !decl.trusted;
         if let Some(ref default_name) = decl.default_import {
-            let ty = if package_missing {
+            let ty = if package_missing || (self.foreign_query_failed && resolved.is_none()) {
                 Type::Error
-            } else if let Some(ref exports) = dts_exports {
-                if let Some(dts_export) = exports.iter().find(|e| e.name == "default") {
-                    let raw = interop::wrap_boundary_type(&dts_export.ts_type);
+            } else if has_exports {
+                if let Some(raw_type) = self.dts_imports.resolve_export(&decl.source, "default") {
+                    self.expr_types
+                        .resolution_mut()
+                        .foreign_imports
+                        .insert(item_span, raw_type.clone());
+                    if let interop::TsType::Function { params, .. } = raw_type
+                        && params
+                            .last()
+                            .is_some_and(|p| matches!(p.ty, interop::TsType::Rest(_)))
+                    {
+                        self.expr_types.resolution_mut().variadic.insert(item_span);
+                    }
+                    let raw = interop::wrap_boundary_type(raw_type);
                     mark_foreign_untrusted(raw, default_untrusted)
                 } else if default_untrusted {
                     Type::untrusted_foreign(default_name.clone())
@@ -124,10 +123,14 @@ impl Checker {
             }
 
             // Try to find the actual type from resolved imports
-            let ty = if package_missing {
+            let ty = if package_missing || (self.foreign_query_failed && resolved.is_none()) {
                 Type::Error
             } else if let Some(ref resolved) = resolved {
                 if let Some(ty) = self.lookup_resolved_symbol(&spec.name, resolved) {
+                    if let Some(params) = self.imported_fn_type_params.get(&spec.name).cloned() {
+                        self.imported_fn_type_params
+                            .insert(effective_name.to_string(), params);
+                    }
                     ty
                 } else {
                     self.emit_error(
@@ -141,16 +144,26 @@ impl Checker {
                     );
                     Type::Error
                 }
-            } else if let Some(ref exports) = dts_exports {
-                if let Some(dts_export) = exports.iter().find(|e| e.name == spec.name) {
-                    if let interop::TsType::Function { params, .. } = &dts_export.ts_type {
+            } else if has_exports {
+                if let Some(raw_type) = self.dts_imports.resolve_export(&decl.source, &spec.name) {
+                    self.expr_types
+                        .resolution_mut()
+                        .foreign_imports
+                        .insert(spec.span, raw_type.clone());
+                    if let interop::TsType::Function { params, .. } = raw_type {
+                        if params
+                            .last()
+                            .is_some_and(|p| matches!(p.ty, interop::TsType::Rest(_)))
+                        {
+                            self.expr_types.resolution_mut().variadic.insert(spec.span);
+                        }
                         let required = params.iter().filter(|p| !p.optional).count();
                         if required < params.len() {
                             self.fn_required_params
                                 .insert(effective_name.to_string(), required);
                         }
                     }
-                    let raw_ty = interop::wrap_boundary_type(&dts_export.ts_type);
+                    let raw_ty = interop::wrap_boundary_type(raw_type);
                     // Hydrate single-letter type params (`T`, `S`, …) into Generic
                     // vars so the imported signature participates in real HM
                     // unification at call sites instead of string-matching by letter.
@@ -159,7 +172,7 @@ impl Checker {
                         &mut self.next_var,
                     );
                     // npm imports that resolve to Unknown (unrecognized primitive,
-                    // type-only exports, overloaded signatures tsgo can't map)
+                    // type-only exports, overloaded signatures tsrs can't map)
                     // should fall back to Foreign. They're at an explicit npm
                     // boundary — Foreign produces a warning on call, while Unknown
                     // would produce an error.
@@ -205,6 +218,16 @@ impl Checker {
                     spec.span,
                     ErrorCode::DuplicateDefinition,
                     "already defined",
+                );
+            }
+            if let Some(alias) = &spec.alias
+                && let Some(f) = resolved
+                    .as_ref()
+                    .and_then(|module| module.function_decls.iter().find(|f| f.name == spec.name))
+            {
+                self.fn_param_names.insert(
+                    alias.clone(),
+                    f.params.iter().map(|p| p.name.clone()).collect(),
                 );
             }
             self.env.define_with_span(effective_name, ty, spec.span);
@@ -260,10 +283,8 @@ impl Checker {
             // registered. Deduped against `impl_sources` so the same impl
             // reached via multiple specifiers (trait + type from same module)
             // doesn't double-register.
-            for block in &resolved.for_blocks {
-                if block.trait_name.is_some() {
-                    self.activate_impl_block(block, &decl.source);
-                }
+            for block in resolved.implementations() {
+                self.activate_impl_block(block, &decl.source);
             }
 
             // `import { for X } from "./mod"` — bring in every inherent
@@ -321,7 +342,7 @@ impl Checker {
         // find it.
         self.register_trait_decl(trait_decl);
 
-        for block in &resolved.for_blocks {
+        for block in resolved.implementations() {
             if block.trait_name.as_deref() == Some(trait_decl.name.as_str()) {
                 self.activate_impl_block(block, source);
             }
@@ -341,11 +362,16 @@ impl Checker {
         let key = (base, trait_name.clone());
 
         match self.impl_sources.get(&key) {
-            Some(existing) if existing == source => {
-                // Already activated via this source — diamond import, dedupe.
+            Some((existing, origin))
+                if match &block.origin {
+                    Some(path) => origin.as_ref() == Some(path),
+                    None => existing == source,
+                } =>
+            {
+                // A direct import and a transitive path can name one declaration.
                 return;
             }
-            Some(existing) => {
+            Some((existing, _)) => {
                 let (t, tr) = &key;
                 let message = if existing == "this module" {
                     format!("`impl {tr} for {t}` is defined here and also imported from `{source}`")
@@ -368,7 +394,8 @@ impl Checker {
                 return;
             }
             None => {
-                self.impl_sources.insert(key, source.to_string());
+                self.impl_sources
+                    .insert(key, (source.to_string(), block.origin.clone()));
             }
         }
 
@@ -498,15 +525,12 @@ impl Checker {
 
 /// If `ty` is a `Type::Foreign`, tag it with the given trust. Non-foreign
 /// types pass through unchanged — trust only applies at the npm boundary.
-fn mark_foreign_untrusted(ty: Type, untrusted: bool) -> Type {
-    if !untrusted {
-        return ty;
+fn mark_foreign_untrusted(mut ty: Type, untrusted: bool) -> Type {
+    if let Type::Foreign {
+        untrusted: flag, ..
+    } = &mut ty
+    {
+        *flag |= untrusted;
     }
-    match ty {
-        Type::Foreign { name, .. } => Type::Foreign {
-            name,
-            untrusted: true,
-        },
-        other => other,
-    }
+    ty
 }

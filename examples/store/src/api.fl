@@ -3,11 +3,10 @@
 // parallel fetching. No Zod — the compiler generates
 // validators from the type definitions.
 
-import { Product, ProductId, Review, ApiError } from "./types"
+import { Product, ProductId, Review, ApiError, NetworkError, productIdValue } from "./types"
 
 // ── Response types for parsing ─────────────────────────
-
-type ProductDetailResponse = {
+type ProductResponse = {
     id: number,
     title: string,
     description: string,
@@ -17,14 +16,17 @@ type ProductDetailResponse = {
     rating: number,
     stock: number,
     tags: Array<string>,
-    brand: string,
+    brand: Option<string>,
     thumbnail: string,
     images: Array<string>,
+}
+
+type ProductReviews = {
     reviews: Array<Review>,
 }
 
 type ProductListResponse = {
-    products: Array<Product>,
+    products: Array<ProductResponse>,
     total: number,
 }
 
@@ -33,16 +35,25 @@ export type CategoryResponse = {
     name: string,
 }
 
-// ── Single product fetch ───────────────────────────────
+let requestError(error: Error) -> ApiError = {
+    ApiError.Network(NetworkError.RequestFailed(message: error.message))
+}
 
-export async let fetchProduct(id: ProductId) -> Result<(Product, Array<Review>), ApiError> = {
-    let data = Http.get(`https://dummyjson.com/products/${id}`)
-        |> Promise.await?
+let parseError(error: Error) -> ApiError = {
+    ApiError.ParseError(message: error.message)
+}
+
+async let getJson(url: string) -> Result<unknown, ApiError> = {
+    Http.get(url)
+        |> Promise.await
+        |> Result.mapErr(requestError)?
         |> Http.json
-        |> Promise.await?
-        |> parse<ProductDetailResponse>?
+        |> Promise.await
+        |> Result.mapErr(parseError)
+}
 
-    let product = Product {
+let toProduct(data: ProductResponse) -> Product = {
+    Product {
         id: ProductId(data.id),
         title: data.title,
         description: data.description,
@@ -52,12 +63,20 @@ export async let fetchProduct(id: ProductId) -> Result<(Product, Array<Review>),
         rating: data.rating,
         stock: data.stock,
         tags: data.tags,
-        brand: data.brand,
+        brand: data.brand |> Option.unwrapOr(""),
         thumbnail: data.thumbnail,
         images: data.images,
     }
+}
 
-    Ok((product, data.reviews))
+// ── Single product fetch ───────────────────────────────
+
+export async let fetchProduct(id: ProductId) -> Result<(Product, Array<Review>), ApiError> = {
+    let raw = getJson(`https://dummyjson.com/products/${productIdValue(id)}`) |> Promise.await?
+    let product = raw |> parse<ProductResponse> |> Result.mapErr(parseError)?
+    let detail = raw |> parse<ProductReviews> |> Result.mapErr(parseError)?
+
+    Ok((toProduct(product), detail.reviews))
 }
 
 // ── Product list with filters ──────────────────────────
@@ -74,23 +93,21 @@ export async let fetchProducts(
         (_, q) -> `https://dummyjson.com/products/search?q=${q}&limit=${limit}&skip=${skip}`,
     }
 
-    let data = Http.get(url)
+    let data = getJson(url)
         |> Promise.await?
-        |> Http.json
-        |> Promise.await?
-        |> parse<ProductListResponse>?
+        |> parse<ProductListResponse>
+        |> Result.mapErr(parseError)?
 
-    Ok((data.products, data.total))
+    Ok((data.products |> Array.map(toProduct), data.total))
 }
 
 // ── Categories ─────────────────────────────────────────
 
 export async let fetchCategories() -> Result<Array<CategoryResponse>, ApiError> = {
-    let data = Http.get("https://dummyjson.com/products/categories")
+    let data = getJson("https://dummyjson.com/products/categories")
         |> Promise.await?
-        |> Http.json
-        |> Promise.await?
-        |> parse<Array<CategoryResponse>>?
+        |> parse<Array<CategoryResponse>>
+        |> Result.mapErr(parseError)?
 
     Ok(data)
 }
@@ -101,7 +118,7 @@ export async let fetchStoreDashboard(
     category: string = "",
 ) -> Result<(Array<Product>, Array<CategoryResponse>), Array<ApiError>> = {
     collect {
-        let (products, _total) = fetchProducts(category: category) |> Promise.await?
+        let (products, _total) = fetchProducts(category:) |> Promise.await?
         let categories = fetchCategories() |> Promise.await?
 
         (products, categories)

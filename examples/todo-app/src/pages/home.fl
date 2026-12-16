@@ -34,7 +34,7 @@ export let HomePage() -> JSX.Element = {
     }
 
     let handleDelete(id: string) = {
-        setTodos(todos |> filter(.id != id))
+        setTodos(todos |> Array.filter(.id != id))
     }
 
     <div>

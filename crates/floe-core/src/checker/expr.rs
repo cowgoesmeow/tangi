@@ -7,6 +7,21 @@ use super::{
 };
 use crate::type_layout;
 
+pub(super) fn is_hole(arg: &Arg) -> bool {
+    let (Arg::Positional(expr) | Arg::Named { value: expr, .. }) = arg;
+    matches!(expr.kind, ExprKind::Placeholder)
+}
+
+fn guarded_result(ty: Type) -> Type {
+    let error = Type::Named(type_layout::TYPE_ERROR.to_string());
+    match ty {
+        Type::Promise(inner) => {
+            Type::Promise(Arc::new(Type::result_of(inner.as_ref().clone(), error)))
+        }
+        _ => Type::result_of(ty, error),
+    }
+}
+
 /// Extract chain segments from an expression for chain probe lookup.
 /// `Identifier("db")` → `["db"]`
 /// `Member { Identifier("db"), "insert" }` → `["db", "insert"]`
@@ -53,16 +68,6 @@ fn fp_then_bare(fp: Option<&str>) -> impl Iterator<Item = String> + use<'_> {
 
 use super::type_compat::foreign_base;
 
-/// When a destructured param's type is unresolved, use heuristics for known field names.
-/// The "error" field maps to Error because Floe's error-handling callbacks (use blocks,
-/// fallbackRender) destructure `{ error }`.
-fn unresolved_field_heuristic_type(name: &str) -> Type {
-    match name {
-        type_layout::ERROR_FIELD => Type::Named(type_layout::TYPE_ERROR.to_string()),
-        _ => Type::Unknown,
-    }
-}
-
 /// Parse a Foreign type string like "Context<AuthContextValue>" into
 /// ("Context", ["AuthContextValue"]). Returns None if no generics.
 fn parse_foreign_generics(s: &str) -> Option<(String, Vec<String>)> {
@@ -94,6 +99,22 @@ impl Checker {
     pub(super) fn check_expr(&mut self, expr: &Expr) -> Type {
         let error_count = self.problems.error_count();
         let ty = self.check_expr_inner(expr);
+        if self.problems.error_count() == error_count
+            && matches!(expr.kind, ExprKind::Call { .. } | ExprKind::Pipe { .. })
+            && let Some(inner) = ty.option_inner()
+            && !inner.is_undetermined()
+        {
+            self.check_erased_payload(type_layout::TYPE_OPTION, inner, expr.span);
+        }
+        if matches!(
+            expr.kind,
+            ExprKind::Construct { .. } | ExprKind::Identifier(_) | ExprKind::Member { .. }
+        ) {
+            self.record_constructor(expr, &ty);
+        }
+        if let ExprKind::Identifier(name) = &expr.kind {
+            self.record_reference(expr.id, name);
+        }
         // If new errors were emitted while checking this expression and
         // the result type is indeterminate, mark it as invalid so
         // `attach_types` produces `ExprKind::Invalid` and codegen skips
@@ -101,7 +122,7 @@ impl Checker {
         //
         // Count errors, not diagnostics. A warning says the compiler
         // carried on, so it must not delete the expression: a call to an
-        // npm import whose type tsgo could not resolve (W004) is real
+        // npm import whose type tsrs could not resolve (W004) is real
         // code that TypeScript itself checks (#1493).
         if self.problems.error_count() > error_count && ty.is_undetermined() {
             self.invalid_exprs.insert(expr.id);
@@ -125,7 +146,19 @@ impl Checker {
                 Type::String
             }
             ExprKind::Bool(_) => Type::Bool,
-            ExprKind::Identifier(name) => self.check_identifier(name, expr.span),
+            ExprKind::Identifier(name) => {
+                let declared = self.check_identifier(name, expr.span);
+                if let Some(foreign) = self.foreign_calls.get(&expr.id).cloned() {
+                    let ty = interop::wrap_boundary_type(&foreign);
+                    self.expr_types
+                        .resolution_mut()
+                        .foreign_types
+                        .insert(expr.id, foreign);
+                    ty
+                } else {
+                    declared
+                }
+            }
             ExprKind::Placeholder => Type::Unknown,
             ExprKind::Binary { left, op, right } => self.check_binary(left, *op, right, expr.span),
             ExprKind::Unary { op, operand } => self.check_unary(*op, operand, expr.span),
@@ -137,12 +170,16 @@ impl Checker {
                 if Self::is_await_ref(right)
                     && let Some(awaited_ty) = self.lookup_awaited_chain_probe(left)
                 {
-                    // If the chain passes through untrusted imports, wrap the awaited
-                    // result in Result<T, Error> so the user explicitly handles failures
-                    // (match or `?`). Consistent with untrusted call semantics.
-                    if let ExprKind::Call { callee, .. } = &left.kind
-                        && self.is_callee_on_untrusted_foreign(callee)
+                    // A probe resolves the payload but must not bypass the await
+                    // operation or leave a thenable inside a synchronous Ok.
+                    self.record_dispatch(right.id, "Promise", "await", right.span, true, None);
+                    if let Some(call) = self.expr_types.resolution_mut().calls.get_mut(&left.id)
+                        && matches!(
+                            call.boundary,
+                            crate::hir::Boundary::Catch | crate::hir::Boundary::CatchPromise
+                        )
                     {
+                        call.boundary = crate::hir::Boundary::CatchPromise;
                         return Type::result_of(
                             awaited_ty,
                             Type::Named(type_layout::TYPE_ERROR.to_string()),
@@ -162,15 +199,32 @@ impl Checker {
                 // expression evaluation would clobber any shared state
                 let is_untrusted =
                     self.is_untrusted_call(callee) || self.is_callee_on_untrusted_foreign(callee);
+                let piped = self.ctx.pipe_input_type.is_some();
                 let ret = self.check_call(callee, type_args, args, expr.span);
+                // A partial captures a callable; its effect belongs to the later
+                // invocation, not to creation of the closure.
+                if !piped
+                    && args.iter().any(is_hole)
+                    && let Type::Function {
+                        params,
+                        return_type,
+                        required_params,
+                    } = ret
+                {
+                    self.record_call(expr, callee, args, &return_type, is_untrusted, false);
+                    return Type::Function {
+                        params,
+                        return_type: if is_untrusted {
+                            Arc::new(guarded_result((*return_type).clone()))
+                        } else {
+                            return_type
+                        },
+                        required_params,
+                    };
+                }
+                self.record_call(expr, callee, args, &ret, is_untrusted, piped);
                 if is_untrusted {
-                    match &ret {
-                        Type::Promise(inner) => Type::Promise(Arc::new(Type::result_of(
-                            inner.as_ref().clone(),
-                            Type::Named(type_layout::TYPE_ERROR.to_string()),
-                        ))),
-                        _ => Type::result_of(ret, Type::Named(type_layout::TYPE_ERROR.to_string())),
-                    }
+                    guarded_result(ret)
                 } else {
                     ret
                 }
@@ -183,7 +237,16 @@ impl Checker {
                 spread,
                 args,
                 syntax,
-            } => self.check_construct(type_name, spread.as_deref(), args, expr.span, *syntax),
+            } => {
+                let declared =
+                    self.check_construct(type_name, spread.as_deref(), args, expr.span, *syntax);
+                match self.foreign_calls.get(&expr.id) {
+                    Some(interop::TsType::Function { return_type, .. }) => {
+                        interop::wrap_boundary_type(return_type)
+                    }
+                    _ => declared,
+                }
+            }
             ExprKind::Member { object, field } => self.check_member(object, field, expr.span),
             ExprKind::Index { object, index } => self.check_index(object, index, expr.span),
             ExprKind::Arrow {
@@ -194,7 +257,7 @@ impl Checker {
             ExprKind::Match { subject, arms } => self.check_match(subject, arms, expr.span),
             ExprKind::Parse { type_arg, value } => {
                 let t = self.resolve_type(type_arg);
-                self.reject_unvalidatable_parse_type(&t, type_arg);
+                self.plan_parse(expr.id, &t, type_arg);
                 if !matches!(value.kind, ExprKind::Placeholder) {
                     self.check_expr(value);
                 }
@@ -220,6 +283,7 @@ impl Checker {
             // Ok/Err/Some/None are handled by check_construct as variant constructors
             ExprKind::Value(inner) => {
                 let inner_ty = self.check_expr(inner);
+                self.check_erased_payload(type_layout::TYPE_SETTABLE, &inner_ty, expr.span);
                 Type::Settable(Arc::new(inner_ty))
             }
             ExprKind::Clear => self
@@ -304,6 +368,7 @@ impl Checker {
     ) -> Option<Type> {
         let ty = self.env.lookup(name).cloned()?;
         if let Some(def_span) = self.env.lookup_def_span(name) {
+            self.references.register_binding(name, def_span);
             self.references.record(def_span, span);
         }
         self.unused.used_names.insert(name.to_string());
@@ -314,7 +379,20 @@ impl Checker {
     fn check_identifier(&mut self, name: &str, span: Span) -> Type {
         self.unused.used_names.insert(name.to_string());
         // Check for ambiguous bare variant usage
-        if let Some(unions) = self.ambiguous_variants.get(name) {
+        let unions = self.ambiguous_variants.get(name).cloned().map(|unions| {
+            unions
+                .into_iter()
+                .filter(|owner| {
+                    !matches!(owner.as_str(), "Option" | "Result")
+                        || self
+                            .expr_types
+                            .resolution_mut()
+                            .variant(owner, name)
+                            .is_some()
+                })
+                .collect::<Vec<_>>()
+        });
+        if let Some(unions) = unions.filter(|unions| unions.len() > 1) {
             let union_list = unions.join("` and `");
             self.problems.push(
                 Diagnostic::error(
@@ -348,6 +426,7 @@ impl Checker {
             // Record (definition_span, reference_span) when the name has a
             // known declaration site so LSP find-references picks it up.
             if let Some(def_span) = self.env.lookup_def_span(name) {
+                self.references.register_binding(name, def_span);
                 self.references.record(def_span, span);
             }
             // Non-unit variant as bare identifier → constructor function
@@ -411,7 +490,13 @@ impl Checker {
                 _ => None,
             }
         }
-        find_root(callee).is_some_and(|root| self.untrusted_imports.contains(root))
+        find_root(callee).is_some_and(|root| match self.env.lookup_def_span(root) {
+            Some(span) => {
+                self.expr_types.resolution().imports.get(&span)
+                    == Some(&crate::hir::Boundary::Catch)
+            }
+            None => self.untrusted_imports.contains(root),
+        })
     }
 
     /// Check if a callee is a method on an untrusted Foreign type (e.g. self.client: Database).
@@ -501,6 +586,27 @@ impl Checker {
                 }
             }
         }
+        if !self.ctx.inside_collect
+            && let Some(ret) = self.ctx.current_return_type.clone()
+            && (ret.is_result() || ret.is_option())
+        {
+            let compatible = if ty.is_result() && ret.is_result() {
+                match (ret.result_err(), ty.result_err()) {
+                    (Some(expected), Some(found)) => self.types_compatible(expected, found),
+                    _ => false,
+                }
+            } else {
+                ty.is_option() && ret.is_option()
+            };
+            if (ty.is_result() || ty.is_option()) && !compatible {
+                self.emit_error(
+                    format!("`?` cannot propagate `{ty}` from a function returning `{ret}`"),
+                    span,
+                    ErrorCode::InvalidTryOperator,
+                    "incompatible early return",
+                );
+            }
+        }
         // Unwrap the inner type
         if ty.is_result() {
             let ok = ty.result_ok().cloned().unwrap_or(Type::Unknown);
@@ -546,7 +652,7 @@ impl Checker {
 
         let obj_ty = self.check_expr(object);
 
-        // Check for npm member access via tsgo probes (e.g. z.object, z.string)
+        // Check for npm member access via tsrs probes (e.g. z.object, z.string)
         if let ExprKind::Identifier(name) = &object.kind {
             let member_key = format!("__member_{name}_{field}");
             if let Some(ty) = self.lookup_dts_probe(&member_key) {
@@ -686,7 +792,8 @@ impl Checker {
                             self.fresh_type_var()
                         }
                     });
-                self.env.define(&p.name, ty.clone());
+                self.env.define_with_span(&p.name, ty.clone(), p.span);
+                self.references.register_binding(&p.name, p.span);
                 // Persist lambda param type for LSP hover (scope is
                 // popped after the arrow body is checked, so the param
                 // would be lost from the final name_types merge)
@@ -708,30 +815,41 @@ impl Checker {
         }
     }
 
-    /// Refuse `parse<T>` where `T` is a type parameter.
-    ///
-    /// The validation `parse` emits runs inside the generic function, so
-    /// it cannot know what `T` is and can check nothing. It would return
-    /// `Ok` for every value, and both the checker and TypeScript would
-    /// call that value a `T`. A caller writing `pGen<number>("text")`
-    /// would get a `number` holding a string. Report it here instead, at
-    /// the annotation the user wrote. See #1521.
-    fn reject_unvalidatable_parse_type(&mut self, resolved: &Type, type_arg: &TypeExpr) {
-        if !matches!(resolved.resolved(), Type::Var(_)) {
+    /// Reject targets for which codegen cannot construct a finite sound validator.
+    fn plan_parse(&mut self, id: ExprId, resolved: &Type, type_arg: &TypeExpr) {
+        let shape = if matches!(type_arg.kind, TypeExprKind::TypeOf(_)) {
+            resolved.clone()
+        } else {
+            crate::parse_validation::expression_type(type_arg)
+        };
+        let lookup = |name: &str| {
+            self.env.lookup_type(name).and_then(|info| {
+                if info.type_params.is_empty() {
+                    crate::parse_validation::definition_type(&info.def)
+                } else {
+                    None
+                }
+            })
+        };
+        let validator = crate::parse_validation::finite_type(&shape, &lookup).or_else(|| {
+            if matches!(shape, Type::Error) {
+                return None;
+            }
+            crate::parse_validation::finite_type(resolved, &lookup)
+        });
+        if let Some(validator) = validator {
+            self.expr_types
+                .resolution_mut()
+                .validators
+                .insert(id, validator);
             return;
         }
-        let name = match &type_arg.kind {
-            TypeExprKind::Named { name, .. } => name.clone(),
-            _ => "T".to_string(),
-        };
         self.emit_error_with_help(
-            format!("`parse` cannot validate the type parameter `{name}` at run time"),
+            "`parse` cannot validate this type at run time".to_string(),
             type_arg.span,
             ErrorCode::UnvalidatableParseType,
-            "a type parameter has no shape to check",
-            format!(
-                "the emitted check does not know what `{name}` is, so it would accept every value. Call `parse` with a concrete type, or take an already validated value as a parameter."
-            ),
+            "this target has no finite supported validator",
+            "use a concrete primitive, record, tuple or array type, or an explicit decoder for unsupported targets".to_string(),
         );
     }
 
@@ -888,6 +1006,15 @@ impl Checker {
         args: &[Arg],
         span: Span,
     ) -> Type {
+        if let ExprKind::Member { object, field } = &callee.kind
+            && let ExprKind::Identifier(receiver) = &object.kind
+            && self
+                .for_block_overloads
+                .get(field)
+                .is_some_and(|entries| entries.iter().any(|(name, _)| name == receiver))
+        {
+            self.record_dispatch(callee.id, receiver, field, callee.span, false, None);
+        }
         // Check for stdlib call: Array.sort(arr), Option.map(opt, fn), etc.
         if let ExprKind::Member { object, field } = &callee.kind
             && let ExprKind::Identifier(module) = &object.kind
@@ -898,6 +1025,7 @@ impl Checker {
             let expected_param_count = stdlib_params_src.len();
             let variadic = stdlib_fn.is_variadic();
             let display = format!("{module}.{field}");
+            self.record_dispatch(callee.id, module, field, callee.span, true, None);
             self.unused.used_names.insert(module.clone());
 
             // Instantiate the stdlib signature: turn `Generic(id)` into fresh
@@ -917,8 +1045,8 @@ impl Checker {
             let mut non_arrow_args: Vec<(usize, Type, Span)> = Vec::new();
             for (i, arg) in args.iter().enumerate() {
                 let (Arg::Positional(e) | Arg::Named { value: e, .. }) = arg;
-                if !matches!(e.kind, ExprKind::Arrow { .. }) {
-                    let actual_ty = self.check_expr(e);
+                if !is_hole(arg) && !matches!(e.kind, ExprKind::Arrow { .. }) {
+                    let actual_ty = self.check_stdlib_value(e, inst_params.get(i));
                     if let Some(param_ty) = inst_params.get(i) {
                         let _ = unify::unify(param_ty, &actual_ty);
                     }
@@ -930,7 +1058,7 @@ impl Checker {
             for &(i, ref actual_ty, arg_span) in &non_arrow_args {
                 if let Some(param_ty) = inst_params.get(i) {
                     let resolved_param = param_ty.resolved();
-                    if !self.types_compatible(&resolved_param, actual_ty) {
+                    if !self.stdlib_compatible(&resolved_param, actual_ty) {
                         let (msg, label) = self.type_mismatch_detail(&resolved_param, actual_ty);
                         self.emit_error(
                             format!("argument {} to `{display}`: {}", i + 1, msg),
@@ -955,6 +1083,16 @@ impl Checker {
                     let actual_ty = self.check_expr(e);
                     if let Some(param_ty) = inst_params.get(i) {
                         let _ = unify::unify(param_ty, &actual_ty);
+                        if !self.stdlib_compatible(&param_ty.deep_resolved(), &actual_ty) {
+                            let (msg, label) =
+                                self.type_mismatch_detail(&param_ty.deep_resolved(), &actual_ty);
+                            self.emit_error(
+                                format!("argument {} to `{display}`: {msg}", i + 1),
+                                e.span,
+                                ErrorCode::TypeMismatch,
+                                label,
+                            );
+                        }
                     }
                     self.ctx.lambda_param_hints.clear();
                 }
@@ -971,6 +1109,19 @@ impl Checker {
                 "wrong number of arguments",
             );
 
+            if args.iter().any(is_hole) {
+                let params: Vec<_> = args
+                    .iter()
+                    .zip(&inst_params)
+                    .filter(|(arg, _)| is_hole(arg))
+                    .map(|(_, p)| p.deep_resolved())
+                    .collect();
+                return Type::Function {
+                    required_params: params.len(),
+                    params,
+                    return_type: Arc::new(inst_ret.deep_resolved()),
+                };
+            }
             return inst_ret.deep_resolved();
         }
 
@@ -988,11 +1139,7 @@ impl Checker {
         // Detect placeholder args for partial application. Each `_` becomes
         // a parameter of the resulting function in left-to-right order —
         // `add3(_, 5, _)` lowers to `(a, c) => add3(a, 5, c)`.
-        let has_placeholder = args.iter().any(|a| match a {
-            Arg::Positional(e) | Arg::Named { value: e, .. } => {
-                matches!(e.kind, ExprKind::Placeholder)
-            }
-        });
+        let has_placeholder = args.iter().any(is_hole);
 
         let callee_ty = self.check_expr(callee);
         // Pass 1: check non-arrow args now. Arrow args are deferred (marked
@@ -1014,13 +1161,14 @@ impl Checker {
             .collect();
         self.ctx.lambda_param_hints.clear();
 
-        // A `__chain_call_{key}` probe means tsgo already resolved this call
+        // A `__chain_call_{key}` probe means tsrs already resolved this call
         // site's overload and produced a concrete return type. Skip Floe-side
         // arg validation (same as the Foreign-member branch below): the probe
         // captures `.field(null! as any)`, so arg-vs-param checks would be
         // against `any` anyway.
-        if let ExprKind::Member { object, field } = &callee.kind
-            && let Some(ty) = self.lookup_chain_call_probe(object, field, args)
+        if !(has_placeholder && piped_ty_was_none)
+            && let ExprKind::Member { object, field } = &callee.kind
+            && let Some(ty) = self.lookup_chain_call_probe(callee.id, object, field, args)
         {
             return ty;
         }
@@ -1043,6 +1191,20 @@ impl Checker {
             }
         }
 
+        // A static method has no receiver argument to select it by.
+        if let ExprKind::Identifier(name) = &callee.kind
+            && let Some(entries) = self.for_block_overloads.get(name)
+            && let [(receiver, _)] = entries.as_slice()
+            && self.has_declared_signature(name)
+            && !self
+                .expr_types
+                .resolution()
+                .dispatch
+                .contains_key(&callee.id)
+        {
+            let receiver = receiver.clone();
+            self.record_dispatch(callee.id, &receiver, name, callee.span, false, None);
+        }
         // For-block overload resolution: if callee is a for-block function with
         // multiple overloads, select the one matching the first argument's type
         let callee_ty = if let ExprKind::Identifier(name) = &callee.kind
@@ -1055,6 +1217,7 @@ impl Checker {
             // a different for-block from the one the call is checked
             // against. Codegen reads the recorded type to pick which
             // for-block function to emit, so the two must be the same one.
+            self.record_overload_dispatch(callee.id, name, first_arg, callee.span);
             self.expr_types
                 .insert(callee.id, std::sync::Arc::new(resolved.clone()));
             resolved
@@ -1080,14 +1243,29 @@ impl Checker {
         // `Generic` vars so multiple calls to a polymorphic function can use
         // different types without the first call fixing the second.
         let callee_ty = if matches!(callee_ty, Type::Function { .. }) {
-            hydrator::instantiate(&callee_ty, &mut self.next_var)
+            if let ExprKind::Identifier(name) = &callee.kind
+                && let Some(params) = self.imported_fn_type_params.get(name)
+                && !resolved_type_args.is_empty()
+            {
+                let substitutions: HashMap<_, _> = params
+                    .iter()
+                    .filter_map(Type::var_id)
+                    .zip(resolved_type_args.iter().cloned())
+                    .collect();
+                let signature = super::type_var::map_children(&callee_ty, &mut |ty| {
+                    ty.var_id().and_then(|id| substitutions.get(&id).cloned())
+                });
+                hydrator::instantiate(&signature, &mut self.next_var)
+            } else {
+                hydrator::instantiate(&callee_ty, &mut self.next_var)
+            }
         } else {
             callee_ty
         };
 
         match callee_ty {
             Type::Function {
-                params,
+                mut params,
                 return_type,
                 required_params: type_required_params,
             } => {
@@ -1095,12 +1273,26 @@ impl Checker {
                     ExprKind::Identifier(name) => name.as_str(),
                     _ => "<anonymous>",
                 };
+                if self
+                    .env
+                    .lookup_def_span(callee_name)
+                    .is_some_and(|span| self.expr_types.resolution().variadic.contains(&span))
+                    && let Some(element) = params.pop()
+                    && arg_types.len() > params.len()
+                {
+                    // Expand the same instantiated variable, not a fresh one per element.
+                    params.resize(arg_types.len(), element);
+                }
 
-                let required_params = self
-                    .fn_required_params
-                    .get(callee_name)
-                    .copied()
-                    .unwrap_or(type_required_params);
+                let declared_signature = self.has_declared_signature(callee_name);
+                let required_params = if declared_signature {
+                    self.fn_required_params
+                        .get(callee_name)
+                        .copied()
+                        .unwrap_or(type_required_params)
+                } else {
+                    type_required_params
+                };
 
                 // Slot-coverage validation: catches unknown labels,
                 // positional-after-named, duplicate coverage (same slot
@@ -1112,9 +1304,17 @@ impl Checker {
                 // the user's positional args start filling from slot 1.
                 let piped_prefix = usize::from(!piped_ty_was_none && !has_placeholder);
 
-                let slot_check_ran = self.fn_param_names.contains_key(callee_name);
+                let slot_check_ran =
+                    declared_signature && self.fn_param_names.contains_key(callee_name);
                 if slot_check_ran {
-                    self.validate_arg_slots(callee_name, required_params, args, piped_prefix, span);
+                    self.validate_arg_slots(
+                        callee.id,
+                        callee_name,
+                        required_params,
+                        args,
+                        piped_prefix,
+                        span,
+                    );
                 }
 
                 // Slot-check owns the missing-required path; the arity
@@ -1174,17 +1374,32 @@ impl Checker {
                     return_type.as_ref().clone()
                 };
 
+                let param_offset = piped_prefix;
+                let source_slots = if args.iter().any(|arg| matches!(arg, Arg::Named { .. })) {
+                    self.argument_slots.get(&callee.id).map(|slots| {
+                        let mut indices = (0..arg_types.len()).collect::<Vec<_>>();
+                        for (slot, arg) in slots.iter().enumerate() {
+                            if let crate::hir::Argument::Source(index) = arg {
+                                indices[index + param_offset] = slot;
+                            }
+                        }
+                        indices
+                    })
+                } else {
+                    None
+                };
+                let param_at =
+                    |i: usize| params.get(source_slots.as_ref().map_or(i, |slots| slots[i]));
                 if has_placeholder && piped_ty_was_none {
                     // Partial application: type-check non-placeholder args, return function
-                    for (i, (arg_ty, param_ty)) in arg_types.iter().zip(params.iter()).enumerate() {
-                        let is_placeholder = match &args[i] {
-                            Arg::Positional(e) | Arg::Named { value: e, .. } => {
-                                matches!(e.kind, ExprKind::Placeholder)
-                            }
-                        };
-                        if is_placeholder {
+                    for (i, arg_ty) in arg_types.iter().enumerate() {
+                        if is_hole(&args[i]) {
                             continue;
                         }
+                        let Some(param_ty) = param_at(i) else {
+                            continue;
+                        };
+                        let _ = unify::unify(param_ty, arg_ty);
                         if !self.types_compatible(param_ty, arg_ty) {
                             let (msg, label) = self.type_mismatch_detail(param_ty, arg_ty);
                             self.emit_error(
@@ -1199,35 +1414,20 @@ impl Checker {
                     let placeholder_param_types: Vec<Type> = args
                         .iter()
                         .enumerate()
-                        .filter_map(|(i, arg)| {
-                            let is_placeholder = match arg {
-                                Arg::Positional(e) | Arg::Named { value: e, .. } => {
-                                    matches!(e.kind, ExprKind::Placeholder)
-                                }
-                            };
-                            if is_placeholder {
-                                params.get(i).cloned()
-                            } else {
-                                None
-                            }
-                        })
+                        .filter(|(_, arg)| is_hole(arg))
+                        .filter_map(|(i, _)| param_at(i).map(Type::deep_resolved))
                         .collect();
 
                     let required_params = placeholder_param_types.len();
                     Type::Function {
                         params: placeholder_param_types,
-                        return_type: Arc::new(return_type),
+                        return_type: Arc::new(return_type.deep_resolved()),
                         required_params,
                     }
                 } else {
                     // Resolve dot shorthand args against expected function params.
                     // `.field` becomes `(x) => x.field` when the expected param is a function.
                     // When a piped arg is prepended, args are offset by 1 in arg_types/params.
-                    let param_offset = if !piped_ty_was_none && !has_placeholder {
-                        1
-                    } else {
-                        0
-                    };
                     for (i, arg) in args.iter().enumerate() {
                         let e = match arg {
                             Arg::Positional(e) | Arg::Named { value: e, .. } => e,
@@ -1235,7 +1435,7 @@ impl Checker {
                         if let ExprKind::DotShorthand { field, predicate } = &e.kind
                             && let Some(Type::Function {
                                 params: fn_params, ..
-                            }) = params.get(i + param_offset)
+                            }) = param_at(i + param_offset)
                             && let Some(self_ty) = fn_params.first()
                         {
                             let field_ty = self.resolve_member_type(self_ty, field, e.span);
@@ -1268,7 +1468,7 @@ impl Checker {
                             continue;
                         }
                         let idx = i + param_offset;
-                        if let Some(param_ty) = params.get(idx)
+                        if let Some(param_ty) = param_at(idx)
                             && let Type::Function {
                                 params: fn_params, ..
                             } = param_ty.resolved()
@@ -1285,10 +1485,14 @@ impl Checker {
 
                     // Normal call: unify each arg with its param so the callee's
                     // instantiated type vars pick up the arg types, then check.
-                    for (arg_ty, param_ty) in arg_types.iter().zip(params.iter()) {
+                    let pairs = arg_types
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, arg)| param_at(i).map(|param| (i, arg, param)));
+                    for (_, arg_ty, param_ty) in pairs.clone() {
                         let _ = unify::unify(param_ty, arg_ty);
                     }
-                    for (i, (arg_ty, param_ty)) in arg_types.iter().zip(params.iter()).enumerate() {
+                    for (i, arg_ty, param_ty) in pairs {
                         let resolved_param = param_ty.deep_resolved();
                         if !self.types_compatible(&resolved_param, arg_ty) {
                             let (msg, label) = self.type_mismatch_detail(&resolved_param, arg_ty);
@@ -1300,6 +1504,14 @@ impl Checker {
                             );
                         }
                     }
+                    self.expr_types.insert(
+                        callee.id,
+                        Arc::new(Type::Function {
+                            params: params.iter().map(Type::deep_resolved).collect(),
+                            return_type: Arc::new(return_type.deep_resolved()),
+                            required_params: type_required_params,
+                        }),
+                    );
                     return_type.deep_resolved()
                 }
             }
@@ -1376,6 +1588,7 @@ impl Checker {
     /// `fn_param_names`.
     fn validate_arg_slots(
         &mut self,
+        callee_id: ExprId,
         callee_name: &str,
         required_params: usize,
         args: &[Arg],
@@ -1391,14 +1604,15 @@ impl Checker {
                 .join(", ")
         };
 
-        let mut covered: Vec<bool> = vec![false; param_names.len()];
+        use crate::hir::Argument;
+        let mut covered = vec![Argument::Default; param_names.len()];
         for slot in covered.iter_mut().take(piped_prefix) {
-            *slot = true;
+            *slot = Argument::Pipe;
         }
         let mut positional_index = piped_prefix;
         let mut hit_named = false;
 
-        for arg in args {
+        for (index, arg) in args.iter().enumerate() {
             match arg {
                 Arg::Positional(e) => {
                     if hit_named {
@@ -1432,7 +1646,7 @@ impl Checker {
                     if positional_index < covered.len() {
                         // Consume the slot even after an error so duplicate
                         // detection stays meaningful for later args.
-                        covered[positional_index] = true;
+                        covered[positional_index] = Argument::Source(index);
                     }
                     positional_index += 1;
                 }
@@ -1448,7 +1662,7 @@ impl Checker {
                         );
                         continue;
                     };
-                    if covered[slot] {
+                    if covered[slot] != Argument::Default {
                         self.emit_error(
                             format!("parameter `{label}` of `{callee_name}` was already provided"),
                             value.span,
@@ -1457,13 +1671,13 @@ impl Checker {
                         );
                         continue;
                     }
-                    covered[slot] = true;
+                    covered[slot] = Argument::Source(index);
                 }
             }
         }
 
         for (i, name) in param_names.iter().enumerate() {
-            if !covered[i] && i < required_params {
+            if covered[i] == Argument::Default && i < required_params {
                 self.emit_error(
                     format!("missing required argument `{name}` in call to `{callee_name}`"),
                     call_span,
@@ -1472,6 +1686,7 @@ impl Checker {
                 );
             }
         }
+        self.argument_slots.insert(callee_id, covered);
     }
 
     fn check_boolean_operand(&mut self, ty: &Type, concrete: &Type, span: Span, op: &str) {
@@ -1556,6 +1771,19 @@ impl Checker {
         span: Span,
         syntax: ConstructSyntax,
     ) -> Type {
+        let builtin_owner = self.env.lookup(type_name).and_then(|ty| {
+            if let Type::Union { name, .. } = ty {
+                Some(name.clone())
+            } else {
+                None
+            }
+        });
+        let builtin = builtin_owner.as_deref().is_some_and(|owner| {
+            self.expr_types
+                .resolution_mut()
+                .variant(owner, type_name)
+                .is_none()
+        });
         self.unused.used_names.insert(type_name.to_string());
 
         let type_info = self.env.lookup_type(type_name).cloned();
@@ -1937,7 +2165,10 @@ impl Checker {
         }
 
         // Option<T>: infer T from the Some argument
-        if type_name == crate::type_layout::VARIANT_SOME {
+        if builtin
+            && builtin_owner.as_deref() == Some("Option")
+            && type_name == crate::type_layout::VARIANT_SOME
+        {
             let inner = args
                 .iter()
                 .find_map(|a| {
@@ -1953,13 +2184,17 @@ impl Checker {
                     }
                 })
                 .unwrap_or(Type::Unknown);
+            self.check_erased_payload(type_layout::TYPE_OPTION, &inner, span);
             return Type::option_of(inner);
         }
 
         // Result<T, E>: infer T/E from the Ok/Err argument + expected type context.
         // Look for expected Result type from: (1) expected_type (const annotation, etc.),
         // then (2) current_return_type (function return type).
-        if type_name == crate::type_layout::VARIANT_OK {
+        if builtin
+            && builtin_owner.as_deref() == Some("Result")
+            && type_name == crate::type_layout::VARIANT_OK
+        {
             let ok_ty = args
                 .iter()
                 .find_map(|a| {
@@ -1991,7 +2226,10 @@ impl Checker {
                 .unwrap_or(Type::Unknown);
             return Type::result_of(ok_ty, err_ty);
         }
-        if type_name == crate::type_layout::VARIANT_ERR {
+        if builtin
+            && builtin_owner.as_deref() == Some("Result")
+            && type_name == crate::type_layout::VARIANT_ERR
+        {
             let err_ty = args
                 .iter()
                 .find_map(|a| {
@@ -2033,8 +2271,102 @@ impl Checker {
         Type::Named(type_name.to_string())
     }
 
+    pub(super) fn record_constructor(&mut self, expr: &Expr, ty: &Type) {
+        use crate::hir::Constructor;
+        let name = match &expr.kind {
+            ExprKind::Construct { type_name, .. } => type_name,
+            ExprKind::Identifier(name) => name,
+            _ => return,
+        };
+        let union_ty = match self.env.lookup(name) {
+            Some(value @ Type::Union { .. }) => Some(value),
+            _ => match ty {
+                Type::Function { return_type, .. } => Some(return_type.as_ref()),
+                _ => Some(ty),
+            },
+        };
+        let constructor = if let Some(Type::Union {
+            name: owner,
+            variants,
+        }) = union_ty
+        {
+            let tag = name.rsplit('.').next().unwrap_or(name);
+            let Some((_, types)) = variants.iter().find(|(variant, _)| variant == tag) else {
+                return;
+            };
+            if let Some(variant) = self.expr_types.resolution().variant(owner, tag) {
+                let fields = self
+                    .env
+                    .lookup_type(owner)
+                    .and_then(|info| {
+                        if let TypeDef::Union(variants) = &info.def {
+                            variants.iter().find(|v| v.name == tag).map(|v| {
+                                v.fields
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, f)| {
+                                        f.name.clone().unwrap_or_else(|| {
+                                            crate::type_layout::positional_field_name(
+                                                i,
+                                                v.fields.len(),
+                                            )
+                                        })
+                                    })
+                                    .collect()
+                            })
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_else(|| {
+                        (0..types.len())
+                            .map(|i| crate::type_layout::positional_field_name(i, types.len()))
+                            .collect()
+                    });
+                Constructor::Variant {
+                    owner: variant.owner,
+                    variant,
+                    tag: tag.to_string(),
+                    fields,
+                }
+            } else {
+                match (owner.as_str(), tag) {
+                    ("Option", "Some") => Constructor::Some,
+                    ("Option", "None") => Constructor::None,
+                    ("Result", "Ok") => Constructor::Ok,
+                    ("Result", "Err") => Constructor::Err,
+                    _ => return,
+                }
+            }
+        } else if let ExprKind::Construct { args, spread, .. } = &expr.kind {
+            if let Some(owner) = self.expr_types.resolution().named_type(name) {
+                Constructor::Record {
+                    owner,
+                    factory: self.expr_types.resolution().factories.contains(name),
+                }
+            } else if spread.is_some() || args.iter().any(|a| matches!(a, Arg::Named { .. })) {
+                // Recovery for an unresolved record, not a positional JS constructor.
+                return;
+            } else {
+                Constructor::Foreign {
+                    construct: !self.foreign_calls.contains_key(&expr.id),
+                }
+            }
+        } else {
+            return;
+        };
+        self.expr_types
+            .resolution_mut()
+            .constructors
+            .insert(expr.id, constructor);
+    }
+
     #[allow(clippy::too_many_lines)]
     fn check_pipe_right(&mut self, left_ty: &Type, right: &Expr) -> Type {
+        let dispatch_expr = match &right.kind {
+            ExprKind::Call { callee, .. } => callee.as_ref(),
+            _ => right,
+        };
         // Handle `x |> Module.func` or `x |> Module.func(args)` — stdlib member access
         let member_info = match &right.kind {
             ExprKind::Member { object, field } => {
@@ -2063,6 +2395,14 @@ impl Checker {
         {
             self.unused.used_names.insert(module.to_string());
             let display = format!("{module}.{func_name}");
+            self.record_dispatch(
+                dispatch_expr.id,
+                module,
+                func_name,
+                dispatch_expr.span,
+                true,
+                None,
+            );
             return self.validate_stdlib_pipe_call(&stdlib_fn, &display, left_ty, right);
         }
 
@@ -2071,13 +2411,21 @@ impl Checker {
             && let Some(overloads) = self.for_block_overloads.get(func_name)
             && let Some((_, fn_type)) = overloads.iter().find(|(tn, _)| tn == type_name)
         {
-            self.unused.used_names.insert(func_name.to_string());
-            return match fn_type {
+            let result = match fn_type {
                 Type::Function { return_type, .. } => return_type.as_ref().clone(),
                 _ => Type::Unknown,
             };
+            self.unused.used_names.insert(func_name.to_string());
+            self.record_dispatch(
+                dispatch_expr.id,
+                type_name,
+                func_name,
+                dispatch_expr.span,
+                false,
+                None,
+            );
+            return result;
         }
-
         // Extract the bare function name from the right side
         let bare_name = match &right.kind {
             ExprKind::Identifier(name) => Some(name.as_str()),
@@ -2088,19 +2436,16 @@ impl Checker {
             _ => None,
         };
 
-        // A bare name in a pipe: `xs |> reverse` or `xs |> take(2)`.
-        //
-        // A name the file declares wins over the stdlib, and codegen says the
-        // same: `try_emit_bare_stdlib_pipe` returns early for every name in
-        // its own `local_names`, so it emits the user's function. Both sets
-        // come from `ast::file_scope_names`. The type-directed branch below
-        // used to run even for a declared name, so `[1, 2] |> contains(1, 2)`
-        // typed as `Array.contains` while codegen emitted the user's
-        // `contains`. The two passes disagreed about which function the line
-        // calls, and the arity check made that audible (glb #1492).
+        // The nearest lexical binding wins, even when it is not callable.
         if let Some(name) = bare_name
             && !self.stdlib.is_module(name)
             && !self.local_names.contains(name)
+            && !self
+                .env
+                .scopes
+                .iter()
+                .skip(1)
+                .any(|scope| scope.contains_key(name))
         {
             // Type-directed: the piped type names the module, so
             // `[1, 2] |> reverse` is `Array.reverse`.
@@ -2109,6 +2454,7 @@ impl Checker {
             {
                 self.unused.used_names.insert(name.to_string());
                 let display = format!("{m}.{name}");
+                self.record_dispatch(dispatch_expr.id, m, name, dispatch_expr.span, true, None);
                 return self.validate_stdlib_pipe_call(&stdlib_fn, &display, left_ty, right);
             }
 
@@ -2121,6 +2467,14 @@ impl Checker {
                 .map(|f| (*f).clone())
             {
                 self.unused.used_names.insert(name.to_string());
+                self.record_dispatch(
+                    dispatch_expr.id,
+                    stdlib_fn.module,
+                    name,
+                    dispatch_expr.span,
+                    true,
+                    None,
+                );
                 return self.validate_stdlib_pipe_call(&stdlib_fn, name, left_ty, right);
             }
         }
@@ -2131,6 +2485,12 @@ impl Checker {
         let has_overload = bare_name.is_some_and(|name| {
             self.resolve_for_block_overload(name, left_ty)
                 .is_some_and(|fn_type| {
+                    self.record_overload_dispatch(
+                        dispatch_expr.id,
+                        name,
+                        left_ty,
+                        dispatch_expr.span,
+                    );
                     self.env.push_scope();
                     self.env.define(name, fn_type);
                     true
@@ -2139,26 +2499,50 @@ impl Checker {
 
         // Trait-bounded generic dispatch: if the left side is a type parameter
         // with trait bounds, resolve the method from the trait definition.
-        let has_trait_method = if !has_overload
-            && let Some(name) = bare_name
-            && let Type::Named(type_param) = left_ty
-        {
-            let bounds = self.env.get_type_param_bounds(type_param.as_str()).cloned();
-            if let Some(bounds) = bounds {
-                let fn_type = self.resolve_trait_method(name, &bounds);
-                if let Some(fn_type) = fn_type {
-                    self.env.push_scope();
-                    self.env.define(name, fn_type);
-                    true
+        let has_trait_method =
+            if !has_overload
+                && let Some(name) = bare_name
+                && !self
+                    .env
+                    .scopes
+                    .iter()
+                    .skip(1)
+                    .any(|scope| scope.contains_key(name))
+                && let Type::Named(type_param) = left_ty
+            {
+                let bounds = self.env.get_type_param_bounds(type_param.as_str()).cloned();
+                if let Some(bounds) = bounds {
+                    let fn_type = self.resolve_trait_method(name, &bounds);
+                    if let Some(fn_type) = fn_type {
+                        let trait_name =
+                            bounds
+                                .iter()
+                                .find(|bound| {
+                                    self.traits.trait_defs.get(bound.as_str()).is_some_and(
+                                        |methods| methods.iter().any(|method| method.name == name),
+                                    )
+                                })
+                                .cloned();
+                        self.record_dispatch(
+                            dispatch_expr.id,
+                            type_param,
+                            name,
+                            dispatch_expr.span,
+                            false,
+                            trait_name,
+                        );
+                        self.env.push_scope();
+                        self.env.define(name, fn_type);
+                        true
+                    } else {
+                        false
+                    }
                 } else {
                     false
                 }
             } else {
                 false
-            }
-        } else {
-            false
-        };
+            };
 
         // Default: check normally, with pipe context for arg validation
         let left_ty_clone = left_ty.clone();
@@ -2179,7 +2563,7 @@ impl Checker {
                 Type::Function {
                     params,
                     return_type,
-                    ..
+                    required_params,
                 } => {
                     // Instantiate Generic vars as fresh Unbound, then unify
                     // the first param with the piped-in type so the callee's
@@ -2201,7 +2585,22 @@ impl Checker {
                             );
                         }
                     }
-                    return inst_ret.deep_resolved();
+                    self.expr_types.insert(
+                        right.id,
+                        Arc::new(Type::Function {
+                            params: inst_params.iter().map(Type::deep_resolved).collect(),
+                            return_type: Arc::new(inst_ret.deep_resolved()),
+                            required_params,
+                        }),
+                    );
+                    let result = inst_ret.deep_resolved();
+                    let untrusted = self.is_untrusted_call(right);
+                    self.record_call(right, right, &[], &result, untrusted, true);
+                    return if untrusted {
+                        guarded_result(result)
+                    } else {
+                        result
+                    };
                 }
                 // Unknown/Error types: don't error (not enough info or error already emitted)
                 Type::Unknown | Type::Error | Type::Var(_) => {}
@@ -2220,6 +2619,94 @@ impl Checker {
         }
 
         right_ty
+    }
+
+    // A shorthand needs the callback's input type. A stdlib member passed as
+    // a value denotes the function, not the result of invoking it.
+    fn check_stdlib_value(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {
+        let actual = self.check_expr(expr);
+        let Some(Type::Function { params, .. }) = expected else {
+            return actual;
+        };
+        let callback = match &expr.kind {
+            ExprKind::DotShorthand { field, predicate } if !params.is_empty() => {
+                let input = params[0].deep_resolved();
+                let field_ty = self.resolve_member_type(&input, field, expr.span);
+                Type::Function {
+                    params: vec![input],
+                    required_params: 1,
+                    return_type: Arc::new(if predicate.is_some() {
+                        Type::Bool
+                    } else {
+                        field_ty
+                    }),
+                }
+            }
+            ExprKind::Member { object, field }
+                if let ExprKind::Identifier(module) = &object.kind
+                    && !self.local_names.contains(module)
+                    && let Some(f) = self.stdlib.lookup(module, field) =>
+            {
+                let (params, ret) =
+                    hydrator::instantiate_signature(&f.params, &f.return_type, &mut self.next_var);
+                Type::Function {
+                    required_params: params.len(),
+                    params,
+                    return_type: Arc::new(ret),
+                }
+            }
+            _ => return actual,
+        };
+        self.expr_types.insert(expr.id, Arc::new(callback.clone()));
+        callback
+    }
+
+    fn stdlib_compatible(&self, expected: &Type, actual: &Type) -> bool {
+        // A callback may ignore arguments supplied by the library.
+        if let (
+            Type::Function {
+                params,
+                return_type,
+                ..
+            },
+            Type::Function {
+                params: taken,
+                return_type: ret,
+                ..
+            },
+        ) = (expected, actual)
+        {
+            return taken.len() <= params.len()
+                && params
+                    .iter()
+                    .zip(taken)
+                    .all(|(a, b)| self.types_compatible(a, b))
+                && self.types_compatible(return_type, ret);
+        }
+        self.types_compatible(expected, actual)
+    }
+
+    fn check_pipe_input(
+        &mut self,
+        param: &Type,
+        input: &Type,
+        display_name: &str,
+        position: usize,
+        span: Span,
+    ) {
+        if unify::unify(param, input).is_ok() {
+            return;
+        }
+        let expected = param.resolved();
+        if !self.types_compatible(&expected, input) {
+            let (msg, label) = self.type_mismatch_detail(&expected, input);
+            self.emit_error(
+                format!("argument {position} to `{display_name}`: {msg}"),
+                span,
+                ErrorCode::TypeMismatch,
+                label,
+            );
+        }
     }
 
     /// Validate a stdlib function call in a pipe, checking the first parameter type,
@@ -2245,21 +2732,12 @@ impl Checker {
             &mut self.next_var,
         );
 
-        // Unify the first param with the piped-in type so type vars pick up
-        // the piped-in type's shape (e.g. Array<T> unified with Array<Todo>
-        // binds T → Todo).
-        if let Some(first_param) = inst_params.first() {
-            let unified = unify::unify(first_param, left_ty).is_ok();
-            if !unified && !self.types_compatible(&first_param.resolved(), left_ty) {
-                let resolved_first = first_param.resolved();
-                let (msg, label) = self.type_mismatch_detail(&resolved_first, left_ty);
-                self.emit_error(
-                    format!("argument 1 to `{display_name}`: {msg}"),
-                    right.span,
-                    ErrorCode::TypeMismatch,
-                    label,
-                );
-            }
+        // Explicit holes replace their slots; only an implicit pipe adds a slot.
+        let prefix = usize::from(!call_args.iter().any(is_hole));
+        if prefix == 1
+            && let Some(first_param) = inst_params.first()
+        {
+            self.check_pipe_input(first_param, left_ty, display_name, 1, right.span);
         }
 
         // Lambda param hints: pull from resolved first param when the piped value
@@ -2275,19 +2753,26 @@ impl Checker {
         // lambda return (first right-side arg's fn return) and unify it with
         // the matching instantiated param's return type.
         let mut lambda_return: Option<Type> = None;
+        let mut checked_args = Vec::with_capacity(call_args.len());
         for (i, arg) in call_args.iter().enumerate() {
             let (Arg::Positional(e) | Arg::Named { value: e, .. }) = arg;
             // Hints for lambda args: if the matching inst param is a
             // Function, pre-populate lambda_param_hints so the inner
             // params know their types.
-            let inst_param = inst_params.get(i + 1).cloned();
+            let inst_param = inst_params.get(i + prefix);
+            if is_hole(arg) {
+                if let Some(param) = inst_param {
+                    self.check_pipe_input(param, left_ty, display_name, i + 1, e.span);
+                }
+                continue;
+            }
             if matches!(e.kind, ExprKind::Arrow { .. })
-                && let Some(p) = &inst_param
+                && let Some(p) = inst_param
                 && let Type::Function { params, .. } = p.resolved()
             {
                 self.ctx.lambda_param_hints = params.iter().map(|p| p.resolved()).collect();
             }
-            let actual_ty = self.check_expr(e);
+            let actual_ty = self.check_stdlib_value(e, inst_param);
             self.ctx.lambda_param_hints.clear();
 
             if i == 0
@@ -2295,8 +2780,9 @@ impl Checker {
             {
                 lambda_return = Some(return_type.as_ref().clone());
             }
-            if let Some(p) = &inst_param {
+            if let Some(p) = inst_param {
                 let _ = unify::unify(p, &actual_ty);
+                checked_args.push((i + prefix, actual_ty, e.span));
             }
         }
 
@@ -2307,11 +2793,25 @@ impl Checker {
             let _ = unify::unify(&return_type, actual_ret);
         }
 
-        // The piped value is argument 1, so a pipe supplies `1 + call_args.len()`.
+        // Validate after inference so later arguments can constrain shared
+        // generic variables without losing the original offending span.
+        for (index, actual_ty, arg_span) in checked_args {
+            let expected = inst_params[index].deep_resolved();
+            if !self.stdlib_compatible(&expected, &actual_ty) {
+                let (msg, label) = self.type_mismatch_detail(&expected, &actual_ty);
+                self.emit_error(
+                    format!("argument {} to `{display_name}`: {msg}", index + 1),
+                    arg_span,
+                    ErrorCode::TypeMismatch,
+                    label,
+                );
+            }
+        }
+
         self.check_stdlib_arity(
             display_name,
             stdlib_fn.params.len(),
-            1 + call_args.len(),
+            prefix + call_args.len(),
             stdlib_fn.is_variadic(),
             right.span,
             "the piped value counts as argument 1",
@@ -2612,16 +3112,19 @@ impl Checker {
     /// or if the function has only one definition.
     fn resolve_for_block_overload(&self, name: &str, dispatch_ty: &Type) -> Option<Type> {
         let overloads = self.for_block_overloads.get(name)?;
-        if overloads.len() <= 1 {
+        if self
+            .env
+            .scopes
+            .iter()
+            .skip(1)
+            .any(|scope| scope.contains_key(name))
+        {
             return None;
         }
-        let dispatch_name = match dispatch_ty {
-            Type::Named(n) | Type::Foreign { name: n, .. } => n.as_str(),
-            _ => &dispatch_ty.to_string(),
-        };
+        let dispatch_name = super::dispatch::receiver_name(dispatch_ty);
         let (_, fn_type) = overloads
             .iter()
-            .find(|(type_name, _)| type_name == dispatch_name)?;
+            .find(|(type_name, _)| type_name == dispatch_name.as_ref())?;
         Some(fn_type.clone())
     }
 
@@ -2746,6 +3249,7 @@ impl Checker {
     /// generic `null! as any` fallback.
     fn lookup_prefixed_chain_probe(
         &mut self,
+        callee: Option<ExprId>,
         prefix: &str,
         object: &Expr,
         field: &str,
@@ -2756,27 +3260,23 @@ impl Checker {
         // Try every base key with the fingerprint suffix first (one pass),
         // then fall back to the bare keys. Each variant goes through the
         // same per-function / type-rooted cascade the bare lookup used.
+        let type_key = self.chain_key_by_root_type(object, field);
         for suffix in fp_then_bare(call_site_fp) {
-            if let Some(ref fn_name) = fn_name
-                && let Some(ty) =
-                    self.lookup_dts_probe(&format!("{prefix}{fn_name}__{chain_key}{suffix}"))
-            {
-                return Some(ty);
-            }
-            if let Some(ty) = self.lookup_dts_probe(&format!("{prefix}{chain_key}{suffix}")) {
-                return Some(ty);
-            }
-            let Some(type_key) = self.chain_key_by_root_type(object, field) else {
-                continue;
-            };
-            if let Some(ref fn_name) = fn_name
-                && let Some(ty) =
-                    self.lookup_dts_probe(&format!("{prefix}{fn_name}__{type_key}{suffix}"))
-            {
-                return Some(ty);
-            }
-            if let Some(ty) = self.lookup_dts_probe(&format!("{prefix}{type_key}{suffix}")) {
-                return Some(ty);
+            for key in std::iter::once(&chain_key).chain(type_key.as_ref()) {
+                let scoped = fn_name
+                    .as_ref()
+                    .map(|name| format!("{prefix}{name}__{key}{suffix}"));
+                for probe in scoped
+                    .into_iter()
+                    .chain(std::iter::once_with(|| format!("{prefix}{key}{suffix}")))
+                {
+                    if let Some(ty) = self.lookup_dts_probe(&probe) {
+                        if let Some(id) = callee {
+                            self.selected_probes.insert(id, probe);
+                        }
+                        return Some(ty);
+                    }
+                }
             }
         }
         None
@@ -2784,17 +3284,18 @@ impl Checker {
 
     /// Look up the call-result chain probe for a Member chain callee
     /// (e.g. `c.req.param("code")` → `__chain_call_Context$req$param`).
-    /// tsgo has already resolved the correct overload, so the probe type
+    /// tsrs has already resolved the correct overload, so the probe type
     /// is the concrete return value.
     fn lookup_chain_call_probe(
         &mut self,
+        callee: ExprId,
         object: &Expr,
         field: &str,
         args: &[Arg],
     ) -> Option<Type> {
-        let rendered = interop::tsgo::probe_gen::render_call_args(args);
-        let fp = interop::tsgo::probe_gen::chain_call_fingerprint(&rendered);
-        self.lookup_prefixed_chain_probe("__chain_call_", object, field, Some(&fp))
+        let rendered = interop::tsrs::call_key::render_call_args(args);
+        let fp = interop::tsrs::call_key::chain_call_fingerprint(&rendered);
+        self.lookup_prefixed_chain_probe(Some(callee), "__chain_call_", object, field, Some(&fp))
     }
 
     /// Look up the awaited chain probe for a chain call expression
@@ -2812,7 +3313,7 @@ impl Checker {
         let ExprKind::Member { object, field } = &callee.kind else {
             return None;
         };
-        self.lookup_prefixed_chain_probe("__chain_await_", object, field, None)
+        self.lookup_prefixed_chain_probe(None, "__chain_await_", object, field, None)
     }
 
     /// Resolve a member type without emitting diagnostics (for probe key lookups).
@@ -2842,7 +3343,10 @@ impl Checker {
         {
             return ty.clone();
         }
-        if let Type::Foreign { name, untrusted } = obj_ty {
+        if let Type::Foreign {
+            name, untrusted, ..
+        } = obj_ty
+        {
             return Type::foreign_with_trust(format!("{name}.{field}"), *untrusted);
         }
         Type::Unknown
@@ -2851,15 +3355,12 @@ impl Checker {
     /// Look up a DTS probe by name across all import specifiers.
     /// Returns the wrapped Floe type if found, or None.
     fn lookup_dts_probe(&mut self, probe_name: &str) -> Option<Type> {
-        for exports in self.dts_imports.values() {
-            if let Some(export) = exports.iter().find(|e| e.name == probe_name) {
-                let ty = crate::interop::wrap_boundary_type(&export.ts_type);
-                self.name_types
-                    .insert(probe_name.to_string(), ty.to_string());
-                return Some(ty);
-            }
-        }
-        None
+        use crate::interop::ForeignTypeEngine;
+        let projection = self.dts_imports.expression_type(probe_name)?;
+        let ty = crate::interop::wrap_boundary_type(projection);
+        self.name_types
+            .insert(probe_name.to_string(), ty.to_string());
+        Some(ty)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -3128,47 +3629,40 @@ impl Checker {
                                 );
                                 Type::Error
                             });
-                        self.env.define(f.bound_name(), field_ty);
-                    }
-                } else if type_is_unresolved {
-                    // Type not yet resolved (e.g. untyped arrow param, foreign type).
-                    // Infer Error for the "error" field since Floe's error-handling
-                    // callbacks (use blocks, fallbackRender) destructure { error }.
-                    for f in fields {
-                        let field_ty = unresolved_field_heuristic_type(f.field.as_str());
-                        self.env.define(f.bound_name(), field_ty);
+                        self.env.define_with_span(f.bound_name(), field_ty, span);
                     }
                 } else {
-                    self.emit_error(
-                        format!("cannot destructure parameter of type `{ty}`"),
-                        span,
-                        ErrorCode::TypeMismatch,
-                        "destructuring requires a record type".to_string(),
-                    );
+                    if !type_is_unresolved {
+                        self.emit_error(
+                            format!("cannot destructure parameter of type `{ty}`"),
+                            span,
+                            ErrorCode::TypeMismatch,
+                            "destructuring requires a record type".to_string(),
+                        );
+                    }
                     for f in fields {
-                        self.env.define(f.bound_name(), Type::Unknown);
+                        self.env
+                            .define_with_span(f.bound_name(), Type::Unknown, span);
                     }
                 }
             }
             ParamDestructure::Array(fields) => {
                 if let Type::Array(inner) = &concrete_ty {
                     for field in fields {
-                        self.env.define(field, inner.as_ref().clone());
-                    }
-                } else if type_is_unresolved {
-                    for field in fields {
-                        let field_ty = unresolved_field_heuristic_type(field);
-                        self.env.define(field, field_ty);
+                        self.env
+                            .define_with_span(field, inner.as_ref().clone(), span);
                     }
                 } else {
-                    self.emit_error(
-                        format!("cannot array-destructure parameter of type `{ty}`"),
-                        span,
-                        ErrorCode::TypeMismatch,
-                        "array destructuring requires an array type".to_string(),
-                    );
+                    if !type_is_unresolved {
+                        self.emit_error(
+                            format!("cannot array-destructure parameter of type `{ty}`"),
+                            span,
+                            ErrorCode::TypeMismatch,
+                            "array-destructuring requires an array type".to_string(),
+                        );
+                    }
                     for field in fields {
-                        self.env.define(field, Type::Unknown);
+                        self.env.define_with_span(field, Type::Unknown, span);
                     }
                 }
             }

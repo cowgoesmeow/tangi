@@ -85,12 +85,11 @@ impl TypeEnv {
     /// the scope stack. Returns `None` for names that were defined without
     /// a span or aren't defined in any live scope.
     pub(crate) fn lookup_def_span(&self, name: &str) -> Option<crate::lexer::span::Span> {
-        for spans in self.def_spans.iter().rev() {
-            if let Some(span) = spans.get(name) {
-                return Some(*span);
-            }
-        }
-        None
+        let index = self
+            .scopes
+            .iter()
+            .rposition(|scope| scope.contains_key(name))?;
+        self.def_spans[index].get(name).copied()
     }
 
     /// Define a name in the parent scope (second-to-last), used to update

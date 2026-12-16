@@ -36,6 +36,78 @@ fn has_warning_containing(diagnostics: &[Diagnostic], text: &str) -> bool {
         .any(|d| d.severity == Severity::Warning && d.message.contains(text))
 }
 
+#[test]
+fn erased_payloads_must_be_distinguishable_from_absence() {
+    for source in [
+        "let x = Some(None)",
+        "let x = Some(())",
+        "let x = Some(Clear)",
+        "let x = Value(None)",
+        "let x = Value(Unchanged)",
+        "let x = [Some(1)] |> Array.at(0)",
+        "let x = Array.head([Some(1)])",
+        "typealias Maybe = Option<number>\nlet x: Option<Maybe> = None",
+        "let x: Option<Settable<string>> = None",
+        "let x: Settable<Option<number>> = Clear",
+        "let x: Option<unknown> = None",
+        "export let wrap<T>(x: T) -> Option<T> = { Some(x) }",
+    ] {
+        let diagnostics = check(source);
+        assert!(
+            has_error_containing(&diagnostics, "cannot distinguish"),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
+
+fn check_imported_identity(source: &str) -> Vec<Diagnostic> {
+    let imported =
+        Parser::new("export let identity<Element>(value: Element) -> Element = { value }")
+            .parse_program()
+            .expect("import should parse");
+    let mut resolved = ResolvedImports::default();
+    for item in imported.items {
+        if let ItemKind::Function(func) = item.kind {
+            resolved.function_decls.push(func);
+        }
+    }
+    let program = Parser::new(source)
+        .parse_program()
+        .expect("consumer should parse");
+    Checker::with_imports(HashMap::from([("./identity".to_string(), resolved)])).check(&program)
+}
+
+#[test]
+fn imported_generic_identity_infers_nested_constructor_arguments() {
+    let diagnostics = check_imported_identity(
+        r#"
+import { identity as id } from "./identity"
+type Count = Count(number)
+export let count(n: number) -> Count = { Count(id(n)) }
+export let text() -> string = { id("hello") }
+export let explicit(n: number) -> Count = { Count(id<number>(n)) }
+"#,
+    );
+    assert!(error_messages(&diagnostics).is_empty(), "{diagnostics:?}");
+}
+
+#[test]
+fn imported_generic_identity_rejects_wrong_explicit_argument_and_result() {
+    for source in [
+        r#"import { identity } from "./identity"
+export let wrong() -> string = { identity<string>(1) }"#,
+        r#"import { identity } from "./identity"
+type Count = Count(number)
+export let wrong() -> Count = { Count(identity("hello")) }"#,
+    ] {
+        let diagnostics = check_imported_identity(source);
+        assert!(
+            has_error(&diagnostics, ErrorCode::TypeMismatch),
+            "{diagnostics:?}"
+        );
+    }
+}
+
 // ── Rule 1: Basic type checking ─────────────────────────────
 
 #[test]
@@ -211,7 +283,7 @@ fn unused_import_error() {
 fn exported_function_without_return_type_infers_it() {
     // Floe moved from Rust-style ("exported fns must declare return
     // types") to TS/OCaml-style ("inference exports what it infers")
-    // to let Hono handlers export their narrow tsgo-resolved returns
+    // to let Hono handlers export their narrow tsrs-resolved returns
     // without a widening annotation. Plain returns like `a: number`
     // infer `number` and compile clean.
     let diags = check("export let add(a: number, b: number) = { a }");
@@ -267,7 +339,7 @@ fn function_return_type_not_required() {
     // Return-type annotations are always optional — Floe infers and
     // exports what it infers. Prior versions required annotations on
     // exported functions; that rule was retired when handler inference
-    // from tsgo probes started producing narrow types (e.g. hono's
+    // from tsrs probes started producing narrow types (e.g. hono's
     // `TypedResponse<_, 201, "json">`) that users couldn't write
     // manually.
     let diags = check(
@@ -2045,7 +2117,7 @@ let handler() ={
 
 #[test]
 fn dispatch_generic_converts_to_function() {
-    // The REAL tsgo output: Dispatch<SetStateAction<Todo[]>> should become a function type
+    // The REAL tsrs output: Dispatch<SetStateAction<Todo[]>> should become a function type
     use crate::interop::{DtsExport, FunctionParam, TsType};
 
     let program = crate::parser::Parser::new(
@@ -2061,7 +2133,7 @@ let handler() ={
     .parse_program()
     .expect("should parse");
 
-    // Simulate what tsgo ACTUALLY returns: Dispatch<SetStateAction<Todo[]>>
+    // Simulate what tsrs ACTUALLY returns: Dispatch<SetStateAction<Todo[]>>
     let probe_export = DtsExport {
         name: "__probe_todos_setTodos".to_string(),
         ts_type: TsType::Tuple(vec![
@@ -2136,7 +2208,7 @@ let handler() ={
     .parse_program()
     .expect("should parse");
 
-    // Simulate tsgo giving us the probe result
+    // Simulate tsrs giving us the probe result
     let probe_export = DtsExport {
         name: "__probe_todos_setTodos".to_string(),
         ts_type: TsType::Tuple(vec![
@@ -4551,6 +4623,21 @@ let _test() ={
     );
 }
 
+#[test]
+fn unresolved_destructuring_does_not_infer_error_by_name() {
+    for arg in ["{ error }", "(error, other)"] {
+        let diagnostics = check(&format!("let _read = ({arg}) -> error.message"));
+        assert!(
+            has_error(&diagnostics, ErrorCode::AccessOnUnknown),
+            "{diagnostics:?}"
+        );
+    }
+    let typed = check(
+        "type Failure = { error: Error }\nlet _read({ error }: Failure) -> string = { error.message }",
+    );
+    assert!(error_messages(&typed).is_empty(), "{typed:?}");
+}
+
 // ── Partial application with _ placeholder ──────────────────
 
 #[test]
@@ -4877,6 +4964,23 @@ fn lowercase_type_name_error() {
 }
 
 #[test]
+fn uppercase_suggestions_preserve_unicode_boundaries() {
+    for (source, suggestion) in [
+        ("type λ = Red | Green", "Λ"),
+        ("type Tree = | Leaf | λBranch(Tree)", "Λ"),
+        ("let f(λ: { x: number }) -> number = { λ.x }", "TΛ"),
+    ] {
+        let diagnostics = check(source);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.help.as_ref().is_some_and(|h| h.contains(suggestion))),
+            "{diagnostics:?}"
+        );
+    }
+}
+
+#[test]
 fn uppercase_type_name_ok() {
     let diags = check("type Color = | Red | Green");
     assert!(!has_error(&diags, ErrorCode::TypeNameCase));
@@ -4940,6 +5044,7 @@ fn for_block_same_fn_name_different_types_no_conflict() {
 
     // Simulate: for Accent { export fn fromRow() -> Accent { ... } }
     resolved.for_blocks.push(ForBlock {
+        origin: None,
         type_name: TypeExpr {
             kind: TypeExprKind::Named {
                 name: "Accent".to_string(),
@@ -5036,7 +5141,7 @@ for Todo {
     );
 }
 
-// ── Member access on imported types (tsgo) ─────────────────
+// ── Member access on imported types (tsrs) ─────────────────
 
 #[test]
 fn member_access_on_imported_type_validates_fields() {
@@ -5183,7 +5288,7 @@ let App() -> JSX.Element = {
     .parse_program()
     .expect("should parse");
 
-    // Simulate what tsgo ACTUALLY returns: useState resolves to (any) => any,
+    // Simulate what tsrs ACTUALLY returns: useState resolves to (any) => any,
     // but the probe captures concrete types for the destructured elements.
     let use_state_export = DtsExport {
         name: "useState".to_string(),
@@ -5195,7 +5300,7 @@ let App() -> JSX.Element = {
             return_type: Box::new(TsType::Any),
         },
     };
-    // Probe result: tsgo resolves the concrete call useState<Array<Transition>>([])
+    // Probe result: tsrs resolves the concrete call useState<Array<Transition>>([])
     let probe_export = DtsExport {
         name: "__probe_transitions__setTransitions".to_string(),
         ts_type: TsType::Tuple(vec![
@@ -5579,11 +5684,8 @@ let _x = [1, 2] |> contains(1, 2)
     );
 }
 
-// The other side of the same rule. A block-local binding is not a
-// declaration of the file, so it does not shadow the stdlib. Codegen
-// applies the same rule, so both passes emit `[...xs].reverse()`.
 #[test]
-fn stdlib_pipe_ignores_a_block_local_name() {
+fn stdlib_pipe_respects_a_block_local_binding() {
     let diags = check(
         r#"
 let f(xs: Array<number>) -> Array<number> = {
@@ -5593,8 +5695,8 @@ let f(xs: Array<number>) -> Array<number> = {
 "#,
     );
     assert!(
-        !has_error(&diags, ErrorCode::TypeMismatch),
-        "a block-local name should not shadow the stdlib, got: {:?}",
+        has_error(&diags, ErrorCode::TypeMismatch),
+        "a non-callable local must not silently invoke Array.reverse, got: {:?}",
         error_messages(&diags)
     );
 }
@@ -6644,7 +6746,7 @@ let App() -> JSX.Element = {
     );
 }
 
-// ── JSX callback parameter inference from tsgo probes ──────
+// ── JSX callback parameter inference from tsrs probes ──────
 
 #[test]
 fn jsx_callback_param_inferred_from_probe() {
@@ -6664,7 +6766,7 @@ let page() ={
     .parse_program()
     .expect("should parse");
 
-    // Simulate tsgo probe result: __jsx_NavLink_className resolves to
+    // Simulate tsrs probe result: __jsx_NavLink_className resolves to
     // { isActive: boolean, isPending: boolean }
     let jsx_probe = DtsExport {
         name: "__jsx_NavLink_className".to_string(),
@@ -6738,7 +6840,7 @@ let page() ={
     .parse_program()
     .expect("should parse");
 
-    // Simulate tsgo probe results for children params:
+    // Simulate tsrs probe results for children params:
     // __jsxc_Draggable_0 -> { innerRef: Ref, draggableProps: Record }
     // __jsxc_Draggable_1 -> { isDragging: boolean }
     let probe_0 = DtsExport {
@@ -6831,7 +6933,7 @@ let page() ={
     .parse_program()
     .expect("should parse");
 
-    // Real tsgo output: Named types (import paths stripped by DTS parser)
+    // Real tsrs output: Named types (import paths stripped by DTS parser)
     let probe_0 = DtsExport {
         name: "__jsxc_Draggable_0".to_string(),
         ts_type: TsType::Named("DraggableProvided".to_string()),
@@ -7234,15 +7336,15 @@ let _r = _take(getRow())
     );
 }
 
-// ── tsgo/checker type merging ───────────────────────────────
+// ── tsrs/checker type merging ───────────────────────────────
 
 #[test]
-fn tsgo_function_with_unknown_return_uses_checker_return() {
+fn tsrs_function_with_unknown_return_uses_checker_return() {
     use crate::interop::{DtsExport, FunctionParam, TsType};
     use std::collections::HashMap;
 
     // useCallback((issue: IssueDto) => { ... }, [])
-    // tsgo returns (IssueDto) => any, checker infers (IssueDto) => ()
+    // tsrs returns (IssueDto) => any, checker infers (IssueDto) => ()
     let program = crate::parser::Parser::new(
         r#"
 import trusted { useCallback } from "react"
@@ -7306,48 +7408,6 @@ fn unknown_binding_no_duplicate_when_error_exists() {
     let diags = check("let x = undefinedThing");
     assert!(has_error_containing(&diags, "is not defined"));
     assert!(!has_warning_containing(&diags, "has type `unknown`"));
-}
-
-// ── tsgo required for TS imports ────────────────────────────
-
-#[test]
-fn tsgo_missing_emits_error_for_ts_import() {
-    let source = r#"import { useJiraStore } from "../../stores/jira-store"
-let x = useJiraStore()"#;
-    let program = Parser::new(source)
-        .parse_program()
-        .expect("parse should succeed");
-    let checker = Checker::from_context(
-        HashMap::new(),
-        HashMap::new(),
-        None,
-        HashSet::from(["../../stores/jira-store".to_string()]),
-    );
-    let diags = checker.check(&program);
-    assert!(
-        has_error(&diags, ErrorCode::TsgoNotFound),
-        "should emit TsgoNotFound error, got: {diags:?}"
-    );
-}
-
-#[test]
-fn tsgo_missing_no_error_for_npm_import() {
-    let source = r#"import { useState } from "react""#;
-    let program = Parser::new(source)
-        .parse_program()
-        .expect("parse should succeed");
-    // "react" is not in ts_imports_missing_tsgo, so no error
-    let checker = Checker::from_context(
-        HashMap::new(),
-        HashMap::new(),
-        None,
-        HashSet::from(["../../stores/jira-store".to_string()]),
-    );
-    let diags = checker.check(&program);
-    assert!(
-        !has_error(&diags, ErrorCode::TsgoNotFound),
-        "should not emit TsgoNotFound for npm imports, got: {diags:?}"
-    );
 }
 
 // ── Export not found (#976) ─────────────────────────────────
@@ -7813,7 +7873,7 @@ fn chain_call_probe_resolves_overloaded_method_return_type() {
     // overload as an object with multiple call signatures — and Floe's DTS
     // parser keeps only the first, picking the wrong one. A separate
     // `__chain_call_{key}` probe captures the CALL RESULT with `null! as any`
-    // as the argument, letting tsgo pick the matching overload, and the
+    // as the argument, letting tsrs pick the matching overload, and the
     // checker prefers it in `check_call`.
     use crate::interop::{DtsExport, TsType};
     use std::collections::HashMap;
@@ -7835,8 +7895,8 @@ export let handler(c: Context<unknown>) -> string = {
     .parse_program()
     .expect("should parse");
 
-    // Simulate tsgo emitting a `__chain_call_Context$req$param` probe that
-    // captures the result of calling `.param(null! as any)` — tsgo picks
+    // Simulate tsrs emitting a `__chain_call_Context$req$param` probe that
+    // captures the result of calling `.param(null! as any)` — tsrs picks
     // overload 2 (`(key: string): string | undefined`) and Floe wraps the
     // resulting `string | undefined` to `Option<string>` at the boundary.
     let context_export = DtsExport {
@@ -7869,6 +7929,44 @@ export let handler(c: Context<unknown>) -> string = {
 }
 
 #[test]
+fn awaited_chain_probe_lowers_to_await_not_a_promise_property() {
+    use crate::interop::{DtsExport, TsType};
+    use std::collections::HashMap;
+
+    let program = crate::parser::Parser::new(
+        r#"
+import trusted { Context } from "example"
+export async let handler(c: Context<unknown>) -> string = {
+    c.read() |> Promise.await
+}
+"#,
+    )
+    .parse_program()
+    .expect("parse");
+    let exports = vec![
+        DtsExport {
+            name: "Context".into(),
+            ts_type: TsType::Any,
+        },
+        DtsExport {
+            name: "__chain_await_Context$read".into(),
+            ts_type: TsType::Primitive("string".into()),
+        },
+    ];
+    let checker =
+        Checker::with_all_imports(HashMap::new(), HashMap::from([("example".into(), exports)]));
+    let (diagnostics, types, invalid, shadowed) = checker.check_full(&program);
+    assert!(
+        !diagnostics.iter().any(|d| d.severity == Severity::Error),
+        "{diagnostics:?}"
+    );
+    let typed =
+        crate::checker::lower_to_typed(program, &types, &invalid, &shadowed, &HashMap::new());
+    let output = crate::codegen::Codegen::new().preview_lowering(&typed);
+    assert!(output.code.contains("await c.read()"), "{}", output.code);
+}
+
+#[test]
 fn chain_call_probe_resolves_per_literal_arg_tuple() {
     // Regression for #1352. When a handler calls `c.json(body, 201)`,
     // the fingerprinted `__chain_call_Context$json__<fp>` probe captures
@@ -7877,7 +7975,7 @@ fn chain_call_probe_resolves_per_literal_arg_tuple() {
     // we prove it by giving the two probes disjoint field sets and
     // accessing the narrow-only field: a lookup that went to the bare
     // probe would report "has no field".
-    use crate::interop::tsgo::probe_gen;
+    use crate::interop::tsrs::call_key;
     use crate::interop::{DtsExport, ObjectField, TsType};
     use std::collections::HashMap;
 
@@ -7905,7 +8003,7 @@ export let handler(c: Context<unknown>) -> string = {
             optional: false,
         }]),
     };
-    let fp = probe_gen::chain_call_fingerprint(&["\"ok\"".to_string(), "201".to_string()]);
+    let fp = call_key::chain_call_fingerprint(&["\"ok\"".to_string(), "201".to_string()]);
     let narrow = DtsExport {
         name: format!("__chain_call_Context$json__{fp}"),
         ts_type: TsType::Object(vec![ObjectField {
@@ -7936,7 +8034,7 @@ fn handler_match_branches_infer_to_ts_union() {
     // types (first narrow vs second narrow) or collapses to the first
     // arm's shape — both erase half the status-code surface the RPC
     // client consumer needs.
-    use crate::interop::tsgo::probe_gen;
+    use crate::interop::tsrs::call_key;
     use crate::interop::{DtsExport, TsType};
     use std::collections::HashMap;
 
@@ -7959,8 +8057,8 @@ export let handler(c: Context<unknown>) = {
         name: "Context".to_string(),
         ts_type: TsType::Any,
     };
-    let fp_200 = probe_gen::chain_call_fingerprint(&["\"ok\"".to_string(), "200".to_string()]);
-    let fp_400 = probe_gen::chain_call_fingerprint(&["\"bad\"".to_string(), "400".to_string()]);
+    let fp_200 = call_key::chain_call_fingerprint(&["\"ok\"".to_string(), "200".to_string()]);
+    let fp_400 = call_key::chain_call_fingerprint(&["\"bad\"".to_string(), "400".to_string()]);
     let narrow = |status: u16| TsType::Generic {
         name: "TypedResponse".to_string(),
         args: vec![
@@ -8376,7 +8474,7 @@ let test() -> () = {
 
 #[test]
 fn untrusted_import_without_probe_gets_result() {
-    // When there's no tsgo probe (or the probe resolves correctly),
+    // When there's no tsrs probe (or the probe resolves correctly),
     // the checker's untrusted wrapping should be preserved.
     use crate::interop::{DtsExport, FunctionParam, TsType};
     use std::collections::HashMap;
@@ -8632,6 +8730,64 @@ let _ls = ["a", "bb", "ccc"] |> Array.map((s) -> String.length(s))
     );
 }
 
+mod stdlib_pipe_argument_types {
+    use super::*;
+
+    #[test]
+    fn concrete_arguments_report_only_e001_at_the_bad_literal() {
+        for expression in [
+            r#"[1, 2, 3] |> Array.take("two")"#,
+            r#"[1, 2, 3] |> take("two")"#,
+            r#"Array.take([1, 2, 3], "two")"#,
+            r#"[1, 2, 3] |> Array.take(_, "two")"#,
+            r#"Array.take(_, "two")"#,
+            r#"[1, 2, 3] |> Array.drop("two")"#,
+        ] {
+            let source = format!("let _result = {expression}");
+            let diagnostics = check(&source);
+            let errors: Vec<_> = diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.severity == Severity::Error)
+                .collect();
+            assert_eq!(errors.len(), 1, "{source}: {diagnostics:?}");
+            assert_eq!(errors[0].code.as_deref(), Some("E001"), "{source}");
+            let start = source.find("\"two\"").unwrap();
+            assert_eq!(errors[0].span.start as usize, start, "{source}");
+            assert_eq!(errors[0].span.end as usize, start + 5, "{source}");
+        }
+    }
+
+    #[test]
+    fn callbacks_must_match_their_declared_return_type() {
+        for expression in [
+            r#"[1, 2, 3] |> Array.filter((n) -> "yes")"#,
+            r#"Array.filter([1, 2, 3], (n) -> "yes")"#,
+        ] {
+            let source = format!("let _result = {expression}");
+            let diagnostics = check(&source);
+            assert!(
+                has_error(&diagnostics, ErrorCode::TypeMismatch),
+                "{diagnostics:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn valid_generics_holes_and_callbacks_remain_specialized() {
+        let diagnostics = check(
+            r#"
+let _numbers: Array<number> = [1, 2, 3] |> Array.take(2)
+let _strings: Array<string> = ["a", "b"] |> Array.take(_, 1)
+let takeTwo = Array.take(_, 2)
+let _partial: Array<number> = takeTwo([1, 2, 3])
+let _mapped: Array<string> = [1, 2, 3] |> Array.map((n) -> Number.toString(n))
+let _filtered: Array<number> = Array.filter([1, 2, 3], (n) -> n > 1)
+"#,
+        );
+        assert!(error_messages(&diagnostics).is_empty(), "{diagnostics:?}");
+    }
+}
+
 // ── Reference tracking ──────────────────────────────────────
 
 #[test]
@@ -8856,6 +9012,51 @@ export let main() -> Result<Option<number>, Error> = {
         !has_error(&diags, ErrorCode::TypeMismatch),
         "unwrapped Array<number> |> Array.at(0) should type-check, got: {:?}",
         diags.iter().map(|d| &d.message).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn foreign_generic_promise_payload_is_fixed_by_the_argument_not_the_next_pipe() {
+    use crate::interop::{DtsExport, FunctionParam, TsType};
+
+    let source = r#"import { Feed, readNext } from "./sdk"
+type Delta = { text: string }
+let message(error: Error) -> string = { error.message }
+let text(delta: Delta) -> string = { delta.text }
+export async let valid(feed: Feed<number>) -> number = { readNext(feed) |> await }
+export async let invalid(feed: Feed<Delta>) -> Result<string, string> = {
+    let delta = readNext(feed) |> await |> Result.mapErr(message)?
+    Ok(text(delta))
+}"#;
+    let generic = |name: &str| TsType::Generic {
+        name: name.into(),
+        args: vec![TsType::Named("T".into())],
+    };
+    let exports = vec![
+        DtsExport {
+            name: "Feed".into(),
+            ts_type: TsType::Any,
+        },
+        DtsExport {
+            name: "readNext".into(),
+            ts_type: TsType::Function {
+                params: vec![FunctionParam {
+                    ty: generic("Feed"),
+                    optional: false,
+                }],
+                return_type: Box::new(generic("Promise")),
+            },
+        },
+    ];
+    let program = Parser::new(source).parse_program().unwrap();
+    let checker =
+        Checker::with_all_imports(HashMap::new(), HashMap::from([("./sdk".into(), exports)]));
+    let diagnostics = checker.check(&program);
+    let errors = error_messages(&diagnostics);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("Result.mapErr") && errors[0].contains("Delta"),
+        "{errors:?}"
     );
 }
 
@@ -9914,6 +10115,49 @@ export let pId(raw: unknown) -> Result<Id, Error> = { parse<Id>(raw) }
     );
 }
 
+mod parse_finite_targets {
+    use super::*;
+
+    #[test]
+    fn rejects_nested_signatures_and_recursive_schemas_in_both_forms() {
+        for target in [
+            "typealias Target = { callback: (number) -> number }",
+            "type Target = { child: Option<Target> }",
+            "typealias Target = Promise<number>",
+            "typealias Target = Result<number, string>",
+            "typealias Target = Map<string, number>",
+        ] {
+            for body in ["parse<Target>(raw)", "raw |> parse<Target>"] {
+                let diagnostics = check(&format!(
+                    "{target}\nlet decode(raw: unknown) = {{ {body} }}"
+                ));
+                assert!(
+                    has_error(&diagnostics, ErrorCode::UnvalidatableParseType),
+                    "{target}: {body}: {:?}",
+                    error_messages(&diagnostics)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn accepts_finite_nested_nominal_and_literal_shapes() {
+        let diagnostics = check(
+            r#"
+type Row = { id: number, label: Option<string> }
+typealias Method = OneOf<"GET", "POST">
+typealias Target = { rows: Array<Row>, pair: (Method, boolean) }
+let decode(raw: unknown) = { parse<Target>(raw) }
+"#,
+        );
+        assert!(
+            !has_error(&diagnostics, ErrorCode::UnvalidatableParseType),
+            "{:?}",
+            error_messages(&diagnostics)
+        );
+    }
+}
+
 // ── Ambient type aliases (#1357) ─────────────────────────────
 
 #[test]
@@ -9927,12 +10171,7 @@ fn ambient_type_alias_resolves_as_type() {
 
     let source = "export let f(v: AlgorithmIdentifier) -> number = { 0 }";
     let program = Parser::new(source).parse_program().expect("parse");
-    let checker = Checker::from_context(
-        HashMap::new(),
-        HashMap::new(),
-        Some(ambient),
-        HashSet::new(),
-    );
+    let checker = Checker::from_context(HashMap::new(), HashMap::new(), Some(ambient));
     let diags = checker.check(&program);
     assert!(
         !has_error(&diags, ErrorCode::UndefinedName),
@@ -9970,12 +10209,7 @@ export let f(u: URL) -> string = {
 }
 "#;
     let program = Parser::new(source).parse_program().expect("parse");
-    let checker = Checker::from_context(
-        HashMap::new(),
-        HashMap::new(),
-        Some(ambient),
-        HashSet::new(),
-    );
+    let checker = Checker::from_context(HashMap::new(), HashMap::new(), Some(ambient));
     let diags = checker.check(&program);
     assert!(
         diags.iter().all(|d| d.severity != Severity::Error),
@@ -10321,12 +10555,7 @@ fn an_ambient_global_value_does_not_shadow_a_stdlib_type() {
 
     let source = "export let f(u: URL) -> number = { 0 }";
     let program = Parser::new(source).parse_program().expect("parse");
-    let checker = Checker::from_context(
-        HashMap::new(),
-        HashMap::new(),
-        Some(ambient),
-        HashSet::new(),
-    );
+    let checker = Checker::from_context(HashMap::new(), HashMap::new(), Some(ambient));
     let diags = checker.check(&program);
     assert!(
         !has_error_containing(&diags, "is a value, not a type"),
@@ -10409,12 +10638,7 @@ fn an_ambient_global_does_not_replace_a_stdlib_module() {
 
     let source = "export let f() -> Date = { Date.now() }";
     let program = Parser::new(source).parse_program().expect("parse");
-    let checker = Checker::from_context(
-        HashMap::new(),
-        HashMap::new(),
-        Some(ambient),
-        HashSet::new(),
-    );
+    let checker = Checker::from_context(HashMap::new(), HashMap::new(), Some(ambient));
     let diags = checker.check(&program);
     assert!(
         diags.iter().all(|d| d.severity != Severity::Error),
@@ -10551,12 +10775,7 @@ fn check_with_ambient(source: &str, interfaces: &[&str], namespaces: &[&str]) ->
         ambient.namespaces.insert((*name).to_string());
     }
     let program = Parser::new(source).parse_program().expect("parse");
-    let checker = Checker::from_context(
-        HashMap::new(),
-        HashMap::new(),
-        Some(ambient),
-        HashSet::new(),
-    );
+    let checker = Checker::from_context(HashMap::new(), HashMap::new(), Some(ambient));
 
     checker.check(&program)
 }
@@ -10836,7 +11055,7 @@ fn check_npm_import(
     dts: HashMap<String, Vec<crate::interop::DtsExport>>,
 ) -> Vec<Diagnostic> {
     let program = Parser::new(source).parse_program().expect("parse");
-    let mut checker = Checker::from_context(HashMap::new(), dts, None, HashSet::new());
+    let mut checker = Checker::from_context(HashMap::new(), dts, None);
     checker.set_missing_npm_packages(
         missing
             .iter()
@@ -10912,7 +11131,7 @@ export let main() -> string = { format("today") }
         .expect("E013 reported");
     let help = e013.help.clone().unwrap_or_default();
     assert!(
-        help.contains("npm install date-fns"),
+        help.contains("bun add date-fns"),
         "the help must name the package to install, got: {help}"
     );
     assert!(
@@ -11132,7 +11351,7 @@ export let main() -> string = { shout("hello") }
 
 // ── A warning must not delete the expression (#1493) ───────────
 
-/// `useSuspenseQuery` resolves to a `typeof` reference that tsgo could
+/// `useSuspenseQuery` resolves to a `typeof` reference that tsrs could
 /// not expand, so the checker types it `Foreign` and warns W004 on the
 /// call. The call is still real code. Before #1493, `check_expr`
 /// counted every diagnostic, so the warning marked the call invalid,
@@ -11156,7 +11375,7 @@ export let main() -> unknown = { mystery(1) }
             ts_type: TsType::Named("typeof mystery".to_string()),
         }],
     );
-    let checker = Checker::from_context(HashMap::new(), dts, None, HashSet::new());
+    let checker = Checker::from_context(HashMap::new(), dts, None);
     let (diags, _types, invalid_exprs, _shadowed) = checker.check_full(&program);
 
     assert!(

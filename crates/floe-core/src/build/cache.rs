@@ -42,16 +42,6 @@ pub struct ModuleInterface {
     /// module could import. Indexed by import-source string (e.g. the
     /// `./types` in `import { Foo } from "./types"`).
     pub resolved_imports: HashMap<String, ResolvedImports>,
-    /// Every npm package this module imports, paired with whether it
-    /// was installed when this entry was written.
-    ///
-    /// Source fingerprints cannot see `node_modules`, so a clean result
-    /// used to be served after somebody deleted a package and `floe
-    /// check` reported nothing while `floe build` reported E013 (#1465).
-    /// The freshness check re-tests each pair, so both directions
-    /// invalidate: removing a package that was there, and installing one
-    /// that was not.
-    pub npm_packages: Vec<(String, bool)>,
 }
 
 impl ModuleInterface {
@@ -66,11 +56,57 @@ impl ModuleInterface {
 /// lazily and paths share a stable prefix.
 pub struct CacheStore {
     cache_dir: PathBuf,
+    context: u64,
 }
 
 impl CacheStore {
     pub fn new(cache_dir: PathBuf) -> Self {
-        Self { cache_dir }
+        Self {
+            cache_dir,
+            context: 0,
+        }
+    }
+
+    /// Bind the cache to the running compiler (including its linked TSRS),
+    /// project location, resolution config and workspace package inputs.
+    pub(super) fn for_project(cache_dir: PathBuf, root: &Path) -> Option<Self> {
+        use std::hash::{Hash, Hasher};
+        use std::io::Read;
+        use std::sync::LazyLock;
+        use xxhash_rust::xxh3::Xxh3;
+
+        static COMPILER: LazyLock<Option<u64>> = LazyLock::new(|| {
+            let mut file = std::fs::File::open(std::env::current_exe().ok()?).ok()?;
+            let mut hash = Xxh3::new();
+            let mut buf = [0; 65536];
+            loop {
+                let size = file.read(&mut buf).ok()?;
+                if size == 0 {
+                    return Some(hash.digest());
+                }
+                hash.update(&buf[..size]);
+            }
+        });
+        let compiler = (*COMPILER)?;
+        let mut hash = Xxh3::with_seed(compiler);
+        root.hash(&mut hash);
+        for dir in root.ancestors() {
+            for name in ["tsconfig.json", "package.json", "bun.lock", "bun.lockb"] {
+                let path = dir.join(name);
+                match std::fs::read(&path) {
+                    Ok(bytes) => {
+                        path.hash(&mut hash);
+                        bytes.hash(&mut hash);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(_) => return None,
+                }
+            }
+        }
+        Some(Self {
+            cache_dir,
+            context: hash.finish(),
+        })
     }
 
     /// Cache path for a source file. Mirrors the source-relative layout
@@ -78,7 +114,7 @@ impl CacheStore {
     fn cache_path(&self, relative_source: &Path) -> PathBuf {
         let mut out = self.cache_dir.clone();
         out.push(relative_source);
-        out.set_extension("cache");
+        out.set_extension("v4.cache");
         out
     }
 
@@ -88,7 +124,11 @@ impl CacheStore {
     pub fn read(&self, relative_source: &Path) -> Option<ModuleInterface> {
         let path = self.cache_path(relative_source);
         let bytes = std::fs::read(&path).ok()?;
-        bincode::serde::decode_from_slice(&bytes, bincode::config::standard())
+        let (context, data) = bytes.split_at_checked(8)?;
+        if context != self.context.to_le_bytes() {
+            return None;
+        }
+        bincode::serde::decode_from_slice(data, bincode::config::standard())
             .ok()
             .map(|(iface, _)| iface)
     }
@@ -103,8 +143,11 @@ impl CacheStore {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let bytes = bincode::serde::encode_to_vec(interface, bincode::config::standard())
-            .map_err(|e| std::io::Error::other(format!("bincode encode: {e}")))?;
+        let bytes = bincode::serde::encode_to_vec(
+            (self.context.to_le_bytes(), interface),
+            bincode::config::standard(),
+        )
+        .map_err(|e| std::io::Error::other(format!("bincode encode: {e}")))?;
         std::fs::write(&path, bytes)
     }
 
@@ -152,7 +195,6 @@ mod tests {
             dependency_hashes: dep_hashes,
             had_errors,
             resolved_imports: HashMap::new(),
-            npm_packages: Vec::new(),
         }
     }
 
@@ -255,7 +297,6 @@ mod tests {
             dependency_hashes: HashMap::new(),
             had_errors: false,
             resolved_imports: resolved.clone(),
-            npm_packages: Vec::new(),
         };
         store.write(Path::new("app.fl"), &interface).unwrap();
         let read = store.read(Path::new("app.fl")).unwrap();

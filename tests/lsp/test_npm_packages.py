@@ -8,7 +8,7 @@ now, and these tests pin the editor half of it.
 Three states, three answers:
 
 - the package is not installed     -> E013, an error
-- installed, no declarations       -> no error (W004 warning, exit 0)
+- installed, no declarations       -> native type resolution error, not E013
 - installed, with declarations     -> no error at all
 """
 
@@ -69,16 +69,14 @@ def test_absent_package_help_names_the_install(lsp, tmp_path):
     )
 
 
-def test_installed_package_without_declarations_is_not_an_error(lsp, tmp_path):
+def test_installed_package_without_declarations_cannot_be_called_unchecked(lsp, tmp_path):
     uri = project(tmp_path, {"no-types": None})
     result = open_doc(lsp, uri, SOURCE.format(package="no-types"))
     assert "E013" not in result.codes, (
         f"a package that resolves must not report E013, got: {result.codes}"
     )
-    assert result.errors == [], (
-        f"a package without declarations must stay a warning, got: "
-        f"{[d.get('message', '') for d in result.errors]}"
-    )
+    assert [error["code"] for error in result.errors] == ["TS2307"]
+    assert "W004" not in result.codes
 
 
 def test_installed_package_with_declarations_reports_no_error(lsp, tmp_path):
@@ -117,31 +115,12 @@ export let main() -> string = {{
 
 
 @pytest.mark.parametrize("specifier", ["node:crypto", "crypto"])
-def test_a_node_builtin_without_types_node_is_not_an_error(lsp, tmp_path, specifier):
-    """Node supplies the module, so `cannot find module` is false about it.
-
-    A Bun or Deno project, or any Node project that never adds
-    `@types/node`, must still build. Only the declarations are missing,
-    which is W004 (#1465).
-    """
+def test_a_node_builtin_requires_declarations_not_a_runtime_package(lsp, tmp_path, specifier):
     uri = project(tmp_path, {})
     result = open_doc(lsp, uri, NODE_SOURCE.format(specifier=specifier))
     assert "E013" not in result.codes, (
         f"`{specifier}` is a Node builtin and must not report E013, got: {result.codes}"
     )
-    assert result.errors == [], (
-        f"`{specifier}` must not fail the build, got: "
-        f"{[d.get('message', '') for d in result.errors]}"
-    )
-
-
-def test_a_node_builtin_warns_and_names_the_types_package(lsp, tmp_path):
-    uri = project(tmp_path, {})
-    result = open_doc(lsp, uri, NODE_SOURCE.format(specifier="node:crypto"))
-    helps = " ".join(str(d.get("message", "")) for d in result.all)
-    assert "W004" in result.codes, (
-        f"a builtin with no declarations must warn W004, got: {result.codes}"
-    )
-    assert "node:crypto" in helps, (
-        f"the warning must name the module, got: {helps}"
-    )
+    assert [error["code"] for error in result.errors] == ["TS2591"]
+    assert "W004" not in result.codes
+    assert "bun add --dev @types/node" in result.errors[0]["message"]

@@ -2,21 +2,18 @@
   <img src="assets/logo.svg" alt="Floe logo" width="128">
 </p>
 
-<p align="center">
-  <a href="https://github.com/floeorg/floe/releases"><img src="https://img.shields.io/github/release/floeorg/floe" alt="GitHub release"></a>
-  <a href="https://crates.io/crates/floe"><img src="https://img.shields.io/crates/v/floe" alt="crates.io"></a>
-  <a href="https://www.npmjs.com/package/@floeorg/vite-plugin"><img src="https://img.shields.io/npm/v/@floeorg/vite-plugin" alt="npm"></a>
-  <a href="https://open-vsx.org/extension/floeorg/floe"><img src="https://img.shields.io/open-vsx/v/floeorg/floe" alt="Open VSX"></a>
-  <a href="https://marketplace.visualstudio.com/items?itemName=floeorg.floe"><img src="https://img.shields.io/visual-studio-marketplace/v/floeorg.floe?label=marketplace" alt="VS Code Marketplace"></a>
-</p>
+**Private fork · `0.2.0-privfloe.1`.** On Linux x64 glibc, run `bun install --frozen-lockfile` then `bun run dist:verify`. Install from [local tarballs](docs/site/src/content/docs/docs/reference/cli.md#local-linux-packages), not upstream registries. See [migration and rollback](CHANGELOG.md#migration).
 
-<!-- A spacer -->
-<div>&nbsp;</div>
-
-A functional language that compiles to TypeScript. Pipes, pattern matching, Result/Option types, and full npm interop.
+A functional language that compiles to TypeScript. Pipes, pattern matching, Result/Option types, and typed npm interop.
 
 > [!WARNING]
 > **Floe is experimental.** The language is pre-1.0, under active development, and should not be used in production. Expect bugs, rough edges, and breaking changes to the syntax, compiler output, and public APIs between releases. Pin your version and read the [CHANGELOG](CHANGELOG.md) before upgrading.
+
+File builds use a single checked Oxc TypeScript/TSX target by default
+(`--backend oxc` is also accepted; there is no legacy backend). Native Floe
+checking defines exports, and embedded TSRS checks generated bodies and emits
+the authoritative declarations. Builds include source maps; plugins and watch
+use the same checked target. See the [CLI reference](docs/site/src/content/docs/docs/reference/cli.md).
 
 ```floe
 import trusted { useState } from "react"

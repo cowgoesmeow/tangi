@@ -1,10 +1,10 @@
 local M = {}
 
+-- Compile the grammar paired with this checkout's queries and compiler.
+local editors = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h:h:h")
 local install_info = {
-  url = "https://github.com/floeorg/floe",
-  location = "editors/tree-sitter-floe",
+  url = editors .. "/tree-sitter-floe",
   files = { "src/parser.c" },
-  branch = "main",
 }
 
 local function register_with_legacy_nvim_treesitter()

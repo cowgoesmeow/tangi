@@ -2,4 +2,4 @@
 #MISE description="Start frontend dev server"
 set -euo pipefail
 
-cd apps/client && pnpm dev
+cd apps/client && bun run dev

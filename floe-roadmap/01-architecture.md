@@ -84,9 +84,9 @@ This is a Floe adapter interface, not the actual TSRS API. Resolve member/call/s
 
 Use a deterministic virtual filename relative to the source file/project. Overlay real TS sources, generated Floe interfaces and analysis-only files with the TSRS VFS, preserving module specifier context. Maintain byte/UTF-16 mapping from virtual nodes to Floe spans. Prevent generated analysis files from leaking into deployable output. If in-process API is impractical, use a persistent TSRS API process behind the same adapter; official TypeScript remains a differential oracle.
 
-## 5. ABI and language semantics (decisions to freeze)
+## 5. ABI and language semantics
 
-Inventory current runtime representations before selecting changes. Proposed defaults below are policy candidates, not a description of current code.
+The [Task 04 contract](../docs/spec/semantics.md) resolves these questions. The matrix lists required coverage, not current compiler guarantees.
 
 | Boundary | Required decision/test |
 |---|---|

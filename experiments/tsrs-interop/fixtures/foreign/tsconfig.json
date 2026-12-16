@@ -1,0 +1,1 @@
+{"extends":"./tsconfig.base.json","compilerOptions":{"paths":{"@foreign/model":["./workspace/index.ts"]}},"include":["probe.ts","workspace/**/*.ts"]}

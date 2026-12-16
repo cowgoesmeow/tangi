@@ -141,7 +141,7 @@ let _shifted = toZonedTime("2024-01-01", "Asia/Tokyo")
     assert_eq!(types.get("_shifted").map(String::as_str), Some("string"));
 }
 
-/// tsgo disagrees with this test. Node and TypeScript both refuse an
+/// tsrs disagrees with this test. Node and TypeScript both refuse an
 /// `exports` target that names a directory and report the specifier as
 /// unresolved. This resolver accepts it. Issue #1466 owns that decision, so
 /// read this test as a record of today's behavior, not as a specification.

@@ -10,6 +10,7 @@ from . import fixtures as F
 
 
 VALID_SOURCES = [
+    ("user Ok constructor", "type Left = Ok(number, number) | Missing\nexport let pair() -> Left = { Ok(3, 5) }"),
     ("simple", F.SIMPLE),
     ("types + unions", F.TYPES),
     ("pipes", F.PIPES),
@@ -70,6 +71,12 @@ def test_valid_file_no_errors(lsp, name, source):
 # ── Error detection ──────────────────────────────────────────────
 
 
+@pytest.mark.parametrize("value", ["Some(None)", "Value(Clear)"])
+def test_ambiguous_erased_payload(lsp, value):
+    result = open_doc(lsp, URI, f"let x = {value}\n")
+    assert any("cannot distinguish" in error["message"] for error in result.errors)
+
+
 def test_banned_keywords_produce_errors(lsp):
     """let/var/class/enum should produce parse errors."""
     result = open_doc(lsp, URI, F.ERRORS_BANNED_KEYWORDS)
@@ -99,6 +106,18 @@ def test_floe_keyword_binding_errors(lsp):
     message = result.errors[0].get("message", "")
     assert "`match`" in message, f"Error should name the word, got: {message}"
     assert "keyword in Floe" in message, f"Error should say Floe reserves it, got: {message}"
+
+
+def test_named_partial_keeps_hole_types_in_source_order(lsp):
+    source = """
+let pick(first: string, second: number, last: boolean) -> number = { second }
+let f = pick(last: _, second: 2, first: _)
+let valid = f(true, "ok")
+let invalid = f("wrong", false)
+"""
+    result = open_doc(lsp, URI, source)
+    assert result.errors
+    assert {e["range"]["start"]["line"] for e in result.errors} == {4}, result.errors
 
 
 def test_stdlib_pipe_extra_argument_errors(lsp):
@@ -131,10 +150,37 @@ def test_undefined_variable(lsp):
     )
 
 
+def test_deep_input_is_diagnosed_and_next_edit_recovers(lsp):
+    result = open_doc(lsp, URI, "let x = " + "(" * 2000 + "1" + ")" * 2000)
+    error, = result.errors
+    assert "nesting limit" in error["message"]
+    assert not open_doc(lsp, URI, F.SIMPLE).errors
+
+
+
 def test_type_mismatch(lsp):
     """Assigning number to string should produce E001."""
     result = open_doc(lsp, URI, F.TYPE_MISMATCH)
     assert "E001" in result.codes, f"Expected E001, got codes: {result.codes}"
+
+
+@pytest.mark.parametrize("source, code, target", [
+    ('let bad() -> Array<number> = { [1, 2] |> Array.take("two") }', "E001", '"two"'),
+    ("typealias Tree = Array<Tree>", "E001", "Array<Tree>"),
+    ("let _read = ({ error }) -> error.message", "E025", "error.message"),
+    ("type Tree = | Leaf | λ", "E028", "| λ"),
+    ("typealias Handler = (number) -> number\nlet bad(x: unknown) -> Result<Handler, Error> = { parse<Handler>(x) }", "E058", "Handler"),
+])
+def test_invalid_contract_points_at_the_offending_type_or_value(lsp, source, code, target):
+    result = open_doc(lsp, URI, source)
+    error, = result.errors
+    assert error["code"] == code
+    line = source.count("\n")
+    start = source.splitlines()[line].rindex(target)
+    assert error["range"] == {
+        "start": {"line": line, "character": start},
+        "end": {"line": line, "character": start + len(target)},
+    }
 
 
 def test_bare_string_literal_union(lsp):

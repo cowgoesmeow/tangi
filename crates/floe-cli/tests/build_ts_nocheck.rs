@@ -1,8 +1,4 @@
-//! End-to-end cover for the `// @ts-nocheck` header that `floe build` writes.
-//!
-//! The header switches TypeScript off over every emitted file, so a change
-//! to the default silently stops all downstream type checking. These tests
-//! run the real binary and read the file it wrote. See issue #1470.
+//! Both the default build and explicit TS mode must leave type checking enabled.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -69,23 +65,49 @@ fn list_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
-fn build_writes_the_ts_nocheck_header_by_default() {
-    let emitted = build_and_read(&[]);
-    assert!(
-        emitted.starts_with(HEADER),
-        "the default build must keep the header, got: {emitted}"
-    );
+fn typescript_output_is_checked() {
+    for emitted in [build_and_read(&[]), build_and_read(&["--emit", "ts"])] {
+        assert!(!emitted.contains(HEADER), "{emitted}");
+        assert!(emitted.contains("Todo"), "{emitted}");
+    }
 }
 
 #[test]
-fn build_drops_the_ts_nocheck_header_with_the_flag() {
-    let emitted = build_and_read(&["--no-ts-nocheck"]);
-    assert!(
-        !emitted.contains(HEADER),
-        "--no-ts-nocheck must remove the header, got: {emitted}"
-    );
-    assert!(
-        emitted.contains("Todo"),
-        "the emitted file must still hold the compiled code, got: {emitted}"
-    );
+fn rejected_batch_does_not_publish_or_replace_any_module() {
+    let project = tempfile::tempdir().expect("project");
+    let root = project.path();
+    let src = root.join("src");
+    std::fs::create_dir(&src).expect("src");
+    std::fs::write(src.join("a.fl"), SOURCE).expect("valid module");
+    std::fs::write(
+        src.join("b.fl"),
+        include_str!("../../floe-core/tests/fixtures/errors/trait_unknown.fl"),
+    )
+    .expect("invalid module");
+    let out = root.join("out/src");
+    for existing in [false, true] {
+        if existing {
+            std::fs::create_dir_all(&out).expect("previous build");
+            std::fs::write(out.join("a.ts"), "export const previous = 1;").expect("previous body");
+        }
+        let output = Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root)
+            .args(["build", "src/", "--out-dir", "out"])
+            .output()
+            .expect("run build");
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("E022"),
+            "{output:?}"
+        );
+        if existing {
+            assert_eq!(list_files(&out), [out.join("a.ts")]);
+            assert_eq!(
+                read_emitted(&out.join("a.ts"), root),
+                "export const previous = 1;"
+            );
+        } else {
+            assert!(list_files(&out).is_empty());
+        }
+    }
 }

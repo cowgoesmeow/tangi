@@ -204,7 +204,7 @@
         },
         {
           "name": "keyword.operator.spread.floe",
-          "match": "\\.\\.(?!\\.)"
+          "match": "\\.\\.\\.?"
         },
         {
           "name": "keyword.operator.comparison.floe",
@@ -212,7 +212,7 @@
         },
         {
           "name": "keyword.operator.logical.floe",
-          "match": "&&|!"
+          "match": "&&|\\|\\||!"
         },
         {
           "name": "keyword.operator.arithmetic.floe",
@@ -257,7 +257,10 @@
           "match": "(\\()([^)]*)(\\))\\s*(->)",
           "captures": {
             "1": { "name": "punctuation.definition.parameters.begin.floe" },
-            "2": { "name": "variable.parameter.floe" },
+            "2": {
+              "name": "variable.parameter.floe",
+              "patterns": [{ "include": "#types" }]
+            },
             "3": { "name": "punctuation.definition.parameters.end.floe" },
             "4": { "name": "keyword.operator.arrow.floe" }
           }
@@ -325,7 +328,7 @@
       "patterns": [
         {
           "comment": "JSX expression attribute: prop={expr}",
-          "begin": "([a-zA-Z_][a-zA-Z0-9_]*)\\s*(=)\\s*(\\{)",
+          "begin": "([a-zA-Z_][a-zA-Z0-9_-]*)\\s*(=)\\s*(\\{)",
           "beginCaptures": {
             "1": { "name": "entity.other.attribute-name.floe" },
             "2": { "name": "keyword.operator.assignment.floe" },
@@ -341,7 +344,7 @@
         },
         {
           "comment": "JSX string attribute: prop=\"value\"",
-          "match": "([a-zA-Z_][a-zA-Z0-9_]*)\\s*(=)\\s*(\"[^\"]*\")",
+          "match": "([a-zA-Z_][a-zA-Z0-9_-]*)\\s*(=)\\s*(\"(?:[^\"\\\\]|\\\\.)*\")",
           "captures": {
             "1": { "name": "entity.other.attribute-name.floe" },
             "2": { "name": "keyword.operator.assignment.floe" },
@@ -350,7 +353,7 @@
         },
         {
           "comment": "JSX bare attribute name",
-          "match": "([a-zA-Z_][a-zA-Z0-9_]*)",
+          "match": "([a-zA-Z_][a-zA-Z0-9_-]*)",
           "captures": {
             "1": { "name": "entity.other.attribute-name.floe" }
           }
@@ -361,7 +364,7 @@
       "patterns": [
         {
           "name": "constant.numeric.floe",
-          "match": "\\b\\d+(\\.\\d+)?\\b"
+          "match": "\\b(?:0[xX][\\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\\d[\\d_]*(?:\\.\\d[\\d_]*)?)\\b"
         }
       ]
     },

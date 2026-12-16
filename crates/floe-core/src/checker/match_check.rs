@@ -156,7 +156,7 @@ impl Checker {
                 // Bind all captured variables as string
                 for segment in segments {
                     if let StringPatternSegment::Capture(name) = segment {
-                        self.env.define(name, Type::String);
+                        self.env.define_with_span(name, Type::String, pattern.span);
                         self.name_types.insert(name.clone(), "string".to_string());
                     }
                 }
@@ -189,7 +189,8 @@ impl Checker {
                         );
                     }
                 }
-                self.env.define(name, binding_ty.clone());
+                self.env
+                    .define_with_span(name, binding_ty.clone(), pattern.span);
                 self.name_types.insert(name.clone(), binding_ty.to_string());
             }
             PatternKind::Tuple(patterns) => {
@@ -242,7 +243,8 @@ impl Checker {
                     } else {
                         Type::Array(Arc::new(Type::Unknown))
                     };
-                    self.env.define(name, rest_ty.clone());
+                    self.env
+                        .define_with_span(name, rest_ty.clone(), pattern.span);
                     self.name_types.insert(name.clone(), rest_ty.to_string());
                 }
             }

@@ -79,9 +79,18 @@ fn compile_inner(source: &str) -> CompileResult {
     }
 
     // Convert to typed AST for codegen (even with type errors, for playground preview).
-    let typed_program =
-        floe_core::checker::attach_types(program, &expr_types, &invalid_exprs, &shadowed_keywords);
-    let output = Codegen::new().generate(&typed_program);
+    let typed_program = floe_core::checker::lower_to_typed(
+        program,
+        &expr_types,
+        &invalid_exprs,
+        &shadowed_keywords,
+        &std::collections::HashMap::new(),
+    );
+    let output = Codegen::new().generate_mapped(
+        &typed_program,
+        std::path::Path::new("playground.fl"),
+        source,
+    );
     // Codegen reports the expressions it could not emit, so the
     // playground shows them next to the checker's (#1493).
     for d in &output.diagnostics {
@@ -98,7 +107,11 @@ fn compile_inner(source: &str) -> CompileResult {
         output: output.code,
         diagnostics: all_diagnostics,
         has_jsx: output.has_jsx,
-        success: !has_errors,
+        success: !has_errors
+            && !output
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == diagnostic::Severity::Error),
     }
 }
 
@@ -142,4 +155,29 @@ pub fn check(source: &str) -> JsValue {
 #[wasm_bindgen]
 pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compile_inner;
+
+    #[test]
+    fn playground_prints_mapped_tsx_and_rejects_malformed_input() {
+        let output = compile_inner("export let Greeting() -> JSX.Element = { <div>Hello</div> }");
+        assert!(
+            output.success && output.has_jsx,
+            "{:?}",
+            output
+                .diagnostics
+                .iter()
+                .map(|d| &d.message)
+                .collect::<Vec<_>>()
+        );
+        assert!(output.output.contains("<div>Hello</div>"));
+        assert!(output.output.contains("sourceMappingURL="));
+        assert!(!output.output.contains("@ts-nocheck"));
+        let broken = compile_inner("export let broken( = {");
+        assert!(!broken.success && broken.output.is_empty());
+        assert!(broken.diagnostics.iter().any(|d| d.line == 1));
+    }
 }

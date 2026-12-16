@@ -151,7 +151,7 @@ def test_ambient_types_reload_after_tsconfig_change(lsp, tmp_path):
 
 
 def test_ambient_types_load_after_typescript_is_installed(lsp, tmp_path):
-    """A project opened before `npm install` picks the types up afterwards."""
+    """A project opened before `bun install` picks the types up afterwards."""
     (tmp_path / "package.json").write_text('{"name": "late-install"}')
     (tmp_path / "tsconfig.json").write_text(TSCONFIG)
     src_dir = tmp_path / "src"
@@ -164,7 +164,7 @@ def test_ambient_types_load_after_typescript_is_installed(lsp, tmp_path):
         f"got: {opened.errors}"
     )
 
-    # Simulate `npm install typescript`. The project dir does not move,
+    # Simulate `bun add typescript`. The project dir does not move,
     # because package.json already pinned it.
     install_ts_lib(tmp_path, with_es5=False)
     notifs = change_doc(lsp, uri, EDITED_SOURCE)
@@ -178,7 +178,7 @@ def test_ambient_types_load_after_typescript_is_installed(lsp, tmp_path):
 # ── node_modules invalidation ───────────────────────────────────
 #
 # The fingerprint also stamps the installed packages, because
-# `npm install @types/...` is the action a person takes exactly when the
+# `bun add @types/...` is the action a person takes exactly when the
 # editor calls a global unknown.
 
 # A stub `@types` package. `LateProbe` exists nowhere else.
@@ -206,7 +206,7 @@ def install_types_package(project_dir):
 
 
 def test_ambient_types_reload_after_types_package_install(lsp, tmp_path):
-    """`npm install @types/...` takes effect on the next edit."""
+    """`bun add @types/...` takes effect on the next edit."""
     (tmp_path / "package.json").write_text('{"name": "types-install"}')
     install_ts_lib(tmp_path, with_es5=False)
     (tmp_path / "node_modules" / ".package-lock.json").write_text(NPM_MARKER_BEFORE)
@@ -221,7 +221,7 @@ def test_ambient_types_reload_after_types_package_install(lsp, tmp_path):
         f"the lib stub must resolve on the first open, got: {opened.errors}"
     )
 
-    # Simulate `npm install @types/late`, which rewrites the lockfile.
+    # Simulate `bun add @types/late`, which rewrites the lockfile.
     install_types_package(tmp_path)
     (tmp_path / "node_modules" / ".package-lock.json").write_text(NPM_MARKER_AFTER)
     notifs = change_doc(lsp, uri, BOTH_PROBES_SOURCE)

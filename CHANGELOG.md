@@ -5,6 +5,34 @@ All notable changes to Floe will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Checked TypeScript target
+
+- Oxc is now the sole checked TypeScript/TSX target for file builds, plugins and watch. It is the default; explicit `--backend oxc` remains accepted. The legacy backend is removed, with diagnostics rather than silent fallback for unsupported lowering.
+- Native Floe checking defines the public export surface. Embedded TSRS checks generated bodies and emits authoritative declarations instead of Oxc isolated declarations.
+- Bundler output retains inline expression source maps to Floe; deployment output composes JavaScript maps back to Floe. Watch retains the last successful artifacts on compilation failure.
+
+### Private fork candidate `0.2.0-privfloe.1`
+
+The supported scope is the [Floe subset and ABI 1](docs/spec/semantics.md), tested on a mixed Hono/SQLite service and an OpenAI streaming client. This is a private Linux x64 glibc build, not an upstream release. The CLI, core and Bun, Vite and esbuild plugins keep their `@floeorg/*` names for import compatibility. Use only the matching [local packs](docs/site/src/content/docs/docs/reference/cli.md#local-linux-packages), not registry versions.
+
+| Component | Tested configuration |
+| --- | --- |
+| Native CLI and plugins | Linux x64 (glibc), Rust 1.100.1, Oxc 0.129.0 |
+| Package management and runtime | Bun 1.4.5, Node 22.23.5 |
+| Foreign types and strict output | Embedded TSRS 7.1.0-rc.1, official TypeScript 6.0.3 |
+
+### Migration
+
+Run `bun run dist:verify` after frozen installation. Verify `sha256sum -c SHA256SUMS` in `dist/linux-x64` before use. Pin file dependencies and override `@floeorg/core` to its matching tarball. For source builds and migration:
+
+1. Run `bun install --frozen-lockfile`. Build the pinned checkout with `cargo build --locked --profile ci -p floe` and put its `target/ci` first on PATH. Foreign type queries and declaration emission use embedded TSRS; no external `tsrs` or `tsgo` executable is required. Official TypeScript remains the independent checker for generated output.
+2. From the project root, run `floe check src/` and `floe build src/`. Check the generated bodies alongside handwritten TypeScript. For prebuilt ESM use `floe build src/ --emit js --out-dir dist`. Keep advanced SDK types in a TypeScript adapter; arbitrary conditional types, generic trait dispatch and full JSX support are not guaranteed by this cutover.
+3. Match local TypeScript signatures exactly. Awaiting `Promise<T>` yields `T`, not an implicit `Result`. Return an explicit Result from the adapter before using `Result.mapErr`. Generic arguments such as `Feed<Delta>` now constrain the result.
+4. `None` is still `undefined`. Use `Settable` for omitted/clear/value updates. Replace ambiguous payloads such as `Some(None)` and `Value(Clear)` with a tagged union or wrap the payload in a record.
+5. For rollback, switch back to the previous built service. Restore its matching checksummed tarballs and lockfile in a fresh tree before rebuilding and rerunning project tests. The [standalone gate](scripts/verify-standalone.ts) exercises application rollback on Node and Bun.
+
 ## [0.1.0-alpha.5](https://github.com/floeorg/floe/compare/v0.1.0-alpha.4...v0.1.0-alpha.5) (2026-05-04)
 
 

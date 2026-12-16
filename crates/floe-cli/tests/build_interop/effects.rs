@@ -1,0 +1,245 @@
+//! Foreign boundary scope, identity and nesting contracts.
+use super::{compile, fixture, run_checked, success, typecheck};
+use std::process::Command;
+
+fn project() -> tempfile::TempDir {
+    fixture(&[
+        (
+            "node_modules/risky/package.json",
+            r#"{"name":"risky","version":"1.0.0","main":"index.js","types":"index.d.ts"}"#,
+        ),
+        (
+            "node_modules/risky/index.d.ts",
+            "export function sync(a: number, b: number): number;\nexport function later(a: number, b: number): Promise<number>;\nexport function nested(): {ok: true, value: number} | {ok: false, error: string};\n",
+        ),
+        (
+            "node_modules/risky/index.js",
+            r#"
+exports.error = new Error('foreign');
+exports.cause = {reason: 'foreign'};
+exports.events = [];
+exports.sync = (a, b) => {
+  exports.events.push('call');
+  if (a === 1) throw exports.error;
+  if (a === 2) throw exports.cause;
+  return a + b;
+};
+exports.later = (a, b) => {
+  if (a === 3) { exports.events.push('call'); return Promise.reject(exports.error); }
+  if (a === 4) { exports.events.push('call'); return Promise.reject(exports.cause); }
+  return Promise.resolve(exports.sync(a, b));
+};
+exports.nested = () => ({ok: false, error: 'inner'});
+"#,
+        ),
+        (
+            "arguments.ts",
+            r#"
+declare function require(name: string): any;
+const { events } = require('risky');
+export const argumentError = new Error('argument');
+export function argument(mode: number, position: number): number {
+  events.push(String(position));
+  if (mode === 9 && position === 1) throw argumentError;
+  return position === 1 ? mode : 10;
+}
+"#,
+        ),
+        (
+            "main.fl",
+            r#"import { sync, later, nested } from "risky"
+import trusted { argument } from "./arguments"
+export let call(mode: number) -> Result<number, Error> = { sync(argument(mode, 1), argument(mode, 2)) }
+export async let delay(mode: number) -> Result<number, Error> = { later(argument(mode, 1), argument(mode, 2)) |> await }
+export let payload() -> Result<Result<number, string>, Error> = { nested() }
+export async let piped(mode: number) -> Result<number, Error> = {
+    argument(mode, 1) |> later(argument(mode, 2)) |> await
+}
+export async let captured(mode: number) -> Result<number, Error> = {
+    let invoke = later(argument(mode, 1), _)
+    invoke(argument(mode, 2)) |> await
+}
+"#,
+        ),
+        (
+            "trusted.fl",
+            r#"import trusted { sync, later } from "risky"
+import trusted { argument } from "./arguments"
+export let call(mode: number) -> number = { sync(argument(mode, 1), argument(mode, 2)) }
+export async let delay(mode: number) -> number = { later(argument(mode, 1), argument(mode, 2)) |> await }
+"#,
+        ),
+    ])
+}
+
+#[test]
+fn trusted_effects_propagate_and_arguments_are_once_left_to_right() {
+    let dir = project();
+    compile(dir.path(), "trusted.fl");
+    let actual = run_checked(
+        dir.path(),
+        r#"
+import { call, delay } from './trusted';
+import { argumentError } from './arguments';
+declare function require(name: string): any;
+const r = require('risky');
+function check(value: boolean) { if (!value) throw new Error('contract'); }
+async function main() {
+  for (const invoke of [call, delay]) {
+    r.events.length = 0;
+    check(await invoke(0) === 10);
+    check(r.events.join() === '1,2,call');
+    for (const mode of [1, 2, 9]) {
+      r.events.length = 0;
+      let caught: unknown;
+      try { await invoke(mode); } catch (e) { caught = e; }
+      check(caught === (mode === 9 ? argumentError : mode === 1 ? r.error : r.cause));
+      check(r.events.join() === (mode === 9 ? '1' : '1,2,call'));
+    }
+  }
+  for (const mode of [3, 4]) {
+    let caught: unknown;
+    try { await delay(mode); } catch (e) { caught = e; }
+    check(caught === (mode === 3 ? r.error : r.cause));
+  }
+  console.log('trusted propagation');
+}
+main().catch(e => { throw e; });
+"#,
+    );
+    assert_eq!(actual.trim(), "trusted propagation");
+}
+
+#[test]
+fn untrusted_effects_scope_identity_cause_and_promise_result_contract() {
+    let dir = project();
+    let root = dir.path();
+    compile(root, "main.fl");
+    let output = typecheck(root, "main.ts");
+    assert!(output.status.success(), "{output:?}");
+    let actual = success(Command::new("node").current_dir(root).args(["-e", r#"
+const f = require('./dist/main');
+const r = require('risky');
+const {argumentError} = require('./dist/arguments');
+const assert = require('node:assert/strict');
+function describe(v) {
+  if (v && v.ok === true) return ['ok', describe(v.value)];
+  if (v && v.ok === false) return ['err', v.error === r.error ? 'identity' :
+    v.error instanceof Error && v.error.cause === r.cause ? 'cause' : v.error];
+  return v;
+}
+(async () => {
+  const values = [];
+  for (const [invoke, modes] of [[f.call, [0,1,2,9]], [f.delay, [0,1,2,3,4,9]]]) {
+    for (const mode of modes) {
+      r.events.length = 0;
+      try {
+        const pending = invoke(mode);
+        if (invoke === f.delay) assert.equal(typeof pending.then, 'function');
+        values.push(describe(await pending));
+      } catch (e) {
+        values.push(['escape', e === argumentError ? 'argument' : e === r.error ? 'identity' : e === r.cause ? 'raw-cause' : 'unexpected']);
+      }
+      // Even a conversion must not enclose or duplicate argument evaluation.
+      assert.deepEqual(r.events, mode === 9 ? ['1'] : ['1','2','call']);
+    }
+  }
+  values.push(describe(f.payload()));
+  console.log(JSON.stringify(values));
+})().catch(e => { console.error(e); process.exitCode = 1; });
+"#]).output().expect("execute effect contracts"));
+    assert_eq!(
+        actual.trim(),
+        r#"[["ok",10],["err","identity"],["err","cause"],["escape","argument"],["ok",10],["err","identity"],["err","cause"],["err","identity"],["err","cause"],["escape","argument"],["ok",["err","inner"]]]"#,
+    );
+}
+
+#[test]
+fn piped_and_partially_applied_rejections_keep_the_boundary_at_invocation() {
+    let dir = project();
+    compile(dir.path(), "main.fl");
+    let actual = run_checked(
+        dir.path(),
+        r#"
+import { piped, captured } from './main';
+declare function require(name: string): any;
+const {events, error} = require('risky');
+(async () => {
+    for (const invoke of [piped, captured]) {
+        const result = await invoke(3);
+        console.log(!result.ok && result.error === error, events.splice(0).join(','));
+    }
+})();
+"#,
+    );
+    assert_eq!(actual.trim(), "true 1,2,call\ntrue 1,2,call");
+}
+
+#[test]
+fn untrusted_generic_rest_calls_preserve_types_and_source_names() {
+    let dir = fixture(&[
+        (
+            "node_modules/generic/package.json",
+            r#"{"name":"generic","version":"1.0.0","main":"index.js","types":"index.d.ts"}"#,
+        ),
+        (
+            "node_modules/generic/index.d.ts",
+            "export function first<T>(value: T, ...rest: T[]): T;\n",
+        ),
+        (
+            "node_modules/generic/index.js",
+            "exports.first = (value, ...rest) => { if (rest.length !== 3) throw new Error('rest'); return value; };\n",
+        ),
+        (
+            "main.fl",
+            r#"import { first } from "generic"
+export let call(select: string, args: string, error: string, receiver: string) -> Result<string, Error> = {
+    first<string>(select, args, error, receiver)
+}
+export let inferred(select: number, args: number, error: number, receiver: number) -> Result<number, Error> = {
+    first(select, args, error, receiver)
+}
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let actual = run_checked(
+        dir.path(),
+        r#"
+import { call, inferred } from './main';
+const result = call('first', 'second', 'third', 'fourth');
+if (!result.ok) throw result.error;
+const value: string = result.value;
+if (value !== 'first') throw new Error('generic result or source-name capture');
+const numeric = inferred(1, 2, 3, 4);
+if (!numeric.ok) throw numeric.error;
+const numberValue: number = numeric.value;
+if (numberValue !== 1) throw new Error('inferred generic result');
+console.log(value);
+"#,
+    );
+    assert_eq!(actual.trim(), "first");
+}
+
+#[test]
+fn trusted_and_untrusted_calls_still_require_numeric_arguments() {
+    let dir = project();
+    for trust in ["", "trusted "] {
+        let source = format!(
+            "import {trust}{{ sync, later }} from \"risky\"\nexport let invalid() -> number = {{ sync(\"wrong\", 2) }}\nexport async let invalidAsync() -> number = {{ later(\"wrong\", 2) |> await }}\n"
+        );
+        std::fs::write(dir.path().join("bad.fl"), &source).expect("invalid source");
+        let output = super::build_file(dir.path(), "bad.fl");
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let diagnostics = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(diagnostics.matches("TS2345").count(), 2, "{diagnostics}");
+        assert!(
+            diagnostics.contains(
+                "Argument of type 'string' is not assignable to parameter of type 'number'"
+            ),
+            "{diagnostics}"
+        );
+        assert!(!dir.path().join("bad.ts").exists());
+        assert!(!dir.path().join("bad.d.fl.ts").exists());
+    }
+}

@@ -110,3 +110,58 @@ class TestRename:
         resp = lsp.rename(URI, line, col, "2bad")
         assert resp is not None
         assert resp.get("error") is not None
+
+
+class TestRenameBindingIdentity:
+    def test_shadowed_local_does_not_rename_outer_binding(self, lsp):
+        source = (
+            "let value = 1\n"
+            "let inner() -> number = {\nlet value = 2\nvalue\n}\n"
+            "let outer = value\n"
+        )
+        open_doc(lsp, URI, source)
+        line, col = at(source, "value", nth=2)
+        renamed = apply_edits(source, edits_for(lsp.rename(URI, line, col, "local"), URI))
+        assert renamed == (
+            "let value = 1\n"
+            "let inner() -> number = {\nlet local = 2\nlocal\n}\n"
+            "let outer = value\n"
+        )
+
+    def test_parameter_identity_is_not_the_last_same_named_parameter(self, lsp):
+        source = (
+            "let first(value: number) -> number = { value }\n"
+            "let second(value: number) -> number = { value }\n"
+        )
+        open_doc(lsp, URI, source)
+        line, col = at(source, "value")
+        renamed = apply_edits(source, edits_for(lsp.rename(URI, line, col, "arg"), URI))
+        assert renamed == (
+            "let first(arg: number) -> number = { arg }\n"
+            "let second(value: number) -> number = { value }\n"
+        )
+
+    def test_same_word_in_string_is_not_a_definition_site(self, lsp):
+        source = 'let value() -> string = { "value" }\n'
+        open_doc(lsp, URI, source)
+        line, col = at(source, "value", nth=1)
+        assert lsp.prepare_rename(URI, line, col)["result"] is None
+        assert lsp.rename(URI, line, col, "other")["result"] is None
+
+    def test_definition_name_is_a_whole_token(self, lsp):
+        source = "export let port = 1\nlet result = port\n"
+        open_doc(lsp, URI, source)
+        line, col = at(source, "port", nth=1)
+        renamed = apply_edits(source, edits_for(lsp.rename(URI, line, col, "socket"), URI))
+        assert renamed == "export let socket = 1\nlet result = socket\n"
+
+    def test_references_of_parameter_exclude_same_named_parameter(self, lsp):
+        source = (
+            "let first(value: number) -> number = { value }\n"
+            "let second(value: number) -> number = { value }\n"
+        )
+        open_doc(lsp, URI, source)
+        line, col = at(source, "value", nth=1)
+        refs = lsp.references(URI, line, col)["result"]
+        assert len(refs) == 2
+        assert all(ref["range"]["start"]["line"] == 0 for ref in refs)

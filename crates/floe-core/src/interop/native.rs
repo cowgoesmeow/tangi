@@ -1,0 +1,444 @@
+//! In-process TSRS. A project has at most one borrowed immutable revision.
+//! No TSRS object ID escapes the snapshot that allocated it.
+mod emit;
+mod projection;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use tsrs_api::{Handler, Response, Session, SessionOptions};
+use tsrs_vfs::{bundled, osvfs};
+
+pub struct Project {
+    root: PathBuf,
+    session: Arc<Session>,
+    current: Option<Revision>,
+}
+
+struct Revision {
+    file: PathBuf,
+    id: u64,
+    project: u64,
+    session: Arc<Session>,
+}
+
+pub struct Snapshot<'p> {
+    session: &'p Session,
+    id: u64,
+    project: u64,
+    file: &'p Path,
+    source: &'p str,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Problem {
+    pub code: u32,
+    pub start: usize,
+    pub end: usize,
+    pub message: String,
+}
+
+pub struct ForeignType<'s> {
+    snapshot: &'s Snapshot<'s>,
+    id: u64,
+    flags: u64,
+    tuple: bool,
+}
+
+fn number(value: &Value, key: &str) -> Result<u64, String> {
+    value[key]
+        .as_u64()
+        .ok_or_else(|| format!("TSRS: missing numeric {key}"))
+}
+
+fn request(session: &Session, method: &str, params: &Value) -> Result<Value, String> {
+    let body = serde_json::to_vec(params).map_err(|e| e.to_string())?;
+    match session
+        .handle_request(method, &body)
+        .map_err(|e| format!("TSRS {method}: {e}"))?
+    {
+        Response::Json(text) => {
+            serde_json::from_str(&text).map_err(|e| format!("TSRS {method}: {e}"))
+        }
+        Response::Binary(_) => Err(format!("TSRS {method}: expected JSON")),
+    }
+}
+
+impl Project {
+    pub fn open(root: &Path) -> Result<Self, String> {
+        let root = root
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", root.display()))?;
+        let options = SessionOptions::new(
+            root.to_str().ok_or("non-UTF8 project root")?.into(),
+            bundled::lib_path(),
+            Arc::new(bundled::wrap_fs(osvfs::fs())),
+            false,
+        );
+        Ok(Self {
+            root,
+            session: Session::new(options),
+            current: None,
+        })
+    }
+
+    pub fn snapshot<'p>(
+        &'p mut self,
+        file: &'p Path,
+        source: &'p str,
+    ) -> Result<Snapshot<'p>, String> {
+        // Only the query overlay may change within this host filesystem revision.
+        // A different query directory changes the project's root file list.
+        if self.current.as_ref().is_some_and(|old| old.file != file) {
+            self.current = None;
+        }
+        let next = if let Some(old) = &self.current {
+            request(
+                &self.session,
+                "updateSnapshot",
+                &json!({
+                    "snapshot":old.id, "changes":{"ensurePrograms":true,
+                        "fileSystem":{"kind":"layer","files":{
+                            (file.to_str().ok_or("non-UTF8 virtual file path")?):source
+                        }}
+                    }
+                }),
+            )?
+        } else {
+            // Make the virtual file a root even when the real project excludes generated TS.
+            // Preserve the project's resolver and conditions; do not inject fallback paths.
+            let config_path = self.root.join(".floe-query.json");
+            let mut config = json!({"files":[file],"include":[],"compilerOptions":{
+                "strict":true,"noEmit":true,"skipLibCheck":true,"noUnusedLocals":false,"noUnusedParameters":false,
+                "composite":false,"incremental":false
+            }});
+            if self.root.join("tsconfig.json").is_file() {
+                config["extends"] = json!("./tsconfig.json");
+            } else {
+                config["compilerOptions"]["module"] = json!("esnext");
+                config["compilerOptions"]["moduleResolution"] = json!("bundler");
+                config["compilerOptions"]["target"] = json!("es2022");
+            }
+            request(
+                &self.session,
+                "createSnapshot",
+                &json!({
+                    "openProjects":[config_path], "fileSystem":{"kind":"layer","files":{
+                        (config_path.to_str().ok_or("non-UTF8 config path")?):config.to_string(),
+                        (file.to_str().ok_or("non-UTF8 virtual file path")?):source
+                    }}
+                }),
+            )?
+        };
+        let mut revision = Revision {
+            session: Arc::clone(&self.session),
+            id: number(&next, "snapshot")?,
+            project: 0,
+            file: file.to_owned(),
+        };
+        // Updates only enumerate changed projects. The prior project handle
+        // remains valid in the successor when no replacement was reported.
+        let config_path = self.root.join(".floe-query.json");
+        revision.project = match next["projects"].as_array().and_then(|list| {
+            list.iter()
+                .find(|p| p["configFileName"] == json!(config_path))
+        }) {
+            Some(project) => number(project, "handle")?,
+            None => {
+                self.current
+                    .as_ref()
+                    .ok_or("TSRS did not open the virtual project")?
+                    .project
+            }
+        };
+        let current = self.current.insert(revision);
+        Ok(Snapshot {
+            session: &self.session,
+            id: current.id,
+            project: current.project,
+            file,
+            source,
+        })
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        self.current = None;
+        self.session.close();
+    }
+}
+
+impl Drop for Revision {
+    fn drop(&mut self) {
+        // Do not continue with a session whose previous revision could not be retired.
+        if !matches!(
+            request(&self.session, "release", &json!({"snapshot":self.id})),
+            Ok(Value::Bool(true))
+        ) {
+            self.session.close();
+        }
+    }
+}
+
+fn byte_offset(source: &str, units: u64) -> Result<usize, String> {
+    let mut remaining = units;
+    for (byte, ch) in source.char_indices() {
+        if remaining == 0 {
+            return Ok(byte);
+        }
+        remaining = remaining
+            .checked_sub(ch.len_utf16() as u64)
+            .ok_or("TSRS position splits a surrogate pair")?;
+    }
+    if remaining == 0 {
+        Ok(source.len())
+    } else {
+        Err("TSRS position outside query".into())
+    }
+}
+
+impl Snapshot<'_> {
+    fn query(&self, method: &str, mut params: Value) -> Result<Value, String> {
+        params["snapshot"] = json!(self.id);
+        params["project"] = json!(self.project);
+        request(self.session, method, &params)
+    }
+
+    pub fn diagnostics(&self) -> Result<Vec<Problem>, String> {
+        let mut problems = Vec::new();
+        for method in ["getSyntacticDiagnostics", "getSemanticDiagnostics"] {
+            let response = self.query(method, json!({"files":[self.file]}))?;
+            if response.is_null() {
+                continue;
+            }
+            for d in response.as_array().ok_or("TSRS: malformed diagnostics")? {
+                if d["fileName"] != json!(self.file) {
+                    return Err(format!(
+                        "TSRS diagnostic outside virtual file: {}",
+                        d["text"]
+                    ));
+                }
+                problems.push(Problem {
+                    code: u32::try_from(number(d, "code")?).map_err(|e| e.to_string())?,
+                    start: byte_offset(self.source, number(d, "pos")?)?,
+                    end: byte_offset(self.source, number(d, "end")?)?,
+                    message: d["text"]
+                        .as_str()
+                        .ok_or("TSRS: missing diagnostic text")?
+                        .into(),
+                });
+            }
+        }
+        Ok(problems)
+    }
+
+    /// Project the instantiated formal signature, never the supplied arguments.
+    pub fn call_signature(&self, end: usize) -> Result<crate::interop::TsType, String> {
+        // Response handles include the syntax kind and path; requests use only
+        // the node table index and snapshot-local source ID (tsrs_api_codec).
+        fn request_handle(response: &str) -> Result<String, String> {
+            let mut fields = response.splitn(4, '.');
+            let index = fields.next().ok_or("missing node index")?;
+            let file = fields.nth(1).ok_or("missing source ID")?;
+            Ok(format!("{index}.{file}"))
+        }
+        fn find(node: &tsrs_ast::Node, end: usize, session: &Session) -> Option<String> {
+            let mut found = None;
+            node.for_each_child(&mut |child| {
+                if child.kind() == tsrs_ast::Kind::CallExpression
+                    && child.end().source_offset().map(|pos| pos as usize) == Some(end)
+                {
+                    found = session.node_handle_from(child).ok();
+                } else {
+                    found = find(&child, end, session);
+                }
+                found.is_some()
+            });
+            found
+        }
+        let data = self
+            .session
+            .snapshot_data(self.id)
+            .map_err(|e| e.to_string())?;
+        let program = data
+            .get_program(tsrs_project::Handle(self.project))
+            .map_err(|e| e.to_string())?;
+        let file = program
+            .get_source_file(self.file.to_str().ok_or("non-UTF8 virtual file")?)
+            .ok_or("missing virtual source file")?;
+        let location =
+            find(&file.as_node(), end, self.session).ok_or("missing foreign call node")?;
+        let signature = self.query(
+            "getResolvedSignature",
+            json!({"location":request_handle(&location)?}),
+        )?;
+        let mut params = Vec::new();
+        let symbols = self.query(
+            "getParametersOfSignature",
+            json!({"objectId":signature["id"]}),
+        )?;
+        for symbol in symbols.as_array().into_iter().flatten() {
+            let formal = self.symbol_type(&symbol["reference"])?;
+            // An unknown input accepts any value. Unknown results still require validation.
+            let mut ty = match formal.flags() {
+                1 | 2 => crate::interop::TsType::Unknown,
+                _ => formal.project()?,
+            };
+            let declaration = symbol["valueDeclaration"]
+                .as_str()
+                .or_else(|| symbol["declarations"].as_array()?.first()?.as_str());
+            let node = declaration
+                .map(|h| {
+                    self.session
+                        .resolve_node_handle(program, &request_handle(h)?)
+                        .map_err(|e| e.to_string())
+                })
+                .transpose()?
+                .filter(|n| n.kind() == tsrs_ast::Kind::Parameter);
+            let optional = node.is_some_and(|n| {
+                n.as_parameter_declaration().question_token().is_some()
+                    || n.as_parameter_declaration().initializer().is_some()
+            });
+            if node.is_some_and(|n| n.as_parameter_declaration().dot_dot_dot_token().is_some())
+                && let crate::interop::TsType::Array(inner) = ty
+            {
+                ty = crate::interop::TsType::Rest(inner);
+            }
+            params.push(crate::interop::FunctionParam { optional, ty });
+        }
+        let returned = self.query(
+            "getReturnTypeOfSignature",
+            json!({"objectId":signature["id"]}),
+        )?;
+        Ok(crate::interop::TsType::Function {
+            params,
+            return_type: Box::new(self.foreign(&returned)?.project()?),
+        })
+    }
+
+    pub fn type_at(&self, byte: usize) -> Result<ForeignType<'_>, String> {
+        let pos = self
+            .source
+            .get(..byte)
+            .ok_or("invalid query byte offset")?
+            .encode_utf16()
+            .count();
+        self.foreign(&self.query(
+            "getTypeAtPosition",
+            json!({"file":self.file,"position":pos}),
+        )?)
+    }
+
+    fn foreign(&self, value: &Value) -> Result<ForeignType<'_>, String> {
+        Ok(ForeignType {
+            snapshot: self,
+            id: number(value, "id")?,
+            flags: number(value, "flags")?,
+            tuple: value["isTupleType"] == true,
+        })
+    }
+
+    fn symbol_type(&self, symbol: &Value) -> Result<ForeignType<'_>, String> {
+        self.foreign(&self.query("getTypeOfSymbol", json!({"symbol":symbol}))?)
+    }
+}
+
+impl<'s> ForeignType<'s> {
+    pub fn flags(&self) -> u64 {
+        self.flags
+    }
+
+    pub fn property(&self, name: &str) -> Result<Self, String> {
+        let symbol = self
+            .snapshot
+            .query("getPropertyOfType", json!({"type":self.id,"name":name}))?;
+        let reference = symbol
+            .get("reference")
+            .ok_or_else(|| format!("missing property `{name}`"))?;
+        self.snapshot.symbol_type(reference)
+    }
+
+    pub fn members(&self) -> Result<Vec<Self>, String> {
+        let parts = self
+            .snapshot
+            .query("getTypesOfType", json!({"objectId":self.id}))?;
+        parts
+            .as_array()
+            .ok_or("TSRS: missing type members")?
+            .iter()
+            .map(|t| self.snapshot.foreign(t))
+            .collect()
+    }
+
+    pub fn signature_count(&self) -> Result<usize, String> {
+        let signatures = self
+            .snapshot
+            .query("getSignaturesOfType", json!({"type":self.id,"kind":0}))?;
+        Ok(signatures
+            .as_array()
+            .ok_or("TSRS: missing signatures")?
+            .len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Project;
+    use crate::interop::TsType;
+
+    #[test]
+    fn projects_only_requested_fields_and_bounds_recursive_types() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = Project::open(dir.path()).unwrap();
+        let file = dir.path().join("query.ts");
+        let source = "interface Link { next: Link; data: { id: number }; } declare const link: Link; declare const list: string[]; declare const pair: [boolean,number]; declare const result: Promise<number>;";
+        let snapshot = project.snapshot(&file, source).unwrap();
+        let query = |name| snapshot.type_at(source.find(name).unwrap()).unwrap();
+        let link = query("link:");
+        assert!(link.project().unwrap_err().contains("recursive"));
+        let field = link.property("data").unwrap().project().unwrap();
+        assert!(
+            matches!(field, TsType::Object(fields) if fields[0].name=="id" && fields[0].ty == TsType::Primitive("number".into()))
+        );
+        assert_eq!(
+            query("list:").project().unwrap(),
+            TsType::Array(Box::new(TsType::Primitive("string".into())))
+        );
+        assert_eq!(
+            query("pair:").project().unwrap(),
+            TsType::Tuple(vec![
+                TsType::Primitive("boolean".into()),
+                TsType::Primitive("number".into())
+            ])
+        );
+        assert_eq!(
+            query("result:").project().unwrap(),
+            TsType::Generic {
+                name: "Promise".into(),
+                args: vec![TsType::Primitive("number".into())]
+            }
+        );
+    }
+
+    #[test]
+    fn snapshot_replaces_virtual_source_and_reports_utf8_ranges() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = Project::open(dir.path()).unwrap();
+        let file = dir.path().join("query.ts");
+        for (source, expected) in [("let n = 1;", "number"), ("let n = 'ok';", "string")] {
+            let snapshot = project.snapshot(&file, source).unwrap();
+            assert_eq!(
+                snapshot.type_at(4).unwrap().project().unwrap(),
+                TsType::Primitive(expected.into())
+            );
+        }
+        let source = "/*𐐀*/ const wrong: string = 42;";
+        let snapshot = project.snapshot(&file, source).unwrap();
+        let problems = snapshot.diagnostics().unwrap();
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].code, 2322);
+        assert_eq!(&source[problems[0].start..problems[0].end], "wrong");
+    }
+}

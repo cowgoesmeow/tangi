@@ -4,7 +4,7 @@ impl<'src> CstParser<'src> {
     // ── Expressions ─────────────────────────────────────────────
 
     pub(super) fn parse_expr(&mut self) {
-        self.parse_or_expr();
+        self.nested(Self::parse_or_expr);
     }
 
     /// Generic left-associative binary parser. Parses `next (op next)*`,
@@ -20,8 +20,9 @@ impl<'src> CstParser<'src> {
                 .start_node_at(checkpoint, SyntaxKind::BINARY_EXPR.into());
             self.bump();
             self.eat_trivia();
-            next(self);
+            self.branch(next);
             self.builder.finish_node();
+            self.extend_chain();
         }
     }
 
@@ -52,12 +53,13 @@ impl<'src> CstParser<'src> {
 
             // Pipe into match: `x |> match { ... }`
             if self.at(&TokenKind::Match) {
-                self.parse_subjectless_match_expr();
+                self.branch(Self::parse_subjectless_match_expr);
             } else {
-                self.parse_comparison_expr();
+                self.branch(Self::parse_comparison_expr);
             }
 
             self.builder.finish_node();
+            self.extend_chain();
         }
     }
 
@@ -78,8 +80,9 @@ impl<'src> CstParser<'src> {
                 .start_node_at(checkpoint, SyntaxKind::BINARY_EXPR.into());
             self.bump();
             self.eat_trivia();
-            self.parse_additive_expr();
+            self.branch(Self::parse_additive_expr);
             self.builder.finish_node();
+            self.extend_chain();
         }
     }
 
@@ -103,7 +106,7 @@ impl<'src> CstParser<'src> {
                 self.builder.start_node(SyntaxKind::UNARY_EXPR.into());
                 self.bump();
                 self.eat_trivia();
-                self.parse_unary_expr();
+                self.nested(Self::parse_unary_expr);
                 self.builder.finish_node();
             }
             _ => self.parse_postfix_expr(),
@@ -163,6 +166,7 @@ impl<'src> CstParser<'src> {
                 }
                 _ => break,
             }
+            self.extend_chain();
         }
     }
 
@@ -653,7 +657,7 @@ impl<'src> CstParser<'src> {
         if self.at_any(DOT_PREDICATE_OPS) {
             self.bump(); // operator
             self.eat_trivia();
-            self.parse_postfix_expr();
+            self.nested(Self::parse_postfix_expr);
         }
 
         self.builder.finish_node();
@@ -756,8 +760,12 @@ impl<'src> CstParser<'src> {
 
     // ── Pattern ─────────────────────────────────────────────────
 
-    #[allow(clippy::too_many_lines)]
     fn parse_pattern(&mut self) {
+        self.nested(Self::parse_pattern_inner);
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn parse_pattern_inner(&mut self) {
         self.builder.start_node(SyntaxKind::PATTERN.into());
 
         match self.current_kind() {
@@ -1005,7 +1013,7 @@ impl<'src> CstParser<'src> {
 
         while !self.at(&TokenKind::RightBrace) && !self.at_end() {
             let prev_pos = self.pos;
-            self.parse_item();
+            self.nested(Self::parse_item);
             self.eat_trivia();
             if self.pos == prev_pos && !self.at_end() {
                 self.bump();

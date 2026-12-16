@@ -19,7 +19,7 @@ updates:
         patterns:
           - "oxc_*"
 
-  - package-ecosystem: "npm"
+  - package-ecosystem: "bun"
     directory: "/"
     schedule:
       interval: "weekly"
@@ -62,7 +62,7 @@ updates:
       - "dependencies"
     # Dependabot rejects the per-semver-level cooldown keys for this
     # ecosystem: an action tag carries no semver level it can read. Only
-    # `default-days` is supported here. The cargo and npm blocks above keep
+    # `default-days` is supported here. The cargo and Bun blocks above keep
     # the full set.
     cooldown:
       default-days: 7

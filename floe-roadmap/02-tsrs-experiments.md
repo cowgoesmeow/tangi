@@ -104,7 +104,7 @@ TS structural compatibility and readonly annotations are not sufficient to enfor
 | Query complexity / latency | measure | measure |
 | Custom code and maintenance | estimate after spike | estimate after spike |
 
-Choose A by default if B cannot express the supported subset without large amounts of duplicate inference or unstable multi-pass lowering. Choose B only if it passes the required fixture corpus and demonstrably reduces semantic duplication. Use a hybrid design if native Floe and foreign types need distinct treatment. If direct embedding fails, use persistent TSRS protocol adapter; if TSRS parity fails on required cases, retain official TypeScript/tsgo adapter for those projects with explicit selection and no silent fallback. Record selected approach, evidence, rejected alternatives, risks and rollback. Do not make Salsa or N-API decisions until profiling identifies need.
+Choose A by default if B cannot express the supported subset without large amounts of duplicate inference or unstable multi-pass lowering. Choose B only if it passes the required fixture corpus and demonstrably reduces semantic duplication. Use a hybrid design if native Floe and foreign types need distinct treatment. If direct embedding fails, use persistent TSRS protocol adapter; if TSRS parity fails on required cases, evaluate an official TypeScript adapter for those projects with explicit selection and no silent fallback. Record selected approach, evidence, rejected alternatives, risks and rollback. Do not make Salsa or N-API decisions until profiling identifies need.
 
 ## E5 — Oxc backend sanity spike (parallel)
 

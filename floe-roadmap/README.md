@@ -1,19 +1,19 @@
 # Floe: production stabilization roadmap
 
-**Status:** proposed engineering design, 2026-12-15. **Target:** personal production use in mixed TypeScript/Floe projects on Linux, Node and Bun. Preserve syntax and incremental adoption; do not promise full TypeScript parity or general production readiness.
+**Status:** Phase 7 verified locally. [Phase 8](TASKS.md#phase-8--production-readiness) tracks the remaining production gaps. **Target:** personal use in mixed TypeScript/Floe projects on Linux, Node and Bun. Preserve syntax and incremental adoption; do not promise full TypeScript parity.
 
 ## Executive decision
 
-Retain the Floe frontend (Rowan CST, parser, formatter) and make the typed semantic representation authoritative. Use TSRS as a candidate embedded TypeScript type engine, and Oxc as a candidate AST-based target backend. Test a TSRS-backed primary checker before committing to a wholesale checker redesign. Do not fork either dependency unless a small upstream-independent adapter cannot solve a demonstrated blocker.
+Keep Floe responsible for language semantics and TSRS responsible for foreign queries ([ADR-001](../experiments/tsrs-interop/results/ADR-001.md)). Keep legacy emission until Oxc passes the same consumer and runtime contracts. See the [architecture audit](TASKS.md#task-23--architecture-audit) for the remaining compatibility paths.
 
 | Document | Purpose |
 |---|---|
 | [01 Architecture](01-architecture.md) | Compiler boundaries, IR, ABI, module resolution, build and tooling contracts |
 | [02 TSRS experiments](02-tsrs-experiments.md) | Time-boxed feasibility experiments and architecture decision gates |
 | [03 Implementation backlog](03-backlog.md) | Next ten actionable tasks with dependencies, deliverables and acceptance criteria |
-| [04 Verification and rollout](04-verification.md) | Regression matrix, CI, packaging, dogfooding and release gates |
+| [04 Verification and rollout](04-verification.md) | Regression matrix, local checks, packaging, dogfooding and release gates |
 
-## Current evidence and limitations
+## Historical baseline before stabilization
 
 Floe main is a Rust workspace; its Cargo manifest already includes Oxc allocator, AST, parser and span (0.129.0 at inspection). It uses Oxc for declaration parsing, Rowan for syntax, a custom checker, a typed AST, custom code generation and a TS interop resolver combining declaration extraction, tsgo probes and LSP queries. The repository already has CI, compiler fixtures, examples, language server, formatter, and a TypeScript diagnostic ratchet. The upstream warning explicitly says the language is experimental. The last published release observed was alpha.5 (2026-05-04); the last repository push observed was 2026-11-03. Do not equate main with that release.
 
@@ -33,8 +33,9 @@ No local compiler build, benchmark or embedding prototype has been performed for
 | 5 — Build/tooling | Clean builds, watch, diagnostics, optional incremental DB | Clean/incremental equivalence; editor smoke tests |
 | 6 — Distribution | Native CLI and optional napi-rs, Bun/Vite integration | Reproducible packaged consumer builds |
 | 7 — Personal stable | Two real projects, no known critical bugs in supported subset | Release checklist in document 04 |
+| 8 — Production readiness | Standalone mixed builds and backend parity | [Tasks 24–30](TASKS.md#tasks-2430--exit-criteria) |
 
-**Critical path:** baseline → TSRS experiments → architecture decision → semantic contracts → resolved HIR → lowering/Oxc → interop and production build. Baseline, dependency investigation and semantics inventory can overlap. Salsa, N-API and broader language features are intentionally not on the critical path.
+**Current critical path:** isolate mixed-package failures → remove the external TSRS requirement → complete Oxc parity → verify standalone adoption. Salsa and N-API remain conditional on measurements.
 
 ## Reference links (inspected during discussion)
 

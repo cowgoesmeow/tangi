@@ -37,7 +37,7 @@ const NODE_TYPES_PACKAGE: &str = "@types/node";
 ///
 /// `import { readFileSync } from "fs"` is the same module as
 /// `node:fs`, and neither is a package. Reading `fs` as a package name
-/// told people to run `npm install fs`, which installs a real,
+/// told people to run `bun add fs`, which installs a real,
 /// deprecated stub and breaks the project (#1465, #1509 review). Both
 /// spellings route to `@types/node`, which is the package that actually
 /// types them.
@@ -147,13 +147,11 @@ pub fn is_node_builtin(specifier: &str) -> bool {
 /// `@types` package.
 pub(crate) fn install_hint(package: &str) -> String {
     if package == NODE_TYPES_PACKAGE {
-        return format!(
-            "install the Node type declarations: `npm install --save-dev {NODE_TYPES_PACKAGE}`"
-        );
+        return format!("install the Node type declarations: `bun add --dev {NODE_TYPES_PACKAGE}`");
     }
 
     format!(
-        "install the package: `npm install {package}`. If it ships no type declarations, also add `npm install --save-dev @types/{}`",
+        "install the package: `bun add {package}`. If it ships no type declarations, also add `bun add --dev @types/{}`",
         types_package_name(package)
     )
 }
@@ -211,41 +209,6 @@ pub fn find_missing_packages(
     .filter(|(_, package)| !is_installed(package, project_dir))
     .map(|(specifier, package)| (specifier.to_string(), package.to_string()))
     .collect()
-}
-
-/// Every npm package `program` imports, paired with whether it is
-/// installed right now. Sorted and deduplicated.
-///
-/// `floe check` stores this beside a module's cached diagnostics and
-/// re-tests it on the next run. Source fingerprints cannot see
-/// `node_modules`, so without this a clean result outlived the package
-/// it depended on and `floe check` disagreed with `floe build` (#1465).
-///
-/// The pair carries the answer rather than assuming it. A clean module
-/// can name a package that is absent: a `node:` import warns W004 and
-/// stays clean while `@types/node` is missing, and installing
-/// `@types/node` later must still invalidate it.
-pub fn imported_package_state(
-    program: &Program,
-    resolved_imports: &HashMap<String, ResolvedImports>,
-    tsconfig_paths: &TsconfigPaths,
-    source_dir: &Path,
-    project_dir: &Path,
-) -> Vec<(String, bool)> {
-    let mut packages: Vec<(String, bool)> = npm_package_imports(
-        program,
-        resolved_imports,
-        tsconfig_paths,
-        source_dir,
-        project_dir,
-    )
-    .into_iter()
-    .map(|(_, package)| (package.to_string(), is_installed(package, project_dir)))
-    .collect();
-    packages.sort_unstable();
-    packages.dedup();
-
-    packages
 }
 
 /// Every import in `program` that this module reads as an npm package,
@@ -362,7 +325,7 @@ mod tests {
     fn required_package_routes_a_bare_node_builtin_to_types_node() {
         // `import { readFileSync } from "fs"` is the same module as
         // `node:fs`. Reading `fs` as a package name printed
-        // "npm install fs", which installs a real deprecated stub.
+        // "bun add fs", which installs a real deprecated stub.
         assert_eq!(required_package("fs"), Some("@types/node"));
         assert_eq!(required_package("path"), Some("@types/node"));
     }
@@ -400,7 +363,7 @@ mod tests {
     #[test]
     fn install_hint_names_both_the_package_and_its_types() {
         let hint = install_hint("react");
-        assert!(hint.contains("npm install react"), "got: {hint}");
+        assert!(hint.contains("bun add react"), "got: {hint}");
         assert!(hint.contains("@types/react"), "got: {hint}");
     }
 
@@ -550,7 +513,7 @@ mod tests {
     #[test]
     fn find_missing_packages_reports_a_project_that_was_never_installed() {
         // No `node_modules` and no PnP loader. The package really is not
-        // there and `npm install` really is the fix, so this must report.
+        // there and `bun install` really is the fix, so this must report.
         let root = tempfile::tempdir().unwrap();
         let program = program_of("import trusted { shout } from \"absent-package\"\n");
 
@@ -628,44 +591,6 @@ mod tests {
         );
 
         assert!(missing.is_empty(), "got: {missing:?}");
-    }
-
-    #[test]
-    fn imported_package_state_lists_what_the_cache_must_re_test() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join("node_modules/present")).unwrap();
-        let program = program_of(
-            "import trusted { a } from \"present\"\nimport trusted { b } from \"present/sub\"\nimport { c } from \"./local\"\n",
-        );
-
-        let packages = imported_package_state(
-            &program,
-            &HashMap::new(),
-            &TsconfigPaths::default(),
-            root.path(),
-            root.path(),
-        );
-
-        assert_eq!(packages, vec![("present".to_string(), true)]);
-    }
-
-    #[test]
-    fn imported_package_state_records_a_package_that_is_absent() {
-        // A `node:` import stays clean while `@types/node` is missing,
-        // so the cache has to remember that it was missing.
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join("node_modules")).unwrap();
-        let program = program_of("import trusted { randomUUID } from \"node:crypto\"\n");
-
-        let packages = imported_package_state(
-            &program,
-            &HashMap::new(),
-            &TsconfigPaths::default(),
-            root.path(),
-            root.path(),
-        );
-
-        assert_eq!(packages, vec![("@types/node".to_string(), false)]);
     }
 
     #[test]

@@ -4,6 +4,19 @@ title: CLI Reference
 
 The Floe compiler is a single binary called `floe`.
 
+## Local Linux packages
+
+On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
+
+```bash
+bun add -d ./linux-x64/cli-0.2.0-privfloe.1.tgz
+bunx --no-install floe --version
+```
+
+The fork candidate is `0.2.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+
+The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
+
 ## Commands
 
 ### `floe build`
@@ -21,26 +34,45 @@ floe build src/
 floe build src/ --out-dir dist/
 ```
 
-The compiler automatically chooses `.ts` or `.tsx` based on whether the file contains JSX.
+The default `--emit ts` writes checked `.ts` or `.tsx` for bundlers through the
+Oxc target, with an inline source map back to `.fl` and `.d.fl.ts` declarations.
+Generated bodies do not use `@ts-nocheck`.
 
-`floe build` writes the TypeScript for every file it can compile, so a partial build stays usable while you edit. It exits non-zero when any file reported an error.
+`floe build` checks all input files before writing TypeScript or declarations. If compilation fails, it exits non-zero and leaves any previous build untouched. Check the exit status before using existing output.
 
-`--emit-stdout` and `floe build -` are the exception. Both print the diagnostics to stderr and still exit zero, because a dev server calls them for one file at a time and must keep serving while you fix the error. The Vite and esbuild plugins use `--emit-stdout`, so a type error never stops the dev server.
+`--emit-stdout` and `floe build -` print no TypeScript on failure. Bun, Vite and esbuild use `floe build --module-json <file>` for one checked module with an inline source map and its Floe dependencies. This mode writes no build files. Run `floe build` separately for declarations.
 
-#### The `// @ts-nocheck` header
+#### Checked Oxc target
 
-Every emitted file starts with `// @ts-nocheck`, so TypeScript skips it. Floe's
-own checker owns these files: you edit the `.fl` source and never the output, so
-a second opinion from `tsc` can only report an error you cannot act on.
+Oxc is the only TypeScript/TSX target and is used by default. Explicit
+`--backend oxc` remains accepted; `--backend legacy` is not supported.
+Unsupported lowering reports a diagnostic rather than falling back to another
+emitter.
+
+Native Floe checking defines the public export surface. Embedded TSRS checks the
+generated TypeScript and emits the authoritative declarations; Oxc isolated
+declarations are not used. No external `tsrs` or `tsgo` executable is needed.
+Give exported functions explicit return types. Use official `tsc --strict` for an
+independent check; use a bundler that composes input source maps when lowering
+TypeScript to JavaScript.
+
+#### Prebuilt JavaScript
 
 ```bash
-# Emit without the header, so tsc checks the output
-floe build src/ --no-ts-nocheck
+floe build src/ --emit js --out-dir dist/
 ```
 
-Use `--no-ts-nocheck` to test the compiler, not to build an app. The header also
-hides codegen bugs, and this flag is how CI finds them. See
-[issue #1470](https://github.com/floeorg/floe/issues/1470).
+For `src/math.fl`, publish `dist/src/math.js`, `math.js.map` and `math.d.ts`.
+Use an ESM package (`"type": "module"`). Relative imports name `.js` files,
+including reachable local TypeScript dependencies. Package imports stay external.
+The deployment build checks the generated and local TypeScript together. Consumers
+need neither Floe nor a TypeScript loader. Use a directory build to publish a package.
+
+Keep `.floe-manifest.json` in the output directory between builds. A successful
+build removes obsolete files it owns in the rebuilt scope, not unrelated files.
+The compiler refuses to overwrite untracked or manually edited output. If upgrading
+from an older compiler, choose a fresh output directory or move old generated files
+aside first. Generated expression source maps locate diagnostics in Floe source.
 
 ### `floe check`
 
@@ -62,6 +94,8 @@ floe fmt src/
 floe fmt src/main.fl
 ```
 
+`floe fmt` keeps comments with their code. It skips files that fail to parse or would lose comments. Editors can request formatting through the language server. The server offers an edit only when formatting is stable and changes nothing except whitespace and optional trailing commas. Format on save is an editor preference.
+
 The formatter enforces a canonical style. Notable conventions:
 - Blank line before the final expression in multi-statement blocks (visually separates the return value)
 - Named arg punning (`name: name` becomes `name:`)
@@ -76,15 +110,11 @@ floe test src/
 floe test src/math.fl
 ```
 
-Discovers all `test` blocks in `.fl` files, compiles them in test mode, and executes them. Requires a TypeScript runner (`tsx`) to be installed.
-
-```bash
-npm install -g tsx
-```
+Discovers all `test` blocks in `.fl` files, compiles them in test mode, and executes the generated TypeScript with [Bun](https://bun.sh/).
 
 ### `floe watch`
 
-Watch files and recompile on change. Runs an initial `floe build`, then recompiles individual files as they change.
+Run an initial checked Oxc build, then rebuild the requested file or directory when project sources, declarations, JSON configuration or Bun locks change. Watch uses the same embedded TSRS declaration emission as `floe build`. A successful rebuild removes owned output for deleted sources. If compilation fails, the last successful output stays in place.
 
 ```bash
 floe watch src/

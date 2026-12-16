@@ -6,7 +6,6 @@ use tower_lsp::lsp_types::{
 };
 
 use floe_core::lexer::span::Span;
-use floe_core::reference::ReferenceTracker;
 
 use super::{
     Document, FloeLsp, offset_to_range, position_to_offset, word_at_offset, word_range_at_offset,
@@ -64,17 +63,34 @@ impl FloeLsp {
             return Ok(None);
         }
 
-        if resolve_def_span(&doc.references, offset, word).is_none() {
+        let Some(def_span) = resolve_def_span(doc, offset, word) else {
             return Ok(None);
+        };
+        // Never reinterpret an unresolved imported name as its local alias.
+        let mut origin = (&uri, def_span);
+        if let Some(sym) = import_at(doc, def_span)
+            && sym.name != word
+        {
+            let Some(target) = import_target(&docs, &uri, sym) else {
+                return Ok(None);
+            };
+            origin = target;
         }
 
         let mut changes: HashMap<Url, Vec<TextEdit>> = HashMap::new();
-        for_each_symbol_site(&docs, word, true, |site_uri, source, start, end| {
-            changes.entry(site_uri.clone()).or_default().push(TextEdit {
-                range: offset_to_range(source, start, end),
-                new_text: params.new_name.clone(),
-            });
-        });
+        for_each_symbol_site(
+            &docs,
+            origin.0,
+            origin.1,
+            true,
+            true,
+            |site_uri, source, start, end| {
+                changes.entry(site_uri.clone()).or_default().push(TextEdit {
+                    range: offset_to_range(source, start, end),
+                    new_text: params.new_name.clone(),
+                });
+            },
+        );
 
         if changes.is_empty() {
             return Ok(None);
@@ -87,67 +103,152 @@ impl FloeLsp {
     }
 }
 
-/// Resolve the definition span the cursor binds to.
-///
-/// Two cases: the cursor is on a recorded reference (tracker maps it directly),
-/// or the cursor is on the definition's own name. Definition spans cover the
-/// whole declaration, so the second case also requires the cursor word to
-/// match the registered name — otherwise any cursor inside an item body
-/// would resolve to that item's def.
-pub(super) fn resolve_def_span(refs: &ReferenceTracker, offset: usize, word: &str) -> Option<Span> {
-    if let Some(def_span) = refs.definition_at_offset(offset) {
-        return Some(def_span);
+/// Resolve tracker uses or the exact declaration name token.
+pub(super) fn resolve_def_span(doc: &Document, offset: usize, word: &str) -> Option<Span> {
+    if let Some(span) = doc.references.definition_at_offset(offset) {
+        return Some(span);
     }
-    let def_span = refs.definition_for_name(word)?;
-    (offset >= def_span.start && offset <= def_span.end).then_some(def_span)
+    for sym in &doc.index.symbols {
+        if sym.import_source.is_some()
+            && (sym.start..=sym.end).contains(&offset)
+            && super::goto_def::imported_name(sym, &doc.content) == word
+            && let Some((start, end)) =
+                name_range_in_def(&doc.content, Span::new(sym.start, sym.end, 0, 0), word)
+            && offset >= start
+            && offset <= end
+            && let Some(span) = doc.references.definitions().find_map(|(_, span)| {
+                (span.start == sym.start && span.end == sym.end).then_some(span)
+            })
+        {
+            return Some(span);
+        }
+    }
+    doc.references.definitions().find_map(|(name, span)| {
+        if name != word || !(span.start..=span.end).contains(&offset) {
+            return None;
+        }
+        let (start, end) = name_range_in_def(&doc.content, span, name)?;
+        (start..=end).contains(&offset).then_some(span)
+    })
 }
 
-/// Locate the name token within a definition's span.
-///
-/// Definition spans cover the entire item (e.g. `fn foo(...) = { ... }`),
-/// not just the identifier. The name is the first occurrence of `name` inside
-/// that span — for any well-formed declaration the name appears before the
-/// body, so a recursive use like `fn foo() = foo()` still finds the def site.
 fn name_range_in_def(source: &str, def_span: Span, name: &str) -> Option<(usize, usize)> {
-    let end = def_span.end.min(source.len());
-    if def_span.start >= end {
-        return None;
+    let text = source.get(def_span.start..def_span.end.min(source.len()))?;
+    let mut lexer = floe_core::lexer::Lexer::new(text);
+    loop {
+        let token = lexer.next_token();
+        if token.kind == floe_core::lexer::token::TokenKind::Eof {
+            return None;
+        }
+        if &text[token.span.start..token.span.end] == name {
+            return Some((
+                def_span.start + token.span.start,
+                def_span.start + token.span.end,
+            ));
+        }
     }
-    let rel = source[def_span.start..end].find(name)?;
-    let start = def_span.start + rel;
-    Some((start, start + name.len()))
 }
 
-/// Visit every occurrence of `word` across open documents that the
-/// reference tracker can resolve — definition name plus all uses, in
-/// every doc that has a same-named registered symbol. Each importing
-/// module rebinds the source symbol locally, so walking every doc's
-/// tracker covers both intra-file and cross-file occurrences without a
-/// separate import-resolution pass.
+fn import_at(doc: &Document, span: Span) -> Option<&super::index::Symbol> {
+    doc.index
+        .symbols
+        .iter()
+        .find(|s| s.import_source.is_some() && s.start == span.start && s.end == span.end)
+}
+
+fn import_target<'a>(
+    docs: &'a HashMap<Url, Document>,
+    uri: &Url,
+    sym: &super::index::Symbol,
+) -> Option<(&'a Url, Span)> {
+    let name = super::goto_def::imported_name(sym, &docs[uri].content);
+    let path = FloeLsp::resolve_editor_import(docs, uri, sym.import_source.as_ref()?)?;
+    let (target, doc) = docs.get_key_value(&Url::from_file_path(path).ok()?)?;
+    let span = doc
+        .references
+        .definitions()
+        .find_map(|(binding, span)| (binding == name && is_export(doc, span)).then_some(span))?;
+    Some((target, span))
+}
+
+fn is_export(doc: &Document, span: Span) -> bool {
+    doc.index.symbols.iter().any(|sym| {
+        sym.start == span.start
+            && sym.end == span.end
+            && sym.import_source.is_none()
+            && sym.detail.starts_with("export ")
+    })
+}
+
+/// Gather only bindings with the same resolved file and tracker definition.
 pub(super) fn for_each_symbol_site<F>(
     docs: &HashMap<Url, Document>,
-    word: &str,
+    origin_uri: &Url,
+    origin_span: Span,
     include_decl: bool,
+    preserve_aliases: bool,
     mut visit: F,
 ) where
     F: FnMut(&Url, &str, usize, usize),
 {
-    for (other_uri, other_doc) in docs {
-        let Some(other_def) = other_doc.references.definition_for_name(word) else {
-            continue;
-        };
-        if include_decl && let Some((s, e)) = name_range_in_def(&other_doc.content, other_def, word)
-        {
-            visit(other_uri, &other_doc.content, s, e);
+    let origin = &docs[origin_uri];
+    let target = import_at(origin, origin_span)
+        .filter(|sym| {
+            !preserve_aliases || super::goto_def::imported_name(sym, &origin.content) == sym.name
+        })
+        .and_then(|sym| import_target(docs, origin_uri, sym))
+        .unwrap_or((origin_uri, origin_span));
+    let target_doc = &docs[target.0];
+    let Some((name, _)) = target_doc
+        .references
+        .definitions()
+        .find(|(_, s)| *s == target.1)
+    else {
+        return;
+    };
+    let mut binding = |uri: &Url, doc: &Document, span: Span, label: &str, uses: bool| {
+        if include_decl && let Some((start, end)) = name_range_in_def(&doc.content, span, label) {
+            visit(uri, &doc.content, start, end);
         }
-        for ref_span in other_doc.references.find_references(other_def) {
-            visit(other_uri, &other_doc.content, ref_span.start, ref_span.end);
+        if uses {
+            for site in doc.references.find_references(span) {
+                visit(uri, &doc.content, site.start, site.end);
+            }
+        }
+    };
+    binding(target.0, target_doc, target.1, name, true);
+    if !is_export(target_doc, target.1) {
+        return;
+    }
+
+    // Only imports of this particular export can extend the search. Local
+    // definitions (including shadowed parameters) never need path resolution.
+    for (uri, doc) in docs {
+        for sym in &doc.index.symbols {
+            if sym.import_source.is_none()
+                || super::goto_def::imported_name(sym, &doc.content) != name
+                || import_target(docs, uri, sym) != Some(target)
+            {
+                continue;
+            }
+            let Some((_, span)) = doc
+                .references
+                .definitions()
+                .find(|(_, s)| s.start == sym.start && s.end == sym.end)
+            else {
+                continue;
+            };
+            if preserve_aliases && sym.name != name {
+                binding(uri, doc, span, name, false);
+            } else {
+                binding(uri, doc, span, &sym.name, true);
+            }
         }
     }
 }
 
 fn renameable_word_range(doc: &Document, offset: usize, word: &str) -> Option<(usize, usize)> {
-    let def_span = resolve_def_span(&doc.references, offset, word)?;
+    let def_span = resolve_def_span(doc, offset, word)?;
     if let Some(name_range) = name_range_in_def(&doc.content, def_span, word)
         && offset >= name_range.0
         && offset <= name_range.1
@@ -181,36 +282,6 @@ mod tests {
         let src = "fn foo() = foo()";
         let def = sp(0, src.len());
         assert_eq!(name_range_in_def(src, def, "foo"), Some((3, 6)));
-    }
-
-    #[test]
-    fn resolve_def_span_via_reference_tracker() {
-        let mut refs = ReferenceTracker::new();
-        let def = sp(0, 20);
-        refs.register_definition("foo", def);
-        refs.record(def, sp(30, 33));
-
-        assert_eq!(resolve_def_span(&refs, 31, "foo"), Some(def));
-    }
-
-    #[test]
-    fn resolve_def_span_via_cursor_on_definition() {
-        let mut refs = ReferenceTracker::new();
-        let def = sp(0, 20);
-        refs.register_definition("foo", def);
-
-        assert_eq!(resolve_def_span(&refs, 5, "foo"), Some(def));
-    }
-
-    #[test]
-    fn resolve_def_span_rejects_word_mismatch() {
-        let mut refs = ReferenceTracker::new();
-        let def = sp(0, 20);
-        refs.register_definition("foo", def);
-
-        // Otherwise every identifier inside an item body would resolve to
-        // that item's definition.
-        assert_eq!(resolve_def_span(&refs, 10, "bar"), None);
     }
 
     #[test]

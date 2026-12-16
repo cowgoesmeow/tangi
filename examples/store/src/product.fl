@@ -1,7 +1,6 @@
 import { Product, ProductId, CartItem, SortOrder, PriceRange, Discountable } from "./types"
 
 // ── Product helpers ─────────────────────────────────────
-
 export for Product {
     let savings(self) -> number = {
         self.price - (self |> effectivePrice)

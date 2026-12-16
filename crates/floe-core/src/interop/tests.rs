@@ -1005,8 +1005,8 @@ fn triple_slash_scan_stops_at_first_non_header() {
 
 #[test]
 fn dts_import_type_encodes_module_sentinel() {
-    // tsgo emits cross-module type references as `import("pkg").Foo<args>`.
-    // The tsgo probe parser preserves the module source in the name so a
+    // tsrs emits cross-module type references as `import("pkg").Foo<args>`.
+    // The tsrs probe parser preserves the module source in the name so a
     // later pass can look the alias up in its owning .d.ts. The default
     // `parse_dts_exports_from_str` entry strips the sentinel — this test
     // uses the sentinel-preserving variant explicitly.
@@ -1031,9 +1031,9 @@ fn dts_import_type_encodes_module_sentinel() {
 
 #[test]
 fn parse_dts_exports_from_str_strips_import_sentinels() {
-    // Non-tsgo callers of `parse_dts_exports_from_str` (e.g. direct .d.ts
+    // Non-tsrs callers of `parse_dts_exports_from_str` (e.g. direct .d.ts
     // parsing via `enhance_import_types`) must receive clean names — the
-    // sentinel encoding is an internal tsgo-probe optimisation and would
+    // sentinel encoding is an internal tsrs-probe optimisation and would
     // break helpers like `unwrap_set_state_action` that match on `name`.
     let dts = r#"
         export declare let _r: <T>(setter: import("react").Dispatch<import("react").SetStateAction<T>>) => void;
@@ -1081,7 +1081,7 @@ fn parse_dts_exports_from_str_strips_import_sentinels() {
 
 #[test]
 fn expand_cross_module_aliases_substitutes_generic_args() {
-    // Simulate what the tsgo runner does: given a function whose parameter
+    // Simulate what the tsrs runner does: given a function whose parameter
     // references an external alias via the sentinel encoding, expand the
     // alias using the owning module's definitions and substitute type args.
     use super::dts::{TypeAliasDef, expand_cross_module_aliases};
@@ -1109,7 +1109,7 @@ fn expand_cross_module_aliases_substitutes_generic_args() {
         aliases
     };
 
-    // Build the sentinel-encoded reference that tsgo would produce for
+    // Build the sentinel-encoded reference that tsrs would produce for
     // `handler: import("foreign-lib").Handler<{ port: number }>`.
     let mut referencing = TsType::Function {
         params: vec![super::FunctionParam {

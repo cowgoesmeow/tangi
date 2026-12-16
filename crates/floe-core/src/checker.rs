@@ -1,4 +1,7 @@
 mod attach;
+mod dispatch;
+mod resolution;
+pub use dispatch::Dispatch;
 mod environment;
 pub mod error_codes;
 mod expr;
@@ -38,7 +41,37 @@ use crate::parser::ast::ExprId;
 /// Maps expression IDs to their resolved types. Stored as `Arc<Type>` so
 /// downstream consumers (`attach_types`, LSP hover) can share the same
 /// type instance without deep-cloning the Type tree on every lookup.
-pub type ExprTypeMap = HashMap<ExprId, Arc<Type>>;
+#[derive(Debug, Default, Clone)]
+pub struct ExprTypeMap {
+    types: HashMap<ExprId, Arc<Type>>,
+    resolution: Arc<crate::hir::Resolution>,
+}
+
+impl ExprTypeMap {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn resolution(&self) -> &crate::hir::Resolution {
+        &self.resolution
+    }
+
+    pub(crate) fn resolution_mut(&mut self) -> &mut crate::hir::Resolution {
+        Arc::make_mut(&mut self.resolution)
+    }
+
+    pub fn insert(&mut self, id: ExprId, ty: Arc<Type>) -> Option<Arc<Type>> {
+        self.types.insert(id, ty)
+    }
+}
+
+impl std::ops::Deref for ExprTypeMap {
+    type Target = HashMap<ExprId, Arc<Type>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.types
+    }
+}
 
 /// Walk the AST and set `async_fn = true` on functions/arrows whose bodies
 /// contain `Promise.await` calls or whose return type is `Promise<T>`.
@@ -211,6 +244,8 @@ pub struct Checker {
     /// Maps expression IDs to their resolved types.
     /// Used by codegen for type-directed pipe resolution.
     expr_types: ExprTypeMap,
+    argument_slots: HashMap<ExprId, Vec<crate::hir::Argument>>,
+    selected_probes: HashMap<ExprId, String>,
     /// Context flags for the current checking position.
     pub(crate) ctx: CheckContext,
     /// Unused name tracking.
@@ -232,6 +267,11 @@ pub struct Checker {
     resolved_imports: HashMap<String, ResolvedImports>,
     /// Pre-resolved .d.ts exports for npm imports, keyed by specifier (e.g. "react").
     dts_imports: HashMap<String, Vec<DtsExport>>,
+    /// Instantiated signatures keyed by the callee expression, never by export name.
+    pub(crate) foreign_calls: HashMap<ExprId, interop::TsType>,
+    /// Failed native queries already have mapped diagnostics. Do not retry
+    /// unresolved bindings as unchecked foreign functions.
+    pub(crate) foreign_query_failed: bool,
     /// Generic type parameter metadata (name + optional default) captured
     /// from .d.ts declarations, keyed by the generic's simple name
     /// (e.g. "Context"). Used to pad partial type argument lists with
@@ -257,6 +297,7 @@ pub struct Checker {
     /// Maps function names to their required (non-default) parameter count.
     /// Functions not in this map require all parameters.
     fn_required_params: HashMap<String, usize>,
+    imported_fn_type_params: HashMap<String, Vec<Type>>,
     /// Maps function names to their parameter names (for validating named arguments).
     fn_param_names: HashMap<String, Vec<String>>,
     /// Maps for-block function names to all overloads: (receiver_type_name, fn_type).
@@ -264,10 +305,10 @@ pub struct Checker {
     /// and to detect redefinition conflicts (same name on same type).
     for_block_overloads: HashMap<String, Vec<(String, Type)>>,
     /// Maps component_name -> prop_name -> resolved callback parameter type.
-    /// Populated from tsgo probe results for JSX props with arrow function values.
+    /// Populated from tsrs probe results for JSX props with arrow function values.
     jsx_callback_hints: HashMap<String, HashMap<String, Type>>,
     /// Maps component_name -> Vec of parameter types for children render props.
-    /// Populated from tsgo probe results (__jsxc_Component_N entries).
+    /// Populated from tsrs probe results (__jsxc_Component_N entries).
     jsx_children_hints: HashMap<String, Vec<Type>>,
     /// Ambient type definitions from TypeScript lib files (e.g., lib.dom.d.ts).
     /// Maps interface names (Window, Navigator, Console, etc.) to their Record types.
@@ -287,9 +328,6 @@ pub struct Checker {
     /// specifier binds no name, so a trait is not a root that a dotted type
     /// name can stand on.
     imported_root_names: HashSet<String>,
-    /// Import sources that resolve to `.ts`/`.tsx` files but could not be
-    /// resolved because tsgo is not installed.
-    ts_imports_missing_tsgo: HashSet<String>,
     /// npm imports whose package is not installed, as `import specifier
     /// → package name`. `check_import` reports each one as E013 and
     /// binds its names to `Type::Error`, so one diagnostic stands in for
@@ -312,7 +350,7 @@ pub struct Checker {
     /// Tracks `(type_name, trait_name)` pairs already implemented in the
     /// transitive import closure — used to reject duplicate impls at
     /// import time with a focused diagnostic.
-    pub(crate) impl_sources: HashMap<(String, String), String>,
+    pub(crate) impl_sources: HashMap<(String, String), (String, Option<std::path::PathBuf>)>,
     /// `ExprId`s of `Todo`/`Unreachable`/`Clear`/`Unchanged` that resolved
     /// to a local binding of the same name. `attach_types` rewrites them
     /// to `ExprKind::Identifier` so codegen emits the variable read.
@@ -337,6 +375,11 @@ impl Default for Checker {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn uppercase_initial(name: &str) -> String {
+    let (first, rest) = name.split_at(name.ceil_char_boundary(1));
+    format!("{}{rest}", first.to_uppercase())
 }
 
 impl Checker {
@@ -509,7 +552,9 @@ impl Checker {
             invalid_exprs: HashSet::new(),
             next_var: 0,
             stdlib: StdlibRegistry::new(),
-            expr_types: HashMap::new(),
+            expr_types: ExprTypeMap::new(),
+            argument_slots: HashMap::new(),
+            selected_probes: HashMap::new(),
             ctx: CheckContext::default(),
             unused: UnusedTracker::default(),
             traits: TraitRegistry::default(),
@@ -519,12 +564,15 @@ impl Checker {
             registering_types: false,
             resolved_imports: HashMap::new(),
             dts_imports: HashMap::new(),
+            foreign_calls: HashMap::new(),
+            foreign_query_failed: false,
             dts_generic_params: HashMap::new(),
             probe_consumed: HashSet::new(),
             name_types: HashMap::new(),
             name_type_map: HashMap::new(),
             ambiguous_variants: HashMap::new(),
             fn_required_params: HashMap::new(),
+            imported_fn_type_params: HashMap::new(),
             fn_param_names: HashMap::new(),
             for_block_overloads: HashMap::new(),
             jsx_callback_hints: HashMap::new(),
@@ -532,7 +580,6 @@ impl Checker {
             ambient_types: HashMap::new(),
             ambient_namespaces: HashSet::new(),
             imported_root_names: HashSet::new(),
-            ts_imports_missing_tsgo: HashSet::new(),
             missing_npm_packages: HashMap::new(),
             active_type_params: HashMap::new(),
             references: crate::reference::ReferenceTracker::new(),
@@ -593,12 +640,10 @@ impl Checker {
         fl_imports: HashMap<String, ResolvedImports>,
         dts_imports: HashMap<String, Vec<DtsExport>>,
         ambient: Option<crate::interop::ambient::AmbientDeclarations>,
-        ts_imports_missing_tsgo: HashSet<String>,
     ) -> Self {
         let mut checker = Self::new();
         checker.resolved_imports = fl_imports;
         checker.dts_imports = dts_imports;
-        checker.ts_imports_missing_tsgo = ts_imports_missing_tsgo;
         if let Some(ambient) = ambient {
             checker.register_ambient_types(ambient);
         }
@@ -751,9 +796,21 @@ impl Checker {
         ExprTypeMap,
         HashSet<ExprId>,
     ) {
+        // Transparent cycles must never reach inference or downstream expansion.
+        if self.reject_recursive_aliases(program) {
+            return (
+                self.problems.take(),
+                HashMap::new(),
+                ExprTypeMap::default(),
+                HashSet::new(),
+            );
+        }
         // Codegen reads the same set, so both passes agree on whether a bare
         // name in a pipe means the user's function or a stdlib template.
         self.local_names = crate::parser::ast::file_scope_names(&program.items);
+        self.expr_types
+            .resolution_mut()
+            .index(program, &self.resolved_imports);
 
         // First pass: collect the names of types and traits declared in
         // this module so the orphan rule on `impl Trait for Type` has
@@ -825,6 +882,20 @@ impl Checker {
             .collect::<Vec<_>>()
         {
             for func in &resolved.function_decls {
+                let previous = std::mem::take(&mut self.active_type_params);
+                let mut hydrator = hydrator::Hydrator::new();
+                let type_params = func
+                    .type_params
+                    .iter()
+                    .map(|param| {
+                        let ty = hydrator.generic_for(&param.name, &mut self.next_var);
+                        self.active_type_params
+                            .insert(param.name.clone(), ty.clone());
+                        ty
+                    })
+                    .collect();
+                self.imported_fn_type_params
+                    .insert(func.name.clone(), type_params);
                 let return_type = func
                     .return_type
                     .as_ref()
@@ -840,6 +911,7 @@ impl Checker {
                             .unwrap_or(Type::Unknown)
                     })
                     .collect();
+                self.active_type_params = previous;
                 // Track required (non-default) parameter count
                 let required_params = func.params.iter().filter(|p| p.default.is_none()).count();
                 let fn_type = Type::Function {
@@ -879,7 +951,7 @@ impl Checker {
         }
         self.registering_types = false;
 
-        // Build JSX callback hints from tsgo probe results (__jsx_Component_prop entries)
+        // Build JSX callback hints from tsrs probe results (__jsx_Component_prop entries)
         // and children render prop hints (__jsxc_Component_N entries)
         for exports in self.dts_imports.values() {
             for export in exports {

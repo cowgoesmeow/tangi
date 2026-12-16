@@ -2,6 +2,16 @@ import trusted { useState, Suspense } from "react"
 import trusted { useSuspenseQuery, QueryClient, QueryClientProvider, QueryErrorResetBoundary } from "@tanstack/react-query"
 import trusted { ErrorBoundary } from "react-error-boundary"
 
+let errorMessage(value: unknown) -> string = {
+    match parse<{ message: string }>(value) {
+        Ok(detail) -> detail.message,
+        Err(_) -> match parse<string>(value) {
+            Ok(text) -> text,
+            Err(_) -> "Unexpected error",
+        },
+    }
+}
+
 type Post = {
     id: number,
     title: string,
@@ -16,16 +26,7 @@ type User = {
     company: { name: string },
 }
 
-let queryClient = QueryClient(
-    {
-    defaultOptions: {
-        queries: {
-            staleTime: 60_000,
-            retry: 1,
-        },
-    },
-},
-)
+let queryClient = QueryClient({ defaultOptions: { queries: { staleTime: 60_000, retry: 1 } } })
 
 async let fetchUser(userId: number) -> Result<User, Error> = {
     Http.get(`https://jsonplaceholder.typicode.com/users/${userId}`)
@@ -45,10 +46,7 @@ type PostAuthorProps = {
 
 let PostAuthor(props: PostAuthorProps) -> JSX.Element = {
     let { data } = useSuspenseQuery(
-        {
-        queryKey: ["user", props.userId],
-        queryFn: () -> fetchUser(props.userId),
-    },
+        { queryKey: ["user", props.userId], queryFn: () -> fetchUser(props.userId) },
     )
 
     <span className="text-indigo-400">
@@ -68,10 +66,7 @@ let PostList() -> JSX.Element = {
     }
 
     let { data } = useSuspenseQuery(
-        {
-        queryKey: ["posts", selectedUserId],
-        queryFn: () -> fetchPosts(url),
-    },
+        { queryKey: ["posts", selectedUserId], queryFn: () -> fetchPosts(url) },
     )
 
     let posts = match data {
@@ -163,7 +158,7 @@ export let PostsPage() -> JSX.Element = {
                         <div
                             className="rounded-lg border border-red-900/50 bg-red-950/30 p-6 text-center"
                         >
-                            <p className="mb-3 text-red-400">{`Failed to load posts: ${error.message}`}</p>
+                            <p className="mb-3 text-red-400">{`Failed to load posts: ${errorMessage(error)}`}</p>
                             <button
                                 onClick={resetErrorBoundary}
                                 className="rounded bg-red-600 px-4 py-2 text-sm text-white hover:bg-red-500"

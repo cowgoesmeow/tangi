@@ -2,7 +2,7 @@
 title: TypeScript Interop
 ---
 
-Floe compiles to TypeScript, so you can use any existing TypeScript or React library directly. No bindings, no wrappers, no code generation.
+Floe compiles to TypeScript. You can import TypeScript modules and npm packages directly.
 
 ## Importing npm packages
 
@@ -14,17 +14,17 @@ import { z } from "zod"
 import { clsx } from "clsx"
 ```
 
-The compiler reads `.d.ts` type definitions to understand the types of imported values. npm imports are **untrusted by default** -- calls are auto-wrapped in `Result<T, Error>`.
+Floe checks direct named calls and namespace methods against TypeScript declarations. Overloads and generic results are resolved separately at each call. npm imports are **untrusted by default**: calls are wrapped in `Result<T, Error>`. `trusted` changes error handling, not argument checking.
 
 ## A package that is not installed is an error
 
-Floe looks for the package in `node_modules`. Two different situations follow, and they get two different answers:
+For direct calls checked by the native TypeScript engine:
 
 | The package | Floe reports | `floe check` |
 |---|---|---|
 | is not in `node_modules` | **E013**, an error, and the fix to run | fails |
-| is installed but ships no declarations | **W004**, a warning on each call | passes |
-| is installed with declarations | nothing | passes |
+| is installed but its types cannot be resolved | TypeScript diagnostic at the import | fails |
+| has matching declarations and arguments | nothing | passes |
 
 The editor and the command line give the same answer, so a red line in your editor also fails continuous integration.
 
@@ -32,11 +32,13 @@ E013 names the command that fixes it:
 
 ```
 error[E013]: cannot find module `"date-fns"`
-  help: install the package: `npm install date-fns`. If it ships no type
-        declarations, also add `npm install --save-dev @types/date-fns`
+  help: install the package: `bun add date-fns`. If it ships no type
+        declarations, also add `bun add --dev @types/date-fns`
 ```
 
-W004 is different. The package is there, so the code runs, but Floe cannot type the symbol and cannot check the arguments you pass to it. Install the matching `@types` package to clear it.
+Install the matching `@types` package when declarations are missing. If the result is `any`, `unknown` or too complex to represent, validate it in a typed TypeScript wrapper. Floe reports **E059** rather than accepting an unchecked result.
+
+Some forms, including destructured bindings and JSX callbacks, still use the compatibility resolver. **W004** means that resolver could not check the call. A failed native query never retries through it.
 
 ### What Floe never reports as a missing package
 
@@ -44,13 +46,13 @@ E013 names a package to install, so Floe stays quiet whenever the specifier is n
 
 | Specifier | Why | What Floe does |
 |---|---|---|
-| `node:fs`, `fs`, `fs/promises` | a Node builtin. Node supplies the module, so it always resolves | warns **W004** when `@types/node` is missing, and names it in the help. Never an error, so a Bun or Deno project still builds |
+| `node:fs`, `fs`, `fs/promises` | Node supplies the module, not its types | native checks need declarations; use `bun add --dev @types/node` and include `node` in `compilerOptions.types` |
 | `#lib/helper` | `package.json` `imports` resolves it | nothing |
 | `@app/lib/helper` | a tsconfig `paths` alias | nothing. Floe reads the tsconfig next to your source file as well as the one at the project root |
 | `src/lib/helper` | a tsconfig `baseUrl` path | nothing |
 | anything, under Yarn Plug'n'Play | there is no `node_modules` to read | nothing |
 
-A project that has simply not been installed yet still reports E013 on every npm import, because the package really is absent and `npm install` really is the fix.
+A project that has simply not been installed yet still reports E013 on every npm import, because the package really is absent and `bun install` really is the fix.
 
 ## Untrusted imports (default)
 

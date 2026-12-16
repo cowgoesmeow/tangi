@@ -1,0 +1,150 @@
+use serde_json::json;
+
+use crate::interop::{FunctionParam, ObjectField, TsType};
+
+use super::ForeignType;
+
+// The protocol flags are from the pinned TSRS TypeFlags, not JS compiler enums.
+// A query that only selects a property never walks the owner's other members.
+impl ForeignType<'_> {
+    pub(crate) fn project(&self) -> Result<TsType, String> {
+        self.materialize(&mut Vec::new(), &mut 128)
+    }
+
+    fn materialize(&self, stack: &mut Vec<u64>, remaining: &mut usize) -> Result<TsType, String> {
+        if *remaining == 0 || stack.len() >= 12 || stack.contains(&self.id) {
+            return Err("recursive or oversized foreign type; use a typed wrapper".into());
+        }
+        *remaining -= 1;
+        stack.push(self.id);
+        let ty = match self.flags {
+            4 => TsType::Undefined,
+            8 => TsType::Null,
+            16 => TsType::Primitive("void".into()),
+            32 | 1024 => TsType::Primitive("string".into()),
+            64 | 2048 => TsType::Primitive("number".into()),
+            // TSRS also represents boolean as the union of true and false.
+            256 | 8192 | 134_217_984 => TsType::Primitive("boolean".into()),
+            262_144 => TsType::Primitive("never".into()),
+            524_288 => {
+                let name = self
+                    .snapshot
+                    .query("typeToString", json!({"type":self.id,"flags":0}))?;
+                TsType::Named(name.as_str().ok_or("missing type parameter name")?.into())
+            }
+            1_048_576 => self.object(stack, remaining)?,
+            134_217_728 => {
+                let mut parts = Vec::new();
+                for member in self.members()? {
+                    let part = member.materialize(stack, remaining)?;
+                    if !parts.contains(&part) {
+                        parts.push(part);
+                    }
+                }
+                if parts.len() == 1 {
+                    parts.remove(0)
+                } else {
+                    TsType::Union(parts)
+                }
+            }
+            1 | 2 => {
+                return Err(
+                    "foreign result is any or unknown; validate it in a typed wrapper".into(),
+                );
+            }
+            _ => {
+                return Err(format!(
+                    "unsupported foreign type (flags {}); use a typed wrapper",
+                    self.flags
+                ));
+            }
+        };
+        stack.pop();
+        Ok(ty)
+    }
+
+    fn object(&self, stack: &mut Vec<u64>, remaining: &mut usize) -> Result<TsType, String> {
+        let snapshot = self.snapshot;
+        let params = json!({"type":self.id});
+        if self.tuple || snapshot.query("isArrayType", params.clone())? == true {
+            let args = snapshot.query("getTypeArguments", params)?;
+            let mut types = args
+                .as_array()
+                .ok_or("TSRS: missing array arguments")?
+                .iter()
+                .map(|arg| snapshot.foreign(arg)?.materialize(stack, remaining))
+                .collect::<Result<Vec<_>, String>>()?;
+            if self.tuple {
+                return Ok(TsType::Tuple(types));
+            }
+            if types.len() != 1 {
+                return Err("TSRS: expected an array element type".into());
+            }
+            return Ok(TsType::Array(Box::new(types.remove(0))));
+        }
+        let awaited = snapshot.query("getAwaitedType", params.clone())?;
+        if !awaited.is_null() && awaited["id"] != self.id {
+            let inner = snapshot.foreign(&awaited)?.materialize(stack, remaining)?;
+            return Ok(TsType::Generic {
+                name: "Promise".into(),
+                args: vec![inner],
+            });
+        }
+        let signatures = snapshot.query("getSignaturesOfType", json!({"type":self.id,"kind":0}))?;
+        match signatures
+            .as_array()
+            .ok_or("TSRS: missing signatures")?
+            .as_slice()
+        {
+            [] => {}
+            [sig] => {
+                let mut parameters = Vec::new();
+                // Compact signature references do not carry a complete file symbol ID.
+                let symbols =
+                    snapshot.query("getParametersOfSignature", json!({"objectId":sig["id"]}))?;
+                for symbol in symbols.as_array().into_iter().flatten() {
+                    let ty = snapshot
+                        .symbol_type(&symbol["reference"])?
+                        .materialize(stack, remaining)?;
+                    parameters.push(FunctionParam {
+                        ty,
+                        optional: false,
+                    });
+                }
+                let returned =
+                    snapshot.query("getReturnTypeOfSignature", json!({"objectId":sig["id"]}))?;
+                let result = snapshot.foreign(&returned)?.materialize(stack, remaining)?;
+                return Ok(TsType::Function {
+                    params: parameters,
+                    return_type: Box::new(result),
+                });
+            }
+            _ => {
+                return Err(
+                    "overloaded function value; invoke it before crossing the boundary".into(),
+                );
+            }
+        }
+        let properties = snapshot.query("getPropertiesOfType", params)?;
+        let fields = properties.as_array().ok_or("TSRS: missing object fields")?;
+        if fields.is_empty() || fields.len() > *remaining {
+            return Err(
+                "opaque or oversized object; select a member or use a typed wrapper".into(),
+            );
+        }
+        let mut result = Vec::with_capacity(fields.len());
+        for field in fields {
+            let name = field["name"].as_str().ok_or("TSRS: missing field name")?;
+            let ty = snapshot
+                .symbol_type(&field["reference"])?
+                .materialize(stack, remaining)?;
+            let optional = super::number(field, "flags")? & (1 << 24) != 0;
+            result.push(ObjectField {
+                name: name.into(),
+                ty,
+                optional,
+            });
+        }
+        Ok(TsType::Object(result))
+    }
+}

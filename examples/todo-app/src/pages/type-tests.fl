@@ -6,13 +6,11 @@
 import { Todo, Filter } from "../types"
 
 // ✓ cmd+click "../types" → opens types.fl
-
 import from "../todo"
 
 // ✓ cmd+click "../todo" → opens todo.fl
 // ── Member access ────────────────────────────────────────
 // Hover over .text, .done — should show string, boolean
-
 let item = Todo { id: "1", text: "Buy milk", done: false }
 
 let _name = item.text

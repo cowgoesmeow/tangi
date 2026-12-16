@@ -63,6 +63,8 @@
   function: (primary_expression
     (identifier) @function.call))
 
+(generic_function (identifier) @function.call)
+
 (call_expression
   function: (member_expression
     property: (identifier) @function.method))
@@ -101,6 +103,7 @@
 "->" @operator
 "?" @operator
 ".." @operator
+"..." @operator
 (operator) @operator
 (unary_operator) @operator
 
@@ -190,7 +193,7 @@
   property: (type_identifier) @tag)
 
 (jsx_attribute
-  name: [(identifier) (keyword_property)] @tag.attribute)
+  name: [(identifier) (keyword_property) (jsx_attribute_name)] @tag.attribute)
 
 (jsx_expression
   "{" @punctuation.special
@@ -225,8 +228,11 @@
   type: (identifier) @type)
 
 (member_expression
-  property: [(identifier) (keyword_property)] @property)
+  property: [(identifier) (keyword_property) (number)] @property)
 
 ; A keyword standing in a property position reads as a property, not as a keyword.
 ; This pattern comes last so it wins over the keyword patterns above.
 (keyword_property) @property
+
+(argument label: [(identifier) (keyword_property)] @property)
+(record_pattern_field name: [(identifier) (type_identifier) (keyword_property)] @property)

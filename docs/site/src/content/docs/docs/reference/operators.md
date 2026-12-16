@@ -14,12 +14,12 @@ title: Operators Reference
 
 ## Comparison
 
-Equality operators compile to strict equality (`===`, `!==`). Structural equality is used for `==` between same types.
+Compare values of the same type. Equality checks array elements in order and record fields by name. `null` and `undefined` both mean `None` for an `Option`, but clearing a `Settable` field differs from leaving it unchanged.
 
 | Operator | Description | Compiles to |
 |----------|-------------|-------------|
-| `==` | Equal | `===` |
-| `!=` | Not equal | `!==` |
+| `==` | Equal | Structural equality |
+| `!=` | Not equal | Negated structural equality |
 | `<` | Less than | `<` |
 | `>` | Greater than | `>` |
 | `<=` | Less or equal | `<=` |

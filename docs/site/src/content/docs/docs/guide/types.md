@@ -17,6 +17,8 @@ Floe has two type-declaration keywords:
 - `type` declares a **nominal** type — a brand-new identity distinct from anything else. Use it for records, tagged sums, and newtypes.
 - `typealias` names an existing **structural** shape. The alias and its RHS are interchangeable; nothing new is created. Use it for function types, generic applications, intersections, `typeof`, and shape-only record aliases.
 
+Aliases must expand to a finite type. Direct and indirect alias cycles such as `typealias Tree = Array<Tree>` produce **E001**. For recursive data, use a nominal definition such as `type Tree = { children: Array<Tree> }`.
+
 The RHS shape determines what you can use under each keyword:
 
 | RHS | `type` | `typealias` |

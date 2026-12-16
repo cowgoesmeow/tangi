@@ -38,8 +38,9 @@ floe --version
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) 18+ (for your project's build toolchain)
-- [Rust](https://rustup.rs/) 1.94+ (only if you're building from source)
+- [Bun](https://bun.sh/) for package management and `floe test` (the workspace pins 1.4.5)
+- [Node.js](https://nodejs.org/) 22+ for the Node toolchain
+- [Rust](https://rustup.rs/) 1.100.1 (pinned for source builds)
 
 ## Create a Project
 
@@ -48,8 +49,8 @@ floe --version
 floe init my-app
 cd my-app
 
-# Install npm dependencies
-npm install
+# Install project dependencies
+bun install
 
 # Compile .fl files
 floe build src/
@@ -57,6 +58,8 @@ floe build src/
 # Or watch for changes
 floe watch src/
 ```
+
+Floe embeds TSRS for TypeScript interop and declaration emission. You do not need to install an external `tsrs` or `tsgo` executable. To independently check generated TypeScript, use the official TypeScript compiler (`tsc`).
 
 ## Editor Setup
 

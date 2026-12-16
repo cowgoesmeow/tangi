@@ -1,0 +1,130 @@
+{
+  "native": {
+    "cold_load_us": {
+      "n": 5,
+      "p50": 17282,
+      "p95": 18647
+    },
+    "first_query_us": {
+      "n": 5,
+      "p50": 590,
+      "p95": 701
+    },
+    "warm_update_us": {
+      "n": 150,
+      "p50": 93,
+      "p95": 114
+    },
+    "warm_query_us": {
+      "n": 150,
+      "p50": 154,
+      "p95": 215
+    },
+    "warm_total_us": {
+      "n": 150,
+      "p50": 246,
+      "p95": 329
+    },
+    "rss_kib": [
+      {
+        "first": 33936,
+        "middle": 34464,
+        "last": 34580,
+        "peak": 34580,
+        "released": 23224
+      },
+      {
+        "first": 33832,
+        "middle": 34364,
+        "last": 34480,
+        "peak": 34480,
+        "released": 23124
+      },
+      {
+        "first": 34040,
+        "middle": 34580,
+        "last": 34696,
+        "peak": 34696,
+        "released": 23340
+      },
+      {
+        "first": 33992,
+        "middle": 34528,
+        "last": 34640,
+        "peak": 34640,
+        "released": 23284
+      },
+      {
+        "first": 33844,
+        "middle": 34376,
+        "last": 34492,
+        "peak": 34492,
+        "released": 23136
+      }
+    ]
+  },
+  "process": {
+    "cold_load_us": {
+      "n": 5,
+      "p50": 18327,
+      "p95": 29758
+    },
+    "first_query_us": {
+      "n": 5,
+      "p50": 1065,
+      "p95": 1304
+    },
+    "warm_update_us": {
+      "n": 150,
+      "p50": 135,
+      "p95": 179
+    },
+    "warm_query_us": {
+      "n": 150,
+      "p50": 201,
+      "p95": 349
+    },
+    "warm_total_us": {
+      "n": 150,
+      "p50": 336,
+      "p95": 493
+    },
+    "rss_kib": [
+      {
+        "first": 40844,
+        "middle": 41976,
+        "last": 41992,
+        "peak": 41992,
+        "released": 33072
+      },
+      {
+        "first": 40996,
+        "middle": 42128,
+        "last": 42132,
+        "peak": 42132,
+        "released": 33224
+      },
+      {
+        "first": 40620,
+        "middle": 41752,
+        "last": 41756,
+        "peak": 41768,
+        "released": 32848
+      },
+      {
+        "first": 40880,
+        "middle": 42028,
+        "last": 42020,
+        "peak": 42032,
+        "released": 33112
+      },
+      {
+        "first": 40616,
+        "middle": 41748,
+        "last": 41728,
+        "peak": 41764,
+        "released": 32844
+      }
+    ]
+  }
+}

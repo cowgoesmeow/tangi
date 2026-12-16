@@ -9,11 +9,128 @@ fn assert_fmt(input: &str, expected: &str) {
     );
 }
 
+#[test]
+fn file_of_comments_starts_on_the_first_line() {
+    let source = "// notice\n\n/* license */\n";
+    assert_eq!(format(source).as_deref(), Some(source));
+}
+
+#[test]
+fn comments_stay_in_their_container_and_on_their_line() {
+    for input in [
+        "// heading\n\nlet a = 1",
+        "let a = 1 // count\n\nlet b = 2 /* last */",
+        "let f() = {\n    let x = 1 /* count */\n\n    x // result\n}",
+        "let f(\n    // count\n    n: number, // value\n) = {\n    n\n}",
+        "let xs = [1]\n\nlet r = xs |> Array.map((x) -> {\n    // keep me\n    x\n})",
+        "match n {\n    // first\n    1 -> 2, // small\n    _ -> 0,\n    // end\n}",
+        "type U = {\n    // first\n    id: string,\n    // end\n}",
+        "let xs = [\n    // first\n    1,\n    // end\n]",
+        "let pair = (\n    1,\n    // second\n    2,\n)",
+        "let u = U {\n    // first\n    id: 1,\n    // end\n}",
+        "let r = g(\n    // first\n    1, // count\n)",
+        "trait Display {\n    // signature\n    let display(self) -> string\n}",
+        "impl Display for U {\n    // implementation\n    let display(self) = {\n        self.id\n    }\n}",
+        "for U {\n    // method\n    let name(self) = {\n        self.id\n    }\n}",
+        "<Box\n    // attribute\n    id=\"x\"\n />",
+        "import {\n    // member\n    thing,\n} from \"./things\"",
+        "type R =\n    | Home\n    // away\n    | Away",
+        "let x = data\n    // map\n    |> process",
+        "typealias Values = Array<\n    // element\n    string,\n>",
+        "typealias Mapper = (\n    // input\n    number,\n) -> string",
+    ] {
+        assert_fmt(input, input);
+        assert_idempotent(input);
+    }
+}
+
+#[test]
+fn formats_test_assert_collect_and_object_bodies() {
+    assert_fmt(
+        "test \"addition\" {\n      assert add(1,2)==3\n   assert add(-1,1)==0\n}",
+        "test \"addition\" {\n    assert add(1, 2) == 3\n    assert add(-1, 1) == 0\n}",
+    );
+    assert_fmt(
+        "let f() = {\n  collect {\n    let n=a |> vn?\n    n\n  }\n}",
+        "let f() = {\n    collect {\n        let n = a |> vn?\n\n        n\n    }\n}",
+    );
+    assert_fmt(
+        "let r=g(\"a\",{\n        x: 1,\n          y: 2,\n})",
+        "let r = g(\"a\", { x: 1, y: 2 })",
+    );
+}
+
+#[test]
+fn fixture_formatting_is_stable_and_independent_of_indentation() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let mut dirs = vec![fixtures];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|ext| ext != "fl") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            let Some(output) = format(&source) else {
+                let tokens = crate::lexer::Lexer::new(&source).tokenize_with_trivia();
+                assert!(
+                    path.starts_with(
+                        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                            .join("tests/fixtures/errors")
+                    ) && !crate::cst::CstParser::new(&source, tokens)
+                        .parse()
+                        .errors
+                        .is_empty(),
+                    "{} did not format",
+                    path.display()
+                );
+                continue;
+            };
+            assert_eq!(
+                format(&output).as_ref(),
+                Some(&output),
+                "{}",
+                path.display()
+            );
+            // Re-indent code, never the contents of multiline tokens.
+            let mut indented = String::from("        ");
+            for token in crate::lexer::Lexer::new(&output).tokenize_with_trivia() {
+                let text = &output[token.span.start..token.span.end];
+                if token.kind == crate::lexer::token::TokenKind::Whitespace {
+                    indented.push_str(&text.replace('\n', "\n        "));
+                } else {
+                    indented.push_str(text);
+                }
+            }
+            assert_eq!(
+                format(&indented).as_ref(),
+                Some(&output),
+                "{}",
+                path.display()
+            );
+        }
+    }
+}
+
 // ── Literals & Declarations ─────────────────────────────────
 
 #[test]
 fn format_const() {
     assert_fmt("let   x   =   42", "let x = 42");
+}
+
+#[test]
+fn format_parse_preserves_direct_arguments_and_pipe_shorthand() {
+    for value in ["input", "42", r#""text""#, "input.value", "read()"] {
+        let source = format!("let parsed = parse<string>({value})");
+        assert_fmt(&source, &source);
+    }
+    let pipe = "let parsed = input |> parse<string>";
+    assert_fmt(pipe, pipe);
 }
 
 #[test]
@@ -371,7 +488,7 @@ fn format_const_tuple_destructure() {
 fn format_preserves_top_level_comments() {
     assert_fmt(
         "// section header\nlet x = 1",
-        "// section header\n\nlet x = 1",
+        "// section header\nlet x = 1",
     );
 }
 
@@ -379,7 +496,7 @@ fn format_preserves_top_level_comments() {
 fn format_preserves_consecutive_comments() {
     assert_fmt(
         "// line 1\n// line 2\nlet x = 1",
-        "// line 1\n// line 2\n\nlet x = 1",
+        "// line 1\n// line 2\nlet x = 1",
     );
 }
 
@@ -471,7 +588,7 @@ fn format_preserves_comment_between_function_params() {
 fn format_preserves_doc_comment_before_definition() {
     assert_fmt(
         "/// the global counter\nlet count = 0",
-        "/// the global counter\n\nlet count = 0",
+        "/// the global counter\nlet count = 0",
     );
 }
 
@@ -568,7 +685,7 @@ fn format_jsx_hyphenated_prop() {
 fn format_trailing_comments_between_items() {
     assert_fmt(
         "let x = 1\n// section\nlet y = 2",
-        "let x = 1\n\n// section\n\nlet y = 2",
+        "let x = 1\n\n// section\nlet y = 2",
     );
 }
 

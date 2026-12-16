@@ -9,7 +9,7 @@ function readBag(b: Bag): number {
 }
 
 function readGuarded(b: Bag): number {
-  return b.__tag === "Ok" ? (() => { const a = b._0; const c = b._1; if (a > 0) { return a + c; } return b.__tag === "Err" ? (() => { const code = b.value; if (code > 0) { return code; } return b.__tag === "Some" ? (() => { const v = b.value; if (v > 0) { return v; } return 0; })() : 0; })() : b.__tag === "Some" ? (() => { const v = b.value; if (v > 0) { return v; } return 0; })() : 0; })() : b.__tag === "Err" ? (() => { const code = b.value; if (code > 0) { return code; } return b.__tag === "Some" ? (() => { const v = b.value; if (v > 0) { return v; } return 0; })() : 0; })() : b.__tag === "Some" ? (() => { const v = b.value; if (v > 0) { return v; } return 0; })() : 0;
+  return (() => { if (b.__tag === "Ok") { const a = b._0; const c = b._1; if (a > 0) { return a + c;} } if (b.__tag === "Err") { const code = b.value; if (code > 0) { return code;} } if (b.__tag === "Some") { const v = b.value; if (v > 0) { return v;} } if (true) { return 0;} return (() => { throw new Error("non-exhaustive match"); })(); })();
 }
 
 function readResult(r: { ok: true; value: number } | { ok: false; error: string }): number {

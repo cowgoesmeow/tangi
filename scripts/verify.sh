@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Local semantic contracts and strict checks of generated TypeScript.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$PWD/node_modules/.bin:$PATH"
+export RUSTFLAGS='-D warnings'
+export CARGO_TARGET_DIR="$PWD/target"
+
+verify() {
+  node --version
+  if [[ ! -x node_modules/.bin/tsc ]]; then
+    echo "Missing local tsc. Run bun install --frozen-lockfile first." >&2
+    return 2
+  fi
+  node_modules/.bin/tsc --version
+
+  # Select each required suite independently: an empty suite cannot be hidden
+  # by a successful test from another binary.
+  local tests=(cargo nextest run --locked --cargo-profile ci --no-tests fail
+               --run-ignored all --retries 0 --status-level pass --no-fail-fast)
+  "${tests[@]}" -p floe --test build_interop
+  "${tests[@]}" -p floe -E 'not binary(=build_interop)'
+  # Bound hangs independently of compiler diagnostics and panic handling.
+  timeout 30s "${tests[@]}" -p floe-core --test robustness
+  for suite in snapshot_errors parse_runtime npm_exports_resolution; do
+    "${tests[@]}" -p floe-core --test "$suite"
+  done
+
+  echo 'Checking generated example bodies with strict TypeScript.'
+  cargo build --locked --profile ci -p floe
+  scripts/typecheck-emitted.sh "$CARGO_TARGET_DIR/ci/floe"
+  for app in hono-api stream-chat; do
+    (cd "examples/$app" && PATH="$CARGO_TARGET_DIR/ci:$PATH" bun run test)
+  done
+}
+
+mkdir -p target
+log=target/verify.log
+echo "Local verification log: $log"
+verify 2>&1 | tee "$log"

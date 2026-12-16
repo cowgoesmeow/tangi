@@ -33,7 +33,16 @@ pub(super) fn resolve_npm_dts(specifier: &str, project_dir: &Path) -> Option<Pat
 /// Checks .fl, .ts, .tsx extensions and /index variants.
 pub(super) fn resolve_relative_import(specifier: &str, source_dir: &Path) -> Option<PathBuf> {
     let base = source_dir.join(specifier);
-    for ext in &[".fl", ".ts", ".tsx", "/index.fl", "/index.ts", "/index.tsx"] {
+    for ext in &[
+        ".fl",
+        "/index.fl",
+        ".ts",
+        ".tsx",
+        ".d.ts",
+        "/index.ts",
+        "/index.tsx",
+        "/index.d.ts",
+    ] {
         let path = PathBuf::from(format!("{}{}", base.display(), ext));
         if path.exists() {
             return path.canonicalize().ok();
@@ -53,8 +62,8 @@ pub(super) fn enrich_from_imports<T>(
     project_dir: &Path,
     source_dir: &Path,
     index: &mut SymbolIndex,
-    dts_cache: &HashMap<String, Vec<interop::DtsExport>>,
     tsconfig_paths: &TsconfigPaths,
+    resolved: &HashMap<String, floe_core::resolve::ResolvedImports>,
 ) -> (
     Vec<floe_diag::Diagnostic>,
     HashMap<String, Vec<interop::DtsExport>>,
@@ -68,6 +77,11 @@ pub(super) fn enrich_from_imports<T>(
         };
 
         let specifier = &decl.source;
+        // The graph also includes unsaved buffers. A second disk lookup
+        // cannot disprove a successful resolution.
+        if resolved.contains_key(specifier) {
+            continue;
+        }
         let is_relative = specifier.starts_with("./") || specifier.starts_with("../");
 
         if is_relative {
@@ -104,9 +118,7 @@ pub(super) fn enrich_from_imports<T>(
         }
 
         // npm package — try to resolve .d.ts
-        let exports = if let Some(cached) = dts_cache.get(specifier) {
-            cached.clone()
-        } else if let Some(dts_path) = resolve_npm_dts(specifier, project_dir) {
+        let exports = if let Some(dts_path) = resolve_npm_dts(specifier, project_dir) {
             match interop::parse_dts_exports_for_specifier(&dts_path, specifier) {
                 Ok(exports) => exports,
                 Err(_) => continue,
@@ -118,8 +130,6 @@ pub(super) fn enrich_from_imports<T>(
             // give one answer (#1465). Nothing to enrich here either way.
             continue;
         };
-
-        new_cache.insert(specifier.clone(), exports.clone());
 
         // Enrich imported symbols with type info from .d.ts. Detail
         // format mirrors `SymbolIndex::build`'s import rendering so
@@ -141,6 +151,7 @@ pub(super) fn enrich_from_imports<T>(
                     .map(|p| Arc::new(interop::wrap_boundary_type(&p.ty)));
             }
         }
+        new_cache.insert(specifier.clone(), exports);
     }
 
     (import_diags, new_cache)

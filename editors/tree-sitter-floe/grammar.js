@@ -8,12 +8,33 @@ module.exports = grammar({
   word: ($) => $.identifier,
 
   conflicts: ($) => [
+    [$.primary_expression, $.binding_pattern, $.lambda_parameter],
+    [$.match_arm, $.call_expression],
+    [$.array_literal, $.array_pattern],
+    [$.match_arm, $.index_expression],
+    [$._field_name, $.object_pattern, $.primary_expression],
+    [$._field_name, $.object_pattern],
+    [$.primary_expression, $.generic_function],
+    [$.record_pattern_field, $.brace_construct_field],
+    [$.underscore, $.wildcard_pattern],
+    [$.variant_field_pattern, $.brace_construct_field],
+    [$._field_name, $.primary_expression],
+    [$.keyword_property, $.todo],
+    [$.keyword_property, $.unreachable],
+    [$.pipe_match_expression, $.block],
+    [$.primary_expression, $.variant_pattern, $.construct_expression],
+    [$.primary_expression, $.variant_pattern, $.brace_construct_expression],
+    [$.primary_expression, $.variant_pattern],
+    [$.primary_expression, $.literal_pattern],
+    [$.primary_expression, $.binding_pattern],
+    [$.self, $.keyword_property],
+    [$.keyword_property, $.return_statement],
+    [$.function_type_param, $.tuple_type],
     [$.expression_statement, $.binary_expression],
     [$.expression_statement, $.call_expression],
     [$.expression_statement, $.tagged_template_expression],
     [$.expression_statement, $.member_expression],
     [$.expression_statement, $.index_expression],
-    [$._type_expression, $.generic_type],
     [$._type_expression, $.qualified_type],
     [$.const_declaration, $.binary_expression],
     [$.const_declaration, $.call_expression],
@@ -82,15 +103,13 @@ module.exports = grammar({
       seq(
         "import",
         optional("trusted"),
-        "{",
-        commaSep1(choice($.import_specifier, $.import_for_specifier)),
-        "}",
+        optional(seq("{", commaSep1(choice($.import_specifier, $.import_for_specifier)), optional(","), "}")),
         "from",
         $.string,
       ),
 
     import_specifier: ($) =>
-      seq(optional("trusted"), $.identifier, optional(seq("as", $.identifier))),
+      seq(optional("trusted"), choice($.identifier, $.type_identifier), optional(seq("as", choice($.identifier, $.type_identifier)))),
 
     import_for_specifier: ($) =>
       seq("for", field("type", choice($.type_identifier, $.identifier))),
@@ -152,7 +171,7 @@ module.exports = grammar({
         "test",
         field("name", $.string),
         "{",
-        repeat(choice($.assert_statement, $.expression_statement)),
+        repeat(choice($.assert_statement, $._item)),
         "}",
       ),
 
@@ -162,7 +181,7 @@ module.exports = grammar({
     // ── Exports ─────────────────────────────────────────────
 
     export_declaration: ($) =>
-      seq("export", choice($.function_declaration, $.const_declaration, $.for_block)),
+      seq("export", choice($.function_declaration, $.const_declaration, $.for_block, $.type_declaration)),
 
     // `export default foo` — promote a named binding to the default export.
     // Floe deliberately rejects the anonymous TS forms (`export default <expr>`,
@@ -185,11 +204,11 @@ module.exports = grammar({
         field("body", $.block),
       ),
 
-    parameter_list: ($) => seq("(", commaSep($.parameter), ")"),
+    parameter_list: ($) => seq("(", commaSep($.parameter), optional(","), ")"),
 
     parameter: ($) =>
       seq(
-        field("name", $.identifier),
+        field("name", choice($.identifier, $.self)),
         optional(seq(":", field("type", $._type_expression))),
         optional(seq("=", field("default", $._expression))),
       ),
@@ -211,7 +230,7 @@ module.exports = grammar({
       seq("deriving", "(", commaSep1($.type_identifier), ")"),
 
     _type_definition: ($) =>
-      choice($.union_type_definition, $.newtype_definition, $.record_type, $._type_expression),
+      choice($.union_type_definition, $.newtype_definition, $._type_expression),
 
     // Newtype with paren syntax: type UserId = UserId(string)
     newtype_definition: ($) =>
@@ -251,7 +270,9 @@ module.exports = grammar({
         field("type", $._type_expression),
       ),
 
-    record_type: ($) => seq("{", commaSep($.record_field), optional(","), "}"),
+    record_type: ($) => seq("{", commaSep(choice($.record_field, $.record_type_spread)), optional(","), "}"),
+
+    record_type_spread: ($) => seq("...", $._type_expression),
 
     record_field: ($) =>
       seq(
@@ -335,6 +356,7 @@ module.exports = grammar({
         $.unit_type,
         $.array_type,
         $.tuple_type,
+        $.record_type,
       ),
 
     qualified_type: ($) =>
@@ -348,8 +370,10 @@ module.exports = grammar({
     generic_type: ($) =>
       seq($.type_identifier, $.type_arguments),
 
+    _less_than: ($) => token.immediate(prec(1, seq(/[ \t]*/, "<"))),
+
     type_arguments: ($) =>
-      seq("<", commaSep1($._type_expression), ">"),
+      seq(alias($._less_than, "<"), commaSep1($._type_expression), optional(","), ">"),
 
     type_parameters: ($) =>
       seq("<", commaSep1($.type_identifier), ">"),
@@ -358,6 +382,7 @@ module.exports = grammar({
       seq(
         "(",
         commaSep($.function_type_param),
+        optional(","),
         ")",
         "->",
         $._type_expression,
@@ -373,7 +398,7 @@ module.exports = grammar({
 
     array_type: ($) => seq("Array", "<", $._type_expression, ">"),
 
-    tuple_type: ($) => seq("[", commaSep1($._type_expression), "]"),
+    tuple_type: ($) => seq("(", $._type_expression, ",", commaSep1($._type_expression), optional(","), ")"),
 
     // ── Const ───────────────────────────────────────────────
 
@@ -471,6 +496,9 @@ module.exports = grammar({
         $.template_literal,
         $.boolean,
         $.array_literal,
+        $.object_literal,
+        $.tuple_expression,
+        $.generic_function,
         $.parenthesized_expression,
         $.unit_value,
         $.clear,
@@ -495,7 +523,7 @@ module.exports = grammar({
     string: ($) =>
       seq('"', optional($.string_content), '"'),
 
-    string_content: ($) => /[^"]*/,
+    string_content: ($) => repeat1(choice(/[^"\\]+/, /\\./)),
 
     template_literal: ($) =>
       seq(
@@ -506,7 +534,7 @@ module.exports = grammar({
         "`",
       ),
 
-    template_string_content: ($) => /[^`$\\]+|\\./,
+    template_string_content: ($) => /[^`$\\]+|\\.|[$][^{`\\]/,
 
     template_interpolation: ($) =>
       seq("${", $._expression, "}"),
@@ -516,6 +544,10 @@ module.exports = grammar({
     array_literal: ($) => seq("[", commaSep($._expression), optional(","), "]"),
 
     parenthesized_expression: ($) => seq("(", $._expression, ")"),
+
+    tuple_expression: ($) => seq("(", $._expression, ",", commaSep1($._expression), optional(","), ")"),
+
+    object_literal: ($) => seq("{", commaSep1($.brace_construct_field), optional(","), "}"),
 
     unit_value: ($) => prec(2, seq("(", ")")),
 
@@ -563,12 +595,22 @@ module.exports = grammar({
             prec_name,
             seq(
               field("left", $._expression),
-              field("operator", alias(op, $.operator)),
+              ...(prec_name === "compare" ? [repeat(alias($.comparison_comment, $.comment))] : []),
+              // Like the compiler CST, comparison operators cannot start a
+              // new line (which would consume the following JSX as `<`).
+              field("operator", alias(
+                op === "<" ? $._less_than : prec_name === "compare" ? token.immediate(seq(/[ \t]*/, op)) : op,
+                $.operator,
+              )),
               field("right", $._expression),
             ),
           ),
         ),
       ),
+
+    comparison_comment: ($) => token.immediate(prec(1,
+      /[ \t]*\/\*[^*\r\n]*\*+([^/*\r\n][^*\r\n]*\*+)*\//,
+    )),
 
     unary_expression: ($) =>
       prec.left(
@@ -589,7 +631,7 @@ module.exports = grammar({
         seq(
           field("left", $._expression),
           choice("|>", "|>?"),
-          field("right", $._expression),
+          field("right", choice($._expression, $.pipe_match_expression)),
         ),
       ),
 
@@ -600,6 +642,8 @@ module.exports = grammar({
 
     match_expression: ($) =>
       seq("match", field("subject", $._expression), "{", repeat($.match_arm), "}"),
+
+    pipe_match_expression: ($) => seq("match", "{", repeat($.match_arm), "}"),
 
     match_arm: ($) =>
       seq(
@@ -621,6 +665,8 @@ module.exports = grammar({
         $.wildcard_pattern,
         $.record_pattern,
         $.range_pattern,
+        $.array_pattern,
+        $.tuple_match_pattern,
       ),
 
     variant_pattern: ($) =>
@@ -647,6 +693,10 @@ module.exports = grammar({
 
     wildcard_pattern: ($) => "_",
 
+    array_pattern: ($) => seq("[", commaSep($._pattern), optional(seq(",", "..", $._pattern)), optional(","), "]"),
+
+    tuple_match_pattern: ($) => seq("(", $._pattern, ",", commaSep1($._pattern), optional(","), ")"),
+
     record_pattern: ($) =>
       seq("{", commaSep1($.record_pattern_field), "}"),
 
@@ -660,6 +710,8 @@ module.exports = grammar({
       seq(field("start", $.number), "..", field("end", $.number)),
 
     // ── Calls ───────────────────────────────────────────────
+
+    generic_function: ($) => prec("call", seq($.identifier, $.type_arguments)),
 
     call_expression: ($) =>
       prec.left(
@@ -678,7 +730,8 @@ module.exports = grammar({
 
     argument: ($) =>
       choice(
-        seq(field("label", $._property_name), ":", field("value", $._expression)),
+        seq(field("label", $.identifier), ":", optional(field("value", $._expression))),
+        seq(field("label", $.keyword_property), ":", field("value", $._expression)),
         $._expression,
       ),
 
@@ -687,7 +740,7 @@ module.exports = grammar({
     member_expression: ($) =>
       prec.left(
         "member",
-        seq(field("object", $._expression), ".", field("property", $._property_name)),
+        seq(field("object", $._expression), ".", field("property", choice($._property_name, $.number))),
       ),
 
     index_expression: ($) =>
@@ -711,15 +764,17 @@ module.exports = grammar({
       )),
 
     construct_field: ($) =>
-      seq(field("name", $._field_name), ":", field("value", $._expression)),
+      choice(
+        seq(field("name", $.identifier), ":", optional(field("value", $._expression))),
+        seq(field("name", choice($.type_identifier, $.keyword_property)), ":", field("value", $._expression)),
+      ),
 
     // Brace-form record construction: `User { id: "1", name, ..base }`
     brace_construct_expression: ($) =>
       prec("construct", seq(
         field("type", $.type_identifier),
         "{",
-        commaSep($.brace_construct_field),
-        optional(seq(",", "..", field("spread", $._expression))),
+        commaSep(choice($.brace_construct_field, $.spread)),
         optional(","),
         "}",
       )),
@@ -759,7 +814,7 @@ module.exports = grammar({
 
     lambda_parameter: ($) =>
       seq(
-        field("name", $.identifier),
+        field("name", choice($.identifier, $.object_pattern)),
         optional(seq(":", field("type", $._type_expression))),
       ),
 
@@ -770,7 +825,7 @@ module.exports = grammar({
         "compare",
         seq(
           ".",
-          field("field", $.identifier),
+          field("field", $._property_name),
           optional(
             seq(
               field("operator", choice("==", "!=", "<", ">", "<=", ">=")),
@@ -783,7 +838,7 @@ module.exports = grammar({
     // ── JSX ─────────────────────────────────────────────────
 
     jsx_element: ($) =>
-      seq($.jsx_opening_element, repeat($._jsx_child), $.jsx_closing_element),
+      prec.dynamic(1, seq($.jsx_opening_element, repeat($._jsx_child), $.jsx_closing_element)),
 
     jsx_self_closing: ($) =>
       seq("<", field("name", $._jsx_name), repeat($.jsx_attribute), "/>"),
@@ -792,7 +847,7 @@ module.exports = grammar({
       seq("<>", repeat($._jsx_child), "</>"),
 
     jsx_opening_element: ($) =>
-      seq("<", field("name", $._jsx_name), repeat($.jsx_attribute), ">"),
+      prec.dynamic(1, seq("<", field("name", $._jsx_name), repeat($.jsx_attribute), ">")),
 
     jsx_closing_element: ($) =>
       seq("</", field("name", $._jsx_name), ">"),
@@ -807,21 +862,23 @@ module.exports = grammar({
         field("property", choice($.identifier, $.type_identifier)),
       ),
 
+    jsx_attribute_name: ($) => /[a-zA-Z_$][a-zA-Z0-9_$-]*/,
+
     jsx_attribute: ($) =>
       choice(
         seq(
-          field("name", $._property_name),
+          field("name", choice($._property_name, $.jsx_attribute_name)),
           "=",
           field("value", choice($.string, $.jsx_expression)),
         ),
-        field("name", $._property_name),
+        field("name", choice($._property_name, $.jsx_attribute_name)),
       ),
 
     jsx_expression: ($) =>
       seq("{", $._expression, "}"),
 
     _jsx_child: ($) =>
-      choice($.jsx_text, $.jsx_expression, $.jsx_element, $.jsx_self_closing),
+      choice($.jsx_text, $.jsx_expression, $.jsx_element, $.jsx_self_closing, $.jsx_fragment),
 
     jsx_text: ($) => /[^<>{]+/,
 

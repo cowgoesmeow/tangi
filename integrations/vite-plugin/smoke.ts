@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { build, createServer, type ViteDevServer } from "vite";
+import floe from "./dist/index.js";
+
+// Run after building core and this package, with floe on PATH.
+// This is a real out-of-tree project; nothing depends on the shell's cwd.
+const root = await mkdtemp(join(tmpdir(), "floe-vite-smoke-"));
+let server: ViteDevServer | undefined;
+try {
+  await mkdir(join(root, "src"));
+  await writeFile(join(root, "package.json"), JSON.stringify({ type: "module" }));
+  await writeFile(join(root, "index.html"), '<script type="module" src="/src/main.ts"></script>');
+  await writeFile(join(root, "src/main.ts"), 'import { answer } from "./answer"; import { doubled } from "./mixed"; console.log(answer(), doubled());');
+  await writeFile(join(root, "src/mixed.ts"), 'import { answer } from "./answer.fl"; export const doubled = () => answer() * 2;');
+  const dependency = join(root, "src/value.fl");
+  const answer = join(root, "src/answer.fl");
+  await writeFile(dependency, "export let value() -> number = { 42 }\n");
+  await writeFile(answer, 'import { value } from "./value"\nexport let answer() -> number = { value() }\n');
+  await writeFile(join(root, "src/view.fl"), 'export let View() -> JSX.Element = { <div>Floe JSX smoke</div> }\n');
+  const config = { root, configFile: false as const, plugins: [floe()], logLevel: "silent" as const };
+  server = await createServer({ ...config, server: { port: 0 } });
+  await server.listen();
+  const transformed = await server.transformRequest("/src/answer.fl");
+  assert.ok(transformed?.code.includes("answer"));
+  assert.ok(transformed.map?.sources.some((source) => source.includes("answer.fl")), "map must point back to Floe");
+  assert.ok(!transformed.code.includes("->"), "Floe syntax must be compiled");
+  const mixed = await server.ssrLoadModule("/src/mixed.ts");
+  assert.equal(mixed.doubled(), 84, "TypeScript and extensionless Floe resolution");
+  const raw = await server.transformRequest("/src/answer.fl?raw");
+  assert.ok(raw?.code.includes("->"), "raw imports must remain raw");
+
+  // Observe Vite's own watcher and HMR processing, including compiler-only
+  // dependencies, rather than calling our hooks or invalidating by hand.
+  const module = server.moduleGraph.getModuleById(answer);
+  assert.ok(module);
+  const invalidation = Promise.withResolvers<void>();
+  const timeout = setTimeout(() => {
+    clearInterval(timer);
+    invalidation.reject(new Error("dependency edit did not invalidate Floe importer"));
+  }, 10_000);
+  const timer = setInterval(() => {
+    if (module.transformResult === null) {
+      clearInterval(timer);
+      clearTimeout(timeout);
+      invalidation.resolve();
+    }
+  }, 20);
+  await writeFile(dependency, "export let value() -> number = { 43 }\n");
+  await invalidation.promise;
+  assert.equal((await server.ssrLoadModule("/src/mixed.ts")).doubled(), 86);
+  const sourceEdit = Promise.withResolvers<void>();
+  const sourceTimeout = setTimeout(() => sourceEdit.reject(new Error("source edit was not observed")), 10_000);
+  server.watcher.on("change", function changed(file) {
+    if (file !== answer) return;
+    server!.watcher.off("change", changed);
+    clearTimeout(sourceTimeout);
+    sourceEdit.resolve();
+  });
+  await writeFile(answer, "export let answer() -> number = { 47 }\n");
+  await sourceEdit.promise;
+  await server.close();
+  server = undefined;
+  const output = await build({
+    ...config,
+    build: {
+      write: false,
+      sourcemap: true,
+      minify: false,
+      rollupOptions: {
+        preserveEntrySignatures: "strict",
+        input: { main: join(root, "src/main.ts"), view: join(root, "src/view.fl") },
+        external: ["react/jsx-runtime"],
+      },
+    },
+  });
+  const outputs = (Array.isArray(output) ? output : [output]).flatMap((bundle) => "output" in bundle ? bundle.output : []);
+  const chunks = outputs.filter((item) => item.type === "chunk");
+  assert.ok(chunks.some((chunk) => chunk.code.includes("47")), "production build must see source edits");
+  assert.ok(chunks.some((chunk) => chunk.code.includes("Floe JSX smoke")), "production must lower JSX");
+  assert.ok(chunks.some((chunk) => chunk.map?.sources.some((source) => source.endsWith("answer.fl"))), "production maps must retain Floe sources");
+  await writeFile(answer, "export let answer( = {\n");
+  server = await createServer(config);
+  await assert.rejects(() => server!.transformRequest("/src/answer.fl"), {
+    message: /Floe compilation failed[\s\S]*answer\.fl/,
+  });
+  console.log("Vite smoke passed: root, maps, mixed imports, HMR, JSX, production, diagnostics");
+} finally {
+  await server?.close();
+  await rm(root, { recursive: true, force: true });
+}

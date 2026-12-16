@@ -47,3 +47,118 @@ class TestCrossFile:
         open_doc(lsp, URI_B, new_main)
         labels = completion_labels(lsp.completion(URI_B, 2, 4))
         assert "makeRed" in labels, f"Labels: {labels[:10]}"
+
+    def test_imported_generic_identity_nested_constructor(self, lsp):
+        open_doc(
+            lsp,
+            URI_A,
+            "export let identity<T>(value: T) -> T = { value }\n",
+        )
+        result = open_doc(
+            lsp,
+            URI_B,
+            'import { identity as id } from "./types"\n'
+            "type Count = Count(number)\n"
+            "export let inferred(n: number) -> Count = { Count(id(n)) }\n"
+            "export let explicit(n: number) -> Count = { Count(id<number>(n)) }\n"
+            'export let text() -> string = { id("hello") }\n',
+        )
+        assert result.errors == [], result.errors
+
+    def test_imported_generic_identity_checks_explicit_type_argument(self, lsp):
+        open_doc(
+            lsp,
+            URI_A,
+            "export let identity<T>(value: T) -> T = { value }\n",
+        )
+        result = open_doc(
+            lsp,
+            URI_B,
+            'import { identity } from "./types"\n'
+            'export let wrong() -> string = { identity<string>(1) }\n',
+        )
+        assert any(error.get("code") == "E001" for error in result.errors), result.errors
+
+
+class TestReferenceBindingIdentity:
+    def test_unrelated_open_definition_is_not_a_reference(self, lsp):
+        source = "export let shared() -> number = { 1 }\nlet result = shared()\n"
+        other_uri = "file:///tmp/unrelated.fl"
+        open_doc(lsp, URI_A, source)
+        open_doc(lsp, other_uri, source)
+        line, col = at(source, "shared")
+        refs = result_list(lsp.references(URI_A, line, col))
+        assert len(refs) == 2
+        assert {ref["uri"] for ref in refs} == {URI_A}
+        changes = lsp.rename(URI_A, line, col, "renamed")["result"]["changes"]
+        assert set(changes) == {URI_A}
+
+    def test_alias_references_follow_import_not_same_named_open_symbol(self, lsp):
+        exported = "export let original() -> number = { 1 }\n"
+        imported = 'import { original as local } from "./types"\nlet result = local()\n'
+        unrelated_uri = "file:///tmp/unrelated.fl"
+        open_doc(lsp, URI_A, exported)
+        open_doc(lsp, URI_B, imported)
+        open_doc(lsp, unrelated_uri, "export let local() -> number = { 2 }\n")
+        line, col = at(imported, "local", nth=1)
+        refs = result_list(lsp.references(URI_B, line, col))
+        assert {ref["uri"] for ref in refs} == {URI_A, URI_B}
+        assert len(refs) == 3
+
+    def test_renaming_export_preserves_explicit_alias(self, lsp):
+        from .test_rename import apply_edits, edits_for
+
+        exported = "export let original() -> number = { 1 }\n"
+        imported = 'import { original as local } from "./types"\nlet result = local()\n'
+        open_doc(lsp, URI_A, exported)
+        open_doc(lsp, URI_B, imported)
+        line, col = at(exported, "original")
+        response = lsp.rename(URI_A, line, col, "renamed")
+        assert apply_edits(exported, edits_for(response, URI_A)) == exported.replace("original", "renamed")
+        assert apply_edits(imported, edits_for(response, URI_B)) == imported.replace("original", "renamed")
+
+    def test_renaming_alias_is_local_to_importer(self, lsp):
+        from .test_rename import apply_edits, edits_for
+
+        exported = "export let original() -> number = { 1 }\n"
+        imported = 'import { original as local } from "./types"\nlet result = local()\n'
+        open_doc(lsp, URI_A, exported)
+        open_doc(lsp, URI_B, imported)
+        line, col = at(imported, "local", nth=1)
+        response = lsp.rename(URI_B, line, col, "alias")
+        assert edits_for(response, URI_A) == []
+        assert apply_edits(imported, edits_for(response, URI_B)) == imported.replace("local", "alias")
+
+    def test_renaming_original_import_token_preserves_alias(self, lsp):
+        from .test_rename import apply_edits, edits_for
+
+        exported = "export let original() -> number = { 1 }\n"
+        imported = 'import { original as local } from "./types"\nlet result = local()\n'
+        open_doc(lsp, URI_A, exported)
+        open_doc(lsp, URI_B, imported)
+        line, col = at(imported, "original")
+        response = lsp.rename(URI_B, line, col, "renamed")
+        assert apply_edits(exported, edits_for(response, URI_A)) == exported.replace("original", "renamed")
+        assert apply_edits(imported, edits_for(response, URI_B)) == imported.replace("original", "renamed")
+
+    def test_importers_of_different_same_named_exports_are_separate(self, lsp):
+        source = "export let shared() -> number = { 1 }\n"
+        importer = 'import { shared } from "./types"\nlet result = shared()\n'
+        other_uri = "file:///tmp/other.fl"
+        other_main_uri = "file:///tmp/other_main.fl"
+        open_doc(lsp, URI_A, source)
+        open_doc(lsp, other_uri, source)
+        open_doc(lsp, URI_B, importer)
+        open_doc(lsp, other_main_uri, importer.replace("./types", "./other"))
+        line, col = at(importer, "shared", nth=1)
+        refs = result_list(lsp.references(URI_B, line, col))
+        assert len(refs) == 3
+        assert {ref["uri"] for ref in refs} == {URI_A, URI_B}
+        changes = lsp.rename(URI_B, line, col, "renamed")["result"]["changes"]
+        assert set(changes) == {URI_A, URI_B}
+
+    def test_unresolved_export_does_not_rename_alias(self, lsp):
+        source = 'import { missing as local } from "./absent"\nlet result = local()\n'
+        open_doc(lsp, URI_B, source)
+        line, col = at(source, "missing")
+        assert lsp.rename(URI_B, line, col, "renamed")["result"] is None

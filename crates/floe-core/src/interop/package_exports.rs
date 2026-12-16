@@ -310,7 +310,7 @@ fn probe_target(pkg_dir: &Path, target: &ExportsTarget) -> Option<PathBuf> {
     }
 
     // The map named a directory, so read the index declaration file in it.
-    // tsgo refuses a directory target; issue #1466 owns that difference.
+    // tsrs refuses a directory target; issue #1466 owns that difference.
     let dir = probe_dir(pkg_dir, pkg_dir, relative)?;
 
     probe_dts_extensions(pkg_dir, &dir, "index", DTS_EXTENSIONS[0])
@@ -773,7 +773,7 @@ mod tests {
         );
     }
 
-    /// tsgo disagrees with this test. Node and TypeScript both refuse an
+    /// tsrs disagrees with this test. Node and TypeScript both refuse an
     /// `exports` target that names a directory, and report the specifier as
     /// unresolved. This resolver accepts it. Issue #1466 owns that decision,
     /// so read this test as a record of today's behavior, not as a
@@ -921,7 +921,7 @@ mod tests {
 
     /// The shape of `firebase@8.10.1`. The package declares no `exports`,
     /// `firebase/app/package.json` says `"typings": "../index.d.ts"`, and
-    /// `firebase/app/index.d.ts` does not exist. tsgo resolves
+    /// `firebase/app/index.d.ts` does not exist. tsrs resolves
     /// `firebase/app` to `firebase/index.d.ts`.
     #[test]
     fn a_subpath_directory_manifest_points_the_resolver_back_up_the_package() {
@@ -950,7 +950,7 @@ mod tests {
 
     /// The shape of `date-fns@2.30.0`. `date-fns/addMonths/` holds both a
     /// `package.json` with `"typings": "../typings.d.ts"` and an
-    /// `index.d.ts`. tsgo reads the manifest first and picks
+    /// `index.d.ts`. tsrs reads the manifest first and picks
     /// `date-fns/typings.d.ts`.
     #[test]
     fn a_subpath_directory_manifest_wins_over_the_index_file_beside_it() {
@@ -998,7 +998,7 @@ mod tests {
 
     // ── field precedence ───────────────────────────────────────
 
-    /// `exports` outranks a top-level `types`, which is what tsgo does. This
+    /// `exports` outranks a top-level `types`, which is what tsrs does. This
     /// changed the resolved file for `vue`, `tslib`, `entities` and others.
     #[test]
     fn an_exports_map_outranks_a_top_level_types_field() {

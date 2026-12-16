@@ -41,7 +41,9 @@ fn compile(source: &str) -> String {
         &HashMap::new(),
     );
 
-    Codegen::new().generate(&typed).code
+    Codegen::new()
+        .generate_mapped(&typed, std::path::Path::new("parse.fl"), source)
+        .code
 }
 
 /// Run one TypeScript program with Node and return its standard output.
@@ -157,20 +159,46 @@ fn parse_refuses_a_value_that_is_not_a_tuple() {
     );
 }
 
-#[test]
-fn parse_refuses_a_value_that_is_not_a_function() {
-    let output = compile_and_run(
-        "typealias Handler = (a: number) -> number\n\
-         \n\
-         export let parseHandler(raw: unknown) -> Result<Handler, Error> = { parse<Handler>(raw) }\n",
-        "console.log(parseHandler((a: number) => a).ok);\n\
-         console.log(parseHandler(\"nope\").ok);\n",
-    );
+mod finite_record_validation {
+    use super::*;
 
-    assert_eq!(
-        output, "true\nfalse\n",
-        "parse<Handler> must accept a function and refuse a string, got: {output}"
-    );
+    #[test]
+    fn own_nested_fields_and_shared_subtrees_are_checked_in_call_and_pipe() {
+        let output = compile_and_run(
+            r#"
+type Row = { id: number, label: Option<string> }
+type User = { left: Row, right: Row }
+export let direct(raw: unknown) = { parse<User>(raw) }
+export let piped(raw: unknown) = { raw |> parse<User> }
+"#,
+            r#"
+const row = { id: 1 };
+const inherited = Object.create({ id: 1 });
+const cycle: any = {}; cycle.left = cycle; cycle.right = row;
+const inputs = [{left:row,right:row}, {left:inherited,right:row}, {left:{id:1,label:2},right:row}, cycle, [], null];
+console.log(JSON.stringify(inputs.map(value => [direct(value).ok, piped(value).ok])));
+"#,
+        );
+        assert_eq!(
+            output.trim(),
+            "[[true,true],[false,false],[false,false],[false,false],[false,false],[false,false]]"
+        );
+    }
+
+    #[test]
+    fn literal_membership_and_tuple_positions_are_exact() {
+        let output = compile_and_run(
+            r#"
+typealias Method = OneOf<"GET", "POST">
+typealias Pair = (Method, Array<number>)
+export let decode(raw: unknown) = { parse<Pair>(raw) }
+"#,
+            r#"
+console.log(JSON.stringify([["GET",[1]],["POST",[]],["PATCH",[]],["GET",["1"]],["GET"],["GET",[],0]].map(value => decode(value).ok)));
+"#,
+        );
+        assert_eq!(output.trim(), "[true,true,false,false,false,false]");
+    }
 }
 
 #[test]

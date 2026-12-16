@@ -127,6 +127,15 @@ let saveTodo(text: string, id: string) -> Result<Todo, AppError> = {
 
 ## Option
 
+`None` compiles to `undefined`. Both `null` and `undefined` from TypeScript mean
+absence. Floe passes `null` to parameters that accept `null` but not `undefined`.
+
+`Some(x)` and `Value(x)` compile to `x`. Their payload must be distinguishable from
+absence. For example, `Some(None)`, `Some(())` and `Value(Clear)` are errors, even
+without annotations. Wrap the payload in a record or use a tagged union to
+preserve those states. For partial updates, use `Settable<string>`: `Unchanged`
+omits the field, `Clear` writes `null` and `Value("")` writes an empty string.
+
 ```floe
 let findUser(id: string) -> Option<User> = {
   match users |> find(.id == id) {

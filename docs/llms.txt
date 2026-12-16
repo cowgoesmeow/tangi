@@ -401,6 +401,9 @@ let loadProfile(id: string) -> Result<Profile, Error> = {
 }
 
 // Option<T> replaces null/undefined
+// None emits undefined; null and undefined both match None. Some(x) and Value(x) erase to x.
+// Don't nest Option or Settable directly or use unit, unknown or unconstrained generic payloads.
+// Use a tagged union or wrap the payload in a record instead.
 type User = {
     name: string,
     nickname: Option<string>,
@@ -506,8 +509,10 @@ let point = raw |> parse<{ x: number, y: number }>?
 // parse<T> returns Result<T, Error> — validates unknown data matches the type
 // parse<T> resolves a `typealias` and an `opaque type` before it checks, so
 // `typealias Id = string` validates as a string, not as an object
-// E058: `T` cannot be a type parameter. The check runs inside the generic
-// function and cannot know what `T` is, so it would accept every value:
+// Records (including nominal): validate own fields recursively; extra fields allowed.
+// An absent Option field is None. OneOf checks exact membership. No coercion.
+// E001: recursive aliases. E058: no finite validator (recursive schemas,
+// function signatures, promises, tagged sums or unresolved type parameters):
 //   let pGen<T>(raw: unknown) -> Result<T, Error> = { parse<T>(raw) }  // E058
 
 // mock<T> — compiler built-in for test data generation
@@ -1016,17 +1021,31 @@ blocks, not object literals.
 ## CLI Commands
 
 ```bash
-floe build src/              # compile .fl files to TypeScript
+floe build src/              # compilation errors exit nonzero without replacing previous output
 floe build src/ --out-dir dist/  # specify output directory
+floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/src/; include reachable local TS
+floe build src/ --backend oxc  # explicit spelling of the sole default TS/TSX target
+floe build --module-json src/main.fl  # checked TS/TSX + inline map and dependency paths, no writes
 floe check src/              # type-check without generating output
-floe fmt src/                # format .fl files in place
+floe fmt src/                # preserves comments; editor formatting requires stable, token-preserving output
 floe fmt --check src/        # check formatting without modifying (CI)
 floe test src/               # run inline test blocks
-floe watch src/              # watch and recompile on change
+floe watch src/              # rebuild scope on source, config, declaration or Bun lock changes
 floe init                    # scaffold a new project in current directory
 floe init my-app             # scaffold in a new directory
 floe lsp                     # start language server (used by editors)
 ```
+
+All file builds use the checked Oxc TypeScript/TSX target, without `@ts-nocheck`.
+`--backend legacy` is not supported; unsupported lowering reports a diagnostic,
+never a fallback. Native Floe checking defines exports; embedded TSRS checks
+generated bodies and emits authoritative `.d.fl.ts` (or deployment `.d.ts`)
+declarations. No external `tsrs` or `tsgo` executable is required.
+Bundler output includes inline expression source maps to `.fl`; deployment
+`.js.map` files compose JavaScript and Floe mappings. Bun, Vite and esbuild use
+the same checked target through `--module-json`, which writes no declarations
+or build files. Run `floe build` separately for declarations. Watch uses the
+same build and declaration path, retaining the last successful output on error.
 
 ## Key Rules
 
@@ -1034,9 +1053,9 @@ floe lsp                     # start language server (used by editors)
 2. **Exported functions must have explicit return types** with `->`
 3. **match is exhaustive** — all variants must be handled
 4. **`?` only works** inside functions returning `Result` or `Option`; **`|> await` requires** return type `Promise<T>` (or `async let`)
-5. **`==` is structural equality** — only between same types
-6. **No bracket indexing** — use `Map.get(map, key)` for maps, `Record.get(obj, key)` for plain-object records, `Array.get(arr, i)` for arrays (all return `Option<T>`). `obj[key]` is not valid Floe syntax
-7. **npm imports are untrusted by default** — calls auto-wrap in `Result<T, Error>`; use `import trusted` for safe imports. A package that is **not installed** is an error (**E013**) on every path: `floe check`, `floe build` and the editor. A package that is installed but ships no declarations only warns (**W004**), and so does a Node builtin (`node:fs`, `fs`) with no `@types/node`
+5. **`==` is structural equality** — only between same types. `null` and `undefined` both mean `None` for Option, not for Settable.
+6. **No bracket indexing** — use `Map.get(map, key)` for maps, `Record.get(obj, key)` for plain-object records, `Array.at(arr, i)` for arrays (all return `Option<T>`). `obj[key]` is not valid Floe syntax
+7. **npm imports are untrusted by default** — calls auto-wrap in `Result<T, Error>`. `import trusted` changes error handling, not type checking. Missing package: **E013**. Native direct calls require declarations (including `@types/node` for Node); overloads and generic results are resolved per call. Validate `any` or `unknown` in a typed wrapper (**E059**). Compatibility-only calls may still warn **W004**. A destructured `error` field is not necessarily an `Error`; validate unknown values with `parse<{ message: string }>` before reading `.message`.
 8. **`self` is explicit** in for blocks — no implicit `this`
 9. **No mutation** of function parameters
 10. **Unused variables/imports are compile errors** (prefix with `_` to suppress)
@@ -1045,5 +1064,5 @@ floe lsp                     # start language server (used by editors)
 13. **Implicit returns** — last expression in a block is the return value; no `return` keyword
 14. **Blank line before final expression** — `floe fmt` inserts a blank line before the last expression in multi-statement blocks (2+ statements) to visually separate the return value
 15. **Call argument rules** — positional must precede named; named may be in any order (reordered at compile time); every required param must be covered; no slot can be covered twice; defaulted params must be passed by name, not positionally
-16. **No array destructure in `let`** — `[a, b]` is a parse error in a `let` binding because it would lie about runtime length on arrays and hide the shape on tuples. Tuples: `let (a, b) = pair`. Arrays: `Array.get(arr, i)` (returns `Option<T>`) or `match arr { [a, b, ..] -> ..., _ -> ... }`. `useState(0)` returns a tuple, so `let (count, setCount) = useState(0)`
+16. **No array destructure in `let`** — `[a, b]` is a parse error in a `let` binding because it would lie about runtime length on arrays and hide the shape on tuples. Tuples: `let (a, b) = pair`. Arrays: `Array.at(arr, i)` (returns `Option<T>`) or `match arr { [a, b, ..] -> ..., _ -> ... }`. `useState(0)` returns a tuple, so `let (count, setCount) = useState(0)`
 17. **`__` is Floe's fingerprint in emitted TypeScript** — tagged-union discriminators compile to `__tag`, for-block methods mangle to `Type__method`. User records are free to use a plain `tag` field without colliding

@@ -1,0 +1,4 @@
+[install]
+linker = "hoisted"
+# Match the seven-day dependency cooldown in Dependabot.
+minimumReleaseAge = 604800

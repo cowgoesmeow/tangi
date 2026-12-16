@@ -1,7 +1,6 @@
 import {
-  compileFloe,
+  compileModule,
   findProjectRoot,
-  readCompiledOutput,
   type FloeOptions,
 } from "@floeorg/core";
 import { existsSync } from "node:fs";
@@ -15,9 +14,7 @@ const JS_TS_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"] as const
 /**
  * esbuild plugin for Floe.
  *
- * Resolves extensionless relative imports to `.fl` sources and serves the
- * compiled TypeScript from the project's `.floe/` mirror when it exists,
- * falling back to an on-demand `floe build` invocation otherwise.
+ * Resolves relative Floe imports and watches their dependency closure.
  *
  * Works under wrangler, Bun's bundler, tsup, electron-forge, and raw esbuild —
  * any bundler that accepts an esbuild plugin.
@@ -35,8 +32,6 @@ const JS_TS_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"] as const
  * ```
  */
 export default function floe(options: FloeOptions = {}): Plugin {
-  const compiler = options.compiler ?? "floe";
-
   return {
     name: "floe",
     setup(build) {
@@ -69,28 +64,9 @@ export default function floe(options: FloeOptions = {}): Plugin {
         }
       });
 
-      build.onLoad({ filter: /\.fl$/ }, (args) => {
-        const resolveDir = dirname(args.path);
-        const projectRoot = findRoot(args.path);
-        const cached = readCompiledOutput(args.path, projectRoot);
-        if (cached !== null) {
-          return { contents: cached, loader: "ts", resolveDir };
-        }
-
-        try {
-          const { code } = compileFloe(compiler, args.path);
-          return { contents: code, loader: "ts", resolveDir };
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          return {
-            errors: [
-              {
-                text: `Floe compilation failed for ${args.path}`,
-                detail: message,
-              },
-            ],
-          };
-        }
+      build.onLoad({ filter: /\.fl$/ }, async (args) => {
+        const { code, dependencies } = await compileModule(args.path, findRoot(args.path), options);
+        return { contents: code, loader: "tsx", resolveDir: dirname(args.path), watchFiles: dependencies };
       });
     },
   };

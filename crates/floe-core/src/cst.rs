@@ -43,11 +43,17 @@ pub enum CstErrorKind {
     General,
 }
 
+// Bound both recursive descent and left-deep trees built by iterative loops.
+pub(crate) const NESTING_LIMIT: usize = 48;
+
 /// CST parser: builds a lossless green tree from a token stream (including trivia).
 pub struct CstParser<'src> {
     source: &'src str,
     tokens: Vec<Token>,
     pos: usize,
+    depth: usize,
+    height: usize,
+    overflow: Option<Span>,
     builder: rowan::GreenNodeBuilder<'static>,
     errors: Vec<CstError>,
     /// When set, `(T, U) => V` stops being parsed as a function-type at the
@@ -67,6 +73,9 @@ impl<'src> CstParser<'src> {
             source,
             tokens,
             pos: 0,
+            depth: 0,
+            height: 0,
+            overflow: None,
             builder: rowan::GreenNodeBuilder::new(),
             errors: Vec::new(),
             suppress_function_type: false,
@@ -96,6 +105,21 @@ impl<'src> CstParser<'src> {
         }
 
         self.builder.finish_node();
+        if let Some(span) = self.overflow {
+            // Lossy editor parses must not descend into the rejected tree either.
+            let mut builder = rowan::GreenNodeBuilder::new();
+            builder.start_node(SyntaxKind::PROGRAM.into());
+            builder.token(SyntaxKind::ERROR.into(), self.source);
+            builder.finish_node();
+            return Parse {
+                green_node: builder.finish(),
+                errors: vec![CstError {
+                    message: format!("syntax nesting limit exceeded ({NESTING_LIMIT})"),
+                    span,
+                    kind: CstErrorKind::General,
+                }],
+            };
+        }
         Parse {
             green_node: self.builder.finish(),
             errors: self.errors,
@@ -103,6 +127,39 @@ impl<'src> CstParser<'src> {
     }
 
     // ── Helpers ──────────────────────────────────────────────────
+
+    fn nested(&mut self, parse: fn(&mut Self)) {
+        if self.depth == NESTING_LIMIT {
+            self.stop_at_limit();
+            return;
+        }
+        self.depth += 1;
+        self.branch(parse);
+        self.depth -= 1;
+    }
+
+    fn stop_at_limit(&mut self) {
+        if self.overflow.is_none() {
+            self.overflow = Some(self.current_span());
+            self.pos = self.tokens.len();
+        }
+    }
+
+    // Independent siblings share the budget, but a new operator wraps both
+    // subtrees, including chains inside parentheses and tighter precedence levels.
+    fn branch(&mut self, parse: fn(&mut Self)) {
+        let sibling = self.height;
+        self.height = self.depth;
+        parse(self);
+        self.height = self.height.max(sibling);
+    }
+
+    fn extend_chain(&mut self) {
+        self.height += 1;
+        if self.height > NESTING_LIMIT {
+            self.stop_at_limit();
+        }
+    }
 
     fn current_kind(&self) -> Option<TokenKind> {
         self.tokens.get(self.pos).map(|t| t.kind.clone())
@@ -632,6 +689,10 @@ impl<'src> CstParser<'src> {
     fn bump(&mut self) {
         if self.pos < self.tokens.len() {
             let token = &self.tokens[self.pos];
+            if matches!(token.kind, TokenKind::NestingLimit) {
+                self.stop_at_limit();
+                return;
+            }
             let syntax_kind = token_kind_to_syntax(&token.kind);
             let text = &self.source[token.span.start..token.span.end];
             self.builder.token(syntax_kind.into(), text);
@@ -765,6 +826,14 @@ mod tests {
         CstParser::new(source, tokens).parse()
     }
 
+    #[test]
+    fn excessive_nesting_retains_source_without_cascading_errors() {
+        let source = format!("let x = {}1", "(".repeat(4096));
+        let parse = cst_parse(&source);
+        assert_eq!(parse.syntax().text().to_string(), source);
+        assert_eq!(parse.errors.len(), 1);
+        assert!(parse.errors[0].message.contains("nesting limit"));
+    }
     /// Helper: assert the CST text round-trips exactly.
     fn assert_lossless(source: &str) {
         let parse = cst_parse(source);

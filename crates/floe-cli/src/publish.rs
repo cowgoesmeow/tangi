@@ -1,0 +1,470 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
+
+const MANIFEST: &str = ".floe-manifest.json";
+
+#[derive(Clone)]
+struct Entry {
+    scope: PathBuf,
+    fingerprint: String,
+}
+
+fn relative(path: &Path, empty: bool) -> Result<()> {
+    if (!empty && path.as_os_str().is_empty())
+        || path
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_)))
+        || path.to_str().is_none()
+    {
+        bail!("invalid relative output path: {}", path.display());
+    }
+    if path
+        .to_str()
+        .is_some_and(|s| s.split('/').any(|part| part == "." || part == ".."))
+    {
+        bail!("output path must be normalized: {}", path.display());
+    }
+    if path
+        .components()
+        .next()
+        .is_some_and(|c| c.as_os_str() == MANIFEST)
+        || path.components().any(|c| {
+            c.as_os_str()
+                .to_string_lossy()
+                .starts_with(".floe-publish-")
+        })
+    {
+        bail!("reserved output path: {}", path.display());
+    }
+    Ok(())
+}
+
+// Check every component, not only the leaf: a symlinked parent also escapes root.
+fn inspect(path: &Path) -> Result<()> {
+    let mut prefix = PathBuf::new();
+    for component in path.components() {
+        prefix.push(component.as_os_str());
+        match fs::symlink_metadata(&prefix) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                bail!("refusing symlink output: {}", prefix.display());
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
+fn fingerprint(bytes: &[u8]) -> String {
+    // Fixed FNV-1a, independent of process hash seeds and map iteration order.
+    let hash = bytes.iter().fold(0xcbf29ce484222325u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3)
+    });
+    format!("{}:{hash:016x}", bytes.len())
+}
+
+fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
+    let path = root.join(MANIFEST);
+    inspect(&path)?;
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let value: Value = serde_json::from_slice(&bytes).context("invalid Floe output manifest")?;
+    let object = value.as_object().context("invalid Floe output manifest")?;
+    if object.len() != 2 || object.get("version") != Some(&json!(1)) {
+        bail!("unsupported Floe output manifest");
+    }
+    let entries = object
+        .get("files")
+        .and_then(Value::as_object)
+        .context("invalid manifest files")?;
+    let mut result = BTreeMap::new();
+    for (name, value) in entries {
+        let path = PathBuf::from(name);
+        relative(&path, false)?;
+        let entry = value.as_object().context("invalid manifest entry")?;
+        if entry.len() != 2 {
+            bail!("invalid manifest entry");
+        }
+        let scope = PathBuf::from(
+            entry
+                .get("scope")
+                .and_then(Value::as_str)
+                .context("invalid manifest scope")?,
+        );
+        relative(&scope, true)?;
+        let fingerprint = entry
+            .get("fingerprint")
+            .and_then(Value::as_str)
+            .context("invalid manifest fingerprint")?
+            .to_owned();
+        let valid_fingerprint = fingerprint.split_once(':').is_some_and(|(length, hash)| {
+            length.parse::<usize>().is_ok()
+                && hash.len() == 16
+                && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+        });
+        if !valid_fingerprint {
+            bail!("invalid manifest fingerprint");
+        }
+        let target = root.join(&path);
+        inspect(&target)?;
+        match fs::read(&target) {
+            Ok(bytes) if fingerprint != self::fingerprint(&bytes) => {
+                bail!("owned output was modified: {}", target.display())
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        result.insert(path, Entry { scope, fingerprint });
+    }
+    Ok(result)
+}
+
+pub(super) fn generated_paths(root: &Path) -> Result<impl Iterator<Item = PathBuf> + '_> {
+    Ok(read_manifest(root)?.into_keys().map(|path| root.join(path)))
+}
+
+fn in_scope(path: &Path, owner: &Path, scope: &Path) -> bool {
+    if owner == scope || owner.starts_with(scope) {
+        return true;
+    }
+    // A file build can supersede outputs previously produced by its directory.
+    if matches!(
+        scope.extension().and_then(|s| s.to_str()),
+        Some("fl" | "ts" | "tsx")
+    ) {
+        let stem = scope.with_extension("");
+        return ["ts", "tsx", "d.fl.ts", "js", "js.map", "d.ts"]
+            .iter()
+            .any(|extension| {
+                let mut output = stem.as_os_str().to_os_string();
+                output.push(".");
+                output.push(extension);
+                path == Path::new(&output)
+            });
+    }
+    path.starts_with(scope)
+}
+
+fn prepare_manifest(
+    root: &Path,
+    scope: &Path,
+    old: &BTreeMap<PathBuf, Entry>,
+    artifacts: &BTreeMap<PathBuf, String>,
+) -> Result<BTreeMap<PathBuf, Entry>> {
+    for path in artifacts.keys() {
+        relative(path, false)?;
+        let target = root.join(path);
+        inspect(&target)?;
+        if target.exists() && !old.contains_key(path) {
+            bail!(
+                "output would overwrite a non-owned file: {}",
+                path.display()
+            );
+        }
+        if path
+            .ancestors()
+            .skip(1)
+            .any(|parent| artifacts.contains_key(parent))
+        {
+            bail!("conflicting output paths: {}", path.display());
+        }
+    }
+    let mut next = old.clone();
+    next.retain(|path, entry| !in_scope(path, &entry.scope, scope));
+    for (path, content) in artifacts {
+        next.insert(
+            path.clone(),
+            Entry {
+                scope: scope.to_path_buf(),
+                fingerprint: fingerprint(content.as_bytes()),
+            },
+        );
+    }
+    Ok(next)
+}
+
+fn encode_manifest(next: &BTreeMap<PathBuf, Entry>) -> Result<Vec<u8>> {
+    let mut files = serde_json::Map::new();
+    for (path, entry) in next {
+        let name = path.to_str().context("non-UTF8 output path")?;
+        files.insert(
+            name.to_owned(),
+            json!({"scope":entry.scope,"fingerprint":entry.fingerprint}),
+        );
+    }
+    Ok(serde_json::to_vec_pretty(
+        &json!({"version": 1, "files": files}),
+    )?)
+}
+
+/// Publish a complete build scope without taking ownership of pre-existing files.
+/// All validation and staging precedes the first replacement. Backups remain on
+/// the same filesystem until the manifest commit succeeds.
+pub(super) fn publish(
+    root: &Path,
+    scope: &Path,
+    artifacts: BTreeMap<PathBuf, String>,
+) -> Result<()> {
+    if !root.is_absolute() {
+        bail!("output root must be absolute");
+    }
+    if root
+        .components()
+        .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    {
+        bail!("output root must be normalized");
+    }
+    relative(scope, true)?;
+    inspect(root)?;
+    fs::create_dir_all(root)?;
+    #[cfg(unix)]
+    let _lock = {
+        let directory = fs::File::open(root)?;
+        directory.lock()?;
+        directory
+    };
+    let old = read_manifest(root)?;
+    let next = prepare_manifest(root, scope, &old, &artifacts)?;
+    let manifest = encode_manifest(&next)?;
+    let staging = tempfile::Builder::new()
+        .prefix(".floe-publish-")
+        .tempdir_in(root)?;
+    let fresh = staging.path().join("fresh");
+    let backup = staging.path().join("backup");
+    fs::create_dir(&fresh)?;
+    fs::create_dir(&backup)?;
+    for (index, content) in artifacts.values().enumerate() {
+        fs::write(fresh.join(index.to_string()), content)?;
+    }
+    fs::write(fresh.join("manifest"), manifest)?;
+    let affected: BTreeSet<PathBuf> = old
+        .keys()
+        .filter(|path| !next.contains_key(*path))
+        .chain(artifacts.keys())
+        .cloned()
+        .collect();
+    let mut backups = Vec::new();
+    let mut installed = Vec::new();
+    let mut directories = Vec::new();
+    let transaction = (|| -> Result<()> {
+        for (index, path) in affected.iter().enumerate() {
+            let target = root.join(path);
+            if target.exists() {
+                let saved = backup.join(index.to_string());
+                // Keep the previous file visible until its atomic replacement.
+                fs::hard_link(&target, &saved)?;
+                backups.push((target, saved));
+            }
+        }
+        for (index, path) in artifacts.into_keys().enumerate() {
+            let target = root.join(path);
+            let mut missing = Vec::new();
+            let mut parent = target.parent().context("output has no parent")?;
+            while !parent.exists() {
+                missing.push(parent.to_path_buf());
+                parent = parent.parent().context("missing output root")?;
+            }
+            for directory in missing.into_iter().rev() {
+                fs::create_dir(&directory)?;
+                directories.push(directory);
+            }
+            fs::rename(fresh.join(index.to_string()), &target)?;
+            installed.push(target);
+        }
+        for path in old.keys().filter(|path| !next.contains_key(*path)) {
+            let target = root.join(path);
+            if target.exists() {
+                fs::remove_file(target)?;
+            }
+        }
+        fs::rename(fresh.join("manifest"), root.join(MANIFEST))?;
+        Ok(())
+    })();
+    if let Err(error) = transaction {
+        let rollback = (|| -> Result<()> {
+            for path in installed.iter().rev() {
+                fs::remove_file(path)?;
+            }
+            for path in directories.iter().rev() {
+                fs::remove_dir(path)?;
+            }
+            for (target, saved) in backups.iter().rev() {
+                fs::rename(saved, target)?;
+            }
+            Ok(())
+        })();
+        if let Err(rollback) = rollback {
+            let recovery = staging.keep();
+            bail!(
+                "publish failed: {error}; rollback failed: {rollback}; backups retained at {}",
+                recovery.display()
+            );
+        }
+        return Err(error).context("publishing outputs (previous outputs restored)");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn outputs(files: &[(&str, &str)]) -> BTreeMap<PathBuf, String> {
+        files
+            .iter()
+            .map(|(path, text)| (PathBuf::from(path), (*text).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn overlapping_scopes_prune_without_removing_unrelated_outputs() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        fs::write(root.join("cache"), "keep")?;
+        publish(
+            root,
+            Path::new("src"),
+            outputs(&[
+                ("src/a.ts", "a"),
+                ("src/a.d.fl.ts", "decl"),
+                ("src/b.ts", "b"),
+            ]),
+        )?;
+        publish(root, Path::new("other"), outputs(&[("other/c.js", "c")]))?;
+        publish(root, Path::new("src/a.fl"), outputs(&[("src/a.js", "new")]))?;
+        assert!(!root.join("src/a.ts").exists());
+        assert!(!root.join("src/a.d.fl.ts").exists());
+        assert_eq!(fs::read_to_string(root.join("src/b.ts"))?, "b");
+        publish(root, Path::new("src"), BTreeMap::new())?;
+        assert!(!root.join("src/a.js").exists());
+        assert!(!root.join("src/b.ts").exists());
+        assert_eq!(fs::read_to_string(root.join("other/c.js"))?, "c");
+        assert_eq!(fs::read_to_string(root.join("cache"))?, "keep");
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_non_owned_modified_and_unsafe_outputs_before_pruning() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        publish(root, Path::new(""), outputs(&[("a.js", "old")]))?;
+        fs::write(root.join("manual.js"), "manual")?;
+        for path in [
+            "manual.js",
+            "../escape.js",
+            ".floe-manifest.json",
+            "/absolute.js",
+        ] {
+            assert!(publish(root, Path::new(""), outputs(&[(path, "new")])).is_err());
+            assert_eq!(fs::read_to_string(root.join("a.js"))?, "old");
+        }
+        fs::write(root.join("a.js"), "user edit")?;
+        assert!(publish(root, Path::new(""), BTreeMap::new()).is_err());
+        assert_eq!(fs::read_to_string(root.join("a.js"))?, "user edit");
+        Ok(())
+    }
+
+    #[test]
+    fn late_install_failure_restores_old_files_and_manifest() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        publish(root, Path::new(""), outputs(&[("a.js", "old")]))?;
+        let before = fs::read(root.join(MANIFEST))?;
+        fs::write(root.join("z-blocker"), "keep")?;
+        assert!(
+            publish(
+                root,
+                Path::new(""),
+                outputs(&[("a.js", "new"), ("z-blocker/child.js", "fail")])
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read_to_string(root.join("a.js"))?, "old");
+        assert_eq!(fs::read(root.join(MANIFEST))?, before);
+        assert_eq!(fs::read_to_string(root.join("z-blocker"))?, "keep");
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_manifest_cannot_claim_outside_files() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        fs::write(
+            root.join(MANIFEST),
+            r#"{"version":1,"files":{"../victim":{"scope":"","fingerprint":"0:0"}}}"#,
+        )?;
+        assert!(publish(root, Path::new(""), BTreeMap::new()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn dotted_file_names_and_empty_cwd_builds_prune_deterministically() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        publish(
+            root,
+            Path::new("src"),
+            outputs(&[("src/a.b.ts", "old"), ("src/a.ts", "keep")]),
+        )?;
+        publish(
+            root,
+            Path::new("src/a.b.fl"),
+            outputs(&[("src/a.b.js", "new")]),
+        )?;
+        assert!(!root.join("src/a.b.ts").exists());
+        assert_eq!(fs::read_to_string(root.join("src/a.ts"))?, "keep");
+        let before = fs::read(root.join(MANIFEST))?;
+        publish(
+            root,
+            Path::new("src/a.b.fl"),
+            outputs(&[("src/a.b.js", "new")]),
+        )?;
+        assert_eq!(fs::read(root.join(MANIFEST))?, before);
+        assert!(
+            publish(
+                root,
+                Path::new(""),
+                outputs(&[("x", "file"), ("x/y.js", "child")])
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read(root.join(MANIFEST))?, before);
+        publish(root, Path::new(""), BTreeMap::new())?;
+        assert!(!root.join("src/a.ts").exists());
+        assert!(!root.join("src/a.b.js").exists());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_symlinked_parents_and_manifest() -> Result<()> {
+        use std::os::unix::fs::symlink;
+        let directory = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        symlink(outside.path(), directory.path().join("linked"))?;
+        assert!(
+            publish(
+                directory.path(),
+                Path::new(""),
+                outputs(&[("linked/a.js", "bad")])
+            )
+            .is_err()
+        );
+        symlink(
+            outside.path().join("manifest"),
+            directory.path().join(MANIFEST),
+        )?;
+        assert!(publish(directory.path(), Path::new(""), BTreeMap::new()).is_err());
+        assert!(!outside.path().join("a.js").exists());
+        Ok(())
+    }
+}

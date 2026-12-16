@@ -2,15 +2,13 @@
 title: Vite Plugin
 ---
 
-The [`@floeorg/vite-plugin`](https://www.npmjs.com/package/@floeorg/vite-plugin) package lets Vite transform `.fl` files during development and production builds.
+`@floeorg/vite-plugin` transforms `.fl` files during development and production builds.
+
+Supports Vite 5–8. Vite 8 uses Oxc to lower generated TypeScript and JSX; earlier supported versions use Vite's esbuild transformer.
 
 ## Installation
 
-```bash
-npm install -D @floeorg/vite-plugin
-```
-
-Make sure `floe` is installed and available in your PATH.
+Install the [local Linux packages](./cli/#local-linux-packages) for the CLI, core and Vite plugin. The plugin prefers the project-local `floe` executable before searching PATH.
 
 ## Configuration
 
@@ -30,8 +28,12 @@ export default defineConfig({
 floe({
   // Path to the floe binary (default: "floe")
   compiler: "/usr/local/bin/floe",
+  // Optional Floe project root, relative to Vite's root (or absolute)
+  root: "../",
 })
 ```
+
+By default, the plugin finds the nearest package root starting at Vite's resolved `root`, not the directory where you launched Vite. Set `root` when your Floe project and Vite application have different roots.
 
 ## TypeScript Setup
 
@@ -59,17 +61,17 @@ If you use path aliases (like `#/` or `@/`), also add `.floe/` lookups to your `
 }
 ```
 
-The compiler generates `.d.fl.ts` type declarations in the `.floe/` directory, and `rootDirs` tells TypeScript to treat `src/` and `.floe/src/` as a single merged directory. This lets TypeScript resolve types for imports like `import { Header } from "./header.fl"` automatically, without polluting the source tree with generated files.
+Run `floe build` to generate authoritative `.d.fl.ts` declarations through embedded TSRS in the `.floe/` directory. The plugin's on-demand compilation does not write declarations. `rootDirs` tells TypeScript to treat `src/` and `.floe/src/` as a single merged directory, resolving imports like `import { Header } from "./header.fl"` without generated files in the source tree.
 
 ## How It Works
 
-1. Vite encounters a `.fl` import
-2. The plugin reads pre-compiled output from `.floe/` if `floe watch` is running and the output is fresh
-3. Otherwise, it falls back to calling `floe build --emit-stdout` to compile on-demand
-4. The TypeScript output is passed to Vite's normal pipeline
-5. Hot Module Replacement works automatically
+1. Vite resolves explicit `.fl` imports and extensionless imports, preserving its existing extension priority.
+2. The plugin uses the CLI's checked Oxc TypeScript/TSX target through `--module-json` and forwards diagnostics, including the source filename, to Vite. Unsupported lowering fails without a legacy fallback.
+3. Generated TypeScript is always parsed as TSX and lowered to JavaScript.
+4. Vite composes the Floe and JavaScript source maps for development and production.
+5. Source files and compiler-reported dependencies are watched; changes invalidate affected Floe modules for HMR.
 
-Running `floe watch src/` alongside Vite is optional but recommended -- it avoids per-file process spawns and shares the same `.floe/` output that other tools use.
+Compilation is on demand; running `floe watch` separately is not required. Imports with `?raw` or `?url` retain Vite's normal asset behavior.
 
 ## With React
 
@@ -86,6 +88,8 @@ export default defineConfig({
   ],
 })
 ```
+
+Floe JSX uses React's automatic runtime, so install `react` in the application. Normal Vite HMR applies to Floe files; React Fast Refresh instrumentation of `.fl` files is not provided by this plugin.
 
 ## File Structure
 

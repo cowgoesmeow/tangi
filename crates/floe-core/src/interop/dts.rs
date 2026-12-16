@@ -371,7 +371,7 @@ fn parse_dts_content(content: &str) -> Result<ParseResult, String> {
     }
 
     // Collect generic parameter constraints from function declarations.
-    // When tsgo doesn't resolve generics (e.g. `ResultDate extends Date`),
+    // When tsrs doesn't resolve generics (e.g. `ResultDate extends Date`),
     // the probe output may reference the parameter name instead of the
     // resolved type. Map parameter names to their constraint bounds.
     let mut generic_param_bounds: HashMap<String, TsType> = HashMap::new();
@@ -447,9 +447,10 @@ fn parse_dts_content(content: &str) -> Result<ParseResult, String> {
 
 /// Parse .d.ts exports from a string. Strips `IMPORT_SOURCE_SENTINEL` from any
 /// `import("pkg").X` references so callers see clean identifiers. Use
-/// `parse_dts_exports_with_import_sources` when the caller (e.g. the tsgo
+/// `parse_dts_exports_with_import_sources` when the caller (e.g. the tsrs
 /// probe runner) needs the encoded source to drive cross-module alias
 /// expansion.
+#[cfg(any(feature = "native", test))]
 pub(super) fn parse_dts_exports_from_str(content: &str) -> Result<Vec<DtsExport>, String> {
     let mut exports = parse_dts_content(content).map(|r| r.exports)?;
     for export in &mut exports {
@@ -502,9 +503,10 @@ pub fn parse_dts_exports_for_specifier(
 /// Variant of `parse_dts_exports_from_str` that preserves the
 /// `IMPORT_SOURCE_SENTINEL` encoding. Caller is responsible for either
 /// expanding or stripping the encoding before the types reach the boundary
-/// wrapper. Used by the tsgo probe pipeline so it can resolve cross-module
+/// wrapper. Used by the tsrs probe pipeline so it can resolve cross-module
 /// type alias references (`import("pkg").Handler<E>`) against the owning
 /// module's .d.ts (#1234).
+#[cfg(any(feature = "native", test))]
 pub(super) fn parse_dts_exports_with_import_sources(
     content: &str,
 ) -> Result<Vec<DtsExport>, String> {
@@ -515,7 +517,8 @@ pub(super) fn parse_dts_exports_with_import_sources(
 /// Used to resolve type references like `IssueFilters` that appear in probe output
 /// but aren't exported from the source module. Strips
 /// `IMPORT_SOURCE_SENTINEL` from any `import("pkg").X` references so callers
-/// never see the internal encoding (only the tsgo probe runner wants it).
+/// never see the internal encoding (only the tsrs probe runner wants it).
+#[cfg(any(feature = "native", test))]
 pub(super) fn parse_all_types_from_str(content: &str) -> Result<Vec<DtsExport>, String> {
     let mut types = parse_all_types_raw(content)?;
     for t in &mut types {
@@ -524,6 +527,7 @@ pub(super) fn parse_all_types_from_str(content: &str) -> Result<Vec<DtsExport>, 
     Ok(types)
 }
 
+#[cfg(any(feature = "native", test))]
 fn parse_all_types_raw(content: &str) -> Result<Vec<DtsExport>, String> {
     let allocator = Allocator::default();
     let source_type = SourceType::tsx();
@@ -1026,7 +1030,7 @@ fn declaration_names_a_type(decl: &Declaration<'_>) -> bool {
 
 /// Convert oxc formal parameters to our FunctionParam list.
 fn convert_formal_params(params: &FormalParameters<'_>) -> Vec<FunctionParam> {
-    params
+    let mut result: Vec<_> = params
         .items
         .iter()
         .map(|p| {
@@ -1040,7 +1044,17 @@ fn convert_formal_params(params: &FormalParameters<'_>) -> Vec<FunctionParam> {
                 optional: p.optional,
             }
         })
-        .collect()
+        .collect();
+    if let Some(rest) = &params.rest
+        && let Some(annotation) = &rest.type_annotation
+        && let TsType::Array(element) = convert_oxc_type(&annotation.type_annotation)
+    {
+        result.push(FunctionParam {
+            ty: TsType::Rest(element),
+            optional: true,
+        });
+    }
+    result
 }
 
 /// Convert an oxc function declaration to our TsType::Function.
@@ -1223,7 +1237,7 @@ fn index_signature_kv(idx: &oxc_ast::ast::TSIndexSignature<'_>) -> Option<(TsTyp
 /// Response is an `instanceof` assertion and the narrow literal
 /// information lives on the `TypedResponse<…>` half. Dropping the
 /// Generic would leak the full Response into the checker and erase
-/// the literal status overload that tsgo already resolved.
+/// the literal status overload that tsrs already resolved.
 fn merge_intersection(parts: Vec<TsType>) -> TsType {
     let mut merged_fields: Vec<ObjectField> = Vec::new();
     let mut field_index: HashMap<String, usize> = HashMap::new();
@@ -1261,6 +1275,7 @@ fn intersection_member_rank(ty: &TsType) -> u8 {
         TsType::Generic { .. }
         | TsType::Function { .. }
         | TsType::Array(_)
+        | TsType::Rest(_)
         | TsType::Tuple(_)
         | TsType::Union(_)
         | TsType::IndexedAccess { .. } => 3,
@@ -1326,7 +1341,7 @@ fn resolve_this_in_type(ty: &mut TsType, self_name: &str) {
                 resolve_this_in_type(p, self_name);
             }
         }
-        TsType::Array(inner) => resolve_this_in_type(inner, self_name),
+        TsType::Array(inner) | TsType::Rest(inner) => resolve_this_in_type(inner, self_name),
         TsType::Generic { args, .. } => {
             for a in args {
                 resolve_this_in_type(a, self_name);
@@ -1539,7 +1554,7 @@ macro_rules! convert_shared_type_arms {
             //
             // When a qualifier IS present we encode the source module into
             // the name using a unit-separator sentinel (`\x1F` is not a
-            // valid TS identifier char). A later pass in the tsgo runner
+            // valid TS identifier char). A later pass in the tsrs runner
             // decodes this, parses the referenced module's .d.ts for type
             // aliases, and substitutes function-shaped aliases so lambda
             // hints propagate through cross-module callback signatures
@@ -2055,6 +2070,7 @@ fn process_type_alias(
 /// Function-shaped type alias body + generic params (alias declaration order).
 /// For `type Handler<E> = (c: Context<{ Bindings: E }>) => Response`, `params`
 /// is `["E"]` and `body` is the `TsType::Function` literal.
+#[cfg(any(feature = "native", test))]
 #[derive(Debug, Clone)]
 pub(super) struct TypeAliasDef {
     pub(super) params: Vec<String>,
@@ -2099,7 +2115,7 @@ pub(super) fn strip_import_sentinels(ty: &mut TsType) {
                 strip_import_sentinels(p);
             }
         }
-        TsType::Array(inner) => strip_import_sentinels(inner),
+        TsType::Array(inner) | TsType::Rest(inner) => strip_import_sentinels(inner),
         TsType::Object(fields) => {
             for f in fields {
                 strip_import_sentinels(&mut f.ty);
@@ -2123,6 +2139,7 @@ pub(super) fn strip_import_sentinels(ty: &mut TsType) {
 /// recognise them. Expanding these to their underlying body would strip the
 /// name and defeat helpers like `unwrap_set_state_action` (which peels
 /// `SetStateAction<T>` out of `Dispatch<...>` to produce `(T) -> ()`).
+#[cfg(any(feature = "native", test))]
 const BOUNDARY_RESERVED_ALIASES: &[&str] = &[
     "Array",
     "ReadonlyArray",
@@ -2133,6 +2150,7 @@ const BOUNDARY_RESERVED_ALIASES: &[&str] = &[
     "SetStateAction",
 ];
 
+#[cfg(any(feature = "native", test))]
 fn is_boundary_reserved(name: &str) -> bool {
     BOUNDARY_RESERVED_ALIASES.contains(&name)
 }
@@ -2143,6 +2161,7 @@ fn is_boundary_reserved(name: &str) -> bool {
 /// aliases are in the map — see `collect_function_alias_bodies`. Names on
 /// `BOUNDARY_RESERVED_ALIASES` are left as references so the boundary
 /// wrapper can apply its custom handling.
+#[cfg(any(feature = "native", test))]
 pub(super) fn expand_cross_module_aliases(
     ty: &mut TsType,
     aliases_by_module: &HashMap<String, HashMap<String, TypeAliasDef>>,
@@ -2191,7 +2210,9 @@ pub(super) fn expand_cross_module_aliases(
                 expand_cross_module_aliases(p, aliases_by_module, depth + 1);
             }
         }
-        TsType::Array(inner) => expand_cross_module_aliases(inner, aliases_by_module, depth + 1),
+        TsType::Array(inner) | TsType::Rest(inner) => {
+            expand_cross_module_aliases(inner, aliases_by_module, depth + 1)
+        }
         TsType::Object(fields) => {
             for f in fields {
                 expand_cross_module_aliases(&mut f.ty, aliases_by_module, depth + 1);
@@ -2211,8 +2232,9 @@ pub(super) fn expand_cross_module_aliases(
 }
 
 /// Walk a TsType and collect every unique module referenced via the
-/// `IMPORT_SOURCE_SENTINEL` encoding. Used by the tsgo runner to decide which
+/// `IMPORT_SOURCE_SENTINEL` encoding. Used by the tsrs runner to decide which
 /// external .d.ts files need to be parsed for alias expansion.
+#[cfg(any(feature = "native", test))]
 pub(super) fn collect_referenced_modules(ty: &TsType, out: &mut HashSet<String>) {
     match ty {
         TsType::Named(name) => {
@@ -2233,7 +2255,7 @@ pub(super) fn collect_referenced_modules(ty: &TsType, out: &mut HashSet<String>)
                 collect_referenced_modules(p, out);
             }
         }
-        TsType::Array(inner) => collect_referenced_modules(inner, out),
+        TsType::Array(inner) | TsType::Rest(inner) => collect_referenced_modules(inner, out),
         TsType::Object(fields) => {
             for f in fields {
                 collect_referenced_modules(&f.ty, out);
@@ -2255,6 +2277,7 @@ pub(super) fn collect_referenced_modules(ty: &TsType, out: &mut HashSet<String>)
 /// Parse a .d.ts file at `path` and return only its function-shaped type
 /// alias definitions, keyed by alias name. Returns an empty map on any
 /// failure — cross-module alias expansion is a best-effort optimisation.
+#[cfg(any(feature = "native", test))]
 pub(super) fn collect_function_aliases_from_file(
     path: &std::path::Path,
 ) -> HashMap<String, TypeAliasDef> {
@@ -2277,6 +2300,7 @@ pub(super) fn collect_function_aliases_from_file(
 /// Recognise aliases whose body is (or is a union containing) a function. Only
 /// these participate in lambda-hint propagation, so we restrict expansion to
 /// them to avoid churning unrelated Foreign references.
+#[cfg(any(feature = "native", test))]
 fn contains_function_shape(ty: &TsType) -> bool {
     match ty {
         TsType::Function { .. } => true,
@@ -2287,6 +2311,7 @@ fn contains_function_shape(ty: &TsType) -> bool {
 
 /// Recurses into `declare namespace` bodies so block-scoped aliases are
 /// collected alongside top-level ones.
+#[cfg(any(feature = "native", test))]
 fn collect_function_alias_bodies(
     stmt: &Statement<'_>,
     aliases: &mut HashMap<String, TypeAliasDef>,
@@ -2327,6 +2352,7 @@ fn collect_function_alias_bodies(
 /// arguments. Used when expanding a generic alias like `Handler<E>` — the
 /// alias body's `E` references are replaced with whatever was passed at the
 /// reference site.
+#[cfg(any(feature = "native", test))]
 fn substitute_type_params(ty: &mut TsType, subst: &HashMap<String, TsType>) {
     match ty {
         TsType::Named(name) => {
@@ -2348,7 +2374,7 @@ fn substitute_type_params(ty: &mut TsType, subst: &HashMap<String, TsType>) {
                 substitute_type_params(p, subst);
             }
         }
-        TsType::Array(inner) => substitute_type_params(inner, subst),
+        TsType::Array(inner) | TsType::Rest(inner) => substitute_type_params(inner, subst),
         TsType::Object(fields) => {
             for f in fields {
                 substitute_type_params(&mut f.ty, subst);
@@ -2387,7 +2413,7 @@ fn resolve_field_type_aliases(ty: &mut TsType, aliases: &HashMap<String, TsType>
                 resolve_field_type_aliases(member, aliases);
             }
         }
-        TsType::Array(inner) => {
+        TsType::Array(inner) | TsType::Rest(inner) => {
             resolve_field_type_aliases(inner, aliases);
         }
         TsType::Object(fields) => {
@@ -2493,7 +2519,7 @@ fn resolve_generic_params(ty: &mut TsType, bounds: &HashMap<String, TsType>) {
                 resolve_generic_params(&mut field.ty, bounds);
             }
         }
-        TsType::Array(inner) => resolve_generic_params(inner, bounds),
+        TsType::Array(inner) | TsType::Rest(inner) => resolve_generic_params(inner, bounds),
         TsType::Union(parts) | TsType::Tuple(parts) => {
             for part in parts {
                 resolve_generic_params(part, bounds);

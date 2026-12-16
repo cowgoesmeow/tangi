@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::checker::Type;
 use crate::parser::ast::{
     ExprId, ForBlock, ItemKind, TypeDef, TypeExprKind, TypedForBlock, TypedProgram, TypedTraitDecl,
     TypedTypeDecl, TypedTypeDef, TypedTypeExpr, file_scope_names,
@@ -11,8 +10,8 @@ use crate::stdlib::StdlibRegistry;
 use crate::type_layout;
 
 use super::super::{
-    CodegenOutput, DEEP_EQUAL_FN, FnShape, GlobalName, checker_agrees, collect_constructor_names,
-    collect_value_used_names, for_block_base_type_name, for_block_fn_name, written_annotation_name,
+    CodegenOutput, DEEP_EQUAL_FN, FnShape, collect_constructor_names, collect_value_used_names,
+    for_block_base_type_name, for_block_fn_name, written_annotation_name,
 };
 
 // ── Runtime codegen constants ───────────────────────────────────
@@ -61,6 +60,8 @@ impl ForBlockFn {
 /// Read-only type metadata collected during the first pass.
 /// Borrowed by the generator — no cloning needed for sub-expressions.
 pub(crate) struct TypeContext {
+    pub resolution: std::sync::Arc<crate::hir::Resolution>,
+    pub lowering: crate::lowering::Lowering,
     pub stdlib: StdlibRegistry,
     /// Every union variant in the file: `variant_name` → (union name, field
     /// names). An empty field list marks a unit variant.
@@ -74,13 +75,6 @@ pub(crate) struct TypeContext {
     pub test_mode: bool,
     pub value_used_names: HashSet<String>,
     pub for_block_fns: HashMap<(String, String), ForBlockFn>,
-    /// Bare-name index into `for_block_fns`: maps `fn_name` → every
-    /// for-block that declares it, in registration order. Two for-blocks
-    /// may declare one method name on different types, and the checker
-    /// picks between them by the receiver, so codegen holds them all and
-    /// picks the same way. Keeping only the first registration made
-    /// codegen answer `A__show` for a call the checker resolved to `B`.
-    pub for_block_fns_by_name: HashMap<String, Vec<ForBlockFn>>,
     pub for_block_type_names: HashSet<String>,
     pub constructor_used_names: HashSet<String>,
     pub trait_decls: HashMap<String, TypedTraitDecl>,
@@ -106,6 +100,8 @@ impl TypeContext {
         test_mode: bool,
     ) -> Self {
         let mut ctx = Self {
+            resolution: program.resolution.clone(),
+            lowering: crate::lowering::Lowering::new(program),
             stdlib: StdlibRegistry::new(),
             variant_info: HashMap::new(),
             type_defs: HashMap::new(),
@@ -115,7 +111,6 @@ impl TypeContext {
             test_mode,
             value_used_names: collect_value_used_names(program),
             for_block_fns: HashMap::new(),
-            for_block_fns_by_name: HashMap::new(),
             for_block_type_names: HashSet::new(),
             constructor_used_names: collect_constructor_names(program),
             trait_decls: HashMap::new(),
@@ -245,35 +240,8 @@ impl TypeContext {
                 shape,
             };
             self.for_block_fns
-                .insert((type_name.clone(), func.name.clone()), entry.clone());
-            self.for_block_fns_by_name
-                .entry(func.name.clone())
-                .or_default()
-                .push(entry);
+                .insert((type_name.clone(), func.name.clone()), entry);
         }
-    }
-
-    /// The for-block function a bare name calls, as the checker resolved it.
-    ///
-    /// `ty` is the type the checker recorded for the name at this use site.
-    /// It picks between two for-blocks that declare one method name, and it
-    /// rejects the map's answer when a local binding shadows the name. An
-    /// undetermined type carries no evidence either way, so the first
-    /// registration answers, which is what an untyped tree needs.
-    pub(super) fn resolved_for_block_fn(&self, name: &str, ty: &Type) -> Option<&ForBlockFn> {
-        let entries = self.for_block_fns_by_name.get(name)?;
-        if ty.is_undetermined() {
-            return entries.first();
-        }
-
-        entries.iter().find(|entry| {
-            checker_agrees(
-                ty,
-                &GlobalName::ForBlockFn {
-                    shape: &entry.shape,
-                },
-            )
-        })
     }
 
     /// Returns true if the name is used as a for-block type prefix but NOT
@@ -333,7 +301,6 @@ pub(crate) struct TypeScriptGenerator<'a> {
     /// the two files carry different items and only one may need the
     /// import.
     pub(super) wrote_jsx_element: bool,
-    pub(super) unwrap_counter: usize,
     /// Types whose `{T}__make` factory has already been emitted, so
     /// subsequent trait-impl for-blocks for the same type don't re-emit it.
     pub(super) emitted_factories: HashSet<String>,
@@ -353,7 +320,6 @@ impl<'a> TypeScriptGenerator<'a> {
             needs_deep_equal: false,
             has_jsx: false,
             wrote_jsx_element: false,
-            unwrap_counter: 0,
             emitted_factories: HashSet::new(),
             diagnostics: Vec::new(),
             reported_unemittable: HashSet::new(),
@@ -361,40 +327,64 @@ impl<'a> TypeScriptGenerator<'a> {
     }
 
     /// Generate TypeScript from a typed Floe program.
-    pub fn generate(&mut self, program: &TypedProgram) -> CodegenOutput {
+    pub fn generate(
+        &mut self,
+        program: &TypedProgram,
+        origin: Option<(&str, &str)>,
+    ) -> CodegenOutput {
+        // Recovery is useful to editors, but no part of an invalid module
+        // (including its public declarations) is a production artifact.
+        if !program.resolution.recovery.is_empty() {
+            for &(id, span) in &program.resolution.recovery {
+                self.report_unemittable(id, span);
+            }
+            return CodegenOutput {
+                code: String::new(),
+                dts: String::new(),
+                has_jsx: false,
+                diagnostics: std::mem::take(&mut self.diagnostics),
+            };
+        }
         // Emit TypeScript interfaces for all traits used as generic bounds
         let interface_doc = self.emit_trait_interfaces();
         let has_interfaces = !matches!(&interface_doc, Document::Vec(v) if v.is_empty());
 
-        let mut docs: Vec<Document> = Vec::new();
-
+        // Emit first: imports and helpers depend on what the bodies used.
+        let items: Vec<_> = program
+            .items
+            .iter()
+            .map(|item| self.emit_item(item))
+            .collect();
+        let mut prefix = Vec::new();
+        if self.needs_deep_equal {
+            prefix.push(deep_equal_doc());
+        }
         if has_interfaces {
-            docs.push(interface_doc);
+            prefix.push(interface_doc);
+            prefix.push(pretty::str("\n"));
         }
-
-        for (i, item) in program.items.iter().enumerate() {
-            if i > 0 || has_interfaces {
-                docs.push(pretty::str("\n"));
+        let prefix = self.with_jsx_import(pretty::concat(prefix));
+        if let Some((name, source)) = origin {
+            let fragments = std::iter::once((program.span, prefix))
+                .chain(program.items.iter().map(|item| item.span).zip(items));
+            return crate::backend::emit(
+                fragments,
+                name,
+                source,
+                self.has_jsx,
+                std::mem::take(&mut self.diagnostics),
+            );
+        }
+        // In-memory lowering snapshots also cover incomplete editor programs.
+        let mut code = Self::doc_to_string(&prefix);
+        for (index, doc) in items.into_iter().enumerate() {
+            if index != 0 {
+                code.push('\n');
             }
-            docs.push(self.emit_item(item));
-            docs.push(pretty::str("\n"));
+            doc.pretty_print_to(PRINT_WIDTH, &mut code)
+                .expect("String cannot fail writes");
+            code.push('\n');
         }
-
-        let main_doc = pretty::concat(docs);
-
-        // Prepend structural equality helper if any == or != was used
-        let with_helpers = if self.needs_deep_equal {
-            pretty::concat([deep_equal_doc(), main_doc])
-        } else {
-            main_doc
-        };
-
-        let final_doc = self.with_jsx_import(with_helpers);
-
-        let mut code = String::new();
-        final_doc
-            .pretty_print_to(PRINT_WIDTH, &mut code)
-            .expect("String as fmt::Write never fails");
 
         // The `.d.ts` declares only the exported items, so it may name
         // `JSX.Element` where the `.ts` does not, or the other way
@@ -514,14 +504,16 @@ fn source_imports_jsx(program: &TypedProgram) -> bool {
 /// The deep-equality helper function, prepended when `==` or `!=` is used.
 fn deep_equal_doc() -> Document {
     pretty::str(format!(
-        "function {DEEP_EQUAL_FN}(a: unknown, b: unknown): boolean {{\n\
-         \x20\x20if (a === b) return true;\n\
-         \x20\x20if (a == null || b == null) return false;\n\
-         \x20\x20if (typeof a !== \"object\" || typeof b !== \"object\") return false;\n\
-         \x20\x20const ka = Object.keys(a as object);\n\
-         \x20\x20const kb = Object.keys(b as object);\n\
-         \x20\x20if (ka.length !== kb.length) return false;\n\
-         \x20\x20return ka.every((k) => {DEEP_EQUAL_FN}((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));\n\
-         }}\n\n"
+        r#"type __FloeEqShape = {{ optional?: boolean; item?: __FloeEqShape; fields?: Record<string, __FloeEqShape> }};
+function {DEEP_EQUAL_FN}(a: unknown, b: unknown, shape?: __FloeEqShape): boolean {{
+  if (a == null || b == null) return a === b || (shape?.optional === true && a == null && b == null);
+  if (typeof a !== "object" || typeof b !== "object") return a === b;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every(k => Object.prototype.hasOwnProperty.call(b, k) &&
+    {DEEP_EQUAL_FN}((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], shape?.item ?? shape?.fields?.[k]));
+}}
+
+"#
     ))
 }

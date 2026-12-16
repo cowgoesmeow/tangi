@@ -7,10 +7,10 @@ title: Your First Project
 Scaffold a React project and add Floe:
 
 ```bash
-npm create vite@latest my-app -- --template react-ts
+bun create vite my-app --template react-ts
 cd my-app
-npm install
-npm install -D @floeorg/vite-plugin
+bun install
+bun add -D @floeorg/vite-plugin
 ```
 
 ### Configure Vite
@@ -73,10 +73,55 @@ function App() {
 ### Run the Dev Server
 
 ```bash
-npm run dev
+bun run dev
 ```
 
 Vite compiles `.fl` files on the fly. HMR works automatically.
+
+## Native Bun Runtime and Bundler
+
+Use the [local Linux packages](../reference/cli/#local-linux-packages) for the CLI, core and `@floeorg/bun-plugin`. Install the matching tarballs together.
+
+For runtime imports, create `preload.ts`:
+
+```typescript
+import { plugin } from "bun"
+import floe from "@floeorg/bun-plugin"
+
+plugin(floe())
+```
+
+Run your application with `bun --preload ./preload.ts src/app.ts`. The preload
+registers the plugin before Bun loads your application's imports.
+
+For bundles, use the same plugin with Bun's native build API:
+
+```typescript
+import floe from "@floeorg/bun-plugin"
+
+const result = await Bun.build({
+  entrypoints: ["./src/app.ts"],
+  outdir: "./dist",
+  target: "bun",
+  plugins: [floe()],
+})
+if (!result.success) throw new AggregateError(result.logs, "Build failed")
+```
+
+Use explicit `import { answer } from "./answer.fl"` from JavaScript or TypeScript
+at runtime. Bun 1.4.5 bypasses runtime plugin hooks for extensionless requests.
+`Bun.build` also supports extensionless imports and prefers native JS/TS siblings.
+Inside Floe, relative imports work with or without the extension.
+
+The nearest `package.json` determines the project root for each Floe source.
+Use `floe({ root: "/path/to/project", compiler: "/path/to/floe" })` to override
+the root or compiler executable. The plugin prefers the local CLI before PATH.
+Compilation errors fail the runtime import or build with compiler diagnostics.
+
+The plugin compiles on each load rather than retaining generated output, so
+repeated `Bun.build` calls see source and dependency edits. Runtime modules still
+follow Bun's module cache: restart the process to reload an already imported
+module. No separate `floe watch` process is needed.
 
 ## Node / Any Runtime (without Vite)
 
@@ -85,7 +130,7 @@ For backend apps, scripts, or non-Vite projects, use `@floeorg/register` to reso
 ### Install
 
 ```bash
-npm install -D @floeorg/register
+bun add -D @floeorg/register
 ```
 
 ### Configure TypeScript
@@ -120,7 +165,7 @@ The `--import @floeorg/register` flag teaches Node how to resolve `.fl` imports.
 
 ```bash
 # Single command (as in the script above)
-npm run dev
+bun run dev
 
 # Or in separate terminals
 floe watch src/              # Terminal 1

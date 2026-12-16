@@ -31,6 +31,24 @@ fn error_fixture(name: &str) -> String {
     get_diagnostics(&format!("{name}.fl"), &source)
 }
 
+#[test]
+fn unknown_trait_points_at_the_original_impl_block() {
+    let source = include_str!("fixtures/errors/trait_unknown.fl");
+    let program = Parser::new(source).parse_program().expect("valid syntax");
+    let diagnostics = Checker::new().check(&program);
+    let mut errors = diagnostics
+        .iter()
+        .filter(|d| d.severity == diagnostic::Severity::Error);
+    let error = errors.next().expect("unknown trait");
+    assert_eq!(error.code.as_deref(), Some("E022"));
+    let start = source.find("impl NonExistentTrait").expect("impl block");
+    assert_eq!(
+        error.span.start..error.span.end,
+        start..source.trim_end().len()
+    );
+    assert!(errors.next().is_none(), "{diagnostics:?}");
+}
+
 // ── Parse Error Snapshots ───────────────────────────────────────
 
 #[test]

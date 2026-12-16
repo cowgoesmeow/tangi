@@ -5,13 +5,10 @@ use super::{
     Document, FloeLsp, is_cursor_on_def_name, offset_to_range, position_to_offset, word_at_offset,
 };
 
-/// Search a single document's symbol index for `word`. When `cursor_offset`
-/// is `Some`, the search is for the document the cursor is in: imports are
-/// resolved to their source files, and the symbol is skipped if the cursor
-/// sits on its own definition name. When `cursor_offset` is `None`, imports
-/// are skipped entirely (we never want to land on someone else's import
-/// rebinding when searching across files).
+/// Search this document's symbol index. Imports resolve to their own module,
+/// never to an unrelated open document with a coincidentally matching name.
 fn find_def_in_doc(
+    documents: &std::collections::HashMap<Url, Document>,
     doc: &Document,
     doc_uri: &Url,
     word: &str,
@@ -20,7 +17,12 @@ fn find_def_in_doc(
     for sym in doc.index.find_by_name(word) {
         if let Some(source_spec) = &sym.import_source {
             if cursor_offset.is_some()
-                && let Some(location) = FloeLsp::resolve_import_location(doc_uri, source_spec, word)
+                && let Some(location) = FloeLsp::resolve_import_location(
+                    documents,
+                    doc_uri,
+                    source_spec,
+                    imported_name(sym, &doc.content),
+                )
             {
                 return Some(location);
             }
@@ -41,6 +43,18 @@ fn find_def_in_doc(
     None
 }
 
+/// Import spans begin with the exported name, before any local `as` alias.
+pub(super) fn imported_name<'a>(sym: &'a super::index::Symbol, source: &'a str) -> &'a str {
+    source
+        .get(sym.start..sym.end)
+        .and_then(|text| {
+            text.split_whitespace()
+                .find(|word| !matches!(*word, "trusted" | "for"))
+        })
+        .filter(|name| name.bytes().all(super::is_word_char))
+        .unwrap_or(&sym.name)
+}
+
 impl FloeLsp {
     pub(super) async fn handle_goto_definition(
         &self,
@@ -58,7 +72,7 @@ impl FloeLsp {
 
         // Check if cursor is on an import path string — go-to-def opens the target file
         if let Some(import_path) = import_path_at_offset(&doc.content, offset)
-            && let Some(location) = Self::resolve_import_path_location(&uri, &import_path)
+            && let Some(location) = Self::resolve_import_path_location(&docs, &uri, &import_path)
         {
             return Ok(Some(GotoDefinitionResponse::Scalar(location)));
         }
@@ -80,17 +94,8 @@ impl FloeLsp {
             })));
         }
 
-        if let Some(location) = find_def_in_doc(doc, &uri, word, Some(offset)) {
+        if let Some(location) = find_def_in_doc(&docs, doc, &uri, word, Some(offset)) {
             return Ok(Some(GotoDefinitionResponse::Scalar(location)));
-        }
-
-        for (other_uri, other_doc) in docs.iter() {
-            if other_uri == &uri {
-                continue;
-            }
-            if let Some(location) = find_def_in_doc(other_doc, other_uri, word, None) {
-                return Ok(Some(GotoDefinitionResponse::Scalar(location)));
-            }
         }
 
         Ok(None)
@@ -128,18 +133,11 @@ pub(super) fn import_path_at_offset(source: &str, offset: usize) -> Option<Strin
     };
     let after_keyword = &line[search_after..];
 
-    // Find opening quote
-    let quote_char;
-    let quote_start;
-    if let Some(pos) = after_keyword.find('"') {
-        quote_char = '"';
-        quote_start = search_after + pos;
-    } else if let Some(pos) = after_keyword.find('\'') {
-        quote_char = '\'';
-        quote_start = search_after + pos;
-    } else {
-        return None;
-    }
+    let (quote_char, pos) = match after_keyword.find('"') {
+        Some(pos) => ('"', pos),
+        None => ('\'', after_keyword.find('\'')?),
+    };
+    let quote_start = search_after + pos;
 
     // Find closing quote
     let after_open = &line[quote_start + 1..];

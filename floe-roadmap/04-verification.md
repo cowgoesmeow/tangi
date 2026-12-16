@@ -2,7 +2,7 @@
 
 ## Test contract
 
-Reuse existing Rust fixtures and CI jobs where possible. Each case declares expected compile result, diagnostic codes/spans (negative cases), optional TS consumer files, expected runtime values and selected target. A test runner should create a clean temp project, compile, validate generated TS with pinned official TypeScript, execute output on Node and optionally Bun, compare structured results, and retain logs on failure. Never treat compiler success alone as proof of semantics. Use spec-defined expected outcomes rather than legacy output for known bugs.
+Reuse existing Rust fixtures and local checks where possible. Each case declares expected compile result, diagnostic codes/spans (negative cases), optional TS consumer files, expected runtime values and selected target. A test runner should create a clean temp project, compile, validate generated TS with pinned official TypeScript, execute output on Node and optionally Bun, compare structured results, and retain logs on failure. Never treat compiler success alone as proof of semantics. Use spec-defined expected outcomes rather than legacy output for known bugs.
 
 | Suite | Minimum cases |
 |---|---|
@@ -22,11 +22,11 @@ Reuse existing Rust fixtures and CI jobs where possible. Each case declares expe
 
 Example semantic fixture (pseudocode; adapt to frozen syntax): a foreign function increments a counter and returns a variant; match against multiple guarded arms; assert counter equals one. For invalid pipe arguments assert a source diagnostic and no emitted deployable output. For async error conversion exercise both immediate throw and rejection, and verify trusted functions do not catch either implicitly.
 
-## CI stages
+## Local verification stages
 
 1. `cargo fmt`, Clippy, Rust tests, existing CLI/LSP/grammar jobs.
 2. Compiler semantic fixtures (positive, negative, runtime); fuzz smoke seeds.
-3. Generated TS check with strict official compiler and no `@ts-nocheck`; ratchet existing legacy baseline separately, require zero for supported new backend.
+3. Check all generated example bodies and new fixtures with strict official TypeScript, no `@ts-nocheck` and zero diagnostics.
 4. TSRS/reference differential suite, version-pinned; test snapshots and virtual files.
 5. Mixed project build and consumer declaration checking; Node and Bun runtime tests.
 6. Clean vs incremental comparison and output containment tests.
@@ -38,16 +38,22 @@ Fail on unexpected diagnostics, wrong output, panic, timeout or empty test selec
 
 Record baseline cold compilation, warm single-file update, foreign query latency, LSP request p50/p95, memory RSS and emitted runtime performance. Use pinned project fixtures, identical hardware and versions, repeat measurements. Initial gate: no unexplained regression greater than 20% on measured critical paths (proposed policy; adjust after baseline). Correctness takes precedence over speed. Fuzz parser/checker/lowering with bounded source sizes and timeouts; retain crash reproducers. Include recursive types, nested generics, pathological patterns and malformed source. Prevent deep recursion crashes with cycle detection or bounded diagnostics.
 
+`bun run verify` includes the [mutation corpus](../crates/floe-core/tests/robustness.rs) with a 30-second timeout. Inputs are limited to 8 KiB. Replay with `timeout 30s cargo test --locked --profile ci -p floe-core --test robustness -- --nocapture --test-threads=1` after building the suite. The last printed mutation identifies a failing case. Keep minimized failures as individual regressions.
+
+For a paired Linux comparison, save the baseline `target/ci/floe` outside the build directory, build the candidate with the same locked profile and Rust flags, then run `taskset -c 3 bun run verify:performance /path/to/baseline` on an idle host (choose an available performance core). The [probe](../scripts/verify-performance.ts) alternates binary order over six pairs. It reports p50/p95 and fails on a median increase over 20%. Foreign latency measures a warm edit through diagnostics for a generic TS call, not just TSRS internals. RSS is the LSP process high-water mark. Do not compare absolute times across hosts or profiles.
+
+For the 19-file mixed graph, run `cargo test --locked --profile ci -p floe-core --test project_state profile_mixed_graph -- --ignored --nocapture` alone. Each of 20 rounds compares one entry’s code including inline map, dependencies and diagnostics with a fresh compiler. Cold starts include project construction; edits reuse a primed TSRS revision. Export changes and deletion reuse syntax, not the foreign session. Config and lockfile changes reopen the project. Timings exclude fixture writes and the clean oracle. Linux VmHWM covers the whole test process, including the oracle.
+
 ## Build and integration spec
 
-Initial supported deployment: ESM, Linux, pinned Node and Bun, npm/pnpm/Bun package installation, existing tsconfig. Target output may be `.ts/.tsx` for migration or `.js/.mjs` plus `.d.ts` for deployment. Compiler and plugins are development dependencies. Prebuilt consumers do not need a compiler. Document any shared runtime helper package/version if introduced. Release binary and native packages must use matching ABI versions and include dependency license notices. Pin exact compiler version in each project; no automatic upgrades.
+Initial supported deployment: ESM, Linux, pinned Node and Bun, Bun package installation, existing tsconfig. Target output may be `.ts/.tsx` for migration or `.js/.mjs` plus `.d.ts` for deployment. Compiler and plugins are development dependencies. Prebuilt consumers do not need a compiler. Document any shared runtime helper package/version if introduced. Release binary and native packages must use matching ABI versions and include dependency license notices. Pin exact compiler version in each project; no automatic upgrades.
 
 Proposed npm/Bun consumer scripts (not implemented commands):
 
 ```json
 {
   "scripts": {
-    "check": "floe check src && tsc --noEmit",
+    "check": "floe check src && bun check --no-script",
     "build": "floe build src --emit js,dts",
     "test": "bun test"
   }
@@ -68,14 +74,17 @@ Each project should have a clean rebuild, rollback to last pinned compiler, gene
 
 ## Personal stable release checklist
 
-- [ ] Supported language subset and ABI documented; unsupported features fail clearly.
-- [ ] Zero known critical semantic bugs in supported subset; all P0 fixtures pass.
-- [ ] Zero generated TS errors without suppression for supported corpus.
-- [ ] Bidirectional TS imports and declarations verified at runtime and compile time.
-- [ ] No stale outputs; clean build deterministic; incremental mode equivalent or disabled.
-- [ ] Source maps and essential editor diagnostics work; unsafe format-on-save disabled if not fixed.
-- [ ] Pinned TSRS/Oxc versions, toolchain and lockfiles; dependency notices and reproducible artifacts.
-- [ ] Two real projects built/tested repeatedly on clean environments; rollback demonstrated.
-- [ ] Release notes state limitations, compatibility matrix and migration instructions.
+- [x] [Supported subset and ABI](../docs/spec/semantics.md) documented; negative fixtures exercise unsupported forms.
+- [x] ABI 1 confirmed: keep erased Option and reject ambiguous payloads. No tagged wire migration.
+- [x] P0 semantic fixtures pass; no known critical semantic issue in the tested subset.
+- [x] Strict TypeScript checks pass without suppression on all four examples.
+- [x] Bidirectional imports and declarations verified at runtime and compile time.
+- [x] Determinism, stale-file pruning, watch invalidation and clean equivalence tested.
+- [x] Source maps and essential editor diagnostics tested; format-on-save remains guarded.
+- [x] TSRS/Oxc, toolchain and lockfiles pinned; notices checked and Linux x64 packs reproducible on the same host.
+- [x] [Both services](TASKS.md#task-22--release-readiness) tested in fresh trees before, during and after rollback.
+- [x] [Release notes](../CHANGELOG.md#unreleased) state limitations, compatibility matrix and migration instructions.
+
+- [x] Local strict Clippy gate: `cargo clippy --locked --profile ci -- -D warnings`.
 
 This is a scoped personal-production release, not a claim of full language conformance or universal ecosystem support.

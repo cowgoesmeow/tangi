@@ -106,7 +106,11 @@ impl Lowerer<'_, '_> {
             }
         }
 
-        Program { items, span }
+        Program {
+            items,
+            span,
+            resolution: Default::default(),
+        }
     }
 
     // ── Template literal lowering ─────────────────────────────────
@@ -226,9 +230,10 @@ impl Lowerer<'_, '_> {
                             current_raw.push('u');
                         }
                     }
-                    c => {
+                    _ => {
                         current_raw.push('\\');
-                        current_raw.push(c as char);
+                        // Reprocess the full scalar at i, not just its first byte.
+                        continue;
                     }
                 }
                 i += 1;
@@ -659,12 +664,10 @@ impl Lowerer<'_, '_> {
             let hex = &rest[1..end];
             let ch = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)?;
             Some((ch, end + 1)) // consume through '}'
-        } else if rest.len() >= 4 {
-            let hex = &rest[..4];
-            let ch = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)?;
-            Some((ch, 4)) // consumed 4 hex digits
         } else {
-            None
+            let hex = rest.get(..4)?;
+            let ch = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)?;
+            Some((ch, 4))
         }
     }
 

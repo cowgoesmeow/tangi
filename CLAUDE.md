@@ -153,9 +153,9 @@ VS Code Marketplace does not accept semver prerelease suffixes like `-alpha.1` â
 
 When Floe hits a stable version (first one will be `1.0.0`), VS Code Marketplace publication resumes automatically â€” the release workflow's `if: !contains(inputs.tag_name, '-')` guard lets stable tags through.
 
-### npm dist-tag handling for prereleases
+### Fork package policy
 
-`npm publish` rejects prerelease versions without an explicit `--tag`. Our release workflow publishes prereleases under the `alpha` dist-tag AND repoints `latest` at the newly-published version, so `npm install @floeorg/X` picks up the alpha instead of the deprecated 0.7.0 that would otherwise occupy `latest`. See `.github/workflows/release.yml` for the logic.
+Use Bun for all JavaScript workspace installs and scripts. The fork builds the integration packages but does not publish them to the npm registry.
 <!-- glb-agent-instructions -->
 ## Task Tracking with glb
 

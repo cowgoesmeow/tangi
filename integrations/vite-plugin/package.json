@@ -1,6 +1,6 @@
 {
   "name": "@floeorg/vite-plugin",
-  "version": "0.1.0-alpha.5",
+  "version": "0.2.0-privfloe.1",
   "description": "Vite plugin for Floe - compile .fl files to TypeScript",
   "type": "module",
   "main": "dist/index.js",
@@ -10,7 +10,7 @@
   ],
   "scripts": {
     "build": "tsc",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "bun run build"
   },
   "keywords": [
     "vite",
@@ -18,9 +18,7 @@
     "floe"
   ],
   "license": "MIT",
-  "publishConfig": {
-    "access": "public"
-  },
+  "private": true,
   "repository": {
     "type": "git",
     "url": "git+https://github.com/floeorg/floe.git",

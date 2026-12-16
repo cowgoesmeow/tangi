@@ -4,6 +4,10 @@ impl<'src> CstParser<'src> {
     // ── JSX ──────────────────────────────────────────────────────
 
     pub(super) fn parse_jsx_element(&mut self) {
+        self.nested(Self::parse_jsx_element_inner);
+    }
+
+    fn parse_jsx_element_inner(&mut self) {
         self.builder.start_node(SyntaxKind::JSX_ELEMENT.into());
         self.expect(&TokenKind::LessThan);
         self.eat_trivia();

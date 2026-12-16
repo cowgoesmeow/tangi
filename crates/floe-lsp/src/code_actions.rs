@@ -12,7 +12,7 @@ impl FloeLsp {
         // "add inferred return type" action existed to unstick the E010
         // "exported function must declare a return type" diagnostic;
         // that diagnostic no longer exists — Floe infers and exports
-        // the return type directly, including narrow tsgo-resolved
+        // the return type directly, including narrow tsrs-resolved
         // shapes that a user couldn't write manually.
         Ok(None)
     }

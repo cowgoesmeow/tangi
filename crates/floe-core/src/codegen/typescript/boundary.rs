@@ -1,0 +1,194 @@
+use crate::parser::ast::{ExprKind, TypedExpr, TypedTypeExpr};
+use crate::pretty::{self, Document};
+
+use super::generator::TypeScriptGenerator;
+
+impl TypeScriptGenerator<'_> {
+    pub(super) fn emit_abi_ref(
+        &mut self,
+        callee: &TypedExpr,
+        type_args: &[TypedTypeExpr],
+        arity: Option<usize>,
+    ) -> Option<Document> {
+        use super::abi::{convert, ty};
+        use crate::interop::TsType;
+        let signature = match &callee.kind {
+            ExprKind::Member { object, field } => {
+                let TsType::Object(fields) = self.ctx.resolution.foreign_types.get(&object.id)?
+                else {
+                    return None;
+                };
+                &fields.iter().find(|f| f.name == *field)?.ty
+            }
+            _ => self.ctx.resolution.foreign_types.get(&callee.id)?,
+        };
+        let TsType::Function {
+            params,
+            return_type,
+        } = signature
+        else {
+            return None;
+        };
+        use super::abi::needs_conversion;
+        // Do not materialize trailing, unsupplied formals. Their types may
+        // include names private to the dependency, and omission needs no work.
+        let params = &params[..arity.unwrap_or(params.len()).min(params.len())];
+        let changed = params.iter().any(|p| p.optional || needs_conversion(&p.ty))
+            || needs_conversion(return_type)
+            || matches!(return_type.as_ref(), TsType::Generic { name, args } if name == "Promise" && args.first().is_some_and(needs_conversion));
+        if !changed {
+            return None;
+        }
+        let tuple = |floe| {
+            format!(
+                "[{}]",
+                params
+                    .iter()
+                    .map(|p| if matches!(p.ty, TsType::Rest(_)) {
+                        format!("...{}", ty(&p.ty, floe))
+                    } else {
+                        format!("({}){}", ty(&p.ty, floe), if p.optional { "?" } else { "" })
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        let wire = params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                if matches!(p.ty, TsType::Rest(_)) {
+                    return format!("...{}", convert(&p.ty, &format!("args.slice({i})"), true));
+                }
+                let value = format!("args[{i}]");
+                if p.optional {
+                    format!(
+                        "({value} == null ? undefined : {})",
+                        convert(&p.ty, &value, true)
+                    )
+                } else {
+                    convert(&p.ty, &value, true)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let minimum = params
+            .iter()
+            .rposition(|p| !p.optional && !matches!(p.ty, TsType::Rest(_)))
+            .map_or(0, |i| i + 1);
+        let result = if let TsType::Generic { name, args } = return_type.as_ref()
+            && name == "Promise"
+            && args.len() == 1
+        {
+            let value = convert(&args[0], "$value", false);
+            format!("fn(...wire).then($value => {value})")
+        } else {
+            convert(return_type, "result", false)
+        };
+        let body = if matches!(return_type.as_ref(), TsType::Generic { name, .. } if name == "Promise")
+        {
+            format!("return {result};")
+        } else {
+            format!("const result = fn(...wire); return {result};")
+        };
+        let trim = if params.iter().any(|p| matches!(p.ty, TsType::Rest(_))) {
+            String::new()
+        } else {
+            format!(
+                "while (wire.length > {minimum} && wire[wire.length - 1] === undefined) wire.pop();"
+            )
+        };
+        let wire_type = tuple(false);
+        let prefix = format!(
+            "((fn: (...args: {wire_type}) => {}) => (...args: {}) => {{ const wire: {wire_type} = [{wire}]; {trim} {body} }})(",
+            ty(return_type, false),
+            tuple(true),
+        );
+        let raw = self.emit_bound_callee(callee, type_args);
+        Some(pretty::concat([pretty::str(prefix), raw, pretty::str(")")]))
+    }
+
+    fn emit_bound_callee(&mut self, callee: &TypedExpr, type_args: &[TypedTypeExpr]) -> Document {
+        if let ExprKind::Member { object, field } = &callee.kind {
+            pretty::concat([
+                pretty::str(
+                    "(<O, A extends unknown[], R>(o: O, get: (o: O) => (this: O, ...args: A) => R) => get(o).bind(o))(",
+                ),
+                self.emit_expr(object),
+                pretty::str(format!(", o => o.{field}")),
+                self.emit_type_args(type_args),
+                pretty::str(")"),
+            ])
+        } else {
+            pretty::concat([self.emit_expr(callee), self.emit_type_args(type_args)])
+        }
+    }
+
+    /// Capture the reference before evaluating the arguments, then catch only
+    /// invocation (and, for promise boundaries, settlement). All source
+    /// expressions remain outside the generated catch and its lexical scope.
+    pub(super) fn emit_boundary_ref(
+        &mut self,
+        callee: &TypedExpr,
+        type_args: &[TypedTypeExpr],
+        promise: bool,
+        arity: Option<usize>,
+    ) -> Document {
+        if let Some(adapted) = self.emit_abi_ref(callee, type_args, arity) {
+            let async_keyword = if promise { "async " } else { "" };
+            let await_keyword = if promise { "await " } else { "" };
+            return pretty::concat([
+                pretty::str(format!(
+                    "((<A extends unknown[], R>(fn: (...args: A) => R) => {async_keyword}(...args: A) => {{ try {{ return {{ ok: true as const, value: {await_keyword}fn(...args) }}; }} catch (error) {{ return {{ ok: false as const, error: error instanceof Error ? error : new Error(\"Foreign call failed\", {{ cause: error }}) }}; }} }})("
+                )),
+                adapted,
+                pretty::str("))"),
+            ]);
+        }
+        let member = match &callee.kind {
+            ExprKind::Member { object, field } => Some((object, Some(field), None)),
+            ExprKind::Index { object, index } => Some((object, None, Some(index))),
+            _ => None,
+        };
+        let (parameters, capture, invoke) = if matches!(&callee.kind, ExprKind::Index { .. }) {
+            (
+                "<O, K extends keyof O, A extends unknown[], R>(receiver: O, key: K, select: (receiver: O, key: K) => (this: O, ...args: A) => R)",
+                "const fn = select(receiver, key); ",
+                "fn.apply(receiver, args)",
+            )
+        } else if member.is_some() {
+            (
+                "<O, A extends unknown[], R>(receiver: O, select: (receiver: O) => (this: O, ...args: A) => R)",
+                "const fn = select(receiver); ",
+                "fn.apply(receiver, args)",
+            )
+        } else {
+            (
+                "<A extends unknown[], R>(fn: (...args: A) => R)",
+                "",
+                "fn(...args)",
+            )
+        };
+        let async_keyword = if promise { "async " } else { "" };
+        let await_keyword = if promise { "await " } else { "" };
+        let mut docs = vec![pretty::str(format!(
+            "(({parameters} => {{ {capture}return {async_keyword}(...args: A) => {{ try {{ return {{ ok: true as const, value: {await_keyword}{invoke} }}; }} catch (error) {{ return {{ ok: false as const, error: error instanceof Error ? error : new Error(\"Foreign call failed\", {{ cause: error }}) }}; }} }}; }})("
+        ))];
+        if let Some((object, field, index)) = member {
+            docs.push(self.emit_expr(object));
+            if let Some(index) = index {
+                docs.push(pretty::str(", "));
+                docs.push(self.emit_expr(index));
+                docs.push(pretty::str(", (receiver, key) => receiver[key]"));
+            } else if let Some(field) = field {
+                docs.push(pretty::str(format!(", receiver => receiver.{field}")));
+            }
+            docs.push(self.emit_type_args(type_args));
+        } else {
+            docs.push(self.emit_expr(callee));
+            docs.push(self.emit_type_args(type_args));
+        }
+        docs.push(pretty::str("))"));
+        pretty::concat(docs)
+    }
+}

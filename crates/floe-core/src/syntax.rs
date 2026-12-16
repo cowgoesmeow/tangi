@@ -303,6 +303,7 @@ pub fn token_kind_to_syntax(kind: &TokenKind) -> SyntaxKind {
         TokenKind::Number(_) => SyntaxKind::NUMBER,
         TokenKind::String(_) => SyntaxKind::STRING,
         TokenKind::TemplateLiteral(_) => SyntaxKind::TEMPLATE_LITERAL,
+        TokenKind::NestingLimit => SyntaxKind::ERROR,
         TokenKind::Bool(_) => SyntaxKind::BOOL,
         TokenKind::Identifier(_) => SyntaxKind::IDENT,
         TokenKind::Let => SyntaxKind::KW_LET,
