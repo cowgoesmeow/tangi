@@ -1,0 +1,39 @@
+$HEADING
+
+$SETUP Keep `floe` on PATH for development. Consumers of the built package need only JavaScript and declarations.
+
+The generated name `$NAME` uses a local scope to avoid Node built-in names. Before publishing, choose a scope you own and update the package name and all self-imports together.
+
+## Run from this directory
+
+```sh
+bun run fmt
+bun run check
+bun run test
+bun run build
+node --experimental-strip-types test/consumer.ts
+```
+
+Use Node 22.6+ for the TypeScript smoke test. Both runtimes should print `Hello, Floe!`. `bun run dev` watches Floe sources and writes TypeScript into `.floe/`, not the production package. Run `bun run build` again after changing exports. It writes ESM and declarations under `dist/src/`.
+
+## Consume this package
+
+`src/index.fl` exports the function `greet` and record type `Greeting`. Keep public exports in that entry point. The package maps its `import` and `types` conditions to `dist/src/index.js` and `dist/src/index.d.ts`. The strict test in `test/consumer.ts` imports through that same public interface.
+
+In another workspace member add `"$NAME": "workspace:*"` to `dependencies` if this package is in the same workspace. Otherwise install the built tarball. Run `bun install` at the workspace root, build this package first, then build the consumer. Import by package name, not a path to the sibling's sources.
+
+```ts
+import { greet, type Greeting } from "$NAME";
+const result: Greeting = greet("Ada");
+console.log(result.message);
+```
+
+```floe
+import trusted { greet } from "$NAME"
+
+export let welcome(name: string) -> string = {
+    greet(name).message
+}
+```
+
+$INTEROP

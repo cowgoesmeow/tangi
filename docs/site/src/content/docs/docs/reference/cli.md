@@ -125,10 +125,22 @@ This is the recommended way to develop with Floe. Run it alongside your dev serv
 
 ### `floe init` and `floe add`
 
-Create a React 19 TypeScript app in a new or empty directory. The default is Vite React. Bun runs the official generator and installs the app dependencies. Keep `floe` on PATH for development and builds.
+Create a project in a new or empty directory. **The default is now a standalone Floe app**, not React. Use `--template react` for the previous Vite default. Existing apps need no migration. Each new project includes `integration.md` with its own build, dependency and import examples. Keep `floe` on PATH for development.
 
 ```bash
-floe init                          # empty current directory
+floe init my-project               # or floe init in an empty directory
+floe init my-lib --template library
+floe init packages/domain --template workspace --dry-run
+floe init packages/domain --template workspace
+```
+
+These three templates write files only. Run `bun install` in the project (at the workspace root for a member), then `bun run test` inside the package. Run `bun run start` for the standalone app. The library is packable with `bun pm pack`; apps and workspace members are private. Repeat initialization leaves edited files alone and refuses unrelated nonempty directories.
+
+A workspace target must match the nearest enclosing `package.json` workspace patterns, e.g. `"workspaces": ["packages/*"]`. Floe never changes the root manifest. Generated package names use `@local/` to avoid collisions with built-ins such as `node:domain`. Declare `"@local/domain": "workspace:*"` in the consumer’s `dependencies`, install at the root and run `bun run build` in the producer first. Imports use compiled ESM and declarations under `dist/src`. Watch mode writes TypeScript to `.floe`, so rebuild to refresh package exports.
+
+For React 19 TypeScript apps, Bun runs the official generator and installs dependencies:
+
+```bash
 floe init my-app --template react  # create-vite@9.4.1
 floe init my-site --template tanstack  # @tanstack/cli@0.72.16, blank Start app
 ```

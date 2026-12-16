@@ -102,12 +102,12 @@ enum Command {
         #[arg(short, long)]
         out_dir: Option<PathBuf>,
     },
-    /// Create a React 19 app using the official Vite or TanStack Start generator
+    /// Create a standalone app, package or React 19 project
     Init {
         /// Project directory (defaults to current directory)
         path: Option<PathBuf>,
-        /// Choose the React TypeScript starter
-        #[arg(long, value_enum, default_value_t = scaffold::Template::React)]
+        /// Choose a project layout (use react for the Vite starter)
+        #[arg(long, value_enum, default_value_t = scaffold::Template::Standalone)]
         template: scaffold::Template,
         /// Show the generator and integration steps without writing or installing
         #[arg(long)]
@@ -116,7 +116,7 @@ enum Command {
     /// Integrate Floe into a React 19 app in the current directory
     Add {
         #[arg(value_enum)]
-        template: scaffold::Template,
+        template: scaffold::Framework,
         /// Validate configuration and list changes without writing or installing
         #[arg(long)]
         dry_run: bool,

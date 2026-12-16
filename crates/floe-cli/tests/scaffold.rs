@@ -29,6 +29,84 @@ fn run(root: &Path, args: &[&str], success: bool) -> Output {
 }
 
 #[test]
+fn package_init_preserves_edits_and_rejects_unrelated_directories() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    run(root, &["init", "My App", "--dry-run"], true);
+    assert!(!root.join("My App").exists());
+    run(root, &["init", "My App"], true);
+    let app = root.join("My App");
+    assert!(app.join("main.mjs").is_file());
+    let manifest = app.join("package.json");
+    let mut pkg: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    assert_eq!(pkg["name"], "@local/my-app");
+    pkg["scripts"]["dev"] = "custom".into();
+    let edited = pkg.to_string();
+    fs::write(&manifest, &edited).unwrap();
+    fs::write(app.join("src/index.fl"), "mine").unwrap();
+    run(&app, &["init"], true);
+    run(&app, &["init", "--template", "library"], false);
+    assert_eq!(fs::read_to_string(manifest).unwrap(), edited);
+    assert_eq!(
+        fs::read_to_string(app.join("src/index.fl")).unwrap(),
+        "mine"
+    );
+    run(root, &["init"], false);
+    assert!(!root.join("package.json").exists());
+    run(root, &["add", "library"], false);
+}
+
+#[test]
+fn workspace_membership_uses_the_nearest_root_and_never_installs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let member = |path: &str, ok| run(root, &["init", path, "--template", "workspace"], ok);
+    member("packages/domain", false);
+    let manifest = r#"{"workspaces":{"packages":["./packages/*", "!packages/skip", "inner/**"]}}"#;
+    fs::write(root.join("package.json"), manifest).unwrap();
+    fs::create_dir(root.join("inner")).unwrap();
+    fs::write(
+        root.join("inner/package.json"),
+        r#"{"workspaces":["apps/*"]}"#,
+    )
+    .unwrap();
+    for path in [
+        "inner/packages/domain",
+        "packages/skip",
+        "packages/a/b",
+        "outside/domain",
+        "packages/../other",
+    ] {
+        member(path, false);
+        assert!(!root.join(path).exists());
+    }
+    run(
+        root,
+        &[
+            "init",
+            "packages/domain",
+            "--template",
+            "workspace",
+            "--dry-run",
+        ],
+        true,
+    );
+    assert!(!root.join("packages").exists());
+    member("packages/domain", true);
+    member("inner/apps/demo", true);
+    assert_eq!(
+        fs::read_to_string(root.join("package.json")).unwrap(),
+        manifest
+    );
+    assert!(!root.join("bun.lock").exists());
+    assert!(root.join("packages/domain/integration.md").is_file());
+    let domain: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("packages/domain/package.json")).unwrap())
+            .unwrap();
+    assert_eq!(domain["name"], "@local/domain");
+}
+
+#[test]
 fn init_is_non_destructive_and_dry_run_needs_no_bun() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -42,12 +120,12 @@ fn init_is_non_destructive_and_dry_run_needs_no_bun() {
             true,
         );
     }
-    let failed = run(root, &["init", "two words"], false);
+    let failed = run(root, &["init", "two words", "--template", "react"], false);
     assert!(String::from_utf8_lossy(&failed.stderr).contains("Bun"));
     assert!(!root.join("two words").exists());
     fs::create_dir(root.join("src")).unwrap();
     fs::write(root.join("src/main.fl"), "mine").unwrap();
-    let failed = run(root, &["init"], false);
+    let failed = run(root, &["init", "--template", "react"], false);
     assert!(String::from_utf8_lossy(&failed.stderr).contains("not an empty directory"));
     assert_eq!(
         fs::read_to_string(root.join("src/main.fl")).unwrap(),

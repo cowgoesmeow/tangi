@@ -1,6 +1,7 @@
 //! Delegate framework files to official generators. Plan every integration edit
 //! before touching an existing project, including on a dry run.
 mod entry;
+mod project;
 mod typescript;
 mod vite;
 
@@ -14,6 +15,15 @@ use serde_json::Value;
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub(super) enum Template {
+    Standalone,
+    Library,
+    Workspace,
+    React,
+    Tanstack,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub(super) enum Framework {
     React,
     Tanstack,
 }
@@ -34,13 +44,6 @@ fn bun(dir: &Path, args: &[&str]) -> Result<()> {
 }
 
 pub(super) fn init(path: &Path, template: Template, dry_run: bool) -> Result<()> {
-    if path.try_exists()? {
-        ensure!(
-            path.is_dir() && fs::read_dir(path)?.next().is_none(),
-            "{} is not an empty directory; use floe add in an existing app",
-            path.display()
-        );
-    }
     let target = std::path::absolute(path)?;
     let name = target
         .file_name()
@@ -58,8 +61,20 @@ pub(super) fn init(path: &Path, template: Template, dry_run: bool) -> Result<()>
         .collect();
     let slug = slug.trim_matches('-');
     let name = if slug.is_empty() { "floe-app" } else { slug };
+    let template = match template {
+        Template::React => Framework::React,
+        Template::Tanstack => Framework::Tanstack,
+        _ => return project::init(&target, name, template, dry_run),
+    };
+    if path.try_exists()? {
+        ensure!(
+            path.is_dir() && fs::read_dir(path)?.next().is_none(),
+            "{} is not an empty directory; use floe add in an existing app",
+            path.display()
+        );
+    }
     let args: &[&str] = match template {
-        Template::React => &[
+        Framework::React => &[
             "x",
             "create-vite@9.4.1",
             name,
@@ -68,7 +83,7 @@ pub(super) fn init(path: &Path, template: Template, dry_run: bool) -> Result<()>
             "--no-interactive",
             "--no-immediate",
         ],
-        Template::Tanstack => &[
+        Framework::Tanstack => &[
             "x",
             "@tanstack/cli@0.72.16",
             "create",
@@ -120,7 +135,7 @@ pub(super) fn init(path: &Path, template: Template, dry_run: bool) -> Result<()>
     Ok(())
 }
 
-pub(super) fn add(template: Template, dry_run: bool) -> Result<()> {
+pub(super) fn add(template: Framework, dry_run: bool) -> Result<()> {
     integrate(Path::new("."), template, dry_run, false)
 }
 
@@ -210,8 +225,8 @@ impl Plan<'_> {
     }
 }
 
-fn integrate(root: &Path, template: Template, dry_run: bool, fresh: bool) -> Result<()> {
-    let tanstack = matches!(template, Template::Tanstack);
+fn integrate(root: &Path, template: Framework, dry_run: bool, fresh: bool) -> Result<()> {
+    let tanstack = matches!(template, Framework::Tanstack);
     let mut plan = Plan {
         root,
         writes: Vec::new(),
@@ -269,21 +284,30 @@ fn integrate(root: &Path, template: Template, dry_run: bool, fresh: bool) -> Res
     } else {
         plan.create(".gitignore", ".floe/\n")?;
     }
-    if plan.writes.is_empty() {
-        println!("Floe is already configured.");
+    if fresh {
+        plan.create("integration.md", &project::react_guide(tanstack))?;
     }
-    for (path, text) in plan.writes {
-        println!(
-            "{} {}",
-            if dry_run { "Would write" } else { "Writing" },
-            path.display()
-        );
-        if !dry_run {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::write(path, text)?;
+    plan.apply(dry_run)
+}
+
+impl Plan<'_> {
+    fn apply(self, dry_run: bool) -> Result<()> {
+        if self.writes.is_empty() {
+            println!("Floe is already configured.");
         }
+        for (path, text) in self.writes {
+            println!(
+                "{} {}",
+                if dry_run { "Would write" } else { "Writing" },
+                path.display()
+            );
+            if !dry_run {
+                if let Some(parent) = path.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::write(path, text)?;
+            }
+        }
+        Ok(())
     }
-    Ok(())
 }
