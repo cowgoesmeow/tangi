@@ -1,3 +1,5 @@
+**Current roadmap: [Phase 10 — One TypeScript semantic service (tasks 41–52)](10-semantic-interop.md)**
+
 # Phase 9 — Floe in TypeScript projects
 
 **Release:** `0.3.0-privfloe.1` · [Completed tasks and verification](TASKS.md) · [Migration and rollback](../CHANGELOG.md). The commands below describe the original goals; see the [CLI reference](../docs/site/src/content/docs/docs/reference/cli.md) for current usage.
