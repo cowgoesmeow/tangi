@@ -130,8 +130,28 @@ impl Checker {
                     self.check_pattern(pat, inner);
                     handled = true;
                 }
-                // Fallback: when subject type is Unknown (e.g. from npm imports),
-                // still register bindings so they're available in the arm body
+                // Ok/Err destructuring emits a Result discriminant check. A
+                // plain value (including a relative TS return) has no such tag.
+                if !handled
+                    && matches!(
+                        name.as_str(),
+                        crate::type_layout::VARIANT_OK | crate::type_layout::VARIANT_ERR
+                    )
+                    && !matches!(subject_ty, Type::Error | Type::Var(_))
+                {
+                    self.emit_error_with_help(
+                        format!("variant `{name}` does not belong to type `{subject_ty}`"),
+                        pattern.span,
+                        ErrorCode::TypeMismatch,
+                        "variant pattern does not match the subject type",
+                        "match Ok/Err on a Result; relative TypeScript calls return values directly. Use `parse<T>(value)` to validate data first",
+                    );
+                    for pat in fields.patterns() {
+                        self.check_pattern(pat, &Type::Error);
+                    }
+                    return;
+                }
+                // Unknown subjects still register bindings for error recovery.
                 if !handled {
                     for pat in fields.patterns() {
                         self.check_pattern(pat, &Type::Unknown);

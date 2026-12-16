@@ -4,6 +4,41 @@ title: TypeScript Interop
 
 Floe compiles to TypeScript. You can import TypeScript modules and npm packages directly.
 
+## Relative TypeScript imports
+
+Relative imports (`"./person"` and `"../person"`) are **trusted by default**.
+Calls return the declared value directly; Floe does not catch their exceptions
+or add `Result`. Adding `trusted` is unnecessary. npm imports, by contrast,
+auto-catch by default and return `Result<T, Error>`.
+
+```floe
+import { getPerson } from "./person"
+
+let person = getPerson() // TypeScript returns Person, not Result<Person, Error>
+let name = person.name  // declared fields keep their types
+```
+
+`match getPerson() { Ok(p) -> ..., Err(e) -> ... }` and `getPerson()?`
+are invalid unless the function actually returns a compatible `Result` (or
+`Option` for `?`). Trust is not runtime validation.
+
+To validate local data, declare the shape and parse the returned value explicitly:
+
+```floe
+import { getPerson } from "./person"
+type Person = { name: string, age: number }
+
+let checkedName() -> Result<string, Error> = {
+  let person = parse<Person>(getPerson())?
+  Ok(person.name)
+}
+```
+
+`parse` returns a `Result` for validation failures, so it supports both `?` and
+`match`. It does **not** catch exceptions thrown while evaluating `getPerson()`.
+If the local adapter can throw, catch and validate inside TypeScript and expose
+a non-throwing, concretely typed function (for example returning `Person | null`).
+
 ## Importing npm packages
 
 Import from npm packages the same way you would in TypeScript:

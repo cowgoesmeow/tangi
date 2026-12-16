@@ -29,6 +29,44 @@ fn build_index(source: &str) -> SymbolIndex {
 }
 
 #[test]
+fn relative_ts_result_pattern_diagnostics_preserve_direct_import_semantics() {
+    use floe_core::interop::{DtsExport, TsType};
+    let source = r#"import { person } from "./person"
+let name() -> string = {
+    match person() {
+        Ok(p) -> p.name,
+        Err(_) -> "missing",
+    }
+}
+"#;
+    let mut inputs = ModuleInputs::default();
+    inputs.externs.dts_imports.insert(
+        "./person".into(),
+        vec![DtsExport {
+            name: "person".into(),
+            ts_type: TsType::Function {
+                params: vec![],
+                return_type: Box::new(TsType::Named("Person".into())),
+            },
+        }],
+    );
+    let analysed = analyse::analyse_module(source, inputs);
+    let errors: Vec<_> = analysed
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    for (diagnostic, pattern) in errors.iter().zip(["Ok(p)", "Err(_)"]) {
+        assert!(
+            diagnostic.message.contains("does not belong to type"),
+            "{diagnostic:?}"
+        );
+        assert_eq!(&source[diagnostic.span.start..diagnostic.span.end], pattern);
+    }
+}
+
+#[test]
 fn offset_to_position_first_line() {
     let source = "let x = 42";
     let pos = offset_to_position(source, 6);
