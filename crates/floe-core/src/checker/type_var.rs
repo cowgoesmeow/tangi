@@ -99,6 +99,15 @@ where
         return replacement;
     }
     match ty {
+        Type::Foreign {
+            name,
+            args,
+            untrusted,
+        } if !args.is_empty() => Type::Foreign {
+            name: name.clone(),
+            args: args.iter().map(|arg| map_children(arg, f)).collect(),
+            untrusted: *untrusted,
+        },
         Type::Promise(inner) => Type::Promise(Arc::new(map_children(inner, f))),
         Type::Array(inner) => Type::Array(Arc::new(map_children(inner, f))),
         Type::Settable(inner) => Type::Settable(Arc::new(map_children(inner, f))),
@@ -157,6 +166,7 @@ where
         return true;
     }
     match ty {
+        Type::Foreign { args, .. } => args.iter().any(|arg| any_nested(arg, pred)),
         Type::Promise(inner)
         | Type::Array(inner)
         | Type::Settable(inner)

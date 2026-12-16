@@ -72,6 +72,25 @@ def test_watched_foreign_declaration_replaces_prior_diagnostics(lsp, tmp_path):
     lsp.send("textDocument/didClose", {"textDocument": {"uri": main}}, notification=True)
 
 
+def test_awaited_local_generic_rejects_result_pipe_on_plain_payload(lsp, tmp_path):
+    (tmp_path / "sdk.ts").write_text(
+        "export type Feed<T> = AsyncIterator<T>;\n"
+        "export declare function readNext<T>(feed: Feed<T>): Promise<T>;\n"
+    )
+    source = '''import { Feed, readNext } from "./sdk"
+type Delta = { text: string }
+let message(error: Error) -> string = { error.message }
+export async let advance(feed: Feed<Delta>) -> Result<string, string> = {
+    let _delta = readNext(feed) |> await |> Result.mapErr(message)?
+    Ok("done")
+}'''
+    diagnostics = open_and_diagnose(lsp, (tmp_path / "chat.fl").as_uri(), source).errors
+    assert len(diagnostics) == 1, diagnostics
+    error = diagnostics[0]
+    assert error["range"]["start"]["line"] == 4
+    assert "Result.mapErr" in error["message"] and "Delta" in error["message"]
+
+
 def test_diagnostic_utf16_range_after_astral_character(lsp, tmp_path):
     source = 'let result = ["\U0001f600", missing]\n'
     diagnostics = open_and_diagnose(lsp, (tmp_path / "unicode.fl").as_uri(), source)

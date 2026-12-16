@@ -53,7 +53,7 @@ export async let advance(feed: Feed<Delta>) -> Result<string, string> = {
     Ok(text(delta))
 }
 FLOE
-expect_failure 'TS2339'
+expect_failure 'argument 1 to `Result.mapErr`'
 rm examples/store/src/{sdk.ts,chat.fl}
 
 # A config cannot turn off checking for the generated bodies.

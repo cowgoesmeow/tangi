@@ -95,6 +95,34 @@ impl Checker {
         }
     }
 
+    // Some and Value erase their constructor; a nullish payload loses its tag.
+    fn may_be_absent(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Unit | Type::Undefined | Type::Settable(_) | Type::Unknown => true,
+            Type::Var(var) => match type_var::snapshot(var) {
+                type_var::TypeVar::Link { type_ } => self.may_be_absent(&type_),
+                _ => true,
+            },
+            Type::Named(_) => self
+                .unfold_structural_alias(ty)
+                .is_some_and(|resolved| self.may_be_absent(&resolved)),
+            Type::Opaque { base, .. } => self.may_be_absent(base),
+            Type::TsUnion(types) => types.iter().any(|t| self.may_be_absent(t)),
+            _ => ty.is_option(),
+        }
+    }
+
+    pub(super) fn check_erased_payload(&mut self, name: &str, inner: &Type, span: Span) {
+        if !self.registering_types && self.may_be_absent(inner) {
+            self.emit_error(
+                format!("`{name}<{inner}>` cannot distinguish a present value from absence"),
+                span,
+                ErrorCode::TypeMismatch,
+                "wrap the payload in a distinct record or variant",
+            );
+        }
+    }
+
     fn check_type_arg_arity(&mut self, name: &str, expected: usize, actual: usize, span: Span) {
         // Skip when no type args are provided — bare `Option`, `Result`, etc. are
         // valid (inner types default to Unknown and may be inferred later).
@@ -165,31 +193,20 @@ impl Checker {
                     .unwrap_or(Type::Unknown);
                 Type::result_of(ok, err)
             }
-            type_layout::TYPE_OPTION => {
+            type_layout::TYPE_OPTION | type_layout::TYPE_SETTABLE => {
                 self.check_type_arg_arity(name, 1, type_args.len(), span);
                 let inner = type_args
                     .first()
                     .map(|t| self.resolve_type(t))
                     .unwrap_or(Type::Unknown);
-                if !self.registering_types && (inner.is_option() || matches!(inner, Type::Unit)) {
-                    self.emit_error(
-                        format!(
-                            "`Option<{inner}>` cannot distinguish a present value from absence"
-                        ),
-                        span,
-                        ErrorCode::TypeMismatch,
-                        "wrap the payload in a distinct record or variant",
-                    );
+                if !type_args.is_empty() {
+                    self.check_erased_payload(name, &inner, span);
                 }
-                Type::option_of(inner)
-            }
-            type_layout::TYPE_SETTABLE => {
-                self.check_type_arg_arity(name, 1, type_args.len(), span);
-                let inner = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                Type::Settable(Arc::new(inner))
+                if name == type_layout::TYPE_OPTION {
+                    Type::option_of(inner)
+                } else {
+                    Type::Settable(Arc::new(inner))
+                }
             }
             type_layout::TYPE_ARRAY => {
                 self.check_type_arg_arity(name, 1, type_args.len(), span);
@@ -245,11 +262,14 @@ impl Checker {
                             .iter()
                             .any(|t| self.type_contains_active_param(t));
                         if any_generic {
-                            Type::foreign(name.to_string())
+                            Type::foreign_application(name.to_string(), resolved_args)
                         } else {
                             let args_str: Vec<String> =
                                 resolved_args.iter().map(|t| t.to_string()).collect();
-                            Type::foreign(format!("{}<{}>", name, args_str.join(", ")))
+                            Type::foreign_application(
+                                format!("{}<{}>", name, args_str.join(", ")),
+                                resolved_args,
+                            )
                         }
                     }
                 } else if self.registering_types || self.env.lookup_type(name).is_some() {

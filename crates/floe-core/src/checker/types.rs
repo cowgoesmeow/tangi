@@ -32,6 +32,8 @@ pub enum Type {
     /// callers are forced to handle thrown exceptions.
     Foreign {
         name: String,
+        // Keep inference evidence even when the display name omits placeholders.
+        args: Arc<[Type]>,
         untrusted: bool,
     },
     /// Promise<T> — async return type, unwrapped by `Promise.await`
@@ -111,26 +113,29 @@ impl Type {
 
     /// Construct a trusted foreign type (npm imports from trusted packages).
     pub fn foreign(name: impl Into<String>) -> Type {
-        Type::Foreign {
-            name: name.into(),
-            untrusted: false,
-        }
+        Self::foreign_with_trust(name, false)
     }
 
     /// Construct an untrusted foreign type (npm imports from non-trusted
     /// packages whose calls must be wrapped in try/catch at the boundary).
     pub fn untrusted_foreign(name: impl Into<String>) -> Type {
-        Type::Foreign {
-            name: name.into(),
-            untrusted: true,
-        }
+        Self::foreign_with_trust(name, true)
     }
 
     /// Construct a foreign type preserving a dynamic trust flag.
     pub fn foreign_with_trust(name: impl Into<String>, untrusted: bool) -> Type {
         Type::Foreign {
             name: name.into(),
+            args: Arc::default(),
             untrusted,
+        }
+    }
+
+    pub(crate) fn foreign_application(name: String, args: Vec<Type>) -> Type {
+        Type::Foreign {
+            name,
+            args: args.into(),
+            untrusted: false,
         }
     }
 

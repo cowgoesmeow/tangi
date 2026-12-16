@@ -62,7 +62,7 @@ fn nested_options_require_rejection() {
         "main.fl",
         r#"
 export let outer() -> Option<Option<number>> = { None }
-export let inner() -> Option<Option<number>> = { Some(None) }
+export let inner() = { Some(None) }
 "#,
     )]);
     rejected(dir.path(), "main.fl", &["E001"; 2]);
@@ -72,7 +72,7 @@ export let inner() -> Option<Option<number>> = { Some(None) }
 fn unit_cannot_be_distinguished_from_absence() {
     let dir = fixture(&[(
         "main.fl",
-        "export let outer() -> Option<()> = { None }\nexport let inner() -> Option<()> = { Some(()) }\n",
+        "export let outer() -> Option<()> = { None }\nexport let inner() = { Some(()) }\n",
     )]);
     rejected(dir.path(), "main.fl", &["E001"; 2]);
 }

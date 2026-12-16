@@ -9,7 +9,7 @@ Use this file for progress, the [backlog](03-backlog.md) for scope, and the [rel
 - [x] **01 · Reproducible baseline and regression harness** — [local gate](#01e--enforce-the-baseline).
 - [x] **02 · TSRS session and virtual projects** — [E1/E2 results and recommendation](../experiments/tsrs-interop/results/decision.md).
 - [x] **03 · Checker decision** — [ADR-001 approved](../experiments/tsrs-interop/results/ADR-001.md). Floe owns native semantics; TSRS resolves foreign expressions.
-- [x] **04 · Supported semantics and ABI** — [specification and fixtures](../docs/spec/semantics.md). Revisit erased Option at final sign-off. Compiler conformance remains a release gate.
+- [x] **04 · Supported semantics and ABI** — [specification and fixtures](../docs/spec/semantics.md). Retain erased Option in ABI 1.
 - [x] **05 · Resolved typed HIR** — checker-selected identities, calls and boundary plans on the typed program.
 - [x] **06 · Semantic lowering** — proved evaluation order, single evaluation, capture and error propagation at runtime.
 - [x] **07 · Oxc backend** — opt-in native slice with checked TypeScript, declaration comparison, runtime parity fixtures and mapped stack traces. Legacy remains the default.
@@ -259,8 +259,11 @@ Linux x86-64, Intel Core Ultra 9 285H, CPU 3, Rust 1.100.1 `ci` profile, Bun 1.4
 - [x] **21 · Second project.** [Stream chat](../examples/stream-chat/src/chat.ts) uses OpenAI 7.71.0. The TypeScript adapter reads one SDK event at a time and returns a generic Result. [Floe](../examples/stream-chat/src/transcript.fl) accumulates text and decides when a reply is complete. Only a nonempty, normally finished reply reaches stdout.
 - Pin the compiler to `6bbf9919`. Install from the frozen Bun lock, put the compiler on PATH and run `bun run test` in `examples/stream-chat`. [Node and Bun tests](../examples/stream-chat/tests/chat.test.ts) drive the real SDK over loopback SSE without credentials or paid requests. For live use set `OPENAI_API_KEY` and optionally `OPENAI_BASE_URL` and `OPENAI_MODEL`, then run `bun run start "your prompt"`.
 - For a clean rebuild or rollback, use a fresh copy of the project and the pinned compiler. To migrate off Floe, copy `.floe/src/transcript.ts` alongside `src/{chat,sdk}.ts` in a clean source tree. Run `bun build src/chat.ts --target=node --packages=external --outdir dist/src` and `node --experimental-strip-types --test tests/*.test.ts`.
-- **Open checker gap:** `floe check` accepted `Result.mapErr` after awaiting a local generic `Promise<T>`. Project-local imports do not catch exceptions automatically. The [negative fixture](../scripts/test-typecheck-emitted.sh) requires strict TS to reject the invalid result access until Floe diagnoses it directly.
+- **Checker regression:** the [negative fixture](../scripts/test-typecheck-emitted.sh) requires Floe to reject `Result.mapErr` after awaiting `readNext<T>(Feed<T>): Promise<T>` with a plain record payload. Project-local imports do not catch exceptions automatically.
 
-### Remaining Phase 7 tasks
+### Task 22 · Release readiness
 
-- [ ] **22 · Release readiness.** Revisit the ABI and supported subset, demonstrate rollback, and complete the [release checklist](04-verification.md#personal-stable-release-checklist).
+- [ ] **22 · Release readiness.** Base `212f8d21`. [Release checklist](04-verification.md#personal-stable-release-checklist) and [migration notes](../CHANGELOG.md#unreleased). Local candidate only: strict Clippy still reports seven pre-existing findings. Clear those before publication.
+- ABI 1 retains erased Option. [Boundary fixtures](../crates/floe-cli/tests/build_interop/abi.rs) verify null-only slots, optional arguments and PATCH fields. [Payload regressions](../crates/floe-core/src/checker/tests.rs) cover inferred constructors, aliases and generic results.
+- Repeat the two project tests above in fresh directories containing only `src`, `tests`, `package.json` and `tsconfig*.json` beneath the frozen workspace dependencies. Put the candidate, the pinned compiler, then the candidate first on PATH in separate runs. Both services passed on Node and Bun in all three runs; sorted SHA-256 lists of `dist` matched across runs.
+- `bun run dist:verify` verified local consumers and dependency notices. A second `bun run dist:pack` on the same host reproduced all five Linux x64 archive checksums. No registry upload.

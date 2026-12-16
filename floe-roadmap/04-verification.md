@@ -72,15 +72,17 @@ Each project should have a clean rebuild, rollback to last pinned compiler, gene
 
 ## Personal stable release checklist
 
-- [ ] Supported language subset and ABI documented; unsupported features fail clearly.
-- [ ] Revisit the [erased Option ABI](../docs/spec/semantics.md) with the user before final sign-off. Confirm rejection of ambiguous payloads or approve a versioned migration.
-- [ ] Zero known critical semantic bugs in supported subset; all P0 fixtures pass.
-- [ ] Zero generated TS errors without suppression for supported corpus.
-- [ ] Bidirectional TS imports and declarations verified at runtime and compile time.
-- [ ] No stale outputs; clean build deterministic; incremental mode equivalent or disabled.
-- [ ] Source maps and essential editor diagnostics work; unsafe format-on-save disabled if not fixed.
-- [ ] Pinned TSRS/Oxc versions, toolchain and lockfiles; dependency notices and reproducible artifacts.
-- [ ] Two real projects built/tested repeatedly on clean environments; rollback demonstrated.
-- [ ] Release notes state limitations, compatibility matrix and migration instructions.
+- [x] [Supported subset and ABI](../docs/spec/semantics.md) documented; negative fixtures exercise unsupported forms.
+- [x] ABI 1 confirmed: keep erased Option and reject ambiguous payloads. No tagged wire migration.
+- [x] P0 semantic fixtures pass; no known critical semantic issue in the tested subset.
+- [x] Strict TypeScript checks pass without suppression on all four examples.
+- [x] Bidirectional imports and declarations verified at runtime and compile time.
+- [x] Determinism, stale-file pruning, watch invalidation and clean equivalence tested.
+- [x] Source maps and essential editor diagnostics tested; format-on-save remains guarded.
+- [x] TSRS/Oxc, toolchain and lockfiles pinned; notices checked and Linux x64 packs reproducible on the same host.
+- [x] [Both services](TASKS.md#task-22--release-readiness) tested in fresh trees before, during and after rollback.
+- [x] [Release notes](../CHANGELOG.md#unreleased) state limitations, compatibility matrix and migration instructions.
+
+Publication remains on hold until the local Clippy gate passes.
 
 This is a scoped personal-production release, not a claim of full language conformance or universal ecosystem support.

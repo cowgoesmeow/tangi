@@ -71,6 +71,12 @@ def test_valid_file_no_errors(lsp, name, source):
 # ── Error detection ──────────────────────────────────────────────
 
 
+@pytest.mark.parametrize("value", ["Some(None)", "Value(Clear)"])
+def test_ambiguous_erased_payload(lsp, value):
+    result = open_doc(lsp, URI, f"let x = {value}\n")
+    assert any("cannot distinguish" in error["message"] for error in result.errors)
+
+
 def test_banned_keywords_produce_errors(lsp):
     """let/var/class/enum should produce parse errors."""
     result = open_doc(lsp, URI, F.ERRORS_BANNED_KEYWORDS)

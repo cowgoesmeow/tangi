@@ -538,15 +538,12 @@ impl Checker {
 
 /// If `ty` is a `Type::Foreign`, tag it with the given trust. Non-foreign
 /// types pass through unchanged — trust only applies at the npm boundary.
-fn mark_foreign_untrusted(ty: Type, untrusted: bool) -> Type {
-    if !untrusted {
-        return ty;
+fn mark_foreign_untrusted(mut ty: Type, untrusted: bool) -> Type {
+    if let Type::Foreign {
+        untrusted: flag, ..
+    } = &mut ty
+    {
+        *flag |= untrusted;
     }
-    match ty {
-        Type::Foreign { name, .. } => Type::Foreign {
-            name,
-            untrusted: true,
-        },
-        other => other,
-    }
+    ty
 }

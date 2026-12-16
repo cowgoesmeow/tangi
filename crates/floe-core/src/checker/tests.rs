@@ -36,6 +36,30 @@ fn has_warning_containing(diagnostics: &[Diagnostic], text: &str) -> bool {
         .any(|d| d.severity == Severity::Warning && d.message.contains(text))
 }
 
+#[test]
+fn erased_payloads_must_be_distinguishable_from_absence() {
+    for source in [
+        "let x = Some(None)",
+        "let x = Some(())",
+        "let x = Some(Clear)",
+        "let x = Value(None)",
+        "let x = Value(Unchanged)",
+        "let x = [Some(1)] |> Array.at(0)",
+        "let x = Array.head([Some(1)])",
+        "typealias Maybe = Option<number>\nlet x: Option<Maybe> = None",
+        "let x: Option<Settable<string>> = None",
+        "let x: Settable<Option<number>> = Clear",
+        "let x: Option<unknown> = None",
+        "export let wrap<T>(x: T) -> Option<T> = { Some(x) }",
+    ] {
+        let diagnostics = check(source);
+        assert!(
+            has_error_containing(&diagnostics, "cannot distinguish"),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}
+
 fn check_imported_identity(source: &str) -> Vec<Diagnostic> {
     let imported =
         Parser::new("export let identity<Element>(value: Element) -> Element = { value }")
@@ -9030,6 +9054,51 @@ export let main() -> Result<Option<number>, Error> = {
         !has_error(&diags, ErrorCode::TypeMismatch),
         "unwrapped Array<number> |> Array.at(0) should type-check, got: {:?}",
         diags.iter().map(|d| &d.message).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn foreign_generic_promise_payload_is_fixed_by_the_argument_not_the_next_pipe() {
+    use crate::interop::{DtsExport, FunctionParam, TsType};
+
+    let source = r#"import { Feed, readNext } from "./sdk"
+type Delta = { text: string }
+let message(error: Error) -> string = { error.message }
+let text(delta: Delta) -> string = { delta.text }
+export async let valid(feed: Feed<number>) -> number = { readNext(feed) |> await }
+export async let invalid(feed: Feed<Delta>) -> Result<string, string> = {
+    let delta = readNext(feed) |> await |> Result.mapErr(message)?
+    Ok(text(delta))
+}"#;
+    let generic = |name: &str| TsType::Generic {
+        name: name.into(),
+        args: vec![TsType::Named("T".into())],
+    };
+    let exports = vec![
+        DtsExport {
+            name: "Feed".into(),
+            ts_type: TsType::Any,
+        },
+        DtsExport {
+            name: "readNext".into(),
+            ts_type: TsType::Function {
+                params: vec![FunctionParam {
+                    ty: generic("Feed"),
+                    optional: false,
+                }],
+                return_type: Box::new(generic("Promise")),
+            },
+        },
+    ];
+    let program = Parser::new(source).parse_program().unwrap();
+    let checker =
+        Checker::with_all_imports(HashMap::new(), HashMap::from([("./sdk".into(), exports)]));
+    let diagnostics = checker.check(&program);
+    let errors = error_messages(&diagnostics);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("Result.mapErr") && errors[0].contains("Delta"),
+        "{errors:?}"
     );
 }
 

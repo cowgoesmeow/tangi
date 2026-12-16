@@ -99,6 +99,13 @@ impl Checker {
     pub(super) fn check_expr(&mut self, expr: &Expr) -> Type {
         let error_count = self.problems.error_count();
         let ty = self.check_expr_inner(expr);
+        if self.problems.error_count() == error_count
+            && matches!(expr.kind, ExprKind::Call { .. } | ExprKind::Pipe { .. })
+            && let Some(inner) = ty.option_inner()
+            && !inner.is_undetermined()
+        {
+            self.check_erased_payload(type_layout::TYPE_OPTION, inner, expr.span);
+        }
         if matches!(
             expr.kind,
             ExprKind::Construct { .. } | ExprKind::Identifier(_) | ExprKind::Member { .. }
@@ -267,6 +274,7 @@ impl Checker {
             // Ok/Err/Some/None are handled by check_construct as variant constructors
             ExprKind::Value(inner) => {
                 let inner_ty = self.check_expr(inner);
+                self.check_erased_payload(type_layout::TYPE_SETTABLE, &inner_ty, expr.span);
                 Type::Settable(Arc::new(inner_ty))
             }
             ExprKind::Clear => self
@@ -2167,6 +2175,7 @@ impl Checker {
                     }
                 })
                 .unwrap_or(Type::Unknown);
+            self.check_erased_payload(type_layout::TYPE_OPTION, &inner, span);
             return Type::option_of(inner);
         }
 
@@ -3319,7 +3328,10 @@ impl Checker {
         {
             return ty.clone();
         }
-        if let Type::Foreign { name, untrusted } = obj_ty {
+        if let Type::Foreign {
+            name, untrusted, ..
+        } = obj_ty
+        {
             return Type::foreign_with_trust(format!("{name}.{field}"), *untrusted);
         }
         Type::Unknown

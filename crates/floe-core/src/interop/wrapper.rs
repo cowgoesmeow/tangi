@@ -58,31 +58,7 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
                         required_params: 1,
                     }
                 }
-                _ => {
-                    // If any arg contains a type-parameter placeholder (a
-                    // single-uppercase-letter `Named`, at any nesting depth —
-                    // e.g. `E` inside `Context<{ Bindings: E }>`), the
-                    // placeholder would leak into the encoded name and block
-                    // later substitution. Fall back to the bare name so the
-                    // Foreign-vs-Foreign compat check can stay permissive
-                    // for unresolved generics (mirrors the same guard in
-                    // `resolve_named_type`).
-                    let wrapped_args: Vec<Type> = args.iter().map(wrap_boundary_type).collect();
-                    if wrapped_args.iter().any(contains_placeholder_param) {
-                        return Type::foreign(name.clone());
-                    }
-                    // Render arg strings from the raw TsType (not the wrapped
-                    // Floe Type) so numeric/boolean literals survive the
-                    // boundary. Floe's `Type` has a `StringLiteral` variant
-                    // but no `NumberLiteral` / `BooleanLiteral`, so wrapping
-                    // `TsType::NumberLiteral(201)` through `wrap_boundary_type`
-                    // widens it to `Type::Number` and the encoded name
-                    // becomes `TypedResponse<…, number, …>` — the exact
-                    // status literal that hono's narrow overloads pivot on
-                    // is erased. Direct TS-shape rendering preserves `201`.
-                    let args_str: Vec<String> = args.iter().map(render_generic_arg_ts).collect();
-                    Type::foreign(format!("{}<{}>", name, args_str.join(", ")))
-                }
+                _ => wrap_foreign_application(name, args),
             }
         }
 
@@ -158,6 +134,19 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
             .map(|ts| wrap_boundary_type(&ts))
             .unwrap_or(Type::Unknown),
     }
+}
+
+fn wrap_foreign_application(name: &str, args: &[TsType]) -> Type {
+    let wrapped: Vec<_> = args.iter().map(wrap_boundary_type).collect();
+    // Unresolved placeholders participate in inference, not name comparisons.
+    let display = if wrapped.iter().any(contains_placeholder_param) {
+        name.to_owned()
+    } else {
+        // Render from TS to preserve literals (e.g. Hono's 201 vs 400).
+        let rendered: Vec<_> = args.iter().map(render_generic_arg_ts).collect();
+        format!("{name}<{}>", rendered.join(", "))
+    };
+    Type::foreign_application(display, wrapped)
 }
 
 /// Render a generic argument for the Foreign name string, preserving

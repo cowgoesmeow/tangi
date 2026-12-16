@@ -96,6 +96,25 @@ pub fn unify(a: &Type, b: &Type) -> Result<(), UnifyError> {
             actual: b.clone(),
         }),
 
+        // Opaque types stay permissive across different constructors, but
+        // Feed<T> and Feed<Delta> must constrain T before the result is used.
+        (
+            Type::Foreign {
+                name: a, args: xs, ..
+            },
+            Type::Foreign {
+                name: b, args: ys, ..
+            },
+        ) if !xs.is_empty()
+            && xs.len() == ys.len()
+            && super::type_compat::foreign_base(a) == super::type_compat::foreign_base(b) =>
+        {
+            for (x, y) in xs.iter().zip(ys.iter()) {
+                unify(x, y)?;
+            }
+            Ok(())
+        }
+
         // Concrete types: match by constructor.
         // A string literal unifies with `String` (widen): useful when a literal
         // flows into a param typed `String`.
@@ -250,6 +269,7 @@ fn occurs_in(var: &super::type_var::TypeVarRef, ty: &Type) -> bool {
         Type::Map { key, value } | Type::RecordMap { key, value } => {
             occurs_in(var, key) || occurs_in(var, value)
         }
+        Type::Foreign { args, .. } => args.iter().any(|arg| occurs_in(var, arg)),
         Type::Tuple(items) => items.iter().any(|t| occurs_in(var, t)),
         Type::Record(fields) => fields.iter().any(|(_, t)| occurs_in(var, t)),
         Type::Union { variants, .. } => variants
@@ -311,6 +331,13 @@ mod tests {
         let v = Type::unbound(0);
         let list_of_v = Type::Array(Arc::new(v.clone()));
         assert_eq!(unify(&v, &list_of_v), Err(UnifyError::InfiniteType));
+    }
+
+    #[test]
+    fn unify_recursive_through_foreign_argument_is_rejected() {
+        let v = Type::unbound(0);
+        let feed = Type::foreign_application("Feed".into(), vec![v.clone()]);
+        assert_eq!(unify(&v, &feed), Err(UnifyError::InfiniteType));
     }
 
     #[test]
