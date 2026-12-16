@@ -13,6 +13,7 @@
   "scripts": {
     "postinstall": "bun run --filter './integrations/*' build",
     "verify": "bash scripts/verify.sh",
+    "verify:performance": "timeout 60s bun run scripts/verify-performance.ts",
     "dist:pack": "bun run scripts/pack-linux.ts",
     "dist:verify": "bun run dist:pack && bun run scripts/verify-distribution.ts",
     "build:plugin": "bun run --filter @floeorg/vite-plugin build",
@@ -25,7 +26,8 @@
   "devDependencies": {
     "dequal": "2.0.3",
     "tsrs": "7.1.0-rc.1",
-    "typescript": "6.0.3"
+    "typescript": "6.0.3",
+    "vscode-jsonrpc": "8.2.0"
   },
   "trustedDependencies": [
     "esbuild",

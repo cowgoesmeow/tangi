@@ -218,11 +218,7 @@ impl Checker {
                     span,
                     ErrorCode::TypeNameCase,
                     "must be uppercase",
-                    format!(
-                        "rename to `{}{}`",
-                        decl.name[..1].to_uppercase(),
-                        &decl.name[1..]
-                    ),
+                    format!("rename to `{}`", super::uppercase_initial(&decl.name)),
                 );
             }
             // Record field names: uppercase fields are already rejected by the parser
@@ -239,9 +235,8 @@ impl Checker {
                                 variant.span,
                             )
                             .with_help(format!(
-                                "rename to `{}{}`",
-                                variant.name[..1].to_uppercase(),
-                                &variant.name[1..]
+                                "rename to `{}`",
+                                super::uppercase_initial(&variant.name)
                             ))
                             .with_error_code(ErrorCode::TypeNameCase),
                         );

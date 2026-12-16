@@ -227,3 +227,24 @@ Local gate: `bun install --frozen-lockfile`, then `bun run dist:verify`. No regi
 
 - [x] **16 · Semantic conformance.** Base `f1927c18`. [CLI contracts](../crates/floe-cli/tests/build_interop.rs) require a diagnostic instead of a recursive alias crash, reject invalid pipe arguments at their source, compare Option absence consistently and [validate nested records and literals](../crates/floe-cli/tests/build_interop/semantics.rs). Unsupported validators must fail before emission. `bun run verify`: 128 passed without a separate target mode. 1,019 focused core and snapshot tests and 310 LSP tests passed. All three examples built. Store list and detail responses now construct tagged IDs from numbers; verified live navigation and two distinct cart entries. The emitted TypeScript baseline fell from 10 to 8.
 - [x] **17 · Generated TypeScript.** Base `cd95b1e2`. The [strict gate](../scripts/typecheck-emitted.sh) now checks fresh output and handwritten consumers together. All three examples pass with zero diagnostics, down from eight in generated bodies. Removed the allowance file and update mode. Preserved literal tags, inferred trait factory methods, validated unknown boundary errors, fixed `parse<T>(value)` formatting and used registered product routes. `bun run verify`: 129 passed. 1,159 focused core and snapshot tests and 311 LSP tests passed. Both React apps passed Bun checks and Vite builds; verified product navigation and the error fallback in Chrome.
+- [x] **18 · Compiler robustness.** Base `9a9615de`. [Bounded mutation and depth tests](../crates/floe-core/tests/robustness.rs) cover malformed UTF-8 escapes, Unicode names, recursive aliases, nested generics, patterns, templates and composed operator chains. [Local gates](04-verification.md#performance-and-robustness): 133 verification tests, 608 focused compiler tests and 313 LSP tests passed. Three examples built with zero strict TS errors. Eight pre-existing Clippy errors remain outside the changed functions.
+
+### Task 18 · Paired measurements
+
+Linux x86-64, Intel Core Ultra 9 285H, CPU 3, Rust 1.100.1 `ci` profile, Bun 1.4.5. An initial unpinned run varied by more than 20% on short requests. The pinned run with more native samples passed all six median comparisons. Times in ms except where noted.
+
+| Metric | Samples per binary | Base p50 | Candidate p50 | Base p95 | Candidate p95 |
+|---|---:|---:|---:|---:|---:|
+| Cold module build | 30 | 3.462 | 3.848 | 6.133 | 6.134 |
+| Warm edit | 180 | 0.613 | 0.608 | 0.851 | 0.836 |
+| Foreign edit | 30 | 156.741 | 156.821 | 158.380 | 158.556 |
+| Hover | 210 | 0.161 | 0.162 | 0.397 | 0.394 |
+| LSP peak RSS (KiB) | 6 | 72,308 | 72,432 | 72,412 | 72,760 |
+| Emitted runtime, 250k calls | 36 | 0.639 | 0.636 | 0.956 | 0.950 |
+
+### Remaining Phase 7 tasks
+
+- [ ] **19 · Developer experience.** Formatter comment preservation, remaining LSP correctness and editor integration.
+- [ ] **20 · Mixed backend.** Hono routes and infrastructure in TypeScript; domain validation and error propagation in Floe.
+- [ ] **21 · Second project.** Exercise real async SDKs, streaming and generic results in an agent or data transformation project.
+- [ ] **22 · Release readiness.** Revisit the ABI and supported subset, demonstrate rollback, and complete the [release checklist](04-verification.md#personal-stable-release-checklist).

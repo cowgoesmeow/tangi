@@ -144,6 +144,14 @@ def test_undefined_variable(lsp):
     )
 
 
+def test_deep_input_is_diagnosed_and_next_edit_recovers(lsp):
+    result = open_doc(lsp, URI, "let x = " + "(" * 2000 + "1" + ")" * 2000)
+    error, = result.errors
+    assert "nesting limit" in error["message"]
+    assert not open_doc(lsp, URI, F.SIMPLE).errors
+
+
+
 def test_type_mismatch(lsp):
     """Assigning number to string should produce E001."""
     result = open_doc(lsp, URI, F.TYPE_MISMATCH)
@@ -154,6 +162,7 @@ def test_type_mismatch(lsp):
     ('let bad() -> Array<number> = { [1, 2] |> Array.take("two") }', "E001", '"two"'),
     ("typealias Tree = Array<Tree>", "E001", "Array<Tree>"),
     ("let _read = ({ error }) -> error.message", "E025", "error.message"),
+    ("type Tree = | Leaf | λ", "E028", "| λ"),
     ("typealias Handler = (number) -> number\nlet bad(x: unknown) -> Result<Handler, Error> = { parse<Handler>(x) }", "E058", "Handler"),
 ])
 def test_invalid_contract_points_at_the_offending_type_or_value(lsp, source, code, target):

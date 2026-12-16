@@ -4,6 +4,10 @@ impl<'src> CstParser<'src> {
     // ── Type Expressions ────────────────────────────────────────
 
     pub(super) fn parse_type_expr(&mut self) {
+        self.nested(Self::parse_type_expr_inner);
+    }
+
+    fn parse_type_expr_inner(&mut self) {
         self.builder.start_node(SyntaxKind::TYPE_EXPR.into());
 
         // Function type: (params) -> ReturnType or () -> ReturnType

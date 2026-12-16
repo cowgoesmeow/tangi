@@ -24,6 +24,8 @@ pub enum TokenKind {
     String(String),
     /// Template literal: `` `hello ${name}` `` — stored as parts between interpolations
     TemplateLiteral(Vec<TemplatePart>),
+    /// A template interpolation exceeded the syntax depth budget.
+    NestingLimit,
     /// `true` or `false`
     Bool(bool),
 

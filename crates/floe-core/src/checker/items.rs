@@ -545,7 +545,7 @@ impl Checker {
             if let Some(type_ann) = &param.type_ann
                 && matches!(type_ann.kind, TypeExprKind::Record(_))
             {
-                let pascal = format!("{}{}", param.name[..1].to_uppercase(), &param.name[1..]);
+                let pascal = super::uppercase_initial(&param.name);
                 self.emit_error_with_help(
                     "inline record type in function signature",
                     type_ann.span,

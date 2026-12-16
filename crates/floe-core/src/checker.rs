@@ -380,6 +380,11 @@ impl Default for Checker {
     }
 }
 
+fn uppercase_initial(name: &str) -> String {
+    let (first, rest) = name.split_at(name.ceil_char_boundary(1));
+    format!("{}{rest}", first.to_uppercase())
+}
+
 impl Checker {
     #[allow(clippy::too_many_lines)]
     pub fn new() -> Self {

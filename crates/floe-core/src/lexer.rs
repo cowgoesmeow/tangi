@@ -21,6 +21,7 @@ pub struct Lexer<'src> {
     line: usize,
     /// Current 1-based column number.
     column: usize,
+    template_depth: usize,
 }
 
 impl<'src> Lexer<'src> {
@@ -31,6 +32,7 @@ impl<'src> Lexer<'src> {
             pos: 0,
             line: 1,
             column: 1,
+            template_depth: 0,
         }
     }
 
@@ -238,7 +240,17 @@ impl<'src> Lexer<'src> {
             b'"' => self.scan_string(),
 
             // Template literals
-            b'`' => self.scan_template_literal(),
+            b'`' => {
+                if self.template_depth == crate::cst::NESTING_LIMIT {
+                    self.pos = self.source.len();
+                    TokenKind::NestingLimit
+                } else {
+                    self.template_depth += 1;
+                    let template = self.scan_template_literal();
+                    self.template_depth -= 1;
+                    template
+                }
+            }
 
             // Numbers
             b'0'..=b'9' => self.scan_number(start),
@@ -273,7 +285,7 @@ impl<'src> Lexer<'src> {
                     _ if escaped == b'"' => value.push('"'),
                     _ => {
                         value.push('\\');
-                        value.push(escaped as char);
+                        value.push_str(self.consume_utf8_continuation_bytes(self.pos - 1));
                     }
                 }
             } else if ch >= UTF8_MULTIBYTE_FLAG {
@@ -318,7 +330,11 @@ impl<'src> Lexer<'src> {
                             break;
                         }
                     }
-                    interp_tokens.push(self.next_token());
+                    let token = self.next_token();
+                    if matches!(token.kind, TokenKind::NestingLimit) {
+                        return TokenKind::NestingLimit;
+                    }
+                    interp_tokens.push(token);
                 }
                 parts.push(token::TemplatePart::Interpolation(interp_tokens));
             } else if self.peek() == Some(b'\\') {
@@ -332,7 +348,8 @@ impl<'src> Lexer<'src> {
                         _ if escaped == b'$' => current_raw.push('$'),
                         _ => {
                             current_raw.push('\\');
-                            current_raw.push(escaped as char);
+                            current_raw
+                                .push_str(self.consume_utf8_continuation_bytes(self.pos - 1));
                         }
                     }
                 }
@@ -501,7 +518,7 @@ impl<'src> Lexer<'src> {
             // \uXXXX fixed 4-digit form
             let start = self.pos;
             for _ in 0..4 {
-                if self.is_at_end() {
+                if !self.peek()?.is_ascii_hexdigit() {
                     return None;
                 }
                 self.advance();
@@ -837,6 +854,12 @@ mod tests {
                 TokenKind::Eof,
             ]
         );
+    }
+
+    #[test]
+    fn invalid_escape_cannot_split_a_utf8_scalar() {
+        let tokens = lex(r#""\u123λ" 42"#);
+        assert_eq!(tokens[1], TokenKind::Number("42".into()));
     }
 
     #[test]

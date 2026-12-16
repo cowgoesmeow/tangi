@@ -4940,6 +4940,23 @@ fn lowercase_type_name_error() {
 }
 
 #[test]
+fn uppercase_suggestions_preserve_unicode_boundaries() {
+    for (source, suggestion) in [
+        ("type λ = Red | Green", "Λ"),
+        ("type Tree = | Leaf | λBranch(Tree)", "Λ"),
+        ("let f(λ: { x: number }) -> number = { λ.x }", "TΛ"),
+    ] {
+        let diagnostics = check(source);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.help.as_ref().is_some_and(|h| h.contains(suggestion))),
+            "{diagnostics:?}"
+        );
+    }
+}
+
+#[test]
 fn uppercase_type_name_ok() {
     let diags = check("type Color = | Red | Green");
     assert!(!has_error(&diags, ErrorCode::TypeNameCase));
