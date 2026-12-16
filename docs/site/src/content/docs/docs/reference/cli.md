@@ -241,6 +241,8 @@ floe add react                     # or: floe add tanstack
 ```
 
 The supported layouts have a static `defineConfig` plugin array in `vite.config.ts` and a function returning JSX: `App` in `src/App.tsx` or `Home` in `src/routes/index.tsx`. Floe checks for conflicts before writing. It adds a typed `src/FloeCounter.fl` button alongside the existing UI, embeds the matching Vite plugin under `floe/`, and configures strict TypeScript with automatic JSX and declaration lookup. No upstream Floe package is downloaded.
+With Vite 8 and `@vitejs/plugin-react` 6, compatible JSX and handler edits preserve local state. Changing hooks can reset state. For an older starter, include Floe files in the React plugin in `vite.config.ts`: `react({ include: /\.(?:[jt]sx?|fl)$/ })`. Keep `floe()` first. Floe leaves custom filters, dynamic options and SWC settings alone; extend your filter manually if needed.
+
 
 ```bash
 cd my-app

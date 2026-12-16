@@ -1057,6 +1057,7 @@ floe init my-app --template react     # previous default: Vite React 19, install
 floe init my-app --template tanstack  # TanStack Start
 floe add react --dry-run     # preview in an existing starter; no installs or writes
 floe add tanstack            # or floe add react; current app, no install
+# Vite 8 + @vitejs/plugin-react 6: plugins: [floe(), react({ include: /\.(?:[jt]sx?|fl)$/ })] for Fast Refresh.
 floe add bun bun-build vite tsdown bunup esbuild --dry-run  # choose any subset; omit --dry-run to apply
 floe add oxfmt oxlint        # either or both; no install. bun add -d oxfmt oxlint before use
 bun run fmt:all              # floe fmt then Oxfmt on JS/TS; excludes generated output
