@@ -98,7 +98,7 @@ pub fn resolve_exports_target(exports: &Value, subpath: &str) -> Option<ExportsT
 /// Find the `exports` entry for one subpath, plus the text a `*` pattern
 /// matched. An `exports` field is either a bare string, a map of subpath keys
 /// that start with `.`, or a map of conditions that describes the root only.
-fn select_subpath_entry<'a>(
+pub(crate) fn select_subpath_entry<'a>(
     exports: &'a Value,
     subpath: &str,
 ) -> Option<(&'a Value, Option<String>)> {
@@ -413,7 +413,7 @@ fn probe_path(
 /// This guard exists for safety, not for tidiness. `split_specifier` hands
 /// the head of a specifier to `find_package_dts` as a directory name, and a
 /// head of `..` or `.` points that directory somewhere other than a package.
-pub(super) fn is_valid_package_name(package: &str) -> bool {
+pub(crate) fn is_valid_package_name(package: &str) -> bool {
     let Some(scope_and_name) = package.strip_prefix('@') else {
         return is_valid_name_segment(package);
     };

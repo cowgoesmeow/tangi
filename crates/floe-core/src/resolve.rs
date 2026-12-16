@@ -3,6 +3,8 @@
 //! Resolves relative `.fl` imports by parsing the imported file and extracting
 //! exported symbols (types, functions, for-block functions, consts).
 
+pub mod workspace;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -236,7 +238,7 @@ pub enum ImportSource {
     Foreign,
 }
 
-/// Classify an import from its containing directory without resolving packages.
+/// Classify relative, aliased and linked package imports.
 pub fn classify_import(
     base_dir: &Path,
     source: &str,
@@ -252,19 +254,33 @@ pub fn classify_import_with(
     tsconfig_paths: &TsconfigPaths,
     exists: impl FnMut(&Path) -> bool,
 ) -> ImportSource {
-    let resolved = if source.starts_with('.') || Path::new(source).is_absolute() {
-        resolve_path_if(base_dir, source, exists)
-    } else if tsconfig_paths.matches(source) {
-        tsconfig_paths
-            .resolve_with(source, exists)
-            .filter(|path| path.extension().is_some_and(|ext| ext == "fl"))
-    } else {
-        tsconfig_paths
-            .base_url
-            .as_ref()
-            .and_then(|base| resolve_path_if(base, source, exists))
-    };
-    resolved.map_or(ImportSource::Foreign, ImportSource::Floe)
+    match classify_source(base_dir, source, tsconfig_paths, exists) {
+        Ok(Some(path)) if path.extension().is_some_and(|ext| ext == "fl") => {
+            ImportSource::Floe(path)
+        }
+        _ => ImportSource::Foreign,
+    }
+}
+
+/// The graph keeps lookup errors for diagnostics. Navigation needs only successful paths.
+pub fn classify_source(
+    base_dir: &Path,
+    source: &str,
+    paths: &TsconfigPaths,
+    mut exists: impl FnMut(&Path) -> bool,
+) -> Result<Option<PathBuf>, String> {
+    if source.starts_with('.') || Path::new(source).is_absolute() {
+        return Ok(resolve_path_if(base_dir, source, exists));
+    }
+    if let Some(path) = paths.resolve_with(source, &mut exists) {
+        return Ok(Some(path));
+    }
+    if let Some(base) = &paths.base_url
+        && let Some(path) = resolve_module_file(&base.join(source), exists)
+    {
+        return Ok(Some(path));
+    }
+    workspace::resolve(base_dir, source)
 }
 
 /// Local foreign-file suffixes used for alias diagnostics, not package resolution.
@@ -478,6 +494,23 @@ pub fn resolve_imports_cached<'a>(
     cache: &mut ResolveCache,
     overlay: impl Fn(&Path) -> Option<&'a str>,
 ) -> (HashMap<String, ResolvedImports>, HashSet<PathBuf>) {
+    let (resolved, dependencies, _) =
+        resolve_imports_checked(file_path, program, tsconfig_paths, cache, overlay);
+    (resolved, dependencies)
+}
+
+/// Resolve the native graph and report failures at the importing declaration.
+pub fn resolve_imports_checked<'a>(
+    file_path: &Path,
+    program: &Program,
+    tsconfig_paths: &TsconfigPaths,
+    cache: &mut ResolveCache,
+    overlay: impl Fn(&Path) -> Option<&'a str>,
+) -> (
+    HashMap<String, ResolvedImports>,
+    HashSet<PathBuf>,
+    Vec<crate::diagnostic::Diagnostic>,
+) {
     resolve_imports_inner_with_cache(file_path, program, tsconfig_paths, Some(cache), overlay)
 }
 
@@ -486,7 +519,9 @@ pub fn resolve_imports_with_paths(
     program: &Program,
     tsconfig_paths: &TsconfigPaths,
 ) -> (HashMap<String, ResolvedImports>, HashSet<PathBuf>) {
-    resolve_imports_inner_with_cache(file_path, program, tsconfig_paths, None, |_| None)
+    let (resolved, dependencies, _) =
+        resolve_imports_inner_with_cache(file_path, program, tsconfig_paths, None, |_| None);
+    (resolved, dependencies)
 }
 
 fn resolve_imports_inner_with_cache<'a>(
@@ -495,21 +530,24 @@ fn resolve_imports_inner_with_cache<'a>(
     tsconfig_paths: &TsconfigPaths,
     mut cache: Option<&mut ResolveCache>,
     overlay: impl Fn(&Path) -> Option<&'a str>,
-) -> (HashMap<String, ResolvedImports>, HashSet<PathBuf>) {
+) -> (
+    HashMap<String, ResolvedImports>,
+    HashSet<PathBuf>,
+    Vec<crate::diagnostic::Diagnostic>,
+) {
     let root = dependency_path(file_path);
-    let mut active = HashSet::from([root.clone()]);
-    let mut dependencies = HashSet::new();
+    let mut graph = ImportGraph::default();
+    graph.active.insert(root.clone());
     let results = resolve_imports_inner(
-        file_path.parent().unwrap_or(Path::new(".")),
+        &root,
         program,
-        &mut active,
-        &mut dependencies,
+        &mut graph,
         tsconfig_paths,
         &mut cache,
         &overlay,
     );
-    dependencies.remove(&root);
-    (results, dependencies)
+    graph.dependencies.remove(&root);
+    (results, graph.dependencies, graph.diagnostics)
 }
 
 /// Normalize unsaved paths too, so nested `../` imports match overlay keys.
@@ -550,26 +588,52 @@ fn dependency_exists<'a>(
     exists
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Default)]
+struct ImportGraph {
+    active: HashSet<PathBuf>,
+    dependencies: HashSet<PathBuf>,
+    diagnostics: Vec<crate::diagnostic::Diagnostic>,
+}
+
 fn resolve_single_import<'a>(
-    base_dir: &Path,
     source: &str,
-    active: &mut HashSet<PathBuf>,
-    dependencies: &mut HashSet<PathBuf>,
+    graph: &mut ImportGraph,
     tsconfig_paths: &TsconfigPaths,
     cache: &mut Option<&mut ResolveCache>,
     overlay: &impl Fn(&Path) -> Option<&'a str>,
+    importer: &Path,
+    span: crate::lexer::span::Span,
 ) -> Option<ResolvedImports> {
-    let ImportSource::Floe(resolved_path) =
-        classify_import_with(base_dir, source, tsconfig_paths, |path| {
-            dependency_exists(path, dependencies, cache, overlay)
-        })
-    else {
-        return None;
+    let base_dir = importer.parent().unwrap_or(Path::new("."));
+    let resolved_path = match classify_source(base_dir, source, tsconfig_paths, |path| {
+        dependency_exists(path, &mut graph.dependencies, cache, overlay)
+    }) {
+        Ok(Some(path)) => path,
+        Ok(None) => return None,
+        Err(message) => {
+            graph
+                .diagnostics
+                .push(import_diagnostic(importer, source, span, message));
+            return None;
+        }
     };
     let path = dependency_path(&resolved_path);
-    dependencies.insert(path.clone());
-    if !active.insert(path.clone()) {
+    graph.dependencies.insert(path.clone());
+    if !source.starts_with('.')
+        && let Some(manifest) = workspace::manifest(&path)
+    {
+        graph.dependencies.insert(manifest);
+    }
+    if path.extension().is_none_or(|extension| extension != "fl") {
+        return None;
+    }
+    if !graph.active.insert(path.clone()) {
+        graph.diagnostics.push(import_diagnostic(
+            importer,
+            source,
+            span,
+            format!("circular import of {}", path.display()),
+        ));
         return Some(ResolvedImports::default());
     }
     let result = (|| {
@@ -577,7 +641,18 @@ fn resolve_single_import<'a>(
         let text = if let Some(text) = overlay(&path) {
             text
         } else {
-            disk = std::fs::read_to_string(&path).ok()?;
+            disk = match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(error) => {
+                    graph.diagnostics.push(import_diagnostic(
+                        importer,
+                        source,
+                        span,
+                        error.to_string(),
+                    ));
+                    return None;
+                }
+            };
             &disk
         };
         let hash = crate::build::cache::ModuleInterface::fingerprint(text.as_bytes());
@@ -588,20 +663,38 @@ fn resolve_single_import<'a>(
         {
             program.clone()
         } else {
-            let program = std::sync::Arc::new(Parser::new(text).parse_program().ok()?);
+            let program = match Parser::new(text).parse_program() {
+                Ok(program) => std::sync::Arc::new(program),
+                Err(errors) => {
+                    graph.diagnostics.push(import_diagnostic(
+                        importer,
+                        source,
+                        span,
+                        format!("invalid source {}: {errors:?}", path.display()),
+                    ));
+                    return None;
+                }
+            };
             if let Some(cache) = cache.as_deref_mut() {
                 cache.insert(path.clone(), (hash, program.clone()));
             }
             program
         };
+        // A linked package's aliases belong to its producer, never its consumer.
+        let producer_paths;
+        let producer_dir = path.parent().unwrap_or(Path::new("."));
+        let config = find_tsconfig_from(producer_dir);
+        let paths = if (config.is_some() || workspace::manifest(&path).is_some())
+            && config != find_tsconfig_from(base_dir)
+        {
+            graph.dependencies.extend(config);
+            producer_paths = TsconfigPaths::from_project_dir(producer_dir);
+            &producer_paths
+        } else {
+            tsconfig_paths
+        };
         Some(resolve_from_source(
-            &path,
-            &parsed,
-            active,
-            dependencies,
-            tsconfig_paths,
-            cache,
-            overlay,
+            &path, &parsed, graph, paths, cache, overlay,
         ))
     })();
     if result.is_none()
@@ -609,7 +702,7 @@ fn resolve_single_import<'a>(
     {
         cache.remove(&path);
     }
-    active.remove(&path);
+    graph.active.remove(&path);
     result
 }
 
@@ -619,8 +712,7 @@ fn resolve_single_import<'a>(
 fn resolve_from_source<'a>(
     resolved_path: &Path,
     program: &Program,
-    visited: &mut HashSet<PathBuf>,
-    dependencies: &mut HashSet<PathBuf>,
+    graph: &mut ImportGraph,
     tsconfig_paths: &TsconfigPaths,
     cache: &mut Option<&mut ResolveCache>,
     overlay: &impl Fn(&Path) -> Option<&'a str>,
@@ -628,12 +720,10 @@ fn resolve_from_source<'a>(
     let mut imports = ResolvedImports::default();
 
     // Also resolve transitive imports from the imported file
-    let transitive_dir = resolved_path.parent().unwrap_or(Path::new("."));
     let mut transitive = resolve_imports_inner(
-        transitive_dir,
+        resolved_path,
         program,
-        visited,
-        dependencies,
+        graph,
         tsconfig_paths,
         cache,
         overlay,
@@ -825,12 +915,10 @@ fn resolve_from_source<'a>(
     imports
 }
 
-/// Internal version that accepts a mutable visited set for transitive resolution.
 fn resolve_imports_inner<'a>(
-    base_dir: &Path,
+    file_path: &Path,
     program: &Program,
-    visited: &mut HashSet<PathBuf>,
-    dependencies: &mut HashSet<PathBuf>,
+    graph: &mut ImportGraph,
     tsconfig_paths: &TsconfigPaths,
     cache: &mut Option<&mut ResolveCache>,
     overlay: &impl Fn(&Path) -> Option<&'a str>,
@@ -843,22 +931,46 @@ fn resolve_imports_inner<'a>(
             ItemKind::ReExport(decl) => &decl.source,
             _ => continue,
         };
-        if !results.contains_key(source)
-            && let Some(resolved) = resolve_single_import(
-                base_dir,
-                source,
-                visited,
-                dependencies,
-                tsconfig_paths,
-                cache,
-                overlay,
-            )
-        {
+        if results.contains_key(source) {
+            continue;
+        }
+        let diagnostic_start = graph.diagnostics.len();
+        if let Some(resolved) = resolve_single_import(
+            source,
+            graph,
+            tsconfig_paths,
+            cache,
+            overlay,
+            file_path,
+            item.span,
+        ) {
             results.insert(source.clone(), resolved);
+        }
+        // Diagnostic has no filename field: retain the original location in its
+        // message, but underline the root import that led to that failure.
+        for diagnostic in &mut graph.diagnostics[diagnostic_start..] {
+            diagnostic.span = item.span;
         }
     }
 
     results
+}
+
+fn import_diagnostic(
+    importer: &Path,
+    source: &str,
+    span: crate::lexer::span::Span,
+    message: impl std::fmt::Display,
+) -> crate::diagnostic::Diagnostic {
+    crate::diagnostic::Diagnostic::error(
+        format!(
+            "{}:{}:{}: import {source:?}: {message}",
+            importer.display(),
+            span.line,
+            span.column
+        ),
+        span,
+    )
 }
 
 /// Flatten record type spreads in a set of type declarations.
@@ -1087,6 +1199,135 @@ fn collect_type_names(type_expr: &TypeExpr, names: &mut HashSet<String>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn checked_graph_reports_nested_cycles_at_root_import() {
+        let (_dir, base) = setup_files(&[
+            (
+                "a.fl",
+                "import { B } from \"./b\"\nexport type A = { x: number }",
+            ),
+            (
+                "b.fl",
+                "import { A } from \"./a\"\nexport type B = { x: number }",
+            ),
+        ]);
+        let program = parse_program("import { A } from \"./a\"");
+        let (_, _, diagnostics) = resolve_imports_checked(
+            &base.join("main.fl"),
+            &program,
+            &TsconfigPaths::default(),
+            &mut ResolveCache::default(),
+            |_| None,
+        );
+        assert_eq!(diagnostics.len(), 1);
+        assert!(diagnostics[0].message.contains("circular import"));
+        assert!(diagnostics[0].message.contains("b.fl"));
+        assert_eq!(diagnostics[0].span, program.items[0].span);
+    }
+
+    #[test]
+    fn checked_graph_reports_nested_invalid_sources() {
+        let (_dir, base) = setup_files(&[
+            (
+                "a.fl",
+                "import { B } from \"./b\"\nexport type A = { x: number }",
+            ),
+            ("b.fl", "export type"),
+        ]);
+        let program = parse_program("import { A } from \"./a\"");
+        let (_, _, diagnostics) = resolve_imports_checked(
+            &base.join("main.fl"),
+            &program,
+            &TsconfigPaths::default(),
+            &mut ResolveCache::default(),
+            |_| None,
+        );
+        assert_eq!(diagnostics.len(), 1);
+        assert!(diagnostics[0].message.contains("invalid source"));
+        assert!(diagnostics[0].message.contains("a.fl"));
+        assert_eq!(diagnostics[0].span, program.items[0].span);
+    }
+
+    #[test]
+    fn nested_graph_uses_producer_aliases() {
+        let (_dir, base) = setup_files(&[
+            (
+                "consumer/tsconfig.json",
+                r##"{"compilerOptions":{"paths":{"#/*":["./wrong/*"]}}}"##,
+            ),
+            (
+                "producer/tsconfig.json",
+                r##"{"compilerOptions":{"paths":{"#/*":["./src/*"]}}}"##,
+            ),
+            (
+                "producer/src/index.fl",
+                "import { Leaf } from \"#/leaf\"\nexport type Result = { ...Leaf }",
+            ),
+            (
+                "producer/src/leaf.fl",
+                "export type Leaf = { value: number }",
+            ),
+        ]);
+        let program = parse_program("import { Result } from \"../producer/src/index\"");
+        let (resolved, deps, diagnostics) = resolve_imports_checked(
+            &base.join("consumer/main.fl"),
+            &program,
+            &TsconfigPaths::from_project_dir(&base.join("consumer")),
+            &mut ResolveCache::default(),
+            |_| None,
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert!(deps.contains(&base.join("producer/src/leaf.fl")));
+        assert!(
+            resolved["../producer/src/index"]
+                .type_decls
+                .iter()
+                .any(|decl| decl.name == "Leaf")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn checked_graph_propagates_direct_and_nested_workspace_errors() {
+        let (_dir, base) = setup_files(&[
+            (
+                "package.json",
+                r#"{"private":true,"workspaces":["packages/*"]}"#,
+            ),
+            (
+                "packages/lib/package.json",
+                r#"{"name":"lib","exports":{".":{"floe":"./src/index.fl"}}}"#,
+            ),
+            (
+                "packages/lib/src/index.fl",
+                "export type Model = { x: number }",
+            ),
+            (
+                "entry.fl",
+                "import { Model } from \"lib/missing\"\nexport type Entry = { x: number }",
+            ),
+        ]);
+        fs::create_dir_all(base.join("node_modules")).unwrap();
+        std::os::unix::fs::symlink(base.join("packages/lib"), base.join("node_modules/lib"))
+            .unwrap();
+        for source in [
+            "import { Model } from \"lib/missing\"",
+            "import { Entry } from \"./entry\"",
+        ] {
+            let program = parse_program(source);
+            let (_, _, diagnostics) = resolve_imports_checked(
+                &base.join("main.fl"),
+                &program,
+                &TsconfigPaths::default(),
+                &mut ResolveCache::default(),
+                |_| None,
+            );
+            assert_eq!(diagnostics.len(), 1);
+            assert!(diagnostics[0].message.contains("lib/missing"));
+            assert_eq!(diagnostics[0].span, program.items[0].span);
+        }
+    }
+
     #[test]
     fn dependency_fingerprints_are_evicted_for_missing_or_invalid_sources() {
         let (_dir, base) = setup_files(&[("leaf.fl", "export type Leaf = { x: number }")]);

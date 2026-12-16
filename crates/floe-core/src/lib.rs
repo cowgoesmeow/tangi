@@ -28,14 +28,13 @@ pub mod walk;
 
 use std::path::{Path, PathBuf};
 
-/// Find the project root directory (where node_modules lives).
-/// Prioritizes finding `node_modules` over `package.json` to handle
-/// pnpm workspaces where node_modules is hoisted to the workspace root.
+/// Prefer the package owning the source's TypeScript configuration. Node
+/// resolution can still walk to hoisted dependencies above that package.
 pub fn find_project_dir(start: &Path) -> PathBuf {
     let mut dir = start.to_path_buf();
     let mut package_json_dir: Option<PathBuf> = None;
     loop {
-        if dir.join("node_modules").is_dir() {
+        if dir.join("node_modules").is_dir() || dir.join("tsconfig.json").is_file() {
             return dir;
         }
         if package_json_dir.is_none() && dir.join("package.json").is_file() {

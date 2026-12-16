@@ -1,5 +1,6 @@
 """Each invalidation must publish a new answer for the unchanged importer."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -145,3 +146,173 @@ export let stringValue() -> string = { text(Box(ARGUMENT)) }
         assert "number" in error["message"] and "string" in error["message"], error
     else:
         assert not diagnostics, diagnostics
+
+
+def workspace_package(tmp_path, extension="fl"):
+    """A real Bun-style link, with deliberately stale published declarations."""
+    app = tmp_path / "packages" / "app"
+    package = tmp_path / "packages" / "shared"
+    app.mkdir(parents=True)
+    (package / "src").mkdir(parents=True)
+    (package / "dist").mkdir()
+    (tmp_path / "package.json").write_text(json.dumps({
+        "private": True, "workspaces": ["packages/*"],
+    }))
+    (app / "package.json").write_text('{"name":"app"}')
+    (app / "node_modules" / "@demo").mkdir(parents=True)
+    (app / "node_modules" / "@demo" / "shared").symlink_to(
+        package, target_is_directory=True,
+    )
+    manifest = package / "package.json"
+    manifest.write_text(json.dumps({
+        "name": "@demo/shared",
+        "exports": {
+            ".": {"floe": f"./src/index.{extension}",
+                  "types": "./dist/index.d.ts", "import": "./dist/index.js"},
+            "./extra": {"source": f"./src/index.{extension}",
+                        "types": "./dist/index.d.ts", "import": "./dist/index.js"},
+        },
+    }))
+    (package / "dist" / "index.d.ts").write_text(
+        "export declare function value(): string;\n"
+    )
+    return app, package, manifest
+
+
+def definition_uri(lsp, uri, line, char):
+    response = lsp.goto_definition(uri, line, char)
+    assert response and "error" not in response, response
+    result = response["result"]
+    assert result, response
+    if isinstance(result, list):
+        result = result[0]
+    return result.get("uri", result.get("targetUri"))
+
+
+@pytest.mark.parametrize("specifier", ["@demo/shared", "@demo/shared/extra"])
+def test_workspace_floe_navigation_and_sibling_source_lifecycle(lsp, tmp_path, specifier):
+    app, package, _ = workspace_package(tmp_path)
+    dep = package / "src" / "index.fl"
+    dep.write_text(GOOD)
+    source = MAIN.replace("./dep", specifier)
+    main = (app / "main.fl").as_uri()
+    assert not open_and_diagnose(lsp, main, source).errors
+    assert definition_uri(lsp, main, 0, source.index(specifier) + 2) == dep.as_uri()
+    assert definition_uri(lsp, main, 1, 33) == dep.as_uri()
+
+    lsp.open_doc(dep.as_uri(), BAD)
+    assert errors(lsp, main)
+    lsp.send("textDocument/didClose", {
+        "textDocument": {"uri": dep.as_uri()},
+    }, notification=True)
+    assert not errors(lsp, main)
+    dep.write_text(BAD)
+    watched(lsp, dep)
+    assert errors(lsp, main)
+    dep.unlink()
+    watched(lsp, dep, 3)
+    assert errors(lsp, main)
+    dep.write_text(GOOD)
+    watched(lsp, dep, 1)
+    assert not errors(lsp, main)
+
+
+def test_workspace_manifest_retargets_live_source_and_recovers_after_deletion(lsp, tmp_path):
+    app, package, manifest = workspace_package(tmp_path)
+    first = package / "src" / "index.fl"
+    second = package / "src" / "other.fl"
+    first.write_text(GOOD)
+    second.write_text(BAD)
+    source = MAIN.replace("./dep", "@demo/shared")
+    main = (app / "main.fl").as_uri()
+    assert not open_and_diagnose(lsp, main, source).errors
+    original = manifest.read_text()
+    manifest.write_text(original.replace("./src/index.fl", "./src/other.fl"))
+    watched(lsp, manifest)
+    assert errors(lsp, main)
+    assert definition_uri(lsp, main, 1, 33) == second.as_uri()
+    manifest.unlink()
+    watched(lsp, manifest, 3)
+    assert errors(lsp, main)
+    manifest.write_text(original)
+    watched(lsp, manifest, 1)
+    assert not errors(lsp, main)
+    assert definition_uri(lsp, main, 1, 33) == first.as_uri()
+
+
+@pytest.mark.parametrize("extension", ["ts", "tsx"])
+def test_workspace_typescript_navigation_and_sibling_invalidation(lsp, tmp_path, extension):
+    app, package, _ = workspace_package(tmp_path, extension)
+    dep = package / "src" / f"index.{extension}"
+    good = "export function value(): number { return 1; }\n"
+    dep.write_text(good)
+    source = ('import trusted { value } from "@demo/shared"\n'
+              'export let run() -> number = { value() }\n')
+    main = (app / "main.fl").as_uri()
+    assert not open_and_diagnose(lsp, main, source).errors
+    assert definition_uri(lsp, main, 0, source.index("@demo/shared") + 2) == dep.as_uri()
+    assert definition_uri(lsp, main, 1, 33) == dep.as_uri()
+    dep.write_text("export function value(): string { return 'bad'; }\n")
+    watched(lsp, dep)
+    assert errors(lsp, main)
+    dep.unlink()
+    watched(lsp, dep, 3)
+    assert errors(lsp, main)
+    dep.write_text(good)
+    watched(lsp, dep, 1)
+    assert not errors(lsp, main)
+
+
+def test_workspace_alias_config_changes_and_deletion_recheck_importer(lsp, tmp_path):
+    app, package, _ = workspace_package(tmp_path)
+    good = package / "src" / "index.fl"
+    bad = package / "src" / "bad.fl"
+    good.write_text(GOOD)
+    bad.write_text(BAD)
+    config = app / "tsconfig.json"
+    def configure(target):
+        config.write_text(json.dumps({
+            "compilerOptions": {"paths": {"#shared": [target]}},
+        }))
+    configure("../shared/src/index.fl")
+    source = MAIN.replace("./dep", "#shared")
+    main = (app / "main.fl").as_uri()
+    assert not open_and_diagnose(lsp, main, source).errors
+    assert definition_uri(lsp, main, 1, 33) == good.as_uri()
+    configure("../shared/src/bad.fl")
+    watched(lsp, config)
+    assert errors(lsp, main)
+    assert definition_uri(lsp, main, 1, 33) == bad.as_uri()
+    config.unlink()
+    watched(lsp, config, 3)
+    assert errors(lsp, main)
+    configure("../shared/src/index.fl")
+    watched(lsp, config, 1)
+    assert not errors(lsp, main)
+
+
+def test_workspace_watch_registration_includes_sibling_packages(request, tmp_path):
+    app, _, _ = workspace_package(tmp_path)
+    client = LspClient(request.config.getoption("--floe-bin"))
+    try:
+        message = client.send("initialize", {
+            "rootUri": app.as_uri(),
+            "capabilities": {
+                "workspace": {"didChangeWatchedFiles": {"dynamicRegistration": True}},
+            },
+        })
+        assert client.wait_response(message)
+        client.send("initialized", {}, notification=True)
+        registrations = client.collect_notifications("client/registerCapability")
+        assert registrations
+        registration = registrations[-1]
+        client.respond(registration["id"])
+        watchers = registration["params"]["registrations"][0]["registerOptions"]["watchers"]
+        assert any(
+            isinstance(watcher["globPattern"], dict)
+            and watcher["globPattern"]["baseUri"] == tmp_path.as_uri()
+            and "fl" in watcher["globPattern"]["pattern"]
+            for watcher in watchers
+        ), watchers
+    finally:
+        client.shutdown()

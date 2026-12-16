@@ -16,6 +16,8 @@ export interface CompileResult {
   code: string;
   map: string | null;
   dependencies: string[];
+  /** Source import targets supplied by the compiler, keyed by emitted specifier. */
+  resolutions: Record<string, string>;
 }
 
 function findAncestor(start: string, marker: string): string | undefined {
@@ -50,5 +52,6 @@ export async function compileModule(
     code: inline ? code.slice(0, inline.index) : code,
     map: inline ? Buffer.from(inline[1], "base64").toString("utf8") : null,
     dependencies: result.dependencies,
+    resolutions: result.resolutions ?? {},
   };
 }

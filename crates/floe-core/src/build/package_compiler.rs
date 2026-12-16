@@ -242,7 +242,7 @@ impl PackageCompiler {
             .unwrap_or(Path::new("."))
             .canonicalize()
             .unwrap_or_else(|_| path.parent().unwrap_or(Path::new(".")).to_path_buf());
-        let (resolved, dep_paths) = resolve::resolve_imports_cached(
+        let (resolved, mut dep_paths, graph_diagnostics) = resolve::resolve_imports_checked(
             path,
             &program,
             &self.tsconfig_paths,
@@ -269,7 +269,8 @@ impl PackageCompiler {
                 &self.tsconfig_paths,
             ),
         };
-        let analysed = analyse::analyse_parsed(
+        dep_paths.extend(tsrs_result.dependencies);
+        let mut analysed = analyse::analyse_parsed(
             program,
             ModuleInputs {
                 resolved_imports: resolved,
@@ -283,6 +284,7 @@ impl PackageCompiler {
                 },
             },
         );
+        analysed.diagnostics.extend(graph_diagnostics);
         AnalysePass {
             foreign,
             analysed,
@@ -296,8 +298,7 @@ impl PackageCompiler {
 pub struct AnalysePass {
     foreign: bool,
     pub analysed: analyse::AnalysedModule,
-    /// The `.fl` files reached during resolution. The cache fingerprints
-    /// them so an edit to a dependency invalidates this module.
+    /// Sources and resolution inputs reached during this analysis.
     pub dep_paths: std::collections::HashSet<PathBuf>,
 }
 

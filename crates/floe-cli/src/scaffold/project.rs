@@ -10,7 +10,7 @@ use super::{Layout, Plan, Template};
 
 /// Resolve the nearest workspace, not a more distant root that happens to
 /// match. An ancestor symlink must not turn a member into an external write.
-pub(super) fn workspace(target: &Path) -> Result<&Path> {
+pub(crate) fn workspace(target: &Path) -> Result<&Path> {
     ensure!(
         !target.components().any(|c| c == Component::ParentDir),
         "use a workspace path without '..'"
@@ -69,7 +69,7 @@ pub(super) fn workspace(target: &Path) -> Result<&Path> {
     bail!("no enclosing Bun workspace; define workspaces in the root package.json first")
 }
 
-const ROOT_INSTALL: &str = "Run `bun install` at the workspace root, then return to this member. Do not create a nested lockfile. Build sibling dependencies before checking or running this project.";
+const ROOT_INSTALL: &str = "Run `bun install` at the workspace root, then return to this member. Do not create a nested lockfile. Floe and the Floe Vite plugin read linked sources directly; build producers for plain Node, tsc and distribution.";
 
 pub(super) fn init(
     root: &Path,
@@ -115,6 +115,14 @@ pub(super) fn init(
     };
     let manifest = include_str!("project/package.json.in")
         .replace("$NAME", name)
+        .replace(
+            "$SOURCE",
+            if member {
+                "\n      \"floe\": \"./src/index.fl\","
+            } else {
+                ""
+            },
+        )
         .replace(
             "$PRIVATE",
             if !member && matches!(template, Template::Library) {

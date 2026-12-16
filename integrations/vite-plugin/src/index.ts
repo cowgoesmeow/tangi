@@ -17,6 +17,7 @@ function sourceFile(id: string): string | undefined {
 export default function floe(options: FloeOptions = {}): vite.Plugin {
   let projectRoot: string;
   const dependencies = new Map<string, Set<string>>();
+  const resolutions = new Map<string, Record<string, string>>();
 
   return {
     name: "@floeorg/vite-plugin",
@@ -30,11 +31,32 @@ export default function floe(options: FloeOptions = {}): vite.Plugin {
 
     config(config) {
       const existing = config.resolve?.extensions ?? [".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json"];
-      return { resolve: { extensions: existing.includes(".fl") ? existing : [...existing, ".fl"] } };
+      const conditions = config.resolve?.conditions ?? ["module", "browser", "development|production"];
+      const ssrConditions = config.ssr?.resolve?.conditions ?? ["module", "node", "development|production"];
+      return {
+        resolve: {
+          extensions: existing.includes(".fl") ? existing : [...existing, ".fl"],
+          conditions: ["floe", ...conditions.filter((condition) => condition !== "floe")],
+        },
+        ssr: { resolve: { conditions: ["floe", ...ssrConditions.filter((condition) => condition !== "floe")] } },
+      };
     },
 
     buildStart() {
       dependencies.clear();
+      resolutions.clear();
+    },
+
+    async resolveId(source, importer) {
+      if (!importer) return null;
+      const filename = sourceFile(importer);
+      if (!filename) return null;
+      if (!Object.hasOwn(resolutions.get(filename) ?? {}, source)) return null;
+      const target = resolutions.get(filename)?.[source];
+      if (!target) return null;
+      // Delegate source targets back to Vite so aliases, realpaths, queries and
+      // other plugins retain their normal resolution semantics.
+      return this.resolve(target, importer, { skipSelf: true });
     },
 
     async load(id) {
@@ -43,6 +65,7 @@ export default function floe(options: FloeOptions = {}): vite.Plugin {
       try {
         const compiled = await compileModule(filename, projectRoot, { ...options, root: projectRoot });
         const files = new Set(compiled.dependencies);
+        resolutions.set(filename, compiled.resolutions);
         dependencies.set(filename, files);
         for (const dependency of files) this.addWatchFile(dependency);
         // Keep compilation and TSX lowering in separate hooks so Vite composes

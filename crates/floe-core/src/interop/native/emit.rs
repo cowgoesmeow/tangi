@@ -28,11 +28,16 @@ fn check(diagnostics: &Value) -> Result<(), String> {
 impl Project {
     /// Probe declarations beside the original source. Both the synthetic input
     /// and all emitted files live only in this single-use TSRS session.
-    pub(crate) fn probe_declarations(self, dir: &Path, source: String) -> Result<String, String> {
+    pub(crate) fn probe_declarations(
+        self,
+        dir: &Path,
+        source: String,
+    ) -> Result<(String, Vec<PathBuf>), String> {
         let file = dir
             .canonicalize()
             .map_err(|e| e.to_string())?
             .join(".floe-probe.ts");
+        let graph = super::source_graph::SourceGraph::collect(&file, &source)?;
         let mut config = json!({"files":[file], "include":[], "compilerOptions":{
             "module":"esnext", "moduleResolution":"bundler", "target":"es2022",
             "jsx":"react-jsx", "strictNullChecks":true, "noImplicitAny":false,
@@ -43,7 +48,8 @@ impl Project {
         if self.root.join("tsconfig.json").is_file() {
             config["extends"] = json!("./tsconfig.json");
         }
-        let mut files = serde_json::Map::new();
+        graph.configure(&mut config);
+        let mut files = graph.files;
         files.insert(
             file.to_str().ok_or("non-UTF8 probe path")?.into(),
             Value::String(source),
@@ -60,7 +66,7 @@ impl Project {
             })
             .ok_or("TSRS did not emit the virtual declaration")?;
         match output["text"].take() {
-            Value::String(text) => Ok(text),
+            Value::String(text) => Ok((text, graph.dependencies)),
             _ => Err("TSRS: missing declaration text".into()),
         }
     }
@@ -100,12 +106,28 @@ impl Project {
                 json!(code),
             );
         }
-        let config = json!({"files":files.keys().collect::<Vec<_>>(), "include":[], "compilerOptions":{
+        let graph = super::source_graph::SourceGraph::deployment(&self.root, sources)?;
+        // TSRS must see the peer sources under rootDir, but the consumer owns
+        // only its own output subtree. No producer files are published here.
+        let mut base = self.root.as_path();
+        for dep in &graph.dependencies {
+            while !dep.starts_with(base) {
+                base = base
+                    .parent()
+                    .ok_or("workspace sources must share a filesystem root")?;
+            }
+        }
+        let owned = out.join(self.root.strip_prefix(base).map_err(|e| e.to_string())?);
+        let mut config = json!({"files":files.keys().collect::<Vec<_>>(), "include":[], "compilerOptions":{
             "target":"es2022", "module":"esnext", "moduleResolution":"bundler", "strict":true,
-            "jsx":"react-jsx", "skipLibCheck":true, "rootDir":self.root, "outDir":out,
+            "jsx":"react-jsx", "skipLibCheck":true, "rootDir":base, "outDir":out,
             "declaration":true, "emitDeclarationOnly":!javascript, "sourceMap":javascript,
             "inlineSources":javascript, "noEmitOnError":javascript, "newLine":"lf"
         }});
+        if !graph.paths.is_empty() {
+            config["compilerOptions"]["paths"] = json!(graph.paths);
+        }
+        files.extend(graph.files);
         let mut result = self.emit_virtual(files, &config)?;
         check(&result["diagnostics"])?;
         if result["emitSkipped"] != false {
@@ -121,10 +143,13 @@ impl Project {
                     .as_str()
                     .ok_or("TSRS: missing output name")?,
             );
-            let relative = name
-                .strip_prefix(&out)
-                .map_err(|_| format!("output outside build root: {}", name.display()))?
-                .to_owned();
+            if !name.starts_with(&out) {
+                return Err(format!("output outside build root: {}", name.display()));
+            }
+            let Ok(relative) = name.strip_prefix(&owned) else {
+                continue;
+            };
+            let relative = relative.to_owned();
             let Value::String(text) = file["text"].take() else {
                 return Err("TSRS: missing output text".into());
             };
