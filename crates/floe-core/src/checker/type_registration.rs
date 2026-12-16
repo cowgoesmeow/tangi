@@ -88,48 +88,48 @@ mod recursive_alias_tests {
     }
 }
 
+fn alias_references<'a>(ty: &'a TypeExpr, params: &[String], names: &mut Vec<&'a str>) {
+    match &ty.kind {
+        TypeExprKind::Named {
+            name, type_args, ..
+        } => {
+            if !params.contains(name) {
+                names.push(name);
+            }
+            for arg in type_args {
+                alias_references(arg, params, names);
+            }
+        }
+        TypeExprKind::Record(fields) => {
+            for field in fields {
+                alias_references(&field.type_ann, params, names);
+            }
+        }
+        TypeExprKind::Function {
+            params: fields,
+            return_type,
+        } => {
+            for field in fields {
+                alias_references(&field.type_ann, params, names);
+            }
+            alias_references(return_type, params, names);
+        }
+        TypeExprKind::Array(inner) => alias_references(inner, params, names),
+        TypeExprKind::Tuple(parts) | TypeExprKind::Intersection(parts) => {
+            for part in parts {
+                alias_references(part, params, names);
+            }
+        }
+        TypeExprKind::StringLiteral(_) | TypeExprKind::TypeOf(_) => {}
+    }
+}
+
 impl Checker {
     /// Reject transparent cycles before any imported signature or local value
     /// can cause the environment to expand them. Nominal definitions terminate
     /// this graph: recursive records and sums retain their identity.
     pub(crate) fn reject_recursive_aliases(&mut self, program: &super::Program) -> bool {
         use std::collections::{HashMap, HashSet};
-
-        fn references<'a>(ty: &'a TypeExpr, params: &[String], names: &mut Vec<&'a str>) {
-            match &ty.kind {
-                TypeExprKind::Named {
-                    name, type_args, ..
-                } => {
-                    if !params.contains(name) {
-                        names.push(name);
-                    }
-                    for arg in type_args {
-                        references(arg, params, names);
-                    }
-                }
-                TypeExprKind::Record(fields) => {
-                    for field in fields {
-                        references(&field.type_ann, params, names);
-                    }
-                }
-                TypeExprKind::Function {
-                    params: fields,
-                    return_type,
-                } => {
-                    for field in fields {
-                        references(&field.type_ann, params, names);
-                    }
-                    references(return_type, params, names);
-                }
-                TypeExprKind::Array(inner) => references(inner, params, names),
-                TypeExprKind::Tuple(parts) | TypeExprKind::Intersection(parts) => {
-                    for part in parts {
-                        references(part, params, names);
-                    }
-                }
-                TypeExprKind::StringLiteral(_) | TypeExprKind::TypeOf(_) => {}
-            }
-        }
 
         let mut groups = Vec::new();
         // Use the importing statement's span, never a foreign file's offsets.
@@ -165,7 +165,7 @@ impl Checker {
             for (decl, _) in declarations {
                 let mut edges = Vec::new();
                 if let TypeDef::Alias(rhs) = &decl.def {
-                    references(rhs, &decl.type_params, &mut edges);
+                    alias_references(rhs, &decl.type_params, &mut edges);
                 }
                 graph.insert(decl.name.as_str(), edges);
             }

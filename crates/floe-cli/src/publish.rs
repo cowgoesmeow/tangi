@@ -154,6 +154,58 @@ fn in_scope(path: &Path, owner: &Path, scope: &Path) -> bool {
     path.starts_with(scope)
 }
 
+fn prepare_manifest(
+    root: &Path,
+    scope: &Path,
+    old: &BTreeMap<PathBuf, Entry>,
+    artifacts: &BTreeMap<PathBuf, String>,
+) -> Result<BTreeMap<PathBuf, Entry>> {
+    for path in artifacts.keys() {
+        relative(path, false)?;
+        let target = root.join(path);
+        inspect(&target)?;
+        if target.exists() && !old.contains_key(path) {
+            bail!(
+                "output would overwrite a non-owned file: {}",
+                path.display()
+            );
+        }
+        if path
+            .ancestors()
+            .skip(1)
+            .any(|parent| artifacts.contains_key(parent))
+        {
+            bail!("conflicting output paths: {}", path.display());
+        }
+    }
+    let mut next = old.clone();
+    next.retain(|path, entry| !in_scope(path, &entry.scope, scope));
+    for (path, content) in artifacts {
+        next.insert(
+            path.clone(),
+            Entry {
+                scope: scope.to_path_buf(),
+                fingerprint: fingerprint(content.as_bytes()),
+            },
+        );
+    }
+    Ok(next)
+}
+
+fn encode_manifest(next: &BTreeMap<PathBuf, Entry>) -> Result<Vec<u8>> {
+    let mut files = serde_json::Map::new();
+    for (path, entry) in next {
+        let name = path.to_str().context("non-UTF8 output path")?;
+        files.insert(
+            name.to_owned(),
+            json!({"scope":entry.scope,"fingerprint":entry.fingerprint}),
+        );
+    }
+    Ok(serde_json::to_vec_pretty(
+        &json!({"version": 1, "files": files}),
+    )?)
+}
+
 /// Publish a complete build scope without taking ownership of pre-existing files.
 /// All validation and staging precedes the first replacement. Backups remain on
 /// the same filesystem until the manifest commit succeeds.
@@ -181,43 +233,8 @@ pub(super) fn publish(
         directory
     };
     let old = read_manifest(root)?;
-    for path in artifacts.keys() {
-        relative(path, false)?;
-        inspect(&root.join(path))?;
-        if root.join(path).exists() && !old.contains_key(path) {
-            bail!(
-                "output would overwrite a non-owned file: {}",
-                path.display()
-            );
-        }
-        if path
-            .ancestors()
-            .skip(1)
-            .any(|parent| artifacts.contains_key(parent))
-        {
-            bail!("conflicting output paths: {}", path.display());
-        }
-    }
-    let mut next = old.clone();
-    next.retain(|path, entry| !in_scope(path, &entry.scope, scope));
-    for (path, content) in &artifacts {
-        next.insert(
-            path.clone(),
-            Entry {
-                scope: scope.to_path_buf(),
-                fingerprint: fingerprint(content.as_bytes()),
-            },
-        );
-    }
-    let mut files = serde_json::Map::new();
-    for (path, entry) in &next {
-        let name = path.to_str().context("non-UTF8 output path")?;
-        files.insert(
-            name.to_owned(),
-            json!({"scope":entry.scope,"fingerprint":entry.fingerprint}),
-        );
-    }
-    let manifest = serde_json::to_vec_pretty(&json!({"version": 1, "files": files}))?;
+    let next = prepare_manifest(root, scope, &old, &artifacts)?;
+    let manifest = encode_manifest(&next)?;
     let staging = tempfile::Builder::new()
         .prefix(".floe-publish-")
         .tempdir_in(root)?;
@@ -248,7 +265,7 @@ pub(super) fn publish(
                 backups.push((target, saved));
             }
         }
-        for (index, path) in artifacts.keys().enumerate() {
+        for (index, path) in artifacts.into_keys().enumerate() {
             let target = root.join(path);
             let mut missing = Vec::new();
             let mut parent = target.parent().context("output has no parent")?;

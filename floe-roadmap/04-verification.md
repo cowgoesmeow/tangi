@@ -83,6 +83,6 @@ Each project should have a clean rebuild, rollback to last pinned compiler, gene
 - [x] [Both services](TASKS.md#task-22--release-readiness) tested in fresh trees before, during and after rollback.
 - [x] [Release notes](../CHANGELOG.md#unreleased) state limitations, compatibility matrix and migration instructions.
 
-Publication remains on hold until the local Clippy gate passes.
+- [x] Local strict Clippy gate: `cargo clippy --locked --profile ci -- -D warnings`.
 
 This is a scoped personal-production release, not a claim of full language conformance or universal ecosystem support.

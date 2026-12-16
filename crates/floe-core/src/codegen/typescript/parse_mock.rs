@@ -55,7 +55,7 @@ impl<'a> TypeScriptGenerator<'a> {
         match &ty.resolved() {
             Type::String => self.emit_typeof_check(out, accessor, "string", path),
             Type::StringLiteral(value) => {
-                self.emit_literal_check(out, accessor, std::slice::from_ref(value));
+                Self::emit_literal_check(out, accessor, std::slice::from_ref(value));
             }
             Type::Number => self.emit_typeof_check(out, accessor, "number", path),
             Type::Bool => self.emit_typeof_check(out, accessor, "boolean", path),
@@ -73,11 +73,11 @@ impl<'a> TypeScriptGenerator<'a> {
                         }
                     })
                     .collect();
-                self.emit_literal_check(out, accessor, &values);
+                Self::emit_literal_check(out, accessor, &values);
             }
             Type::Array(inner) => {
                 self.emit_array_check(out, accessor, path);
-                self.emit_cycle_enter(out, accessor);
+                Self::emit_cycle_enter(out, accessor);
                 let idx_var = format!("__i{}", accessor.len());
                 let elem_accessor = format!("{accessor}[{idx_var}]");
                 let elem_path = element_path(path, &format!("\" + {idx_var} + \""));
@@ -91,7 +91,7 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             Type::Record(fields) => {
                 self.emit_object_check(out, accessor, path);
-                self.emit_cycle_enter(out, accessor);
+                Self::emit_cycle_enter(out, accessor);
                 for (name, field_ty) in fields {
                     let key = serde_json::to_string(name).expect("field name");
                     let field_accessor = format!("({accessor} as any)[{key}]");
@@ -130,7 +130,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 // A tuple is an array at run time, with a fixed length.
                 self.emit_array_check(out, accessor, path);
                 self.emit_length_check(out, accessor, members.len(), path);
-                self.emit_cycle_enter(out, accessor);
+                Self::emit_cycle_enter(out, accessor);
                 for (index, member) in members.iter().enumerate() {
                     let member_accessor = format!("{accessor}[{index}]");
                     out.push_str(&format!("if (!Object.prototype.hasOwnProperty.call({accessor}, {index})) return {{ {OK_FIELD}: false as const, {ERROR_FIELD}: new Error(\"Sparse tuple\") }}; "));
@@ -150,7 +150,7 @@ impl<'a> TypeScriptGenerator<'a> {
         }
     }
 
-    fn emit_literal_check(&self, out: &mut String, accessor: &str, values: &[String]) {
+    fn emit_literal_check(out: &mut String, accessor: &str, values: &[String]) {
         let invalid = values
             .iter()
             .map(|value| {
@@ -164,7 +164,7 @@ impl<'a> TypeScriptGenerator<'a> {
         out.push_str(&format!("if ({invalid}) return {{ {OK_FIELD}: false as const, {ERROR_FIELD}: new Error(\"Invalid literal\") }}; "));
     }
 
-    fn emit_cycle_enter(&self, out: &mut String, accessor: &str) {
+    fn emit_cycle_enter(out: &mut String, accessor: &str) {
         out.push_str(&format!("if (__active.has({accessor})) return {{ {OK_FIELD}: false as const, {ERROR_FIELD}: new Error(\"Cyclic input\") }}; __active.add({accessor}); "));
     }
 

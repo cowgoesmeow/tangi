@@ -301,10 +301,10 @@ impl Snapshot<'_> {
                 n.as_parameter_declaration().question_token().is_some()
                     || n.as_parameter_declaration().initializer().is_some()
             });
-            if node.is_some_and(|n| n.as_parameter_declaration().dot_dot_dot_token().is_some()) {
-                if let crate::interop::TsType::Array(inner) = ty {
-                    ty = crate::interop::TsType::Rest(inner);
-                }
+            if node.is_some_and(|n| n.as_parameter_declaration().dot_dot_dot_token().is_some())
+                && let crate::interop::TsType::Array(inner) = ty
+            {
+                ty = crate::interop::TsType::Rest(inner);
             }
             params.push(crate::interop::FunctionParam { optional, ty });
         }

@@ -1,6 +1,6 @@
 # Floe stabilization tasks
 
-**Current focus:** Phase 7 · Personal stable. Base development on `dev`; reserve `main` for releases.
+**Current status:** Phase 7 · Personal stable verified locally. Base development on `dev`; reserve `main` for releases.
 
 Use this file for progress, the [backlog](03-backlog.md) for scope, and the [release checklist](04-verification.md) for sign-off. Check a box only when its exit criteria pass. Append the revision and a link to the test run, report or decision beside the completed item. For blocked work, note the blocker and next action instead.
 
@@ -20,7 +20,7 @@ Use this file for progress, the [backlog](03-backlog.md) for scope, and the [rel
 ### Beyond the first ten tasks
 
 - [x] **Phase 6 · Distribution** — [Linux packages and integration gates](#phase-6--distribution).
-- [ ] **Phase 7 · Personal stable** — repeatedly build and test a mixed backend and a second real project, demonstrate rollback, and complete the [release gates](04-verification.md). This is not a general TypeScript compatibility claim.
+- [x] **Phase 7 · Personal stable** — both services passed clean builds and rollback. See the [release gates](04-verification.md). This is not a general TypeScript compatibility claim.
 
 ## Task 01 · Baseline and regression harness
 
@@ -263,7 +263,7 @@ Linux x86-64, Intel Core Ultra 9 285H, CPU 3, Rust 1.100.1 `ci` profile, Bun 1.4
 
 ### Task 22 · Release readiness
 
-- [ ] **22 · Release readiness.** Base `212f8d21`. [Release checklist](04-verification.md#personal-stable-release-checklist) and [migration notes](../CHANGELOG.md#unreleased). Local candidate only: strict Clippy still reports seven pre-existing findings. Clear those before publication.
+- [x] **22 · Release readiness.** Candidate `a8309407` plus strict Clippy cleanup. [Release checklist](04-verification.md#personal-stable-release-checklist) and [migration notes](../CHANGELOG.md#unreleased). Local verification only; not published.
 - ABI 1 retains erased Option. [Boundary fixtures](../crates/floe-cli/tests/build_interop/abi.rs) verify null-only slots, optional arguments and PATCH fields. [Payload regressions](../crates/floe-core/src/checker/tests.rs) cover inferred constructors, aliases and generic results.
 - Repeat the two project tests above in fresh directories containing only `src`, `tests`, `package.json` and `tsconfig*.json` beneath the frozen workspace dependencies. Put the candidate, the pinned compiler, then the candidate first on PATH in separate runs. Both services passed on Node and Bun in all three runs; sorted SHA-256 lists of `dist` matched across runs.
 - `bun run dist:verify` verified local consumers and dependency notices. A second `bun run dist:pack` on the same host reproduced all five Linux x64 archive checksums. No registry upload.

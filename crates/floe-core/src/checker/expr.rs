@@ -2675,6 +2675,29 @@ impl Checker {
         self.types_compatible(expected, actual)
     }
 
+    fn check_pipe_input(
+        &mut self,
+        param: &Type,
+        input: &Type,
+        display_name: &str,
+        position: usize,
+        span: Span,
+    ) {
+        if unify::unify(param, input).is_ok() {
+            return;
+        }
+        let expected = param.resolved();
+        if !self.types_compatible(&expected, input) {
+            let (msg, label) = self.type_mismatch_detail(&expected, input);
+            self.emit_error(
+                format!("argument {position} to `{display_name}`: {msg}"),
+                span,
+                ErrorCode::TypeMismatch,
+                label,
+            );
+        }
+    }
+
     /// Validate a stdlib function call in a pipe, checking the first parameter type,
     /// resolving generic return types, and checking additional arguments.
     fn validate_stdlib_pipe_call(
@@ -2703,17 +2726,7 @@ impl Checker {
         if prefix == 1
             && let Some(first_param) = inst_params.first()
         {
-            let unified = unify::unify(first_param, left_ty).is_ok();
-            if !unified && !self.types_compatible(&first_param.resolved(), left_ty) {
-                let resolved_first = first_param.resolved();
-                let (msg, label) = self.type_mismatch_detail(&resolved_first, left_ty);
-                self.emit_error(
-                    format!("argument 1 to `{display_name}`: {msg}"),
-                    right.span,
-                    ErrorCode::TypeMismatch,
-                    label,
-                );
-            }
+            self.check_pipe_input(first_param, left_ty, display_name, 1, right.span);
         }
 
         // Lambda param hints: pull from resolved first param when the piped value
@@ -2735,29 +2748,20 @@ impl Checker {
             // Hints for lambda args: if the matching inst param is a
             // Function, pre-populate lambda_param_hints so the inner
             // params know their types.
-            let inst_param = inst_params.get(i + prefix).cloned();
+            let inst_param = inst_params.get(i + prefix);
             if is_hole(arg) {
-                if let Some(param) = inst_param
-                    && unify::unify(&param, left_ty).is_err()
-                    && !self.types_compatible(&param.resolved(), left_ty)
-                {
-                    let (msg, label) = self.type_mismatch_detail(&param.resolved(), left_ty);
-                    self.emit_error(
-                        format!("argument {} to `{display_name}`: {msg}", i + 1),
-                        e.span,
-                        ErrorCode::TypeMismatch,
-                        label,
-                    );
+                if let Some(param) = inst_param {
+                    self.check_pipe_input(param, left_ty, display_name, i + 1, e.span);
                 }
                 continue;
             }
             if matches!(e.kind, ExprKind::Arrow { .. })
-                && let Some(p) = &inst_param
+                && let Some(p) = inst_param
                 && let Type::Function { params, .. } = p.resolved()
             {
                 self.ctx.lambda_param_hints = params.iter().map(|p| p.resolved()).collect();
             }
-            let actual_ty = self.check_stdlib_value(e, inst_param.as_ref());
+            let actual_ty = self.check_stdlib_value(e, inst_param);
             self.ctx.lambda_param_hints.clear();
 
             if i == 0
@@ -2765,7 +2769,7 @@ impl Checker {
             {
                 lambda_return = Some(return_type.as_ref().clone());
             }
-            if let Some(p) = &inst_param {
+            if let Some(p) = inst_param {
                 let _ = unify::unify(p, &actual_ty);
                 checked_args.push((i + prefix, actual_ty, e.span));
             }

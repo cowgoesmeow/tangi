@@ -104,7 +104,12 @@ impl TypeScriptGenerator<'_> {
             ty(return_type, false),
             tuple(true),
         );
-        let raw = if let ExprKind::Member { object, field } = &callee.kind {
+        let raw = self.emit_bound_callee(callee, type_args);
+        Some(pretty::concat([pretty::str(prefix), raw, pretty::str(")")]))
+    }
+
+    fn emit_bound_callee(&mut self, callee: &TypedExpr, type_args: &[TypedTypeExpr]) -> Document {
+        if let ExprKind::Member { object, field } = &callee.kind {
             pretty::concat([
                 pretty::str(
                     "(<O, A extends unknown[], R>(o: O, get: (o: O) => (this: O, ...args: A) => R) => get(o).bind(o))(",
@@ -116,8 +121,7 @@ impl TypeScriptGenerator<'_> {
             ])
         } else {
             pretty::concat([self.emit_expr(callee), self.emit_type_args(type_args)])
-        };
-        Some(pretty::concat([pretty::str(prefix), raw, pretty::str(")")]))
+        }
     }
 
     /// Capture the reference before evaluating the arguments, then catch only

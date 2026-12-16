@@ -40,179 +40,9 @@ pub(super) fn resolve(
     dir: &Path,
     paths: &TsconfigPaths,
 ) -> Option<TsrsResult> {
-    let mut imports = HashMap::new();
     let mut plan = Plan::default();
-    for item in &program.items {
-        let ItemKind::Import(decl) = &item.kind else {
-            continue;
-        };
-        if resolved.contains_key(&decl.source)
-            || matches!(
-                classify_import(dir, &decl.source, paths),
-                ImportSource::Floe(_)
-            )
-        {
-            continue;
-        }
-        if decl.default_import.is_some()
-            || !decl.for_specifiers.is_empty()
-            || decl.specifiers.is_empty()
-        {
-            return None;
-        }
-        for spec in &decl.specifiers {
-            let local = spec.alias.as_ref().unwrap_or(&spec.name);
-            if imports
-                .insert(local.as_str(), (decl.source.as_str(), spec.name.as_str()))
-                .is_some()
-            {
-                return None;
-            }
-            let start = plan.source.len();
-            writeln!(
-                plan.source,
-                "import {{ {} as {local} }} from {};",
-                spec.name,
-                serde_json::Value::from(decl.source.as_str())
-            )
-            .ok()?;
-            plan.regions.push((start..plan.source.len(), spec.span));
-        }
-    }
-    if imports.is_empty() {
-        return None;
-    }
-    plan.source
-        .push_str("type FloeOption<T> = T | null | undefined;\n");
-    plan.source.push_str("type $Present<T> = T extends null | undefined ? never : T extends (...args: never[]) => unknown ? T : T extends object ? { [K in keyof T]: $Present<T[K]> } : T;\ndeclare function $out<T>(value: T): $Present<T>;\n");
-    let mut references = HashSet::new();
-    let mut unused: HashSet<_> = imports.keys().copied().collect();
-    for (index, item) in program.items.iter().enumerate() {
-        if let ItemKind::TypeDecl(decl) = &item.kind {
-            plan.source.push_str(&type_decl_to_ts(decl));
-            plan.source.push('\n');
-            continue;
-        }
-        let mut valid = true;
-        let mut scope = Vec::new();
-        let mut opened = false;
-        walk_item(item, &mut |expr| {
-            if let ExprKind::Identifier(name) = &expr.kind
-                && imports.contains_key(name.as_str())
-            {
-                references.insert(expr.id);
-            }
-            let ExprKind::Call {
-                callee,
-                args,
-                type_args,
-            } = &expr.kind
-            else {
-                return;
-            };
-            let (binding, member) = match &callee.kind {
-                ExprKind::Member { object, field } => (object.as_ref(), Some(field)),
-                _ => (callee.as_ref(), None),
-            };
-            let ExprKind::Identifier(name) = &binding.kind else {
-                return;
-            };
-            let Some(&(module, export)) = imports.get(name.as_str()) else {
-                return;
-            };
-            if !opened {
-                let ItemKind::Function(function) = &item.kind else {
-                    valid = false;
-                    return;
-                };
-                if !function.type_params.is_empty() {
-                    valid = false;
-                    return;
-                }
-                let _ = write!(plan.source, "function $scope{index}(");
-                for param in &function.params {
-                    let Some(annotation) = &param.type_ann else {
-                        valid = false;
-                        return;
-                    };
-                    if param.destructure.is_some() || imports.contains_key(param.name.as_str()) {
-                        valid = false;
-                        return;
-                    }
-                    let _ = write!(
-                        plan.source,
-                        "{}:{},",
-                        param.name,
-                        type_expr_to_ts(annotation)
-                    );
-                    scope.push(param.name.as_str());
-                }
-                plan.source.push_str("){\n");
-                opened = true;
-            }
-            unused.remove(name.as_str());
-            let start = plan.source.len();
-            plan.source.push_str("const ");
-            let _ = write!(plan.source, "$result{} = {name}", callee.id.0);
-            if let Some(field) = member {
-                plan.source.push('.');
-                plan.source.push_str(field);
-            }
-            if !type_args.is_empty() {
-                plan.source.push('<');
-                for t in type_args {
-                    plan.source.push_str(&type_expr_to_ts(t));
-                    plan.source.push(',');
-                }
-                plan.source.pop();
-                plan.source.push('>');
-            }
-            plan.source.push('(');
-            for arg in args {
-                let Arg::Positional(arg) = arg else {
-                    valid = false;
-                    return;
-                };
-                let adapt = !matches!(arg.kind, ExprKind::Arrow { .. });
-                if adapt {
-                    plan.source.push_str("$out(");
-                }
-                let offset = plan.source.len();
-                let Some(()) = render(&mut plan.source, arg, &scope) else {
-                    valid = false;
-                    return;
-                };
-                plan.regions.push((offset..plan.source.len(), arg.span));
-                if adapt {
-                    plan.source.push(')');
-                }
-                plan.source.push(',');
-            }
-            plan.source.push_str(");\n");
-            let end = plan.source.len() - 2;
-            plan.regions.push((start..plan.source.len(), expr.span));
-            plan.calls.push(Call {
-                module,
-                export,
-                callee: binding.id,
-                member: member.cloned(),
-                span: expr.span,
-                end,
-            });
-        });
-        if !valid {
-            return None;
-        }
-        if opened {
-            plan.source.push_str("}\n");
-        }
-    }
-    if !unused.is_empty()
-        || plan.calls.len() != references.len()
-        || !plan.calls.iter().all(|c| references.contains(&c.callee))
-    {
-        return None;
-    }
+    let imports = plan.collect_imports(program, resolved, dir, paths)?;
+    plan.collect_calls(program, &imports)?;
     let mut result = TsrsResult::default();
     if let Err((span, message)) = plan.run(root, native, dir, &mut result) {
         result.exports.clear();
@@ -232,7 +62,204 @@ pub(super) fn resolve(
     Some(result)
 }
 
-impl Plan<'_> {
+type Imports<'a> = HashMap<&'a str, (&'a str, &'a str)>;
+
+impl<'a> Plan<'a> {
+    fn collect_imports(
+        &mut self,
+        program: &'a Program,
+        resolved: &HashMap<String, ResolvedImports>,
+        dir: &Path,
+        paths: &TsconfigPaths,
+    ) -> Option<Imports<'a>> {
+        let mut imports = HashMap::new();
+        for item in &program.items {
+            let ItemKind::Import(decl) = &item.kind else {
+                continue;
+            };
+            if resolved.contains_key(&decl.source)
+                || matches!(
+                    classify_import(dir, &decl.source, paths),
+                    ImportSource::Floe(_)
+                )
+            {
+                continue;
+            }
+            if decl.default_import.is_some()
+                || !decl.for_specifiers.is_empty()
+                || decl.specifiers.is_empty()
+            {
+                return None;
+            }
+            for spec in &decl.specifiers {
+                let local = spec.alias.as_ref().unwrap_or(&spec.name);
+                if imports
+                    .insert(local.as_str(), (decl.source.as_str(), spec.name.as_str()))
+                    .is_some()
+                {
+                    return None;
+                }
+                let start = self.source.len();
+                writeln!(
+                    self.source,
+                    "import {{ {} as {local} }} from {};",
+                    spec.name,
+                    serde_json::Value::from(decl.source.as_str())
+                )
+                .ok()?;
+                self.regions.push((start..self.source.len(), spec.span));
+            }
+        }
+        (!imports.is_empty()).then_some(imports)
+    }
+
+    fn open_scope<'s>(
+        &mut self,
+        item: &'s ItemKind,
+        index: usize,
+        imports: &Imports<'_>,
+    ) -> Option<Vec<&'s str>> {
+        let ItemKind::Function(function) = item else {
+            return None;
+        };
+        if !function.type_params.is_empty() {
+            return None;
+        }
+        let mut scope = Vec::with_capacity(function.params.len());
+        write!(self.source, "function $scope{index}(").ok()?;
+        for param in &function.params {
+            let annotation = param.type_ann.as_ref()?;
+            if param.destructure.is_some() || imports.contains_key(param.name.as_str()) {
+                return None;
+            }
+            write!(
+                self.source,
+                "{}:{},",
+                param.name,
+                type_expr_to_ts(annotation)
+            )
+            .ok()?;
+            scope.push(param.name.as_str());
+        }
+        self.source.push_str("){\n");
+        Some(scope)
+    }
+
+    fn render_arguments(&mut self, args: &[Arg], scope: &[&str]) -> Option<()> {
+        self.source.push('(');
+        for arg in args {
+            let Arg::Positional(arg) = arg else {
+                return None;
+            };
+            let adapt = !matches!(arg.kind, ExprKind::Arrow { .. });
+            if adapt {
+                self.source.push_str("$out(");
+            }
+            let offset = self.source.len();
+            render(&mut self.source, arg, scope)?;
+            self.regions.push((offset..self.source.len(), arg.span));
+            if adapt {
+                self.source.push(')');
+            }
+            self.source.push(',');
+        }
+        self.source.push_str(");\n");
+        Some(())
+    }
+
+    fn collect_calls(&mut self, program: &Program, imports: &Imports<'a>) -> Option<()> {
+        self.source
+            .push_str("type FloeOption<T> = T | null | undefined;\n");
+        self.source.push_str("type $Present<T> = T extends null | undefined ? never : T extends (...args: never[]) => unknown ? T : T extends object ? { [K in keyof T]: $Present<T[K]> } : T;\ndeclare function $out<T>(value: T): $Present<T>;\n");
+        let mut references = HashSet::new();
+        let mut unused: HashSet<_> = imports.keys().copied().collect();
+        for (index, item) in program.items.iter().enumerate() {
+            if let ItemKind::TypeDecl(decl) = &item.kind {
+                self.source.push_str(&type_decl_to_ts(decl));
+                self.source.push('\n');
+                continue;
+            }
+            let mut valid = true;
+            let mut scope = None;
+            walk_item(item, &mut |expr| {
+                if let ExprKind::Identifier(name) = &expr.kind
+                    && imports.contains_key(name.as_str())
+                {
+                    references.insert(expr.id);
+                }
+                let ExprKind::Call {
+                    callee,
+                    args,
+                    type_args,
+                } = &expr.kind
+                else {
+                    return;
+                };
+                let (binding, member) = match &callee.kind {
+                    ExprKind::Member { object, field } => (object.as_ref(), Some(field)),
+                    _ => (callee.as_ref(), None),
+                };
+                let ExprKind::Identifier(name) = &binding.kind else {
+                    return;
+                };
+                let Some(&(module, export)) = imports.get(name.as_str()) else {
+                    return;
+                };
+                if scope.is_none() {
+                    scope = self.open_scope(&item.kind, index, imports);
+                }
+                let Some(scope) = &scope else {
+                    valid = false;
+                    return;
+                };
+                unused.remove(name.as_str());
+                let start = self.source.len();
+                self.source.push_str("const ");
+                let _ = write!(self.source, "$result{} = {name}", callee.id.0);
+                if let Some(field) = member {
+                    self.source.push('.');
+                    self.source.push_str(field);
+                }
+                if !type_args.is_empty() {
+                    self.source.push('<');
+                    for t in type_args {
+                        self.source.push_str(&type_expr_to_ts(t));
+                        self.source.push(',');
+                    }
+                    self.source.pop();
+                    self.source.push('>');
+                }
+                if self.render_arguments(args, scope).is_none() {
+                    valid = false;
+                    return;
+                }
+                let end = self.source.len() - 2;
+                self.regions.push((start..self.source.len(), expr.span));
+                self.calls.push(Call {
+                    module,
+                    export,
+                    callee: binding.id,
+                    member: member.cloned(),
+                    span: expr.span,
+                    end,
+                });
+            });
+            if !valid {
+                return None;
+            }
+            if scope.is_some() {
+                self.source.push_str("}\n");
+            }
+        }
+        if !unused.is_empty()
+            || self.calls.len() != references.len()
+            || !self.calls.iter().all(|c| references.contains(&c.callee))
+        {
+            return None;
+        }
+        Some(())
+    }
+
     fn run(
         &self,
         root: &Path,
