@@ -49,6 +49,8 @@ impl SourceGraph {
         self.paths.hash(&mut hash);
         for path in &self.dependencies {
             path.hash(&mut hash);
+            #[cfg(all(test, target_os = "linux"))]
+            super::profile::graph_read();
             std::fs::read(path)
                 .map_err(|e| format!("{}: {e}", path.display()))?
                 .hash(&mut hash);
@@ -67,6 +69,8 @@ impl SourceGraph {
 
     fn load(&mut self, target: &Path, projected: &Path, floe: bool) -> Result<(), String> {
         self.track_source(target);
+        #[cfg(all(test, target_os = "linux"))]
+        super::profile::graph_read();
         let content =
             std::fs::read_to_string(target).map_err(|e| format!("{}: {e}", target.display()))?;
         if !floe {
