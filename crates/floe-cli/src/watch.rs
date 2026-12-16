@@ -4,13 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use notify::{RecursiveMode, Watcher};
 
-use crate::{
-    Emit, cmd_build, cmd_check, current_working_dir, find_project_dir, publish,
-    source_relative_to_cwd,
-};
+use crate::{Project, cmd_build, cmd_check, find_project_dir, publish, source_relative_to_cwd};
 use floe_core::build::ModuleInterface;
 
 fn relevant(path: &Path) -> bool {
@@ -23,12 +20,10 @@ fn relevant(path: &Path) -> bool {
     )
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum Mode {
     Check,
-    Build {
-        out_dir: Option<PathBuf>,
-        emit: Emit,
-    },
+    Build,
 }
 
 pub(super) struct Inputs {
@@ -57,21 +52,21 @@ impl Inputs {
     }
 }
 
-pub(super) fn run(path: &Path, mode: Mode) -> Result<()> {
-    let source = path.canonicalize()?;
-    let cwd = current_working_dir()?;
-    let project = find_project_dir(if source.starts_with(&cwd) {
-        &cwd
+pub(super) fn run(settings: &Project, mode: Mode) -> Result<()> {
+    let source = settings
+        .source
+        .canonicalize()
+        .with_context(|| settings.source.display().to_string())?;
+    let project = if settings.implicit {
+        settings.root.clone()
+    } else if source.starts_with(&settings.root) {
+        find_project_dir(&settings.root)
     } else {
-        source.parent().unwrap_or(&source)
-    });
+        find_project_dir(source.parent().unwrap_or(&source))
+    };
     let build = match mode {
         Mode::Check => None,
-        Mode::Build { out_dir, emit } => Some((
-            cwd.join(out_dir.as_deref().unwrap_or(Path::new(".floe"))),
-            source_relative_to_cwd(&source, &cwd)?,
-            emit,
-        )),
+        Mode::Build => Some(source_relative_to_cwd(&source, &settings.root)?),
     };
     let (tx, rx) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
@@ -88,12 +83,12 @@ pub(super) fn run(path: &Path, mode: Mode) -> Result<()> {
     };
     inputs.observe(&floe_core::resolve::project_inputs(&inputs.project))?;
     let mut generated = BTreeSet::new();
-    if let Some((root, ..)) = &build {
-        generated.extend(publish::generated_paths(root)?);
+    if build.is_some() {
+        generated.extend(publish::generated_paths(&settings.output)?);
     }
     let mut seen: HashMap<PathBuf, Option<u64>> = HashMap::new();
-    rebuild(path, &source, build.as_ref(), &mut inputs, &mut generated)?;
-    println!("watching {} for changes...", path.display());
+    rebuild(settings, &source, build, &mut inputs, &mut generated)?;
+    println!("watching {} for changes...", settings.source.display());
     std::io::stdout().flush()?;
     while let Ok(first) = rx.recv() {
         let mut paths = BTreeSet::new();
@@ -121,9 +116,7 @@ pub(super) fn run(path: &Path, mode: Mode) -> Result<()> {
                             event.kind,
                             notify::EventKind::Remove(notify::event::RemoveKind::Folder)
                         ) || path.is_dir()
-                            && !build
-                                .as_ref()
-                                .is_some_and(|(output, ..)| path.starts_with(output))
+                            && !(build.is_some() && path.starts_with(&settings.output))
                         {
                             dirty = true;
                         }
@@ -147,22 +140,23 @@ pub(super) fn run(path: &Path, mode: Mode) -> Result<()> {
             dirty |= seen.insert(path.clone(), stamp) != Some(stamp);
         }
         if dirty {
-            rebuild(path, &source, build.as_ref(), &mut inputs, &mut generated)?;
+            rebuild(settings, &source, build, &mut inputs, &mut generated)?;
         }
     }
     Ok(())
 }
 
 fn rebuild(
-    path: &Path,
+    settings: &Project,
     source: &Path,
-    build: Option<&(PathBuf, &Path, Emit)>,
+    build: Option<&Path>,
     inputs: &mut Inputs,
     generated: &mut BTreeSet<PathBuf>,
 ) -> Result<()> {
-    let (action, result) = if let Some((output, scope, emit)) = build {
+    let (action, result) = if let Some(scope) = build {
+        let output = &settings.output;
         let result = if source.try_exists()? {
-            cmd_build(path, Some(output), *emit, Some(inputs))
+            cmd_build(settings, Some(inputs))
         } else {
             // Only a scope observed at startup may be pruned.
             publish::publish(output, scope, Default::default())
@@ -172,7 +166,7 @@ fn rebuild(
         }
         ("build", result)
     } else {
-        ("check", cmd_check(path, Some(inputs)))
+        ("check", cmd_check(settings, Some(inputs), false))
     };
     if let Err(error) = result {
         eprintln!("  error: {error}");

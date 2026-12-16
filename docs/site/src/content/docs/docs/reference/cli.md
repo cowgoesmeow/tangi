@@ -19,6 +19,23 @@ The CLI tarball contains a standalone executable, Floe's license and third-party
 
 ## Commands
 
+### Package commands
+
+```bash
+floe doctor
+floe check
+floe build
+floe watch
+floe check --watch
+floe test
+```
+
+Omit the path to use [package defaults](/docs/reference/configuration/#package-defaults). These commands work from a nested directory. Supply a path to select a file or directory relative to the working directory instead.
+
+### `floe doctor`
+
+Print the CLI version, selected roots and output format, TypeScript config, and Bun workspace membership. Check the same sources and imports as `floe check` without writing a disk cache, building, installing packages or modifying configuration. Invalid settings and failed checks return a nonzero exit status. Missing optional build integrations are advisory.
+
 ### `floe build`
 
 Compile `.fl` files to TypeScript.

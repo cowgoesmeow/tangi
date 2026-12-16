@@ -370,3 +370,79 @@ fn check_watch_tracks_external_inputs_and_recovers_without_writes() {
     watch.until("watch check complete");
     assert!(!app.join(".floe").exists());
 }
+
+#[test]
+fn no_path_watch_uses_package_settings_and_recovers_in_its_startup_scope() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join("lib/child")).unwrap();
+    fs::create_dir_all(root.join("tools/nested")).unwrap();
+    fs::create_dir(root.join("alternate")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"floe":{"source":"lib","outDir":"dist","emit":"js"}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("lib/child/package.json"), "{}").unwrap();
+    let invalid = "export let run() -> number = { \"wrong\" }\n";
+    fs::write(root.join("lib/child/bad.fl"), invalid).unwrap();
+    fs::write(root.join("alternate/bad.fl"), invalid).unwrap();
+    let main = root.join("lib/main.fl");
+    fs::write(&main, "export let run() -> number = { 1 }\n").unwrap();
+    let watch = Watch::with_args(&root.join("tools/nested"), &["watch"]);
+    let names = ["main.js", "main.d.ts", "main.js.map"];
+    let snapshot = || names.map(|name| fs::read(root.join("dist/lib").join(name)).ok());
+    let before = snapshot();
+    assert!(before.iter().all(Option::is_some));
+    assert!(!root.join("dist/lib/child/bad.js").exists());
+    fs::write(&main, invalid).unwrap();
+    watch.until("watch build failed");
+    assert_eq!(snapshot(), before);
+    fs::write(&main, "export let run() -> string = { \"recovered\" }\n").unwrap();
+    watch.rebuilt();
+    let recovered = snapshot();
+    assert!(recovered.iter().all(Option::is_some));
+    assert_ne!(before, recovered);
+
+    // Settings select the session once; changing them must not redirect output
+    // or replace the active source tree.
+    fs::write(
+        root.join("package.json"),
+        r#"{"floe":{"source":"alternate","outDir":"elsewhere","emit":"ts"}}"#,
+    )
+    .unwrap();
+    watch.rebuilt();
+    fs::write(&main, "export let run() -> boolean = { true }\n").unwrap();
+    watch.rebuilt();
+    assert_ne!(snapshot(), recovered);
+    assert!(!root.join("elsewhere").exists());
+    assert!(!root.join("tools/nested/.floe").exists());
+}
+
+#[test]
+fn no_path_check_watch_resolves_package_root_and_recovers_without_emitting() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join("app/src/child")).unwrap();
+    fs::create_dir_all(root.join("app/tools/nested")).unwrap();
+    fs::create_dir_all(root.join("sibling")).unwrap();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::write(root.join("app/package.json"), "{}").unwrap();
+    fs::write(root.join("app/src/child/package.json"), "{}").unwrap();
+    let invalid = "export let run() -> number = { \"wrong\" }\n";
+    fs::write(root.join("sibling/bad.fl"), invalid).unwrap();
+    fs::write(root.join("app/src/child/bad.fl"), invalid).unwrap();
+    let main = root.join("app/src/main.fl");
+    fs::write(&main, SOURCE).unwrap();
+    let watch = Watch::with_args(&root.join("app/tools/nested"), &["check", "--watch"]);
+    assert!(!root.join("app/.floe").exists());
+    fs::write(&main, invalid).unwrap();
+    watch.until("watch check failed");
+    assert!(!root.join("app/.floe").exists());
+    fs::write(&main, EDITED).unwrap();
+    watch.until("watch check complete");
+    assert!(!root.join("app/.floe").exists());
+    assert!(!root.join("app/tools/nested/.floe").exists());
+}

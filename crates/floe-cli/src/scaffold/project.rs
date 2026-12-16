@@ -11,6 +11,11 @@ use super::{Layout, Plan, Template};
 /// Resolve the nearest workspace, not a more distant root that happens to
 /// match. An ancestor symlink must not turn a member into an external write.
 pub(crate) fn workspace(target: &Path) -> Result<&Path> {
+    enclosing_workspace(target)?
+        .context("no enclosing Bun workspace; define workspaces in the root package.json first")
+}
+
+pub(crate) fn enclosing_workspace(target: &Path) -> Result<Option<&Path>> {
     ensure!(
         !target.components().any(|c| c == Component::ParentDir),
         "use a workspace path without '..'"
@@ -32,25 +37,12 @@ pub(crate) fn workspace(target: &Path) -> Result<&Path> {
         let Some(workspaces) = package.get("workspaces") else {
             continue;
         };
-        let patterns = workspaces
-            .get("packages")
-            .unwrap_or(workspaces)
-            .as_array()
+        let patterns = workspace_patterns(workspaces)
             .with_context(|| format!("invalid workspaces in {}", manifest.display()))?;
         let member = target.strip_prefix(dir)?;
         let mut included = false;
         for pattern in patterns {
-            let pattern = pattern
-                .as_str()
-                .context("workspace patterns must be strings")?;
-            let (exclude, pattern) = match pattern.strip_prefix('!') {
-                Some(rest) => (true, rest),
-                None => (false, pattern),
-            };
-            let glob = GlobBuilder::new(pattern.trim_start_matches("./").trim_end_matches('/'))
-                .literal_separator(true)
-                .build()?
-                .compile_matcher();
+            let (exclude, glob) = pattern?;
             if glob.is_match(member) {
                 if exclude {
                     bail!("{} excludes {}", manifest.display(), member.display());
@@ -64,9 +56,33 @@ pub(crate) fn workspace(target: &Path) -> Result<&Path> {
             member.display(),
             manifest.display()
         );
-        return Ok(dir);
+        return Ok(Some(dir));
     }
-    bail!("no enclosing Bun workspace; define workspaces in the root package.json first")
+    Ok(None)
+}
+
+pub(crate) fn workspace_patterns(
+    workspaces: &Value,
+) -> Result<impl Iterator<Item = Result<(bool, globset::GlobMatcher)>> + '_> {
+    let patterns = workspaces
+        .get("packages")
+        .unwrap_or(workspaces)
+        .as_array()
+        .context("invalid workspaces; expected an array of package patterns")?;
+    Ok(patterns.iter().map(|pattern| {
+        let pattern = pattern
+            .as_str()
+            .context("workspace patterns must be strings")?;
+        let (exclude, pattern) = match pattern.strip_prefix('!') {
+            Some(pattern) => (true, pattern),
+            None => (false, pattern),
+        };
+        let glob = GlobBuilder::new(pattern.trim_start_matches("./").trim_end_matches('/'))
+            .literal_separator(true)
+            .build()?
+            .compile_matcher();
+        Ok((exclude, glob))
+    }))
 }
 
 const ROOT_INSTALL: &str = "Run `bun install` at the workspace root, then return to this member. Do not create a nested lockfile. Floe and the Floe Vite plugin read linked sources directly; build producers for plain Node, tsc and distribution.";
