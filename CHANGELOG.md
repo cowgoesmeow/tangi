@@ -19,7 +19,7 @@ The supported scope is the [Floe subset and ABI 1](docs/spec/semantics.md), test
 
 ### Migration
 
-1. Run `bun install --frozen-lockfile`. Build the pinned checkout with `cargo build --locked --profile ci -p floe` and put its `target/ci` first on PATH. TSRS is embedded; no external tsgo installation is required.
+1. Run `bun install --frozen-lockfile`. Build the pinned checkout with `cargo build --locked --profile ci -p floe` and put its `target/ci` first on PATH. The native resolver embeds TSRS, but some mixed imports still need the `tsrs` executable. Outside this workspace, run `bun add --dev --exact tsrs@7.1.0-rc.1` in the consuming project if you see E043. No external tsgo installation is required.
 2. From the project root, run `floe check src/` and `floe build src/`. Check the generated bodies alongside handwritten TypeScript. For prebuilt ESM use `floe build src/ --emit js --out-dir dist` and build handwritten modules separately. Keep advanced SDK types in a TypeScript adapter; arbitrary conditional types, generic trait dispatch and full JSX support in the opt-in Oxc backend are not guaranteed.
 3. Match local TypeScript signatures exactly. Awaiting `Promise<T>` yields `T`, not an implicit `Result`. Return an explicit Result from the adapter before using `Result.mapErr`. Generic arguments such as `Feed<Delta>` now constrain the result.
 4. `None` is still `undefined`. Use `Settable` for omitted/clear/value updates. Replace ambiguous payloads such as `Some(None)` and `Value(Clear)` with a tagged union or wrap the payload in a record.

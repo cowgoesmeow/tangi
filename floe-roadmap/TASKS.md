@@ -1,6 +1,6 @@
 # Floe stabilization tasks
 
-**Current status:** Phase 7 · Personal stable verified locally. Base development on `dev`; reserve `main` for releases.
+**Current focus:** Phase 8 · Production readiness. Next: Task 24a, clean mixed-project and backend comparisons. Work on `dev`; reserve `main` for releases.
 
 Use this file for progress, the [backlog](03-backlog.md) for scope, and the [release checklist](04-verification.md) for sign-off. Check a box only when its exit criteria pass. Append the revision and a link to the test run, report or decision beside the completed item. For blocked work, note the blocker and next action instead.
 
@@ -21,6 +21,7 @@ Use this file for progress, the [backlog](03-backlog.md) for scope, and the [rel
 
 - [x] **Phase 6 · Distribution** — [Linux packages and integration gates](#phase-6--distribution).
 - [x] **Phase 7 · Personal stable** — both services passed clean builds and rollback. See the [release gates](04-verification.md). This is not a general TypeScript compatibility claim.
+- [ ] **Phase 8 · Production readiness** — [architecture audit](#task-23--architecture-audit) and [exit criteria](#tasks-2430--exit-criteria).
 
 ## Task 01 · Baseline and regression harness
 
@@ -267,3 +268,31 @@ Linux x86-64, Intel Core Ultra 9 285H, CPU 3, Rust 1.100.1 `ci` profile, Bun 1.4
 - ABI 1 retains erased Option. [Boundary fixtures](../crates/floe-cli/tests/build_interop/abi.rs) verify null-only slots, optional arguments and PATCH fields. [Payload regressions](../crates/floe-core/src/checker/tests.rs) cover inferred constructors, aliases and generic results.
 - Repeat the two project tests above in fresh directories containing only `src`, `tests`, `package.json` and `tsconfig*.json` beneath the frozen workspace dependencies. Put the candidate, the pinned compiler, then the candidate first on PATH in separate runs. Both services passed on Node and Bun in all three runs; sorted SHA-256 lists of `dist` matched across runs.
 - `bun run dist:verify` verified local consumers and dependency notices. A second `bun run dist:pack` on the same host reproduced all five Linux x64 archive checksums. No registry upload.
+
+## Phase 8 · Production readiness
+
+### Task 23 · Architecture audit
+
+- [x] **23 · Compare the [architecture](01-architecture.md) with dev at `a7aeae8f`.** Static review of compiler paths and existing fixtures, not a new runtime or performance run. Phase 7 established a local baseline with workspace dependencies installed. It did not establish that the packaged CLI alone can build the same projects.
+
+**First risk: a mixed project can still require an external TSRS executable.** [Stream Chat](../examples/stream-chat/src/transcript.fl) imports both `Feed` and `readNext` from `./sdk`. It uses `Feed<Delta>` only in a type annotation. The [native plan](../crates/floe-core/src/interop/tsrs/boundary.rs) starts with every imported name in `unused`, removes only call targets and declines the entire file if any remain. [Resolution](../crates/floe-core/src/interop/tsrs.rs) then takes the compatibility path. Without `tsrs` in an ancestor's `node_modules/.bin` or on PATH, [the checker](../crates/floe-core/src/checker/imports.rs) reports E043 for that relative TS import. This is a source-derived prediction for a clean install, not an observed sandbox failure. The [CLI pack](../scripts/pack-linux.ts) ships the executable and notices; the [isolated producer](../scripts/verify-distribution.ts) imports only `math.fl`. The [local gate](../scripts/verify.sh) already requires `tsrs`, so passing it cannot exclude this dependency.
+
+| Architecture requirement | Evidence and remaining work |
+| --- | --- |
+| One authority for language semantics (§§3–4) | Keep [ADR-001](../experiments/tsrs-interop/results/ADR-001.md). [Resolved calls](../crates/floe-core/src/hir.rs) record identity, slots, signatures and effects. [Legacy member emission](../crates/floe-core/src/codegen/typescript/expression.rs) still consults name tables and `checker_agrees`. Its `collect` bindings use `as any` on failure. Strict TS alone cannot prove these paths correct. Test alias/shadowing and failed bindings before moving them to shared lowering. |
+| One target representation and ABI (§§5–6) | [Both backends](../crates/floe-core/src/backend.rs) receive a typed program, not a fully lowered module. Legacy is the default and [watch](../crates/floe-cli/src/watch.rs) selects it directly. [Oxc](../crates/floe-core/src/backend/oxc/expressions.rs) rejects runtime validation used by [Hono](../examples/hono-api/src/domain.fl), JSX used by both React apps, structural equality, partial application, `collect` and guarded foreign calls. [Parity tests](../crates/floe-cli/tests/build_interop/oxc.rs) cover a slice, not the four apps. Keep E059 rather than silently switching emitters. |
+| Foreign queries and module resolution (§§4, 7) | The compatibility route can [spawn a declaration probe](../crates/floe-core/src/interop/tsrs/probe_run.rs) and [start a language server](../crates/floe-core/src/interop/tsrs_lsp.rs). The [foreign corpus](../crates/floe-core/tests/foreign_corpus.rs) compares selected TS observations, not end-to-end Floe behavior for each library. A property lookup is not proof of correct call selection, effects or declaration emit. |
+| Safe reuse and distribution (§8) | [PackageCompiler](../crates/floe-core/src/build/package_compiler.rs) confines TSRS reuse to a filesystem revision and restricts disk caching. Watch rebuilds the selected scope. [Clean comparisons](../crates/floe-core/tests/project_state.rs) protect correctness, not a speed target. Keep [ADR-002](../experiments/tsrs-interop/results/ADR-002.md) and the CLI integration until larger workloads justify a different design. The [workspace version](../Cargo.toml) still identifies alpha.5, not a distinct fork release. |
+
+### Tasks 24–30 · Exit criteria
+
+Start with **24a → 25 → 24b**. Capture the current behavior before replacing it. Fix mixed-project resolution before treating a failed build as an emitter defect.
+
+- [ ] **24a · Establish the backend comparison.** Extend `bun run dist:verify` with a clean producer importing a generic TS type and function together, plus a function-only control. Isolate PATH and ancestor dependencies. Require a correct value and strict consumer declarations for the valid case and a Floe error at the bad argument for the invalid one. Record E043 as a blocker, never as success. Compare legacy and Oxc on all four examples and classify failures by resolution, checking, lowering or emit.
+- [ ] **25 · Remove the external TSRS requirement.** Handle type-only uses alongside calls first. Cover default imports, generic scopes, callbacks, reexports and mixed value references before retiring compatibility probes and hover subprocesses. Run the same fixtures through CLI and LSP without a `tsrs` binary. Keep official TypeScript as the independent oracle; unsupported forms need located diagnostics, not missing evidence.
+- [ ] **24b · Finish Oxc parity and cut over.** Move remaining semantic choices into checker/lowering plans. Start with validation and foreign effects for the services, then JSX, traits and remaining expression cases. Require strict bodies, independent declaration consumers, runtime results, mapped stacks, watch and plugin parity. Test error paths and evaluation order against the spec. Switch defaults and remove legacy only after accounting for non-native/WASM consumers.
+- [ ] **26 · Exercise package APIs from Floe.** Add a real positive and negative consumer per package: Kysely and Drizzle row types, Zustand state updates, AI SDK streaming and Effect results. Assert diagnostic spans, strict TS and runtime values without credentials. Document unsupported projections.
+- [ ] **27 · Measure incremental work.** Compare cold builds, warm edits, exported type changes and deletions on a larger mixed graph. Record p50/p95 and peak memory against clean output and diagnostics. Optimize only measured bottlenecks; require equivalence across config, dependency and lockfile changes.
+- [ ] **28 · Project and library workflow.** Test root discovery from a nested directory, workspace imports and an independently installed ESM library with explicit exports, types and maps. Remove producer sources before running the downstream consumer.
+- [ ] **29 · Standalone dogfood.** Install local packs outside this workspace. Build, edit, deploy locally and roll back a real mixed application on Node and Bun without repository tools. Turn failures into regression fixtures.
+- [ ] **30 · Prepare the fork release.** Select distinct package names/version as needed, verify matching packs, notices, migration notes, checksums and rollback on the supported platform. Keep work on `dev`. Promotion to `main`, publication and CI activation are separate decisions.
