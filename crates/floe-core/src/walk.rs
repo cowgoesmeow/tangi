@@ -167,19 +167,19 @@ pub fn walk_expr_children_mut<T>(expr: &mut Expr<T>, f: &mut impl FnMut(&mut Exp
 // ── Immutable walker (for read-only traversal) ──────────────────
 
 /// Walk an entire program immutably, calling f on every expression.
-pub fn walk_program<T>(program: &Program<T>, f: &mut impl FnMut(&Expr<T>)) {
+pub fn walk_program<'a, T>(program: &'a Program<T>, f: &mut impl FnMut(&'a Expr<T>)) {
     for item in &program.items {
         walk_item(item, f);
     }
 }
 
 /// Walk an expression and all its children, calling f on each.
-pub fn walk_expr<T>(expr: &Expr<T>, f: &mut impl FnMut(&Expr<T>)) {
+pub fn walk_expr<'a, T>(expr: &'a Expr<T>, f: &mut impl FnMut(&'a Expr<T>)) {
     f(expr);
     walk_expr_children(expr, f);
 }
 
-fn walk_args<T>(args: &[Arg<T>], f: &mut impl FnMut(&Expr<T>)) {
+fn walk_args<'a, T>(args: &'a [Arg<T>], f: &mut impl FnMut(&'a Expr<T>)) {
     for arg in args {
         match arg {
             Arg::Positional(e) | Arg::Named { value: e, .. } => walk_expr(e, f),
@@ -187,7 +187,7 @@ fn walk_args<T>(args: &[Arg<T>], f: &mut impl FnMut(&Expr<T>)) {
     }
 }
 
-fn walk_template_parts<T>(parts: &[TemplatePart<T>], f: &mut impl FnMut(&Expr<T>)) {
+fn walk_template_parts<'a, T>(parts: &'a [TemplatePart<T>], f: &mut impl FnMut(&'a Expr<T>)) {
     for part in parts {
         if let TemplatePart::Expr(e) = part {
             walk_expr(e, f);
@@ -196,7 +196,7 @@ fn walk_template_parts<T>(parts: &[TemplatePart<T>], f: &mut impl FnMut(&Expr<T>
 }
 
 /// Walk only the children of an expression (not the expression itself).
-pub fn walk_expr_children<T>(expr: &Expr<T>, f: &mut impl FnMut(&Expr<T>)) {
+pub fn walk_expr_children<'a, T>(expr: &'a Expr<T>, f: &mut impl FnMut(&'a Expr<T>)) {
     match &expr.kind {
         ExprKind::Binary { left, right, .. } | ExprKind::Pipe { left, right } => {
             walk_expr(left, f);
@@ -274,7 +274,7 @@ pub fn walk_expr_children<T>(expr: &Expr<T>, f: &mut impl FnMut(&Expr<T>)) {
     }
 }
 
-pub fn walk_item<T>(item: &Item<T>, f: &mut impl FnMut(&Expr<T>)) {
+pub fn walk_item<'a, T>(item: &'a Item<T>, f: &mut impl FnMut(&'a Expr<T>)) {
     match &item.kind {
         ItemKind::Const(decl) => {
             walk_expr(&decl.value, f);
@@ -294,7 +294,7 @@ pub fn walk_item<T>(item: &Item<T>, f: &mut impl FnMut(&Expr<T>)) {
     }
 }
 
-fn walk_jsx_children<T>(element: &JsxElement<T>, f: &mut impl FnMut(&Expr<T>)) {
+fn walk_jsx_children<'a, T>(element: &'a JsxElement<T>, f: &mut impl FnMut(&'a Expr<T>)) {
     match &element.kind {
         JsxElementKind::Element {
             props, children, ..

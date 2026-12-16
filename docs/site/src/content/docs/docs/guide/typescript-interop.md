@@ -18,7 +18,25 @@ Floe checks direct named calls and namespace methods against TypeScript declarat
 
 A direct call can also initialize a module binding, such as `export let width = stringWidth("Floe")` after `import trusted { stringWidth } from "bun"`. If a function returns `any` or `unknown`, validate the value in TypeScript before exporting it to Floe. Adding `trusted` does not validate the return type.
 
-For APIs built around query builders, schemas or middleware, keep the generic object in TypeScript and export a function returning the data you need. For example, this adapter uses Zod without passing a schema object into Floe:
+## Fluent methods and schemas
+
+Run `bun add zod` in the consuming package. The checker and language server read its installed declarations directly. No generated binding files are needed.
+
+```floe
+import trusted { z } from "zod"
+
+let userSchema = z.object({ label: z.string().trim().min(2), age: z.number() })
+
+export let userLabel(label: string, age: number) -> string = {
+    let user = userSchema.parse({ label: label, age: age })
+
+    user.label
+}
+```
+
+Here `user.label` is a string. A wrong method argument such as `.min("two")` fails during checking. The schema can be a module binding or a local binding. `trusted` means invalid input **throws** at runtime; it does not make validation succeed.
+
+For a nonthrowing check use `userSchema.safeParse({ label: label, age: age }).success`. If a builder depends on a shape Floe cannot represent, keep that part in TypeScript and expose the data you need:
 
 ```ts
 // sdk.ts

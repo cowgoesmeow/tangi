@@ -90,7 +90,7 @@ const unsafe: number = unsafeUnknown();
     if (checked.status !== 0) failures.push('strict declaration consumer: ' + checked.stdout + checked.stderr);
   }
   const negatives = [
-    ["constraint", 'constrained({ id: "bad" })', "TS2345"],
+    ["constraint", 'constrained({ id: "bad" })', "TS2322"],
     ["default", "defaulted()", "E001", "string"],
     ["conditional", 'conditional("hello")', "E001"],
     ["overload", "overloaded(true)", "TS2769"],

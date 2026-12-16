@@ -148,7 +148,9 @@ impl Checker {
             ExprKind::Bool(_) => Type::Bool,
             ExprKind::Identifier(name) => {
                 let declared = self.check_identifier(name, expr.span);
-                if let Some(foreign) = self.foreign_calls.get(&expr.id).cloned() {
+                if !declared.is_result()
+                    && let Some(foreign) = self.foreign_calls.get(&expr.id).cloned()
+                {
                     let ty = interop::wrap_boundary_type(&foreign);
                     self.expr_types
                         .resolution_mut()
@@ -651,6 +653,19 @@ impl Checker {
         }
 
         let obj_ty = self.check_expr(object);
+        // A fluent receiver is a call rather than an imported identifier. Its
+        // selected member is specific to this occurrence, not the whole type.
+        if matches!(object.kind, ExprKind::Call { .. })
+            && !obj_ty.is_result()
+            && let Some(raw) = self.foreign_calls.get(&object.id).cloned()
+        {
+            let receiver = interop::wrap_boundary_type(&raw);
+            self.expr_types
+                .resolution_mut()
+                .foreign_types
+                .insert(object.id, raw);
+            return self.resolve_member_type(&receiver, field, span);
+        }
 
         // Check for npm member access via tsrs probes (e.g. z.object, z.string)
         if let ExprKind::Identifier(name) = &object.kind {

@@ -54,6 +54,41 @@ fn foreign_overload_failures_are_reported_on_floe_source() {
 }
 
 #[test]
+fn fluent_generic_methods_keep_their_own_receiver_and_check_results() {
+    let sdk = r#"
+        interface Reader<T> { next(): Reader<T>; get(): T; unchecked(): unknown }
+        export function reader<T>(value: T): Reader<T> {
+            return { next() { return this }, get() { return value }, unchecked() { return value } };
+        }"#;
+    let source = r#"import trusted { reader } from "./sdk"
+let first = reader({ label: "Ada" }).next()
+export let label() -> string = { first.get().label }
+export let count() -> number = {
+    let other = reader(37)
+    other.next().get()
+}"#;
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(
+        run_checked(
+            dir.path(),
+            "import {label, count} from './main'; console.log(label(), count());"
+        )
+        .trim(),
+        "Ada 37"
+    );
+    for (replacement, codes) in [
+        ("first.get().wrong", &["E021", "E059"][..]),
+        ("first.missing()", &["TS2339"]),
+        ("first.unchecked()", &["E059"]),
+    ] {
+        let invalid = source.replace("first.get().label", replacement);
+        let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
+        rejected(dir.path(), "main.fl", codes);
+    }
+}
+
+#[test]
 fn foreign_any_is_not_an_unchecked_success() {
     let dir = fixture(&[
         (

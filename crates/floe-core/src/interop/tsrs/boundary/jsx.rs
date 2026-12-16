@@ -131,7 +131,13 @@ impl Plan<'_> {
                     self.source.push_str(name);
                     if let Some(value) = value {
                         self.source.push_str("={");
-                        render(&mut self.source, value, scope, &mut self.nested)?;
+                        render(
+                            &mut self.source,
+                            value,
+                            scope,
+                            &mut self.nested,
+                            &mut self.regions,
+                        )?;
                         self.source.push('}');
                     }
                     self.regions.push((offset..self.source.len(), *span));
@@ -147,7 +153,13 @@ impl Plan<'_> {
                 JsxChild::Expr(expr) => {
                     let offset = self.source.len();
                     self.source.push('{');
-                    render(&mut self.source, expr, scope, &mut self.nested)?;
+                    render(
+                        &mut self.source,
+                        expr,
+                        scope,
+                        &mut self.nested,
+                        &mut self.regions,
+                    )?;
                     self.source.push('}');
                     self.regions.push((offset..self.source.len(), expr.span));
                 }

@@ -262,8 +262,12 @@ impl Snapshot<'_> {
         Ok(problems)
     }
 
-    /// Project the instantiated formal signature, never the supplied arguments.
-    pub fn call_signature(&self, end: usize) -> Result<crate::interop::TsType, String> {
+    /// Project the selected signature after TSRS validates the complete call.
+    pub fn call_signature(
+        &self,
+        end: usize,
+        args: &[crate::parser::ast::Arg],
+    ) -> Result<crate::interop::TsType, String> {
         // Response handles include the syntax kind and path; requests use only
         // the node table index and snapshot-local source ID (tsrs_api_codec).
         fn request_handle(response: &str) -> Result<String, String> {
@@ -307,13 +311,9 @@ impl Snapshot<'_> {
             "getParametersOfSignature",
             json!({"objectId":signature["id"]}),
         )?;
-        for symbol in symbols.as_array().into_iter().flatten() {
+        // TSRS checked arity. Unsupplied options may refer to a library's entire type graph.
+        for (symbol, arg) in symbols.as_array().into_iter().flatten().zip(args) {
             let formal = self.symbol_type(&symbol["reference"])?;
-            // An unknown input accepts any value. Unknown results still require validation.
-            let mut ty = match formal.flags() {
-                1 | 2 => crate::interop::TsType::Unknown,
-                _ => formal.project()?,
-            };
             let declaration = symbol["valueDeclaration"]
                 .as_str()
                 .or_else(|| symbol["declarations"].as_array()?.first()?.as_str());
@@ -325,10 +325,11 @@ impl Snapshot<'_> {
                 })
                 .transpose()?
                 .filter(|n| n.kind() == tsrs_ast::Kind::Parameter);
-            let optional = node.is_some_and(|n| {
+            let mut optional = node.is_some_and(|n| {
                 n.as_parameter_declaration().question_token().is_some()
                     || n.as_parameter_declaration().initializer().is_some()
             });
+            let mut ty = formal.project_input(arg, &mut optional)?;
             if node.is_some_and(|n| n.as_parameter_declaration().dot_dot_dot_token().is_some())
                 && let crate::interop::TsType::Array(inner) = ty
             {

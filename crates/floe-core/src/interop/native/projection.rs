@@ -11,6 +11,54 @@ impl ForeignType<'_> {
         self.materialize(&mut Vec::new(), &mut 128)
     }
 
+    // Only the selected wire representation needs conversion. In particular,
+    // a number supplied to `number | Options` never needs Options' callbacks.
+    pub(super) fn project_input(
+        &self,
+        arg: &crate::parser::ast::Arg,
+        optional: &mut bool,
+    ) -> Result<TsType, String> {
+        use crate::parser::ast::{Arg, ExprKind};
+        if matches!(self.flags, 1 | 2) {
+            return Ok(TsType::Unknown);
+        }
+        let Arg::Positional(expr) = arg else {
+            return self.project();
+        };
+        if self.flags == 134_217_728 {
+            let flag = match expr.kind {
+                ExprKind::Number(_) => Some(64),
+                ExprKind::String(_) => Some(32),
+                ExprKind::Bool(_) => Some(256),
+                _ => None,
+            };
+            if let Some(flag) = flag
+                && let Some(part) = self.members()?.iter().find(|t| t.flags == flag)
+            {
+                *optional = false;
+                return part.project();
+            }
+        }
+        let mut ty = self.project()?;
+        // A supplied object literal cannot be omitted. Adapt only its own
+        // keys, not inherited members of the generic constraint.
+        if let ExprKind::Object(fields) = &expr.kind {
+            if *optional {
+                *optional = false;
+                if let TsType::Union(parts) = &mut ty {
+                    parts.retain(|p| !matches!(p, TsType::Undefined));
+                    if parts.len() == 1 {
+                        ty = parts.remove(0);
+                    }
+                }
+            }
+            if let TsType::Object(formals) = &mut ty {
+                formals.retain(|p| fields.iter().any(|(key, _)| key == &p.name));
+            }
+        }
+        Ok(ty)
+    }
+
     fn materialize(&self, stack: &mut Vec<u64>, remaining: &mut usize) -> Result<TsType, String> {
         if *remaining == 0 || stack.len() >= 12 || stack.contains(&self.id) {
             return Err("recursive or oversized foreign type; use a typed wrapper".into());
@@ -32,7 +80,8 @@ impl ForeignType<'_> {
                     .query("typeToString", json!({"type":self.id,"flags":0}))?;
                 TsType::Named(name.as_str().ok_or("missing type parameter name")?.into())
             }
-            1_048_576 => self.object(stack, remaining)?,
+            // TSRS exposes callable builders and their methods as intersections.
+            1_048_576 | 268_435_456 => self.object(stack, remaining)?,
             134_217_728 => {
                 let mut parts = Vec::new();
                 for member in self.members()? {
@@ -91,6 +140,26 @@ impl ForeignType<'_> {
             });
         }
         let signatures = snapshot.query("getSignaturesOfType", json!({"type":self.id,"kind":0}))?;
+        let properties = snapshot.query("getPropertiesOfType", params)?;
+        let fields = properties.as_array().ok_or("TSRS: missing object fields")?;
+        // An instance with methods is a foreign API, not a Floe record. Keep its
+        // nominal identity; each invocation has its own resolved signature.
+        const METHOD: u64 = 1 << 13;
+        if (!fields.is_empty() && signatures.as_array().is_some_and(|s| !s.is_empty()))
+            || fields.iter().any(|field| {
+                field["flags"]
+                    .as_u64()
+                    .is_some_and(|flags| flags & METHOD != 0)
+            })
+        {
+            let display = snapshot.query("typeToString", json!({"type":self.id,"flags":0}))?;
+            if let Some(name) = display
+                .as_str()
+                .filter(|s| s.starts_with(char::is_alphabetic))
+            {
+                return Ok(TsType::Named(name.into()));
+            }
+        }
         match signatures
             .as_array()
             .ok_or("TSRS: missing signatures")?
@@ -125,8 +194,6 @@ impl ForeignType<'_> {
                 );
             }
         }
-        let properties = snapshot.query("getPropertiesOfType", params)?;
-        let fields = properties.as_array().ok_or("TSRS: missing object fields")?;
         if fields.is_empty() || fields.len() > *remaining {
             return Err(
                 "opaque or oversized object; select a member or use a typed wrapper".into(),
