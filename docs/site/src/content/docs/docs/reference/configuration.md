@@ -4,7 +4,7 @@ title: Configuration
 
 ## tsconfig.json
 
-`floe init` configures the app’s TypeScript project (`tsconfig.app.json` for Vite, `tsconfig.json` for TanStack Start). For a single-config app, the relevant settings are:
+Standalone and library projects use a strict NodeNext `tsconfig.json` for the TypeScript consumer. For React, `floe init` configures the app’s project (`tsconfig.app.json` for Vite, `tsconfig.json` for TanStack Start). The same settings apply with `--workspace`. For a single-config React app, the relevant settings are:
 
 ```json
 {

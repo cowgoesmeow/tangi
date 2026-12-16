@@ -1,0 +1,27 @@
+## Import a TypeScript package
+
+For a sibling named `@example/scale`, declare `"@example/scale": "workspace:*"` in this app or package's `dependencies`, not just at the root. Both member paths must match the root `workspaces`. Run `bun install` there. For a registry package use `bun add package-name` in the consumer instead.
+
+Build the TypeScript producer before checking Floe. For example, export `export function twice(n: number): number { return n * 2; }` from its `src/index.ts`. In that package use `"type": "module"` and `"exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } }`. With TypeScript installed run `bun x tsc --ignoreConfig --strict --module NodeNext --target ES2022 --declaration --outDir dist src/index.ts`. Do not point these exports at unbuilt sibling sources.
+
+Choose one form per module. For a non-throwing API, `trusted` keeps its return type and lets exceptions escape:
+
+```floe
+import trusted { twice } from "@example/scale"
+
+export let double(n: number) -> number = {
+    twice(n)
+}
+```
+
+For a call that can throw, omit `trusted` and handle or return the error:
+
+```floe
+import { twice } from "@example/scale"
+
+export let tryDouble(n: number) -> Result<number, Error> = {
+    twice(n)
+}
+```
+
+If resolution fails, check the exact package name and dependency, workspace membership, Bun links, and both export files. Rebuild producers after changes, then check the consumer. A TS path alias alone does not create a runtime package.

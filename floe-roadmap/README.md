@@ -6,7 +6,7 @@ A developer should be able to add one Floe module to an existing Bun application
 
 ## Starting point
 
-The private [0.2 release](../CHANGELOG.md#migration) already checks foreign types with embedded TSRS, emits TS/TSX through Oxc, and builds deployable ESM. [Packaged workspace imports](../scripts/verify-distribution.ts) work through JavaScript and declarations. That does not prove that unbuilt sibling sources work. The current `floe init` writes obsolete React syntax; `floe watch` rebuilds TypeScript rather than the deployable JS target.
+The private [0.2 release](../CHANGELOG.md#migration) checks foreign types with embedded TSRS, emits TS/TSX through Oxc, and builds deployable ESM. [Packaged workspace imports](../scripts/verify-distribution.ts) work through JavaScript and declarations. The [starter replay](../scripts/verify-templates.ts) covers built sibling imports, not unbuilt sources. `floe watch` rebuilds TypeScript rather than the deployable JS target.
 
 ## Delivery order
 

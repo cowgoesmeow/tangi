@@ -21,7 +21,7 @@ for (const template of ["react", "tanstack"]) {
   const fresh = join(root, "new " + template);
   mkdirSync(fresh);
   if (react) {
-    run(fresh, "floe", "init");
+    run(fresh, "floe", "init", "--template", "react");
     run(root, "bun", "x", "create-vite@9.4.1", name, "--template", "react-ts", "--no-interactive", "--no-immediate");
   } else {
     run(root, "floe", "init", fresh, "--template", template);

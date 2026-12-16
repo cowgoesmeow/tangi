@@ -1,0 +1,7 @@
+export type Greeting = {
+    message: string,
+}
+
+export let greet(name: string) -> Greeting = {
+    Greeting { message: `Hello, ${name}!` }
+}

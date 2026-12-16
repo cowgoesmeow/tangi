@@ -1,6 +1,6 @@
 # Phase 9 tasks — Developer experience and ecosystem integration
 
-**31 · React 19 scaffolding is in [PR #2](https://github.com/cowgoesmeow/privfloe/pull/2).** Next: 32 · Project and workspace templates. [Roadmap and priorities](README.md) · [Previous tasks](STABILIZATION.md)
+**32 · Project and workspace templates are in [PR #4](https://github.com/cowgoesmeow/privfloe/pull/4).** Next: 33 · Source-first workspace resolution. [Draft release #3](https://github.com/cowgoesmeow/privfloe/pull/3) · [Roadmap](README.md) · [Previous tasks](STABILIZATION.md)
 
 Each section is one PR against `dev`. Commands are proposed interfaces. Check items only after local verification; record the PR, revision, checks and any limitations under the section. Keep the existing [release checks](04-verification.md) green. Do not enable hosted CI.
 
@@ -38,10 +38,14 @@ The networked script checks both new and existing starters, strict TS, productio
 
 **P0 · Reuse 31’s file planning and conflict handling.**
 
-- [ ] Support `floe init my-project`, `--template library` and `floe init packages/domain --template workspace`. Document the default and any migration from 31. Detect the enclosing Bun workspace and validate membership without silently editing unrelated roots.
-- [ ] Generate a valid sample, package scripts, TS configuration, ignore rules and matching ESM/type exports. Preserve user settings on rerun.
-- [ ] Generate `integration.md` for the selected layout: dependency declaration, `workspace:*` imports, trusted vs fallible calls, Floe and TS consumers, exported functions/types, build order, dev/test/production commands and resolution troubleshooting.
-- [ ] Replay the generated instructions outside the repo. Install, build, type-check a positive and negative consumer, and execute on Bun and Node. Use compiled sibling exports until 33 is verified.
+- [x] Support `floe init my-project`, `--template library` and `--workspace` with standalone, library, React and TanStack Start. Document the default and migration from 31. Validate membership before generation and leave installation to the workspace root.
+- [x] Generate a valid sample, package scripts, TS configuration, ignore rules and matching ESM/type exports. Preserve user settings on rerun.
+- [x] Generate `integration.md` for the selected layout: dependency declaration, `workspace:*` imports, trusted vs fallible calls, Floe and TS consumers, exported functions/types, build order, dev/test/production commands and resolution troubleshooting.
+- [x] Replay the generated instructions outside the repo. Install, build, type-check a positive and negative consumer, and execute on Bun and Node. Use compiled sibling exports until 33 is verified.
+
+**Verified at `ce4561eb`** · [PR #4 → dev](https://github.com/cowgoesmeow/privfloe/pull/4). Standalone is the default; use `--template react` for the previous default. Generated names use `@local/` because bare `domain` resolves to a Node built-in. Workspace consumers use compiled exports, not unbuilt sibling sources.
+
+With the local CLI on PATH (see 31), run `bun scripts/verify-templates.ts`. This replays the generated commands in a temporary directory, checks strict TS success and TS2345 recovery, installs a packed library after removing the producer, and runs TS and Floe consumers with Bun 1.4.5 and Node 22.23.5. CLI tests, Clippy, formatting, watch startup, three example apps and the four React paths passed.
 
 ## 33 Source-first workspace resolution
 
