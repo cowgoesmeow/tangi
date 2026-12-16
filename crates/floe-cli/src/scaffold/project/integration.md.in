@@ -20,7 +20,7 @@ Use Node 22.6+ for the TypeScript smoke test. Both runtimes should print `Hello,
 
 `src/index.fl` exports the function `greet` and record type `Greeting`. Keep public exports in that entry point. The package maps its `import` and `types` conditions to `dist/src/index.js` and `dist/src/index.d.ts`. The strict test in `test/consumer.ts` imports through that same public interface.
 
-In another workspace member add `"$NAME": "workspace:*"` to `dependencies` if this package is in the same workspace. Otherwise install the built tarball. Run `bun install` at the workspace root, build this package first, then build the consumer. Import by package name, not a path to the sibling's sources.
+In another workspace member add `"$NAME": "workspace:*"` to `dependencies` and run `bun install` at the root. Import by package name. Floe and the Floe Vite plugin use the linked `floe` source condition without a prebuild. Native Floe imports preserve Floe types and do not need `trusted`. For plain TypeScript, Node or a tarball, build this package first; consumers use the published `types` and `import` exports.
 
 ```ts
 import { greet, type Greeting } from "$NAME";
@@ -29,7 +29,7 @@ console.log(result.message);
 ```
 
 ```floe
-import trusted { greet } from "$NAME"
+import { greet } from "$NAME"
 
 export let welcome(name: string) -> string = {
     greet(name).message

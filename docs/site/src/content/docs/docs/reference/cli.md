@@ -141,7 +141,19 @@ floe init apps/site --template tanstack --workspace
 
 Standalone and library templates write files only. Outside a workspace, run `bun install` in the project. Run `bun run test` to build and check the package, then `bun run start` for the standalone app or `bun pm pack` for a distributable library. Repeat initialization leaves edited files alone and refuses unrelated nonempty directories.
 
-A workspace target must match the nearest enclosing `package.json` workspace patterns, e.g. `"workspaces": ["packages/*"]`. Floe never changes the root manifest. Generated package names use `@local/` to avoid collisions with built-ins such as `node:domain`. Declare `"@local/domain": "workspace:*"` in the consumer’s `dependencies`, install at the root and run `bun run build` in the producer first. Imports use compiled ESM and declarations under `dist/src`. Watch mode writes TypeScript to `.floe`, so rebuild to refresh package exports.
+A workspace target must match the nearest enclosing `package.json` workspace patterns, e.g. `"workspaces": ["packages/*"]`. Generated names use `@local/` to avoid collisions with built-ins such as `node:domain`. Add `"@local/domain": "workspace:*"` to the consumer’s dependencies and run `bun install` at the root.
+
+### Linked sources
+
+No prebuild is needed for `floe check` or the Floe Vite plugin. Keep the development condition first in each public export:
+
+```json
+{"exports": {".": {"floe": "./src/index.fl", "types": "./dist/src/index.d.ts", "import": "./dist/src/index.js"}}}
+```
+
+Use a normal Floe import for `.fl`. A TS or TSX sibling can expose `./src/index.ts` or `./src/index.tsx` under the same condition; the usual foreign-call rules apply. Exact and wildcard subpaths respect the package export map. For conventional `dist/foo.js` targets Floe can infer a unique `foo` source in the package root or `src`. Set `floe` explicitly if several files match.
+
+Each package uses its own tsconfig aliases. A path alias does not create a runtime package. For deployment, use package names, build dependencies before consumers and publish JavaScript and declarations. Omit development conditions when publishing without sources. Plain Node and tsc use the built exports. Watch mode writes TypeScript into `.floe`, not the distribution directory.
 
 For React 19 TypeScript apps, Bun runs the official generator and installs dependencies unless `--workspace` is set:
 

@@ -82,6 +82,42 @@ fn assert_clean(root: &Path, scope: &str, output: &str, names: &[&str]) {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn linked_source_edits_deletion_and_recovery_match_clean_builds() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    let lib = tmp.path().join("lib");
+    fs::create_dir_all(app.join("node_modules")).unwrap();
+    fs::create_dir_all(lib.join("src")).unwrap();
+    std::os::unix::fs::symlink(&lib, app.join("node_modules/shared")).unwrap();
+    fs::write(
+        lib.join("package.json"),
+        r#"{"exports":{"floe":"./src/index.fl"}}"#,
+    )
+    .unwrap();
+    let source = lib.join("src/index.fl");
+    let valid = "export let value() -> number = { 42 }";
+    fs::write(&source, r#"export let value() -> string = { "no" }"#).unwrap();
+    fs::write(
+        app.join("main.fl"),
+        "import { value } from \"shared\"\nexport let answer() -> number = { value() }\n",
+    )
+    .unwrap();
+    let watch = Watch::start(&app, "main.fl", ".floe");
+    assert!(!app.join(".floe/main.ts").exists());
+    fs::write(&source, valid).unwrap();
+    watch.rebuilt();
+    fs::write(&source, "export let value() -> string = { \"no\" }").unwrap();
+    watch.until("watch build failed");
+    fs::remove_file(&source).unwrap();
+    watch.until("watch build failed");
+    fs::write(&source, valid).unwrap();
+    watch.rebuilt();
+    assert_clean(&app, "main.fl", ".floe", &["main.ts", "main.d.fl.ts"]);
+}
+
 #[test]
 fn actual_notify_edits_creation_and_deletion_match_clean_builds() {
     for output in [".floe", "generated", "."] {

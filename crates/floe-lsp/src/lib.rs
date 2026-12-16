@@ -314,6 +314,7 @@ const BUILTINS: &[(&str, &str, &str)] = &[
 struct Projects {
     can_register: bool,
     watching: bool,
+    watch_roots: Vec<Url>,
     roots: HashMap<PathBuf, (AmbientFingerprint, PackageCompiler)>,
 }
 
@@ -907,6 +908,11 @@ impl FloeLsp {
         }
         paths
             .resolve(specifier)
+            .or_else(|| {
+                floe_core::resolve::workspace::resolve(source_dir, specifier)
+                    .ok()
+                    .flatten()
+            })
             .or_else(|| resolution::resolve_npm_dts(specifier, &root))
     }
 

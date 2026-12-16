@@ -2,6 +2,7 @@
 //! before touching an existing project, including on a dry run.
 mod entry;
 mod project;
+pub(super) use project::workspace;
 mod typescript;
 mod vite;
 

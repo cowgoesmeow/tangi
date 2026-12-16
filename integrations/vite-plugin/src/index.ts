@@ -1,5 +1,7 @@
 import { compileModule, findProjectRoot, type FloeOptions } from "@floeorg/core";
-import { resolve } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
+import { isAbsolute, join, resolve, sep } from "node:path";
 import * as vite from "vite";
 
 export type { FloeOptions };
@@ -13,16 +15,32 @@ function sourceFile(id: string): string | undefined {
   return filename;
 }
 
+// A tarball may retain its development condition but ship only dist.
+// Only opt into that condition for links outside the package manager store.
+function linked(source: string, importer: string): boolean {
+  if (!isAbsolute(importer) || !/^(?:@[\w.-]+\/)?[\w-][\w.-]*(?:\/|$)/.test(source)) return false;
+  const name = source.split("/").slice(0, source.startsWith("@") ? 2 : 1).join("/");
+  for (const dir of createRequire(importer).resolve.paths(name) ?? []) {
+    const path = join(dir, name);
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (stat) return stat.isSymbolicLink() && !realpathSync(path).split(sep).includes("node_modules");
+  }
+  return false;
+}
+
 /** Compile Floe modules on demand, using Vite's root rather than process.cwd(). */
 export default function floe(options: FloeOptions = {}): vite.Plugin {
   let projectRoot: string;
+  let resolveLinked: ReturnType<vite.ResolvedConfig["createResolver"]>;
   const dependencies = new Map<string, Set<string>>();
+  const resolutions = new Map<string, Record<string, string>>();
 
   return {
     name: "@floeorg/vite-plugin",
     enforce: "pre",
 
     configResolved(config) {
+      resolveLinked = config.createResolver({ conditions: ["floe", ...config.resolve.conditions] });
       projectRoot = options.root
         ? resolve(config.root, options.root)
         : findProjectRoot(config.root);
@@ -35,6 +53,19 @@ export default function floe(options: FloeOptions = {}): vite.Plugin {
 
     buildStart() {
       dependencies.clear();
+      resolutions.clear();
+    },
+
+    async resolveId(source, importer) {
+      if (!importer) return null;
+      const filename = sourceFile(importer);
+      if (!filename) return linked(source, importer) ? resolveLinked(source, importer) : null;
+      if (!Object.hasOwn(resolutions.get(filename) ?? {}, source)) return null;
+      const target = resolutions.get(filename)?.[source];
+      if (!target) return null;
+      // Delegate source targets back to Vite so aliases, realpaths, queries and
+      // other plugins retain their normal resolution semantics.
+      return this.resolve(target, importer, { skipSelf: true });
     },
 
     async load(id) {
@@ -43,6 +74,7 @@ export default function floe(options: FloeOptions = {}): vite.Plugin {
       try {
         const compiled = await compileModule(filename, projectRoot, { ...options, root: projectRoot });
         const files = new Set(compiled.dependencies);
+        resolutions.set(filename, compiled.resolutions);
         dependencies.set(filename, files);
         for (const dependency of files) this.addWatchFile(dependency);
         // Keep compilation and TSX lowering in separate hooks so Vite composes

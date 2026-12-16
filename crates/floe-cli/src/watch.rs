@@ -22,6 +22,25 @@ fn relevant(path: &Path) -> bool {
     )
 }
 
+// Watch directories rather than files so an atomic save or recreation keeps
+// the watch alive. Do not recursively watch a sibling's node_modules or dist.
+fn watch_peer(
+    watcher: &mut impl Watcher,
+    watched: &mut BTreeSet<PathBuf>,
+    project: &Path,
+    dependency: &Path,
+) -> Result<()> {
+    if !dependency.starts_with(project)
+        && let Some(dir) = dependency.parent()
+        && !watched.contains(dir)
+        && dir.is_dir()
+    {
+        watcher.watch(dir, RecursiveMode::NonRecursive)?;
+        watched.insert(dir.to_owned());
+    }
+    Ok(())
+}
+
 pub(super) fn run(path: &Path, out_dir: Option<&Path>) -> Result<()> {
     let cwd = current_working_dir()?;
     let output = cwd.join(out_dir.unwrap_or(Path::new(".floe")));
@@ -45,9 +64,12 @@ pub(super) fn run(path: &Path, out_dir: Option<&Path>) -> Result<()> {
     }
     let mut generated = BTreeSet::new();
     let mut seen: HashMap<PathBuf, Option<u64>> = HashMap::new();
-    let rebuild = |generated: &mut BTreeSet<PathBuf>| -> Result<()> {
+    let mut watched = BTreeSet::new();
+    let mut rebuild = |generated: &mut BTreeSet<PathBuf>| -> Result<()> {
         let result = if source.try_exists()? {
-            cmd_build(path, Some(&output), Emit::Ts)
+            cmd_build(path, Some(&output), Emit::Ts, |dependency| {
+                watch_peer(&mut watcher, &mut watched, &project, dependency)
+            })
         } else {
             // Only a previously observed scope can be pruned. A typo at
             // startup must fail rather than claim a successful empty build.
@@ -81,7 +103,7 @@ pub(super) fn run(path: &Path, out_dir: Option<&Path>) -> Result<()> {
                     for path in event.paths {
                         if path
                             .strip_prefix(&project)
-                            .unwrap_or(&path)
+                            .unwrap_or_else(|_| Path::new(path.file_name().unwrap_or_default()))
                             .components()
                             .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
                         {

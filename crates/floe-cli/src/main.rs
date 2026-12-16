@@ -164,7 +164,7 @@ fn main() -> Result<()> {
             } else if emit_stdout {
                 cmd_build_file_stdout(&path)
             } else {
-                cmd_build(&path, out_dir.as_deref(), emit)
+                cmd_build(&path, out_dir.as_deref(), emit, |_| Ok(()))
             }
         }
         Command::Check { path } => cmd_check(&path),
@@ -197,7 +197,10 @@ fn compile_checked(
     path: &Path,
     source: String,
 ) -> Result<CompiledFile> {
-    let output = compiler.compile_file(path, source);
+    check_output(path, compiler.compile_file(path, source))
+}
+
+fn check_output(path: &Path, output: CompiledFile) -> Result<CompiledFile> {
     if output.has_errors() {
         report_diagnostics(&path.to_string_lossy(), &output.source, &output.diagnostics);
         bail!("compilation failed for {}", path.display());
@@ -210,12 +213,17 @@ fn compile_checked(
 fn cmd_module(path: &Path) -> Result<()> {
     let root = current_working_dir()?;
     let path = path.canonicalize()?;
-    source_relative_to_cwd(&path, &root)?;
-    // The bundler's root scopes inputs; semantic resolution must also see
-    // workspace dependencies hoisted above that directory, just like build.
+    // A module request is read-only. Vite may load sibling sources but not
+    // arbitrary files outside the app or its declared workspace members.
+    if !path.starts_with(&root) {
+        let member = floe_core::resolve::workspace::manifest(&path)
+            .context("no package for external module")?;
+        let workspace = scaffold::workspace(member.parent().context("missing package directory")?)?;
+        source_relative_to_cwd(&root, workspace)?;
+    }
     let compiler = PackageCompiler::new(source_project(&path));
     let mut module = compile_checked(&compiler, &path, read_fl_file(&path)?)?;
-    emit::bundler_imports(&path, &mut module.code, &compiler)?;
+    let resolutions = emit::bundler_imports(&path, &mut module.code, &compiler)?;
     let mut dependencies: Vec<_> = module.dependencies.into_iter().collect();
     dependencies.sort_unstable();
     serde_json::to_writer(
@@ -225,6 +233,7 @@ fn cmd_module(path: &Path) -> Result<()> {
             "source": path,
             "code": module.code,
             "dependencies": dependencies,
+            "resolutions": resolutions,
         }),
     )?;
     Ok(())
@@ -237,7 +246,7 @@ fn cmd_build_file_stdout(path: &Path) -> Result<()> {
     let cwd = current_working_dir()?;
     let canonical = path.canonicalize()?;
     let relative = source_relative_to_cwd(&canonical, &cwd)?;
-    let mut artifacts = emit::artifacts(&cwd, &compiler, vec![output], Emit::Ts)?;
+    let mut artifacts = emit::artifacts(&cwd, vec![output], Emit::Ts)?;
     let body = artifacts
         .remove(&relative.with_extension("ts"))
         .or_else(|| artifacts.remove(&relative.with_extension("tsx")))
@@ -274,14 +283,16 @@ fn cmd_build_stdin() -> Result<()> {
 
 // ── Build ────────────────────────────────────────────────────────
 
-fn cmd_build(path: &Path, out_dir: Option<&Path>, emit: Emit) -> Result<()> {
+fn cmd_build(
+    path: &Path,
+    out_dir: Option<&Path>,
+    emit: Emit,
+    mut observe: impl FnMut(&Path) -> Result<()>,
+) -> Result<()> {
     let files = discover_fl_files(path)?;
     let cwd = current_working_dir()?;
     let root = cwd.join(out_dir.unwrap_or(Path::new(".floe")));
-    let project = files
-        .first()
-        .map_or_else(|| find_project_dir(&cwd), |file| source_project(file));
-    let compiler = PackageCompiler::new(project).in_revision();
+    let mut compilers = std::collections::HashMap::new();
     // Validate the entire input before publishing even the first module.
     let mut pending = Vec::with_capacity(files.len());
     let mut errors = 0;
@@ -289,7 +300,14 @@ fn cmd_build(path: &Path, out_dir: Option<&Path>, emit: Emit) -> Result<()> {
     for file in &files {
         let canonical = file.canonicalize()?;
         source_relative_to_cwd(&canonical, &cwd)?;
-        match compile_checked(&compiler, file, read_fl_file(file)?) {
+        let compiler = compilers
+            .entry(source_project(&canonical))
+            .or_insert_with_key(|root| PackageCompiler::new(root.clone()).in_revision());
+        let output = compiler.compile_file(file, read_fl_file(file)?);
+        for dependency in &output.dependencies {
+            observe(dependency)?;
+        }
+        match check_output(file, output) {
             Ok(output) => pending.push(output),
             Err(e) => {
                 eprintln!("  error {}: {e}", file.display());
@@ -303,7 +321,7 @@ fn cmd_build(path: &Path, out_dir: Option<&Path>, emit: Emit) -> Result<()> {
     }
     let source = path.canonicalize()?;
     let scope = source_relative_to_cwd(&source, &cwd)?;
-    let artifacts = emit::artifacts(&cwd, &compiler, pending, emit)?;
+    let artifacts = emit::artifacts(&cwd, pending, emit)?;
     publish::publish(&root, scope, artifacts)?;
     println!("\n{} file(s) compiled successfully", files.len());
     Ok(())
@@ -314,20 +332,20 @@ fn cmd_build(path: &Path, out_dir: Option<&Path>, emit: Emit) -> Result<()> {
 fn cmd_check(path: &Path) -> Result<()> {
     let files = ensure_fl_files_found(path)?;
 
-    // All files in a check run share the project root, so one compiler
-    // instance serves the whole pass — ambient types and tsconfig paths
-    // load once instead of once per file. The on-disk cache skips
-    // unchanged modules on subsequent runs.
-    let first_project_dir = source_project(&files[0]);
-    let cache_dir = first_project_dir.join(".floe").join("cache");
-    let compiler = PackageCompiler::new(first_project_dir)
-        .in_revision()
-        .with_cache(cache_dir);
+    // One session per package: sibling tsconfig paths must not leak into each other.
+    let mut compilers = std::collections::HashMap::new();
 
     let mut checked = 0;
     let mut errors = 0;
 
     for file in &files {
+        let compiler = compilers
+            .entry(source_project(file))
+            .or_insert_with_key(|root| {
+                PackageCompiler::new(root.clone())
+                    .in_revision()
+                    .with_cache(root.join(".floe/cache"))
+            });
         let source = read_fl_file(file)?;
         let filename = file.to_string_lossy();
         let diagnostics = compiler.check_file(file, &source);

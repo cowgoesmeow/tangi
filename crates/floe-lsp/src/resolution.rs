@@ -116,6 +116,14 @@ pub(super) fn enrich_from_imports<T>(
             // Path aliases are resolved as local files, not npm packages
             continue;
         }
+        // Linked packages expose their live source, never stale declarations.
+        // The compiler owns source resolution and its diagnostics.
+        if !matches!(
+            floe_core::resolve::workspace::resolve(source_dir, specifier),
+            Ok(None)
+        ) {
+            continue;
+        }
 
         // npm package — try to resolve .d.ts
         let exports = if let Some(dts_path) = resolve_npm_dts(specifier, project_dir) {

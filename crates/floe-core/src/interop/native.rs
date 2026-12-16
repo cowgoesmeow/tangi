@@ -2,6 +2,7 @@
 //! No TSRS object ID escapes the snapshot that allocated it.
 mod emit;
 mod projection;
+mod source_graph;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,10 +15,11 @@ pub struct Project {
     root: PathBuf,
     session: Arc<Session>,
     current: Option<Revision>,
+    dependencies: Vec<PathBuf>,
+    source_fingerprint: Option<u64>,
 }
 
 struct Revision {
-    file: PathBuf,
     id: u64,
     project: u64,
     session: Arc<Session>,
@@ -80,7 +82,14 @@ impl Project {
             root,
             session: Session::new(options),
             current: None,
+            dependencies: Vec::new(),
+            source_fingerprint: None,
         })
+    }
+
+    /// Canonical TypeScript inputs and manifests read by the latest query.
+    pub fn dependencies(&self) -> &[PathBuf] {
+        &self.dependencies
     }
 
     pub fn snapshot<'p>(
@@ -88,69 +97,60 @@ impl Project {
         file: &'p Path,
         source: &'p str,
     ) -> Result<Snapshot<'p>, String> {
-        // Only the query overlay may change within this host filesystem revision.
-        // A different query directory changes the project's root file list.
-        if self.current.as_ref().is_some_and(|old| old.file != file) {
-            self.current = None;
+        // Disk-backed source and manifest changes must not reuse an immutable VFS revision.
+        let graph = source_graph::SourceGraph::collect(file, source)?;
+        let fingerprint = graph.fingerprint()?;
+        if self.source_fingerprint != Some(fingerprint) {
+            *self = Self::open(&self.root)?;
+            self.source_fingerprint = Some(fingerprint);
         }
-        let next = if let Some(old) = &self.current {
-            request(
-                &self.session,
-                "updateSnapshot",
-                &json!({
-                    "snapshot":old.id, "changes":{"ensurePrograms":true,
-                        "fileSystem":{"kind":"layer","files":{
-                            (file.to_str().ok_or("non-UTF8 virtual file path")?):source
-                        }}
-                    }
-                }),
-            )?
+        self.dependencies.clone_from(&graph.dependencies);
+        let config_path = self.root.join(".floe-query.json");
+        let mut config = json!({"files":[file],"include":[],"compilerOptions":{
+            "strict":true,"noEmit":true,"skipLibCheck":true,"noUnusedLocals":false,"noUnusedParameters":false,
+            "composite":false,"incremental":false
+        }});
+        if self.root.join("tsconfig.json").is_file() {
+            config["extends"] = json!("./tsconfig.json");
         } else {
-            // Make the virtual file a root even when the real project excludes generated TS.
-            // Preserve the project's resolver and conditions; do not inject fallback paths.
-            let config_path = self.root.join(".floe-query.json");
-            let mut config = json!({"files":[file],"include":[],"compilerOptions":{
-                "strict":true,"noEmit":true,"skipLibCheck":true,"noUnusedLocals":false,"noUnusedParameters":false,
-                "composite":false,"incremental":false
-            }});
-            if self.root.join("tsconfig.json").is_file() {
-                config["extends"] = json!("./tsconfig.json");
-            } else {
-                config["compilerOptions"]["module"] = json!("esnext");
-                config["compilerOptions"]["moduleResolution"] = json!("bundler");
-                config["compilerOptions"]["target"] = json!("es2022");
-            }
-            request(
-                &self.session,
-                "createSnapshot",
-                &json!({
-                    "openProjects":[config_path], "fileSystem":{"kind":"layer","files":{
-                        (config_path.to_str().ok_or("non-UTF8 config path")?):config.to_string(),
-                        (file.to_str().ok_or("non-UTF8 virtual file path")?):source
-                    }}
-                }),
-            )?
-        };
-        let mut revision = Revision {
+            config["compilerOptions"]["module"] = json!("esnext");
+            config["compilerOptions"]["moduleResolution"] = json!("bundler");
+            config["compilerOptions"]["target"] = json!("es2022");
+            config["compilerOptions"]["jsx"] = json!("preserve");
+        }
+        graph.configure(&mut config);
+        let mut files = graph.files;
+        files.insert(
+            config_path
+                .to_str()
+                .ok_or("non-UTF8 config path")?
+                .to_owned(),
+            json!(config.to_string()),
+        );
+        files.insert(
+            file.to_str()
+                .ok_or("non-UTF8 virtual file path")?
+                .to_owned(),
+            json!(source),
+        );
+        let next = request(
+            &self.session,
+            "createSnapshot",
+            &json!({
+                "openProjects":[config_path], "fileSystem":{"kind":"layer","files":files}
+            }),
+        )?;
+        let project = next["projects"]
+            .as_array()
+            .and_then(|list| {
+                list.iter()
+                    .find(|p| p["configFileName"] == json!(config_path))
+            })
+            .ok_or("TSRS did not open the virtual project")?;
+        let revision = Revision {
             session: Arc::clone(&self.session),
             id: number(&next, "snapshot")?,
-            project: 0,
-            file: file.to_owned(),
-        };
-        // Updates only enumerate changed projects. The prior project handle
-        // remains valid in the successor when no replacement was reported.
-        let config_path = self.root.join(".floe-query.json");
-        revision.project = match next["projects"].as_array().and_then(|list| {
-            list.iter()
-                .find(|p| p["configFileName"] == json!(config_path))
-        }) {
-            Some(project) => number(project, "handle")?,
-            None => {
-                self.current
-                    .as_ref()
-                    .ok_or("TSRS did not open the virtual project")?
-                    .project
-            }
+            project: number(project, "handle")?,
         };
         let current = self.current.insert(revision);
         Ok(Snapshot {

@@ -1,6 +1,6 @@
 // Opt-in: exercise the instructions from the generated files, outside the repo.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -76,11 +76,47 @@ try {
     assert.equal(readFileSync(join(repo, "package.json"), "utf8"), original);
     assert.match(guide(dir), /bun install` at the workspace root/);
   }
-  manifest(sdk, { name: "@example/scale", devDependencies, exports: { ".": { types: "./dist/index.d.ts", import: "./dist/index.js" } } });
+  manifest(sdk, { name: "@example/scale", version: "0.1.0", files: ["dist"], devDependencies, exports: { ".": { floe: "./src/index.ts", types: "./dist/index.d.ts", import: "./dist/index.js" } } });
   mkdirSync(join(sdk, "src"));
   write(sdk, "src/index.ts", "export function twice(n: number): number { return n * 2; }");
   manifest(app, { name: "app", devDependencies, dependencies: { "@local/domain": "workspace:*", "@example/scale": "workspace:*" } });
+  const api = readFileSync(join(domain, "src/index.fl"), "utf8");
+  write(domain, "src/index.fl", api + `
+export type Status = | Ready(number) | Waiting
+export let currentStatus() -> Status = { Ready(42) }
+`);
   run(repo, "bun", "install");
+  mkdirSync(join(app, "src"));
+  const samples = blocks(domain, "floe");
+  assert.equal(samples.length, 3);
+  samples.forEach((source, i) => write(app, "src/sample" + i + ".fl", source + "\n"));
+  write(app, "app.ts", blocks(domain, "ts")[0]);
+  write(app, "src/abi.fl", `import { Status, currentStatus } from "@local/domain"
+export let count() -> number = {
+    match currentStatus() {
+        Ready(n) -> n,
+        Waiting -> 0,
+    }
+}
+`);
+  run(app, "floe", "fmt", "src");
+  run(domain, "floe", "fmt", "src");
+  run(domain, "floe", "check", "src");
+  for (const dir of [sdk, domain]) assert(!existsSync(join(dir, "dist")));
+  const nested = join(app, "src");
+  run(nested, "floe", "check", ".");
+  run(app, "floe", "build", "src", "--emit", "js", "--out-dir", "dist");
+  for (const [producer, path, bad, importer] of [
+    [domain, "src/index.fl", 'export let greet(name: string) -> number = { 0 }', "sample0.fl"],
+    [sdk, "src/index.ts", 'export function twice(n: number): string { return String(n); }', "sample1.fl"],
+  ]) {
+    const good = readFileSync(join(producer, path), "utf8");
+    write(producer, path, bad);
+    const result = Bun.spawnSync(["floe", "check", importer], { cwd: nested });
+    assert.notEqual(result.exitCode, 0, path + " changed but importer passed");
+    write(producer, path, good);
+    run(nested, "floe", "check", importer);
+  }
   run(sdk, "bun", "x", "tsc", "--ignoreConfig", "--strict", "--module", "NodeNext", "--target", "ES2022", "--declaration", "--outDir", "dist", "src/index.ts");
   replay(domain);
   const cli = join(repo, "apps/cli");
@@ -92,21 +128,26 @@ try {
     run(dir, "bun", "run", "build");
     run(dir, "bun", "x", "tsc", name === "web" ? "-b" : "--noEmit");
   }
-  mkdirSync(join(app, "src"));
-  const samples = blocks(domain, "floe");
-  assert.equal(samples.length, 3);
-  samples.forEach((source, i) => write(app, "src/sample" + i + ".fl", source + "\n"));
-  write(app, "app.ts", blocks(domain, "ts")[0]);
-  run(app, "floe", "fmt", "src");
   run(app, "floe", "check", "src");
   run(app, "floe", "build", "src", "--emit", "js", "--out-dir", "dist");
   run(app, "bun", "x", "tsc", "--strict", "--module", "NodeNext", "--noEmit", "app.ts");
-  write(app, "consume.mjs", 'import { welcome } from "./dist/src/sample0.js"; import { double } from "./dist/src/sample1.js"; console.log(welcome("Ada"), double(21));');
+  write(app, "consume.mjs", 'import { welcome } from "./dist/src/sample0.js"; import { double } from "./dist/src/sample1.js"; import { count } from "./dist/src/abi.js"; console.log(welcome("Ada"), double(21), count());');
   for (const runtime of ["node", "bun"]) {
-    assert.equal(run(app, runtime, "consume.mjs"), "Hello, Ada! 42");
+    assert.equal(run(app, runtime, "consume.mjs"), "Hello, Ada! 42 42");
     assert.equal(run(app, runtime, ...(runtime === "node" ? ["--experimental-strip-types"] : []), "app.ts"), "Hello, Ada!");
   }
-  console.log("Verified standalone, packed library, all four Bun workspace layouts and compiled sibling imports on Bun and Node");
+  // Install distribution artifacts into a clean consumer without workspace links.
+  for (const [dir, name] of [[domain, "domain"], [sdk, "scale"]]) {
+    run(dir, "bun", "pm", "pack", "--filename", join(root, name + ".tgz"));
+  }
+  const packed = join(root, "packed");
+  manifest(packed, { dependencies: { "@local/domain": "file:../domain.tgz", "@example/scale": "file:../scale.tgz" } });
+  cpSync(join(app, "dist"), join(packed, "dist"), { recursive: true });
+  cpSync(join(app, "consume.mjs"), join(packed, "consume.mjs"));
+  rmSync(repo, { recursive: true });
+  run(packed, "bun", "install");
+  for (const runtime of ["node", "bun"]) assert.equal(run(packed, runtime, "consume.mjs"), "Hello, Ada! 42 42");
+  console.log("Verified unbuilt workspace sources, invalidation and source-free packages on Bun and Node");
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

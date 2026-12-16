@@ -1,0 +1,314 @@
+//! Source-first paths for linked workspace packages, without changing query offsets.
+use std::collections::{BTreeMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
+
+use oxc_allocator::Allocator;
+use oxc_ast::ast::Statement;
+use oxc_parser::Parser;
+use oxc_span::SourceType;
+use serde_json::{Value, json};
+
+#[derive(Default)]
+pub(super) struct SourceGraph {
+    pub paths: BTreeMap<String, Vec<PathBuf>>,
+    pub dependencies: Vec<PathBuf>,
+    pub files: serde_json::Map<String, Value>,
+    seen: HashSet<PathBuf>,
+    deployment: bool,
+}
+
+impl SourceGraph {
+    pub fn collect(file: &Path, source: &str) -> Result<Self, String> {
+        let mut graph = Self::default();
+        if let Some(dir) = file.parent() {
+            graph
+                .paths
+                .extend(crate::resolve::TsconfigPaths::from_project_dir(dir).mappings);
+        }
+        graph.visit(file, source, true)?;
+        graph.dependencies.sort();
+        Ok(graph)
+    }
+
+    /// Check linked implementations in memory, without changing the package
+    /// specifiers that consumers of the build will load at runtime.
+    pub fn deployment(root: &Path, sources: &BTreeMap<PathBuf, String>) -> Result<Self, String> {
+        let mut graph = Self {
+            deployment: true,
+            ..Self::default()
+        };
+        for (path, code) in sources {
+            graph.visit(&root.join(path), code, true)?;
+        }
+        Ok(graph)
+    }
+
+    pub fn fingerprint(&self) -> Result<u64, String> {
+        let mut hash = DefaultHasher::new();
+        self.paths.hash(&mut hash);
+        for path in &self.dependencies {
+            path.hash(&mut hash);
+            std::fs::read(path)
+                .map_err(|e| format!("{}: {e}", path.display()))?
+                .hash(&mut hash);
+        }
+        Ok(hash.finish())
+    }
+
+    fn load(&mut self, target: &Path, projected: &Path, floe: bool) -> Result<(), String> {
+        self.dependencies.push(target.to_owned());
+        if let Some(manifest) = crate::resolve::workspace::manifest(target)
+            && self.seen.insert(manifest.clone())
+        {
+            self.dependencies.push(manifest);
+        }
+        let content =
+            std::fs::read_to_string(target).map_err(|e| format!("{}: {e}", target.display()))?;
+        if !floe {
+            return self.visit(target, &content, false);
+        }
+        let compiler = crate::build::PackageCompiler::new(crate::find_project_dir(
+            target.parent().ok_or("missing package directory")?,
+        ));
+        let compiled = compiler.compile_file(target, content);
+        if compiled.has_errors() {
+            return Err(format!("{}: {:?}", target.display(), compiled.diagnostics));
+        }
+        self.visit(projected, &compiled.code, false)?;
+        self.files
+            .entry(projected.to_string_lossy().into_owned())
+            .or_insert(Value::String(compiled.code));
+        Ok(())
+    }
+
+    fn map_request(&mut self, file: &Path, module: &str, projected: &Path) -> Result<(), String> {
+        if let Some(previous) = self
+            .paths
+            .insert(module.to_owned(), vec![projected.to_owned()])
+            && self.deployment
+            && previous.first().map(PathBuf::as_path) != Some(projected)
+        {
+            return Err(format!(
+                "{}: ambiguous workspace roots for {module}: {previous:?} and {}",
+                file.display(),
+                projected.display()
+            ));
+        }
+        Ok(())
+    }
+
+    fn visit(&mut self, file: &Path, source: &str, query: bool) -> Result<(), String> {
+        let dir = file
+            .parent()
+            .ok_or("TypeScript input has no parent directory")?;
+        if let Some(config) = crate::resolve::find_tsconfig_from(dir)
+            && self.seen.insert(config.clone())
+        {
+            self.dependencies.push(config);
+        }
+        let aliases = crate::resolve::TsconfigPaths::from_project_dir(dir);
+        let allocator = Allocator::default();
+        let parsed = Parser::new(
+            &allocator,
+            source,
+            SourceType::from_path(file).unwrap_or_default(),
+        )
+        .parse();
+        let mut replacements = Vec::new();
+        for statement in &parsed.program.body {
+            let module = match statement {
+                Statement::ImportDeclaration(import) => Some(&import.source),
+                Statement::ExportAllDeclaration(export) => Some(&export.source),
+                Statement::ExportNamedDeclaration(export) => export.source.as_ref(),
+                _ => None,
+            };
+            let Some(literal) = module else { continue };
+            let module = literal.value.as_str();
+            let relative = module.starts_with("./") || module.starts_with("../");
+            if query && self.deployment && relative {
+                continue;
+            }
+            let target = if Path::new(module).is_absolute() {
+                Some(PathBuf::from(module))
+            } else {
+                let candidate =
+                    crate::resolve::classify_source(dir, module, &aliases, Path::is_file)?;
+                if relative && candidate.is_none() {
+                    crate::resolve::resolve_ts_path(dir, module)
+                } else {
+                    candidate
+                }
+            };
+            let Some(target) = target else { continue };
+            let floe = self.deployment && target.extension().is_some_and(|ext| ext == "fl");
+            if !floe
+                && !matches!(
+                    target.extension().and_then(|e| e.to_str()),
+                    Some("ts" | "tsx")
+                )
+            {
+                continue;
+            }
+            let target = target
+                .canonicalize()
+                .map_err(|e| format!("{}: {e}", target.display()))?;
+            if target.to_string_lossy().contains("/node_modules/")
+                || target.to_string_lossy().ends_with(".d.ts")
+            {
+                continue;
+            }
+            let projected = if floe {
+                target.with_extension("fl.tsx")
+            } else {
+                target.clone()
+            };
+            if query {
+                if !relative && !Path::new(module).is_absolute() {
+                    self.map_request(file, module, &projected)?;
+                }
+            } else {
+                replacements.push((
+                    literal.span,
+                    serde_json::to_string(&projected.with_extension("js"))
+                        .map_err(|e| e.to_string())?,
+                ));
+            }
+            if self.seen.insert(target.clone()) {
+                self.load(&target, &projected, floe)?;
+            }
+        }
+        if !query && !replacements.is_empty() {
+            let mut rewritten = source.to_owned();
+            for (span, target) in replacements.into_iter().rev() {
+                rewritten.replace_range(span.start as usize..span.end as usize, &target);
+            }
+            self.files.insert(
+                file.to_str()
+                    .ok_or("non-UTF8 TypeScript source path")?
+                    .to_owned(),
+                Value::String(rewritten),
+            );
+        }
+        Ok(())
+    }
+
+    pub fn configure(&self, config: &mut Value) {
+        config["compilerOptions"]["allowImportingTsExtensions"] = json!(true);
+        if !self.paths.is_empty() {
+            config["compilerOptions"]["paths"] = json!(self.paths);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn linked_packages_follow_transitive_unbuilt_exports_and_refresh_types() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let app = root.join("app");
+        let producer = root.join("producer");
+        let sibling = root.join("sibling");
+        std::fs::create_dir_all(app.join("node_modules")).unwrap();
+        std::fs::create_dir_all(producer.join("src")).unwrap();
+        std::fs::create_dir_all(producer.join("node_modules")).unwrap();
+        std::fs::create_dir_all(sibling.join("src")).unwrap();
+        for dir in [&producer, &sibling] {
+            std::fs::write(
+                dir.join("tsconfig.json"),
+                r##"{"compilerOptions":{"baseUrl":".","paths":{"#local":["./src/local.ts"]}}}"##,
+            )
+            .unwrap();
+        }
+        std::fs::write(
+            producer.join("src/local.ts"),
+            "export const local = 'producer';",
+        )
+        .unwrap();
+        std::fs::write(sibling.join("src/local.ts"), "export type Local = number;").unwrap();
+        std::fs::write(app.join("tsconfig.json"), r#"{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","jsx":"preserve","baseUrl":".","paths":{"@producer":["../producer/src/index.ts"]}}}"#).unwrap();
+        std::fs::write(producer.join("package.json"), r#"{"name":"producer","exports":{".":{"source":"./src/index.ts","import":"./dist/index.js"}}}"#).unwrap();
+        std::fs::write(sibling.join("package.json"), r#"{"name":"sibling","exports":{".":{"source":"./src/index.tsx","import":"./dist/index.js"}}}"#).unwrap();
+        std::fs::write(
+            producer.join("src/index.ts"),
+            "export {value} from 'sibling'; export {local} from '#local';",
+        )
+        .unwrap();
+        std::fs::write(sibling.join("src/index.tsx"), "import {Local} from '#local'; export function value(input: Local): Local { return input; }").unwrap();
+        std::os::unix::fs::symlink(&producer, app.join("node_modules/producer")).unwrap();
+        std::os::unix::fs::symlink(&sibling, producer.join("node_modules/sibling")).unwrap();
+        let source = "import {value} from 'producer'; import {value as renamed} from '@producer'; renamed(1); value(1);";
+        let graph = SourceGraph::collect(&app.join("query.ts"), source).unwrap();
+        assert_eq!(
+            graph.paths["producer"],
+            vec![producer.join("src/index.ts").canonicalize().unwrap()]
+        );
+        assert!(
+            graph
+                .dependencies
+                .contains(&sibling.join("src/index.tsx").canonicalize().unwrap())
+        );
+        assert_eq!(graph.paths["@producer"], graph.paths["producer"]);
+        std::fs::create_dir_all(app.join("node_modules/ordinary")).unwrap();
+        std::fs::write(
+            app.join("node_modules/ordinary/package.json"),
+            r#"{"name":"ordinary","main":"index.js"}"#,
+        )
+        .unwrap();
+        let npm = SourceGraph::collect(&app.join("npm.ts"), "import 'ordinary';").unwrap();
+        assert!(!npm.paths.contains_key("ordinary"));
+        let mut project = super::super::Project::open(&app).unwrap();
+        let file = app.join("query.ts");
+        assert!(
+            project
+                .snapshot(&file, source)
+                .unwrap()
+                .diagnostics()
+                .unwrap()
+                .is_empty()
+        );
+        std::fs::write(
+            sibling.join("src/index.tsx"),
+            "export function value(input: string): string { return input; }",
+        )
+        .unwrap();
+        let problems = project
+            .snapshot(&file, source)
+            .unwrap()
+            .diagnostics()
+            .unwrap();
+        assert!(problems.iter().any(|problem| problem.code == 2345));
+    }
+
+    use super::*;
+
+    #[test]
+    fn follows_relative_tsx_reexports_and_refreshes_dependencies() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        std::fs::write(dir.join("child.tsx"), "export const value = 1;").unwrap();
+        std::fs::write(dir.join("index.ts"), "export {value} from './child';").unwrap();
+        let source = "import {value as renamed} from './index'; renamed();";
+        let graph = SourceGraph::collect(&dir.join("query.ts"), source).unwrap();
+        assert!(
+            graph
+                .dependencies
+                .contains(&dir.join("child.tsx").canonicalize().unwrap())
+        );
+        std::fs::write(dir.join("next.ts"), "export const value = 'changed';").unwrap();
+        std::fs::write(dir.join("index.ts"), "export {value} from './next';").unwrap();
+        let graph = SourceGraph::collect(&dir.join("query.ts"), source).unwrap();
+        assert!(
+            graph
+                .dependencies
+                .contains(&dir.join("next.ts").canonicalize().unwrap())
+        );
+        assert!(
+            !graph
+                .dependencies
+                .contains(&dir.join("child.tsx").canonicalize().unwrap())
+        );
+    }
+}
