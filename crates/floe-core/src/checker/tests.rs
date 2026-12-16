@@ -7962,7 +7962,7 @@ export async let handler(c: Context<unknown>) -> string = {
     );
     let typed =
         crate::checker::lower_to_typed(program, &types, &invalid, &shadowed, &HashMap::new());
-    let output = crate::codegen::Codegen::new().generate(&typed);
+    let output = crate::codegen::Codegen::new().preview_lowering(&typed);
     assert!(output.code.contains("await c.read()"), "{}", output.code);
 }
 
@@ -7975,7 +7975,7 @@ fn chain_call_probe_resolves_per_literal_arg_tuple() {
     // we prove it by giving the two probes disjoint field sets and
     // accessing the narrow-only field: a lookup that went to the bare
     // probe would report "has no field".
-    use crate::interop::tsrs::probe_gen;
+    use crate::interop::tsrs::call_key;
     use crate::interop::{DtsExport, ObjectField, TsType};
     use std::collections::HashMap;
 
@@ -8003,7 +8003,7 @@ export let handler(c: Context<unknown>) -> string = {
             optional: false,
         }]),
     };
-    let fp = probe_gen::chain_call_fingerprint(&["\"ok\"".to_string(), "201".to_string()]);
+    let fp = call_key::chain_call_fingerprint(&["\"ok\"".to_string(), "201".to_string()]);
     let narrow = DtsExport {
         name: format!("__chain_call_Context$json__{fp}"),
         ts_type: TsType::Object(vec![ObjectField {
@@ -8034,7 +8034,7 @@ fn handler_match_branches_infer_to_ts_union() {
     // types (first narrow vs second narrow) or collapses to the first
     // arm's shape — both erase half the status-code surface the RPC
     // client consumer needs.
-    use crate::interop::tsrs::probe_gen;
+    use crate::interop::tsrs::call_key;
     use crate::interop::{DtsExport, TsType};
     use std::collections::HashMap;
 
@@ -8057,8 +8057,8 @@ export let handler(c: Context<unknown>) = {
         name: "Context".to_string(),
         ts_type: TsType::Any,
     };
-    let fp_200 = probe_gen::chain_call_fingerprint(&["\"ok\"".to_string(), "200".to_string()]);
-    let fp_400 = probe_gen::chain_call_fingerprint(&["\"bad\"".to_string(), "400".to_string()]);
+    let fp_200 = call_key::chain_call_fingerprint(&["\"ok\"".to_string(), "200".to_string()]);
+    let fp_400 = call_key::chain_call_fingerprint(&["\"bad\"".to_string(), "400".to_string()]);
     let narrow = |status: u16| TsType::Generic {
         name: "TypedResponse".to_string(),
         args: vec![

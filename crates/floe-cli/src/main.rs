@@ -8,13 +8,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
 
-use floe_core::analyse::{self, ModuleInputs};
-use floe_core::backend::Backend;
 use floe_core::build::{CompiledFile, PackageCompiler};
 use floe_core::codegen::Codegen;
 use floe_core::diagnostic;
 use floe_core::find_project_dir;
-use floe_core::resolve::{self, TsconfigPaths};
 
 /// The working directory, with every symlink resolved.
 ///
@@ -87,9 +84,9 @@ enum Command {
         /// Emit bundler TypeScript or ESM with declarations and source maps
         #[arg(long, value_enum, default_value_t = Emit::Ts)]
         emit: Emit,
-        /// Code generation backend
-        #[arg(long, default_value = "legacy", value_parser = parse_backend)]
-        backend: Backend,
+        /// Code generation backend (Oxc)
+        #[arg(long, default_value = "oxc", value_parser = ["oxc"])]
+        backend: String,
     },
     /// Type-check .fl files without emitting output
     Check {
@@ -126,14 +123,6 @@ enum Command {
     Lsp,
 }
 
-fn parse_backend(value: &str) -> std::result::Result<Backend, String> {
-    match value {
-        "legacy" => Ok(Backend::Legacy),
-        "oxc" => Ok(Backend::Oxc),
-        _ => Err(format!("invalid backend '{value}': expected legacy or oxc")),
-    }
-}
-
 fn main() -> Result<()> {
     let cli = Cli::parse();
 
@@ -144,20 +133,20 @@ fn main() -> Result<()> {
             emit_stdout,
             module_json,
             emit,
-            backend,
+            backend: _,
         } => {
             if module_json {
-                return cmd_module(&path, backend);
+                return cmd_module(&path);
             }
             if emit == Emit::Js && (emit_stdout || path.as_os_str() == "-") {
                 bail!("--emit js requires a filesystem input and output directory");
             }
             if path.as_os_str() == "-" {
-                cmd_build_stdin(backend)
+                cmd_build_stdin()
             } else if emit_stdout {
-                cmd_build_file_stdout(&path, backend)
+                cmd_build_file_stdout(&path)
             } else {
-                cmd_build(&path, out_dir.as_deref(), emit, backend)
+                cmd_build(&path, out_dir.as_deref(), emit)
             }
         }
         Command::Check { path } => cmd_check(&path),
@@ -189,13 +178,13 @@ fn compile_checked(
 
 // ── Build (file -> stdout) ────────────────────────────────────────
 
-fn cmd_module(path: &Path, backend: Backend) -> Result<()> {
+fn cmd_module(path: &Path) -> Result<()> {
     let root = current_working_dir()?;
     let path = path.canonicalize()?;
     source_relative_to_cwd(&path, &root)?;
     // The bundler's root scopes inputs; semantic resolution must also see
     // workspace dependencies hoisted above that directory, just like build.
-    let compiler = PackageCompiler::new(source_project(&path)).with_backend(backend);
+    let compiler = PackageCompiler::new(source_project(&path));
     let mut module = compile_checked(&compiler, &path, read_fl_file(&path)?)?;
     emit::bundler_imports(&path, &mut module.code, &compiler)?;
     let mut dependencies: Vec<_> = module.dependencies.into_iter().collect();
@@ -212,8 +201,8 @@ fn cmd_module(path: &Path, backend: Backend) -> Result<()> {
     Ok(())
 }
 
-fn cmd_build_file_stdout(path: &Path, backend: Backend) -> Result<()> {
-    let compiler = PackageCompiler::new(source_project(path)).with_backend(backend);
+fn cmd_build_file_stdout(path: &Path) -> Result<()> {
+    let compiler = PackageCompiler::new(source_project(path));
     let output = compile_checked(&compiler, path, read_fl_file(path)?)?;
 
     let cwd = current_working_dir()?;
@@ -236,7 +225,7 @@ fn cmd_build_file_stdout(path: &Path, backend: Backend) -> Result<()> {
 
 // ── Build (stdin -> stdout) ───────────────────────────────────────
 
-fn cmd_build_stdin(backend: Backend) -> Result<()> {
+fn cmd_build_stdin() -> Result<()> {
     use std::io::Read;
 
     let mut source = String::new();
@@ -247,7 +236,7 @@ fn cmd_build_stdin(backend: Backend) -> Result<()> {
     let filename = std::env::var("FLOE_FILENAME").unwrap_or_else(|_| "<stdin>".to_string());
     let file_path = Path::new(&filename);
 
-    let compiler = PackageCompiler::new(source_project(file_path)).with_backend(backend);
+    let compiler = PackageCompiler::new(source_project(file_path));
     let output = compile_checked(&compiler, file_path, source)?;
     print!("{}", output.code);
 
@@ -256,16 +245,14 @@ fn cmd_build_stdin(backend: Backend) -> Result<()> {
 
 // ── Build ────────────────────────────────────────────────────────
 
-fn cmd_build(path: &Path, out_dir: Option<&Path>, emit: Emit, backend: Backend) -> Result<()> {
+fn cmd_build(path: &Path, out_dir: Option<&Path>, emit: Emit) -> Result<()> {
     let files = discover_fl_files(path)?;
     let cwd = current_working_dir()?;
     let root = cwd.join(out_dir.unwrap_or(Path::new(".floe")));
     let project = files
         .first()
         .map_or_else(|| find_project_dir(&cwd), |file| source_project(file));
-    let compiler = PackageCompiler::new(project)
-        .in_revision()
-        .with_backend(backend);
+    let compiler = PackageCompiler::new(project).in_revision();
     // Validate the entire input before publishing even the first module.
     let mut pending = Vec::with_capacity(files.len());
     let mut errors = 0;
@@ -377,32 +364,25 @@ fn cmd_test(path: &Path) -> Result<()> {
     let mut errors = 0;
 
     for (file, source, filename, program) in &mut test_files {
-        let tsconfig_paths = TsconfigPaths::from_project_dir(&source_project(file));
-        let resolved = resolve::resolve_imports(file, program, &tsconfig_paths);
-
-        let analysed = analyse::analyse_parsed(
-            program.clone(),
-            ModuleInputs {
-                resolved_imports: resolved.clone(),
-                ..Default::default()
-            },
-        );
+        let compiler = PackageCompiler::new(source_project(file));
+        let pass = compiler.analyse_parsed(file, program.clone(), |_| None);
+        let analysed = pass.analysed;
         if has_errors(&analysed.diagnostics) {
             report_diagnostics(filename, source, &analysed.diagnostics);
             errors += 1;
             continue;
         }
 
-        let output = Codegen::with_imports(&resolved)
+        let output = Codegen::with_imports(&analysed.resolved_imports)
             .with_test_mode()
-            .generate(&analysed.program);
+            .generate_mapped(&analysed.program, file, source);
         if has_errors(&output.diagnostics) {
             report_diagnostics(filename, source, &output.diagnostics);
             errors += 1;
             continue;
         }
 
-        // Write to a temp file and execute with a JS runtime
+        // Write to a temp file and execute with Bun.
         let ext = if output.has_jsx { "tsx" } else { "ts" };
         let temp_dir = std::env::temp_dir().join("floe-tests");
         std::fs::create_dir_all(&temp_dir)?;

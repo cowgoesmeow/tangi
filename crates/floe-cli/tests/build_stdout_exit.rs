@@ -12,9 +12,7 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-/// `bogusName` resolves to nothing, so the checker reports E002 and marks
-/// the call invalid. Codegen then has no TypeScript for it and reports
-/// E059.
+/// `bogusName` resolves to nothing, so checked emission reports E002.
 const BROKEN: &str = "export let main() -> number = { bogusName(1) }\n";
 
 const SOUND: &str = "export let main() -> number = { 1 }\n";
@@ -80,7 +78,7 @@ fn build_emit_stdout_exits_non_zero_for_a_file_codegen_cannot_emit() {
         String::from_utf8_lossy(&output.stdout)
     );
     assert!(
-        String::from_utf8_lossy(&output.stderr).contains("E059"),
+        String::from_utf8_lossy(&output.stderr).contains("E002"),
         "the run must say why it failed, got: {}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -159,32 +157,33 @@ fn build_rejects_an_unknown_backend_before_reading_input() {
         .expect("failed to run floe build");
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("legacy") && stderr.contains("oxc"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("oxc"), "{stderr}");
     assert!(output.stdout.is_empty());
 }
 
 #[test]
-fn selected_backends_compile_file_and_stdin_to_stdout() {
-    for backend in ["legacy", "oxc"] {
-        let args = ["--backend", backend];
-        for output in [
-            build_emit_stdout_with_args(SOUND, &args),
-            build_stdin_with_args(SOUND, &args),
-        ] {
+fn default_and_explicit_oxc_compile_file_and_stdin_to_identical_stdout() {
+    for (default, explicit) in [
+        (
+            build_emit_stdout(SOUND),
+            build_emit_stdout_with_args(SOUND, &["--backend", "oxc"]),
+        ),
+        (
+            build_stdin(SOUND),
+            build_stdin_with_args(SOUND, &["--backend", "oxc"]),
+        ),
+    ] {
+        assert_eq!(default.stdout, explicit.stdout);
+        for output in [default, explicit] {
             assert!(
                 output.status.success(),
-                "{backend}: {}",
+                "{}",
                 String::from_utf8_lossy(&output.stderr)
             );
             let code = String::from_utf8(output.stdout).expect("output is UTF-8");
-            assert!(code.contains("function main"), "{backend}: {code}");
-            assert!(!code.contains("@ts-nocheck"), "{backend}: {code}");
-            if backend == "oxc" {
-                assert!(code.contains("sourceMappingURL=data:"), "{code}");
-            }
+            assert!(code.contains("function main"), "{code}");
+            assert!(!code.contains("@ts-nocheck"), "{code}");
+            assert!(code.contains("sourceMappingURL=data:"), "{code}");
         }
     }
 }

@@ -3293,8 +3293,8 @@ impl Checker {
         field: &str,
         args: &[Arg],
     ) -> Option<Type> {
-        let rendered = interop::tsrs::probe_gen::render_call_args(args);
-        let fp = interop::tsrs::probe_gen::chain_call_fingerprint(&rendered);
+        let rendered = interop::tsrs::call_key::render_call_args(args);
+        let fp = interop::tsrs::call_key::chain_call_fingerprint(&rendered);
         self.lookup_prefixed_chain_probe(Some(callee), "__chain_call_", object, field, Some(&fp))
     }
 

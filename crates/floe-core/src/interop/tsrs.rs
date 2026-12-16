@@ -3,26 +3,41 @@
 
 #[cfg(feature = "native")]
 mod boundary;
+pub(crate) mod call_key;
 
+#[cfg(any(feature = "native", test))]
 pub(crate) mod probe_gen;
+#[cfg(any(feature = "native", test))]
 mod specifier_map;
+#[cfg(any(feature = "native", test))]
 mod typeof_resolve;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+#[cfg(any(feature = "native", test))]
+use std::collections::HashSet;
+#[cfg(any(feature = "native", test))]
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(feature = "native", test))]
+use std::path::PathBuf;
 
-use crate::parser::ast::{ItemKind, Program};
+#[cfg(any(feature = "native", test))]
+use crate::parser::ast::ItemKind;
+use crate::parser::ast::Program;
 
 use super::DtsExport;
 use super::TsType;
+#[cfg(any(feature = "native", test))]
 use super::dts::{
     collect_function_aliases_from_file, collect_referenced_modules, expand_cross_module_aliases,
     parse_dts_exports_from_str, parse_dts_exports_with_import_sources, strip_import_sentinels,
 };
+#[cfg(any(feature = "native", test))]
 use super::package_exports::find_package_dts;
 
+#[cfg(any(feature = "native", test))]
 use probe_gen::generate_probe;
+#[cfg(any(feature = "native", test))]
 use specifier_map::build_specifier_map;
 
 /// Result of resolving TypeScript imports via tsrs.
@@ -47,7 +62,9 @@ pub struct TsrsResult {
 
 /// Select structured call queries or an in-memory declaration projection per module.
 pub struct TsrsResolver {
+    #[cfg(feature = "native")]
     project_dir: PathBuf,
+    #[cfg(feature = "native")]
     cache: HashMap<u64, Vec<DtsExport>>,
     #[cfg(feature = "native")]
     native: Option<super::native::Project>,
@@ -55,8 +72,12 @@ pub struct TsrsResolver {
 
 impl TsrsResolver {
     pub fn new(project_dir: &Path) -> Self {
+        #[cfg(not(feature = "native"))]
+        let _ = project_dir;
         Self {
+            #[cfg(feature = "native")]
             project_dir: project_dir.to_path_buf(),
+            #[cfg(feature = "native")]
             cache: HashMap::new(),
             #[cfg(feature = "native")]
             native: None,
@@ -395,6 +416,7 @@ impl TsrsResolver {
 
 /// Find imports that don't resolve to `.fl` files but do resolve to
 /// `.ts`/`.tsx` files. Handles both relative imports and tsconfig path aliases.
+#[cfg(any(feature = "native", test))]
 fn find_relative_ts_imports(
     program: &Program,
     resolved_imports: &HashMap<String, crate::resolve::ResolvedImports>,
@@ -1144,7 +1166,7 @@ export let app = router<Bindings>()
             probe.contains("__chain_base_handleCreate__Context.json(\"hi\", 201)"),
             "literal args should appear verbatim in the call probe, got:\n{probe}"
         );
-        let fp = probe_gen::chain_call_fingerprint(&["\"hi\"".to_string(), "201".to_string()]);
+        let fp = call_key::chain_call_fingerprint(&["\"hi\"".to_string(), "201".to_string()]);
         assert!(
             probe.contains(&format!(
                 "export let __chain_call_handleCreate__Context$json__{fp} ="
@@ -1177,9 +1199,9 @@ export let app = router<Bindings>()
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
 
         let fp200 =
-            probe_gen::chain_call_fingerprint(&["null! as any".to_string(), "200".to_string()]);
+            call_key::chain_call_fingerprint(&["null! as any".to_string(), "200".to_string()]);
         let fp400 =
-            probe_gen::chain_call_fingerprint(&["null! as any".to_string(), "400".to_string()]);
+            call_key::chain_call_fingerprint(&["null! as any".to_string(), "400".to_string()]);
         assert_ne!(fp200, fp400);
         assert!(
             probe.contains(&format!("__chain_call_handleUpdate__Context$json__{fp200}"))

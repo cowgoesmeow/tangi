@@ -32,24 +32,27 @@ floe build src/
 floe build src/ --out-dir dist/
 ```
 
-The default `--emit ts` writes checked `.ts` or `.tsx` for bundlers, with an inline
-source map and `.d.fl.ts` declarations. Neither backend adds `@ts-nocheck`.
+The default `--emit ts` writes checked `.ts` or `.tsx` for bundlers through the
+Oxc target, with an inline source map back to `.fl` and `.d.fl.ts` declarations.
+Generated bodies do not use `@ts-nocheck`.
 
 `floe build` checks all input files before writing TypeScript or declarations. If compilation fails, it exits non-zero and leaves any previous build untouched. Check the exit status before using existing output.
 
 `--emit-stdout` and `floe build -` print no TypeScript on failure. Bun, Vite and esbuild use `floe build --module-json <file>` for one checked module with an inline source map and its Floe dependencies. This mode writes no build files. Run `floe build` separately for declarations.
 
-#### Experimental Oxc backend
+#### Checked Oxc target
 
-`floe build src/ --backend oxc` emits TypeScript without `@ts-nocheck`, an inline
-source map back to `.fl`, and isolated declarations. Give exported functions
-explicit return types. Run `tsc --strict` on the generated files to check them;
-when compiling to JavaScript, use a bundler that composes input source maps.
+Oxc is the only TypeScript/TSX target and is used by default. Explicit
+`--backend oxc` remains accepted; `--backend legacy` is not supported.
+Unsupported lowering reports a diagnostic rather than falling back to another
+emitter.
 
-Try this on modules using functions, named imports, records, tagged unions and
-simple matches. Unsupported features such as JSX, traits and runtime `parse`
-report E059 rather than silently switching backends. `--backend legacy` remains
-the default.
+Native Floe checking defines the public export surface. Embedded TSRS checks the
+generated TypeScript and emits the authoritative declarations; Oxc isolated
+declarations are not used. No external `tsrs` or `tsgo` executable is needed.
+Give exported functions explicit return types. Use official `tsc --strict` for an
+independent check; use a bundler that composes input source maps when lowering
+TypeScript to JavaScript.
 
 #### Prebuilt JavaScript
 
@@ -67,7 +70,7 @@ Keep `.floe-manifest.json` in the output directory between builds. A successful
 build removes obsolete files it owns in the rebuilt scope, not unrelated files.
 The compiler refuses to overwrite untracked or manually edited output. If upgrading
 from an older compiler, choose a fresh output directory or move old generated files
-aside first. The default backend maps errors to declarations; Oxc maps expressions.
+aside first. Generated expression source maps locate diagnostics in Floe source.
 
 ### `floe check`
 
@@ -109,7 +112,7 @@ Discovers all `test` blocks in `.fl` files, compiles them in test mode, and exec
 
 ### `floe watch`
 
-Run an initial build, then rebuild the requested file or directory when project sources, declarations, JSON configuration or Bun locks change. A successful rebuild removes owned output for deleted sources. If compilation fails, the last successful output stays in place.
+Run an initial checked Oxc build, then rebuild the requested file or directory when project sources, declarations, JSON configuration or Bun locks change. Watch uses the same embedded TSRS declaration emission as `floe build`. A successful rebuild removes owned output for deleted sources. If compilation fails, the last successful output stays in place.
 
 ```bash
 floe watch src/

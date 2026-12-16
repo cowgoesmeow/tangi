@@ -1024,6 +1024,7 @@ blocks, not object literals.
 floe build src/              # compilation errors exit nonzero without replacing previous output
 floe build src/ --out-dir dist/  # specify output directory
 floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/src/; include reachable local TS
+floe build src/ --backend oxc  # explicit spelling of the sole default TS/TSX target
 floe build --module-json src/main.fl  # checked TS/TSX + inline map and dependency paths, no writes
 floe check src/              # type-check without generating output
 floe fmt src/                # preserves comments; editor formatting requires stable, token-preserving output
@@ -1034,6 +1035,17 @@ floe init                    # scaffold a new project in current directory
 floe init my-app             # scaffold in a new directory
 floe lsp                     # start language server (used by editors)
 ```
+
+All file builds use the checked Oxc TypeScript/TSX target, without `@ts-nocheck`.
+`--backend legacy` is not supported; unsupported lowering reports a diagnostic,
+never a fallback. Native Floe checking defines exports; embedded TSRS checks
+generated bodies and emits authoritative `.d.fl.ts` (or deployment `.d.ts`)
+declarations. No external `tsrs` or `tsgo` executable is required.
+Bundler output includes inline expression source maps to `.fl`; deployment
+`.js.map` files compose JavaScript and Floe mappings. Bun, Vite and esbuild use
+the same checked target through `--module-json`, which writes no declarations
+or build files. Run `floe build` separately for declarations. Watch uses the
+same build and declaration path, retaining the last successful output on error.
 
 ## Key Rules
 

@@ -226,7 +226,7 @@ mod tests {
         let typed = lower_to_typed(program, &expr_types, &invalid, &shadowed, &resolved);
 
         Codegen::with_imports(&resolved)
-            .generate(&typed)
+            .preview_lowering(&typed)
             .code
             .trim()
             .to_string()

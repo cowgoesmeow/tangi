@@ -33,7 +33,7 @@ fn emit_typed(input: &str) -> String {
         &shadowed,
         &Default::default(),
     );
-    let output = Codegen::new().generate(&typed);
+    let output = Codegen::new().preview_lowering(&typed);
     output.code.trim().to_string()
 }
 
@@ -760,7 +760,7 @@ fn jsx_detection() {
         &std::collections::HashSet::new(),
         &std::collections::HashMap::new(),
     );
-    let output = Codegen::new().generate(&typed);
+    let output = Codegen::new().preview_lowering(&typed);
     assert!(output.has_jsx);
 }
 
@@ -773,7 +773,7 @@ fn no_jsx_detection() {
         &std::collections::HashSet::new(),
         &std::collections::HashMap::new(),
     );
-    let output = Codegen::new().generate(&typed);
+    let output = Codegen::new().preview_lowering(&typed);
     assert!(!output.has_jsx);
 }
 
@@ -799,7 +799,7 @@ fn emit_ts_and_dts(input: &str) -> (String, String) {
         &shadowed,
         &Default::default(),
     );
-    let output = Codegen::new().generate(&typed);
+    let output = Codegen::new().preview_lowering(&typed);
 
     (output.code, output.dts)
 }
@@ -1529,7 +1529,11 @@ fn emit_with_types(input: &str) -> String {
         &shadowed,
         &Default::default(),
     );
-    Codegen::new().generate(&typed).code.trim().to_string()
+    Codegen::new()
+        .preview_lowering(&typed)
+        .code
+        .trim()
+        .to_string()
 }
 
 #[test]
@@ -1822,7 +1826,7 @@ fn emit_test_mode(input: &str) -> String {
         &std::collections::HashSet::new(),
         &std::collections::HashMap::new(),
     );
-    let output = Codegen::new().with_test_mode().generate(&typed);
+    let output = Codegen::new().with_test_mode().preview_lowering(&typed);
     output.code.trim().to_string()
 }
 
@@ -3393,7 +3397,7 @@ fn emit_with_dts(dts_source: &str, specifier: &str, source: &str) -> String {
     assert!(errors.is_empty(), "fixture should check clean: {errors:?}");
 
     Codegen::new()
-        .generate(&analysed.program)
+        .preview_lowering(&analysed.program)
         .code
         .trim()
         .to_string()
@@ -3703,7 +3707,7 @@ fn emit_with_diagnostics(input: &str) -> CodegenOutput {
         &Default::default(),
     );
 
-    Codegen::new().generate(&typed)
+    Codegen::new().preview_lowering(&typed)
 }
 
 /// How many E059 diagnostics the run reported.

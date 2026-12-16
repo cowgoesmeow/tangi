@@ -18,6 +18,12 @@ A functional language that compiles to TypeScript. Pipes, pattern matching, Resu
 > [!WARNING]
 > **Floe is experimental.** The language is pre-1.0, under active development, and should not be used in production. Expect bugs, rough edges, and breaking changes to the syntax, compiler output, and public APIs between releases. Pin your version and read the [CHANGELOG](CHANGELOG.md) before upgrading.
 
+File builds use a single checked Oxc TypeScript/TSX target by default
+(`--backend oxc` is also accepted; there is no legacy backend). Native Floe
+checking defines exports, and embedded TSRS checks generated bodies and emits
+the authoritative declarations. Builds include source maps; plugins and watch
+use the same checked target. See the [CLI reference](https://floe-lang.dev/docs/reference/cli/).
+
 ```floe
 import trusted { useState } from "react"
 

@@ -14,6 +14,8 @@ use std::fmt;
 
 #[derive(Debug, Clone)]
 pub enum Document {
+    /// Zero-width opening/closing marks. Only the target AST needs origins.
+    Origin(Option<crate::lexer::span::Span>),
     /// Verbatim text. Never wrapped. `width` is the grapheme-ish column count
     /// (currently `chars().count()`) computed once at construction so the
     /// fits/render hot path never re-scans the string.
@@ -74,7 +76,14 @@ impl Document {
     /// columns. Lets codegen stream directly into a shared output buffer
     /// without a second allocation.
     pub fn pretty_print_to(&self, limit: usize, out: &mut impl fmt::Write) -> fmt::Result {
-        render(out, limit as isize, self)
+        render(out, limit as isize, self, |_, _| {})
+    }
+    pub(crate) fn render_mapped(
+        &self,
+        out: &mut String,
+        mark: impl FnMut(&String, Option<crate::lexer::span::Span>),
+    ) {
+        render(out, isize::MAX, self, mark).expect("String cannot fail writes");
     }
 }
 
@@ -108,6 +117,7 @@ fn fits(limit: isize, mut current: isize, initial: Vec<(isize, Mode, &Document)>
             return false;
         }
         match doc {
+            Document::Origin(_) => {}
             Document::Str { width, .. } => current += *width as isize,
 
             Document::Line => return true,
@@ -145,12 +155,18 @@ fn fits(limit: isize, mut current: isize, initial: Vec<(isize, Mode, &Document)>
     current <= limit
 }
 
-fn render(out: &mut impl fmt::Write, limit: isize, top: &Document) -> fmt::Result {
+fn render<W: fmt::Write>(
+    out: &mut W,
+    limit: isize,
+    top: &Document,
+    mut mark: impl FnMut(&W, Option<crate::lexer::span::Span>),
+) -> fmt::Result {
     let mut stack: Vec<(isize, Mode, &Document)> = vec![(0, Mode::Unbroken, top)];
     let mut width: isize = 0;
 
     while let Some((indent, mode, doc)) = stack.pop() {
         match doc {
+            Document::Origin(origin) => mark(out, *origin),
             Document::Str { value, width: w } => {
                 out.write_str(value)?;
                 width += *w as isize;

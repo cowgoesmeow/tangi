@@ -363,55 +363,27 @@ impl<'a> TypeScriptGenerator<'a> {
             prefix.push(interface_doc);
             prefix.push(pretty::str("\n"));
         }
-        let mut code = Self::doc_to_string(&self.with_jsx_import(pretty::concat(prefix)));
-        #[cfg(feature = "native")]
-        let mut map = origin.map(|(name, source)| {
-            let mut builder = oxc_sourcemap::SourceMapBuilder::default();
-            builder.set_source_and_content(name, source);
-            (builder, code.bytes().filter(|b| *b == b'\n').count() as u32)
-        });
+        let prefix = self.with_jsx_import(pretty::concat(prefix));
+        if let Some((name, source)) = origin {
+            let fragments = std::iter::once((program.span, prefix))
+                .chain(program.items.iter().map(|item| item.span).zip(items));
+            return crate::backend::emit(
+                fragments,
+                name,
+                source,
+                self.has_jsx,
+                std::mem::take(&mut self.diagnostics),
+            );
+        }
+        // In-memory lowering snapshots also cover incomplete editor programs.
+        let mut code = Self::doc_to_string(&prefix);
         for (index, doc) in items.into_iter().enumerate() {
-            #[cfg(feature = "native")]
-            let start = code.len();
             if index != 0 {
                 code.push('\n');
             }
             doc.pretty_print_to(PRINT_WIDTH, &mut code)
-                .expect("String as fmt::Write never fails");
+                .expect("String cannot fail writes");
             code.push('\n');
-            // Legacy lowering retains top-level origins, not expression spans.
-            #[cfg(feature = "native")]
-            if let Some((builder, line)) = &mut map {
-                let span = program.items[index].span;
-                for text in code[start..].lines() {
-                    if !text.is_empty() {
-                        builder.add_token(
-                            *line,
-                            0,
-                            span.line.saturating_sub(1) as u32,
-                            span.column.saturating_sub(1) as u32,
-                            Some(0),
-                            None,
-                        );
-                    }
-                    *line += 1;
-                }
-            }
-        }
-        #[cfg(feature = "native")]
-        if let Some((builder, _)) = map {
-            code.push_str("//# sourceMappingURL=");
-            code.push_str(&builder.into_sourcemap().to_data_url());
-            code.push('\n');
-        }
-        // File builds derive declarations from the implementation via TSRS.
-        if origin.is_some() {
-            return CodegenOutput {
-                code,
-                has_jsx: self.has_jsx,
-                dts: String::new(),
-                diagnostics: std::mem::take(&mut self.diagnostics),
-            };
         }
 
         // The `.d.ts` declares only the exported items, so it may name

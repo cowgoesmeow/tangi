@@ -61,12 +61,12 @@ If you use path aliases (like `#/` or `@/`), also add `.floe/` lookups to your `
 }
 ```
 
-The compiler generates `.d.fl.ts` type declarations in the `.floe/` directory, and `rootDirs` tells TypeScript to treat `src/` and `.floe/src/` as a single merged directory. This lets TypeScript resolve types for imports like `import { Header } from "./header.fl"` automatically, without polluting the source tree with generated files.
+Run `floe build` to generate authoritative `.d.fl.ts` declarations through embedded TSRS in the `.floe/` directory. The plugin's on-demand compilation does not write declarations. `rootDirs` tells TypeScript to treat `src/` and `.floe/src/` as a single merged directory, resolving imports like `import { Header } from "./header.fl"` without generated files in the source tree.
 
 ## How It Works
 
 1. Vite resolves explicit `.fl` imports and extensionless imports, preserving its existing extension priority.
-2. The plugin compiles through the Floe CLI and forwards diagnostics, including the source filename, to Vite.
+2. The plugin uses the CLI's checked Oxc TypeScript/TSX target through `--module-json` and forwards diagnostics, including the source filename, to Vite. Unsupported lowering fails without a legacy fallback.
 3. Generated TypeScript is always parsed as TSX and lowered to JavaScript.
 4. Vite composes the Floe and JavaScript source maps for development and production.
 5. Source files and compiler-reported dependencies are watched; changes invalidate affected Floe modules for HMR.

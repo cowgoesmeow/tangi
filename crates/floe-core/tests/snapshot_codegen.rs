@@ -21,7 +21,7 @@ fn compile(source: &str) -> String {
         &shadowed,
         &Default::default(),
     );
-    Codegen::new().generate(&typed).code
+    Codegen::new().preview_lowering(&typed).code
 }
 
 /// Compile `consumer` in a temp directory that also contains the named
@@ -51,7 +51,9 @@ fn compile_cross_file(consumer: &str, siblings: &[(&str, &str)]) -> String {
         &shadowed,
         &resolved,
     );
-    Codegen::with_imports(&resolved).generate(&typed).code
+    Codegen::with_imports(&resolved)
+        .preview_lowering(&typed)
+        .code
 }
 
 fn compile_fixture(name: &str) -> String {
@@ -81,7 +83,7 @@ fn compile_fixture_with_dts(name: &str) -> String {
         &shadowed,
         &Default::default(),
     );
-    let output = Codegen::new().generate(&typed);
+    let output = Codegen::new().preview_lowering(&typed);
 
     format!(
         "// ── {name}.tsx ──\n{}\n// ── {name}.d.ts ──\n{}",

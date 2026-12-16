@@ -31,7 +31,6 @@ pub(super) fn artifacts(
     let mut sources = Files::new();
     let mut pending = BTreeSet::new();
     let mut visited = BTreeSet::new();
-    let mut isolated = Files::new();
     for input in inputs {
         let source = input.source_path.canonicalize()?;
         let path = source_relative_to_cwd(&source, cwd)?.with_extension(if input.has_jsx {
@@ -39,9 +38,6 @@ pub(super) fn artifacts(
         } else {
             "ts"
         });
-        if mode == Emit::Ts && !input.dts.is_empty() {
-            isolated.insert(path.with_extension("d.fl.ts"), input.dts);
-        }
         ensure!(
             sources.insert(path, input.code).is_none(),
             "duplicate input {}",
@@ -82,10 +78,6 @@ pub(super) fn artifacts(
                 deployment_target(&file, name, &mut pending)
             })?;
         }
-    }
-    if isolated.len() == sources.len() {
-        isolated.extend(sources);
-        return Ok(isolated);
     }
     let project = Project::open(cwd).map_err(anyhow::Error::msg)?;
     let mut emitted = project

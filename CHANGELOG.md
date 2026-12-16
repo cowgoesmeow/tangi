@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Checked TypeScript target
+
+- Oxc is now the sole checked TypeScript/TSX target for file builds, plugins and watch. It is the default; explicit `--backend oxc` remains accepted. The legacy backend is removed, with diagnostics rather than silent fallback for unsupported lowering.
+- Native Floe checking defines the public export surface. Embedded TSRS checks generated bodies and emits authoritative declarations instead of Oxc isolated declarations.
+- Bundler output retains inline expression source maps to Floe; deployment output composes JavaScript maps back to Floe. Watch retains the last successful artifacts on compilation failure.
+
 ### Personal stable candidate
 
 The supported scope is the [Floe subset and ABI 1](docs/spec/semantics.md), tested on a mixed Hono/SQLite service and an OpenAI streaming client. This is not a new alpha.5 package. Pin the compiler revision and matching integration packages together; the version string alone does not identify this build.
@@ -20,7 +26,7 @@ The supported scope is the [Floe subset and ABI 1](docs/spec/semantics.md), test
 ### Migration
 
 1. Run `bun install --frozen-lockfile`. Build the pinned checkout with `cargo build --locked --profile ci -p floe` and put its `target/ci` first on PATH. Foreign type queries and declaration emission use embedded TSRS; no external `tsrs` or `tsgo` executable is required. Official TypeScript remains the independent checker for generated output.
-2. From the project root, run `floe check src/` and `floe build src/`. Check the generated bodies alongside handwritten TypeScript. For prebuilt ESM use `floe build src/ --emit js --out-dir dist` and build handwritten modules separately. Keep advanced SDK types in a TypeScript adapter; arbitrary conditional types, generic trait dispatch and full JSX support in the opt-in Oxc backend are not guaranteed.
+2. From the project root, run `floe check src/` and `floe build src/`. Check the generated bodies alongside handwritten TypeScript. For prebuilt ESM use `floe build src/ --emit js --out-dir dist`. Keep advanced SDK types in a TypeScript adapter; arbitrary conditional types, generic trait dispatch and full JSX support are not guaranteed by this cutover.
 3. Match local TypeScript signatures exactly. Awaiting `Promise<T>` yields `T`, not an implicit `Result`. Return an explicit Result from the adapter before using `Result.mapErr`. Generic arguments such as `Feed<Delta>` now constrain the result.
 4. `None` is still `undefined`. Use `Settable` for omitted/clear/value updates. Replace ambiguous payloads such as `Some(None)` and `Value(Clear)` with a tagged union or wrap the payload in a record.
 5. For rollback, restore the previous compiler and matching lockfiles in a fresh tree, rebuild and rerun the project tests. The [project instructions](floe-roadmap/TASKS.md#task-20--mixed-backend) also describe how to switch to emitted TypeScript.

@@ -8,8 +8,7 @@ use anyhow::Result;
 use notify::{RecursiveMode, Watcher};
 
 use crate::{
-    Backend, Emit, cmd_build, current_working_dir, find_project_dir, publish,
-    source_relative_to_cwd,
+    Emit, cmd_build, current_working_dir, find_project_dir, publish, source_relative_to_cwd,
 };
 use floe_core::build::ModuleInterface;
 
@@ -48,7 +47,7 @@ pub(super) fn run(path: &Path, out_dir: Option<&Path>) -> Result<()> {
     let mut seen: HashMap<PathBuf, Option<u64>> = HashMap::new();
     let rebuild = |generated: &mut BTreeSet<PathBuf>| -> Result<()> {
         let result = if source.try_exists()? {
-            cmd_build(path, Some(&output), Emit::Ts, Backend::Legacy)
+            cmd_build(path, Some(&output), Emit::Ts)
         } else {
             // Only a previously observed scope can be pruned. A typo at
             // startup must fail rather than claim a successful empty build.

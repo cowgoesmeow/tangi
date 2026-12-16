@@ -450,6 +450,7 @@ fn parse_dts_content(content: &str) -> Result<ParseResult, String> {
 /// `parse_dts_exports_with_import_sources` when the caller (e.g. the tsrs
 /// probe runner) needs the encoded source to drive cross-module alias
 /// expansion.
+#[cfg(any(feature = "native", test))]
 pub(super) fn parse_dts_exports_from_str(content: &str) -> Result<Vec<DtsExport>, String> {
     let mut exports = parse_dts_content(content).map(|r| r.exports)?;
     for export in &mut exports {
@@ -505,6 +506,7 @@ pub fn parse_dts_exports_for_specifier(
 /// wrapper. Used by the tsrs probe pipeline so it can resolve cross-module
 /// type alias references (`import("pkg").Handler<E>`) against the owning
 /// module's .d.ts (#1234).
+#[cfg(any(feature = "native", test))]
 pub(super) fn parse_dts_exports_with_import_sources(
     content: &str,
 ) -> Result<Vec<DtsExport>, String> {
@@ -516,6 +518,7 @@ pub(super) fn parse_dts_exports_with_import_sources(
 /// but aren't exported from the source module. Strips
 /// `IMPORT_SOURCE_SENTINEL` from any `import("pkg").X` references so callers
 /// never see the internal encoding (only the tsrs probe runner wants it).
+#[cfg(any(feature = "native", test))]
 pub(super) fn parse_all_types_from_str(content: &str) -> Result<Vec<DtsExport>, String> {
     let mut types = parse_all_types_raw(content)?;
     for t in &mut types {
@@ -524,6 +527,7 @@ pub(super) fn parse_all_types_from_str(content: &str) -> Result<Vec<DtsExport>, 
     Ok(types)
 }
 
+#[cfg(any(feature = "native", test))]
 fn parse_all_types_raw(content: &str) -> Result<Vec<DtsExport>, String> {
     let allocator = Allocator::default();
     let source_type = SourceType::tsx();
@@ -2066,6 +2070,7 @@ fn process_type_alias(
 /// Function-shaped type alias body + generic params (alias declaration order).
 /// For `type Handler<E> = (c: Context<{ Bindings: E }>) => Response`, `params`
 /// is `["E"]` and `body` is the `TsType::Function` literal.
+#[cfg(any(feature = "native", test))]
 #[derive(Debug, Clone)]
 pub(super) struct TypeAliasDef {
     pub(super) params: Vec<String>,
@@ -2134,6 +2139,7 @@ pub(super) fn strip_import_sentinels(ty: &mut TsType) {
 /// recognise them. Expanding these to their underlying body would strip the
 /// name and defeat helpers like `unwrap_set_state_action` (which peels
 /// `SetStateAction<T>` out of `Dispatch<...>` to produce `(T) -> ()`).
+#[cfg(any(feature = "native", test))]
 const BOUNDARY_RESERVED_ALIASES: &[&str] = &[
     "Array",
     "ReadonlyArray",
@@ -2144,6 +2150,7 @@ const BOUNDARY_RESERVED_ALIASES: &[&str] = &[
     "SetStateAction",
 ];
 
+#[cfg(any(feature = "native", test))]
 fn is_boundary_reserved(name: &str) -> bool {
     BOUNDARY_RESERVED_ALIASES.contains(&name)
 }
@@ -2154,6 +2161,7 @@ fn is_boundary_reserved(name: &str) -> bool {
 /// aliases are in the map — see `collect_function_alias_bodies`. Names on
 /// `BOUNDARY_RESERVED_ALIASES` are left as references so the boundary
 /// wrapper can apply its custom handling.
+#[cfg(any(feature = "native", test))]
 pub(super) fn expand_cross_module_aliases(
     ty: &mut TsType,
     aliases_by_module: &HashMap<String, HashMap<String, TypeAliasDef>>,
@@ -2226,6 +2234,7 @@ pub(super) fn expand_cross_module_aliases(
 /// Walk a TsType and collect every unique module referenced via the
 /// `IMPORT_SOURCE_SENTINEL` encoding. Used by the tsrs runner to decide which
 /// external .d.ts files need to be parsed for alias expansion.
+#[cfg(any(feature = "native", test))]
 pub(super) fn collect_referenced_modules(ty: &TsType, out: &mut HashSet<String>) {
     match ty {
         TsType::Named(name) => {
@@ -2268,6 +2277,7 @@ pub(super) fn collect_referenced_modules(ty: &TsType, out: &mut HashSet<String>)
 /// Parse a .d.ts file at `path` and return only its function-shaped type
 /// alias definitions, keyed by alias name. Returns an empty map on any
 /// failure — cross-module alias expansion is a best-effort optimisation.
+#[cfg(any(feature = "native", test))]
 pub(super) fn collect_function_aliases_from_file(
     path: &std::path::Path,
 ) -> HashMap<String, TypeAliasDef> {
@@ -2290,6 +2300,7 @@ pub(super) fn collect_function_aliases_from_file(
 /// Recognise aliases whose body is (or is a union containing) a function. Only
 /// these participate in lambda-hint propagation, so we restrict expansion to
 /// them to avoid churning unrelated Foreign references.
+#[cfg(any(feature = "native", test))]
 fn contains_function_shape(ty: &TsType) -> bool {
     match ty {
         TsType::Function { .. } => true,
@@ -2300,6 +2311,7 @@ fn contains_function_shape(ty: &TsType) -> bool {
 
 /// Recurses into `declare namespace` bodies so block-scoped aliases are
 /// collected alongside top-level ones.
+#[cfg(any(feature = "native", test))]
 fn collect_function_alias_bodies(
     stmt: &Statement<'_>,
     aliases: &mut HashMap<String, TypeAliasDef>,
@@ -2340,6 +2352,7 @@ fn collect_function_alias_bodies(
 /// arguments. Used when expanding a generic alias like `Handler<E>` — the
 /// alias body's `E` references are replaced with whatever was passed at the
 /// reference site.
+#[cfg(any(feature = "native", test))]
 fn substitute_type_params(ty: &mut TsType, subst: &HashMap<String, TsType>) {
     match ty {
         TsType::Named(name) => {

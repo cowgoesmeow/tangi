@@ -16,7 +16,7 @@ impl<'a> TypeScriptGenerator<'a> {
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::cognitive_complexity)]
     pub(super) fn emit_expr(&mut self, expr: &TypedExpr) -> Document {
-        match &expr.kind {
+        let body = match &expr.kind {
             ExprKind::Number(n) => pretty::str(n),
             ExprKind::String(s) => pretty::str(format!("\"{}\"", escape_string(s))),
             ExprKind::TemplateLiteral(parts) => self.emit_template(None, parts),
@@ -186,6 +186,15 @@ impl<'a> TypeScriptGenerator<'a> {
 
                 pretty::str("undefined")
             }
+        };
+        if expr.id != crate::parser::ast::ExprId::SYNTHETIC {
+            pretty::concat([
+                Document::Origin(Some(expr.span)),
+                body,
+                Document::Origin(None),
+            ])
+        } else {
+            body
         }
     }
 

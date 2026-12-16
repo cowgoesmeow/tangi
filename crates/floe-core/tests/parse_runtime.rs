@@ -41,7 +41,9 @@ fn compile(source: &str) -> String {
         &HashMap::new(),
     );
 
-    Codegen::new().generate(&typed).code
+    Codegen::new()
+        .generate_mapped(&typed, std::path::Path::new("parse.fl"), source)
+        .code
 }
 
 /// Run one TypeScript program with Node and return its standard output.

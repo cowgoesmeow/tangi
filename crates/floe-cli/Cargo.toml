@@ -31,5 +31,9 @@ base64-simd = "0.8"
 oxc_sourcemap = "=6.1.1"
 tempfile.workspace = true
 
+[dev-dependencies]
+oxc_codegen.workspace = true
+oxc_isolated_declarations.workspace = true
+
 [lints]
 workspace = true

@@ -24,7 +24,11 @@ fn exercise(source: &str) -> bool {
         .any(|d| d.severity == Severity::Error);
     if accepted {
         assert!(recovery.is_empty(), "{source:?}: {recovery:?}");
-        let output = Codegen::new().generate(&module.program);
+        let output = Codegen::new().generate_mapped(
+            &module.program,
+            std::path::Path::new("mutation.fl"),
+            source,
+        );
         assert!(!output.code.contains('\0'), "{source:?}");
     }
     accepted
@@ -34,7 +38,7 @@ fn exercise(source: &str) -> bool {
 fn malformed_template_escapes_preserve_following_unicode() {
     for input in [r#"export let text = `\u123λ`"#, r#"export let text = `\λ`"#] {
         let module = analyse_module(input, ModuleInputs::default());
-        let output = Codegen::new().generate(&module.program);
+        let output = Codegen::new().preview_lowering(&module.program);
         assert!(output.code.contains('λ'), "{}", output.code);
     }
 }
