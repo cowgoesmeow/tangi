@@ -123,6 +123,26 @@ fn banned_keyword_produces_parse_error() {
 }
 
 #[test]
+fn reserved_named_imports_index_local_names() {
+    let source = "import trusted { type, type as arkType, default as factory } from \"pkg\"\n\
+                  export let build() = { (type(\"string\"), arkType(\"number\"), factory()) }";
+    let index = build_index(source);
+    for name in ["type", "arkType", "factory"] {
+        let symbols = index.find_by_name(name);
+        assert_eq!(symbols.len(), 1, "{name}");
+        assert!(symbols[0].detail.contains("from \"pkg\""));
+    }
+    assert!(index.find_by_name("default").is_empty());
+    let errors = Parser::new("import { default as class } from \"pkg\"")
+        .parse_program()
+        .unwrap_err();
+    let diagnostics = floe_diag::from_parse_errors(&errors);
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.severity == Severity::Error && diagnostic.message.contains("class")
+    }));
+}
+
+#[test]
 fn symbol_index_function() {
     let source = "let add(a: number, b: number) -> number = { a + b }";
     let index = build_index(source);

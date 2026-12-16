@@ -142,6 +142,8 @@ pub(super) fn generate_probe(
                 if !imported_names.contains_key(effective_name) {
                     names.push(if let Some(alias) = &spec.alias {
                         format!("{} as {}", spec.name, alias)
+                    } else if spec.name == "type" {
+                        "type as type".to_string()
                     } else {
                         spec.name.clone()
                     });
@@ -183,6 +185,8 @@ pub(super) fn generate_probe(
             .map(|s| {
                 if let Some(alias) = &s.alias {
                     format!("{} as {}", s.name, alias)
+                } else if s.name == "type" {
+                    "type as type".to_string()
                 } else {
                     s.name.clone()
                 }

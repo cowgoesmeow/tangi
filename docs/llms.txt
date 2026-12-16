@@ -600,6 +600,14 @@ import trusted { useState, useEffect } from "react"
 import { clsx } from "clsx"      // untrusted by default
 let (count, setCount) = useState(0)  // useState returns a tuple — use `()` not `[]`
 
+// Export names may be reserved words; aliases must be legal Floe bindings.
+import trusted { type } from "arktype"
+let User = type({ name: "string" })
+import trusted { type as arkType } from "arktype"
+import trusted { default as factory } from "some-lib"
+// `type` is a contextual binding, not a type-only import modifier.
+// `{ default }` and `{ name as class }` are illegal bindings.
+
 // Per-function trusted
 import { trusted capitalize, fetchData } from "some-lib"
 capitalize("hello")              // direct call, no wrapping (trusted)
