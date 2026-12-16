@@ -1,0 +1,11 @@
+import trusted { useState } from "react"
+
+type CounterProps = {
+    label: string,
+}
+
+export let FloeCounter(props: CounterProps) -> JSX.Element = {
+    let (count, setCount) = useState<number>(0)
+
+    <button type="button" onClick={() -> setCount(count + 1)}>{`${props.label}: ${count}`}</button>
+}

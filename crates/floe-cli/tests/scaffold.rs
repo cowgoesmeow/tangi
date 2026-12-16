@@ -1,0 +1,133 @@
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+#[test]
+fn react_19_hook_and_jsx_signature_resolve_together() {
+    let tmp = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::write(
+        root.join("FloeCounter.fl"),
+        include_str!("../src/scaffold/FloeCounter.fl"),
+    )
+    .unwrap();
+    run(root, &["build", "FloeCounter.fl"], true);
+    let declaration = fs::read_to_string(root.join(".floe/FloeCounter.d.fl.ts")).unwrap();
+    assert!(declaration.contains("label: string"), "{declaration}");
+}
+
+fn run(root: &Path, args: &[&str], success: bool) -> Output {
+    let output = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root)
+        .env("PATH", root)
+        .args(args)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.success(), success, "{args:?}: {output:?}");
+    output
+}
+
+#[test]
+fn init_is_non_destructive_and_dry_run_needs_no_bun() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let help = run(root, &["init", "--help"], true);
+    assert!(String::from_utf8_lossy(&help.stdout).contains("tanstack"));
+    run(root, &["init", "--template", "unknown"], false);
+    for template in ["react", "tanstack"] {
+        run(
+            root,
+            &["init", "two words", "--template", template, "--dry-run"],
+            true,
+        );
+    }
+    let failed = run(root, &["init", "two words"], false);
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("Bun"));
+    assert!(!root.join("two words").exists());
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/main.fl"), "mine").unwrap();
+    let failed = run(root, &["init"], false);
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("not an empty directory"));
+    assert_eq!(
+        fs::read_to_string(root.join("src/main.fl")).unwrap(),
+        "mine"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_generator_never_publishes_partial_files() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let bun = root.join("bun");
+    fs::write(&bun, "#!/bin/sh\necho partial > partial\nexit 42\n").unwrap();
+    fs::set_permissions(&bun, fs::Permissions::from_mode(0o755)).unwrap();
+    let result = run(
+        root,
+        &["init", "two words", "--template", "tanstack"],
+        false,
+    );
+    assert!(String::from_utf8_lossy(&result.stderr).contains("42"));
+    assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+}
+
+const PACKAGE: &str = r#"{"scripts":{"dev":"vite --host","build":"vite build"},"dependencies":{"react":"^19.2.0","react-dom":"19.2.0","typescript":"6","vite":"8","@types/react":"19","@types/react-dom":"19","@types/node":"22"},"exports":{"node":"./node.js","default":"./index.js"}}"#;
+const VITE: &str = "import react from '@vitejs/plugin-react'\nimport {defineConfig} from 'vite'\nexport default defineConfig({ plugins:[react()] })";
+
+#[test]
+fn plan_checks_conflicts_before_writing_and_reruns_are_clean() {
+    for template in ["react", "tanstack"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src/routes")).unwrap();
+        let (entry, body, config) = if template == "react" {
+            (
+                "src/App.tsx",
+                "export default function App(){return <h1>Mine</h1>}",
+                VITE.to_owned(),
+            )
+        } else {
+            (
+                "src/routes/index.tsx",
+                "export const Route = createFileRoute('/')({component:Home}); function Home(){return (<main>Mine</main>)}",
+                format!(
+                    "import {{tanstackStart}} from '@tanstack/react-start/plugin/vite'\n{}",
+                    VITE.replace("[react()]", "[tanstackStart(),react()]")
+                ),
+            )
+        };
+        let write = |path: &str, text: &str| fs::write(root.join(path), text).unwrap();
+        let read = |path: &str| fs::read_to_string(root.join(path)).unwrap();
+        write("package.json", PACKAGE);
+        write("vite.config.ts", &config);
+        write("src/main.fl", "keep me");
+        write("tsconfig.json", r#"{"compilerOptions":{"strict":false}}"#);
+        write(entry, body);
+        run(root, &["add", template], false);
+        write("tsconfig.json", "{}");
+        write("src/FloeCounter.fl", "user data");
+        run(root, &["add", template], false);
+        assert_eq!(read("src/FloeCounter.fl"), "user data");
+        fs::remove_file(root.join("src/FloeCounter.fl")).unwrap();
+        run(root, &["add", template, "--dry-run"], true);
+        assert_eq!(read("package.json"), PACKAGE);
+        assert!(!root.join("src/FloeCounter.fl").exists());
+        assert_eq!(read("vite.config.ts"), config);
+        assert_eq!(read(entry), body);
+        assert!(!root.join("floe").exists());
+        run(root, &["add", template], true);
+        let second = run(root, &["add", template], true);
+        assert!(String::from_utf8_lossy(&second.stdout).contains("already configured"));
+        assert_eq!(read("src/main.fl"), "keep me");
+        assert!(read(entry).contains("Mine"));
+        assert_eq!(read(entry).matches("<FloeCounter ").count(), 1);
+        assert!(read("package.json").contains("floe build src && vite --host"));
+        assert!(
+            read("package.json")
+                .contains(r#""exports":{"node":"./node.js","default":"./index.js"}"#)
+        );
+        assert_eq!(read("vite.config.ts").matches("floe()").count(), 1);
+    }
+}

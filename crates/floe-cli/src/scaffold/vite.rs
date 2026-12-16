@@ -1,0 +1,433 @@
+use anyhow::{Result, bail, ensure};
+use oxc_allocator::Allocator;
+use oxc_ast::ast::{
+    Argument, ArrayExpression, ArrayExpressionElement, BindingIdentifier, BindingPattern,
+    CallExpression, ExportDefaultDeclarationKind, Expression, IdentifierReference,
+    ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName, ObjectPropertyKind, Program,
+    PropertyKey, PropertyKind, Statement, VariableDeclarationKind,
+};
+use oxc_ast_visit::{Visit, walk};
+use oxc_parser::Parser;
+use oxc_span::SourceType;
+use std::collections::HashMap;
+
+const FLOE_MODULE: &str = "./floe/vite.ts";
+
+#[derive(Default)]
+struct Names {
+    bindings: HashMap<String, usize>,
+    references: HashMap<String, usize>,
+    calls: HashMap<String, usize>,
+}
+
+impl<'a> Visit<'a> for Names {
+    fn visit_binding_identifier(&mut self, node: &BindingIdentifier<'a>) {
+        *self.bindings.entry(node.name.to_string()).or_default() += 1;
+    }
+
+    fn visit_identifier_reference(&mut self, node: &IdentifierReference<'a>) {
+        *self.references.entry(node.name.to_string()).or_default() += 1;
+    }
+
+    fn visit_call_expression(&mut self, node: &CallExpression<'a>) {
+        if let Expression::Identifier(name) = &node.callee {
+            *self.calls.entry(name.name.to_string()).or_default() += 1;
+        }
+        walk::walk_call_expression(self, node);
+    }
+}
+
+fn imported_name<'a>(name: &'a ModuleExportName<'_>) -> &'a str {
+    match name {
+        ModuleExportName::IdentifierName(name) => name.name.as_str(),
+        ModuleExportName::IdentifierReference(name) => name.name.as_str(),
+        ModuleExportName::StringLiteral(name) => name.value.as_str(),
+    }
+}
+
+fn callee_name<'a>(call: &'a CallExpression<'_>) -> Option<&'a str> {
+    match &call.callee {
+        Expression::Identifier(name) if !call.optional => Some(name.name.as_str()),
+        _ => None,
+    }
+}
+
+/// Plan byte insertions only: the existing configuration is never printed or reformatted.
+pub(super) fn integrate(source: &str, tanstack: bool) -> Result<String> {
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source, SourceType::ts()).parse();
+    ensure!(
+        parsed.errors.is_empty(),
+        "cannot integrate an invalid Vite configuration"
+    );
+    let program = &parsed.program;
+    let mut names = Names::default();
+    names.visit_program(program);
+    let Imports {
+        define,
+        react,
+        start,
+        floe_import,
+    } = imports(program, &names, tanstack)?;
+    let plugins = plugin_array(program, &names, define)?;
+    let floe_calls = validate_plugins(plugins, &names, react, start, floe_import)?;
+    if floe_import && floe_calls == 1 {
+        return Ok(source.to_owned());
+    }
+
+    let newline = if source.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut result = source.to_owned();
+    if floe_calls == 0 {
+        result.insert_str(plugins.span.start as usize + 1, "floe(), ");
+    }
+    if !floe_import {
+        // Insert before the first statement, leaving a hashbang and leading comments intact.
+        let position = program.body.first().map_or(source.len(), |statement| {
+            use oxc_span::GetSpan;
+            statement.span().start as usize
+        });
+        result.insert_str(
+            position,
+            &format!("import floe from './floe/vite.ts'{newline}"),
+        );
+    }
+    Ok(result)
+}
+
+struct Imports<'a> {
+    define: &'a str,
+    react: &'a str,
+    start: Option<&'a str>,
+    floe_import: bool,
+}
+
+fn imports<'a>(program: &'a Program<'_>, names: &Names, tanstack: bool) -> Result<Imports<'a>> {
+    let mut define = None;
+    let mut react = None;
+    let mut start = None;
+    let mut floe_import = false;
+    for statement in &program.body {
+        let Statement::ImportDeclaration(import) = statement else {
+            continue;
+        };
+        let module = import.source.value.as_str();
+        let is_floe = matches!(module, "./floe/vite" | "./floe/vite.ts" | "./floe/vite.js");
+        if is_floe {
+            ensure!(
+                !floe_import && module == FLOE_MODULE,
+                "conflicting or duplicate Floe import"
+            );
+            let Some(specifiers) = &import.specifiers else {
+                bail!("Floe requires a default import")
+            };
+            ensure!(
+                specifiers.len() == 1
+                    && import.import_kind == ImportOrExportKind::Value
+                    && import.with_clause.is_none()
+                    && import.phase.is_none(),
+                "unsupported Floe import"
+            );
+            ensure!(
+                matches!(&specifiers[0], ImportDeclarationSpecifier::ImportDefaultSpecifier(spec) if spec.local.name == "floe"),
+                "Floe must use the default binding floe"
+            );
+            floe_import = true;
+        }
+        if import.import_kind != ImportOrExportKind::Value {
+            continue;
+        }
+        for specifier in import.specifiers.iter().flatten() {
+            match specifier {
+                ImportDeclarationSpecifier::ImportSpecifier(spec)
+                    if spec.import_kind == ImportOrExportKind::Value =>
+                {
+                    let slot =
+                        if module == "vite" && imported_name(&spec.imported) == "defineConfig" {
+                            Some(&mut define)
+                        } else if module == "@tanstack/react-start/plugin/vite"
+                            && imported_name(&spec.imported) == "tanstackStart"
+                        {
+                            Some(&mut start)
+                        } else {
+                            None
+                        };
+                    if let Some(slot) = slot {
+                        ensure!(slot.is_none(), "duplicate framework/config import");
+                        *slot = Some(spec.local.name.as_str());
+                    }
+                }
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(spec)
+                    if matches!(module, "@vitejs/plugin-react" | "@vitejs/plugin-react-swc") =>
+                {
+                    ensure!(react.is_none(), "duplicate React plugin import");
+                    react = Some(spec.local.name.as_str());
+                }
+                _ => {}
+            }
+        }
+    }
+    let define =
+        define.ok_or_else(|| anyhow::anyhow!("expected defineConfig imported from vite"))?;
+    let react = react.ok_or_else(|| anyhow::anyhow!("expected an official Vite React plugin"))?;
+    ensure!(
+        start.is_some() == tanstack,
+        "template does not match TanStack Start plugin configuration"
+    );
+    for name in [Some(define), Some(react), start].into_iter().flatten() {
+        ensure!(
+            name != "floe" && names.bindings.get(name) == Some(&1),
+            "conflicting or shadowed plugin/config binding: {name}"
+        );
+    }
+    ensure!(
+        names.bindings.get("floe").copied().unwrap_or(0) == usize::from(floe_import),
+        "conflicting floe binding"
+    );
+    Ok(Imports {
+        define,
+        react,
+        start,
+        floe_import,
+    })
+}
+
+fn plugin_array<'a>(
+    program: &'a Program<'a>,
+    names: &Names,
+    define: &str,
+) -> Result<&'a ArrayExpression<'a>> {
+    let exports: Vec<_> = program
+        .body
+        .iter()
+        .filter_map(|statement| {
+            if let Statement::ExportDefaultDeclaration(export) = statement {
+                Some(export)
+            } else {
+                None
+            }
+        })
+        .collect();
+    ensure!(
+        exports.len() == 1,
+        "expected one default Vite configuration export"
+    );
+    let call = match &exports[0].declaration {
+        ExportDefaultDeclarationKind::CallExpression(call) => call.as_ref(),
+        ExportDefaultDeclarationKind::Identifier(exported) => {
+            let mut found = None;
+            for statement in &program.body {
+                let Statement::VariableDeclaration(declaration) = statement else {
+                    continue;
+                };
+                for declarator in &declaration.declarations {
+                    if matches!(&declarator.id, BindingPattern::BindingIdentifier(id) if id.name == exported.name)
+                    {
+                        ensure!(
+                            declaration.kind == VariableDeclarationKind::Const
+                                && found.is_none()
+                                && names.bindings.get(exported.name.as_str()) == Some(&1),
+                            "configuration must be a unique const binding"
+                        );
+                        let Some(Expression::CallExpression(call)) = &declarator.init else {
+                            bail!("configuration must directly call defineConfig")
+                        };
+                        found = Some(call.as_ref());
+                    }
+                }
+            }
+            found.ok_or_else(|| anyhow::anyhow!("unsupported configuration export"))?
+        }
+        _ => bail!("configuration must export a static defineConfig call"),
+    };
+    ensure!(
+        callee_name(call) == Some(define)
+            && names.calls.get(define) == Some(&1)
+            && call.arguments.len() == 1,
+        "expected one static defineConfig call"
+    );
+    let Argument::ObjectExpression(config) = &call.arguments[0] else {
+        bail!("dynamic Vite configurations are unsupported")
+    };
+    let mut plugins = None;
+    for property in &config.properties {
+        let ObjectPropertyKind::ObjectProperty(property) = property else {
+            bail!("spread Vite configurations are unsupported")
+        };
+        ensure!(
+            !property.computed,
+            "computed configuration keys are unsupported"
+        );
+        let key = match &property.key {
+            PropertyKey::StaticIdentifier(key) => key.name.as_str(),
+            PropertyKey::StringLiteral(key) => key.value.as_str(),
+            _ => continue,
+        };
+        if key == "plugins" {
+            ensure!(
+                plugins.is_none() && property.kind == PropertyKind::Init && !property.method,
+                "duplicate or unsupported plugins property"
+            );
+            let Expression::ArrayExpression(array) = &property.value else {
+                bail!("plugins must be a static array")
+            };
+            plugins = Some(array.as_ref());
+        }
+    }
+    let plugins = plugins.ok_or_else(|| anyhow::anyhow!("expected a static plugins array"))?;
+    Ok(plugins)
+}
+
+fn validate_plugins(
+    plugins: &ArrayExpression<'_>,
+    names: &Names,
+    react: &str,
+    start: Option<&str>,
+    floe_import: bool,
+) -> Result<usize> {
+    let mut plugin_names = HashMap::<&str, usize>::new();
+    for element in &plugins.elements {
+        let ArrayExpressionElement::CallExpression(call) = element else {
+            bail!("dynamic plugin array entries are unsupported")
+        };
+        let name = callee_name(call).ok_or_else(|| anyhow::anyhow!("unsupported plugin call"))?;
+        *plugin_names.entry(name).or_default() += 1;
+        if name == "floe" {
+            ensure!(
+                call.arguments.is_empty() && call.type_arguments.is_none(),
+                "expected floe() without arguments"
+            );
+        }
+    }
+    ensure!(
+        plugin_names.get(react) == Some(&1),
+        "expected exactly one React plugin in plugins"
+    );
+    if let Some(start) = start {
+        ensure!(
+            plugin_names.get(start) == Some(&1),
+            "expected exactly one TanStack Start plugin in plugins"
+        );
+    }
+    let floe_calls = plugin_names.get("floe").copied().unwrap_or(0);
+    ensure!(
+        floe_calls <= 1 && floe_calls == names.calls.get("floe").copied().unwrap_or(0),
+        "duplicate or misplaced floe() call"
+    );
+    ensure!(
+        floe_calls == 0 || floe_import,
+        "floe() has no matching import"
+    );
+    ensure!(
+        names.references.get("floe").copied().unwrap_or(0) == floe_calls,
+        "unexpected reference to floe outside the plugin array"
+    );
+    Ok(floe_calls)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::integrate;
+
+    const VITE: &str = "import react from '@vitejs/plugin-react'\nimport { defineConfig } from 'vite'\n\n// https://vite.dev/config/\nexport default defineConfig({\n  plugins: [react()],\n})\n";
+    const START: &str = "import { defineConfig } from 'vite'\n\nimport { tanstackStart } from '@tanstack/react-start/plugin/vite'\n\nimport viteReact from '@vitejs/plugin-react'\n\nconst config = defineConfig({\n  resolve: { tsconfigPaths: true },\n  plugins: [tanstackStart(), viteReact()],\n})\n\nexport default config\n";
+
+    #[test]
+    fn official_templates_and_repeat() {
+        for (source, tanstack) in [(VITE, false), (START, true)] {
+            let result = integrate(source, tanstack).unwrap();
+            assert_eq!(
+                result,
+                format!(
+                    "import floe from './floe/vite.ts'\n{}",
+                    source.replacen("plugins: [", "plugins: [floe(), ", 1)
+                )
+            );
+            assert_eq!(integrate(&result, tanstack).unwrap(), result);
+        }
+    }
+
+    #[test]
+    fn preserves_comments_aliases_and_crlf() {
+        let source = "// license\r\nimport r from '@vitejs/plugin-react-swc';\r\nimport {defineConfig as config} from 'vite';\r\nexport default config({server: {port: 42}, 'plugins': [/* keep */ r(), // tail\r\n],});\r\n";
+        let result = integrate(source, false).unwrap();
+        assert_eq!(
+            result,
+            source
+                .replacen(
+                    "import r",
+                    "import floe from './floe/vite.ts'\r\nimport r",
+                    1
+                )
+                .replacen("[/* keep */", "[floe(), /* keep */", 1)
+        );
+        assert_eq!(integrate(&result, false).unwrap(), result);
+    }
+
+    #[test]
+    fn completes_existing_import_without_duplication() {
+        let source = format!("import floe from './floe/vite.ts'\n{VITE}");
+        assert_eq!(
+            integrate(&source, false).unwrap(),
+            source.replacen("[react()]", "[floe(), react()]", 1)
+        );
+    }
+
+    #[test]
+    fn rejects_conflicts_and_dynamic_layouts() {
+        for source in [
+            format!("const floe = 1;\n{VITE}"),
+            format!("import floe from 'other';\n{VITE}"),
+            format!("import other from './floe/vite.ts';\n{VITE}"),
+            format!("import floe from './floe/vite';\n{VITE}"),
+            format!(
+                "import floe from './floe/vite.ts'; import floe from './floe/vite.ts';\n{VITE}"
+            ),
+            VITE.replace("[react()]", "[floe(), react()]"),
+            VITE.replace("[react()]", "[...extra, react()]"),
+            VITE.replace("[react()]", "condition ? [react()] : []"),
+            VITE.replace("[react()]", "[condition && react()]"),
+            VITE.replace("defineConfig({", "defineConfig(() => ({")
+                .replace("})\n", "}))\n"),
+            VITE.replace("plugins: [react()]", "...other, plugins: [react()]"),
+            VITE.replace(
+                "plugins: [react()]",
+                "plugins: [react()], plugins: [react()]",
+            ),
+            VITE.replace("plugins: [react()]", "[key]: 1, plugins: [react()]"),
+            format!("function shadow(react) {{}}\n{VITE}"),
+            format!(
+                "import floe from './floe/vite.ts';\n{}",
+                VITE.replace("[react()]", "[floe(), floe(), react()]")
+            ),
+        ] {
+            assert!(integrate(&source, false).is_err(), "accepted: {source}");
+        }
+    }
+
+    #[test]
+    fn validates_actual_framework_plugins() {
+        assert!(integrate(VITE, true).is_err());
+        assert!(
+            integrate(
+                &START.replace("[tanstackStart(), viteReact()]", "[viteReact()]"),
+                true
+            )
+            .is_err()
+        );
+        assert!(
+            integrate(
+                &START.replace(
+                    "@tanstack/react-start/plugin/vite",
+                    "@tanstack/react-router/plugin/vite"
+                ),
+                true
+            )
+            .is_err()
+        );
+        assert!(integrate(&VITE.replace("[react()]", "[other()]"), false).is_err());
+    }
+}

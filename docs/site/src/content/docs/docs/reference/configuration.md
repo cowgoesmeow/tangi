@@ -4,7 +4,7 @@ title: Configuration
 
 ## tsconfig.json
 
-Floe outputs TypeScript files, so your project needs a `tsconfig.json`. The `floe init` command creates one for you:
+`floe init` configures the app’s TypeScript project (`tsconfig.app.json` for Vite, `tsconfig.json` for TanStack Start). For a single-config app, the relevant settings are:
 
 ```json
 {
@@ -14,6 +14,8 @@ Floe outputs TypeScript files, so your project needs a `tsconfig.json`. The `flo
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
     "strict": true,
+    "allowArbitraryExtensions": true,
+    "rootDirs": ["./src", "./.floe/src"],
     "skipLibCheck": true
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"]

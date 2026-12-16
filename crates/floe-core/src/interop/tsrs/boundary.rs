@@ -230,6 +230,11 @@ impl<'a> Plan<'a> {
         program: &'s Program,
         imports: &Imports<'s>,
     ) -> Option<Vec<&'s str>> {
+        // Projected function signatures need the same React 19 namespace as emitted TSX.
+        use crate::type_layout::{JSX_NAMESPACE, JSX_TYPE_IMPORT};
+        if !imports.contains_key(JSX_NAMESPACE) && references_type(program, JSX_NAMESPACE) {
+            writeln!(self.source, "{JSX_TYPE_IMPORT}").ok()?;
+        }
         self.source
             .push_str("type FloeOption<T> = T | null | undefined;\n");
         self.source.push_str("type $Present<T> = T extends null | undefined ? never : T extends (...args: never[]) => unknown ? T : T extends object ? { [K in keyof T]: $Present<T[K]> } : T;\ndeclare function $out<T>(value: T): $Present<T>;\n");

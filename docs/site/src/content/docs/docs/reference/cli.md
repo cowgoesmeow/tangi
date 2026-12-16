@@ -123,21 +123,35 @@ floe watch src/ --out-dir dist/
 
 This is the recommended way to develop with Floe. Run it alongside your dev server (Vite, wrangler, node, bun, etc.) -- any tool that handles TypeScript picks up the compiled output from `.floe/` automatically.
 
-### `floe init`
+### `floe init` and `floe add`
 
-Scaffold a new Floe project.
+Create a React 19 TypeScript app in a new or empty directory. The default is Vite React. Bun runs the official generator and installs the app dependencies. Keep `floe` on PATH for development and builds.
 
 ```bash
-# In current directory
-floe init
-
-# In a new directory
-floe init my-app
+floe init                          # empty current directory
+floe init my-app --template react  # create-vite@9.4.1
+floe init my-site --template tanstack  # @tanstack/cli@0.72.16, blank Start app
 ```
 
-Creates:
-- `src/main.fl` - sample Floe file
-- `tsconfig.json` - TypeScript configuration
+For an existing React 19 TypeScript starter, run **one** of these in the app root. `add` uses the app's dependencies and never installs packages. Both commands accept `--dry-run` without writing or installing.
+
+```bash
+floe add react --dry-run
+floe add react                     # or: floe add tanstack
+```
+
+The supported layouts have a static `defineConfig` plugin array in `vite.config.ts` and a function returning JSX: `App` in `src/App.tsx` or `Home` in `src/routes/index.tsx`. Floe checks for conflicts before writing. It adds a typed `src/FloeCounter.fl` button alongside the existing UI, embeds the matching Vite plugin under `floe/`, and configures strict TypeScript with automatic JSX and declaration lookup. No upstream Floe package is downloaded.
+
+```bash
+cd my-app
+bun run floe:fmt
+bun run floe:check
+bun run floe:build
+bun run dev      # click Floe count, then edit src/FloeCounter.fl
+bun run build    # production build; also generates Start's route tree
+```
+
+Vite's build runs `tsc -b`. For Start, run `bun x tsc --noEmit` after the first build. Use `bun run floe:build` to refresh TypeScript declarations after changing exported types.
 
 ### `floe lsp`
 

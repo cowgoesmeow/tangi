@@ -1,5 +1,7 @@
 """Each invalidation must publish a new answer for the unchanged importer."""
 
+from pathlib import Path
+
 import pytest
 
 from .conftest import LspClient, diag_errors, open_and_diagnose
@@ -55,6 +57,14 @@ def test_open_change_close_and_disk_changes_recheck_the_importer(lsp, tmp_path):
     watched(lsp, dep, 1)
     assert not errors(lsp, main)
     lsp.send("textDocument/didClose", {"textDocument": {"uri": main}}, notification=True)
+
+
+def test_react_19_jsx_signature_keeps_hook_types(lsp, tmp_path):
+    root = Path(__file__).resolve().parents[2]
+    (tmp_path / "node_modules").symlink_to(root / "node_modules", target_is_directory=True)
+    source = (root / "crates/floe-cli/src/scaffold/FloeCounter.fl").read_text()
+    diagnostics = open_and_diagnose(lsp, (tmp_path / "FloeCounter.fl").as_uri(), source)
+    assert not diagnostics.all, diagnostics.all
 
 
 def test_watched_foreign_declaration_replaces_prior_diagnostics(lsp, tmp_path):
