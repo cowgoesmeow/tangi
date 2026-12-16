@@ -10,6 +10,8 @@ const MANIFEST: &str = ".floe-manifest.json";
 #[derive(Clone, PartialEq, Eq)]
 struct Entry {
     scope: PathBuf,
+    // Reconstruct source-relative names for partial builds even after a layout change.
+    prefix: PathBuf,
     fingerprint: String,
 }
 
@@ -90,9 +92,12 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
         let path = PathBuf::from(name);
         relative(&path, false)?;
         let entry = value.as_object().context("invalid manifest entry")?;
-        if entry.len() != 2 {
-            bail!("invalid manifest entry");
-        }
+        let prefix = match entry.get("prefix") {
+            None if entry.len() == 2 => PathBuf::new(),
+            Some(Value::String(prefix)) if entry.len() == 3 => PathBuf::from(prefix),
+            _ => bail!("invalid manifest entry"),
+        };
+        relative(&prefix, true)?;
         let scope = PathBuf::from(
             entry
                 .get("scope")
@@ -123,7 +128,14 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        result.insert(path, Entry { scope, fingerprint });
+        result.insert(
+            path,
+            Entry {
+                scope,
+                prefix,
+                fingerprint,
+            },
+        );
     }
     Ok(result)
 }
@@ -160,6 +172,7 @@ fn prepare_manifest(
     old: &BTreeMap<PathBuf, Entry>,
     artifacts: &mut BTreeMap<PathBuf, String>,
     skipped: &[PathBuf],
+    prefix: &Path,
 ) -> Result<BTreeMap<PathBuf, Entry>> {
     for path in artifacts.keys() {
         relative(path, false)?;
@@ -183,6 +196,13 @@ fn prepare_manifest(
     // An earlier explicit build may own a whole tree, including packages
     // that the current implicit build deliberately did not visit.
     next.retain(|path, entry| {
+        let original;
+        let path = if entry.prefix.as_os_str().is_empty() {
+            path
+        } else {
+            original = entry.prefix.join(path);
+            &original
+        };
         !in_scope(path, &entry.scope, scope)
             || skipped
                 .iter()
@@ -193,6 +213,7 @@ fn prepare_manifest(
             path.clone(),
             Entry {
                 scope: scope.to_path_buf(),
+                prefix: prefix.to_owned(),
                 fingerprint: fingerprint(content.as_bytes()),
             },
         );
@@ -209,7 +230,7 @@ fn encode_manifest(next: &BTreeMap<PathBuf, Entry>) -> Result<Vec<u8>> {
         let name = path.to_str().context("non-UTF8 output path")?;
         files.insert(
             name.to_owned(),
-            json!({"scope":entry.scope,"fingerprint":entry.fingerprint}),
+            json!({"scope":entry.scope,"prefix":entry.prefix,"fingerprint":entry.fingerprint}),
         );
     }
     Ok(serde_json::to_vec_pretty(
@@ -225,15 +246,10 @@ pub(super) fn publish(
     scope: &Path,
     artifacts: BTreeMap<PathBuf, String>,
 ) -> Result<()> {
-    publish_excluding(root, scope, artifacts, &[])
+    publish_excluding(root, scope, artifacts, &[], Path::new(""))
 }
 
-pub(super) fn publish_excluding(
-    root: &Path,
-    scope: &Path,
-    mut artifacts: BTreeMap<PathBuf, String>,
-    skipped: &[PathBuf],
-) -> Result<()> {
+fn validate_output_root(root: &Path) -> Result<()> {
     if !root.is_absolute() {
         bail!("output root must be absolute");
     }
@@ -243,8 +259,19 @@ pub(super) fn publish_excluding(
     {
         bail!("output root must be normalized");
     }
+    inspect(root)
+}
+
+pub(super) fn publish_excluding(
+    root: &Path,
+    scope: &Path,
+    mut artifacts: BTreeMap<PathBuf, String>,
+    skipped: &[PathBuf],
+    prefix: &Path,
+) -> Result<()> {
     relative(scope, true)?;
-    inspect(root)?;
+    relative(prefix, true)?;
+    validate_output_root(root)?;
     fs::create_dir_all(root)?;
     #[cfg(unix)]
     let _lock = {
@@ -253,7 +280,7 @@ pub(super) fn publish_excluding(
         directory
     };
     let old = read_manifest(root)?;
-    let next = prepare_manifest(root, scope, &old, &mut artifacts, skipped)?;
+    let next = prepare_manifest(root, scope, &old, &mut artifacts, skipped, prefix)?;
     if artifacts.is_empty() && old == next {
         return Ok(());
     }
@@ -401,6 +428,32 @@ mod tests {
         assert!(!root.join("src/b.ts").exists());
         assert_eq!(fs::read_to_string(root.join("other/c.js"))?, "c");
         assert_eq!(fs::read_to_string(root.join("cache"))?, "keep");
+        Ok(())
+    }
+
+    #[test]
+    fn switching_layout_prunes_by_source_and_preserves_skipped_packages() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        let src = Path::new("src");
+        publish(root, src, outputs(&[("src/main.js", "old")]))?;
+        super::publish_excluding(
+            root,
+            src,
+            outputs(&[("main.js", "new"), ("nested/lib.js", "peer")]),
+            &[],
+            src,
+        )?;
+        assert!(!root.join("src/main.js").exists());
+        super::publish_excluding(
+            root,
+            src,
+            BTreeMap::new(),
+            &[PathBuf::from("src/nested")],
+            src,
+        )?;
+        assert!(!root.join("main.js").exists());
+        assert_eq!(fs::read_to_string(root.join("nested/lib.js"))?, "peer");
         Ok(())
     }
 

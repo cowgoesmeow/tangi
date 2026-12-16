@@ -93,17 +93,18 @@ export default defineConfig({build:{sourcemap:true,outDir:'dist/vite',lib:{entry
   // Publish using Floe's typed ESM graph, not a second compilation inside a bundler.
   floe("build", "src", "--emit", "js", "--out-dir", "release");
   writeFileSync(log, "");
-  run("floe/esbuild-build.ts", "release/src/index.js");
+  run("floe/esbuild-build.ts", "release/index.js");
   assert.equal(readFileSync(log, "utf8"), "", "prebuilt JS must not invoke Floe");
   mkdirSync(join(app,"release/bundle"));
   write("release/bundle/index.js",read("dist/esbuild/index.js"));
   write("release/bundle/index.js.map",read("dist/esbuild/index.js.map"));
   write("release/package.json", JSON.stringify({name:"@fixture/math",version:"1.0.0",type:"module",
-    exports:{".":{types:"./src/index.d.ts",import:"./bundle/index.js"}}}));
+    files:["*.js","*.js.map","*.d.ts","bundle"],exports:{".":{types:"./index.d.ts",import:"./bundle/index.js"}}}));
   const pack = join(root, "math.tgz");
   execFileSync(bun, ["pm", "pack", "--filename", pack], {...options, cwd:join(app,"release")});
   writeFileSync(join(root, "package.json"), JSON.stringify({type:"module",dependencies:{"@fixture/math":"file:"+pack}}));
   execFileSync(bun,["install","--ignore-scripts"],{...options,cwd:root});
+  assert(!readdirSync(join(root, "node_modules/@fixture/math")).includes(".floe-manifest.json"));
   writeFileSync(join(root,"consumer.ts"), `import {answer} from "@fixture/math";
 const n: number = answer();
 // @ts-expect-error exported results must not widen to any

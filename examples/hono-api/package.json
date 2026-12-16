@@ -5,7 +5,7 @@
   "scripts": {
     "check": "floe check src/ && floe build src/ && tsc --noEmit",
     "build": "floe build src/ --emit js --out-dir dist && tsc -p tsconfig.deploy.json",
-    "start": "node dist/src/server.js",
+    "start": "node dist/server.js",
     "test": "bun run check && bun run build && node --experimental-strip-types --test tests/*.test.ts"
   },
   "dependencies": {

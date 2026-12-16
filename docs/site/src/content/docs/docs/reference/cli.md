@@ -9,11 +9,11 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.3.0-privfloe.1.tgz
+bun add -d ./linux-x64/cli-0.3.0-privfloe.2.tgz
 bunx --no-install floe --version
 ```
 
-The fork candidate is `0.3.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The current fork release is `0.3.0-privfloe.2`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
@@ -79,7 +79,18 @@ TypeScript to JavaScript.
 floe build src/ --emit js --out-dir dist/
 ```
 
-For `src/math.fl`, publish `dist/src/math.js`, `math.js.map` and `math.d.ts`.
+For `src/math.fl`, publish `dist/math.js`, `math.js.map` and `math.d.ts`.
+Nested paths stay intact: `src/lib/math.fl` becomes `dist/lib/math.js`.
+For both `build` and `watch`, JavaScript output is relative to the selected source
+directory (the parent for a single file). TypeScript still mirrors the project tree.
+
+Use `--root-dir` to override the directory stripped from either output format.
+It must contain the selected input and every local module emitted with it.
+For example, `floe build src --emit js --out-dir dist --root-dir .` keeps the
+previous `dist/src/math.js` layout and allows imports from a sibling `shared/`
+directory. Relative flags use the working directory with an explicit input,
+or the package root when the input is omitted.
+
 Use an ESM package (`"type": "module"`). Relative imports name `.js` files,
 including reachable local TypeScript dependencies. Package imports stay external.
 The deployment build checks the generated and local TypeScript together. Consumers
@@ -169,7 +180,7 @@ A workspace target must match the nearest enclosing `package.json` workspace pat
 No prebuild is needed for `floe check` or the Floe Vite plugin. Keep the development condition first in each public export:
 
 ```json
-{"exports": {".": {"floe": "./src/index.fl", "types": "./dist/src/index.d.ts", "import": "./dist/src/index.js"}}}
+{"exports": {".": {"floe": "./src/index.fl", "types": "./dist/index.d.ts", "import": "./dist/index.js"}}}
 ```
 
 Use a normal Floe import for `.fl`. A TS or TSX sibling can expose `./src/index.ts` or `./src/index.tsx` under the same condition; the usual foreign-call rules apply. Exact and wildcard subpaths respect the package export map. For conventional `dist/foo.js` targets Floe can infer a unique `foo` source in the package root or `src`. Set `floe` explicitly if several files match.
@@ -218,7 +229,7 @@ For an existing Vite app, use `floe add vite`, then `bun run vite` or `bun run v
 
 The CLI embeds matching development plugins under `floe/`. It never installs dependencies, changes your build scripts for these tool targets or overwrites edited adapters. Existing Vite, tsdown and Bunup configs must use an imported `defineConfig` with a static object and, if present, a static array of plugin calls. Unsupported configs stop the whole plan before any writes. Repeating the same command makes no further changes.
 
-**Publishing a typed library:** bundle source directly for development, or run `floe build src --emit js --out-dir release` once and bundle `release/src/index.js` for distribution. Point the package’s `types` export at `./release/src/index.d.ts` and `import` at the bundled ESM file. Include the declaration graph in the pack. The generated tsdown and Bunup configs disable their declaration generators because they cannot infer Floe declarations. Do not run both a source plugin and a separate Floe prebuild on the same entry.
+**Publishing a typed library:** bundle source directly for development, or run `floe build src --emit js --out-dir release` once and bundle `release/index.js` for distribution. Point the package’s `types` export at `./release/index.d.ts` and `import` at the bundled ESM file. Include the declaration graph in the pack. The generated tsdown and Bunup configs disable their declaration generators because they cannot infer Floe declarations. Do not run both a source plugin and a separate Floe prebuild on the same entry.
 
 #### React starters
 

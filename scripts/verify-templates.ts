@@ -68,6 +68,12 @@ try {
   write(consumer, "app.ts", blocks(lib, "ts")[0]);
   rmSync(lib, { recursive: true });
   run(consumer, "bun", "install");
+  const installed = join(consumer, "node_modules/@local/lib");
+  assert(existsSync(join(installed, "dist/index.js")));
+  assert(existsSync(join(installed, "dist/index.d.ts")));
+  assert(existsSync(join(installed, "dist/index.js.map")));
+  assert(!existsSync(join(installed, "dist/.floe-manifest.json")));
+  assert(!existsSync(join(installed, "dist/src")));
   run(consumer, "bun", "x", "tsc", "--strict", "--module", "NodeNext", "--noEmit", "app.ts");
   for (const cmd of [["bun"], ["node", "--experimental-strip-types"]]) {
     assert.equal(run(consumer, ...cmd, "app.ts"), "Hello, Ada!");
@@ -145,7 +151,7 @@ export let count() -> number = {
   run(app, "floe", "check", "src");
   run(app, "floe", "build", "src", "--emit", "js", "--out-dir", "dist");
   run(app, "bun", "x", "tsc", "--strict", "--module", "NodeNext", "--noEmit", "app.ts");
-  write(app, "consume.mjs", 'import { welcome } from "./dist/src/sample0.js"; import { double } from "./dist/src/sample1.js"; import { count } from "./dist/src/abi.js"; console.log(welcome("Ada"), double(21), count());');
+  write(app, "consume.mjs", 'import { welcome } from "./dist/sample0.js"; import { double } from "./dist/sample1.js"; import { count } from "./dist/abi.js"; console.log(welcome("Ada"), double(21), count());');
   for (const runtime of ["node", "bun"]) {
     assert.equal(run(app, runtime, "consume.mjs"), "Hello, Ada! 42 42");
     assert.equal(run(app, runtime, ...(runtime === "node" ? ["--experimental-strip-types"] : []), "app.ts"), "Hello, Ada!");

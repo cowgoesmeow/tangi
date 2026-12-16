@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.3.0-privfloe.2`
+
+- JavaScript builds and watch now write `src/index.fl` to `dist/index.js`, `dist/index.d.ts` and `dist/index.js.map` with `--emit js --out-dir dist`. Nested directories are preserved. TypeScript output still mirrors the project tree.
+- **Migration:** update package exports, files lists, startup commands and bundler entries to remove the extra `src/`. Alternatively pass `--root-dir .` to both build and watch for the old layout. Use a common root for relative imports outside the selected source directory. Keep the output manifest between builds so stale owned files can be removed.
+
 ### Private fork release `0.3.0-privfloe.1`
 
 - Create standalone, library, React 19 and TanStack Start projects with `floe init`. Use `--workspace` inside a declared Bun workspace and install once at the root. Follow the generated `integration.md` for development and distribution.

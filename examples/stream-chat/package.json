@@ -4,8 +4,8 @@
   "type": "module",
   "scripts": {
     "check": "floe check src/ && floe build src/ && tsc --noEmit",
-    "build": "bun run check && floe build src/ --emit js --out-dir dist && bun build src/chat.ts --no-bundle --target=node --outdir dist/src",
-    "start": "node dist/src/chat.js",
+    "build": "bun run check && floe build src/ --emit js --out-dir dist && bun build src/chat.ts --no-bundle --target=node --outdir dist",
+    "start": "node dist/chat.js",
     "test": "bun run build && node --experimental-strip-types --test tests/*.test.ts"
   },
   "dependencies": {

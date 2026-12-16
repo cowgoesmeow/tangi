@@ -3,11 +3,11 @@
   "version": "0.1.0",
   "private": $PRIVATE,
   "type": "module",
-  "files": ["dist/src"],
+  "files": ["dist/**/*.js", "dist/**/*.js.map", "dist/**/*.d.ts"],
   "exports": {
     ".": {$SOURCE
-      "types": "./dist/src/index.d.ts",
-      "import": "./dist/src/index.js"
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
     }
   },
   "scripts": {$START

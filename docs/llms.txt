@@ -1031,7 +1031,8 @@ floe doctor                  # read-only roots, workspace membership, integratio
 # Explicit paths use cwd; implicit inputs mirror paths from package root. Restart watch to change scope.
 floe build src/              # compilation errors exit nonzero without replacing previous output
 floe build src/ --out-dir dist/  # specify output directory
-floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/src/; include reachable local TS
+floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/; include reachable local TS
+# build/watch --root-dir overrides the stripped directory (JS: input directory or file parent; TS: project root). Use --root-dir . for the old JS layout or sibling imports.
 floe build src/ --backend oxc  # explicit spelling of the sole default TS/TSX target
 floe build --module-json src/main.fl  # checked TS/TSX + inline map and dependency paths, no writes
 floe check src/              # type-check without generating output
@@ -1048,10 +1049,10 @@ floe init packages/domain --template library --workspace
 floe init apps/web --template react --workspace  # also tanstack or standalone
 # --workspace requires matching membership, skips install and local lockfile.
 # Install at root; declare "@local/domain": "workspace:*" in the consumer.
-# Linked exports: {".":{"floe":"./src/index.fl","types":"./dist/src/index.d.ts","import":"./dist/src/index.js"}}
+# Linked exports: {".":{"floe":"./src/index.fl","types":"./dist/index.d.ts","import":"./dist/index.js"}}
 # Floe and Vite read .fl/.ts/.tsx source before build. Native .fl imports need no trusted.
 # Build dependencies for plain tsc/Node and distribution; keep runtime imports package-relative.
-# Package builds export dist/src/index.js and index.d.ts. See generated integration.md.
+# Package builds export dist/index.js and index.d.ts. See generated integration.md.
 floe init my-app --template react     # previous default: Vite React 19, installs with Bun
 floe init my-app --template tanstack  # TanStack Start
 floe add react --dry-run     # preview in an existing starter; no installs or writes
