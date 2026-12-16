@@ -1,6 +1,6 @@
 # Phase 9 tasks — Developer experience and ecosystem integration
 
-**34 · Type-checking and interop is in [PR #6](https://github.com/cowgoesmeow/privfloe/pull/6).** Next: 35 · Build tool integrations. [Draft release #3](https://github.com/cowgoesmeow/privfloe/pull/3) · [Roadmap](README.md) · [Previous tasks](STABILIZATION.md)
+**35 · Build tool integrations is in [PR #7](https://github.com/cowgoesmeow/privfloe/pull/7).** Next: 36 · Watch and incremental builds. [Draft release #3](https://github.com/cowgoesmeow/privfloe/pull/3) · [Roadmap](README.md) · [Previous tasks](STABILIZATION.md)
 
 Each section is one PR against `dev`. Commands are proposed interfaces. Check items only after local verification; record the PR, revision, checks and any limitations under the section. Keep the existing [release checks](04-verification.md) green. Do not enable hosted CI.
 
@@ -71,12 +71,18 @@ Merged [PR #5](https://github.com/cowgoesmeow/privfloe/pull/5) into `dev` at `60
 
 Direct: linked TypeScript language cases, React 19 JSX and common events, Bun `stringWidth`. Typed adapters: TanStack Router, Query, Form and Start (isomorphic calls only), Drizzle, Kysely, Zod, Valibot, Hono, Elysia, Zustand, Effect, AI SDK and element-specific React events. JSX spreads and local bindings may use compatibility checks. No external services or credentials required.
 
+Merged [PR #6](https://github.com/cowgoesmeow/privfloe/pull/6) into `dev` at `db83b918`.
+
 ## 35 Build tool integrations
 
 **P0 · Extend 31’s generators; reuse existing integrations.**
 
-- [ ] Support `floe add` for Bun runtime/build, Vite, tsdown, Bunup and esbuild. Check whether compatible Rolldown hooks can be shared. Preserve existing config and support combined setups, dry runs and repeated installation.
-- [ ] Test real dev and production paths, maps, diagnostics, dependency tracking, tree-shaking and typed library exports. Run installed packs outside the checkout. Avoid duplicate compilation and avoid bundling a compiler into deployed applications.
+- [x] Support `floe add` for Bun runtime/build, Vite, tsdown, Bunup and esbuild. Check whether compatible Rolldown hooks can be shared. Preserve existing config and support combined setups, dry runs and repeated installation.
+- [x] Test real dev and production paths, maps, diagnostics, dependency tracking, tree-shaking and typed library exports. Run installed packs outside the checkout. Avoid duplicate compilation and avoid bundling a compiler into deployed applications.
+
+[PR #7](https://github.com/cowgoesmeow/privfloe/pull/7) · `0c7cb24a`. [CLI usage](../docs/site/src/content/docs/docs/reference/cli.md#build-tools). tsdown shares Rolldown hooks; Bunup shares the native Bun plugin. Vite retains its HMR and linked-package resolution. Existing configs need static `defineConfig` objects. Bunup watches the entry directory. For typed libraries, bundle Floe’s prebuilt ESM and ship its declarations.
+
+Verified `bun run verify:tools` with both debug and installed release CLIs, six Linux tarballs, Vite workspace HMR, tsdown and Bunup watch rebuilds, strict installed consumers, 89 Rust tests, core and plugin checks, templates and example builds. Each generated source build compiled each module once and kept the compiler out of the bundle.
 
 ## 36 Watch and incremental builds
 
