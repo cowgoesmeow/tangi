@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -23,6 +23,44 @@ function install(dir: string) {
   run(dir, bun, "install", "--ignore-scripts");
   run(dir, bun, "install", "--frozen-lockfile", "--ignore-scripts");
 }
+
+function mixedProducer(cli: string) {
+  const dir = join(app, "mixed");
+  mkdirSync(dir);
+  for (let parent = dir; ; parent = resolve(parent, "..")) {
+    assert(!existsSync(join(parent, "node_modules/.bin/tsrs")), "external tsrs in sandbox ancestry");
+    if (parent === resolve(parent, "..")) break;
+  }
+  write(dir, "sdk.ts", `export type Box<T> = { value: T };
+export function read<T>(box: Box<T>): T { return box.value; }
+export function plusOne(n: number): number { return n + 1; }`);
+  write(dir, "control.fl", 'import trusted { plusOne } from "./sdk"\nexport let control(n: number) -> number = { plusOne(n) }\n');
+  run(dir, cli, "check", "control.fl");
+  const source = `import trusted { Box, read, plusOne } from "./sdk"
+export let answer(box: Box<number>) -> number = { plusOne(read(box)) }
+`;
+  write(dir, "main.fl", source);
+  run(dir, cli, "check", "main.fl");
+  run(dir, cli, "build", "main.fl", "--emit", "js", "--out-dir", "lib");
+  write(dir, "consume.ts", `import { answer } from "./lib/main.js";
+const result: number = answer({ value: 41 });
+// @ts-expect-error a string payload must not satisfy Box<number>
+answer({ value: "41" });
+// @ts-expect-error result must not widen to any
+const wrong: string = answer({ value: 41 });`);
+  run(dir, node, join(repo, "node_modules/typescript/bin/tsc"), "--strict", "--noEmit", "--module", "nodenext", "consume.ts");
+  for (const runtime of [node, bun]) {
+    assert.equal(run(dir, runtime, "-e", 'import("./lib/main.js").then(({answer}) => console.log(answer({value:41})))'), "42");
+  }
+  write(dir, "main.fl", source.replace("Box<number>", "Box<string>"));
+  const bad = spawnSync(cli, ["check", "main.fl"], { cwd: dir, encoding: "utf8", timeout: 30_000,
+    env: { HOME: sandbox, PATH: join(dir, "node_modules/.bin") } });
+  assert.equal(bad.status, 1, bad.stderr);
+  assert.match(bad.stderr, /E001|TS2345/);
+  assert.match(bad.stderr, /main.fl:2:/);
+  assert.match(bad.stderr, /plusOne/);
+}
+
 try {
   execFileSync("sha256sum", ["--check", "SHA256SUMS"], { cwd: out, stdio: "inherit" });
   mkdirSync(join(app, "src"), { recursive: true });
@@ -40,6 +78,7 @@ try {
   assert.equal(run(app, bun, "x", "--no-install", "floe", "--version"), "floe " + version);
   assert.match(readFileSync(join(app, "node_modules/@floeorg/cli/THIRD-PARTY-NOTICES"), "utf8"), /tsrs_api v7\./);
   assert.equal(json(app, "node_modules/@floeorg/bun-plugin/package.json").dependencies["@floeorg/core"], version);
+  mixedProducer(cli);
   write(app, "src/math.fl", "export let inc(n: number) -> number = { n + 1 }\n");
   write(app, "src/main.fl", 'import { inc } from "./math"\nexport let answer() -> number = { inc(41) }\n');
   write(app, "load.ts", 'import floe from "@floeorg/bun-plugin"; Bun.plugin(floe()); console.log((await import("./src/main.fl")).answer());');

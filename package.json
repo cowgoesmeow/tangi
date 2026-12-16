@@ -13,6 +13,7 @@
   "scripts": {
     "postinstall": "bun run --filter './integrations/*' build",
     "verify": "bash scripts/verify.sh",
+    "verify:backends": "bun run scripts/verify-backends.ts",
     "verify:performance": "timeout 60s bun run scripts/verify-performance.ts",
     "dist:pack": "bun run scripts/pack-linux.ts",
     "dist:verify": "bun run dist:pack && bun run scripts/verify-distribution.ts",
