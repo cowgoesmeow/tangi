@@ -1,0 +1,47 @@
+# Phase 10 — One TypeScript semantic service
+
+**Baseline:** `v0.3.0-privfloe.3` · [Previous phase](README.md) · [Verification](04-verification.md)
+
+A developer should be able to run `bun add`, import a library and get the same answer in the editor, `floe check`, and a strict TypeScript consumer. Reduce the amount of TypeScript behavior Floe implements itself. Measure deleted production paths, correctness and cost rather than setting a line-count quota.
+
+## Ownership
+
+- **Floe:** syntax, typed IR, traits, exhaustiveness, `Option`, `Result`, trust and validation, ABI, evaluation order, source mapping and user-facing diagnostics. A permissive TypeScript result must not bypass Floe's safety checks.
+- **TSRS:** TypeScript symbols, modules, generics, assignability, contextual typing, overloads, property access and declaration emit. Keep type handles inside the snapshot that created them. Ask about the expression being used, not every reachable field of a recursive package.
+- **Oxc:** syntax trees, transforms, binding, printing and source maps for generated TypeScript and JavaScript. Keep semantic inference in TSRS. Use independent TypeScript consumers as the oracle, not as a second production checker.
+
+## Decision: no generated Floe declaration files for imported packages
+
+Keep publishing standard `.d.ts` and `.d.fl.ts` files for consumers. Do not generate a second binding language or commit inferred package snapshots. A package version alone cannot determine a call's inferred type: arguments, overloads, compiler options, conditional exports, augmentations and linked workspace edits all matter. Serializing every reachable type also recreates the recursive projection problem in [#24](https://github.com/cowgoesmeow/privfloe/pull/24).
+
+Start with in-memory project reuse and per-revision query caches. Never persist raw TSRS handles. Only consider a private, disposable disk cache if cold-start measurements justify it. Require identical cold/warm answers and invalidate on compiler or schema changes, effective config, resolution conditions, lockfile, manifests, declarations, source dependencies and editor overlays. A cache miss or corrupt entry must be equivalent to a clean run.
+
+## Tasks
+
+One focused PR per task against `dev`, in order. Record the PR and local verification when checking an item off. Keep hosted CI disabled. Remove superseded paths after parity; do not silently retry a failed semantic query with a less precise engine.
+
+- [ ] **41 — Audit TSRS and Oxc capabilities.** Exercise the pinned APIs, including typed Rust access versus the JSON bridge. Record supported operations, missing APIs, upstream gaps and exact callers to replace. See the first slice below.
+- [ ] **42 — Establish the baseline.** Pin positive and negative consumers, runtime behavior and emitted signatures. Record cold check, warm edit, peak memory, graph reads, query count and declaration round trips on reproducible fixtures.
+- [ ] **43 — Share the project lifecycle.** Use the same service implementation for CLI, watch, plugins and LSP. Test incremental edits, unsaved overlays, dependency changes, project switches and stale-handle rejection.
+- [ ] **44 — Unify virtual TS/TSX modules.** Represent calls, bindings, callbacks and JSX in lexical scope. Map expression IDs and generated ranges back to Floe, including Unicode. Replace repeated AST scans with an index where measured.
+- [ ] **45 — Keep foreign types lazy.** Use snapshot-scoped references; project only what Floe needs. Test recursive and callable types, optional fields, nested aliases, absent fields and unchecked `any`/`unknown` results.
+- [ ] **46 — Delegate expression inference.** Ask TSRS about selected overloads, inferred generics, contextual callbacks, chains, JSX and assignability. Remove custom field tracking, call fingerprints and redundant inference once equivalent.
+- [ ] **47 — Retire declaration round trips.** Replace synthetic declaration emit/reparse, alias expansion, `typeof`, intersection merging and generic-default reconstruction. Account for all remaining consumers before deleting helpers.
+- [ ] **48 — Consolidate resolution.** Delegate npm exports, tsconfig, globals and ambient libraries to TSRS. Evaluate Oxc for runtime resolution separately. Preserve Floe source-first workspaces, missing-package diagnostics and deployment specifiers.
+- [ ] **49 — Share editor answers.** Use the same symbols for hover, definitions, completions, signature help and diagnostics. Verify live edit and recovery against CLI results, including shadowed names and re-exports.
+- [ ] **50 — Consolidate public declarations.** Keep TSRS as the authoritative emitter. Migrate remaining handwritten stubs and snapshot consumers without breaking incomplete editor buffers or non-native targets. Verify both emit modes with strict external consumers.
+- [ ] **51 — Simplify the Oxc backend.** Replace print/parse cycles with AST construction and transforms where practical. Verify source maps, JSX, evaluation order and emitted ESM. Adopt alternative JS emit only with demonstrated parity and benefit.
+- [ ] **52 — Measure and release.** Compare against 42, batch or cache proven hotspots, remove obsolete code and dependencies, and replay packaging and rollback. Report remaining gaps, ownership and measured tradeoffs.
+
+## First slice: task 41
+
+Start with [the TSRS experiments](02-tsrs-experiments.md), [native queries](../crates/floe-core/src/interop/native.rs), [the declaration path](../crates/floe-core/src/interop/tsrs.rs) and [the Oxc backend](../crates/floe-core/src/backend.rs). No production cutover in this PR.
+
+1. Trace one direct import, one recursive builder, one JSX component and one linked package from source through checker, LSP and declaration emit. Identify which path handles each and why.
+2. Add small executable probes for expression types, resolved signatures, symbol locations, assignability, contextual typing, module resolution, diagnostics, snapshot updates and emit. Distinguish public API support from internal-only access and missing functionality.
+3. Compare selected-field queries against full projection for a record with a known sibling, an unknown field and a recursive method. Require a correct string read, rejection of a typo, rejection of unchecked results and a valid chained call.
+4. Deliver a capability matrix with reproducible commands, current owner, proposed replacement and parity test for every proposed deletion. Name any dependency upgrade or upstream work separately.
+
+## Compatibility gate
+
+Cover Zod, ArkType, Drizzle, Hono, React 19, TanStack Query and Router, Effect, tRPC, linked Bun packages and handwritten generic, recursive and overloaded APIs. Keep small deterministic fixtures for regressions and separate real-library checks with frozen dependencies. For each cutover, compare successful inference, rejected inputs and diagnostic spans, runtime values, and strict consumer declarations. Keep error recovery, trusted versus caught calls, and nullability explicit.
