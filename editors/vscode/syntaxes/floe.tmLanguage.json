@@ -7,6 +7,7 @@
     { "include": "#strings" },
     { "include": "#template-literals" },
     { "include": "#jsx" },
+    { "include": "#named-imports" },
     { "include": "#braces" },
     { "include": "#reserved-properties" },
     { "include": "#keywords" },
@@ -20,6 +21,19 @@
     { "include": "#identifiers" }
   ],
   "repository": {
+    "named-imports": {
+      "begin": "\\b(import)\\s+(?:(trusted)\\s+)?(\\{)",
+      "beginCaptures": {
+        "1": { "name": "keyword.control.floe" },
+        "2": { "name": "keyword.control.floe" }
+      },
+      "end": "\\}",
+      "patterns": [
+        { "include": "#comments" },
+        { "name": "keyword.control.floe", "match": "\\b(as|trusted|for)\\b" },
+        { "name": "variable.other.readwrite.floe", "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b" }
+      ]
+    },
     "braces": {
       "comment": "Brace balancing — ensures nested { } (match blocks, etc.) are properly paired so inner } doesn't close an outer scope like JSX attribute expressions",
       "begin": "\\{",

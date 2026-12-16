@@ -259,6 +259,35 @@ fn snapshot_trusted_import() {
 }
 
 #[test]
+fn reserved_named_imports_preserve_runtime_bindings() {
+    let output = compile(
+        "import trusted { type, type as arkType, default as factory } from \"pkg\"\n\
+         export let build() = { (type(\"string\"), arkType(\"number\"), factory()) }",
+    );
+    assert!(
+        output.contains("import { type as type, type as arkType, default as factory }"),
+        "{output}"
+    );
+    let source = "import trusted {type,type as arkType,default as factory} from \"pkg\"";
+    let formatted = floe_core::formatter::format(source).expect("reserved import formats");
+    assert!(
+        formatted.contains("{ type, type as arkType, default as factory }"),
+        "{formatted}"
+    );
+    let program = Parser::new(&formatted)
+        .parse_program()
+        .expect("formatted import parses");
+    let floe_core::parser::ast::ItemKind::Import(import) = &program.items[0].kind else {
+        panic!("expected import");
+    };
+    assert!(import.trusted);
+    assert_eq!(import.specifiers[0].name, "type");
+    assert_eq!(import.specifiers[1].alias.as_deref(), Some("arkType"));
+    assert_eq!(import.specifiers[2].name, "default");
+    assert_eq!(import.specifiers[2].alias.as_deref(), Some("factory"));
+}
+
+#[test]
 fn snapshot_traits() {
     let output = compile_fixture("traits");
     insta::assert_snapshot!(output);

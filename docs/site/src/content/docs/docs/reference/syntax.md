@@ -426,6 +426,13 @@ let result = parseYaml(input)   // Result<T, Error> — auto-wrapped
 import trusted { useState } from "react"
 let (count, setCount) = useState(0)
 
+// `type` is a contextual value binding, not a type-only import modifier
+import trusted { type } from "arktype"
+let User = type({ name: "string" })
+import trusted { type as arkType } from "arktype"
+// Reserved export names need a legal local alias
+import trusted { default as factory } from "some-lib"
+
 // Per-function trusted
 import { trusted capitalize, fetchData } from "some-lib"
 

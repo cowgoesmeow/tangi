@@ -127,6 +127,8 @@ impl<'a> TypeScriptGenerator<'a> {
                     if let Some(alias) = &spec.alias {
                         s.push_str(" as ");
                         s.push_str(alias);
+                    } else if spec.name == "type" && !type_only_names.contains(&spec.name) {
+                        s.push_str(" as type");
                     }
                 }
                 s.push_str(" }");
@@ -145,6 +147,9 @@ impl<'a> TypeScriptGenerator<'a> {
             if let Some(alias) = &spec.alias {
                 name.push_str(" as ");
                 name.push_str(alias);
+            } else if spec.name == "type" && !type_only_names.contains(&spec.name) {
+                // Disambiguate the contextual TypeScript type-only modifier.
+                name.push_str(" as type");
             }
             names.push(name);
         }
