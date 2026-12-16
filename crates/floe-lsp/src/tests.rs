@@ -1445,6 +1445,37 @@ fn end_position_utf16_surrogate_pair_on_last_line() {
     assert_eq!(pos, Position::new(0, 12));
 }
 
+#[test]
+fn fluent_method_hover_uses_the_instantiated_receiver() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("sdk.ts"),
+        r#"
+        interface Decoder<T> { min(n: number | { limit: number; metadata: unknown }): Decoder<T>; parse(input: unknown): T }
+        export declare function decoder<T>(example: T): Decoder<T>;
+    "#,
+    )
+    .unwrap();
+    let source = r#"import trusted { decoder } from "./sdk"
+export let read(input: string) -> string = {
+    let schema = decoder("example").min(2)
+    schema.parse(input)
+}"#;
+    let compiler = PackageCompiler::new(dir.path().to_owned());
+    let module = compiler
+        .analyse_parsed(
+            &dir.path().join("main.fl"),
+            Parser::new(source).parse_program().unwrap(),
+            |_| None,
+        )
+        .analysed;
+    assert!(module.diagnostics.is_empty(), "{:?}", module.diagnostics);
+    let (_, ty) =
+        find_enclosing_call_method_sig(&module.program, source.find("parse(").unwrap(), "parse")
+            .unwrap();
+    assert_eq!(ty, Type::String);
+}
+
 // ── Ambient cache fingerprint (#1431) ───────────────────────────
 
 /// Build a project dir with a tsconfig and an empty `node_modules`.

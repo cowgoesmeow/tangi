@@ -645,6 +645,8 @@ Rule of thumb:
 - `import { Name }` — type / trait / function / value (traits auto-activate impls)
 - `import { for Type }` — bring in `for Type { ... }` inherent extensions from the named source module
 
+With `bun add zod`, use `import trusted { z } from "zod"` and `let schema = z.object({ label: z.string().min(2) })`. The checker and LSP infer `schema.parse({ label: "Ada" }).label` as `string`. Trusted `parse` throws on invalid input. For nonthrowing validation use `schema.safeParse(input).success`.
+
 ## Exports
 
 ```floe
@@ -881,7 +883,7 @@ export let Card(props: CardProps) -> JSX.Element = {
 <ListBox.Item key="a">Alpha</ListBox.Item>
 ```
 
-Imported React 19 components: simple JSX props (including `ref`) and children are checked against TypeScript declarations. Spreads and local expressions can fall back to compatibility checks. Intrinsic event handlers support `event.preventDefault()`; use a typed TSX handler for element-specific `event.currentTarget`. Keep generic builders, middleware and schema objects in TS and expose concrete functions. Direct named calls in module initializers reject `any`/`unknown` results with E059; validate in the adapter.
+Imported React 19 components: simple JSX props (including `ref`) and children are checked against TypeScript declarations. Spreads and local expressions can fall back to compatibility checks. Intrinsic event handlers support `event.preventDefault()`; use a typed TSX handler for element-specific `event.currentTarget`. Direct calls, fluent methods and simple schema bindings use installed declarations. For unrepresentable result shapes or middleware, expose concrete TS functions. Direct named calls in module initializers reject `any`/`unknown` results with E059; validate in the adapter.
 
 You write `JSX.Element`. React 19 declares no global `JSX` namespace, so the
 compiler puts `import type { JSX } from "react";` at the top of every emitted

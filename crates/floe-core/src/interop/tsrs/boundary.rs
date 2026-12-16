@@ -10,7 +10,7 @@ use std::path::Path;
 use crate::diagnostic::Diagnostic;
 use crate::interop::{DtsExport, ObjectField, TsType, native::Project, packages};
 use crate::lexer::span::Span;
-use crate::parser::ast::{Arg, Expr, ExprId, ExprKind, ItemKind, Program};
+use crate::parser::ast::{Arg, ConstBinding, Expr, ExprId, ExprKind, ItemKind, Program};
 use crate::resolve::{ImportSource, ResolvedImports, TsconfigPaths, classify_import};
 use crate::walk::walk_item;
 
@@ -18,10 +18,11 @@ use super::TsrsResult;
 use super::probe_gen::{type_decl_to_ts, type_expr_to_ts};
 
 struct Call<'a> {
-    module: &'a str,
-    export: &'a str,
+    id: ExprId,
+    import: Option<(&'a str, &'a str)>,
+    args: &'a [Arg],
     callee: ExprId,
-    member: Option<String>,
+    member: Option<&'a str>,
     span: Span,
     end: usize,
 }
@@ -32,6 +33,41 @@ struct Plan<'a> {
     regions: Vec<(Range<usize>, Span)>,
     calls: Vec<Call<'a>>,
     nested: HashMap<ExprId, usize>,
+    reads: FieldReads<'a>,
+}
+
+#[derive(Default)]
+struct FieldReads<'a> {
+    bindings: Vec<(&'a str, Option<ExprId>)>,
+    method: Option<ExprId>,
+    by_source: HashMap<ExprId, Vec<&'a Expr>>,
+}
+
+impl<'a> FieldReads<'a> {
+    fn source(&self, expr: &Expr) -> ExprId {
+        if let ExprKind::Identifier(name) = &expr.kind
+            && let Some((_, id)) = self.bindings.iter().rev().find(|(n, _)| *n == name)
+        {
+            return id.unwrap_or(expr.id);
+        }
+        expr.id
+    }
+
+    fn observe(&mut self, expr: &'a Expr, names: &HashMap<ExprId, &'a str>) {
+        // Preorder visits the callee immediately after its call. A method
+        // invocation uses the selected signature instead of a field query.
+        if let ExprKind::Call { callee, .. } = &expr.kind {
+            self.method = Some(callee.id);
+        } else if let ExprKind::Member { object, .. } = &expr.kind
+            && self.method.take() != Some(expr.id)
+        {
+            let source = self.source(object);
+            self.by_source.entry(source).or_default().push(expr);
+        }
+        if let Some(name) = names.get(&expr.id) {
+            self.bindings.push((name, Some(self.source(expr))));
+        }
+    }
 }
 
 pub(super) fn resolve(
@@ -147,7 +183,6 @@ impl<'a> Plan<'a> {
             && matches!(decl.binding, crate::parser::ast::ConstBinding::Name(_))
             && matches!(decl.value.kind, ExprKind::Call { .. })
         {
-            self.source.push_str("{\n");
             return Some(Vec::new());
         }
         let ItemKind::Function(function) = item else {
@@ -183,12 +218,26 @@ impl<'a> Plan<'a> {
             };
             // Mapping an unconstrained T through $Present leaves a conditional type,
             // not the scoped type parameter selected by the original call.
-            let adapt = !generic && !matches!(arg.kind, ExprKind::Arrow { .. });
+            // Deep mapped types erase private members and widen literals in schema factories.
+            let mut needs_present = false;
+            let mut opaque = false;
+            crate::walk::walk_expr(arg, &mut |e| match e.kind {
+                ExprKind::Identifier(_) => needs_present = true,
+                ExprKind::Call { .. } | ExprKind::Arrow { .. } => opaque = true,
+                _ => {}
+            });
+            let adapt = !generic && needs_present && !opaque;
             let offset = self.source.len();
             if adapt {
                 self.source.push_str("$out(");
             }
-            render(&mut self.source, arg, scope, &mut self.nested)?;
+            render(
+                &mut self.source,
+                arg,
+                scope,
+                &mut self.nested,
+                &mut self.regions,
+            )?;
             self.regions.push((offset..self.source.len(), arg.span));
             if adapt {
                 self.source.push(')');
@@ -257,12 +306,114 @@ impl<'a> Plan<'a> {
         Some(bindings)
     }
 
-    fn collect_calls(&mut self, program: &Program, imports: &Imports<'a>) -> Option<()> {
+    // Only simple, lexically visible bindings can become receivers in a later query.
+    fn binding_names(item: &ItemKind) -> HashMap<ExprId, &str> {
+        fn binding(item: &ItemKind) -> Option<(ExprId, &str)> {
+            let ItemKind::Const(decl) = item else {
+                return None;
+            };
+            let ConstBinding::Name(name) = &decl.binding else {
+                return None;
+            };
+            decl.type_ann
+                .is_none()
+                .then_some((decl.value.id, name.as_str()))
+        }
+        if let ItemKind::Function(function) = item
+            && let ExprKind::Block(items) = &function.body.kind
+        {
+            return items.iter().filter_map(|s| binding(&s.kind)).collect();
+        }
+        binding(item).into_iter().collect()
+    }
+
+    fn render_call(
+        &mut self,
+        expr: &Expr,
+        name: Option<&str>,
+        scope: &[&str],
+        generic: bool,
+    ) -> Option<usize> {
+        // Preorder traversal: use the contextual signature already rendered by
+        // the enclosing call, including calls inside callbacks.
+        if let Some(end) = self.nested.remove(&expr.id) {
+            return Some(end);
+        }
+        let start = self.source.len();
+        if let Some(name) = name {
+            if scope.contains(&name) {
+                return None;
+            }
+            write!(self.source, "const {name} = ").ok()?;
+        } else {
+            write!(self.source, "const $result{} = ", expr.id.0).ok()?;
+        }
+        let args = match &expr.kind {
+            ExprKind::Call {
+                callee,
+                args,
+                type_args,
+            } => {
+                render(
+                    &mut self.source,
+                    callee,
+                    scope,
+                    &mut self.nested,
+                    &mut self.regions,
+                )?;
+                render_type_args(&mut self.source, type_args);
+                args
+            }
+            ExprKind::Construct {
+                type_name, args, ..
+            } => {
+                self.source.push_str(type_name);
+                args
+            }
+            _ => return None,
+        };
+        self.render_arguments(args, scope, generic)?;
+        self.regions.push((start..self.source.len(), expr.span));
+        Some(self.source.len() - 2)
+    }
+
+    fn call_parts(
+        expr: &'a Expr,
+        imports: &Imports<'_>,
+    ) -> Option<(&'a Expr, Option<&'a str>, &'a [Arg])> {
+        match &expr.kind {
+            ExprKind::Call { callee, args, .. } => match &callee.kind {
+                ExprKind::Member { object, field } => Some((object, Some(field), args)),
+                _ => Some((callee, None, args)),
+            },
+            ExprKind::Construct {
+                type_name,
+                spread: None,
+                args,
+                syntax: crate::parser::ast::ConstructSyntax::Paren,
+            } if imports.contains_key(type_name.as_str()) => Some((expr, None, args)),
+            _ => None,
+        }
+    }
+
+    fn collect_calls(&mut self, program: &'a Program, imports: &Imports<'a>) -> Option<()> {
         let mut references = HashSet::new();
         let mut unused: HashSet<_> = imports.keys().copied().collect();
-        let bindings = self.declare_module(program, imports)?;
+        let mut bindings = self.declare_module(program, imports)?;
+        let declared = bindings.len();
         for (index, item) in program.items.iter().enumerate() {
-            let generic = matches!(&item.kind, ItemKind::Function(f) if !f.type_params.is_empty());
+            let names = Self::binding_names(&item.kind);
+            let module_scope = matches!(item.kind, ItemKind::Const(_));
+            let inherited = bindings.len();
+            let inherited_reads = self.reads.bindings.len();
+            let generic = if let ItemKind::Function(f) = &item.kind {
+                self.reads
+                    .bindings
+                    .extend(f.params.iter().map(|p| (p.name.as_str(), None)));
+                !f.type_params.is_empty()
+            } else {
+                false
+            };
             let mut valid = true;
             let mut scope = None;
             walk_item(item, &mut |expr| {
@@ -276,71 +427,55 @@ impl<'a> Plan<'a> {
                 {
                     references.insert(expr.id);
                 }
-                let (binding, name, member, args, type_args) = match &expr.kind {
-                    ExprKind::Call {
-                        callee,
-                        args,
-                        type_args,
-                    } => {
-                        let (binding, member) = match &callee.kind {
-                            ExprKind::Member { object, field } => (object.as_ref(), Some(field)),
-                            _ => (callee.as_ref(), None),
-                        };
-                        let ExprKind::Identifier(name) = &binding.kind else {
-                            return;
-                        };
-                        (binding, name, member, args, type_args.as_slice())
-                    }
-                    ExprKind::Construct {
-                        type_name,
-                        spread: None,
-                        args,
-                        syntax: crate::parser::ast::ConstructSyntax::Paren,
-                    } if imports.contains_key(type_name.as_str()) => {
-                        references.insert(expr.id);
-                        (expr, type_name, None, args, &[][..])
-                    }
-                    _ => return,
-                };
-                let Some(&(module, export)) = imports.get(name.as_str()) else {
+                self.reads.observe(expr, &names);
+                let Some((binding, member, args)) = Self::call_parts(expr, imports) else {
                     return;
                 };
+                let root = if let ExprKind::Construct { type_name, .. } = &expr.kind {
+                    references.insert(expr.id);
+                    type_name.as_str()
+                } else if let Some(root) = call_root(binding) {
+                    root
+                } else {
+                    return;
+                };
+                let import = imports.get(root).copied();
+                if import.is_none() && !bindings[declared..].contains(&root) {
+                    return;
+                }
+                let direct = matches!(
+                    binding.kind,
+                    ExprKind::Identifier(_) | ExprKind::Construct { .. }
+                );
+                if direct && import.is_some() {
+                    unused.remove(root);
+                    references.insert(binding.id);
+                }
                 if scope.is_none() {
                     scope = self.open_scope(&item.kind, index, imports);
                     if let Some(locals) = &mut scope {
                         locals.extend_from_slice(&bindings);
                     }
                 }
-                let Some(scope) = &scope else {
+                let Some(scope) = &mut scope else {
                     valid = false;
                     return;
                 };
-                unused.remove(name.as_str());
-                // The visitor is preorder. Reuse an inner call's contextual signature
-                // rather than rendering it again outside its enclosing callback.
-                let end = if let Some(end) = self.nested.remove(&expr.id) {
-                    end
-                } else {
-                    let start = self.source.len();
-                    let _ = write!(self.source, "const $result{} = {name}", binding.id.0);
-                    if let Some(field) = member {
-                        self.source.push('.');
-                        self.source.push_str(field);
-                    }
-                    render_type_args(&mut self.source, type_args);
-                    if self.render_arguments(args, scope, generic).is_none() {
-                        valid = false;
-                        return;
-                    }
-                    let end = self.source.len() - 2;
-                    self.regions.push((start..self.source.len(), expr.span));
-                    end
+                let name = names.get(&expr.id).copied();
+                let Some(end) = self.render_call(expr, name, scope, generic) else {
+                    valid = false;
+                    return;
                 };
+                if let Some(name) = name {
+                    scope.push(name);
+                    bindings.push(name);
+                }
                 self.calls.push(Call {
-                    module,
-                    export,
+                    id: expr.id,
+                    import: if direct { import } else { None },
+                    args,
                     callee: binding.id,
-                    member: member.cloned(),
+                    member,
                     span: expr.span,
                     end,
                 });
@@ -348,18 +483,18 @@ impl<'a> Plan<'a> {
             if !valid {
                 return None;
             }
-            if scope.is_some() {
+            if !module_scope {
+                bindings.truncate(inherited);
+                self.reads.bindings.truncate(inherited_reads);
+            }
+            if scope.is_some() && !module_scope {
                 self.source.push_str("}\n");
             }
         }
-        if self.calls.is_empty()
-            || unused.iter().any(|name| !references_type(program, name))
-            || self.calls.len() != references.len()
-            || !self.calls.iter().all(|c| references.contains(&c.callee))
-        {
-            return None;
-        }
-        Some(())
+        (!self.calls.is_empty()
+            && unused.iter().all(|name| references_type(program, name))
+            && self.calls.iter().filter(|c| c.import.is_some()).count() == references.len())
+        .then_some(())
     }
 
     fn run(
@@ -397,30 +532,91 @@ impl<'a> Plan<'a> {
             return Ok(());
         }
         for call in &self.calls {
-            let ts_type = snapshot
-                .call_signature(call.end)
+            let (ts_type, returned) = snapshot
+                .call_signature(call.end, call.args)
                 .map_err(|e| (call.span, e))?;
+            if let TsType::Function { return_type, .. } = &ts_type {
+                self.resolve_reads(call.id, &returned, return_type, result)?;
+            }
             // Only project the requested namespace member, not the entire
             // package (which can be recursive or contain unrelated overloads).
-            let ts_type = if let Some(name) = &call.member {
+            let ts_type = if let Some(name) = call.member {
                 TsType::Object(vec![ObjectField {
-                    name: name.clone(),
+                    name: name.into(),
                     ty: ts_type,
                     optional: false,
                 }])
             } else {
                 ts_type
             };
-            let exports = result.exports.entry(call.module.into()).or_default();
-            if !exports.iter().any(|e| e.name == call.export) {
-                exports.push(DtsExport {
-                    name: call.export.into(),
-                    ts_type: ts_type.clone(),
-                });
+            if let Some((module, export)) = call.import {
+                let exports = result.exports.entry(module.into()).or_default();
+                if !exports.iter().any(|e| e.name == export) {
+                    exports.push(DtsExport {
+                        name: export.into(),
+                        ts_type: ts_type.clone(),
+                    });
+                }
             }
             result.calls.insert(call.callee, ts_type);
         }
         Ok(())
+    }
+
+    // Keep the full return type on the producer. Only the receiver occurrence
+    // gets a selected field, so separate reads cannot overwrite each other.
+    fn resolve_reads(
+        &self,
+        id: ExprId,
+        receiver: &crate::interop::native::ForeignType<'_>,
+        projected: &TsType,
+        result: &mut TsrsResult,
+    ) -> Result<(), (Span, String)> {
+        let Some(members) = self.reads.by_source.get(&id) else {
+            return Ok(());
+        };
+        let opaque = matches!(projected, TsType::Named(_));
+        for member in members {
+            let ExprKind::Member { object, field } = &member.kind else {
+                unreachable!()
+            };
+            if !(opaque
+                || matches!(projected, TsType::Object(_))
+                    && self.reads.by_source.contains_key(&member.id))
+            {
+                continue;
+            }
+            let selected = receiver
+                .lookup_property(field)
+                .map_err(|e| (member.span, e))?;
+            if let Some((ty, optional)) = selected {
+                let value = ty.project().map_err(|e| (member.span, e))?;
+                self.resolve_reads(member.id, &ty, &value, result)?;
+                if opaque {
+                    result.calls.insert(
+                        object.id,
+                        TsType::Object(vec![ObjectField {
+                            name: field.clone(),
+                            ty: value,
+                            optional,
+                        }]),
+                    );
+                }
+            } else if opaque {
+                // Let the checker report the usual missing-field diagnostic.
+                result.calls.insert(object.id, TsType::Object(Vec::new()));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn call_root(expr: &Expr) -> Option<&str> {
+    match &expr.kind {
+        ExprKind::Identifier(name) => Some(name),
+        ExprKind::Call { callee, .. } => call_root(callee),
+        ExprKind::Member { object, .. } => call_root(object),
+        _ => None,
     }
 }
 
@@ -462,6 +658,7 @@ fn render(
     expr: &Expr,
     scope: &[&str],
     nested: &mut HashMap<ExprId, usize>,
+    regions: &mut Vec<(Range<usize>, Span)>,
 ) -> Option<()> {
     match &expr.kind {
         ExprKind::Identifier(name) if scope.contains(&name.as_str()) => out.push_str(name),
@@ -482,7 +679,7 @@ fn render(
                 ExprKind::Call {
                     callee, type_args, ..
                 } => {
-                    render(out, callee, scope, nested)?;
+                    render(out, callee, scope, nested, regions)?;
                     render_type_args(out, type_args);
                 }
                 ExprKind::Construct { type_name, .. } if scope.contains(&type_name.as_str()) => {
@@ -494,7 +691,7 @@ fn render(
                     let [Arg::Positional(value)] = args.as_slice() else {
                         return None;
                     };
-                    return render(out, value, scope, nested);
+                    return render(out, value, scope, nested, regions);
                 }
                 _ => return None,
             }
@@ -503,7 +700,9 @@ fn render(
                 let Arg::Positional(arg) = arg else {
                     return None;
                 };
-                render(out, arg, scope, nested)?;
+                let start = out.len();
+                render(out, arg, scope, nested, regions)?;
+                regions.push((start..out.len(), arg.span));
                 out.push(',');
             }
             out.push(')');
@@ -513,21 +712,21 @@ fn render(
         ExprKind::String(s) => out.push_str(&serde_json::to_string(s).ok()?),
         ExprKind::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         ExprKind::Member { object, field } => {
-            render(out, object, scope, nested)?;
+            render(out, object, scope, nested, regions)?;
             out.push('.');
             out.push_str(field);
         }
         ExprKind::Binary { left, op, right } => {
             out.push('(');
-            render(out, left, scope, nested)?;
+            render(out, left, scope, nested, regions)?;
             write!(out, " {} ", crate::codegen::binop_str(*op)).ok()?;
-            render(out, right, scope, nested)?;
+            render(out, right, scope, nested, regions)?;
             out.push(')');
         }
         ExprKind::Array(elements) => {
             out.push('[');
             for e in elements {
-                render(out, e, scope, nested)?;
+                render(out, e, scope, nested, regions)?;
                 out.push(',');
             }
             out.push(']');
@@ -536,7 +735,7 @@ fn render(
             out.push('{');
             for (key, e) in fields {
                 write!(out, "{}:", serde_json::to_string(key).ok()?).ok()?;
-                render(out, e, scope, nested)?;
+                render(out, e, scope, nested, regions)?;
                 out.push(',');
             }
             out.push('}');
@@ -546,7 +745,7 @@ fn render(
             params,
             body,
         } => {
-            render_callback(out, params, body, scope, nested)?;
+            render_callback(out, params, body, scope, nested, regions)?;
         }
         _ => return None,
     }
@@ -559,6 +758,7 @@ fn render_callback(
     body: &Expr,
     scope: &[&str],
     nested: &mut HashMap<ExprId, usize>,
+    regions: &mut Vec<(Range<usize>, Span)>,
 ) -> Option<()> {
     let mut inner = scope.to_vec();
     out.push('(');
@@ -575,7 +775,7 @@ fn render_callback(
         out.push(',');
     }
     out.push_str(")=>{const $body = ");
-    render(out, body, &inner, nested)?;
+    render(out, body, &inner, nested, regions)?;
     out.push_str(";return $body;}");
     Some(())
 }

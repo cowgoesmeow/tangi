@@ -54,6 +54,116 @@ fn foreign_overload_failures_are_reported_on_floe_source() {
 }
 
 #[test]
+fn foreign_records_with_methods_keep_checked_fields() {
+    let sdk = r#"export interface Person { label: string; greet(): string }
+export function read(): Person {
+    return { label: "Ada", greet() { return this.label; } };
+}"#;
+    let source = r#"import trusted { read } from "./sdk"
+export let direct() -> string = { read().label }
+export let bound() -> string = {
+    let person = read()
+    person.label
+}
+export let greeting() -> string = { read().greet() }"#;
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(
+        run_checked(
+            dir.path(),
+            "import {direct,bound,greeting} from './main'; console.log(direct(),bound(),greeting());"
+        )
+        .trim(),
+        "Ada Ada Ada"
+    );
+    for (body, codes) in [
+        ("bad() = { read().missing }", &["E021", "E059"][..]),
+        ("bad() -> number = { read().label }", &["E001"]),
+    ] {
+        let invalid = format!("import trusted {{ read }} from \"./sdk\"\nexport let {body}");
+        let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
+        rejected(dir.path(), "main.fl", codes);
+    }
+}
+
+#[test]
+fn opaque_receivers_check_each_selected_field() {
+    let sdk = r#"export interface Person {
+    label: string; age: number; payload: unknown; next(): Person; child: Person
+}
+export function read(): Person {
+    return { label: "Ada", age: 37, payload: null, next() { return this }, get child() { return this } };
+}"#;
+    let source = r#"import trusted { read } from "./sdk"
+let person = read()
+export let direct() -> string = { read().label }
+export let age() -> number = { person.age }
+export let label() -> string = { person.label }
+export let nested() -> string = { person.child.label }
+export let chained() -> string = {
+    let local = read()
+    local.next().label
+}"#;
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(
+        run_checked(
+            dir.path(),
+            "import {direct,age,label,nested,chained} from './main'; console.log(direct(),age(),label(),nested(),chained());"
+        ).trim(),
+        "Ada 37 Ada Ada Ada"
+    );
+    for (body, codes) in [
+        ("read().missing", &["E021", "E059"][..]),
+        ("person.missing", &["E021", "E059"]),
+        ("read().payload", &["E059"]),
+        ("person.child.payload", &["E059"]),
+        ("let alias = person\n    alias.payload", &["E059"]),
+        ("let child = person.child\n    child.payload", &["E059"]),
+        ("person.next().payload", &["E059"]),
+    ] {
+        let invalid = format!("{source}\nexport let bad() = {{ {body} }}");
+        let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
+        rejected(dir.path(), "main.fl", codes);
+    }
+}
+
+#[test]
+fn fluent_generic_methods_keep_their_own_receiver_and_check_results() {
+    let sdk = r#"
+        interface Reader<T> { next(): Reader<T>; get(): T; unchecked(): unknown }
+        export function reader<T>(value: T): Reader<T> {
+            return { next() { return this }, get() { return value }, unchecked() { return value } };
+        }"#;
+    let source = r#"import trusted { reader } from "./sdk"
+let first = reader({ label: "Ada" }).next()
+export let label() -> string = { first.get().label }
+export let count() -> number = {
+    let other = reader(37)
+    other.next().get()
+}"#;
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(
+        run_checked(
+            dir.path(),
+            "import {label, count} from './main'; console.log(label(), count());"
+        )
+        .trim(),
+        "Ada 37"
+    );
+    for (replacement, codes) in [
+        ("first.get().wrong", &["E021", "E059"][..]),
+        ("first.missing()", &["TS2339"]),
+        ("first.unchecked()", &["E059"]),
+    ] {
+        let invalid = source.replace("first.get().label", replacement);
+        let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
+        rejected(dir.path(), "main.fl", codes);
+    }
+}
+
+#[test]
 fn foreign_any_is_not_an_unchecked_success() {
     let dir = fixture(&[
         (
