@@ -591,6 +591,15 @@ match RegExp.compile("^[a-z]+", "i") {
 // Standard import (Floe files)
 import { Todo, Filter } from "./types"
 
+// Relative TypeScript imports are also trusted by default: direct values, no catch.
+import { getPerson } from "./person"
+let person = getPerson()       // Person, NOT Result<Person, Error>
+let name = person.name         // declared field types are preserved
+// Do not match Ok/Err or use ? on a plain Person.
+// Validate local data explicitly; parse returns Result and supports match or ?.
+// parse<Person>(getPerson()) validates the value but does NOT catch getPerson throws.
+// Catch exceptions inside a typed TS adapter when needed; no extra import syntax.
+
 // npm imports — untrusted by default, auto-wrapped in Result<T, Error>
 import { fetchUser } from "some-lib"
 let user = fetchUser("id")     // Result<User, Error> — auto-wrapped
