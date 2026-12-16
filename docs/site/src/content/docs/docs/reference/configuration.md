@@ -2,6 +2,30 @@
 title: Configuration
 ---
 
+## Package defaults
+
+No Floe configuration file is required. From a package or one of its subdirectories, run `floe check`, `floe build`, `floe watch`, `floe check --watch` or `floe test`. Floe looks for the nearest enclosing `package.json`. Without one it uses the nearest `tsconfig.json` directory, then the current directory. Implicit discovery skips nested packages, symlinks, hidden directories, `target` and `node_modules`. Run a command in each workspace member you want to build.
+
+For a different layout, add an optional top-level object to `package.json`:
+
+```json
+{
+  "floe": { "source": "lib", "outDir": "generated", "emit": "js" }
+}
+```
+
+This builds `lib/index.fl` as `generated/lib/index.js` with declarations and a source map. The settings object is separate from the `floe` condition in package exports. A string-valued `floe` entry remains a package entry point.
+
+| Setting | Highest priority first |
+| --- | --- |
+| Input | Explicit path, `floe.source`, local `tsconfig.json` `compilerOptions.rootDir`, existing `src/`, package root |
+| Output | `--out-dir`, `floe.outDir`, `.floe/` |
+| Format | `--emit`, `floe.emit`, `ts` (or choose `js` for deployable ESM) |
+
+Package paths must stay inside the package and cannot contain `..`. The configured output cannot be the package root. With no input path, relative output flags and output layout use the package root. With an explicit input path, Floe uses the current directory for paths, output layout and settings; it can check a tree of packages this way. File-only modes (`--module-json`, `--emit-stdout`) still require an input and always produce TypeScript.
+
+Only a directly declared local `rootDir` selects sources. Shared configs still supply type information and aliases. TypeScript’s `outDir` and `noEmit` apply to `tsc` only. Restart watch to change the selected source, output or emit mode. Use `floe doctor` to inspect these choices without writing files.
+
 ## tsconfig.json
 
 Standalone and library projects use a strict NodeNext `tsconfig.json` for the TypeScript consumer. For React, `floe init` configures the app’s project (`tsconfig.app.json` for Vite, `tsconfig.json` for TanStack Start). The same settings apply with `--workspace`. For a single-config React app, the relevant settings are:

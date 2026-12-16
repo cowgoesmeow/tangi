@@ -4,7 +4,7 @@ mod tools;
 pub(super) use tools::{Target, add};
 mod entry;
 mod project;
-pub(super) use project::workspace;
+pub(super) use project::{enclosing_workspace, workspace, workspace_patterns};
 mod bundler;
 mod typescript;
 
