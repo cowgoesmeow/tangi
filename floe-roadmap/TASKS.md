@@ -1,6 +1,6 @@
 # Phase 9 tasks — Developer experience and ecosystem integration
 
-**35 · Build tool integrations is in [PR #7](https://github.com/cowgoesmeow/privfloe/pull/7).** Next: 36 · Watch and incremental builds. [Draft release #3](https://github.com/cowgoesmeow/privfloe/pull/3) · [Roadmap](README.md) · [Previous tasks](STABILIZATION.md)
+**36 · Watch and incremental builds is in [PR #8](https://github.com/cowgoesmeow/privfloe/pull/8).** Next: 37 · Editor experience. [Draft release #3](https://github.com/cowgoesmeow/privfloe/pull/3) · [Roadmap](README.md) · [Previous tasks](STABILIZATION.md)
 
 Each section is one PR against `dev`. Commands are proposed interfaces. Check items only after local verification; record the PR, revision, checks and any limitations under the section. Keep the existing [release checks](04-verification.md) green. Do not enable hosted CI.
 
@@ -80,7 +80,7 @@ Merged [PR #6](https://github.com/cowgoesmeow/privfloe/pull/6) into `dev` at `db
 - [x] Support `floe add` for Bun runtime/build, Vite, tsdown, Bunup and esbuild. Check whether compatible Rolldown hooks can be shared. Preserve existing config and support combined setups, dry runs and repeated installation.
 - [x] Test real dev and production paths, maps, diagnostics, dependency tracking, tree-shaking and typed library exports. Run installed packs outside the checkout. Avoid duplicate compilation and avoid bundling a compiler into deployed applications.
 
-[PR #7](https://github.com/cowgoesmeow/privfloe/pull/7) · `0c7cb24a`. [CLI usage](../docs/site/src/content/docs/docs/reference/cli.md#build-tools). tsdown shares Rolldown hooks; Bunup shares the native Bun plugin. Vite retains its HMR and linked-package resolution. Existing configs need static `defineConfig` objects. Bunup watches the entry directory. For typed libraries, bundle Floe’s prebuilt ESM and ship its declarations.
+[PR #7 → dev](https://github.com/cowgoesmeow/privfloe/pull/7) · merged at `8ac645a2`. [CLI usage](../docs/site/src/content/docs/docs/reference/cli.md#build-tools). tsdown shares Rolldown hooks; Bunup shares the native Bun plugin. Vite retains its HMR and linked-package resolution. Existing configs need static `defineConfig` objects. Bunup watches the entry directory. For typed libraries, bundle Floe’s prebuilt ESM and ship its declarations.
 
 Verified `bun run verify:tools` with both debug and installed release CLIs, six Linux tarballs, Vite workspace HMR, tsdown and Bunup watch rebuilds, strict installed consumers, 89 Rust tests, core and plugin checks, templates and example builds. Each generated source build compiled each module once and kept the compiler out of the bundle.
 
@@ -88,9 +88,13 @@ Verified `bun run verify:tools` with both debug and installed release CLIs, six 
 
 **P0 · Cover 33’s workspace graph and 35’s plugin paths.**
 
-- [ ] Support `floe watch src --emit js --out-dir dist` and `floe check src --watch` alongside TypeScript watch. Check-only mode writes no build artifacts.
-- [ ] Rebuild on sibling, declaration, config and lockfile changes. Keep last-good output on errors, prune deleted artifacts after success and update source maps and HMR.
-- [ ] Compare edited output and diagnostics to clean builds, including failure and recovery. Replay the [mixed graph profile](04-verification.md#performance-and-robustness) and investigate regressions.
+- [x] Support `floe watch src --emit js --out-dir dist` and `floe check src --watch` alongside TypeScript watch. Check-only mode writes no build artifacts.
+- [x] Rebuild on sibling, declaration, config and lockfile changes. Keep last-good output on errors, prune deleted artifacts after success and update source maps and HMR.
+- [x] Compare edited output and diagnostics to clean builds, including failure and recovery. Replay the [mixed graph profile](04-verification.md#performance-and-robustness) and investigate regressions.
+
+[PR #8 → dev](https://github.com/cowgoesmeow/privfloe/pull/8) · `d10dfcc2`. CLI watch rechecks the requested scope on disk changes and publishes only changed or missing artifacts. Check watch bypasses the disk cache. Verified 100 focused Rust tests, Clippy, formatting, three examples, `bun run verify:tools` and Vite HMR. With the built CLI on PATH, run `node integrations/vite-plugin/dependencies-smoke.ts` for declaration, metadata, map and error recovery checks.
+
+20 rounds on the same host, Linux ci, vs `8ac645a2`: warm query p50/p95 37.76/50.55 → 13.86/14.21 ms. The workspace resolver had replaced every snapshot; unchanged graphs now update the same query root. These are compiler times, not end-to-end watch latency. Cold 196/220 ms, export 190/237, delete 178/201, TS 192/214, config 191/202, lock 190/206. Peak 163,480 KiB including clean oracle. All clean comparisons matched.
 
 ## 37 Editor experience
 
