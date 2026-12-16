@@ -1,6 +1,6 @@
 # Phase 9 tasks — Developer experience and ecosystem integration
 
-**39 · Optional formatting and lint integration is in [PR #11](https://github.com/cowgoesmeow/privfloe/pull/11).** Next: 40 · Adoption and release gate. [Draft release #3](https://github.com/cowgoesmeow/privfloe/pull/3) · [Roadmap](README.md) · [Previous tasks](STABILIZATION.md)
+**40 · Adoption and release gate is in [PR #12](https://github.com/cowgoesmeow/privfloe/pull/12).** Next: review the candidate before deciding on [draft release #3](https://github.com/cowgoesmeow/privfloe/pull/3). [Roadmap](README.md) · [Previous tasks](STABILIZATION.md)
 
 Each section is one PR against `dev`. Commands are proposed interfaces. Check items only after local verification; record the PR, revision, checks and any limitations under the section. Keep the existing [release checks](04-verification.md) green. Do not enable hosted CI.
 
@@ -121,13 +121,21 @@ Verified `bun run verify:tools` with both debug and installed release CLIs, six 
 - [x] Offer composable scripts for `floe fmt`, `floe check`, Oxfmt and Oxlint. Keep Floe sources with Floe tools and TS/JS with the external tools. Exclude generated output.
 - [x] Test existing ignore rules, absent optional tools and repeated setup. No custom parser plugins required.
 
-[PR #11 → dev](https://github.com/cowgoesmeow/privfloe/pull/11) · `76835870`. Verified 38 focused Rust tests, strict Clippy, formatting and three example builds. Replayed setup without either tool, then ran Oxfmt 0.83.0 and Oxlint 1.98.0 against native ignores, generated files, linked dependencies and a deliberate lint error. Update script exclusions if `floe.outDir` changes.
+[PR #11 merged into dev](https://github.com/cowgoesmeow/privfloe/pull/11) · `fd19706d`. Verified 38 focused Rust tests, strict Clippy, formatting and three example builds. Replayed setup without either tool, then ran Oxfmt 0.83.0 and Oxlint 1.98.0 against native ignores, generated files, linked dependencies and a deliberate lint error. Update script exclusions if `floe.outDir` changes.
 
 ## 40 Adoption and release gate
 
 **P0 · Requires 31–36. Record any deferred P1/P2 work.**
 
-- [ ] Standalone Bun app: fresh install, run, test, build and deploy without repository tooling.
-- [ ] TanStack Start: React 19 routing, SSR, hydration, HMR, foreign types and production build.
-- [ ] Bun monorepo: source-first peer imports, incremental edits, typed exports, packed consumers and independent runtime execution.
-- [ ] Replay generated docs without manual fixes. Verify matched versions, notices, reproducible checksums, rollback and migration notes. Record failures as regression fixtures. Request separate approval before promoting `dev` to `main` or publishing.
+- [x] Standalone Bun app: fresh install, run, test, build and deploy without repository tooling.
+- [x] TanStack Start: React 19 routing, SSR, hydration, HMR, foreign types and production build.
+- [x] Bun monorepo: source-first peer imports, incremental edits, typed exports, packed consumers and independent runtime execution.
+- [x] Replay generated docs without manual fixes. Verify matched versions, notices, reproducible checksums, rollback and migration notes. Record failures as regression fixtures. Request separate approval before promoting `dev` to `main` or publishing.
+
+[PR #12 → dev](https://github.com/cowgoesmeow/privfloe/pull/12) · `4e2796d4` · `0.3.0-privfloe.1`. No P1/P2 tasks deferred. Promotion and publication require separate approval.
+
+On Linux x64 glibc with Rust 1.100.1, Bun 1.4.5 and Node 22.23.5, run `bun install --frozen-lockfile` then `bun run verify:adoption`. The networked gate checks six matched packs, licenses and notices, compares SHA-256 manifests across two packaging runs on the same host, then runs the template and React checks with the installed CLI. Standalone deployment with empty PATH, workspace peer edits and recovery, packed consumers and HTTP rollback passed on the supported runtimes. Formatting, strict Clippy, 28 focused Rust tests and three example builds passed.
+
+Follow the printed command to open the fresh TanStack project with the packed CLI. Verify the raw response for `/` includes **Floe count: 0**, a missing route returns 404, and clicking after hydration changes the counter to 1. Edit and restore the button text in `src/FloeCounter.fl`. React 19.3.1, Start 1.170.1 and Vite 8.4.4 updated both times without navigation (unchanged `performance.timeOrigin`); component state reset. Production SSR and strict consumer type rejection/recovery passed.
+
+Rollback check: built an exported numeric function with the installed 0.2 CLI, the 0.3 candidate and 0.2 again in fresh directories using the same frozen consumer lockfile. Both runtimes returned 42 each time and the restored JavaScript matched the original byte for byte. See [migration](../CHANGELOG.md#migration).

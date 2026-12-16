@@ -104,7 +104,7 @@ pub(super) fn init(
         ),
         Template::Standalone => (
             "standalone app",
-            "Run `bun install` here. After building, run `bun run start` to execute the app. For a reusable package, choose `--template library` instead.",
+            "Run `bun install` here. After building, run `bun run start` to execute the app. Deploy `package.json`, `main.mjs` and `dist/` together and run `bun main.mjs` or `node main.mjs`. For a reusable package, choose `--template library` instead.",
         ),
         Template::React | Template::Tanstack => unreachable!("framework generator"),
     };

@@ -7,13 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork candidate `0.3.0-privfloe.1`
+
+- Create standalone, library, React 19 and TanStack Start projects with `floe init`. Use `--workspace` inside a declared Bun workspace and install once at the root. Follow the generated `integration.md` for development and distribution.
+- Import linked Floe and TypeScript sources before build. Build producers before using their typed exports from plain TypeScript, Node or a packed consumer. For standalone deployment copy `package.json`, `main.mjs` and `dist/` together; the entry uses a package self-import.
+- Add Bun, Vite, esbuild, tsdown and Bunup integration without installing packages. Oxfmt and Oxlint scripts are optional. Watch mode, editor diagnostics and `floe doctor` share package-aware resolution.
+
+**Migration from 0.2:** Keep ABI 1. Upgrade the CLI, core and selected plugins together, including the new Rolldown plugin if used. Existing explicit paths still work. Pathless commands now select package sources; check `floe doctor` before relying on defaults. Reserve the object form of `package.json#floe` for `source`, `outDir` and `emit`; a string still identifies a linked entry. Preview starter edits with `floe add … --dry-run`. Keep the 0.2 application, packs and lockfile until the new build passes. Roll back the built application first, then restore the matching toolchain and lockfile in a fresh directory.
+
+Run `bun run verify:adoption` after a frozen install on Linux x64 glibc. It requires network access for the official generators. See the [adoption gate](floe-roadmap/TASKS.md#40-adoption-and-release-gate) for the browser checks.
+
 ### Checked TypeScript target
 
 - Oxc is now the sole checked TypeScript/TSX target for file builds, plugins and watch. It is the default; explicit `--backend oxc` remains accepted. The legacy backend is removed, with diagnostics rather than silent fallback for unsupported lowering.
 - Native Floe checking defines the public export surface. Embedded TSRS checks generated bodies and emits authoritative declarations instead of Oxc isolated declarations.
 - Bundler output retains inline expression source maps to Floe; deployment output composes JavaScript maps back to Floe. Watch retains the last successful artifacts on compilation failure.
 
-### Private fork candidate `0.2.0-privfloe.1`
+### Private fork release `0.2.0-privfloe.1`
 
 The supported scope is the [Floe subset and ABI 1](docs/spec/semantics.md), tested on a mixed Hono/SQLite service and an OpenAI streaming client. This is a private Linux x64 glibc build, not an upstream release. The CLI, core and Bun, Vite and esbuild plugins keep their `@floeorg/*` names for import compatibility. Use only the matching [local packs](docs/site/src/content/docs/docs/reference/cli.md#local-linux-packages), not registry versions.
 

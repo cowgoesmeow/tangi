@@ -45,7 +45,21 @@ try {
     run(root, "floe", "init", name, ...(name === "lib" ? ["--template", "library"] : []));
     run(dir, "bun", "install");
     replay(dir);
-    if (name === "my-project") assert.equal(run(dir, "bun", "run", "start"), "Hello, Floe!");
+    if (name === "my-project") {
+      assert.equal(run(dir, "bun", "run", "start"), "Hello, Floe!");
+      const deploy = join(root, "deploy");
+      mkdirSync(deploy);
+      for (const file of ["package.json", "main.mjs", "dist"]) {
+        cpSync(join(dir, file), join(deploy, file), { recursive: true });
+      }
+      rmSync(dir, { recursive: true });
+      for (const runtime of ["node", "bun"]) {
+        const result = Bun.spawnSync([Bun.which(runtime)!, "main.mjs"], { cwd: deploy, env: { PATH: "" } });
+        assert.equal(result.exitCode, 0, result.stderr.toString());
+        assert.equal(result.stdout.toString().trim(), "Hello, Floe!");
+      }
+      console.log("Verified standalone deployment on Node and Bun without source, dependencies or CLI");
+    }
   }
   const lib = join(root, "lib");
   const consumer = join(root, "external");
