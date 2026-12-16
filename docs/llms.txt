@@ -1057,7 +1057,7 @@ bun floe/bun-build.ts src/index.fl   # or bun floe/esbuild-build.ts src/index.fl
 # Publish: bundle the JS from floe build src --emit js, ship matching .d.ts; do not compile twice.
 # React apps: bun run floe:fmt / floe:check / floe:build / dev / build
 # TSX imports { FloeCounter } from "./FloeCounter.fl"; rootDirs: ["./src", "./.floe/src"]
-floe lsp                     # start language server (used by editors)
+floe lsp                     # editor server: linked imports, TS definitions/docs/signatures, UTF-16 ranges
 ```
 
 All file builds use the checked Oxc TypeScript/TSX target, without `@ts-nocheck`.

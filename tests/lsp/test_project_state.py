@@ -1,6 +1,8 @@
 """Each invalidation must publish a new answer for the unchanged importer."""
 
 import json
+import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -347,3 +349,38 @@ def test_workspace_watch_registration_includes_sibling_packages(request, tmp_pat
         ), watchers
     finally:
         client.shutdown()
+
+
+def test_unicode_diagnostics_agree_with_cli_and_recover_on_unsaved_edits(lsp, tmp_path, request):
+    path = tmp_path / "unicode.fl"
+    uri = path.as_uri()
+    bad = 'let result = ["𝄞", missing]\n'
+    path.write_text(bad)
+    binary = Path(request.config.getoption("--floe-bin")).resolve()
+    result = subprocess.run([binary, "check", path], cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 1
+    output = re.sub(r"\x1b\[[0-9;]*m", "", result.stderr)
+    diagnostics = open_and_diagnose(lsp, uri, bad).errors
+    error = next(d for d in diagnostics if "missing" in d["message"])
+    assert error["message"] in output
+    assert f"unicode.fl:1:{bad.index('missing') + 1}" in output
+    start = len(bad.split("missing")[0].encode("utf-16-le")) // 2
+    assert error["range"]["start"] == {"line": 0, "character": start}
+    for version, text, failed in [(2, 'let result = [', True), (3, 'let result = ["𝄞"]\n', False)]:
+        lsp.send("textDocument/didChange", {
+            "textDocument": {"uri": uri, "version": version},
+            "contentChanges": [{"text": text}],
+        }, notification=True)
+        assert bool(errors(lsp, uri)) == failed
+    assert path.read_text() == bad
+
+
+def test_import_definition_ignores_comments_prefixes_and_nested_bindings(lsp, tmp_path):
+    path = tmp_path / "dep.fl"
+    path.write_text('// export let value\nexport let valueExtra() -> number = {\n    let value = 2\n    value\n}\n' + GOOD)
+    uri = (tmp_path / "main.fl").as_uri()
+    assert not open_and_diagnose(lsp, uri, MAIN).errors
+    location = lsp.goto_definition(uri, 1, 33)["result"]
+    assert location["uri"] == path.as_uri()
+    assert location["range"] == {"start": {"line": 5, "character": 11},
+                                 "end": {"line": 5, "character": 16}}

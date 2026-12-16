@@ -1,0 +1,139 @@
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+
+use floe_core::parser::{
+    Parser,
+    ast::{ConstBinding, ItemKind, Program},
+};
+use floe_core::resolve::workspace;
+use tower_lsp::lsp_types::{
+    CompletionItem, CompletionItemKind, InsertTextFormat, Position, Range, TextEdit, Url,
+};
+
+pub(crate) fn auto_imports(
+    uri: &Url,
+    prefix: &str,
+    documents: &HashMap<Url, crate::Document>,
+) -> Vec<CompletionItem> {
+    let Ok(source) = uri.to_file_path() else {
+        return Vec::new();
+    };
+    let Some(manifest) = workspace::manifest(&source) else {
+        return Vec::new();
+    };
+    let Some(base) = source.parent() else {
+        return Vec::new();
+    };
+    let Some(package) = read_json(&manifest) else {
+        return Vec::new();
+    };
+    let mut dependencies = BTreeSet::new();
+    for section in [
+        "dependencies",
+        "devDependencies",
+        "peerDependencies",
+        "optionalDependencies",
+    ] {
+        if let Some(entries) = package.get(section).and_then(serde_json::Value::as_object) {
+            dependencies.extend(entries.keys());
+        }
+    }
+    let mut items = Vec::new();
+    for dependency in dependencies {
+        for (specifier, path) in workspace::linked_entries(base, dependency) {
+            let overlay = Url::from_file_path(&path)
+                .ok()
+                .and_then(|uri| documents.get(&uri))
+                .and_then(|doc| doc.typed_program.as_ref());
+            let names = overlay.map_or_else(|| disk_names(&path), exported_names);
+            for (name, kind) in names {
+                if name.starts_with(prefix) {
+                    items.push(import_item(name, kind, &specifier));
+                }
+            }
+        }
+    }
+    items
+}
+
+fn read_json(path: &Path) -> Option<serde_json::Value> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+}
+
+fn disk_names(path: &Path) -> Vec<(String, CompletionItemKind)> {
+    if matches!(
+        path.extension().and_then(|extension| extension.to_str()),
+        Some("ts" | "tsx")
+    ) {
+        return floe_core::interop::parse_dts_exports(path)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|export| export.name != "default")
+            .map(|export| {
+                let kind = if matches!(export.ts_type, floe_core::interop::TsType::Function { .. })
+                {
+                    CompletionItemKind::FUNCTION
+                } else {
+                    CompletionItemKind::CONSTANT
+                };
+                (export.name, kind)
+            })
+            .collect();
+    }
+    let Ok(source) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    exported_names(&Parser::parse_lossy(&source).0)
+}
+
+pub(crate) fn exported_names<T>(program: &Program<T>) -> Vec<(String, CompletionItemKind)> {
+    let mut names = Vec::new();
+    for item in &program.items {
+        match &item.kind {
+            ItemKind::Function(function) if function.exported => {
+                names.push((function.name.clone(), CompletionItemKind::FUNCTION))
+            }
+            ItemKind::TypeDecl(decl) if decl.exported => {
+                names.push((decl.name.clone(), CompletionItemKind::INTERFACE))
+            }
+            ItemKind::Const(decl) if decl.exported => {
+                let mut add =
+                    |name: &str| names.push((name.to_owned(), CompletionItemKind::CONSTANT));
+                match &decl.binding {
+                    ConstBinding::Name(name) => add(name),
+                    ConstBinding::Tuple(fields) => fields.iter().for_each(|field| add(field)),
+                    ConstBinding::Object(fields) => {
+                        fields.iter().for_each(|field| add(field.bound_name()))
+                    }
+                }
+            }
+            ItemKind::ReExport(decl) => names.extend(decl.specifiers.iter().map(|specifier| {
+                (
+                    specifier.alias.as_ref().unwrap_or(&specifier.name).clone(),
+                    CompletionItemKind::REFERENCE,
+                )
+            })),
+            _ => {}
+        }
+    }
+    names
+}
+
+pub(crate) fn import_item(
+    name: String,
+    kind: CompletionItemKind,
+    specifier: &str,
+) -> CompletionItem {
+    CompletionItem {
+        label: name.clone(),
+        kind: Some(kind),
+        detail: Some(format!("auto-import from {specifier}")),
+        insert_text_format: Some(InsertTextFormat::PLAIN_TEXT),
+        additional_text_edits: Some(vec![TextEdit {
+            range: Range::new(Position::new(0, 0), Position::new(0, 0)),
+            new_text: format!("import {{ {name} }} from \"{specifier}\"\n"),
+        }]),
+        insert_text: Some(name),
+        ..Default::default()
+    }
+}

@@ -1,6 +1,7 @@
 mod code_actions;
 mod completion;
 mod completions;
+mod foreign;
 mod goto_def;
 mod handlers;
 mod hover;
@@ -497,16 +498,16 @@ impl FloeLsp {
     }
 
     async fn update_document(&self, projects: &mut Projects, uri: Url, source: &str, version: i32) {
-        let (program, parse_diags, full_parse_ok) =
-            if let Ok(program) = Parser::new(source).parse_program() {
-                (program, Vec::new(), true)
-            } else {
-                // Full parse failed — use lossy parse to get a partial AST so
-                // we can still build a symbol index for completions/hover.
-                let (program, parse_errors) = Parser::parse_lossy(source);
-                let diags = floe_diag::from_parse_errors(&parse_errors);
-                (program, diags, false)
-            };
+        let (program, parse_diags, full_parse_ok) = match Parser::parse(source) {
+            Ok(program) => (program, Vec::new(), true),
+            // Keep the recovery tree for editor queries, but report the same
+            // parse errors as the CLI, not secondary errors from missing nodes.
+            Err(errors) => (
+                Parser::parse_lossy(source).0,
+                floe_diag::from_parse_errors(&errors),
+                false,
+            ),
+        };
 
         let mut project = None;
         let mut context = None;
@@ -576,8 +577,11 @@ impl FloeLsp {
         // Add imported for-block functions to the symbol index.
         index.add_imported_for_blocks(&analysed.resolved_imports);
 
-        let mut combined = parse_diags;
-        combined.extend(analysed.diagnostics);
+        let mut combined = if full_parse_ok {
+            analysed.diagnostics
+        } else {
+            parse_diags
+        };
         combined.extend(import_diags);
         let diagnostics = self.convert_diagnostics(source, &combined);
         let type_map = analysed.name_types;
@@ -925,64 +929,39 @@ impl FloeLsp {
         let resolved_path = Self::resolve_editor_import(documents, source_uri, specifier)?;
 
         let target_uri = Url::from_file_path(&resolved_path).ok()?;
-        let disk_content;
-        let file_content = if let Some(doc) = documents.get(&target_uri) {
-            if let Some(sym) = doc
-                .index
-                .find_by_name(symbol_name)
-                .into_iter()
-                .find(|sym| sym.import_source.is_none())
-            {
-                return Some(Location {
-                    uri: target_uri.clone(),
-                    range: offset_to_range(&doc.content, sym.start, sym.end),
-                });
-            }
+        if !resolved_path.extension().is_some_and(|ext| ext == "fl") {
+            return foreign::resolve_definition(documents, &resolved_path, symbol_name);
+        }
+        let disk;
+        let source = if let Some(doc) = documents.get(&target_uri) {
             &doc.content
         } else {
-            disk_content = std::fs::read_to_string(&resolved_path).ok()?;
-            &disk_content
+            disk = std::fs::read_to_string(&resolved_path).ok()?;
+            &disk
         };
-
-        // Search for the export line containing the symbol name
-        for (line_num, line) in file_content.lines().enumerate() {
-            let trimmed = line.trim();
-            // Match patterns like: export function symbolName, export const symbolName,
-            // export type symbolName, export interface symbolName, export declare ...
-            let is_export_of_symbol = trimmed.contains("export")
-                && (trimmed.contains(&format!("function {symbol_name}"))
-                    || trimmed.contains(&format!("const {symbol_name}"))
-                    || trimmed.contains(&format!("let {symbol_name}"))
-                    || trimmed.contains(&format!("type {symbol_name}"))
-                    || trimmed.contains(&format!("interface {symbol_name}"))
-                    || trimmed.contains(&format!("fn {symbol_name}")));
-
-            if is_export_of_symbol {
-                // Find the column where the symbol name starts on this line
-                let col = line.find(symbol_name).unwrap_or(0);
-                let pos = Position::new(line_num as u32, line[..col].encode_utf16().count() as u32);
-                let end_pos = Position::new(
-                    line_num as u32,
-                    pos.character + symbol_name.encode_utf16().count() as u32,
-                );
+        // Match a declaration token, not an export-looking comment, string
+        // or a longer name beginning with the same characters.
+        use floe_core::lexer::{Lexer, token::TokenKind};
+        let tokens = Lexer::new(source).tokenize();
+        for (index, pair) in tokens.windows(2).enumerate() {
+            let modifiers = &tokens[..index];
+            let exported = matches!(modifiers.last().map(|t| &t.kind), Some(TokenKind::Export))
+                || matches!(modifiers, [.., export, opaque] if export.kind == TokenKind::Export && opaque.kind == TokenKind::Opaque);
+            if exported
+                && matches!(
+                    pair[0].kind,
+                    TokenKind::Let | TokenKind::Type | TokenKind::Trait | TokenKind::Fn
+                )
+                && matches!(&pair[1].kind, TokenKind::Identifier(name) if name == symbol_name)
+            {
+                let span = pair[1].span;
                 return Some(Location {
                     uri: target_uri,
-                    range: Range {
-                        start: pos,
-                        end: end_pos,
-                    },
+                    range: offset_to_range(source, span.start, span.end),
                 });
             }
         }
-
-        // Fallback: jump to the top of the resolved file
-        Some(Location {
-            uri: target_uri,
-            range: Range {
-                start: Position::new(0, 0),
-                end: Position::new(0, 0),
-            },
-        })
+        None
     }
 
     /// Resolve an import path string to a Location at line 1 of the target file.

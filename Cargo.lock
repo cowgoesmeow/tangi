@@ -440,6 +440,10 @@ version = "0.2.0-privfloe.1"
 dependencies = [
  "floe-core",
  "insta",
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_parser",
+ "oxc_span",
  "serde_json",
  "tempfile",
  "tokio",

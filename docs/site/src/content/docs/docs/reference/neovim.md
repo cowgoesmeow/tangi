@@ -51,7 +51,7 @@ All options are optional:
 ```lua
 require("floe").setup({
   cmd = { "floe", "lsp" },              -- command that starts the LSP
-  root_markers = { "floe.toml", ".git" }, -- files used to locate the project root
+  root_markers = { "floe.toml", "bun.lock", "bun.lockb", ".git" },
   auto_install_parser = true,            -- run :TSInstall floe on first .fl open
   on_attach = nil,                       -- function(client, bufnr) for keymaps
   capabilities = nil,                    -- override LSP capabilities (e.g. nvim-cmp)
@@ -100,6 +100,22 @@ floe.nvim detects the parser on the runtime path and attaches tree-sitter highli
 ## Health check
 
 Run `:checkhealth floe` to verify your setup. It reports the status of the `floe` binary, filetype registration, highlight queries on the runtime path, and the tree-sitter parser.
+## Format on save
+
+
+Add this callback to `require("floe").setup({ ... })`. It waits for the Floe formatter before writing the buffer. Incomplete code stays untouched, and formatting preserves comments.
+
+```lua
+on_attach = function(client, buf)
+  vim.api.nvim_create_autocmd("BufWritePre", {
+    buffer = buf,
+    callback = function()
+      vim.lsp.buf.format({ bufnr = buf, id = client.id, async = false })
+    end,
+  })
+end,
+```
+
 
 ## Features
 
@@ -107,6 +123,7 @@ All LSP features work out of the box:
 
 - **Diagnostics** - inline errors and warnings
 - **Hover** (`K`) - type signatures and documentation
+- **Signature help** (`vim.lsp.buf.signature_help()`) - parameter hints for imported TypeScript functions
 - **Completions** (`<C-x><C-o>`) - symbols, keywords, pipe-aware autocomplete
 - **Go to Definition** (`gd`)
 - **Find References** (`gr`)
