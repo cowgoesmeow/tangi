@@ -1,6 +1,6 @@
 # Phase 9 tasks — Developer experience and ecosystem integration
 
-**36 · Watch and incremental builds is in [PR #8](https://github.com/cowgoesmeow/privfloe/pull/8).** Next: 37 · Editor experience. [Draft release #3](https://github.com/cowgoesmeow/privfloe/pull/3) · [Roadmap](README.md) · [Previous tasks](STABILIZATION.md)
+**37 · Editor experience is in [PR #9](https://github.com/cowgoesmeow/privfloe/pull/9).** Next: 38 · Project defaults and doctor. [Draft release #3](https://github.com/cowgoesmeow/privfloe/pull/3) · [Roadmap](README.md) · [Previous tasks](STABILIZATION.md)
 
 Each section is one PR against `dev`. Commands are proposed interfaces. Check items only after local verification; record the PR, revision, checks and any limitations under the section. Keep the existing [release checks](04-verification.md) green. Do not enable hosted CI.
 
@@ -92,7 +92,7 @@ Verified `bun run verify:tools` with both debug and installed release CLIs, six 
 - [x] Rebuild on sibling, declaration, config and lockfile changes. Keep last-good output on errors, prune deleted artifacts after success and update source maps and HMR.
 - [x] Compare edited output and diagnostics to clean builds, including failure and recovery. Replay the [mixed graph profile](04-verification.md#performance-and-robustness) and investigate regressions.
 
-[PR #8 → dev](https://github.com/cowgoesmeow/privfloe/pull/8) · `d10dfcc2`. CLI watch rechecks the requested scope on disk changes and publishes only changed or missing artifacts. Check watch bypasses the disk cache. Verified 100 focused Rust tests, Clippy, formatting, three examples, `bun run verify:tools` and Vite HMR. With the built CLI on PATH, run `node integrations/vite-plugin/dependencies-smoke.ts` for declaration, metadata, map and error recovery checks.
+[PR #8 merged into dev](https://github.com/cowgoesmeow/privfloe/pull/8) · `f04e5185`. CLI watch rechecks the requested scope on disk changes and publishes only changed or missing artifacts. Check watch bypasses the disk cache. Verified 100 focused Rust tests, Clippy, formatting, three examples, `bun run verify:tools` and Vite HMR. With the built CLI on PATH, run `node integrations/vite-plugin/dependencies-smoke.ts` for declaration, metadata, map and error recovery checks.
 
 20 rounds on the same host, Linux ci, vs `8ac645a2`: warm query p50/p95 37.76/50.55 → 13.86/14.21 ms. The workspace resolver had replaced every snapshot; unchanged graphs now update the same query root. These are compiler times, not end-to-end watch latency. Cold 196/220 ms, export 190/237, delete 178/201, TS 192/214, config 191/202, lock 190/206. Peak 163,480 KiB including clean oracle. All clean comparisons matched.
 
@@ -100,8 +100,10 @@ Verified `bun run verify:tools` with both debug and installed release CLIs, six 
 
 **P1 · Use the same graph as the CLI.**
 
-- [ ] Exercise cross-language definitions, workspace auto-imports, contextual completion, generic signatures, TS documentation hovers, JSX attributes, references and safe rename.
-- [ ] Verify diagnostic parity, Unicode ranges, unsaved edits, recovery and comment-preserving format-on-save in LSP fixtures and an editor smoke test.
+- [x] Exercise cross-language definitions, workspace auto-imports, contextual completion, generic signatures, TS documentation hovers, JSX attributes, references and safe rename.
+- [x] Verify diagnostic parity, Unicode ranges, unsaved edits, recovery and comment-preserving format-on-save in LSP fixtures and an editor smoke test.
+
+[PR #9 → dev](https://github.com/cowgoesmeow/privfloe/pull/9) · `afaba677`. Verified 378 LSP cases, 282 focused Rust tests including the linked TypeScript oracle, strict Clippy, formatting and three example builds. Replay with the built CLI on PATH: `nvim --headless -u NONE -i NONE -l scripts/verify-editor.lua`. Auto-imports enumerate concrete package exports, not wildcard subpaths. Rename follows open Floe buffers and refuses possible capture or changes to foreign exports.
 
 ## 38 Project defaults and doctor
 
