@@ -19,8 +19,15 @@ pub struct Project {
     source_fingerprint: Option<u64>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Check,
+    Declarations,
+}
+
 struct Revision {
     file: PathBuf,
+    purpose: Purpose,
     id: u64,
     project: u64,
     session: Arc<Session>,
@@ -71,6 +78,16 @@ fn request(session: &Session, method: &str, params: &Value) -> Result<Value, Str
 }
 
 impl Project {
+    pub(super) fn acquire<'a>(
+        slot: &'a mut Option<Self>,
+        root: &Path,
+    ) -> Result<&'a mut Self, String> {
+        match slot {
+            Some(project) => Ok(project),
+            None => Ok(slot.insert(Self::open(root)?)),
+        }
+    }
+
     pub fn open(root: &Path) -> Result<Self, String> {
         let root = root
             .canonicalize()
@@ -91,8 +108,8 @@ impl Project {
     }
 
     /// Canonical TypeScript inputs and manifests read by the latest query.
-    pub fn dependencies(&self) -> &[PathBuf] {
-        &self.dependencies
+    pub(super) fn take_dependencies(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.dependencies)
     }
 
     pub fn snapshot<'p>(
@@ -100,9 +117,18 @@ impl Project {
         file: &'p Path,
         source: &'p str,
     ) -> Result<Snapshot<'p>, String> {
+        self.revise(file, source, Purpose::Check)
+    }
+
+    fn revise<'p>(
+        &'p mut self,
+        file: &'p Path,
+        source: &'p str,
+        purpose: Purpose,
+    ) -> Result<Snapshot<'p>, String> {
         // Disk-backed source and manifest changes must not reuse an immutable VFS revision.
-        let graph = source_graph::SourceGraph::collect(file, source)?;
-        let fingerprint = graph.fingerprint()?;
+        let mut graph = source_graph::SourceGraph::collect(file, source)?;
+        let fingerprint = graph.fingerprint();
         if self
             .source_fingerprint
             .is_some_and(|previous| previous != fingerprint)
@@ -110,11 +136,14 @@ impl Project {
             *self = Self::open(&self.root)?;
         }
         self.source_fingerprint = Some(fingerprint);
-        self.dependencies.clone_from(&graph.dependencies);
+        self.dependencies = std::mem::take(&mut graph.dependencies);
         let config_path = self.root.join(".floe-query.json");
         // Only a query edit with the same root file and unchanged graph may
         // reuse the program. Disk changes above retire the whole TSRS session.
-        let previous = self.current.as_ref().filter(|old| old.file == file);
+        let previous = self
+            .current
+            .as_ref()
+            .filter(|old| old.file == file && old.purpose == purpose);
         let next = if let Some(old) = previous {
             request(
                 &self.session,
@@ -128,13 +157,24 @@ impl Project {
                 }),
             )?
         } else {
-            let mut config = json!({"files":[file],"include":[],"compilerOptions":{
-                "strict":true,"noEmit":true,"skipLibCheck":true,"noUnusedLocals":false,"noUnusedParameters":false,
-                "composite":false,"incremental":false
-            }});
+            let options = match purpose {
+                Purpose::Check => json!({
+                    "strict":true,"noEmit":true,"skipLibCheck":true,"noUnusedLocals":false,
+                    "noUnusedParameters":false,"composite":false,"incremental":false
+                }),
+                Purpose::Declarations => json!({
+                    "module":"esnext", "moduleResolution":"bundler", "target":"es2022",
+                    "jsx":"react-jsx", "strictNullChecks":true, "noImplicitAny":false,
+                    "declaration":true, "emitDeclarationOnly":true, "noEmit":false,
+                    "composite":false, "incremental":false, "skipLibCheck":true,
+                    "noEmitOnError":false, "rootDir":"/", "outDir":self.root.join(".floe-probe-out")
+                }),
+            };
+            let mut config = json!({"files":[file],"include":[]});
+            config["compilerOptions"] = options;
             if self.root.join("tsconfig.json").is_file() {
                 config["extends"] = json!("./tsconfig.json");
-            } else {
+            } else if purpose == Purpose::Check {
                 config["compilerOptions"]["module"] = json!("esnext");
                 config["compilerOptions"]["moduleResolution"] = json!("bundler");
                 config["compilerOptions"]["target"] = json!("es2022");
@@ -165,6 +205,7 @@ impl Project {
         };
         let mut revision = Revision {
             file: file.to_owned(),
+            purpose,
             session: Arc::clone(&self.session),
             id: number(&next, "snapshot")?,
             project: 0,
@@ -488,6 +529,25 @@ mod tests {
                 assert_eq!(errors[0].code, 2322);
             }
         }
+    }
+
+    #[test]
+    fn revised_declarations_follow_edits_and_retire_old_handles() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = Project::open(dir.path()).unwrap();
+        let sdk = dir.path().join("sdk.ts");
+        std::fs::write(&sdk, "export const n: number = 1;").unwrap();
+        let probe = "import { n } from './sdk'; export const value = n;";
+        let first = project.probe_declarations(dir.path(), probe).unwrap();
+        assert!(first.contains("value: number"), "{first}");
+        let old = project.current.as_ref().unwrap().id;
+        let edit = "import { n } from './sdk'; export const value = String(n);";
+        let second = project.probe_declarations(dir.path(), edit).unwrap();
+        assert!(second.contains("value: string"), "{second}");
+        assert!(project.session.snapshot_data(old).is_err());
+        std::fs::write(&sdk, "export const n: boolean = true;").unwrap();
+        let third = project.probe_declarations(dir.path(), probe).unwrap();
+        assert!(third.contains("value: boolean"), "{third}");
     }
 
     #[test]

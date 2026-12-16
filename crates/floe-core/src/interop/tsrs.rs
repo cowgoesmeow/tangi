@@ -64,8 +64,6 @@ pub struct TsrsResolver {
     project_dir: PathBuf,
     #[cfg(feature = "native")]
     native: Option<super::native::Project>,
-    #[cfg(feature = "native")]
-    dependencies: Vec<PathBuf>,
 }
 
 impl TsrsResolver {
@@ -77,8 +75,6 @@ impl TsrsResolver {
             project_dir: project_dir.to_path_buf(),
             #[cfg(feature = "native")]
             native: None,
-            #[cfg(feature = "native")]
-            dependencies: Vec::new(),
         }
     }
 
@@ -100,8 +96,8 @@ impl TsrsResolver {
                 source_dir,
                 tsconfig_paths,
             ) {
-                if let Some(native) = &self.native {
-                    result.dependencies = native.dependencies().to_vec();
+                if let Some(native) = &mut self.native {
+                    result.dependencies = native.take_dependencies();
                 }
                 return result;
             }
@@ -138,25 +134,30 @@ impl TsrsResolver {
                 &self.project_dir,
             );
 
-            let mut result =
-                match self.run_probe(program, resolved_imports, &ts_imports, source_dir) {
-                    Ok(exports) => exports,
-                    Err(message) => {
-                        let span = program
-                            .items
-                            .iter()
-                            .find(|item| matches!(item.kind, ItemKind::Import(_)))
-                            .map_or(program.span, |item| item.span);
-                        return TsrsResult {
-                            diagnostics: vec![
-                                crate::diagnostic::Diagnostic::error(message, span)
-                                    .with_code("E059"),
-                            ],
-                            missing_npm_packages,
-                            ..TsrsResult::default()
-                        };
-                    }
-                };
+            let mut dependencies = Vec::new();
+            let mut result = match self.run_probe(
+                program,
+                resolved_imports,
+                &ts_imports,
+                source_dir,
+                &mut dependencies,
+            ) {
+                Ok(exports) => exports,
+                Err(message) => {
+                    let span = program
+                        .items
+                        .iter()
+                        .find(|item| matches!(item.kind, ItemKind::Import(_)))
+                        .map_or(program.span, |item| item.span);
+                    return TsrsResult {
+                        diagnostics: vec![
+                            crate::diagnostic::Diagnostic::error(message, span).with_code("E059"),
+                        ],
+                        missing_npm_packages,
+                        ..TsrsResult::default()
+                    };
+                }
+            };
             self.enhance_import_types(&mut result, program, &ts_imports);
             // Collect generic type parameter defaults from every resolved
             // .d.ts source so the checker can pad partial type argument
@@ -166,6 +167,7 @@ impl TsrsResolver {
             TsrsResult {
                 diagnostics: boundary::jsx::check(
                     &self.project_dir,
+                    &mut self.native,
                     program,
                     resolved_imports,
                     source_dir,
@@ -174,7 +176,7 @@ impl TsrsResolver {
                 exports: result,
                 generic_param_defs,
                 missing_npm_packages,
-                dependencies: self.dependencies.clone(),
+                dependencies,
                 ..TsrsResult::default()
             }
         }
@@ -226,16 +228,16 @@ impl TsrsResolver {
         resolved_imports: &HashMap<String, crate::resolve::ResolvedImports>,
         ts_imports: &HashMap<String, PathBuf>,
         source_dir: &Path,
+        dependencies: &mut Vec<PathBuf>,
     ) -> Result<HashMap<String, Vec<DtsExport>>, String> {
-        self.dependencies.clear();
         let probe = generate_probe(program, resolved_imports, ts_imports);
         if probe.is_empty() {
             return Ok(HashMap::new());
         }
 
-        let (dts_content, dependencies) = super::native::Project::open(&self.project_dir)?
-            .probe_declarations(source_dir, probe)?;
-        self.dependencies = dependencies;
+        let project = super::native::Project::acquire(&mut self.native, &self.project_dir)?;
+        let dts_content = project.probe_declarations(source_dir, &probe)?;
+        *dependencies = project.take_dependencies();
 
         if std::env::var("FLOE_DEBUG_PROBE").is_ok() {
             eprintln!("[floe] DTS OUTPUT:\n{dts_content}");
