@@ -40,15 +40,38 @@ impl Inputs {
         paths: impl IntoIterator<Item = &'a PathBuf>,
     ) -> Result<()> {
         for path in paths {
-            if !path.starts_with(&self.project)
-                && let Some(dir) = path.ancestors().skip(1).find(|p| p.is_dir())
-                && !self.peers.contains(dir)
-            {
-                self.watcher.watch(dir, RecursiveMode::NonRecursive)?;
-                self.peers.insert(dir.to_owned());
+            if !path.starts_with(&self.project) {
+                self.watch_parent(path)?;
             }
         }
         Ok(())
+    }
+
+    fn watch_parent(&mut self, path: &Path) -> Result<()> {
+        if let Some(dir) = path.ancestors().skip(1).find(|p| p.is_dir())
+            && !self.peers.contains(dir)
+        {
+            self.watcher.watch(dir, RecursiveMode::NonRecursive)?;
+            self.peers.insert(dir.to_owned());
+        }
+        Ok(())
+    }
+
+    // A watch belongs to the old directory, even if a clean build has
+    // already recreated the same path by the end of the event batch.
+    fn detach_peer(&mut self, path: &Path, kind: notify::EventKind) -> Result<bool> {
+        use notify::EventKind::{Create, Modify, Remove};
+        use notify::event::ModifyKind::Name;
+
+        if !matches!(kind, Remove(_) | Modify(Name(_)) | Create(_)) || !self.peers.remove(path) {
+            return Ok(false);
+        }
+        // Some backends already removed the watch on deletion.
+        let _ = self.watcher.unwatch(path);
+        if !path.is_dir() {
+            self.watch_parent(path)?;
+        }
+        Ok(true)
     }
 }
 
@@ -102,8 +125,13 @@ pub(super) fn run(settings: &Project, mode: Mode) -> Result<()> {
                 Ok(event) => {
                     dirty |= event.need_rescan();
                     for path in event.paths {
+                        if inputs.detach_peer(&path, event.kind)? {
+                            seen.retain(|file, _| !file.starts_with(&path));
+                            dirty = true;
+                        }
                         if path
-                            .strip_prefix(&inputs.project)
+                            .strip_prefix(&source)
+                            .or_else(|_| path.strip_prefix(&inputs.project))
                             .unwrap_or_else(|_| Path::new(path.file_name().unwrap_or_default()))
                             .components()
                             .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))

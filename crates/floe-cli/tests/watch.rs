@@ -150,6 +150,16 @@ fn linked_source_edits_deletion_and_recovery_match_clean_builds() {
     watch.until("watch build failed");
     fs::write(&source, valid).unwrap();
     watch.rebuilt();
+    fs::remove_dir_all(lib.join("src")).unwrap();
+    watch.until("watch build failed");
+    fs::create_dir(lib.join("src")).unwrap();
+    fs::write(&source, valid).unwrap();
+    watch.rebuilt();
+    // Recovery alone might come from the parent directory's creation event.
+    fs::write(&source, r#"export let value() -> string = { "no" }"#).unwrap();
+    watch.until("watch build failed");
+    fs::write(&source, valid).unwrap();
+    watch.rebuilt();
     assert_clean(&app, "main.fl", ".floe", &["main.ts", "main.d.fl.ts"]);
 }
 
@@ -369,6 +379,33 @@ fn check_watch_tracks_external_inputs_and_recovers_without_writes() {
     fs::write(&declaration, valid).unwrap();
     watch.until("watch check complete");
     assert!(!app.join(".floe").exists());
+}
+
+#[test]
+fn selected_hidden_sources_receive_edits_in_build_and_check_watch() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join(".internal/src")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"floe":{"source":".internal/src"}}"#,
+    )
+    .unwrap();
+    let file = root.join(".internal/src/main.fl");
+    fs::write(&file, SOURCE).unwrap();
+    let build = Watch::with_args(root, &["watch"]);
+    fs::write(&file, EDITED).unwrap();
+    build.rebuilt();
+    let output = root.join(".floe/.internal/src/main.ts");
+    assert!(fs::read_to_string(output).unwrap().contains("done"));
+    drop(build);
+
+    let check = Watch::with_args(root, &["check", ".internal/src/main.fl", "--watch"]);
+    fs::write(&file, r#"export let value() -> number = { "wrong" }"#).unwrap();
+    check.until("watch check failed");
+    fs::write(&file, SOURCE).unwrap();
+    check.until("watch check complete");
 }
 
 #[test]
