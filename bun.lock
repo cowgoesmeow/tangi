@@ -85,6 +85,16 @@
         "vite": "^8.2.1",
       },
     },
+    "examples/stream-chat": {
+      "name": "floe-stream-chat",
+      "dependencies": {
+        "openai": "7.71.0",
+      },
+      "devDependencies": {
+        "@types/node": "^25.9.5",
+        "typescript": "^6.0.3",
+      },
+    },
     "examples/todo-app": {
       "name": "floe-todo-app",
       "dependencies": {
@@ -747,6 +757,8 @@
 
     "floe-store-ts": ["floe-store-ts@workspace:examples/store-ts"],
 
+    "floe-stream-chat": ["floe-stream-chat@workspace:examples/stream-chat"],
+
     "floe-todo-app": ["floe-todo-app@workspace:examples/todo-app"],
 
     "fontace": ["fontace@0.4.1", "", { "dependencies": { "fontkitten": "1.0.3" } }, "sha512-lDMvbAzSnHmbYMTEld5qdtvNH2/pWpICOqpean9IgC7vUbUJc3k+k5Dokp85CegamqQpFbXf0rAVkbzpyTA8aw=="],
@@ -1026,6 +1038,8 @@
     "oniguruma-parser": ["oniguruma-parser@0.12.2", "", {}, "sha512-6HVa5oIrgMC6aA6WF6XyyqbhRPJrKR02L20+2+zpDtO5QAzGHAUGw5TKQvwi5vctNnRHkJYmjAhRVQF2EKdTQw=="],
 
     "oniguruma-to-es": ["oniguruma-to-es@4.3.6", "", { "dependencies": { "oniguruma-parser": "0.12.2", "regex": "6.1.0", "regex-recursion": "6.0.2" } }, "sha512-csuQ9x3Yr0cEIs/Zgx/OEt9iBw9vqIunAPQkx19R/fiMq2oGVTgcMqO/V3Ybqefr1TBvosI6jU539ksaBULJyA=="],
+
+    "openai": ["openai@7.71.0", "", { "peerDependencies": { "@aws-sdk/credential-provider-node": ">=3.972.0 <4", "@smithy/hash-node": ">=4.3.0 <5", "@smithy/signature-v4": ">=5.4.0 <6", "google-auth-library": ">=9.15.1 <12", "undici": ">=5 <9", "ws": "^8.21.0", "zod": "^3.25 || ^4.0" }, "optionalPeers": ["@aws-sdk/credential-provider-node", "@smithy/hash-node", "@smithy/signature-v4", "google-auth-library", "undici", "ws", "zod"] }, "sha512-kvKhj1q0VhpW+hL4ABELLvOrneaWuBQ16gtj+BvjMwz7vSWneZIwoR1Dhah/eEM7wtt9UuoiD6+BoV3tJbG8CA=="],
 
     "p-limit": ["p-limit@7.3.1", "", { "dependencies": { "yocto-queue": "1.2.2" } }, "sha512-0trZaiG7Y7kN/Egy9a8j47t9osC0Tch4PaIWd9yGF6bvmlk7muExRvGNYb8sXBwEKMoNKsbNN9P8EefuQekE4Q=="],
 

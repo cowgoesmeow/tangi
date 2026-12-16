@@ -1,0 +1,18 @@
+{
+  "name": "floe-stream-chat",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "floe check src/ && floe build src/ && tsc --noEmit",
+    "build": "bun run check && floe build src/ --emit js --out-dir dist && bun build src/chat.ts --no-bundle --target=node --outdir dist/src",
+    "start": "node dist/src/chat.js",
+    "test": "bun run build && node --experimental-strip-types --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "openai": "7.71.0"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.5",
+    "typescript": "^6.0.3"
+  }
+}

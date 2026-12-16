@@ -15,7 +15,7 @@ work=$(mktemp -d)
 out=''
 trap 'rm -rf -- "$work"; if [[ -n $out ]]; then rm -rf -- "$out"; fi' EXIT
 
-for example in store todo-app hono-api; do
+for example in store todo-app hono-api stream-chat; do
   app="$root/examples/$example"
   mkdir -p "$app/.floe"
   out=$(mktemp -d "$app/.floe/typecheck.XXXXXXXX")

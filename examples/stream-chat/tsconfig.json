@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "lib": ["ES2022", "WebWorker"],
+    "types": ["node"],
+    "rootDirs": ["src", ".floe/src"]
+  },
+  "include": ["src/**/*.ts", "tests/**/*.ts"]
+}

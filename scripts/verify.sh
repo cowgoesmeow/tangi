@@ -31,7 +31,9 @@ verify() {
   echo 'Checking generated example bodies with strict TypeScript.'
   cargo build --locked --profile ci -p floe
   scripts/typecheck-emitted.sh "$CARGO_TARGET_DIR/ci/floe"
-  (cd examples/hono-api && PATH="$CARGO_TARGET_DIR/ci:$PATH" bun run test)
+  for app in hono-api stream-chat; do
+    (cd "examples/$app" && PATH="$CARGO_TARGET_DIR/ci:$PATH" bun run test)
+  done
 }
 
 mkdir -p target

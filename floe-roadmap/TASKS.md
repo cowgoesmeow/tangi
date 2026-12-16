@@ -254,7 +254,13 @@ Linux x86-64, Intel Core Ultra 9 285H, CPU 3, Rust 1.100.1 `ci` profile, Bun 1.4
 - Start with `TASK_DB=/path/to/tasks.sqlite bun run start` or `bun dist/src/server.js` (in memory by default). POST `{"title":"first"}` to `http://127.0.0.1:3000/tasks` and GET the returned Location.
 - For a clean rebuild or rollback, use a fresh checkout of the matching app and compiler revision. To leave Floe, save `.floe/src/{main,domain}.ts` after `bun run check`, put those files alongside the handwritten TypeScript in a clean copy of `src/` and run `tsc -p tsconfig.deploy.json`. The service and HTTP tests need no compiler at runtime.
 
+### Task 21 · Streaming SDK project
+
+- [x] **21 · Second project.** [Stream chat](../examples/stream-chat/src/chat.ts) uses OpenAI 7.71.0. The TypeScript adapter reads one SDK event at a time and returns a generic Result. [Floe](../examples/stream-chat/src/transcript.fl) accumulates text and decides when a reply is complete. Only a nonempty, normally finished reply reaches stdout.
+- Pin the compiler to `6bbf9919`. Install from the frozen Bun lock, put the compiler on PATH and run `bun run test` in `examples/stream-chat`. [Node and Bun tests](../examples/stream-chat/tests/chat.test.ts) drive the real SDK over loopback SSE without credentials or paid requests. For live use set `OPENAI_API_KEY` and optionally `OPENAI_BASE_URL` and `OPENAI_MODEL`, then run `bun run start "your prompt"`.
+- For a clean rebuild or rollback, use a fresh copy of the project and the pinned compiler. To migrate off Floe, copy `.floe/src/transcript.ts` alongside `src/{chat,sdk}.ts` in a clean source tree. Run `bun build src/chat.ts --target=node --packages=external --outdir dist/src` and `node --experimental-strip-types --test tests/*.test.ts`.
+- **Open checker gap:** `floe check` accepted `Result.mapErr` after awaiting a local generic `Promise<T>`. Project-local imports do not catch exceptions automatically. The [negative fixture](../scripts/test-typecheck-emitted.sh) requires strict TS to reject the invalid result access until Floe diagnoses it directly.
+
 ### Remaining Phase 7 tasks
 
-- [ ] **21 · Second project.** Exercise real async SDKs, streaming and generic results in an agent or data transformation project.
 - [ ] **22 · Release readiness.** Revisit the ABI and supported subset, demonstrate rollback, and complete the [release checklist](04-verification.md#personal-stable-release-checklist).

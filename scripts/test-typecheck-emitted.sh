@@ -9,7 +9,7 @@ cd "$project"
 mkdir scripts
 cp "$root/scripts/typecheck-emitted.sh" scripts/
 ln -s "$root/node_modules" node_modules
-for app in store todo-app hono-api; do
+for app in store todo-app hono-api stream-chat; do
   mkdir -p "examples/$app/src"
   echo '{"compilerOptions":{"strict":true,"types":[],"skipLibCheck":true}}' > "examples/$app/tsconfig.json"
   echo 'export let value() -> number = { 1 }' > "examples/$app/src/main.fl"
@@ -33,6 +33,29 @@ scripts/typecheck-emitted.sh "$floe"
 echo 'import { value } from "./main"; const n: string = value();' > examples/store/src/consumer.ts
 expect_failure 'TS2322'
 rm examples/store/src/consumer.ts
+
+# Local TS does not implicitly catch: awaiting Promise<T> cannot feed Result.mapErr.
+cat > examples/store/src/sdk.ts <<'TS'
+export type Feed<T> = AsyncIterator<T>;
+export async function readNext<T>(feed: Feed<T>): Promise<T> {
+  const item = await feed.next();
+  if (item.done) throw new Error("EOF");
+  return item.value;
+}
+TS
+cat > examples/store/src/chat.fl <<'FLOE'
+import { Feed, readNext } from "./sdk"
+type Delta = { text: string }
+let message(error: Error) -> string = { error.message }
+let text(delta: Delta) -> string = { delta.text }
+export async let advance(feed: Feed<Delta>) -> Result<string, string> = {
+    let delta = readNext(feed) |> Promise.await |> Result.mapErr(message)?
+    Ok(text(delta))
+}
+FLOE
+expect_failure 'TS2339'
+rm examples/store/src/{sdk.ts,chat.fl}
+
 # A config cannot turn off checking for the generated bodies.
 echo '{"compilerOptions":{"types":[],"skipLibCheck":true,"noUnusedParameters":true,"noCheck":true}}' > examples/store/tsconfig.json
 echo 'export let value(unused: number) -> number = { 1 }' > examples/store/src/main.fl
