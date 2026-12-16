@@ -16,6 +16,26 @@ import { clsx } from "clsx"
 
 Floe checks direct named calls and namespace methods against TypeScript declarations. Overloads and generic results are resolved separately at each call. npm imports are **untrusted by default**: calls are wrapped in `Result<T, Error>`. `trusted` changes error handling, not argument checking.
 
+A direct call can also initialize a module binding, such as `export let width = stringWidth("Floe")` after `import trusted { stringWidth } from "bun"`. If a function returns `any` or `unknown`, validate the value in TypeScript before exporting it to Floe. Adding `trusted` does not validate the return type.
+
+For APIs built around query builders, schemas or middleware, keep the generic object in TypeScript and export a function returning the data you need. For example, this adapter uses Zod without passing a schema object into Floe:
+
+```ts
+// sdk.ts
+import { z } from "zod";
+export function validCount(value: string) {
+  return z.coerce.number().int().nonnegative().safeParse(value).success;
+}
+```
+
+```floe
+import trusted { validCount } from "./sdk"
+
+export let accepts(value: string) -> boolean = { validCount(value) }
+```
+
+Here `safeParse` reports invalid input as data, so the adapter can return a boolean without throwing.
+
 ## A package that is not installed is an error
 
 For direct calls checked by the native TypeScript engine:
@@ -240,6 +260,10 @@ export let MyPage() -> JSX.Element = {
   </div>
 }
 ```
+
+For imported components with directly representable attributes and children, Floe checks React 19’s `ref` prop and children against the component’s TypeScript declaration. Errors point to the Floe attribute or child. Spreads and expressions that require local bindings can still use the compatibility checker. Keep a strict TypeScript consumer for your published API.
+
+Use `(event) -> event.preventDefault()` for common event operations. For element-specific access, export a typed handler from TSX (for example `MouseEventHandler<HTMLButtonElement>`) and pass it as `onClick={onButtonClick}`. Floe’s intrinsic `Event` does not model React’s element-specific `currentTarget`.
 
 ## Globals (browser and runtime APIs)
 

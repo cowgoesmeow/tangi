@@ -5,6 +5,7 @@
     "moduleResolution": "bundler",
     "strict": true,
     "skipLibCheck": true,
+    "allowArbitraryExtensions": true,
     "types": [],
     "rootDirs": [
       ".",
@@ -14,6 +15,7 @@
   },
   "files": [
     "sdk.ts",
+    "consumer.ts",
     ".floe/main.ts"
   ]
 }

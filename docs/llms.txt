@@ -864,6 +864,8 @@ export let Card(props: CardProps) -> JSX.Element = {
 <ListBox.Item key="a">Alpha</ListBox.Item>
 ```
 
+Imported React 19 components: simple JSX props (including `ref`) and children are checked against TypeScript declarations. Spreads and local expressions can fall back to compatibility checks. Intrinsic event handlers support `event.preventDefault()`; use a typed TSX handler for element-specific `event.currentTarget`. Keep generic builders, middleware and schema objects in TS and expose concrete functions. Direct named calls in module initializers reject `any`/`unknown` results with E059; validate in the adapter.
+
 You write `JSX.Element`. React 19 declares no global `JSX` namespace, so the
 compiler puts `import type { JSX } from "react";` at the top of every emitted
 file that names the type. The import is type-only and erases at build time.
