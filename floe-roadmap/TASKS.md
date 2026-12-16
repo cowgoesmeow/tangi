@@ -247,8 +247,14 @@ Linux x86-64, Intel Core Ultra 9 285H, CPU 3, Rust 1.100.1 `ci` profile, Bun 1.4
 - [x] **19 · Developer experience.** Base `fcf492e4`. [Formatter regressions](../crates/floe-core/src/formatter/tests.rs) cover #1570–1575, including comment placement, stable fixture formatting, test and collect bodies, assertions and object literals. Editor formatting requires stable, token-preserving output except for optional trailing commas. References and rename distinguish local bindings, explicit aliases and unrelated open files. Neovim uses the checkout's grammar.
 - 210 focused core tests, 124 LSP unit tests and 330 LSP integration tests passed. All three examples formatted, checked and built with zero strict TypeScript errors. Tree-sitter passed 68 corpus cases and parsed all 16 formatted example files. The VS Code extension compiled, 27 TextMate assertions passed, and Neovim loaded the parser, highlighted Floe and formatted a buffer through the language server.
 
+### Task 20 · Mixed backend
+
+- [x] **20 · Mixed backend.** [Hono API](../examples/hono-api/src/app.ts) on compiler revision `b2c351a2`. TypeScript handles HTTP and SQLite; [Floe](../examples/hono-api/src/domain.fl) parses unknown JSON values, propagates shape errors and validates trimmed titles. Local only, no authentication. No CI required.
+- From the pinned checkout, install with `bun install --frozen-lockfile` and put its built `target/ci/floe` on PATH. In `examples/hono-api` run `bun run test`. The [HTTP suite](../examples/hono-api/tests/server.test.ts) starts the same ESM build on Node and Bun with separate temporary databases. It covers malformed input, title boundaries, duplicate writes, missing tasks and persistence after restart. Node 22 reports its experimental SQLite warning.
+- Start with `TASK_DB=/path/to/tasks.sqlite bun run start` or `bun dist/src/server.js` (in memory by default). POST `{"title":"first"}` to `http://127.0.0.1:3000/tasks` and GET the returned Location.
+- For a clean rebuild or rollback, use a fresh checkout of the matching app and compiler revision. To leave Floe, save `.floe/src/{main,domain}.ts` after `bun run check`, put those files alongside the handwritten TypeScript in a clean copy of `src/` and run `tsc -p tsconfig.deploy.json`. The service and HTTP tests need no compiler at runtime.
+
 ### Remaining Phase 7 tasks
 
-- [ ] **20 · Mixed backend.** Hono routes and infrastructure in TypeScript; domain validation and error propagation in Floe.
 - [ ] **21 · Second project.** Exercise real async SDKs, streaming and generic results in an agent or data transformation project.
 - [ ] **22 · Release readiness.** Revisit the ABI and supported subset, demonstrate rollback, and complete the [release checklist](04-verification.md#personal-stable-release-checklist).

@@ -37,9 +37,11 @@
       "name": "floe-hono-api",
       "dependencies": {
         "@floeorg/hono": "workspace:*",
+        "@hono/node-server": "2.1.11",
         "hono": "^4.13.1",
       },
       "devDependencies": {
+        "@types/node": "^25.9.5",
         "typescript": "^6.0.3",
       },
     },
@@ -290,6 +292,8 @@
     "@floeorg/register": ["@floeorg/register@workspace:integrations/register"],
 
     "@floeorg/vite-plugin": ["@floeorg/vite-plugin@workspace:integrations/vite-plugin"],
+
+    "@hono/node-server": ["@hono/node-server@2.1.11", "", { "peerDependencies": { "hono": "^4 || ^5.0.0-0" } }, "sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog=="],
 
     "@img/colour": ["@img/colour@1.1.0", "", {}, "sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ=="],
 
