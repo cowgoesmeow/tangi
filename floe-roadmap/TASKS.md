@@ -1,23 +1,38 @@
 # Phase 9 tasks — Developer experience and ecosystem integration
 
-**Next: 31 · React 19 scaffolding.** No implementation started. [Roadmap and priorities](README.md) · [Previous tasks](STABILIZATION.md)
+**31 · React 19 scaffolding is in [PR #2](https://github.com/cowgoesmeow/privfloe/pull/2).** Next: 32 · Project and workspace templates. [Roadmap and priorities](README.md) · [Previous tasks](STABILIZATION.md)
 
 Each section is one PR against `dev`. Commands are proposed interfaces. Check items only after local verification; record the PR, revision, checks and any limitations under the section. Keep the existing [release checks](04-verification.md) green. Do not enable hosted CI.
 
 ## 31 React 19 scaffolding
 
-**P0 · First PR · No prerequisites.** Replace the obsolete React sample in [cmd_init](../crates/floe-cli/src/main.rs) without building a second framework scaffolder.
+**P0 · First PR · No prerequisites.** [Scaffolding](../crates/floe-cli/src/scaffold.rs) delegates to the official framework generators.
 
-- [ ] Define `floe init my-app --template react` and `--template tanstack`. Preserve `floe init [path]` with a documented, working default. Cover help, unknown templates and paths containing spaces.
-- [ ] Verify and pin compatible official Vite React TypeScript and TanStack Start generator versions and noninteractive flags. Invoke through Bun. Respect the requested directory, propagate failures and never run an install in an unrelated parent.
-- [ ] Add `floe add react` and `floe add tanstack` for existing projects using the same integration steps. Detect incompatible layouts before writing. Support `--dry-run` without writes or installs; a repeat run must not duplicate imports, dependencies, plugins or scripts.
-- [ ] Configure React 19, automatic JSX, strict TypeScript and the [Floe Vite plugin](../integrations/vite-plugin). Preserve existing plugins, aliases, routes and user components. Resolve matching fork packages without fetching upstream alpha versions.
-- [ ] Render a typed `.fl` component with a prop from a TSX entry or route. Include a working state update. Provide format, check, dev and production build commands. Do not overwrite an existing `src/main.fl`.
-- [ ] Add deterministic CLI regression tests for existing files, config conflicts, missing Bun, failed generator, dry run and rerun. Keep network-dependent generator smoke tests separate from unit tests.
-- [ ] From a clean directory, exercise both generators and both existing-app paths. Run Floe fmt/check/build, strict TypeScript and the framework production build. Verify the page, interaction and hot edit in a browser; check TanStack SSR and hydration. Confirm an invalid prop reports a useful diagnostic and recovery works.
-- [ ] Update CLI help, [CLI reference](../docs/site/src/content/docs/docs/reference/cli.md) and [LLM reference](../docs/llms.txt). Record tested generator versions and exact replay commands.
+- [x] Define `floe init my-app --template react` and `--template tanstack`. Preserve `floe init [path]` with a documented, working default. Cover help, unknown templates and paths containing spaces.
+- [x] Verify and pin compatible official Vite React TypeScript and TanStack Start generator versions and noninteractive flags. Invoke through Bun. Respect the requested directory, propagate failures and never run an install in an unrelated parent.
+- [x] Add `floe add react` and `floe add tanstack` for existing projects using the same integration steps. Detect incompatible layouts before writing. Support `--dry-run` without writes or installs; a repeat run must not duplicate imports, dependencies, plugins or scripts.
+- [x] Configure React 19, automatic JSX, strict TypeScript and the [Floe Vite plugin](../integrations/vite-plugin). Preserve existing plugins, aliases, routes and user components. Resolve matching fork packages without fetching upstream alpha versions.
+- [x] Render a typed `.fl` component with a prop from a TSX entry or route. Include a working state update. Provide format, check, dev and production build commands. Do not overwrite an existing `src/main.fl`.
+- [x] Add deterministic CLI regression tests for existing files, config conflicts, missing Bun, failed generator, dry run and rerun. Keep network-dependent generator smoke tests separate from unit tests.
+- [x] From a clean directory, exercise both generators and both existing-app paths. Run Floe fmt/check/build, strict TypeScript and the framework production build. Verify the page, interaction and hot edit in a browser; check TanStack SSR and hydration. Confirm an invalid prop reports a useful diagnostic and recovery works.
+- [x] Update CLI help, [CLI reference](../docs/site/src/content/docs/docs/reference/cli.md) and [LLM reference](../docs/llms.txt). Record tested generator versions and exact replay commands.
 
 **Exit:** a fresh user can reach a working React page without hand-editing generated files. No unrelated bundler generators or workspace resolver rewrite in this PR.
+
+**Verified at `887134f7`** · [PR #2 → dev](https://github.com/cowgoesmeow/privfloe/pull/2). Bun 1.4.5, `create-vite@9.4.1`, `@tanstack/cli@0.72.16`, React 19.3.1, Vite 8.4.4. CLI, foreign calls, project-state LSP, Clippy, formatting and three example apps passed. Replay from the repository root with an empty destination:
+
+```sh
+bun install --frozen-lockfile
+cargo build --locked -p floe
+export PATH="${CARGO_TARGET_DIR:-$PWD/target}/debug:$PATH"
+cargo test --locked -p floe --bin floe --test scaffold
+cargo test --locked -p floe --test build_interop foreign::
+python3 -m pytest tests/lsp/test_project_state.py --floe-bin="$(command -v floe)"
+apps=$(mktemp -d)
+bun scripts/verify-react.ts "$apps"
+```
+
+The networked script checks both new and existing starters, strict TS, production builds and TS2322 recovery. In each output directory run `bun run dev`. Open the printed URL, click **Floe count: 0** and expect **1**. Change the label text in `src/FloeCounter.fl`, save, then undo. All four pages updated automatically; the counter reset on hot edits. Both Start responses included the button before hydration (check with `curl -fsS http://localhost:3000/`). Existing apps must retain the supported starter layout described in the CLI reference.
 
 ## 32 Project and workspace templates
 
