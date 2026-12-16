@@ -73,18 +73,23 @@ pub(super) fn install(
     let Imports {
         define,
         react,
+        react_refresh,
         start,
         floe_import,
-    } = imports(program, &names, tool, plugin, starter)?;
+    } = imports(program, &names, tool, plugin)?;
+    if let Some(tanstack) = starter {
+        ensure!(react.is_some(), "expected an official Vite React plugin");
+        ensure!(
+            start.is_some() == tanstack,
+            "template does not match TanStack Start plugin configuration"
+        );
+    }
     let (position, plugins) = plugin_array(program, &names, define)?;
     ensure!(
         plugins.is_some() || starter.is_none(),
         "expected a static plugins array"
     );
     let floe_calls = validate_plugins(plugins, &names, react, start, floe_import)?;
-    if floe_import && floe_calls == 1 {
-        return Ok(source.to_owned());
-    }
 
     let newline = if source.contains("\r\n") {
         "\r\n"
@@ -92,6 +97,9 @@ pub(super) fn install(
         "\n"
     };
     let mut result = source.to_owned();
+    if react_refresh && let (Some(array), Some(name)) = (plugins, react) {
+        enable_refresh(&mut result, array, name);
+    }
     if floe_calls == 0 {
         if let Some(array) = plugins {
             result.insert_str(array.span.start as usize + 1, "floe(), ");
@@ -110,9 +118,45 @@ pub(super) fn install(
     Ok(result)
 }
 
+// Let the React plugin own registration and hook signatures. Never override a
+// custom filter, dynamic options, or the SWC plugin's different configuration.
+fn enable_refresh(result: &mut String, plugins: &ArrayExpression<'_>, name: &str) {
+    const FILTER: &str = r"include: /\.(?:[jt]sx?|fl)$/";
+    for element in &plugins.elements {
+        let ArrayExpressionElement::CallExpression(call) = element else {
+            continue;
+        };
+        if callee_name(call) != Some(name) {
+            continue;
+        }
+        match call.arguments.as_slice() {
+            [] => result.insert_str(call.span.end as usize - 1, &format!("{{ {FILTER} }}")),
+            [Argument::ObjectExpression(options)] => {
+                for item in &options.properties {
+                    let ObjectPropertyKind::ObjectProperty(prop) = item else {
+                        return;
+                    };
+                    if prop.computed
+                        || matches!(
+                            prop.key.static_name().as_deref(),
+                            Some("include" | "refreshInclude")
+                        )
+                    {
+                        return;
+                    }
+                }
+                result.insert_str(options.span.start as usize + 1, &format!(" {FILTER}, "));
+            }
+            _ => {}
+        }
+        return;
+    }
+}
+
 struct Imports<'a> {
     define: &'a str,
     react: Option<&'a str>,
+    react_refresh: bool,
     start: Option<&'a str>,
     floe_import: bool,
 }
@@ -122,9 +166,9 @@ fn imports<'a>(
     names: &Names,
     tool: &str,
     plugin: &str,
-    starter: Option<bool>,
 ) -> Result<Imports<'a>> {
     let mut define = None;
+    let mut react_refresh = false;
     let mut react = None;
     let mut start = None;
     let mut floe_import = false;
@@ -192,6 +236,7 @@ fn imports<'a>(
                 {
                     ensure!(react.is_none(), "duplicate React plugin import");
                     react = Some(spec.local.name.as_str());
+                    react_refresh = module == "@vitejs/plugin-react";
                 }
                 _ => {}
             }
@@ -199,13 +244,6 @@ fn imports<'a>(
     }
     let define =
         define.ok_or_else(|| anyhow::anyhow!("expected defineConfig imported from {tool}"))?;
-    if let Some(tanstack) = starter {
-        ensure!(react.is_some(), "expected an official Vite React plugin");
-        ensure!(
-            start.is_some() == tanstack,
-            "template does not match TanStack Start plugin configuration"
-        );
-    }
     for name in [Some(define), react, start].into_iter().flatten() {
         ensure!(
             name != "floe" && names.bindings.get(name) == Some(&1),
@@ -219,6 +257,7 @@ fn imports<'a>(
     Ok(Imports {
         define,
         react,
+        react_refresh,
         start,
         floe_import,
     })
@@ -373,7 +412,9 @@ mod tests {
                 result,
                 format!(
                     "import floe from './floe/vite.ts'\n{}",
-                    source.replacen("plugins: [", "plugins: [floe(), ", 1)
+                    source
+                        .replacen("plugins: [", "plugins: [floe(), ", 1)
+                        .replace("eact()", r"eact({ include: /\.(?:[jt]sx?|fl)$/ })")
                 )
             );
             assert_eq!(integrate(&result, tanstack).unwrap(), result);
@@ -398,11 +439,36 @@ mod tests {
     }
 
     #[test]
+    fn enables_refresh_in_existing_apps_without_overwriting_user_filters() {
+        let installed = format!(
+            "import floe from './floe/vite.ts'\n{}",
+            VITE.replace("[react()]", "[floe(), react({ jsxRuntime: 'automatic' })]")
+        );
+        let upgraded = integrate(&installed, false).unwrap();
+        assert!(upgraded.contains(r"include: /\.(?:[jt]sx?|fl)$/"));
+        assert!(upgraded.contains("jsxRuntime: 'automatic'"));
+        assert_eq!(integrate(&upgraded, false).unwrap(), upgraded);
+        for options in [
+            "{ include: /custom/ }",
+            "{ 'refreshInclude': /custom/ }",
+            "{ ...options }",
+            "options",
+        ] {
+            let custom = installed.replace("{ jsxRuntime: 'automatic' }", options);
+            assert_eq!(integrate(&custom, false).unwrap(), custom);
+        }
+    }
+
+    #[test]
     fn completes_existing_import_without_duplication() {
         let source = format!("import floe from './floe/vite.ts'\n{VITE}");
         assert_eq!(
             integrate(&source, false).unwrap(),
-            source.replacen("[react()]", "[floe(), react()]", 1)
+            source.replacen(
+                "[react()]",
+                r"[floe(), react({ include: /\.(?:[jt]sx?|fl)$/ })]",
+                1
+            )
         );
     }
 
