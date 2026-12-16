@@ -17,12 +17,14 @@ pub(super) struct ForeignSymbol {
     pub signature: String,
     pub documentation: String,
     pub parameters: Vec<String>,
+    pub literal_type: Option<&'static str>,
 }
 
 struct DeclarationInfo {
     selection: Span,
     signature: Span,
     parameters: Vec<String>,
+    literal_type: Option<&'static str>,
 }
 
 pub(super) fn resolve_definition(
@@ -151,22 +153,7 @@ fn resolve_path(
                 .find(|comment| comment.span.end <= stmt.span().start)
                 .and_then(|comment| jsdoc(content, comment.span, stmt.span().start))
                 .unwrap_or_default();
-            return Some(ForeignSymbol {
-                location: Location {
-                    uri,
-                    range: offset_to_range(
-                        content,
-                        info.selection.start as usize,
-                        info.selection.end as usize,
-                    ),
-                },
-                signature: slice(content, info.signature)
-                    .trim()
-                    .trim_end_matches(';')
-                    .to_owned(),
-                documentation,
-                parameters: info.parameters,
-            });
+            return Some(info.into_symbol(uri, content, documentation));
         }
     }
     for stmt in &parsed.program.body {
@@ -179,6 +166,28 @@ fn resolve_path(
         }
     }
     None
+}
+
+impl DeclarationInfo {
+    fn into_symbol(self, uri: Url, content: &str, documentation: String) -> ForeignSymbol {
+        ForeignSymbol {
+            location: Location {
+                uri,
+                range: offset_to_range(
+                    content,
+                    self.selection.start as usize,
+                    self.selection.end as usize,
+                ),
+            },
+            signature: slice(content, self.signature)
+                .trim()
+                .trim_end_matches(';')
+                .to_owned(),
+            documentation,
+            parameters: self.parameters,
+            literal_type: self.literal_type,
+        }
+    }
 }
 
 fn slice(source: &str, span: Span) -> &str {
@@ -210,6 +219,7 @@ fn function_info(function: &Function<'_>, source: &str) -> Option<DeclarationInf
                 .map_or(function.span.end, |body| body.span.start),
         ),
         parameters: parameters(&function.params, source),
+        literal_type: None,
     })
 }
 
@@ -231,6 +241,7 @@ fn declaration_info(decl: &Declaration<'_>, name: &str, source: &str) -> Option<
                         selection: id.span,
                         signature: binding.span,
                         parameters: Vec::new(),
+                        literal_type: None,
                     };
                     if let Some(expression) = &binding.init {
                         match expression {
@@ -245,9 +256,18 @@ fn declaration_info(decl: &Declaration<'_>, name: &str, source: &str) -> Option<
                                     .map_or(function.span.end, |body| body.span.start);
                                 info.parameters = parameters(&function.params, source);
                             }
-                            _ => {
-                                info.signature.end = expression.span().start;
+                            _ if binding.type_annotation.is_none() => {
+                                // The name map can hold the exported name rather than a
+                                // primitive type, especially for aliased imports.
+                                use oxc_ast::ast::Expression;
+                                info.literal_type = match expression {
+                                    Expression::NumericLiteral(_) => Some("number"),
+                                    Expression::BooleanLiteral(_) => Some("boolean"),
+                                    Expression::StringLiteral(_) => Some("string"),
+                                    _ => None,
+                                };
                             }
+                            _ => {}
                         }
                     }
                     return Some(info);
@@ -275,5 +295,6 @@ fn declaration_info(decl: &Declaration<'_>, name: &str, source: &str) -> Option<
         selection,
         signature,
         parameters: Vec::new(),
+        literal_type: None,
     })
 }

@@ -58,7 +58,7 @@ pub(super) fn artifacts(cwd: &Path, inputs: Vec<CompiledFile>, mode: Emit) -> Re
                 }
                 if !sources.contains_key(&path) {
                     let compiler = PackageCompiler::new(super::source_project(&file));
-                    let compiled = compile_checked(&compiler, rel, read_fl_file(&file)?)?;
+                    let compiled = compile_checked(&compiler, &file, read_fl_file(&file)?)?;
                     if compiled.has_jsx {
                         path.set_extension("tsx");
                     }

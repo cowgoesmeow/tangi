@@ -946,7 +946,7 @@ impl FloeLsp {
         for (index, pair) in tokens.windows(2).enumerate() {
             let modifiers = &tokens[..index];
             let exported = matches!(modifiers.last().map(|t| &t.kind), Some(TokenKind::Export))
-                || matches!(modifiers, [.., export, opaque] if export.kind == TokenKind::Export && opaque.kind == TokenKind::Opaque);
+                || matches!(modifiers, [.., export, modifier] if export.kind == TokenKind::Export && matches!(modifier.kind, TokenKind::Opaque | TokenKind::Async));
             if exported
                 && matches!(
                     pair[0].kind,

@@ -104,9 +104,13 @@ impl FloeLsp {
                 super::goto_def::imported_name(symbol, &doc.content),
             )
         {
+            let inferred_type = foreign
+                .literal_type
+                .map(|ty| format!("\n\n```floe\n{word}: {ty}\n```"))
+                .unwrap_or_default();
             return Ok(Some(markdown_hover(format!(
-                "```typescript\n{}\n```\n\n{}",
-                foreign.signature, foreign.documentation
+                "```typescript\n{}\n```{}\n\n{}",
+                foreign.signature, inferred_type, foreign.documentation
             ))));
         }
         // Resolve imported bindings against the live target buffer, not its disk snapshot.

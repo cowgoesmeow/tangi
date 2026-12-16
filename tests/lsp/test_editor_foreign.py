@@ -1,5 +1,7 @@
 """Structural TypeScript navigation and generic editor signatures."""
 
+import pytest
+
 from .conftest import at, def_locations, hover_text, open_doc
 
 
@@ -101,3 +103,28 @@ def test_generic_default_export_through_named_reexport(lsp, tmp_path):
     text = hover_text(lsp.hover(uri, *at(source, 'local', nth=1)))
     assert 'original<T>(value: T): T' in text
     assert 'Default identity.' in text
+
+
+@pytest.mark.parametrize("literal, inferred", [("42", "number"), ("true", "boolean"), ('"one"', "string")])
+def test_constant_hover_preserves_initializer_and_inferred_type(lsp, tmp_path, literal, inferred):
+    target = tmp_path / "foreign.ts"
+    target.write_text(f"/** Current count. */\nexport const count = {literal};\n")
+    source = 'import { count as total } from "./foreign"\nlet value = total\n'
+    uri = (tmp_path / "main.fl").as_uri()
+    open_doc(lsp, uri, source)
+    for occurrence in (0, 1):
+        text = hover_text(lsp.hover(uri, *at(source, "total", nth=occurrence)))
+        assert f"count = {literal}" in text
+        assert f"total: {inferred}" in text
+        assert "Current count." in text
+
+
+def test_annotated_constant_hover_preserves_type_and_value(lsp, tmp_path):
+    target = tmp_path / "foreign.ts"
+    target.write_text('export const label: string = "ready";\n')
+    source = 'import { label } from "./foreign"\nlet value = label\n'
+    uri = (tmp_path / "main.fl").as_uri()
+    open_doc(lsp, uri, source)
+    text = hover_text(lsp.hover(uri, *at(source, "label", nth=1)))
+    assert 'label: string = "ready"' in text
+    assert "label: string" in text

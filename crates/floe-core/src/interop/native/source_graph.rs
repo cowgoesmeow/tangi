@@ -205,9 +205,16 @@ impl SourceGraph {
                     self.map_request(file, module, &projected)?;
                 }
             } else {
+                // JSX extension substitution selects .tsx before .ts, preserving
+                // the resolved source identity without a TypeScript-only import.
+                let extension = if projected.extension().is_some_and(|ext| ext == "tsx") {
+                    "jsx"
+                } else {
+                    "js"
+                };
                 replacements.push((
                     literal.span,
-                    serde_json::to_string(&projected.with_extension("js"))
+                    serde_json::to_string(&projected.with_extension(extension))
                         .map_err(|e| e.to_string())?,
                 ));
             }
@@ -320,6 +327,67 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn transitive_alias_preserves_same_stem_tsx_public_type() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        std::fs::write(
+            dir.join("tsconfig.json"),
+            r#"{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","jsx":"preserve","baseUrl":".","paths":{"@entry":["./index.ts"],"@view":["./view.tsx"]}}}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("index.ts"), "export {value} from './bridge';").unwrap();
+        std::fs::write(dir.join("bridge.ts"), "export {value} from '@view';").unwrap();
+        std::fs::write(
+            dir.join("view.ts"),
+            "export function value(input: number): number { return input; }",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("view.tsx"),
+            "export function value(input: string): string { return input; }",
+        )
+        .unwrap();
+        let file = dir.join("query.ts");
+        let source = "import {value} from '@entry'; const result: string = value('tsx');";
+        let graph = SourceGraph::collect(&file, source).unwrap();
+        let bridge = dir.join("bridge.ts").canonicalize().unwrap();
+        let view = dir.join("view.tsx").canonicalize().unwrap();
+        assert_eq!(
+            graph.files[bridge.to_str().unwrap()],
+            json!(format!(
+                "export {{value}} from {};",
+                serde_json::to_string(&view.with_extension("jsx")).unwrap()
+            ))
+        );
+        assert!(graph.dependencies.contains(&view));
+        assert!(
+            !graph
+                .dependencies
+                .contains(&dir.join("view.ts").canonicalize().unwrap())
+        );
+        let mut project = super::super::Project::open(dir).unwrap();
+        let snapshot = project.snapshot(&file, source).unwrap();
+        assert!(snapshot.diagnostics().unwrap().is_empty());
+        // Check the rewritten transitive import itself, not just the query:
+        // explicit .tsx imports would report TS5097 here.
+        let bridge_problems = snapshot
+            .query("getSemanticDiagnostics", json!({"files":[bridge]}))
+            .unwrap();
+        assert!(
+            bridge_problems.is_null() || bridge_problems.as_array().is_some_and(Vec::is_empty),
+            "{bridge_problems}"
+        );
+        drop(snapshot);
+        let problems = project
+            .snapshot(&file, "import {value} from '@entry'; value(123);")
+            .unwrap()
+            .diagnostics()
+            .unwrap();
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].code, 2345);
+    }
 
     #[test]
     fn follows_relative_tsx_reexports_and_refreshes_dependencies() {
