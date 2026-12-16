@@ -1,10 +1,12 @@
 //! Delegate framework files to official generators. Plan every integration edit
 //! before touching an existing project, including on a dry run.
+mod tools;
+pub(super) use tools::{Target, add};
 mod entry;
 mod project;
 pub(super) use project::workspace;
+mod bundler;
 mod typescript;
-mod vite;
 
 use std::fs;
 use std::io::ErrorKind;
@@ -149,7 +151,12 @@ fn framework(
     let staging = tempfile::tempdir_in(parent)?;
     bun(staging.path(), args)?;
     let app = staging.path().join(name);
-    integrate(&app, template, false, Some(layout))?;
+    let mut plan = Plan {
+        root: &app,
+        writes: Vec::new(),
+    };
+    integrate(&mut plan, template, Some(layout))?;
+    plan.apply(false)?;
     if layout == Layout::Independent {
         bun(&app, &["install"])?;
     }
@@ -169,10 +176,6 @@ fn framework(
     }
     println!("Created {}. {next}", target.display());
     Ok(())
-}
-
-pub(super) fn add(template: Framework, dry_run: bool) -> Result<()> {
-    integrate(Path::new("."), template, dry_run, None)
 }
 
 fn package(source: &str, fresh: Option<Layout>) -> Result<String> {
@@ -258,6 +261,7 @@ impl Plan<'_> {
 
     fn create(&mut self, file: &str, contents: &str) -> Result<()> {
         let path = self.root.join(file);
+        ensure!(!path.is_symlink(), "refusing to follow symlink: {file}");
         match fs::read_to_string(&path) {
             Ok(text) if text == contents => (),
             Ok(_) => bail!("refusing to overwrite {file}"),
@@ -270,12 +274,9 @@ impl Plan<'_> {
     }
 }
 
-fn integrate(root: &Path, template: Framework, dry_run: bool, fresh: Option<Layout>) -> Result<()> {
+fn integrate(plan: &mut Plan<'_>, template: Framework, fresh: Option<Layout>) -> Result<()> {
+    let root = plan.root;
     let tanstack = matches!(template, Framework::Tanstack);
-    let mut plan = Plan {
-        root,
-        writes: Vec::new(),
-    };
     let config = if root.join("tsconfig.app.json").exists() {
         "tsconfig.app.json"
     } else {
@@ -309,7 +310,7 @@ fn integrate(root: &Path, template: Framework, dry_run: bool, fresh: Option<Layo
         "expected floe/ directory"
     );
     plan.edit("package.json", |s| package(s, fresh))?;
-    plan.edit("vite.config.ts", |s| vite::integrate(s, tanstack))?;
+    plan.edit("vite.config.ts", |s| bundler::integrate(s, tanstack))?;
     plan.edit(config, typescript::integrate)?;
     plan.edit(app, |s| entry::integrate(s, tanstack))?;
     plan.create("src/FloeCounter.fl", COUNTER)?;
@@ -332,7 +333,7 @@ fn integrate(root: &Path, template: Framework, dry_run: bool, fresh: Option<Layo
     if let Some(layout) = fresh {
         plan.create("integration.md", &project::react_guide(tanstack, layout))?;
     }
-    plan.apply(dry_run)
+    Ok(())
 }
 
 impl Plan<'_> {

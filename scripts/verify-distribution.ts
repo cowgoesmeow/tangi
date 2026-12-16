@@ -77,6 +77,8 @@ try {
     workspaces: ["packages/*"], dependencies: { "@example/scale": "workspace:*" },
     devDependencies: { "@floeorg/cli": local("cli"), "@floeorg/core": local("core"), "@floeorg/bun-plugin": local("bun-plugin"),
       "@floeorg/vite-plugin": local("vite-plugin"), "@floeorg/esbuild-plugin": local("esbuild-plugin"),
+      "@floeorg/rolldown-plugin": local("rolldown-plugin"),
+      rolldown: "link:" + join(repo, "node_modules/rolldown"),
       // Only peer tools are linked. The Floe packages themselves must install
       // from tarballs; reuse the repository lock for the entire peer graph.
       vite: "link:" + join(repo, "node_modules/vite"), esbuild: "link:" + join(repo, "node_modules/esbuild") },
@@ -86,7 +88,7 @@ try {
   assert.equal(run(app, "floe", "--version"), "floe " + version);
   assert.equal(run(app, bun, "x", "--no-install", "floe", "--version"), "floe " + version);
   assert.match(readFileSync(join(app, "node_modules/@floeorg/cli/THIRD-PARTY-NOTICES"), "utf8"), /tsrs_api v7\./);
-  for (const name of ["cli", "core", "bun-plugin", "vite-plugin", "esbuild-plugin"]) {
+  for (const name of ["cli", "core", "bun-plugin", "vite-plugin", "esbuild-plugin", "rolldown-plugin"]) {
     const path = "node_modules/@floeorg/" + name;
     const manifest = json(app, path + "/package.json");
     assert.equal(manifest.name, "@floeorg/" + name);
@@ -104,16 +106,23 @@ try {
     import { build as vite } from "vite";
     import { build as esbuild } from "esbuild";
     import vitePlugin from "@floeorg/vite-plugin";
+    import { rolldown } from "rolldown";
+    import rolldownPlugin from "@floeorg/rolldown-plugin";
     import esbuildPlugin from "@floeorg/esbuild-plugin";
     await vite({configFile:false, logLevel:"error", plugins:[vitePlugin()], build:{lib:{entry:"src/main.fl",formats:["es"],fileName:()=>"vite.mjs"}}});
     await esbuild({entryPoints:["src/main.fl"], bundle:true, plugins:[esbuildPlugin()], format:"esm", outfile:"dist/esbuild.mjs"});
-    for (const file of ["vite", "esbuild"]) console.log((await import("./dist/"+file+".mjs")).answer());
+    const bundle = await rolldown({ input:"src/main.fl", plugins:[rolldownPlugin()] });
+    try { await bundle.write({ file:"dist/rolldown.mjs", format:"es", sourcemap:true }); }
+    finally { await bundle.close(); }
+    for (const file of ["vite", "esbuild", "rolldown"]) console.log((await import("./dist/"+file+".mjs")).answer());
   `);
-  assert.equal(run(app, node, "bundle.mjs"), "42\n42");
-  for (const name of ["bun-plugin", "vite-plugin"]) {
+  assert.equal(run(app, node, "bundle.mjs"), "42\n42\n42");
+  for (const name of ["bun-plugin", "vite-plugin", "rolldown-plugin"]) {
     execFileSync(bun, ["run", "smoke.ts"], { cwd: join(repo, "integrations", name), stdio: "inherit",
-      env: { ...process.env, PATH: join(app, "node_modules/.bin") + ":" + process.env.PATH }, timeout: 45_000 });
+      env: { ...process.env, FLOE_COMPILER: cli, PATH: join(app, "node_modules/.bin") + ":" + process.env.PATH }, timeout: 45_000 });
   }
+  execFileSync(bun, ["scripts/verify-tools.ts"], { cwd: repo, stdio: "inherit",
+    env: { ...process.env, FLOE: cli }, timeout: 90_000 });
   assert(!existsSync(join(app, ".floe")), "imports must not publish files");
   run(scale, bun, "pm", "pack", "--filename", scalePack);
   // Only the ancestor config defines this alias. Package resolution alone

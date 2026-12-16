@@ -16,6 +16,7 @@
     "verify:backends": "bun run scripts/verify-backends.ts",
     "verify:performance": "timeout 60s bun run scripts/verify-performance.ts",
     "verify:packages": "bun run experiments/tsrs-interop/fixtures/verify.ts",
+    "verify:tools": "bun run scripts/verify-tools.ts",
     "dist:pack": "bun run scripts/pack-linux.ts",
     "dist:verify": "bun run dist:pack && bun run scripts/verify-distribution.ts && bun run scripts/verify-standalone.ts",
     "build:plugin": "bun run --filter @floeorg/vite-plugin build",
@@ -26,8 +27,13 @@
     "clean": "rm -rf node_modules {integrations/*,examples/*,docs/site,editors/vscode}/{node_modules,dist,out}"
   },
   "devDependencies": {
+    "bunup": "0.16.32",
     "dequal": "2.0.3",
+    "esbuild": "0.28.2",
+    "rolldown": "1.4.0",
+    "tsdown": "0.23.9",
     "typescript": "6.0.3",
+    "vite": "8.4.2",
     "vscode-jsonrpc": "8.2.0"
   },
   "trustedDependencies": [

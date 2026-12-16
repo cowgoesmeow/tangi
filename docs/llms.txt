@@ -1047,6 +1047,12 @@ floe init my-app --template react     # previous default: Vite React 19, install
 floe init my-app --template tanstack  # TanStack Start
 floe add react --dry-run     # preview in an existing starter; no installs or writes
 floe add tanstack            # or floe add react; current app, no install
+floe add bun bun-build vite tsdown bunup esbuild --dry-run  # choose any subset; omit --dry-run to apply
+# Install chosen peers with Bun. Configs use static defineConfig objects. No package scripts changed.
+bun --preload ./floe/preload.ts ./src/index.fl
+bun floe/bun-build.ts src/index.fl   # or bun floe/esbuild-build.ts src/index.fl
+# bun run vite build | bun run tsdown | bun run bunup. tsdown uses Rolldown; Bunup uses Bun.
+# Publish: bundle the JS from floe build src --emit js, ship matching .d.ts; do not compile twice.
 # React apps: bun run floe:fmt / floe:check / floe:build / dev / build
 # TSX imports { FloeCounter } from "./FloeCounter.fl"; rootDirs: ["./src", "./.floe/src"]
 floe lsp                     # start language server (used by editors)

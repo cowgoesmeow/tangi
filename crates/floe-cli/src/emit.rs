@@ -115,6 +115,7 @@ pub(super) fn bundler_imports(
     file: &Path,
     code: &mut String,
     compiler: &PackageCompiler,
+    resolve_imports: bool,
 ) -> Result<BTreeMap<String, PathBuf>> {
     use floe_core::resolve::{ImportSource, classify_import, classify_source};
     let mut resolutions = BTreeMap::new();
@@ -125,7 +126,13 @@ pub(super) fn bundler_imports(
                 .map_err(anyhow::Error::msg)?
                 && !target.to_string_lossy().ends_with(".d.ts")
             {
-                resolutions.insert(name.to_owned(), target.canonicalize()?);
+                let target = target.canonicalize()?;
+                if resolve_imports {
+                    return Ok(Some(
+                        target.to_str().context("non-UTF-8 import path")?.to_owned(),
+                    ));
+                }
+                resolutions.insert(name.to_owned(), target);
             }
             return Ok(None);
         }

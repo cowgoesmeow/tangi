@@ -1,7 +1,7 @@
 {
   "name": "@floeorg/esbuild-plugin",
   "version": "0.2.0-privfloe.1",
-  "description": "esbuild plugin for Floe - resolves and compiles .fl imports for wrangler, Bun, tsup, and raw esbuild",
+  "description": "Compile Floe imports with esbuild, wrangler and tsup",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -18,7 +18,6 @@
     "esbuild",
     "esbuild-plugin",
     "wrangler",
-    "bun",
     "tsup"
   ],
   "license": "MIT",
