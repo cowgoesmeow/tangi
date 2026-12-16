@@ -64,18 +64,18 @@ fn prebuilt_esm_is_a_strict_typescript_and_source_free_node_and_bun_library() {
     let dir = project();
     let root = dir.path();
     success(build_js(root));
-    let outputs = files(&root.join("dist/src"));
+    let outputs = files(&root.join("dist"));
     for module in ["nested/main", "math", "foreign/scale", "foreign/values"] {
         for extension in ["js", "js.map", "d.ts"] {
             let name = PathBuf::from(format!("{module}.{extension}"));
             assert!(outputs.contains_key(&name), "missing {}", name.display());
         }
-        let js = fs::read_to_string(root.join(format!("dist/src/{module}.js"))).unwrap();
-        let dts = fs::read_to_string(root.join(format!("dist/src/{module}.d.ts"))).unwrap();
+        let js = fs::read_to_string(root.join(format!("dist/{module}.js"))).unwrap();
+        let dts = fs::read_to_string(root.join(format!("dist/{module}.d.ts"))).unwrap();
         assert!(!js.contains("@ts-nocheck") && !dts.contains("@ts-nocheck"));
         assert!(js.contains("sourceMappingURL="), "{module}: {js}");
         let map = SourceMap::from_json_string(
-            &fs::read_to_string(root.join(format!("dist/src/{module}.js.map"))).unwrap(),
+            &fs::read_to_string(root.join(format!("dist/{module}.js.map"))).unwrap(),
         )
         .expect("valid JavaScript source map");
         assert!(map.get_tokens().next().is_some(), "empty map for {module}");
@@ -88,10 +88,10 @@ fn prebuilt_esm_is_a_strict_typescript_and_source_free_node_and_bun_library() {
         let name = path.to_string_lossy();
         !name.ends_with(".fl") && (!name.ends_with(".ts") || name.ends_with(".d.ts"))
     }));
-    let main = fs::read_to_string(root.join("dist/src/nested/main.js")).unwrap();
+    let main = fs::read_to_string(root.join("dist/nested/main.js")).unwrap();
     assert!(main.contains("../math.js"), "{main}");
     assert!(main.contains("../foreign/scale.js"), "{main}");
-    let foreign = fs::read_to_string(root.join("dist/src/foreign/scale.js")).unwrap();
+    let foreign = fs::read_to_string(root.join("dist/foreign/scale.js")).unwrap();
     assert!(foreign.contains("./values.js"), "{foreign}");
 
     // Only the published artifacts remain when the independent consumer checks
@@ -99,7 +99,7 @@ fn prebuilt_esm_is_a_strict_typescript_and_source_free_node_and_bun_library() {
     fs::remove_dir_all(root.join("src")).unwrap();
     fs::write(
         root.join("driver.ts"),
-        "import { compute } from './dist/src/nested/main.js';\nconst result: number = compute(20);\n// @ts-expect-error declarations must reject an invalid argument\ncompute('wrong');\n// @ts-expect-error declarations must preserve the return type\nconst invalid: string = compute(1);\nconsole.log(result);\n",
+        "import { compute } from './dist/nested/main.js';\nconst result: number = compute(20);\n// @ts-expect-error declarations must reject an invalid argument\ncompute('wrong');\n// @ts-expect-error declarations must preserve the return type\nconst invalid: string = compute(1);\nconsole.log(result);\n",
     )
     .unwrap();
     fs::write(
@@ -147,7 +147,7 @@ fn js_directory_build_is_deterministic_prunes_deleted_modules_and_publishes_atom
     success(build_js(root));
     let published = files(&root.join("dist"));
     for extension in ["js", "js.map", "d.ts"] {
-        let path = PathBuf::from(format!("src/nested/obsolete.{extension}"));
+        let path = PathBuf::from(format!("nested/obsolete.{extension}"));
         assert!(first.contains_key(&path));
         assert!(!published.contains_key(&path), "stale {}", path.display());
     }
@@ -250,7 +250,7 @@ fn deployed_oxc_stack_points_to_the_floe_expression() {
             "--enable-source-maps",
             "--input-type=module",
             "-e",
-            "import { crash } from './.floe/src/crash.js'; crash()",
+            "import { crash } from './.floe/crash.js'; crash()",
         ])
         .output()
         .unwrap();
@@ -259,4 +259,45 @@ fn deployed_oxc_stack_points_to_the_floe_expression() {
         !run.status.success() && trace.contains("crash.fl:3:5"),
         "{trace}"
     );
+}
+
+#[test]
+fn transitive_foreign_dependency_cannot_escape_the_js_output_root() {
+    let dir = project();
+    let root = dir.path();
+    success(build_js(root));
+    let published = files(&root.join("dist"));
+    fs::create_dir(root.join("shared")).unwrap();
+    fs::write(
+        root.join("shared/factor.ts"),
+        "export const factor: number = 3;\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/foreign/values.ts"),
+        "export { factor } from '../../shared/factor.js';\n",
+    )
+    .unwrap();
+    let failed = build_js(root);
+    assert!(!failed.status.success(), "{failed:?}");
+    assert_eq!(files(&root.join("dist")), published);
+    success(
+        Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root)
+            .args([
+                "build",
+                "src",
+                "--emit",
+                "js",
+                "--root-dir",
+                ".",
+                "--out-dir",
+                "wide",
+            ])
+            .output()
+            .unwrap(),
+    );
+    assert!(root.join("wide/src/nested/main.js").is_file());
+    assert!(root.join("wide/shared/factor.js").is_file());
+    assert!(root.join("wide/shared/factor.d.ts").is_file());
 }

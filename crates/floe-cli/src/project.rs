@@ -19,11 +19,53 @@ pub(super) struct Project {
     pub tsconfig: Option<PathBuf>,
     pub config: Option<Value>,
     pub implicit: bool,
+    /// Project-relative directory omitted from published paths, not compiler inputs.
+    pub prefix: PathBuf,
 }
 
 impl Project {
     pub fn load() -> Result<Self> {
         Self::resolve(None, None, None)
+    }
+
+    pub fn build(
+        path: Option<PathBuf>,
+        out_dir: Option<PathBuf>,
+        emit: Option<Emit>,
+        root_dir: Option<PathBuf>,
+    ) -> Result<Self> {
+        let mut project = Self::resolve(path, out_dir, emit)?;
+        if root_dir.is_none() && project.emit == Emit::Ts {
+            return Ok(project);
+        }
+        let source = project
+            .source
+            .canonicalize()
+            .with_context(|| format!("{} does not exist", project.source.display()))?;
+        let base = match root_dir {
+            Some(dir) => project
+                .root
+                .join(&dir)
+                .canonicalize()
+                .with_context(|| format!("invalid --root-dir {}", dir.display()))?,
+            None if source.is_file() => {
+                source.parent().context("missing source parent")?.to_owned()
+            }
+            None => source.clone(),
+        };
+        ensure!(
+            base.is_dir(),
+            "--root-dir must be a directory: {}",
+            base.display()
+        );
+        ensure!(
+            source.starts_with(&base),
+            "{} is outside --root-dir {}",
+            source.display(),
+            base.display()
+        );
+        project.prefix = crate::source_relative_to_cwd(&base, &project.root)?.to_owned();
+        Ok(project)
     }
 
     pub fn resolve(
@@ -33,8 +75,7 @@ impl Project {
     ) -> Result<Self> {
         let cwd = current_working_dir()?;
         let implicit = path.is_none();
-        // Explicit paths keep their historical cwd-relative artifact layout,
-        // including builds spanning multiple packages.
+        // Explicit inputs resolve against the invocation directory, even across packages.
         let root = if implicit {
             cwd.ancestors()
                 .find(|dir| dir.join("package.json").is_file())
@@ -127,6 +168,7 @@ impl Project {
             source,
             output,
             emit,
+            prefix: PathBuf::new(),
             manifest,
             tsconfig,
             config,

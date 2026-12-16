@@ -8,7 +8,7 @@ import { createInterface } from "node:readline";
 import { test } from "node:test";
 
 async function withServer(runtime: string, database: string, run: (base: string) => Promise<void>) {
-  const child = spawn(runtime, ["dist/src/server.js"], {
+  const child = spawn(runtime, ["dist/server.js"], {
     env: { ...process.env, PORT: "0", TASK_DB: database },
     stdio: ["ignore", "pipe", "inherit"],
     timeout: 10000,

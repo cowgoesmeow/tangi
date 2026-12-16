@@ -14,11 +14,11 @@ bun run build
 node --experimental-strip-types test/consumer.ts
 ```
 
-Use Node 22.6+ for the TypeScript smoke test. Both runtimes should print `Hello, Floe!`. `bun run dev` watches Floe sources and writes TypeScript into `.floe/`, not the production package. Run `bun run build` again after changing exports. It writes ESM and declarations under `dist/src/`.
+Use Node 22.6+ for the TypeScript smoke test. Both runtimes should print `Hello, Floe!`. `bun run dev` watches Floe sources and writes TypeScript into `.floe/`, not the production package. Run `bun run build` again after changing exports. It writes ESM and declarations under `dist/`.
 
 ## Consume this package
 
-`src/index.fl` exports the function `greet` and record type `Greeting`. Keep public exports in that entry point. The package maps its `import` and `types` conditions to `dist/src/index.js` and `dist/src/index.d.ts`. The strict test in `test/consumer.ts` imports through that same public interface.
+`src/index.fl` exports the function `greet` and record type `Greeting`. Keep public exports in that entry point. The package maps its `import` and `types` conditions to `dist/index.js` and `dist/index.d.ts`. The strict test in `test/consumer.ts` imports through that same public interface.
 
 In another workspace member add `"$NAME": "workspace:*"` to `dependencies` and run `bun install` at the root. Import by package name. Floe and the Floe Vite plugin use the linked `floe` source condition without a prebuild. Native Floe imports preserve Floe types and do not need `trusted`. For plain TypeScript, Node or a tarball, build this package first; consumers use the published `types` and `import` exports.
 

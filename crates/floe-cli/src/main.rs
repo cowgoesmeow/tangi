@@ -79,6 +79,9 @@ enum Command {
         /// Override the package output directory (default: .floe/)
         #[arg(short, long)]
         out_dir: Option<PathBuf>,
+        /// Directory to strip from output paths (JS: input directory; TS: project root)
+        #[arg(long, conflicts_with_all = ["emit_stdout", "module_json"])]
+        root_dir: Option<PathBuf>,
         /// Emit compiled output to stdout instead of writing files
         #[arg(long)]
         emit_stdout: bool,
@@ -110,6 +113,9 @@ enum Command {
         /// Override the package output directory (default: .floe/)
         #[arg(short, long)]
         out_dir: Option<PathBuf>,
+        /// Directory to strip from output paths (JS: input directory; TS: project root)
+        #[arg(long)]
+        root_dir: Option<PathBuf>,
         /// Emit bundler TypeScript or ESM with declarations and source maps
         #[arg(long, value_enum)]
         emit: Option<Emit>,
@@ -162,6 +168,7 @@ fn main() -> Result<()> {
         Command::Build {
             path,
             out_dir,
+            root_dir,
             emit_stdout,
             module_json,
             resolve_imports,
@@ -175,6 +182,9 @@ fn main() -> Result<()> {
                 );
             }
             let stdin = path.as_deref() == Some(Path::new("-"));
+            if stdin && root_dir.is_some() {
+                bail!("--root-dir requires a filesystem input");
+            }
             if emit == Some(Emit::Js) && (emit_stdout || stdin) {
                 bail!("--emit js requires a filesystem input and output directory");
             }
@@ -183,7 +193,7 @@ fn main() -> Result<()> {
             } else if emit_stdout {
                 cmd_build_file_stdout(path.as_deref().context("--emit-stdout requires a file")?)
             } else {
-                cmd_build(&Project::resolve(path, out_dir, emit)?, None)
+                cmd_build(&Project::build(path, out_dir, emit, root_dir)?, None)
             }
         }
         Command::Check { path, watch } => {
@@ -203,8 +213,12 @@ fn main() -> Result<()> {
         Command::Watch {
             path,
             out_dir,
+            root_dir,
             emit,
-        } => watch::run(&Project::resolve(path, out_dir, emit)?, watch::Mode::Build),
+        } => watch::run(
+            &Project::build(path, out_dir, emit, root_dir)?,
+            watch::Mode::Build,
+        ),
         Command::Init {
             path,
             template,
@@ -285,7 +299,7 @@ fn cmd_build_file_stdout(path: &Path) -> Result<()> {
     let cwd = current_working_dir()?;
     let canonical = path.canonicalize()?;
     let relative = source_relative_to_cwd(&canonical, &cwd)?;
-    let mut artifacts = emit::artifacts(&cwd, vec![output], Emit::Ts)?;
+    let mut artifacts = emit::artifacts(&cwd, vec![output], Emit::Ts, Path::new(""))?;
     let body = artifacts
         .remove(&relative.with_extension("ts"))
         .or_else(|| artifacts.remove(&relative.with_extension("tsx")))
@@ -360,8 +374,8 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
     }
     let source = path.canonicalize()?;
     let scope = source_relative_to_cwd(&source, cwd)?;
-    let artifacts = emit::artifacts(cwd, pending, project.emit)?;
-    publish::publish_excluding(&project.output, scope, artifacts, &skipped)?;
+    let artifacts = emit::artifacts(cwd, pending, project.emit, &project.prefix)?;
+    publish::publish_excluding(&project.output, scope, artifacts, &skipped, &project.prefix)?;
     println!("\n{} file(s) compiled successfully", files.len());
     Ok(())
 }

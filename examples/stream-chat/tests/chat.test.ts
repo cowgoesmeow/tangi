@@ -68,7 +68,7 @@ for (const runtime of ["node", "bun"]) {
     ];
     for (const [prompt, error] of cases) {
       await new Promise<void>((resolve, reject) => {
-        execFile(runtime, ["dist/src/chat.js", prompt], { env, timeout: 5000 }, (err, stdout, stderr) => {
+        execFile(runtime, ["dist/chat.js", prompt], { env, timeout: 5000 }, (err, stdout, stderr) => {
           try {
             assert.equal(err?.code ?? 0, error ? 1 : 0, prompt + ": " + (err?.message ?? stderr));
             assert.equal(stderr, error ? error + "\n" : "", prompt);

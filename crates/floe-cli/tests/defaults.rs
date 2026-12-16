@@ -150,7 +150,7 @@ fn nested_js_build_resolves_transitive_imports_beside_their_source() {
     put(root, "lib/value.fl", SOURCE);
     let cwd = root.join("tools/nested");
     fs::create_dir_all(&cwd).unwrap();
-    success(&cwd, &["build"]);
+    success(&cwd, &["build", "--root-dir", "."]);
     let result = Command::new("node")
         .current_dir(root)
         .args([
@@ -186,9 +186,9 @@ fn package_settings_override_tsconfig_and_cli_overrides_package_settings() {
     success(&cwd, &["check"]);
     success(&cwd, &["build"]);
     for name in ["main.js", "main.d.ts", "main.js.map"] {
-        assert!(root.join("generated/lib").join(name).is_file(), "{name}");
+        assert!(root.join("generated").join(name).is_file(), "{name}");
     }
-    assert!(!root.join("generated/lib/main.ts").exists());
+    assert!(!root.join("generated/main.ts").exists());
     assert!(!root.join("ts-output").exists());
     success(
         &cwd,
@@ -297,12 +297,12 @@ fn default_check_failure_recovers_and_default_js_build_replaces_output() {
     put(root, "src/main.fl", INVALID);
     assert!(!run(root, &["check"]).status.success());
     assert!(!run(root, &["build"]).status.success());
-    assert!(!root.join("dist/src/main.js").exists());
+    assert!(!root.join("dist/main.js").exists());
     put(root, "src/main.fl", SOURCE);
     success(root, &["check"]);
     success(root, &["build"]);
-    assert!(root.join("dist/src/main.js").is_file());
-    assert!(root.join("dist/src/main.d.ts").is_file());
+    assert!(root.join("dist/main.js").is_file());
+    assert!(root.join("dist/main.d.ts").is_file());
 }
 
 #[test]
@@ -343,4 +343,159 @@ fn single_file_protocols_still_require_a_file() {
         assert!(output.stdout.is_empty());
     }
     assert!(!tmp.path().join(".floe").exists());
+}
+
+#[test]
+fn js_single_file_strips_its_parent_and_explicit_roots_apply_to_both_emit_modes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(root, "src/nested/main.fl", SOURCE);
+    for (emit, extension) in [("js", "js"), ("ts", "ts")] {
+        success(
+            root,
+            &[
+                "build",
+                "src/nested/main.fl",
+                "--emit",
+                emit,
+                "--out-dir",
+                emit,
+            ],
+        );
+        let default_path = if emit == "js" {
+            "main.js"
+        } else {
+            "src/nested/main.ts"
+        };
+        assert!(root.join(emit).join(default_path).is_file());
+        success(
+            root,
+            &[
+                "build",
+                "src/nested/main.fl",
+                "--emit",
+                emit,
+                "--root-dir",
+                "src",
+                "--out-dir",
+                "rooted",
+            ],
+        );
+        assert!(
+            root.join(format!("rooted/nested/main.{extension}"))
+                .is_file()
+        );
+        success(
+            root,
+            &[
+                "build",
+                "src",
+                "--emit",
+                emit,
+                "--root-dir",
+                ".",
+                "--out-dir",
+                "legacy",
+            ],
+        );
+        assert!(
+            root.join(format!("legacy/src/nested/main.{extension}"))
+                .is_file()
+        );
+    }
+}
+
+#[test]
+fn explicit_root_is_relative_to_invocation_not_the_nearest_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(root, "tools/src/main.fl", SOURCE);
+    success(
+        &root.join("tools"),
+        &[
+            "build",
+            "src",
+            "--emit",
+            "js",
+            "--root-dir",
+            ".",
+            "--out-dir",
+            "dist",
+        ],
+    );
+    assert!(root.join("tools/dist/src/main.js").is_file());
+    assert!(!root.join("dist").exists());
+}
+
+#[test]
+fn js_transitive_graph_escape_preserves_output_and_recovers_with_a_wider_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(
+        root,
+        "src/main.fl",
+        "import { value } from \"./api\"\nexport let run() -> number = { value() }\n",
+    );
+    put(root, "src/api.fl", SOURCE);
+    success(root, &["build", "src", "--emit", "js", "--out-dir", "dist"]);
+    let before = fs::read(root.join("dist/main.js")).unwrap();
+    put(
+        root,
+        "src/api.fl",
+        "import { value } from \"../shared/value\"\nexport let value_again() -> number = { value() }\n",
+    );
+    put(
+        root,
+        "src/main.fl",
+        "import { value_again } from \"./api\"\nexport let run() -> number = { value_again() }\n",
+    );
+    put(root, "shared/value.fl", SOURCE);
+    let failed = run(root, &["build", "src", "--emit", "js", "--out-dir", "dist"]);
+    assert!(!failed.status.success(), "{failed:?}");
+    assert_eq!(fs::read(root.join("dist/main.js")).unwrap(), before);
+    assert!(!root.join("dist/shared/value.js").exists());
+    success(
+        root,
+        &[
+            "build",
+            "src",
+            "--emit",
+            "js",
+            "--root-dir",
+            ".",
+            "--out-dir",
+            "dist",
+        ],
+    );
+    assert!(root.join("dist/src/main.js").is_file());
+    assert!(root.join("dist/shared/value.js").is_file());
+}
+
+#[test]
+fn root_override_rejects_sources_outside_it_without_publishing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(root, "src/main.fl", SOURCE);
+    put(root, "other/keep.fl", SOURCE);
+    for emit in ["js", "ts"] {
+        let failed = run(
+            root,
+            &[
+                "build",
+                "src",
+                "--emit",
+                emit,
+                "--root-dir",
+                "other",
+                "--out-dir",
+                "dist",
+            ],
+        );
+        assert!(!failed.status.success(), "{failed:?}");
+        assert!(!root.join("dist").exists());
+    }
 }

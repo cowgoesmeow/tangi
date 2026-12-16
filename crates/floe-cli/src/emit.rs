@@ -19,7 +19,22 @@ pub(super) enum Emit {
 
 type Files = BTreeMap<PathBuf, String>;
 
-pub(super) fn artifacts(cwd: &Path, inputs: Vec<CompiledFile>, mode: Emit) -> Result<Files> {
+fn output_path<'a>(path: &'a Path, prefix: &Path) -> Result<&'a Path> {
+    path.strip_prefix(prefix).with_context(|| {
+        format!(
+            "{} is outside --root-dir {}; use --root-dir . to include sibling sources",
+            path.display(),
+            prefix.display()
+        )
+    })
+}
+
+pub(super) fn artifacts(
+    cwd: &Path,
+    inputs: Vec<CompiledFile>,
+    mode: Emit,
+    prefix: &Path,
+) -> Result<Files> {
     if inputs.is_empty() {
         return Ok(Files::new());
     }
@@ -46,6 +61,7 @@ pub(super) fn artifacts(cwd: &Path, inputs: Vec<CompiledFile>, mode: Emit) -> Re
                 continue;
             }
             let rel = source_relative_to_cwd(&file, cwd)?;
+            output_path(rel, prefix)?;
             let path = if file.extension().is_some_and(|ext| ext == "fl") {
                 let mut path = rel.with_extension("ts");
                 ensure!(
@@ -88,10 +104,11 @@ pub(super) fn artifacts(cwd: &Path, inputs: Vec<CompiledFile>, mode: Emit) -> Re
                 .with_context(|| format!("missing emitted file {}", name.display()))
         };
         let declaration = take("d.ts")?;
+        let path = output_path(&path, prefix)?;
         match mode {
             Emit::Ts => {
                 outputs.insert(path.with_extension("d.fl.ts"), declaration);
-                outputs.insert(path, code);
+                outputs.insert(path.to_owned(), code);
             }
             Emit::Js => {
                 let js = path.with_extension("js");
