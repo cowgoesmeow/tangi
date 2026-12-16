@@ -164,6 +164,13 @@ impl TsrsResolver {
             // I extends Input = {}>`).
             let generic_param_defs = self.collect_generic_param_defs(program, resolved_imports);
             TsrsResult {
+                diagnostics: boundary::jsx::check(
+                    &self.project_dir,
+                    program,
+                    resolved_imports,
+                    source_dir,
+                    tsconfig_paths,
+                ),
                 exports: result,
                 generic_param_defs,
                 missing_npm_packages,
@@ -1265,6 +1272,38 @@ export let handler(c: Context<{ Bindings: Bindings }>) -> string = {
             "probe must preserve nested generic type args, got:\n{probe}"
         );
     }
+    #[cfg(feature = "native")]
+    #[test]
+    fn module_initializers_reject_opaque_results_at_the_call() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut resolver = TsrsResolver::new(root);
+        let source = r#"import trusted { read } from "./sdk"
+export let answer = read()"#;
+        let program = Parser::new(source).parse_program().unwrap();
+        for ty in ["any", "unknown", "number"] {
+            std::fs::write(
+                root.join("sdk.ts"),
+                format!("export function read(): {ty} {{return 1;}}"),
+            )
+            .unwrap();
+            let result =
+                resolver.resolve_imports(&program, &HashMap::new(), root, &Default::default());
+            if ty == "number" {
+                assert!(result.diagnostics.is_empty());
+                assert!(
+                    matches!(result.calls.values().next(), Some(TsType::Function {return_type,..}) if **return_type == TsType::Primitive("number".into()))
+                );
+            } else {
+                let [error] = result.diagnostics.as_slice() else {
+                    panic!("{:?}", result.diagnostics)
+                };
+                assert_eq!(error.code.as_deref(), Some("E059"));
+                assert_eq!(&source[error.span.start..error.span.end], "read()");
+            }
+        }
+    }
+
     #[cfg(all(feature = "native", unix))]
     #[test]
     fn linked_source_calls_refresh_formals_and_diagnostics() {

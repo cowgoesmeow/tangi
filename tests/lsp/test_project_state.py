@@ -240,6 +240,37 @@ def test_workspace_manifest_retargets_live_source_and_recovers_after_deletion(ls
     assert definition_uri(lsp, main, 1, 33) == first.as_uri()
 
 
+@pytest.mark.parametrize("result", ["any", "unknown"])
+def test_opaque_workspace_initializer_requires_validation(lsp, tmp_path, result):
+    app, package, _ = workspace_package(tmp_path, "ts")
+    dep = package / "src/index.ts"
+    dep.write_text(f"export function value(): {result} {{ return 1; }}\n")
+    main = (app / "main.fl").as_uri()
+    source = 'import trusted { value } from "@demo/shared"\nexport let answer = value()\n'
+    diagnostics = open_and_diagnose(lsp, main, source).errors
+    [error] = [d for d in diagnostics if d["code"] == "E059"]
+    assert "typed wrapper" in error["message"]
+    assert error["range"] == {"start": {"line": 1, "character": 20},
+                              "end": {"line": 1, "character": 27}}
+    dep.write_text("export function value(): number { return 1; }\n")
+    watched(lsp, dep)
+    assert not errors(lsp, main)
+
+
+def test_component_ref_is_checked_at_the_floe_attribute(lsp, tmp_path):
+    (tmp_path / "sdk.ts").write_text(
+        'export function Panel(props: { ref: { current: number } }) { return null; }\n'
+    )
+    source = ('import trusted { Panel } from "./sdk"\n'
+              'export let view() -> JSX.Element = { <Panel ref={"bad"} /> }\n')
+    main = (tmp_path / "view.fl").as_uri()
+    diagnostics = open_and_diagnose(lsp, main, source).errors
+    [error] = [d for d in diagnostics if d["code"] == "TS2322"]
+    start = source.splitlines()[1].index("ref=")
+    assert error["range"] == {"start": {"line": 1, "character": start},
+                              "end": {"line": 1, "character": start + len('ref={"bad"}')}}
+
+
 @pytest.mark.parametrize("extension", ["ts", "tsx"])
 def test_workspace_typescript_navigation_and_sibling_invalidation(lsp, tmp_path, extension):
     app, package, _ = workspace_package(tmp_path, extension)

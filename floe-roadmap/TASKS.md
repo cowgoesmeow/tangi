@@ -1,6 +1,6 @@
 # Phase 9 tasks — Developer experience and ecosystem integration
 
-**33 · Source-first workspace resolution is in [PR #5](https://github.com/cowgoesmeow/privfloe/pull/5).** Next: 34 · Type-checking and interop. [Draft release #3](https://github.com/cowgoesmeow/privfloe/pull/3) · [Roadmap](README.md) · [Previous tasks](STABILIZATION.md)
+**34 · Type-checking and interop is in [PR #6](https://github.com/cowgoesmeow/privfloe/pull/6).** Next: 35 · Build tool integrations. [Draft release #3](https://github.com/cowgoesmeow/privfloe/pull/3) · [Roadmap](README.md) · [Previous tasks](STABILIZATION.md)
 
 Each section is one PR against `dev`. Commands are proposed interfaces. Check items only after local verification; record the PR, revision, checks and any limitations under the section. Keep the existing [release checks](04-verification.md) green. Do not enable hosted CI.
 
@@ -57,13 +57,19 @@ With the local CLI on PATH (see 31), run `bun scripts/verify-templates.ts`. This
 
 **Verified at `dce111d2`** · [PR #5 → dev](https://github.com/cowgoesmeow/privfloe/pull/5). With the local CLI on PATH and integration packages built, run `bun scripts/verify-templates.ts` and `bun integrations/vite-plugin/workspace-smoke.ts`. They cover clean linked sources, ABI, invalidation, HMR, production output and packed consumers without producer sources. Editor regressions: `tests/lsp/test_project_state.py`. Plain Node and tsc still consume built exports.
 
+Merged [PR #5](https://github.com/cowgoesmeow/privfloe/pull/5) into `dev` at `60b21fe1`. Review fixes cover cold watch recovery and packed Vite imports without a global CLI.
+
 ## 34 Type-checking and interop
 
 **P0 · Use the graph from 33 and independent strict TypeScript consumers.**
 
-- [ ] Pair positive and negative cases for generic constraints/defaults, overloads, contextual callbacks, optional and readonly fields, nullability, conditional types, discriminated unions and JSX props, refs, children and events.
-- [ ] Exercise React 19, TanStack Router/Query/Form/Start, Drizzle, Kysely, Zod, Valibot, Hono, Elysia, Zustand, Effect, AI SDK and Bun APIs. Distinguish direct support from adapter-only cases. Keep fixtures offline and credential-free.
-- [ ] Assert diagnostic codes and spans, inferred results, exported declarations and runtime values. Reject unsupported projections explicitly instead of silently widening to `any` or `unknown`. Add LSP regressions for checker changes.
+- [x] Pair positive and negative cases for generic constraints/defaults, overloads, contextual callbacks, optional and readonly fields, nullability, conditional types, discriminated unions and JSX props, refs, children and events.
+- [x] Exercise React 19, TanStack Router/Query/Form/Start, Drizzle, Kysely, Zod, Valibot, Hono, Elysia, Zustand, Effect, AI SDK and Bun APIs. Distinguish direct support from adapter-only cases. Keep fixtures offline and credential-free.
+- [x] Assert diagnostic codes and spans, inferred results, exported declarations and runtime values. Reject unsupported projections explicitly instead of silently widening to `any` or `unknown`. Add LSP regressions for checker changes.
+
+[PR #6](https://github.com/cowgoesmeow/privfloe/pull/6) · `035bd194`. Verified with `bun run verify:packages`, 44 core tests, 63 CLI interop tests, 4 TypeScript comparison cases, 19 editor tests, all three example builds and the guide adapter in a temporary project. Formatting, production Clippy and the portable core check passed.
+
+Direct: linked TypeScript language cases, React 19 JSX and common events, Bun `stringWidth`. Typed adapters: TanStack Router, Query, Form and Start (isomorphic calls only), Drizzle, Kysely, Zod, Valibot, Hono, Elysia, Zustand, Effect, AI SDK and element-specific React events. JSX spreads and local bindings may use compatibility checks. No external services or credentials required.
 
 ## 35 Build tool integrations
 

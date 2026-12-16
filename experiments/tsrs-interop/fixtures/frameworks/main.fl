@@ -1,0 +1,51 @@
+import trusted {
+    routerPath,
+    queryValue,
+    formValue,
+    startValue,
+    valibotValue,
+    zodValue,
+    elysiaValue,
+    honoValue,
+} from "./sdk"
+import trusted { stringWidth } from "bun"
+
+export async let router(id: string) -> string = {
+    routerPath(id) |> Promise.await
+}
+
+export async let query(id: number) -> string = {
+    let item = queryValue(id) |> Promise.await
+
+    `${item.id}:${item.label}`
+}
+
+export let form(name: string) -> string = {
+    formValue(name)
+}
+
+export let start(value: string) -> string = {
+    startValue(value)
+}
+
+export let valibot(value: string) -> string = {
+    valibotValue(value)
+}
+
+export let zod(value: number) -> number = {
+    zodValue(value)
+}
+
+export async let elysia(id: number) -> string = {
+    let response = elysiaValue(id) |> Promise.await
+
+    `${response.status}:${response.text}`
+}
+
+export async let hono(name: string) -> string = {
+    honoValue(name) |> Promise.await
+}
+
+export let bun(value: string) -> number = {
+    stringWidth(value)
+}

@@ -15,7 +15,7 @@
     "verify": "bash scripts/verify.sh",
     "verify:backends": "bun run scripts/verify-backends.ts",
     "verify:performance": "timeout 60s bun run scripts/verify-performance.ts",
-    "verify:packages": "bun run experiments/tsrs-interop/fixtures/consumers/verify.ts",
+    "verify:packages": "bun run experiments/tsrs-interop/fixtures/verify.ts",
     "dist:pack": "bun run scripts/pack-linux.ts",
     "dist:verify": "bun run dist:pack && bun run scripts/verify-distribution.ts && bun run scripts/verify-standalone.ts",
     "build:plugin": "bun run --filter @floeorg/vite-plugin build",
