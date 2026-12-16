@@ -34,6 +34,7 @@ export default function floe(options: FloeOptions = {}): vite.Plugin {
   let resolveLinked: ReturnType<vite.ResolvedConfig["createResolver"]>;
   const dependencies = new Map<string, Set<string>>();
   const resolutions = new Map<string, Record<string, string>>();
+  const failed = new Set<string>();
 
   return {
     name: "@floeorg/vite-plugin",
@@ -54,6 +55,7 @@ export default function floe(options: FloeOptions = {}): vite.Plugin {
     buildStart() {
       dependencies.clear();
       resolutions.clear();
+      failed.clear();
     },
 
     async resolveId(source, importer) {
@@ -71,16 +73,22 @@ export default function floe(options: FloeOptions = {}): vite.Plugin {
     async load(id) {
       const filename = sourceFile(id);
       if (!filename) return null;
+      // Failed first loads have no compiler metadata yet, but their source must
+      // remain watched so fixing a diagnostic can recover without a restart.
+      this.addWatchFile(filename);
       try {
         const compiled = await compileModule(filename, projectRoot, { ...options, root: projectRoot });
         const files = new Set(compiled.dependencies);
         resolutions.set(filename, compiled.resolutions);
         dependencies.set(filename, files);
         for (const dependency of files) this.addWatchFile(dependency);
+        failed.delete(filename);
         // Keep compilation and TSX lowering in separate hooks so Vite composes
         // the compiler's Floe map with the transformer's JavaScript map.
         return { code: compiled.code, map: compiled.map };
       } catch (error) {
+        failed.add(filename);
+        resolutions.delete(filename);
         this.error({
           id: filename,
           message: `Floe compilation failed for ${filename}:\n${error instanceof Error ? error.message : String(error)}`,
@@ -96,6 +104,7 @@ export default function floe(options: FloeOptions = {}): vite.Plugin {
         // Vite 8 must not infer the output language from the .fl extension.
         return { code: result.code, map: result.map, moduleType: "js" as const };
       } catch (error) {
+        failed.add(filename);
         this.error({
           id: filename,
           message: `Floe TSX transform failed for ${filename}:\n${error instanceof Error ? error.message : String(error)}`,
@@ -108,6 +117,15 @@ export default function floe(options: FloeOptions = {}): vite.Plugin {
       for (const [filename, files] of dependencies) {
         if (filename !== file && !files.has(file)) continue;
         for (const module of server.moduleGraph.getModulesByFile(filename) ?? []) {
+          affected.add(module);
+          server.moduleGraph.invalidateModule(module);
+        }
+      }
+      // A first-load failure cannot report dependencies. Retry it on the next
+      // watched edit rather than caching the failure until the source changes.
+      for (const filename of failed) {
+        for (const module of server.moduleGraph.getModulesByFile(filename) ?? []) {
+          server.moduleGraph.invalidateModule(module);
           affected.add(module);
         }
       }

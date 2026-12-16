@@ -81,9 +81,12 @@ Type-check files without generating output.
 ```bash
 floe check src/
 floe check src/main.fl
+floe check src/ --watch
 ```
 
 `floe check` exits non-zero when any file reported an error, and zero when the files hold only warnings.
+
+With `--watch`, the process stays alive after errors and rechecks the whole scope on edits, including linked workspace dependencies. It writes neither build artifacts nor the on-disk check cache.
 
 ### `floe fmt`
 
@@ -119,9 +122,10 @@ Run an initial checked Oxc build, then rebuild the requested file or directory w
 ```bash
 floe watch src/
 floe watch src/ --out-dir dist/
+floe watch src/ --emit js --out-dir dist/
 ```
 
-This is the recommended way to develop with Floe. Run it alongside your dev server (Vite, wrangler, node, bun, etc.) -- any tool that handles TypeScript picks up the compiled output from `.floe/` automatically.
+TypeScript is the default. Use `--emit js` to refresh ESM, declarations and source maps together. Watch tracks linked sources and project inputs, including inherited local tsconfigs and Bun locks. Unchanged artifacts are not replaced. For the Vite plugin, use `floe check src/ --watch` alongside Vite instead: Vite already compiles the source in memory.
 
 ### `floe init` and `floe add`
 

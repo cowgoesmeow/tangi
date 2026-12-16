@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 const MANIFEST: &str = ".floe-manifest.json";
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 struct Entry {
     scope: PathBuf,
     fingerprint: String,
@@ -158,7 +158,7 @@ fn prepare_manifest(
     root: &Path,
     scope: &Path,
     old: &BTreeMap<PathBuf, Entry>,
-    artifacts: &BTreeMap<PathBuf, String>,
+    artifacts: &mut BTreeMap<PathBuf, String>,
 ) -> Result<BTreeMap<PathBuf, Entry>> {
     for path in artifacts.keys() {
         relative(path, false)?;
@@ -180,7 +180,7 @@ fn prepare_manifest(
     }
     let mut next = old.clone();
     next.retain(|path, entry| !in_scope(path, &entry.scope, scope));
-    for (path, content) in artifacts {
+    for (path, content) in artifacts.iter() {
         next.insert(
             path.clone(),
             Entry {
@@ -189,6 +189,9 @@ fn prepare_manifest(
             },
         );
     }
+    // read_manifest validated existing bytes. Do not wake downstream watchers
+    // for unchanged files, but restore owned outputs removed since publish.
+    artifacts.retain(|path, _| old.get(path) != next.get(path) || !root.join(path).exists());
     Ok(next)
 }
 
@@ -212,7 +215,7 @@ fn encode_manifest(next: &BTreeMap<PathBuf, Entry>) -> Result<Vec<u8>> {
 pub(super) fn publish(
     root: &Path,
     scope: &Path,
-    artifacts: BTreeMap<PathBuf, String>,
+    mut artifacts: BTreeMap<PathBuf, String>,
 ) -> Result<()> {
     if !root.is_absolute() {
         bail!("output root must be absolute");
@@ -233,7 +236,10 @@ pub(super) fn publish(
         directory
     };
     let old = read_manifest(root)?;
-    let next = prepare_manifest(root, scope, &old, &artifacts)?;
+    let next = prepare_manifest(root, scope, &old, &mut artifacts)?;
+    if artifacts.is_empty() && old == next {
+        return Ok(());
+    }
     let manifest = encode_manifest(&next)?;
     let staging = tempfile::Builder::new()
         .prefix(".floe-publish-")
@@ -323,6 +329,35 @@ mod tests {
             .iter()
             .map(|(path, text)| (PathBuf::from(path), (*text).to_owned()))
             .collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn publish_keeps_unchanged_files_and_restores_missing_outputs() -> Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        let scope = Path::new("src");
+        let publish_pair = |body| {
+            publish(
+                root,
+                scope,
+                outputs(&[("src/a.js", body), ("src/a.d.ts", "type")]),
+            )
+        };
+        publish_pair("before")?;
+        let declaration = root.join("src/a.d.ts");
+        let original = fs::File::open(&declaration)?;
+        publish_pair("after")?;
+        assert_eq!(
+            fs::metadata(&declaration)?.ino(),
+            original.metadata()?.ino()
+        );
+        assert_eq!(fs::read_to_string(root.join("src/a.js"))?, "after");
+        fs::remove_file(&declaration)?;
+        publish_pair("after")?;
+        assert_eq!(fs::read_to_string(declaration)?, "type");
+        Ok(())
     }
 
     #[test]

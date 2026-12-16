@@ -252,7 +252,11 @@ fn bundler_module_tracks_transitive_edits_without_publishing() {
     let module: serde_json::Value = serde_json::from_str(&success(request("src/main.fl"))).unwrap();
     assert_eq!(
         module["dependencies"],
-        serde_json::json!([root.join("src/leaf.fl"), root.join("src/math.fl")])
+        serde_json::json!([
+            root.join("package.json"),
+            root.join("src/leaf.fl"),
+            root.join("src/math.fl")
+        ])
     );
     assert!(
         module["code"]

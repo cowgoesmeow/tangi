@@ -20,6 +20,7 @@ pub struct Project {
 }
 
 struct Revision {
+    file: PathBuf,
     id: u64,
     project: u64,
     session: Arc<Session>,
@@ -100,57 +101,84 @@ impl Project {
         // Disk-backed source and manifest changes must not reuse an immutable VFS revision.
         let graph = source_graph::SourceGraph::collect(file, source)?;
         let fingerprint = graph.fingerprint()?;
-        if self.source_fingerprint != Some(fingerprint) {
+        if self
+            .source_fingerprint
+            .is_some_and(|previous| previous != fingerprint)
+        {
             *self = Self::open(&self.root)?;
-            self.source_fingerprint = Some(fingerprint);
         }
+        self.source_fingerprint = Some(fingerprint);
         self.dependencies.clone_from(&graph.dependencies);
         let config_path = self.root.join(".floe-query.json");
-        let mut config = json!({"files":[file],"include":[],"compilerOptions":{
-            "strict":true,"noEmit":true,"skipLibCheck":true,"noUnusedLocals":false,"noUnusedParameters":false,
-            "composite":false,"incremental":false
-        }});
-        if self.root.join("tsconfig.json").is_file() {
-            config["extends"] = json!("./tsconfig.json");
+        // Only a query edit with the same root file and unchanged graph may
+        // reuse the program. Disk changes above retire the whole TSRS session.
+        let previous = self.current.as_ref().filter(|old| old.file == file);
+        let next = if let Some(old) = previous {
+            request(
+                &self.session,
+                "updateSnapshot",
+                &json!({
+                    "snapshot":old.id, "changes":{"ensurePrograms":true,
+                        "fileSystem":{"kind":"layer","files":{
+                            (file.to_str().ok_or("non-UTF8 virtual file path")?):source
+                        }}
+                    }
+                }),
+            )?
         } else {
-            config["compilerOptions"]["module"] = json!("esnext");
-            config["compilerOptions"]["moduleResolution"] = json!("bundler");
-            config["compilerOptions"]["target"] = json!("es2022");
-            config["compilerOptions"]["jsx"] = json!("preserve");
-        }
-        graph.configure(&mut config);
-        let mut files = graph.files;
-        files.insert(
-            config_path
-                .to_str()
-                .ok_or("non-UTF8 config path")?
-                .to_owned(),
-            json!(config.to_string()),
-        );
-        files.insert(
-            file.to_str()
-                .ok_or("non-UTF8 virtual file path")?
-                .to_owned(),
-            json!(source),
-        );
-        let next = request(
-            &self.session,
-            "createSnapshot",
-            &json!({
-                "openProjects":[config_path], "fileSystem":{"kind":"layer","files":files}
-            }),
-        )?;
-        let project = next["projects"]
-            .as_array()
-            .and_then(|list| {
-                list.iter()
-                    .find(|p| p["configFileName"] == json!(config_path))
-            })
-            .ok_or("TSRS did not open the virtual project")?;
-        let revision = Revision {
+            let mut config = json!({"files":[file],"include":[],"compilerOptions":{
+                "strict":true,"noEmit":true,"skipLibCheck":true,"noUnusedLocals":false,"noUnusedParameters":false,
+                "composite":false,"incremental":false
+            }});
+            if self.root.join("tsconfig.json").is_file() {
+                config["extends"] = json!("./tsconfig.json");
+            } else {
+                config["compilerOptions"]["module"] = json!("esnext");
+                config["compilerOptions"]["moduleResolution"] = json!("bundler");
+                config["compilerOptions"]["target"] = json!("es2022");
+                config["compilerOptions"]["jsx"] = json!("preserve");
+            }
+            graph.configure(&mut config);
+            let mut files = graph.files;
+            files.insert(
+                config_path
+                    .to_str()
+                    .ok_or("non-UTF8 config path")?
+                    .to_owned(),
+                json!(config.to_string()),
+            );
+            files.insert(
+                file.to_str()
+                    .ok_or("non-UTF8 virtual file path")?
+                    .to_owned(),
+                json!(source),
+            );
+            request(
+                &self.session,
+                "createSnapshot",
+                &json!({
+                    "openProjects":[config_path], "fileSystem":{"kind":"layer","files":files}
+                }),
+            )?
+        };
+        let mut revision = Revision {
+            file: file.to_owned(),
             session: Arc::clone(&self.session),
             id: number(&next, "snapshot")?,
-            project: number(project, "handle")?,
+            project: 0,
+        };
+        // Updates enumerate changed projects only. An unchanged query keeps
+        // its project handle in the successor, unlike a fresh snapshot.
+        revision.project = match next["projects"].as_array().and_then(|list| {
+            list.iter()
+                .find(|p| p["configFileName"] == json!(config_path))
+        }) {
+            Some(project) => number(project, "handle")?,
+            None => {
+                previous
+                    .ok_or("TSRS did not open the virtual project")?
+                    .project
+            }
         };
         let current = self.current.insert(revision);
         Ok(Snapshot {
@@ -420,6 +448,29 @@ mod tests {
                 args: vec![TsType::Primitive("number".into())]
             }
         );
+    }
+
+    #[test]
+    fn warm_queries_switch_roots_and_refresh_disk_declarations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut project = Project::open(tmp.path()).unwrap();
+        let declaration = tmp.path().join("sdk.d.ts");
+        let source = "import { value } from './sdk'; const n: number = value;";
+        for (name, ty, valid) in [
+            ("a.ts", "number", true),
+            ("a.ts", "string", false),
+            ("b.ts", "string", false),
+            ("b.ts", "number", true),
+        ] {
+            std::fs::write(&declaration, format!("export declare const value: {ty};")).unwrap();
+            let file = tmp.path().join(name);
+            let snapshot = project.snapshot(&file, source).unwrap();
+            let errors = snapshot.diagnostics().unwrap();
+            assert_eq!(errors.is_empty(), valid, "{name}: {errors:?}");
+            if !valid {
+                assert_eq!(errors[0].code, 2322);
+            }
+        }
     }
 
     #[test]
