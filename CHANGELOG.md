@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Private fork release `0.3.0-privfloe.3`
 
 - Preserve local React state across compatible Floe edits in Vite React and TanStack Start starters. Existing projects can include `.fl` in the React plugin filter: `react({ include: /\.(?:[jt]sx?|fl)$/ })`.
+- Import contextual npm exports such as ArkType's `type` directly or with an alias: `import trusted { type as arkType } from "arktype"`. Give reserved exports a legal local name.
+- Check fluent TypeScript calls, including Zod and ArkType schema chains, in the compiler and editor. Read typed fields on recursive objects without accepting missing fields or unchecked `any` and `unknown` results.
+- **Migration:** relative TypeScript imports return values directly. Floe now rejects `Ok`/`Err` patterns on plain results. Use the value directly or `parse<T>(value)` for runtime validation. Catch exceptions in the TypeScript adapter if needed.
 
 ### Private fork release `0.3.0-privfloe.2`
 
