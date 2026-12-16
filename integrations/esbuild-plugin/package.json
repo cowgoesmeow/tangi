@@ -1,6 +1,6 @@
 {
   "name": "@floeorg/esbuild-plugin",
-  "version": "0.1.0-alpha.5",
+  "version": "0.2.0-privfloe.1",
   "description": "esbuild plugin for Floe - resolves and compiles .fl imports for wrangler, Bun, tsup, and raw esbuild",
   "type": "module",
   "main": "dist/index.js",
@@ -22,9 +22,7 @@
     "tsup"
   ],
   "license": "MIT",
-  "publishConfig": {
-    "access": "public"
-  },
+  "private": true,
   "repository": {
     "type": "git",
     "url": "git+https://github.com/floeorg/floe.git",

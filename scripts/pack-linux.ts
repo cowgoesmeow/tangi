@@ -66,12 +66,15 @@ try {
   mkdirSync(cli);
   run("install", ["-s", "-m755", binary, join(cli, "floe")]);
   writeFileSync(join(cli, "THIRD-PARTY-NOTICES"), notices());
-  pack("cli", { name: "@floeorg/cli", version, license: "MIT", os: ["linux"], cpu: ["x64"],
+  pack("cli", { name: "@floeorg/cli", version, private: true, license: "MIT", os: ["linux"], cpu: ["x64"],
     libc: ["glibc"], bin: { floe: "./floe" }, files: ["floe", "THIRD-PARTY-NOTICES"] }, cli);
   for (const name of ["core", "bun-plugin", "vite-plugin", "esbuild-plugin"]) {
     const source = join("integrations", name);
     const manifest = JSON.parse(read(join(source, "package.json")));
     assert.equal(manifest.version, version, name + " must match the CLI");
+    assert.equal(manifest.private, true, name + " must be a private fork package");
+    delete manifest.repository;
+    delete manifest.homepage;
     delete manifest.scripts;
     delete manifest.devDependencies;
     if (manifest.dependencies?.["@floeorg/core"] === "workspace:*") manifest.dependencies["@floeorg/core"] = version;

@@ -1,6 +1,6 @@
 # Floe stabilization tasks
 
-**Current focus:** Phase 8 · Production readiness. Next: Task 30, local fork release candidate. Work on `dev`; reserve `main` for releases.
+**Current focus:** Phase 8 complete on `dev`. Private candidate `0.2.0-privfloe.1` verified locally. Promotion to `main`, publication and CI activation are separate decisions.
 
 Use this file for progress, the [backlog](03-backlog.md) for scope, and the [release checklist](04-verification.md) for sign-off. Check a box only when its exit criteria pass. Append the revision and a link to the test run, report or decision beside the completed item. For blocked work, note the blocker and next action instead.
 
@@ -21,7 +21,7 @@ Use this file for progress, the [backlog](03-backlog.md) for scope, and the [rel
 
 - [x] **Phase 6 · Distribution** — [Linux packages and integration gates](#phase-6--distribution).
 - [x] **Phase 7 · Personal stable** — both services passed clean builds and rollback. See the [release gates](04-verification.md). This is not a general TypeScript compatibility claim.
-- [ ] **Phase 8 · Production readiness** — [architecture audit](#task-23--architecture-audit) and [exit criteria](#tasks-2430--exit-criteria).
+- [x] **Phase 8 · Production readiness** — [architecture audit](#task-23--architecture-audit) and [exit criteria](#tasks-2430--exit-criteria).
 
 ## Task 01 · Baseline and regression harness
 
@@ -295,4 +295,4 @@ Start with **24a → 25 → 24b**. Capture the current behavior before replacing
 - [x] **27 · Measure incremental work.** Base `5c3c68dd`. [19-file profile](04-verification.md#performance-and-robustness), Linux ci, 20 samples per case. p50/p95 ms: cold 186/207, warm edit 13.6/13.8, export 175/194, delete 175/217, TS change 181/199, config 183/225, lock 186/211. Process peak 162,352 KiB including clean oracle. Every comparison matched, including errors and inline maps. Disk changes rebuild the foreign session; no evidence here that retaining it across changes would be safe. One round in normal tests; 20 on demand.
 - [x] **28 · Project and library workflow.** Base `9ea86d12`. [Isolated distribution](../scripts/verify-distribution.ts) passed nested check/build with an ancestor-only alias and a Bun workspace dependency. Packed ESM with root and subpath exports plus a separately packed dependency. Removed the producer before installing: strict NodeNext positive/negative types, installed source maps and Node/Bun runtime assertions passed.
 - [x] **29 · Standalone dogfood.** Base `29614769`. [Shipping quote service](../scripts/verify-standalone.ts) installed the local CLI, core and Bun plugin packs outside the workspace with isolated HOME and PATH. Dev imports reflected the fee edit. Invalid edit rejected at the Floe line without JS; loopback HTTP returned the expected quotes and rejected invalid input under Node and Bun. Deleted the build tree before switching releases and rolling back without recompilation.
-- [ ] **30 · Prepare the fork release.** Select distinct package names/version as needed, verify matching packs, notices, migration notes, checksums and rollback on the supported platform. Keep work on `dev`. Promotion to `main`, publication and CI activation are separate decisions.
+- [x] **30 · Prepare the fork release.** Base `c57d25b9`. Private `0.2.0-privfloe.1` keeps import names for compatibility. [Migration and rollback](../CHANGELOG.md#migration). Frozen install, `bun run dist:verify` and second pack passed on Linux x64 glibc: five private tarballs, matching versions, licenses, notices, reproducible SHA-256 checksums, isolated consumers and rollback. Release binary passed four-app parity and five package consumers. No registry upload, promotion or CI activation.

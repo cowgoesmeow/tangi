@@ -1,6 +1,6 @@
 {
   "name": "@floeorg/bun-plugin",
-  "version": "0.1.0-alpha.5",
+  "version": "0.2.0-privfloe.1",
   "description": "Native Bun runtime and bundler plugin for Floe",
   "type": "module",
   "main": "dist/index.js",
@@ -13,7 +13,7 @@
   },
   "keywords": ["floe", "bun", "bun-plugin"],
   "license": "MIT",
-  "publishConfig": { "access": "public" },
+  "private": true,
   "repository": {
     "type": "git",
     "url": "git+https://github.com/floeorg/floe.git",

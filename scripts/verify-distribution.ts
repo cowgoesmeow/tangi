@@ -86,7 +86,15 @@ try {
   assert.equal(run(app, "floe", "--version"), "floe " + version);
   assert.equal(run(app, bun, "x", "--no-install", "floe", "--version"), "floe " + version);
   assert.match(readFileSync(join(app, "node_modules/@floeorg/cli/THIRD-PARTY-NOTICES"), "utf8"), /tsrs_api v7\./);
-  assert.equal(json(app, "node_modules/@floeorg/bun-plugin/package.json").dependencies["@floeorg/core"], version);
+  for (const name of ["cli", "core", "bun-plugin", "vite-plugin", "esbuild-plugin"]) {
+    const path = "node_modules/@floeorg/" + name;
+    const manifest = json(app, path + "/package.json");
+    assert.equal(manifest.name, "@floeorg/" + name);
+    assert.equal(manifest.version, version);
+    assert.equal(manifest.private, true);
+    assert(readFileSync(join(app, path, "LICENSE"), "utf8").includes("Permission is hereby granted"));
+    if (name.endsWith("-plugin")) assert.equal(manifest.dependencies["@floeorg/core"], version);
+  }
   mixedProducer(cli);
   write(app, "src/math.fl", "export let inc(n: number) -> number = { n + 1 }\n");
   write(app, "src/main.fl", 'import { inc } from "./math"\nexport let answer() -> number = { inc(41) }\n');
