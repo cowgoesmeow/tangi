@@ -1,6 +1,6 @@
 # Phase 9 — Floe in TypeScript projects
 
-**Proposed release:** `0.3.0-privfloe.1` · **First PR:** [31 — React 19 scaffolding](TASKS.md#31-react-19-scaffolding). The [task tracker](TASKS.md) owns progress and acceptance criteria. The commands below are goals, not current CLI documentation.
+**Release:** `0.3.0-privfloe.1` · [Completed tasks and verification](TASKS.md) · [Migration and rollback](../CHANGELOG.md). The commands below describe the original goals; see the [CLI reference](../docs/site/src/content/docs/docs/reference/cli.md) for current usage.
 
 A developer should be able to add one Floe module to an existing Bun application, import a sibling workspace package, get accurate editor feedback, and ship ordinary ESM and declarations. The consumer should not need Floe installed. No new language syntax is required for this phase.
 

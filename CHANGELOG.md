@@ -7,11 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-### Private fork candidate `0.3.0-privfloe.1`
+### Private fork release `0.3.0-privfloe.1`
 
 - Create standalone, library, React 19 and TanStack Start projects with `floe init`. Use `--workspace` inside a declared Bun workspace and install once at the root. Follow the generated `integration.md` for development and distribution.
 - Import linked Floe and TypeScript sources before build. Build producers before using their typed exports from plain TypeScript, Node or a packed consumer. For standalone deployment copy `package.json`, `main.mjs` and `dist/` together; the entry uses a package self-import.
 - Add Bun, Vite, esbuild, tsdown and Bunup integration without installing packages. Oxfmt and Oxlint scripts are optional. Watch mode, editor diagnostics and `floe doctor` share package-aware resolution.
+- Watch mode follows recreated peer directories and explicitly selected hidden sources. Pathless builds preserve skipped packages’ outputs and resolve transitive dependencies from their source files.
 
 **Migration from 0.2:** Keep ABI 1. Upgrade the CLI, core and selected plugins together, including the new Rolldown plugin if used. Existing explicit paths still work. Pathless commands now select package sources; check `floe doctor` before relying on defaults. Reserve the object form of `package.json#floe` for `source`, `outDir` and `emit`; a string still identifies a linked entry. Preview starter edits with `floe add … --dry-run`. Keep the 0.2 application, packs and lockfile until the new build passes. Roll back the built application first, then restore the matching toolchain and lockfile in a fresh directory.
 
