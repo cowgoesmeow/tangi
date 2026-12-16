@@ -26,6 +26,26 @@ fn success(root: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
+fn package_formatting_changes_only_the_selected_floe_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", r#"{"floe":{"source":"lib"}}"#);
+    put(root, "lib/child/package.json", "{}");
+    let raw = "export let value()->number={1}\n";
+    for path in ["lib/main.fl", "lib/child/other.fl", "src/other.fl"] {
+        put(root, path, raw);
+    }
+    let cwd = root.join("src");
+    assert!(!run(&cwd, &["fmt", "--check"]).status.success());
+    success(&cwd, &["fmt"]);
+    success(&cwd, &["fmt", "--check"]);
+    assert_ne!(fs::read_to_string(root.join("lib/main.fl")).unwrap(), raw);
+    for path in ["lib/child/other.fl", "src/other.fl"] {
+        assert_eq!(fs::read_to_string(root.join(path)).unwrap(), raw);
+    }
+}
+
+#[test]
 fn invalid_settings_report_the_key_and_explicit_flags_override_it() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

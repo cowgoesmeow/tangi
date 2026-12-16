@@ -107,7 +107,7 @@ With `--watch`, the process stays alive after errors and rechecks the whole scop
 
 ### `floe fmt`
 
-Format `.fl` files in place.
+Format `.fl` files in place. Without a path, use the same package source and nested-package boundaries as `floe check`.
 
 ```bash
 floe fmt src/
@@ -182,6 +182,20 @@ For React 19 TypeScript apps, Bun runs the official generator and installs depen
 floe init my-app --template react  # create-vite@9.4.1
 floe init my-site --template tanstack  # @tanstack/cli@0.72.16, blank Start app
 ```
+
+#### Optional formatting and linting
+
+Run in the package you want to format. Choose either tool or both:
+
+```bash
+floe add oxfmt oxlint --dry-run
+floe add oxfmt oxlint
+bun add -d oxfmt oxlint
+bun run fmt:all   # floe fmt, then Oxfmt on JS/TS
+bun run lint:all  # floe check, then Oxlint on JS/TS
+```
+
+Setup needs neither tool installed. It preserves existing `fmt`, `lint` and `check` scripts and refuses conflicting `:all` scripts. Install the selected tools before running their scripts. The external tools keep their own ignore rules. Both skip `.floe/`, `dist/`, `floe/` adapters, TanStack output and the package's `floe.outDir` at setup time. If you change that directory, update both exclusions. Add other build outputs to your tools' ignore rules.
 
 #### Build tools
 
