@@ -8,7 +8,6 @@ import { fetchProduct } from "../api"
 import { errorMessage } from "../errors"
 
 // ── Prop types ─────────────────────────────────────────
-
 type StarsProps = {
     rating: number,
 }
@@ -56,10 +55,7 @@ let ReviewCard(props: ReviewCardProps) -> JSX.Element = {
 
 let ProductDetailContent(props: ProductDetailProps) -> JSX.Element = {
     let { data } = useSuspenseQuery(
-        {
-        queryKey: ["product", props.productId],
-        queryFn: () -> fetchProduct(props.productId),
-    },
+        { queryKey: ["product", props.productId], queryFn: () -> fetchProduct(props.productId) },
     )
 
     let (product, reviews) = data |> match {

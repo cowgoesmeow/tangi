@@ -2,6 +2,8 @@
 
 import pytest
 
+from .conftest import open_doc
+
 
 class TestInitialization:
     """Server responds to initialize with correct capabilities."""
@@ -18,6 +20,7 @@ class TestInitialization:
             "referencesProvider",
             "documentSymbolProvider",
             "codeActionProvider",
+            "documentFormattingProvider",
         ],
     )
     def test_capability_advertised(self, lsp, capability):
@@ -34,6 +37,25 @@ class TestInitialization:
         triggers = caps.get("completionProvider", {}).get("triggerCharacters", [])
         assert "." in triggers and "|" in triggers and ">" in triggers
 
-    def test_unsafe_formatting_not_advertised(self, lsp):
-        caps = lsp.init_response["result"]["capabilities"]
-        assert not caps.get("documentFormattingProvider")
+    @pytest.mark.parametrize("newline", ["\n", "\r\n"])
+    def test_format_open_buffer(self, lsp, newline):
+        uri = "file:///tmp/format.fl"
+        source = f'// label{newline}let   x=1 // 𝄞'
+        open_doc(lsp, uri, source)
+        assert self.format_buffer(lsp, uri) == [{
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 1, "character": 15}},
+            "newText": f'// label{newline}let x = 1 // 𝄞{newline}',
+        }]
+
+    @pytest.mark.parametrize("source", ["let x = 1\n", "let x = [", "let x = User { name: name }"])
+    def test_no_edit_for_stable_invalid_or_token_changing_buffer(self, lsp, source):
+        uri = "file:///tmp/format-no-edit.fl"
+        open_doc(lsp, uri, source)
+        assert self.format_buffer(lsp, uri) is None
+
+    @staticmethod
+    def format_buffer(lsp, uri):
+        msg = lsp.send("textDocument/formatting", {
+            "textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": True},
+        })
+        return lsp.wait_response(msg)["result"]

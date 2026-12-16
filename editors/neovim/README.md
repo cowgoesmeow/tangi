@@ -5,46 +5,19 @@ Neovim plugin for [Floe](https://floe.dev): filetype detection, LSP, and tree-si
 ## Requirements
 
 - Neovim 0.9+
-- [`floe`](https://floe.dev) on your `$PATH`
-- [nvim-treesitter](https://github.com/nvim-treesitter/nvim-treesitter) (for syntax highlighting)
+- A matching `floe` binary on your `$PATH` (or set `cmd` below)
+- A C compiler for tree-sitter highlighting
 
 ## Install
 
-Using [lazy.nvim](https://github.com/folke/lazy.nvim):
+Load the plugin from your Floe checkout so the editor queries and parser stay in sync. In your Neovim configuration:
 
 ```lua
-{
-  "floeorg/floe",
-  dir = vim.fn.stdpath("data") .. "/lazy/floe/editors/neovim",
-  opts = {},
-  main = "floe",
-  ft = "floe",
-  dependencies = { "nvim-treesitter/nvim-treesitter" },
-}
+vim.opt.runtimepath:prepend("/path/to/floe/editors/neovim")
+require("floe").setup({})
 ```
 
-Using [packer.nvim](https://github.com/wbthomason/packer.nvim):
-
-```lua
-use({
-  "floeorg/floe",
-  rtp = "editors/neovim",
-  config = function()
-    require("floe").setup({})
-  end,
-  requires = { "nvim-treesitter/nvim-treesitter" },
-})
-```
-
-Using [vim-plug](https://github.com/junegunn/vim-plug):
-
-```vim
-Plug 'floeorg/floe', { 'rtp': 'editors/neovim' }
-
-lua require('floe').setup({})
-```
-
-That single `setup({})` call replaces the five manual steps (filetype registration, LSP autocmd, tree-sitter parser config, query files, `:TSInstall`).
+With lazy.nvim, use `{ dir = "/path/to/floe/editors/neovim", name = "floe", main = "floe", opts = {} }`.
 
 ## Configuration
 
@@ -86,14 +59,15 @@ require("floe").setup({
 
 ### nvim-treesitter master branch (legacy)
 
-`:TSInstall floe` — floe.nvim registers the parser with `nvim-treesitter` and `auto_install_parser = true` runs the install on first open.
+`:TSInstall floe` builds the sibling `editors/tree-sitter-floe` directory. With `auto_install_parser = true`, the plugin requests installation on first open if the parser is missing. Rebuild after grammar changes.
 
-### nvim-treesitter main branch (v1.x — current LazyVim default)
+### Current nvim-treesitter or standalone Neovim
 
-`nvim-treesitter` v1.x only installs parsers from its upstream registry (follow-up #1346 tracks submission). Until then, build and drop the parser on your runtime path:
+Build the bundled parser and put it on your runtime path:
 
 ```bash
 cd <floe-repo>/editors/tree-sitter-floe
+mkdir -p ~/.local/share/nvim/site/parser
 cc -shared -fPIC -I src -o ~/.local/share/nvim/site/parser/floe.so src/parser.c
 ```
 
@@ -115,6 +89,8 @@ Run `:checkhealth floe` to verify:
 - **Completions** - symbols, keywords, builtins, cross-file auto-import
 - **Go to Definition** (`gd`)
 - **Find References** (`gr`)
+- **Rename** (`vim.lsp.buf.rename()`) respects local bindings and explicit aliases.
+- **Formatting** (`vim.lsp.buf.format()`) applies stable edits that preserve tokens apart from optional trailing commas.
 - **Document Symbols** - outline for Telescope / fzf-lua
 - **Syntax highlighting** via tree-sitter
 

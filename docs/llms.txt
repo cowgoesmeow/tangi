@@ -1024,7 +1024,7 @@ floe build src/ --out-dir dist/  # specify output directory
 floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/src/; include reachable local TS
 floe build --module-json src/main.fl  # checked TS/TSX + inline map and dependency paths, no writes
 floe check src/              # type-check without generating output
-floe fmt src/                # manual only: can discard comments; LSP formatting disabled
+floe fmt src/                # preserves comments; editor formatting requires stable, token-preserving output
 floe fmt --check src/        # check formatting without modifying (CI)
 floe test src/               # run inline test blocks
 floe watch src/              # rebuild scope on source, config, declaration or Bun lock changes

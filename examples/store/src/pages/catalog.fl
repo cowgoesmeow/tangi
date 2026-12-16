@@ -8,7 +8,6 @@ import { fetchProducts, fetchCategories, CategoryResponse } from "../api"
 import { errorMessage } from "../errors"
 
 // ── Prop types ─────────────────────────────────────────
-
 type ProductCardProps = {
     product: Product,
     onAddToCart: (product: Product) -> (),
@@ -225,12 +224,7 @@ let FilterSidebar(props: FilterSidebarProps) -> JSX.Element = {
 // ── Category loader ────────────────────────────────────
 
 let CategoryList(props: CategoryListProps) -> JSX.Element = {
-    let { data } = useSuspenseQuery(
-        {
-        queryKey: ["categories"],
-        queryFn: () -> fetchCategories(),
-    },
-    )
+    let { data } = useSuspenseQuery({ queryKey: ["categories"], queryFn: () -> fetchCategories() })
 
     let categories = data |> match {
         Ok(cats) -> cats,
@@ -253,9 +247,9 @@ let CategoryList(props: CategoryListProps) -> JSX.Element = {
 let ProductGrid(props: ProductGridProps) -> JSX.Element = {
     let { data } = useSuspenseQuery(
         {
-        queryKey: ["products", props.category, props.search],
-        queryFn: () -> fetchProducts(category: props.category, search: props.search, limit: 30),
-    },
+            queryKey: ["products", props.category, props.search],
+            queryFn: () -> fetchProducts(category: props.category, search: props.search, limit: 30),
+        },
     )
 
     let (products, _total) = data |> match {

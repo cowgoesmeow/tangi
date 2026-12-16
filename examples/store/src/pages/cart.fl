@@ -3,7 +3,6 @@ import { CartItem, Product, ProductId, OrderStatus, OrderId, productIdValue } fr
 import { for Array, formatPrice } from "../product"
 
 // ── Prop types ─────────────────────────────────────────
-
 type CartItemRowProps = {
     item: CartItem,
     onUpdateQty: (id: ProductId, qty: number) -> (),

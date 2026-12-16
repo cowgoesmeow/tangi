@@ -22,6 +22,7 @@ pub struct ReferenceTracker {
     /// All definition spans that have been registered, even if no references
     /// exist yet. Lets `definition_for_name` / iteration pick up unused defs.
     definitions: HashMap<String, Span>,
+    definition_names: HashMap<Span, String>,
 }
 
 impl ReferenceTracker {
@@ -33,6 +34,8 @@ impl ReferenceTracker {
     /// (function, const, type, import) at the point the checker enters it.
     pub fn register_definition(&mut self, name: &str, definition_span: Span) {
         self.definitions.insert(name.to_string(), definition_span);
+        self.definition_names
+            .insert(definition_span, name.to_string());
         self.refs_by_definition.entry(definition_span).or_default();
     }
 
@@ -52,10 +55,10 @@ impl ReferenceTracker {
     /// Every reference to the symbol defined at `definition_span`. The
     /// definition itself is not included — callers that want "definition
     /// plus all uses" can prepend it.
-    pub fn find_references(&self, definition_span: Span) -> Vec<Span> {
+    pub fn find_references(&self, definition_span: Span) -> &[Span] {
         self.refs_by_definition
             .get(&definition_span)
-            .cloned()
+            .map(Vec::as_slice)
             .unwrap_or_default()
     }
 
@@ -83,6 +86,20 @@ impl ReferenceTracker {
     /// a symbol table key) and need its span to query references.
     pub fn definition_for_name(&self, name: &str) -> Option<Span> {
         self.definitions.get(name).copied()
+    }
+
+    /// All registered bindings, including shadowed definitions.
+    pub fn definitions(&self) -> impl Iterator<Item = (&str, Span)> {
+        self.definition_names
+            .iter()
+            .map(|(span, name)| (name.as_str(), *span))
+    }
+
+    /// Retain the identity of a resolved local without changing name lookup.
+    pub fn register_binding(&mut self, name: &str, span: Span) {
+        self.definition_names
+            .entry(span)
+            .or_insert_with(|| name.to_string());
     }
 }
 

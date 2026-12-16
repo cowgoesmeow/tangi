@@ -1,0 +1,306 @@
+==================
+Example imports, exports and generic references
+==================
+import trusted { Suspense, use as reactUse } from "react"
+import from "./helpers"
+export type Row = { ...Base, type: string, match: number, }
+export let build() -> Array<Row> = {
+    router<Row>()
+    data |> parse<Array<Row>>
+}
+
+---
+
+(source_file
+  (import_declaration
+    (import_specifier
+      (type_identifier))
+    (import_specifier
+      (identifier)
+      (identifier))
+    (string
+      (string_content)))
+  (import_declaration
+    (string
+      (string_content)))
+  (export_declaration
+    (type_declaration
+      (type_identifier)
+      (record_type
+        (record_type_spread
+          (type_identifier))
+        (record_field
+          (keyword_property)
+          (primitive_type))
+        (record_field
+          (keyword_property)
+          (primitive_type)))))
+  (export_declaration
+    (function_declaration
+      (identifier)
+      (parameter_list)
+      (array_type
+        (type_identifier))
+      (block
+        (expression_statement
+          (call_expression
+            (primary_expression
+              (generic_function
+                (identifier)
+                (type_arguments
+                  (type_identifier))))
+            (argument_list)))
+        (expression_statement
+          (pipe_expression
+            (primary_expression
+              (identifier))
+            (primary_expression
+              (generic_function
+                (identifier)
+                (type_arguments
+                  (array_type
+                    (type_identifier)))))))))))
+
+==================
+Tuple and array patterns with piped match
+==================
+let choose(pair: (string, number)) -> number = {
+    pair |> match {
+        ("", 0) -> 0,
+        (_, n) -> n,
+    }
+}
+let first(items: Array<number>) = {
+    match items {
+        [] -> 0,
+        [head, .._] -> head,
+    }
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (tuple_type
+          (primitive_type)
+          (primitive_type))))
+    (primitive_type)
+    (block
+      (expression_statement
+        (pipe_expression
+          (primary_expression
+            (identifier))
+          (pipe_match_expression
+            (match_arm
+              (tuple_match_pattern
+                (literal_pattern
+                  (string))
+                (literal_pattern
+                  (number)))
+              (primary_expression
+                (number)))
+            (match_arm
+              (tuple_match_pattern
+                (wildcard_pattern)
+                (binding_pattern
+                  (identifier)))
+              (primary_expression
+                (identifier))))))))
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (array_type
+          (primitive_type))))
+    (block
+      (expression_statement
+        (match_expression
+          (primary_expression
+            (identifier))
+          (match_arm
+            (array_pattern)
+            (primary_expression
+              (number)))
+          (match_arm
+            (array_pattern
+              (binding_pattern
+                (identifier))
+              (wildcard_pattern))
+            (primary_expression
+              (identifier))))))))
+
+==================
+Test and collect blocks preserve comments and contextual properties
+==================
+test "collect values" {
+    // Bindings inside tests are regular statements.
+    let result = collect {
+        let name = parse<string>(input)?
+        /* Named fields and keyword properties remain contextual. */
+        Row { type: name, match: 1, ..base }
+    }
+    assert result.type == "a\"b"
+    assert value /* explanation */ <
+        limit
+}
+
+---
+
+(source_file
+  (test_block
+    (string
+      (string_content))
+    (comment)
+    (const_declaration
+      (identifier)
+      (collect_expression
+        (block
+          (const_declaration
+            (identifier)
+            (unwrap_expression
+              (call_expression
+                (primary_expression
+                  (generic_function
+                    (identifier)
+                    (type_arguments
+                      (primitive_type))))
+                (argument_list
+                  (argument
+                    (primary_expression
+                      (identifier)))))))
+          (comment)
+          (expression_statement
+            (brace_construct_expression
+              (type_identifier)
+              (brace_construct_field
+                (keyword_property)
+                (primary_expression
+                  (identifier)))
+              (brace_construct_field
+                (keyword_property)
+                (primary_expression
+                  (number)))
+              (spread
+                (primary_expression
+                  (identifier))))))))
+    (assert_statement
+      (binary_expression
+        (member_expression
+          (primary_expression
+            (identifier))
+          (keyword_property))
+        (operator)
+        (primary_expression
+          (string
+            (string_content)))))
+    (assert_statement
+      (binary_expression
+        (primary_expression
+          (identifier))
+        (comment)
+        (operator)
+        (primary_expression
+          (identifier))))))
+
+==================
+JSX after comparisons and tuple member access
+==================
+let View() -> JSX.Element = {
+    let active = count > 0
+    let pair = (active, 1)
+    <div data-state="ready">
+        <>{pair.0 |> match { true -> <span />, false -> <span /> }}</>
+        <button onClick={({ reset }) -> reset()} />
+    </div>
+}
+
+---
+
+(source_file
+  (function_declaration
+    (type_identifier)
+    (parameter_list)
+    (qualified_type
+      (type_identifier)
+      (type_identifier))
+    (block
+      (const_declaration
+        (identifier)
+        (binary_expression
+          (primary_expression
+            (identifier))
+          (operator)
+          (primary_expression
+            (number))))
+      (const_declaration
+        (identifier)
+        (primary_expression
+          (tuple_expression
+            (primary_expression
+              (identifier))
+            (primary_expression
+              (number)))))
+      (expression_statement
+        (jsx_element
+          (jsx_opening_element
+            (identifier)
+            (jsx_attribute
+              (jsx_attribute_name)
+              (string
+                (string_content))))
+          (jsx_text)
+          (jsx_fragment
+            (jsx_expression
+              (pipe_expression
+                (member_expression
+                  (primary_expression
+                    (identifier))
+                  (number))
+                (pipe_match_expression
+                  (match_arm
+                    (literal_pattern
+                      (boolean))
+                    (jsx_self_closing
+                      (identifier)))
+                  (match_arm
+                    (literal_pattern
+                      (boolean))
+                    (jsx_self_closing
+                      (identifier)))))))
+          (jsx_text)
+          (jsx_self_closing
+            (identifier)
+            (jsx_attribute
+              (identifier)
+              (jsx_expression
+                (arrow_closure
+                  (lambda_parameter
+                    (object_pattern
+                      (identifier)))
+                  (call_expression
+                    (primary_expression
+                      (identifier))
+                    (argument_list))))))
+          (jsx_text)
+          (jsx_closing_element
+            (identifier)))))))
+
+==================
+Punned arguments in a formatted call
+==================
+
+let result = fetchProducts(category:)
+
+---
+
+(source_file
+  (const_declaration
+    (identifier)
+    (call_expression
+      (primary_expression (identifier))
+      (argument_list (argument (identifier))))))

@@ -491,7 +491,7 @@ impl Display for User {
       name: (identifier)
       parameters: (parameter_list
         (parameter
-          name: (identifier)))
+          name: (self)))
       return_type: (primitive_type)
       body: (block
         (expression_statement

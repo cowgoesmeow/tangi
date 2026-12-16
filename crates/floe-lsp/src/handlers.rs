@@ -43,8 +43,7 @@ impl LanguageServer for FloeLsp {
                 references_provider: Some(OneOf::Left(true)),
                 document_symbol_provider: Some(OneOf::Left(true)),
                 code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
-                // The formatter does not yet preserve comments, so editors must not run it.
-                document_formatting_provider: Some(OneOf::Left(false)),
+                document_formatting_provider: Some(OneOf::Left(true)),
                 rename_provider: Some(OneOf::Right(RenameOptions {
                     prepare_provider: Some(true),
                     work_done_progress_options: WorkDoneProgressOptions::default(),
@@ -173,17 +172,24 @@ impl LanguageServer for FloeLsp {
             return Ok(None);
         }
 
-        if resolve_def_span(&doc.references, offset, word).is_none() {
+        let Some(def_span) = resolve_def_span(doc, offset, word) else {
             return Ok(None);
-        }
+        };
 
         let mut locations = Vec::new();
-        for_each_symbol_site(&docs, word, include_decl, |site_uri, source, start, end| {
-            locations.push(Location {
-                uri: site_uri.clone(),
-                range: offset_to_range(source, start, end),
-            });
-        });
+        for_each_symbol_site(
+            &docs,
+            &uri,
+            def_span,
+            include_decl,
+            false,
+            |site_uri, source, start, end| {
+                locations.push(Location {
+                    uri: site_uri.clone(),
+                    range: offset_to_range(source, start, end),
+                });
+            },
+        );
 
         if locations.is_empty() {
             Ok(None)
@@ -251,10 +257,76 @@ impl LanguageServer for FloeLsp {
 
     // ── Formatting ───────────────────────────────────────────────
 
-    async fn formatting(&self, _: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
-        // Also refuse explicit requests from clients that ignore the capability.
-        Ok(None)
+    async fn formatting(&self, params: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
+        let uri = params.text_document.uri;
+        let Some(source) = self
+            .documents
+            .read()
+            .await
+            .get(&uri)
+            .map(|doc| doc.content.clone())
+        else {
+            return Ok(None);
+        };
+        let Some(mut formatted) = floe_core::formatter::format(&source) else {
+            return Ok(None);
+        };
+        if formatted == source
+            || !same_tokens(&source, &formatted)
+            || floe_core::formatter::format(&formatted).as_ref() != Some(&formatted)
+        {
+            return Ok(None);
+        }
+        if source.contains("\r\n") {
+            formatted = formatted.replace('\n', "\r\n");
+        }
+        if formatted == source {
+            return Ok(None);
+        }
+        Ok(Some(vec![TextEdit::new(
+            tower_lsp::lsp_types::Range::new(Default::default(), end_position(&source)),
+            formatted,
+        )]))
     }
+}
+
+/// Editor edits must preserve every token, including comments. Only whitespace
+/// and optional trailing list commas may change without manual review.
+fn same_tokens(before: &str, after: &str) -> bool {
+    use floe_core::lexer::{Lexer, token::TokenKind};
+    fn tokens(source: &str) -> impl Iterator<Item = &str> {
+        let mut iter = Lexer::new(source)
+            .tokenize_with_trivia()
+            .into_iter()
+            .filter(|t| t.kind != TokenKind::Whitespace)
+            .peekable();
+        std::iter::from_fn(move || {
+            loop {
+                let t = iter.next()?;
+                if t.kind == TokenKind::Comma
+                    && iter.peek().is_some_and(|next| {
+                        matches!(
+                            next.kind,
+                            TokenKind::RightBrace
+                                | TokenKind::RightBracket
+                                | TokenKind::RightParen
+                                | TokenKind::GreaterThan
+                        )
+                    })
+                {
+                    continue;
+                }
+                let text = &source[t.span.start..t.span.end];
+                // The lexer includes the CR of CRLF in a line comment.
+                return Some(if t.kind == TokenKind::Comment {
+                    text.trim_end_matches('\r')
+                } else {
+                    text
+                });
+            }
+        })
+    }
+    tokens(before).eq(tokens(after))
 }
 
 /// Position pointing at the end of `content`, covering any trailing newline.
@@ -263,7 +335,6 @@ impl LanguageServer for FloeLsp {
 /// built from it stop one newline short and leave stray trailing blank lines
 /// behind. This counts `\n`s directly and measures the tail in UTF-16 code
 /// units, as required by the LSP spec.
-#[cfg(test)]
 pub(crate) fn end_position(content: &str) -> tower_lsp::lsp_types::Position {
     let line = content.bytes().filter(|&b| b == b'\n').count() as u32;
     let last_line_start = content.rfind('\n').map_or(0, |i| i + 1);

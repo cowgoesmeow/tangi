@@ -351,6 +351,7 @@ impl Checker {
     ) -> Option<Type> {
         let ty = self.env.lookup(name).cloned()?;
         if let Some(def_span) = self.env.lookup_def_span(name) {
+            self.references.register_binding(name, def_span);
             self.references.record(def_span, span);
         }
         self.unused.used_names.insert(name.to_string());
@@ -408,6 +409,7 @@ impl Checker {
             // Record (definition_span, reference_span) when the name has a
             // known declaration site so LSP find-references picks it up.
             if let Some(def_span) = self.env.lookup_def_span(name) {
+                self.references.register_binding(name, def_span);
                 self.references.record(def_span, span);
             }
             // Non-unit variant as bare identifier → constructor function
@@ -774,6 +776,7 @@ impl Checker {
                         }
                     });
                 self.env.define_with_span(&p.name, ty.clone(), p.span);
+                self.references.register_binding(&p.name, p.span);
                 // Persist lambda param type for LSP hover (scope is
                 // popped after the arrow body is checked, so the param
                 // would be lost from the final name_types merge)

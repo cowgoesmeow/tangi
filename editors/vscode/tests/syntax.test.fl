@@ -2,8 +2,8 @@
 
 let validate(text: string) -> Validation = {
 // <-- storage.type.floe
-// ^^^^^^^^ entity.name.function.floe
-//                  ^^^^^^ support.type.primitive.floe
+//  ^^^^^^^^ entity.name.function.floe
+//                 ^^^^^^ support.type.primitive.floe
 //                         ^^ keyword.operator.arrow.floe
 
     match len {
@@ -15,7 +15,7 @@ let validate(text: string) -> Validation = {
 
 let handleDelete(id: string) = {
 // <-- storage.type.floe
-// ^^^^^^^^^^^^ entity.name.function.floe
+//  ^^^^^^^^^^^^ entity.name.function.floe
 
     <div>
 //   ^^^ entity.name.tag.floe
@@ -63,3 +63,15 @@ let f() = {
 
     db
 }
+
+let mask = 0xff
+//         ^^^^ constant.numeric.floe
+
+let enabled = true || false
+//                 ^^ keyword.operator.logical.floe
+
+type Combined = { ...Base }
+//                ^^^ keyword.operator.spread.floe
+
+let button = <button data-state="ready" />
+//                   ^^^^^^^^^^ entity.other.attribute-name.floe

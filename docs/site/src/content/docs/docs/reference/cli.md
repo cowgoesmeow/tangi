@@ -89,7 +89,7 @@ floe fmt src/
 floe fmt src/main.fl
 ```
 
-The editor does not offer automatic formatting. The CLI formatter can discard comments; review its changes before saving them.
+`floe fmt` keeps comments with their code. It skips files that fail to parse or would lose comments. Editors can request formatting through the language server. The server offers an edit only when formatting is stable and changes nothing except whitespace and optional trailing commas. Format on save is an editor preference.
 
 The formatter enforces a canonical style. Notable conventions:
 - Blank line before the final expression in multi-statement blocks (visually separates the return value)

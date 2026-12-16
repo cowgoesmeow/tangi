@@ -43,27 +43,9 @@ impl Formatter<'_> {
             parts.push(pretty::str("trusted "));
         }
 
-        let specifiers: Vec<_> = node
-            .children()
-            .filter(|c| {
-                c.kind() == SyntaxKind::IMPORT_SPECIFIER
-                    || c.kind() == SyntaxKind::IMPORT_FOR_SPECIFIER
-            })
-            .collect();
-
-        if !specifiers.is_empty() {
-            parts.push(pretty::str("{ "));
-            for (i, spec) in specifiers.iter().enumerate() {
-                if i > 0 {
-                    parts.push(pretty::str(", "));
-                }
-                if spec.kind() == SyntaxKind::IMPORT_FOR_SPECIFIER {
-                    parts.push(self.fmt_import_for_specifier(spec));
-                } else {
-                    parts.push(self.fmt_import_specifier(spec));
-                }
-            }
-            parts.push(pretty::str(" } "));
+        if self.has_token(node, SyntaxKind::L_BRACE) {
+            parts.push(self.fmt_list(node, "{", "}", false));
+            parts.push(pretty::str(" "));
         }
 
         parts.push(pretty::str("from "));
@@ -79,7 +61,7 @@ impl Formatter<'_> {
         pretty::concat(parts)
     }
 
-    fn fmt_import_specifier(&self, node: &SyntaxNode) -> Document {
+    pub(super) fn fmt_import_specifier(&self, node: &SyntaxNode) -> Document {
         let idents: Vec<_> = node
             .children_with_tokens()
             .filter_map(|t| t.into_token())
@@ -104,7 +86,7 @@ impl Formatter<'_> {
         pretty::concat(parts)
     }
 
-    fn fmt_import_for_specifier(&self, node: &SyntaxNode) -> Document {
+    pub(super) fn fmt_import_for_specifier(&self, node: &SyntaxNode) -> Document {
         let mut parts = vec![pretty::str("for ")];
         if let Some(name) = self.first_ident(node) {
             parts.push(pretty::str(name));
@@ -221,41 +203,10 @@ impl Formatter<'_> {
 
         parts.push(self.fmt_type_params(node));
 
-        let params: Vec<_> = node
-            .children()
-            .filter(|c| c.kind() == SyntaxKind::PARAM)
-            .collect();
         let return_type = node.children().find(|c| c.kind() == SyntaxKind::TYPE_EXPR);
         let block = node.children().find(|c| c.kind() == SyntaxKind::BLOCK_EXPR);
 
-        let mut sig = Vec::new();
-        sig.push(pretty::str("("));
-        let mut has_comment = false;
-        if !params.is_empty() {
-            let mut inner = vec![pretty::break_("", "")];
-            let mut prev_end: Option<u32> = None;
-            for (i, p) in params.iter().enumerate() {
-                let p_start: u32 = p.text_range().start().into();
-                if i > 0 {
-                    inner.push(pretty::break_(",", ", "));
-                }
-                if let Some(prev) = prev_end {
-                    for c in self.pop_comments_in_range(prev, p_start) {
-                        inner.push(pretty::str(c.text));
-                        inner.push(pretty::line());
-                        has_comment = true;
-                    }
-                }
-                inner.push(self.fmt_param(p));
-                prev_end = Some(p.text_range().end().into());
-            }
-            if has_comment {
-                sig.push(pretty::force_break());
-            }
-            sig.push(pretty::nest(4, pretty::concat(inner)));
-            sig.push(pretty::break_(",", ""));
-        }
-        sig.push(pretty::str(")"));
+        let mut sig = vec![self.fmt_list_body(node, "(", ")", false)];
 
         if let Some(rt) = &return_type {
             sig.push(pretty::str(" -> "));
@@ -491,7 +442,12 @@ impl Formatter<'_> {
         // leading `| ` only in broken mode (break_ can't emit text after
         // the newline).
         let mut inner = Vec::new();
+        let mut prev = node.text_range().start().into();
+        let mut commented = false;
         for (i, variant) in variants.iter().enumerate() {
+            commented |=
+                self.emit_gap(&mut inner, prev, variant.text_range().start().into(), false);
+            prev = Self::content_end(variant);
             if i == 0 {
                 inner.push(pretty::break_("", ""));
             } else {
@@ -501,7 +457,12 @@ impl Formatter<'_> {
             inner.push(self.fmt_variant(variant));
         }
 
-        pretty::group(pretty::nest(4, pretty::concat(inner)))
+        let body = pretty::nest(4, pretty::concat(inner));
+        pretty::group(if commented {
+            pretty::force_broken(body)
+        } else {
+            body
+        })
     }
 
     fn fmt_variant(&mut self, node: &SyntaxNode) -> Document {
@@ -559,46 +520,10 @@ impl Formatter<'_> {
     }
 
     pub(crate) fn fmt_record_def(&mut self, node: &SyntaxNode) -> Document {
-        let members: Vec<_> = node
-            .children()
-            .filter(|c| {
-                c.kind() == SyntaxKind::RECORD_FIELD || c.kind() == SyntaxKind::RECORD_SPREAD
-            })
-            .collect();
-
-        if members.is_empty() {
-            return pretty::str("{}");
-        }
-
-        let mut inner = Vec::new();
-        let mut prev_end: Option<u32> = None;
-        for member in &members {
-            let m_start: u32 = member.text_range().start().into();
-            if let Some(prev) = prev_end {
-                for c in self.pop_comments_in_range(prev, m_start) {
-                    inner.push(pretty::line());
-                    inner.push(pretty::str(c.text));
-                }
-            }
-            inner.push(pretty::line());
-            if member.kind() == SyntaxKind::RECORD_SPREAD {
-                inner.push(self.fmt_record_spread(member));
-            } else {
-                inner.push(self.fmt_record_field(member));
-            }
-            inner.push(pretty::str(","));
-            prev_end = Some(member.text_range().end().into());
-        }
-
-        pretty::concat(vec![
-            pretty::str("{"),
-            pretty::nest(4, pretty::concat(inner)),
-            pretty::line(),
-            pretty::str("}"),
-        ])
+        self.fmt_list(node, "{", "}", true)
     }
 
-    fn fmt_record_spread(&mut self, node: &SyntaxNode) -> Document {
+    pub(super) fn fmt_record_spread(&mut self, node: &SyntaxNode) -> Document {
         let mut parts = vec![pretty::str("...")];
         if let Some(type_expr) = node.children().find(|c| c.kind() == SyntaxKind::TYPE_EXPR) {
             parts.push(self.fmt_type_expr(&type_expr));
@@ -684,7 +609,7 @@ impl Formatter<'_> {
             }
         }
 
-        parts.push(self.fmt_method_list(&methods));
+        parts.push(self.fmt_method_list(node, &methods));
 
         pretty::concat(parts)
     }
@@ -737,7 +662,7 @@ impl Formatter<'_> {
             }
         }
 
-        parts.push(self.fmt_method_list(&methods));
+        parts.push(self.fmt_method_list(node, &methods));
 
         pretty::concat(parts)
     }
@@ -759,18 +684,21 @@ impl Formatter<'_> {
             .map(|c| (false, c))
             .collect();
 
-        parts.push(self.fmt_method_list(&methods));
+        parts.push(self.fmt_method_list(node, &methods));
 
         pretty::concat(parts)
     }
 
-    fn fmt_method_list(&mut self, methods: &[(bool, SyntaxNode)]) -> Document {
+    fn fmt_method_list(&mut self, node: &SyntaxNode, methods: &[(bool, SyntaxNode)]) -> Document {
         let mut inner = Vec::new();
+        let mut prev = Self::body_start(node);
         for (i, (exported, func)) in methods.iter().enumerate() {
-            inner.push(pretty::line());
             if i > 0 {
                 inner.push(pretty::line());
             }
+            self.emit_gap(&mut inner, prev, func.text_range().start().into(), false);
+            prev = Self::content_end(func);
+            inner.push(pretty::line());
             let mut method_parts = Vec::new();
             if *exported {
                 method_parts.push(pretty::str("export "));
@@ -778,6 +706,7 @@ impl Formatter<'_> {
             method_parts.push(self.fmt_function(func));
             inner.push(pretty::concat(method_parts));
         }
+        self.emit_gap(&mut inner, prev, Self::content_end(node), false);
 
         pretty::concat(vec![
             pretty::nest(4, pretty::concat(inner)),
@@ -846,18 +775,7 @@ impl Formatter<'_> {
 
         // Function type: (params) -> ReturnType
         if has_fat_arrow {
-            let fn_params: Vec<_> = node
-                .children()
-                .filter(|c| c.kind() == SyntaxKind::FN_TYPE_PARAM)
-                .collect();
-            let mut parts = vec![pretty::str("(")];
-            for (i, param) in fn_params.iter().enumerate() {
-                if i > 0 {
-                    parts.push(pretty::str(", "));
-                }
-                parts.push(self.fmt_fn_type_param(param));
-            }
-            parts.push(pretty::str(") -> "));
+            let mut parts = vec![self.fmt_list(node, "(", ")", false), pretty::str(" -> ")];
             if let Some(ret) = child_type_exprs.last() {
                 parts.push(self.fmt_type_expr(ret));
             }
@@ -959,14 +877,7 @@ impl Formatter<'_> {
 
         // Type args
         if !child_type_exprs.is_empty() {
-            parts.push(pretty::str("<"));
-            for (i, te) in child_type_exprs.iter().enumerate() {
-                if i > 0 {
-                    parts.push(pretty::str(", "));
-                }
-                parts.push(self.fmt_type_expr(te));
-            }
-            parts.push(pretty::str(">"));
+            parts.push(self.fmt_list(node, "<", ">", false));
         }
 
         pretty::concat(parts)

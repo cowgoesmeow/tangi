@@ -242,9 +242,13 @@ Linux x86-64, Intel Core Ultra 9 285H, CPU 3, Rust 1.100.1 `ci` profile, Bun 1.4
 | LSP peak RSS (KiB) | 6 | 72,308 | 72,432 | 72,412 | 72,760 |
 | Emitted runtime, 250k calls | 36 | 0.639 | 0.636 | 0.956 | 0.950 |
 
+### Task 19 · Developer experience
+
+- [x] **19 · Developer experience.** Base `fcf492e4`. [Formatter regressions](../crates/floe-core/src/formatter/tests.rs) cover #1570–1575, including comment placement, stable fixture formatting, test and collect bodies, assertions and object literals. Editor formatting requires stable, token-preserving output except for optional trailing commas. References and rename distinguish local bindings, explicit aliases and unrelated open files. Neovim uses the checkout's grammar.
+- 210 focused core tests, 124 LSP unit tests and 330 LSP integration tests passed. All three examples formatted, checked and built with zero strict TypeScript errors. Tree-sitter passed 68 corpus cases and parsed all 16 formatted example files. The VS Code extension compiled, 27 TextMate assertions passed, and Neovim loaded the parser, highlighted Floe and formatted a buffer through the language server.
+
 ### Remaining Phase 7 tasks
 
-- [ ] **19 · Developer experience.** Formatter comment preservation, remaining LSP correctness and editor integration.
 - [ ] **20 · Mixed backend.** Hono routes and infrastructure in TypeScript; domain validation and error propagation in Floe.
 - [ ] **21 · Second project.** Exercise real async SDKs, streaming and generic results in an agent or data transformation project.
 - [ ] **22 · Release readiness.** Revisit the ABI and supported subset, demonstrate rollback, and complete the [release checklist](04-verification.md#personal-stable-release-checklist).

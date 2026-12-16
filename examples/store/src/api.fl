@@ -6,7 +6,6 @@
 import { Product, ProductId, Review, ApiError, NetworkError, productIdValue } from "./types"
 
 // ── Response types for parsing ─────────────────────────
-
 type ProductResponse = {
     id: number,
     title: string,
@@ -119,7 +118,7 @@ export async let fetchStoreDashboard(
     category: string = "",
 ) -> Result<(Array<Product>, Array<CategoryResponse>), Array<ApiError>> = {
     collect {
-        let (products, _total) = fetchProducts(category: category) |> Promise.await?
+        let (products, _total) = fetchProducts(category:) |> Promise.await?
         let categories = fetchCategories() |> Promise.await?
 
         (products, categories)

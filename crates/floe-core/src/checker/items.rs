@@ -651,6 +651,7 @@ impl Checker {
             }
             self.env
                 .define_with_span(&param.name, ty.clone(), param.span);
+            self.references.register_binding(&param.name, param.span);
             // Persist param type for LSP hover / dot-completion. Function
             // scopes are popped after body-checking, so the later name_types
             // scope-merge never reaches them. Matches the equivalent insert

@@ -2,7 +2,6 @@ import { CartItem, ShippingInfo, ShippingUpdate, CheckoutError, OrderId, OrderSt
 import from "./product"
 
 // ── Validation helpers ─────────────────────────────────
-
 let validateEmail(email: string) -> Result<string, CheckoutError> = {
     let trimmed = email |> trim
 
@@ -45,7 +44,7 @@ export let validateCheckout(
             let phone = shipping.phone |> validatePhone?
             let _stock = cart |> validateStock?
 
-            ShippingInfo { email: email, phone: phone, ..shipping }
+            ShippingInfo { email, phone, ..shipping }
         },
     }
 }

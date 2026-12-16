@@ -26,16 +26,7 @@ type User = {
     company: { name: string },
 }
 
-let queryClient = QueryClient(
-    {
-    defaultOptions: {
-        queries: {
-            staleTime: 60_000,
-            retry: 1,
-        },
-    },
-},
-)
+let queryClient = QueryClient({ defaultOptions: { queries: { staleTime: 60_000, retry: 1 } } })
 
 async let fetchUser(userId: number) -> Result<User, Error> = {
     Http.get(`https://jsonplaceholder.typicode.com/users/${userId}`)
@@ -55,10 +46,7 @@ type PostAuthorProps = {
 
 let PostAuthor(props: PostAuthorProps) -> JSX.Element = {
     let { data } = useSuspenseQuery(
-        {
-        queryKey: ["user", props.userId],
-        queryFn: () -> fetchUser(props.userId),
-    },
+        { queryKey: ["user", props.userId], queryFn: () -> fetchUser(props.userId) },
     )
 
     <span className="text-indigo-400">
@@ -78,10 +66,7 @@ let PostList() -> JSX.Element = {
     }
 
     let { data } = useSuspenseQuery(
-        {
-        queryKey: ["posts", selectedUserId],
-        queryFn: () -> fetchPosts(url),
-    },
+        { queryKey: ["posts", selectedUserId], queryFn: () -> fetchPosts(url) },
     )
 
     let posts = match data {

@@ -1,3 +1,4 @@
+mod comments;
 mod expr;
 mod items;
 mod jsx;
@@ -15,7 +16,7 @@ use crate::syntax::{SyntaxKind, SyntaxNode};
 /// threshold, instead of keeping a parallel number in sync by convention.
 pub const MAX_WIDTH: usize = 100;
 
-/// Format Floe source code. Returns `None` if the file has parse errors.
+/// Format a parseable file, refusing to write if any comment would be lost.
 pub fn format(source: &str) -> Option<String> {
     let tokens = Lexer::new(source).tokenize_with_trivia();
     let extra = ModuleExtra::from_tokens(source, &tokens);
@@ -34,6 +35,26 @@ pub fn format(source: &str) -> Option<String> {
     while result.ends_with("\n\n") {
         result.pop();
     }
+    if result != source && !formatter.comments.is_empty() {
+        let output = Lexer::new(&result).tokenize_with_trivia();
+        let after = output
+            .iter()
+            .filter(|t| {
+                matches!(
+                    crate::syntax::token_kind_to_syntax(&t.kind),
+                    SyntaxKind::COMMENT | SyntaxKind::BLOCK_COMMENT
+                )
+            })
+            .map(|t| result[t.span.start..t.span.end].trim_end());
+        if !formatter
+            .comments
+            .iter()
+            .map(|&s| formatter.text(s).trim_end())
+            .eq(after)
+        {
+            return None;
+        }
+    }
     Some(result)
 }
 
@@ -48,37 +69,10 @@ fn strip_trailing_whitespace(s: &str) -> String {
     out
 }
 
-/// A comment popped from the side-channel.
-pub(crate) struct Comment {
-    pub start: u32,
-    pub end: u32,
-    pub text: String,
-}
-
-struct ProgramState {
-    first: bool,
-    prev_kind: Option<SyntaxKind>,
-    prev_was_comment: bool,
-    prev_end: u32,
-}
-
-impl ProgramState {
-    fn new() -> Self {
-        Self {
-            first: true,
-            prev_kind: None,
-            prev_was_comment: false,
-            prev_end: 0,
-        }
-    }
-}
-
 pub(crate) struct Formatter<'src> {
     source: &'src str,
-    /// Three category lists from `ModuleExtra` merged into one vector sorted
-    /// by `start` so the formatter only has to advance a single cursor.
+    /// Sorted source spans. Each container owns only the gaps between its children.
     comments: Vec<SrcSpan>,
-    cursor: usize,
     empty_lines: Vec<u32>,
 }
 
@@ -91,7 +85,6 @@ impl<'src> Formatter<'src> {
         Self {
             source,
             comments,
-            cursor: 0,
             empty_lines: extra.empty_lines,
         }
     }
@@ -135,9 +128,30 @@ impl<'src> Formatter<'src> {
             SyntaxKind::FOR_BLOCK => self.fmt_for_block(node),
             SyntaxKind::IMPL_BLOCK => self.fmt_impl_block(node),
             SyntaxKind::TRAIT_DECL => self.fmt_trait_decl(node),
-            SyntaxKind::COLLECT_EXPR | SyntaxKind::TEST_BLOCK | SyntaxKind::ASSERT_EXPR => {
-                self.fmt_verbatim(node)
+            SyntaxKind::COLLECT_EXPR => pretty::concat(vec![
+                pretty::str("collect "),
+                self.fmt_expr_after_keyword(node, SyntaxKind::KW_COLLECT),
+            ]),
+            SyntaxKind::ASSERT_EXPR => pretty::concat(vec![
+                pretty::str("assert "),
+                self.fmt_expr_after_keyword(node, SyntaxKind::KW_ASSERT),
+            ]),
+            SyntaxKind::TEST_BLOCK => self.fmt_test(node),
+            // A single shorthand field also spells a one-expression closure
+            // body. Don't introduce a comma or break its enclosing call.
+            SyntaxKind::OBJECT_EXPR
+                if !self.has_token(node, SyntaxKind::COMMA)
+                    && node
+                        .children()
+                        .next()
+                        .is_some_and(|field| !self.has_token(&field, SyntaxKind::COLON))
+                    && !self
+                        .between(node.text_range().start().into(), Self::content_end(node))
+                        .is_empty() =>
+            {
+                self.fmt_block(node)
             }
+            SyntaxKind::OBJECT_EXPR => self.fmt_list(node, "{", "}", false),
             _ => self.fmt_verbatim(node),
         }
     }
@@ -145,69 +159,49 @@ impl<'src> Formatter<'src> {
     // ── Program ─────────────────────────────────────────────────
 
     fn fmt_program(&mut self, node: &SyntaxNode) -> Document {
-        let children: Vec<_> = node.children().collect();
         let mut docs = Vec::new();
-        let mut state = ProgramState::new();
-
-        for child in &children {
-            let child_start: u32 = child.text_range().start().into();
-            let comments = self.pop_comments_before(child_start);
-            self.emit_program_comments(&mut docs, comments, &mut state);
-
-            let child_inner_kind = self.inner_decl_kind(child);
-
-            if !state.first {
-                if state.prev_was_comment {
+        let mut prev = 0;
+        let mut was_import = false;
+        for child in node.children() {
+            let is_import = matches!(
+                self.inner_decl_kind(&child),
+                Some(SyntaxKind::IMPORT_DECL | SyntaxKind::REEXPORT_DECL)
+            );
+            let start = u32::from(child.text_range().start());
+            let mut blank = !docs.is_empty() && !(was_import && is_import);
+            let comments = self.between(prev, start);
+            for &comment in comments {
+                let inline = !docs.is_empty() && self.same_line(prev, comment.start);
+                if inline {
+                    docs.push(pretty::str(" "));
+                } else if !docs.is_empty() {
                     docs.push(pretty::line());
-                    docs.push(pretty::line());
-                } else {
-                    let is_import_like = |k: SyntaxKind| {
-                        matches!(k, SyntaxKind::IMPORT_DECL | SyntaxKind::REEXPORT_DECL)
-                    };
-                    let want_blank = !matches!(
-                        (state.prev_kind, child_inner_kind),
-                        (Some(a), Some(b)) if is_import_like(a) && is_import_like(b)
-                    );
-                    docs.push(pretty::line());
-                    if want_blank {
+                    if blank || self.has_empty_line_between(prev, comment.start) {
                         docs.push(pretty::line());
                     }
                 }
+                docs.push(pretty::str(self.text(comment)));
+                prev = comment.end;
+                blank = inline && blank;
             }
-
-            docs.push(self.fmt_node(child));
-
-            state.prev_was_comment = false;
-            state.prev_kind = child_inner_kind;
-            state.prev_end = child.text_range().end().into();
-            state.first = false;
+            if !docs.is_empty() {
+                docs.push(pretty::line());
+                if blank || !comments.is_empty() && self.has_empty_line_between(prev, start) {
+                    docs.push(pretty::line());
+                }
+            }
+            docs.push(self.fmt_node(&child));
+            was_import = is_import;
+            prev = Self::content_end(&child);
         }
-
-        let remaining = self.pop_comments_before(u32::MAX);
-        self.emit_program_comments(&mut docs, remaining, &mut state);
-
+        if docs.is_empty()
+            && let Some(&first) = self.comments.first()
+        {
+            docs.push(pretty::str(self.text(first)));
+            prev = first.end;
+        }
+        self.emit_gap(&mut docs, prev, self.source.len() as u32, false);
         pretty::concat(docs)
-    }
-
-    fn emit_program_comments(
-        &self,
-        docs: &mut Vec<Document>,
-        comments: Vec<Comment>,
-        state: &mut ProgramState,
-    ) {
-        for c in comments {
-            let had_blank_before = self.has_empty_line_between(state.prev_end, c.start);
-            if !state.first && (!state.prev_was_comment || had_blank_before) {
-                docs.push(pretty::line());
-                docs.push(pretty::line());
-            } else if state.prev_was_comment {
-                docs.push(pretty::line());
-            }
-            docs.push(pretty::str(c.text));
-            state.first = false;
-            state.prev_was_comment = true;
-            state.prev_end = c.end;
-        }
     }
 
     #[allow(clippy::unused_self)]
@@ -220,50 +214,11 @@ impl<'src> Formatter<'src> {
     }
 
     pub(crate) fn fmt_verbatim(&self, node: &SyntaxNode) -> Document {
-        let range = node.text_range();
-        let start: usize = range.start().into();
-        let end: usize = range.end().into();
-        let text = self.source[start..end].trim();
-        pretty::str(text)
+        let start = usize::from(node.text_range().start());
+        pretty::str(self.source[start..Self::content_end(node) as usize].trim())
     }
 
     // ── Comment handling ────────────────────────────────────────
-
-    /// Drain comments whose `start` lies in `[from, to)`, advancing the
-    /// cursor past `to`. Comments before `from` that the cursor still points
-    /// at are skipped silently — they should have been emitted by an
-    /// enclosing context already (or are inside a node that handles its own
-    /// comments via CST traversal).
-    fn drain_comments(&mut self, from: u32, to: u32) -> Vec<Comment> {
-        let mut results = Vec::new();
-        while self.cursor < self.comments.len() {
-            let span = self.comments[self.cursor];
-            if span.start >= to {
-                break;
-            }
-            if span.start >= from {
-                results.push(Comment {
-                    start: span.start,
-                    end: span.end,
-                    text: self.source[span.start as usize..span.end as usize].to_string(),
-                });
-            }
-            self.cursor += 1;
-        }
-        results
-    }
-
-    pub(crate) fn pop_comments_before(&mut self, to: u32) -> Vec<Comment> {
-        self.drain_comments(0, to)
-    }
-
-    pub(crate) fn pop_comments_in_range(&mut self, from: u32, to: u32) -> Vec<Comment> {
-        self.drain_comments(from, to)
-    }
-
-    pub(crate) fn advance_comment_cursor_to(&mut self, pos: u32) {
-        let _ = self.drain_comments(0, pos);
-    }
 
     /// Check if the source has a blank line in `(from, to)` (exclusive both ends).
     pub(crate) fn has_empty_line_between(&self, from: u32, to: u32) -> bool {

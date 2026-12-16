@@ -11,131 +11,77 @@ enum NamedArgValue {
 
 pub(crate) enum PipeSegment {
     Node(SyntaxNode),
-    Token(String),
+    Token(crate::syntax::SyntaxToken),
 }
 
 impl Formatter<'_> {
     // ── Block ───────────────────────────────────────────────────
 
     pub(crate) fn fmt_block(&mut self, node: &SyntaxNode) -> Document {
-        // Collect block entries: items/expressions and standalone comments.
-        // We use the CST's whitespace tokens to detect blank lines (more reliable
-        // than ModuleExtra here because we want to know about blank lines _between_
-        // child nodes, not absolute positions).
-        enum BlockEntry {
-            Item(SyntaxNode, bool), // (node, had_blank_before)
-            Comment(String, bool),  // (text, had_blank_before)
-        }
+        self.fmt_body(node, false)
+    }
 
-        let mut entries: Vec<BlockEntry> = Vec::new();
-        let mut saw_blank = false;
+    pub(super) fn fmt_test(&mut self, node: &SyntaxNode) -> Document {
+        let name = node
+            .children_with_tokens()
+            .filter_map(|t| t.into_token())
+            .find(|t| t.kind() == SyntaxKind::STRING);
+        let Some(name) = name else {
+            return self.fmt_verbatim(node);
+        };
+        pretty::concat(vec![
+            pretty::str("test "),
+            pretty::str(name.text()),
+            pretty::str(" "),
+            self.fmt_body(node, true),
+        ])
+    }
 
-        for child_or_tok in node.children_with_tokens() {
-            match child_or_tok {
-                rowan::NodeOrToken::Token(tok) => {
-                    if tok.kind() == SyntaxKind::WHITESPACE
-                        && tok.text().chars().filter(|&c| c == '\n').count() >= 2
-                    {
-                        saw_blank = true;
-                    } else if tok.kind() == SyntaxKind::COMMENT
-                        || tok.kind() == SyntaxKind::BLOCK_COMMENT
-                    {
-                        entries.push(BlockEntry::Comment(tok.text().to_string(), saw_blank));
-                        saw_blank = false;
-                    }
-                }
-                rowan::NodeOrToken::Node(child)
-                    if child.kind() == SyntaxKind::ITEM
-                        || child.kind() == SyntaxKind::EXPR_ITEM =>
-                {
-                    let (trailing_comments, trailing_blank) = self.trailing_trivia(&child);
-                    entries.push(BlockEntry::Item(child, saw_blank));
-                    saw_blank = trailing_blank;
-                    for comment in trailing_comments {
-                        entries.push(BlockEntry::Comment(comment, false));
-                    }
-                }
-                rowan::NodeOrToken::Node(_) => {}
+    fn fmt_body(&mut self, node: &SyntaxNode, test: bool) -> Document {
+        let mut children = node.children_with_tokens();
+        let Some(open) = children.find(|t| t.kind() == SyntaxKind::L_BRACE) else {
+            return self.fmt_verbatim(node);
+        };
+        let mut prev = open.text_range().end().into();
+        let mut inner = Vec::new();
+        let mut entries = children
+            .filter(|c| !c.kind().is_trivia() && c.kind() != SyntaxKind::R_BRACE)
+            .peekable();
+        let mut first = true;
+        while let Some(entry) = entries.next() {
+            let start = entry.text_range().start().into();
+            let gap = self.between(prev, start);
+            let after_comments = gap.last().map_or(prev, |c| c.end);
+            self.emit_gap(&mut inner, prev, start, false);
+            if !first
+                && (self.has_empty_line_between(after_comments, start)
+                    || (!test && entries.peek().is_none()))
+            {
+                inner.push(pretty::line());
             }
+            inner.push(pretty::line());
+            match entry {
+                rowan::NodeOrToken::Node(child) => {
+                    prev = Self::content_end(&child);
+                    inner.push(self.fmt_node(&child));
+                }
+                rowan::NodeOrToken::Token(tok) => {
+                    prev = tok.text_range().end().into();
+                    inner.push(pretty::str(tok.text()));
+                }
+            }
+            first = false;
         }
-
-        // Advance the comment cursor past everything inside this block; we
-        // handle internal comments ourselves via CST traversal.
-        let block_end: u32 = node.text_range().end().into();
-        self.advance_comment_cursor_to(block_end);
-
-        if entries.is_empty() {
+        self.emit_gap(&mut inner, prev, Self::content_end(node), false);
+        if inner.is_empty() {
             return pretty::str("{}");
         }
-
-        let item_count = entries
-            .iter()
-            .filter(|e| matches!(e, BlockEntry::Item(..)))
-            .count();
-        let mut item_index = 0;
-
-        let mut inner = Vec::new();
-        for (i, entry) in entries.iter().enumerate() {
-            match entry {
-                BlockEntry::Item(child, had_blank) => {
-                    if i > 0 {
-                        let is_final_expr = item_count >= 2 && item_index == item_count - 1;
-                        if *had_blank || is_final_expr {
-                            inner.push(pretty::line());
-                        }
-                    }
-                    inner.push(pretty::line());
-                    inner.push(self.fmt_node(child));
-                    item_index += 1;
-                }
-                BlockEntry::Comment(text, had_blank) => {
-                    if i > 0 && *had_blank {
-                        inner.push(pretty::line());
-                    }
-                    inner.push(pretty::line());
-                    inner.push(pretty::str(text));
-                }
-            }
-        }
-
         pretty::concat(vec![
             pretty::str("{"),
             pretty::nest(4, pretty::concat(inner)),
             pretty::line(),
             pretty::str("}"),
         ])
-    }
-
-    /// Single reverse-walk over descendants to extract both trailing comments
-    /// and whether there was a blank line in the trailing trivia. Replaces
-    /// separate `trailing_comments_in` + `has_trailing_blank_line`.
-    #[allow(clippy::unused_self)]
-    fn trailing_trivia(&self, node: &SyntaxNode) -> (Vec<String>, bool) {
-        let mut comments = Vec::new();
-        let mut has_blank = false;
-
-        for tok in node
-            .descendants_with_tokens()
-            .filter_map(|t| t.into_token())
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-        {
-            match tok.kind() {
-                SyntaxKind::WHITESPACE => {
-                    if tok.text().chars().filter(|&c| c == '\n').count() >= 2 {
-                        has_blank = true;
-                    }
-                }
-                SyntaxKind::COMMENT | SyntaxKind::BLOCK_COMMENT => {
-                    comments.push(tok.text().to_string());
-                }
-                k if k.is_trivia() => {}
-                _ => break,
-            }
-        }
-        comments.reverse();
-        (comments, has_blank)
     }
 
     // ── Pipe ────────────────────────────────────────────────────
@@ -154,12 +100,24 @@ impl Formatter<'_> {
         // their own indent stack, not the pipe's continuation indent.
         let first = self.fmt_pipe_segment(&segments[0]);
         let mut docs = vec![first];
+        let bounds = |segment: &PipeSegment| match segment {
+            PipeSegment::Node(n) => (u32::from(n.text_range().start()), Self::content_end(n)),
+            PipeSegment::Token(t) => (t.text_range().start().into(), t.text_range().end().into()),
+        };
         for i in 1..segments.len() {
             let op_with_space = if ops[i - 1] == "|>" { "|> " } else { "|>? " };
-            docs.push(pretty::nest(
-                4,
-                pretty::concat(vec![pretty::break_("", " "), pretty::str(op_with_space)]),
-            ));
+            let mut step = Vec::new();
+            if self.emit_gap(
+                &mut step,
+                bounds(&segments[i - 1]).1,
+                bounds(&segments[i]).0,
+                false,
+            ) {
+                docs.push(pretty::force_break());
+            }
+            step.push(pretty::break_("", " "));
+            step.push(pretty::str(op_with_space));
+            docs.push(pretty::nest(4, pretty::concat(step)));
             docs.push(self.fmt_pipe_segment(&segments[i]));
         }
 
@@ -193,9 +151,9 @@ impl Formatter<'_> {
                         op = "|>?";
                     } else if !tok.kind().is_trivia() {
                         if past_pipe {
-                            right_nodes.push(PipeSegment::Token(tok.text().to_string()));
+                            right_nodes.push(PipeSegment::Token(tok));
                         } else {
-                            left_nodes.push(PipeSegment::Token(tok.text().to_string()));
+                            left_nodes.push(PipeSegment::Token(tok));
                         }
                     }
                 }
@@ -223,7 +181,7 @@ impl Formatter<'_> {
     fn fmt_pipe_segment(&mut self, seg: &PipeSegment) -> Document {
         match seg {
             PipeSegment::Node(node) => self.fmt_node(node),
-            PipeSegment::Token(text) => pretty::str(text.clone()),
+            PipeSegment::Token(tok) => pretty::str(tok.text()),
         }
     }
 
@@ -276,11 +234,15 @@ impl Formatter<'_> {
             .collect();
 
         let mut arm_docs = Vec::new();
+        let mut prev = Self::body_start(node);
         for arm in &arms {
+            self.emit_gap(&mut arm_docs, prev, arm.text_range().start().into(), false);
+            prev = Self::content_end(arm);
             arm_docs.push(pretty::line());
             arm_docs.push(self.fmt_match_arm(arm));
             arm_docs.push(pretty::str(","));
         }
+        self.emit_gap(&mut arm_docs, prev, Self::content_end(node), false);
 
         parts.push(pretty::nest(4, pretty::concat(arm_docs)));
         parts.push(pretty::line());
@@ -628,7 +590,6 @@ impl Formatter<'_> {
         let mut parts = Vec::new();
         let mut wrote_callee = false;
         let mut in_type_args = false;
-        let mut first_type_arg = true;
 
         for child_or_tok in node.children_with_tokens() {
             match &child_or_tok {
@@ -640,14 +601,12 @@ impl Formatter<'_> {
                         continue;
                     }
                     if tok.kind() == SyntaxKind::LESS_THAN {
-                        parts.push(pretty::str("<"));
+                        parts.push(self.fmt_list(node, "<", ">", false));
                         in_type_args = true;
-                        first_type_arg = true;
                         wrote_callee = true;
                         continue;
                     }
                     if tok.kind() == SyntaxKind::GREATER_THAN {
-                        parts.push(pretty::str(">"));
                         in_type_args = false;
                         continue;
                     }
@@ -660,13 +619,7 @@ impl Formatter<'_> {
                     if child.kind() == SyntaxKind::ARG {
                         break;
                     }
-                    if in_type_args && child.kind() == SyntaxKind::TYPE_EXPR {
-                        if !first_type_arg {
-                            parts.push(pretty::str(", "));
-                        }
-                        parts.push(self.fmt_type_expr(child));
-                        first_type_arg = false;
-                    } else if !wrote_callee || !in_type_args {
+                    if !in_type_args {
                         parts.push(self.fmt_node(child));
                         wrote_callee = true;
                     }
@@ -677,80 +630,139 @@ impl Formatter<'_> {
             parts.push(pretty::str(text));
         }
 
-        let args: Vec<_> = node
-            .children()
-            .filter(|c| c.kind() == SyntaxKind::ARG)
-            .collect();
-
-        // Special case: single arg with multiline JSX arrow body — hug format
-        if args.len() == 1 && self.arg_has_jsx_arrow_body(&args[0]) {
+        let mut args = node.children().filter(|c| c.kind() == SyntaxKind::ARG);
+        // A single closure hugs the call delimiters: its body already nests.
+        if let Some(arg) = args.next()
+            && args.next().is_none()
+            && let Some(arrow) = arg.children().find(|c| c.kind() == SyntaxKind::ARROW_EXPR)
+            && self
+                .between(
+                    node.text_range().start().into(),
+                    arg.text_range().start().into(),
+                )
+                .is_empty()
+            && self
+                .between(Self::content_end(&arg), Self::content_end(node))
+                .is_empty()
+            && arrow.children().any(|body| {
+                matches!(
+                    body.kind(),
+                    SyntaxKind::BLOCK_EXPR | SyntaxKind::OBJECT_EXPR
+                ) || self.is_multiline_jsx(&body)
+            })
+        {
             parts.push(pretty::str("("));
-            parts.push(self.fmt_arg(&args[0]));
-            parts.push(pretty::line());
+            parts.push(self.fmt_arg(&arg));
+            if self.arg_has_jsx_arrow_body(&arg) {
+                parts.push(pretty::line());
+            }
             parts.push(pretty::str(")"));
             return pretty::concat(parts);
         }
 
-        parts.push(self.comma_list("(", ")", &args, |s, n| s.fmt_arg(n)));
+        parts.push(self.fmt_list(node, "(", ")", false));
         pretty::concat(parts)
     }
 
-    /// Build a comma-separated list document with inline-or-broken layout.
-    /// The trailing comma+newline is OUTSIDE the nest so that the closing
-    /// delimiter sits at the base indent.
-    ///
-    /// Comments that appear in the source between items are pulled from the
-    /// `ModuleExtra` side-channel and interleaved into the document. When any
-    /// such comment exists, the group is forced broken — comments only make
-    /// sense in vertical layout.
-    fn comma_list<F>(
+    pub(super) fn fmt_list(
         &mut self,
+        node: &SyntaxNode,
         open: &str,
         close: &str,
-        items: &[SyntaxNode],
-        mut fmt: F,
-    ) -> Document
-    where
-        F: FnMut(&mut Self, &SyntaxNode) -> Document,
-    {
-        if items.is_empty() {
-            return pretty::concat(vec![
-                pretty::str(open.to_string()),
-                pretty::str(close.to_string()),
-            ]);
-        }
+        vertical: bool,
+    ) -> Document {
+        pretty::group(self.fmt_list_body(node, open, close, vertical))
+    }
 
-        let mut has_comment = false;
-        let mut inner = vec![pretty::break_("", "")];
-        let mut prev_end: Option<u32> = None;
-
-        for (i, item) in items.iter().enumerate() {
-            let item_start: u32 = item.text_range().start().into();
-
-            if i > 0 {
-                inner.push(pretty::break_(",", ", "));
+    /// Use the delimiter tokens even in nodes with a callee,
+    /// return type or body. Bare elements (e.g. array literals) are tokens.
+    pub(super) fn fmt_list_body(
+        &mut self,
+        node: &SyntaxNode,
+        open: &str,
+        close: &str,
+        vertical: bool,
+    ) -> Document {
+        let pad = if open == "{" { " " } else { "" };
+        let mut children = node.children_with_tokens();
+        let Some(left) = children.find(|t| t.as_token().is_some_and(|tok| tok.text() == open))
+        else {
+            return pretty::nil();
+        };
+        let mut prev = left.text_range().end().into();
+        let mut inner = Vec::new();
+        let mut broken = vertical;
+        let mut first = true;
+        for elem in children {
+            if elem.kind().is_trivia() || elem.kind() == SyntaxKind::COMMA {
+                continue;
             }
-
-            if let Some(prev) = prev_end {
-                for c in self.pop_comments_in_range(prev, item_start) {
-                    inner.push(pretty::str(c.text));
-                    inner.push(pretty::line());
-                    has_comment = true;
+            let last = elem.as_token().is_some_and(|tok| tok.text() == close);
+            let start = elem.text_range().start().into();
+            if !first {
+                inner.push(if last {
+                    pretty::if_broken(pretty::str(","), pretty::nil())
+                } else {
+                    pretty::str(",")
+                });
+            }
+            broken |= self.emit_gap(&mut inner, prev, start, true);
+            if last {
+                break;
+            }
+            inner.push(pretty::break_("", if first { pad } else { " " }));
+            first = false;
+            match elem {
+                rowan::NodeOrToken::Node(child) => {
+                    prev = Self::content_end(&child);
+                    inner.push(match child.kind() {
+                        SyntaxKind::ARG => self.fmt_arg(&child),
+                        SyntaxKind::PARAM => self.fmt_param(&child),
+                        SyntaxKind::FN_TYPE_PARAM => self.fmt_fn_type_param(&child),
+                        SyntaxKind::BRACE_CONSTRUCT_FIELD => self.fmt_brace_construct_field(&child),
+                        SyntaxKind::OBJECT_FIELD => self.fmt_object_field(&child),
+                        SyntaxKind::SPREAD_EXPR => self.fmt_spread(&child),
+                        SyntaxKind::RECORD_FIELD => self.fmt_record_field(&child),
+                        SyntaxKind::RECORD_SPREAD => self.fmt_record_spread(&child),
+                        SyntaxKind::IMPORT_SPECIFIER => self.fmt_import_specifier(&child),
+                        SyntaxKind::IMPORT_FOR_SPECIFIER => self.fmt_import_for_specifier(&child),
+                        _ => self.fmt_node(&child),
+                    });
+                }
+                rowan::NodeOrToken::Token(tok) => {
+                    prev = tok.text_range().end().into();
+                    inner.push(pretty::str(tok.text()));
                 }
             }
-
-            inner.push(fmt(self, item));
-            prev_end = Some(item.text_range().end().into());
         }
-
-        let mut docs = vec![pretty::str(open)];
-        if has_comment {
-            docs.push(pretty::force_break());
+        if inner.is_empty() {
+            return pretty::concat(vec![pretty::str(open), pretty::str(close)]);
         }
-        docs.push(pretty::nest(4, pretty::concat(inner)));
-        docs.push(pretty::break_(",", ""));
-        docs.push(pretty::str(close));
-        pretty::group(pretty::concat(docs))
+        let body = pretty::concat(vec![
+            pretty::str(open),
+            pretty::nest(4, pretty::concat(inner)),
+            pretty::break_("", pad),
+            pretty::str(close),
+        ]);
+        if broken {
+            pretty::force_broken(body)
+        } else {
+            body
+        }
+    }
+
+    fn fmt_object_field(&mut self, field: &SyntaxNode) -> Document {
+        let Some(name) = self.first_content_token(field) else {
+            return pretty::nil();
+        };
+        if !self.has_token(field, SyntaxKind::COLON) {
+            return pretty::str(name);
+        }
+        pretty::concat(vec![
+            pretty::str(name),
+            pretty::str(": "),
+            self.fmt_expr_after_keyword(field, SyntaxKind::COLON),
+        ])
     }
 
     fn arg_has_jsx_arrow_body(&self, arg: &SyntaxNode) -> bool {
@@ -858,65 +870,7 @@ impl Formatter<'_> {
             }
         }
 
-        let spread = node
-            .children()
-            .find(|c| c.kind() == SyntaxKind::SPREAD_EXPR);
-        let args: Vec<_> = node
-            .children()
-            .filter(|c| c.kind() == SyntaxKind::ARG)
-            .collect();
-
-        // Comma-separated list with optional leading spread
-        let has_items = spread.is_some() || !args.is_empty();
-        if !has_items {
-            parts.push(pretty::str("()"));
-            return pretty::concat(parts);
-        }
-
-        let mut has_comment = false;
-        let mut inner = vec![pretty::break_("", "")];
-        let mut first = true;
-        let mut prev_end: Option<u32> = None;
-        for arg in &args {
-            let arg_start: u32 = arg.text_range().start().into();
-            if !first {
-                inner.push(pretty::break_(",", ", "));
-            }
-            if let Some(prev) = prev_end {
-                for c in self.pop_comments_in_range(prev, arg_start) {
-                    inner.push(pretty::str(c.text));
-                    inner.push(pretty::line());
-                    has_comment = true;
-                }
-            }
-            inner.push(self.fmt_arg(arg));
-            prev_end = Some(arg.text_range().end().into());
-            first = false;
-        }
-        if let Some(spread) = &spread {
-            if !first {
-                inner.push(pretty::break_(",", ", "));
-            }
-            if let Some(prev) = prev_end {
-                let spread_start: u32 = spread.text_range().start().into();
-                for c in self.pop_comments_in_range(prev, spread_start) {
-                    inner.push(pretty::str(c.text));
-                    inner.push(pretty::line());
-                    has_comment = true;
-                }
-            }
-            inner.push(self.fmt_spread(spread));
-        }
-
-        let mut group_parts = vec![pretty::str("(")];
-        if has_comment {
-            group_parts.push(pretty::force_break());
-        }
-        group_parts.push(pretty::nest(4, pretty::concat(inner)));
-        group_parts.push(pretty::break_(",", ""));
-        group_parts.push(pretty::str(")"));
-        parts.push(pretty::group(pretty::concat(group_parts)));
-
+        parts.push(self.fmt_list(node, "(", ")", false));
         pretty::concat(parts)
     }
 
@@ -931,62 +885,7 @@ impl Formatter<'_> {
         }
         parts.push(pretty::str(" "));
 
-        let spread = node
-            .children()
-            .find(|c| c.kind() == SyntaxKind::SPREAD_EXPR);
-        let fields: Vec<_> = node
-            .children()
-            .filter(|c| c.kind() == SyntaxKind::BRACE_CONSTRUCT_FIELD)
-            .collect();
-
-        if spread.is_none() && fields.is_empty() {
-            parts.push(pretty::str("{}"));
-            return pretty::concat(parts);
-        }
-
-        let mut has_comment = false;
-        let mut inner = vec![pretty::break_("", " ")];
-        let mut first = true;
-        let mut prev_end: Option<u32> = None;
-        for field in &fields {
-            let field_start: u32 = field.text_range().start().into();
-            if !first {
-                inner.push(pretty::break_(",", ", "));
-            }
-            if let Some(prev) = prev_end {
-                for c in self.pop_comments_in_range(prev, field_start) {
-                    inner.push(pretty::str(c.text));
-                    inner.push(pretty::line());
-                    has_comment = true;
-                }
-            }
-            inner.push(self.fmt_brace_construct_field(field));
-            prev_end = Some(field.text_range().end().into());
-            first = false;
-        }
-        if let Some(spread) = &spread {
-            if !first {
-                inner.push(pretty::break_(",", ", "));
-            }
-            if let Some(prev) = prev_end {
-                let spread_start: u32 = spread.text_range().start().into();
-                for c in self.pop_comments_in_range(prev, spread_start) {
-                    inner.push(pretty::str(c.text));
-                    inner.push(pretty::line());
-                    has_comment = true;
-                }
-            }
-            inner.push(self.fmt_spread(spread));
-        }
-
-        let mut group_parts = vec![pretty::str("{")];
-        if has_comment {
-            group_parts.push(pretty::force_break());
-        }
-        group_parts.push(pretty::nest(4, pretty::concat(inner)));
-        group_parts.push(pretty::break_(",", " "));
-        group_parts.push(pretty::str("}"));
-        parts.push(pretty::group(pretty::concat(group_parts)));
+        parts.push(self.fmt_list(node, "{", "}", false));
 
         pretty::concat(parts)
     }
@@ -1163,19 +1062,7 @@ impl Formatter<'_> {
     // ── Arrow ───────────────────────────────────────────────────
 
     pub(crate) fn fmt_arrow(&mut self, node: &SyntaxNode) -> Document {
-        let params: Vec<_> = node
-            .children()
-            .filter(|c| c.kind() == SyntaxKind::PARAM)
-            .collect();
-
-        let mut parts = vec![pretty::str("(")];
-        for (i, param) in params.iter().enumerate() {
-            if i > 0 {
-                parts.push(pretty::str(", "));
-            }
-            parts.push(self.fmt_param(param));
-        }
-        parts.push(pretty::str(")"));
+        let mut parts = vec![self.fmt_list(node, "(", ")", false)];
 
         // Body may be a child node (block, binary expr, call, …) or a bare
         // token (identifier, string, number, bool), since single-token
@@ -1239,35 +1126,7 @@ impl Formatter<'_> {
     // ── Grouped / Tuple / Array / Wrapper ───────────────────────
 
     pub(crate) fn fmt_tuple(&mut self, node: &SyntaxNode) -> Document {
-        let mut parts = vec![pretty::str("(")];
-        let mut first = true;
-        for child_or_tok in node.children_with_tokens() {
-            match child_or_tok {
-                rowan::NodeOrToken::Node(child) => {
-                    if !first {
-                        parts.push(pretty::str(", "));
-                    }
-                    parts.push(self.fmt_node(&child));
-                    first = false;
-                }
-                rowan::NodeOrToken::Token(tok) => match tok.kind() {
-                    SyntaxKind::NUMBER
-                    | SyntaxKind::STRING
-                    | SyntaxKind::BOOL
-                    | SyntaxKind::IDENT
-                    | SyntaxKind::UNDERSCORE => {
-                        if !first {
-                            parts.push(pretty::str(", "));
-                        }
-                        parts.push(pretty::str(tok.text()));
-                        first = false;
-                    }
-                    _ => {}
-                },
-            }
-        }
-        parts.push(pretty::str(")"));
-        pretty::concat(parts)
+        self.fmt_list(node, "(", ")", false)
     }
 
     pub(crate) fn fmt_grouped(&mut self, node: &SyntaxNode) -> Document {
@@ -1301,76 +1160,7 @@ impl Formatter<'_> {
     }
 
     pub(crate) fn fmt_array(&mut self, node: &SyntaxNode) -> Document {
-        // Collect element ranges + documents. Track byte ranges so we can pop
-        // any inter-element comments from the side-channel.
-        struct Elem {
-            start: u32,
-            end: u32,
-            doc: Document,
-        }
-        let mut elems: Vec<Elem> = Vec::new();
-        for child_or_tok in node.children_with_tokens() {
-            match child_or_tok {
-                rowan::NodeOrToken::Node(child) => {
-                    let r = child.text_range();
-                    let start: u32 = r.start().into();
-                    let end: u32 = r.end().into();
-                    elems.push(Elem {
-                        start,
-                        end,
-                        doc: self.fmt_node(&child),
-                    });
-                }
-                rowan::NodeOrToken::Token(tok) => match tok.kind() {
-                    SyntaxKind::NUMBER
-                    | SyntaxKind::STRING
-                    | SyntaxKind::BOOL
-                    | SyntaxKind::IDENT
-                    | SyntaxKind::UNDERSCORE => {
-                        let r = tok.text_range();
-                        let start: u32 = r.start().into();
-                        let end: u32 = r.end().into();
-                        elems.push(Elem {
-                            start,
-                            end,
-                            doc: pretty::str(tok.text()),
-                        });
-                    }
-                    _ => {}
-                },
-            }
-        }
-
-        if elems.is_empty() {
-            return pretty::str("[]");
-        }
-
-        let mut has_comment = false;
-        let mut inner = vec![pretty::break_("", "")];
-        let mut prev_end: Option<u32> = None;
-        for (i, elem) in elems.into_iter().enumerate() {
-            if i > 0 {
-                inner.push(pretty::break_(",", ", "));
-            }
-            if let Some(prev) = prev_end {
-                for c in self.pop_comments_in_range(prev, elem.start) {
-                    inner.push(pretty::str(c.text));
-                    inner.push(pretty::line());
-                    has_comment = true;
-                }
-            }
-            inner.push(elem.doc);
-            prev_end = Some(elem.end);
-        }
-
-        let mut group_parts = vec![pretty::str("[")];
-        if has_comment {
-            group_parts.push(pretty::force_break());
-        }
-        group_parts.push(pretty::nest(4, pretty::concat(inner)));
-        group_parts.push(pretty::break_(",", ""));
-        group_parts.push(pretty::str("]"));
-        pretty::group(pretty::concat(group_parts))
+        self.fmt_list(node, "[", "]", false)
     }
 
     pub(crate) fn fmt_parse_expr(&mut self, node: &SyntaxNode) -> Document {

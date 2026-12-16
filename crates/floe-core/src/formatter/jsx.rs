@@ -12,12 +12,6 @@ pub(crate) enum JsxChildInfo {
 
 impl Formatter<'_> {
     pub(crate) fn fmt_jsx(&mut self, node: &SyntaxNode) -> Document {
-        // JSX comments (`{/* ... */}`) live in the CST and are handled by JSX
-        // formatting. Advance the side-channel cursor past this whole element
-        // so the program loop doesn't re-emit them.
-        let jsx_end: u32 = node.text_range().end().into();
-        self.advance_comment_cursor_to(jsx_end);
-
         let tag_name = self.jsx_tag_name(node);
         let is_fragment = tag_name.is_none();
         let is_self_closing =
@@ -29,8 +23,14 @@ impl Formatter<'_> {
             .collect();
 
         let children = self.jsx_collect_children(node);
-        let multiline_props =
-            !(props.is_empty() || (props.len() <= 3 && self.jsx_props_short(&props)));
+        let start = u32::from(node.text_range().start());
+        let end = node
+            .children_with_tokens()
+            .find(|t| t.kind() == SyntaxKind::GREATER_THAN)
+            .map_or(start, |t| t.text_range().start().into());
+        let multiline_props = !self.between(start, end).is_empty()
+            || props.len() > 3
+            || !self.jsx_props_short(&props);
 
         if is_fragment {
             let mut parts = vec![pretty::str("<>")];
@@ -59,7 +59,7 @@ impl Formatter<'_> {
         // Opening tag
         let mut parts = vec![pretty::str("<"), pretty::str(name.clone())];
 
-        if !props.is_empty() {
+        if !props.is_empty() || multiline_props {
             if !multiline_props {
                 for prop in &props {
                     parts.push(pretty::str(" "));
@@ -67,10 +67,19 @@ impl Formatter<'_> {
                 }
             } else {
                 let mut prop_inner = Vec::new();
+                let mut prev = start;
                 for prop in &props {
+                    self.emit_gap(
+                        &mut prop_inner,
+                        prev,
+                        prop.text_range().start().into(),
+                        false,
+                    );
+                    prev = Self::content_end(prop);
                     prop_inner.push(pretty::line());
                     prop_inner.push(self.fmt_jsx_prop(prop));
                 }
+                self.emit_gap(&mut prop_inner, prev, end, false);
                 parts.push(pretty::nest(4, pretty::concat(prop_inner)));
                 parts.push(pretty::line());
             }
