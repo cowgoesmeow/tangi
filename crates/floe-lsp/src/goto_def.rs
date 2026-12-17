@@ -81,6 +81,20 @@ impl FloeLsp {
 
         let offset = position_to_offset(&doc.content, position);
 
+        if super::config::is_config(&uri)
+            && word_at_offset(&doc.content, offset) == "defineConfig"
+            && let Some(binding) = doc
+                .index
+                .find_by_name("defineConfig")
+                .into_iter()
+                .find(|symbol| symbol.import_source.as_deref() == Some("floe/config"))
+        {
+            return Ok(Some(GotoDefinitionResponse::Scalar(Location::new(
+                uri,
+                offset_to_range(&doc.content, binding.start, binding.end),
+            ))));
+        }
+
         // Check if cursor is on an import path string — go-to-def opens the target file
         if let Some(import_path) = import_path_at_offset(&doc.content, offset)
             && let Some(location) = Self::resolve_import_path_location(&docs, &uri, &import_path)

@@ -411,7 +411,7 @@ pub fn validate_source(path: &Path, source: &str) -> Result<(), String> {
     let mut inputs = BTreeSet::new();
     let identity = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
     let object = load_source(&path, source, &mut vec![identity], &mut inputs)?;
-    Config::from_object(path, object).map(|_| ())
+    Config::from_object(path, &object).map(|_| ())
 }
 
 fn load_file(
@@ -515,10 +515,10 @@ impl Config {
             return Ok(None);
         };
         let object = load_file(&path, &mut Vec::new(), inputs)?;
-        Self::from_object(path, object).map(Some)
+        Self::from_object(path, &object).map(Some)
     }
 
-    fn from_object(path: PathBuf, object: Map<String, Value>) -> Result<Self, String> {
+    fn from_object(path: PathBuf, object: &Map<String, Value>) -> Result<Self, String> {
         if object.contains_key("runtime") && object.contains_key("environments") {
             return Err(
                 "runtime and environments conflict; choose a single runtime or named environments"

@@ -145,7 +145,10 @@ pub(super) fn module_target<'a>(
     name: Option<&str>,
 ) -> Result<Option<&'a Environment>> {
     let Some(config) = compiler.config().map_err(|error| anyhow!("{error}"))? else {
-        ensure!(name.is_none(), "named environments require floe.jsonc");
+        ensure!(
+            name.is_none(),
+            "named environments require floe.config.fl or floe.jsonc"
+        );
         return Ok(None);
     };
     let selected = config.select(file).map_err(anyhow::Error::msg)?;
@@ -161,14 +164,15 @@ pub(super) fn module_target<'a>(
     });
     let target = matches.next().with_context(|| {
         format!(
-            "{} is unavailable for {}{}; check floe env and floe.jsonc",
+            "{} is unavailable for {}{}; check floe env and {}",
             file.display(),
             platform.map_or("this module", |p| match p {
                 Platform::Client => "client",
                 Platform::Ssr => "SSR",
                 Platform::Bun => "Bun",
             }),
-            name.map_or_else(String::new, |n| format!(" environment {n}"))
+            name.map_or_else(String::new, |n| format!(" environment {n}")),
+            config.path.display()
         )
     })?;
     ensure!(

@@ -95,7 +95,7 @@ enum Command {
         /// Select the runtime for a bundler request
         #[arg(long, requires = "module_json")]
         platform: Option<emit::Platform>,
-        /// Select a named environment from floe.jsonc
+        /// Select a named environment from floe.config.fl or floe.jsonc
         #[arg(long, requires = "module_json")]
         environment: Option<String>,
         /// Emit bundler TypeScript or ESM with declarations and source maps

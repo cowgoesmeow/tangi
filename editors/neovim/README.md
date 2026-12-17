@@ -26,7 +26,7 @@ All options are optional. Defaults:
 ```lua
 require("floe").setup({
   cmd = { "floe", "lsp" },             -- command to start the LSP
-  root_markers = { "floe.toml", "bun.lock", "bun.lockb", ".git" },
+  root_markers = { "floe.config.fl", "floe.jsonc", "package.json", "bun.lock", "bun.lockb", ".git" },
   auto_install_parser = true,           -- run :TSInstall floe on first .fl open
   on_attach = nil,                      -- function(client, bufnr) for keymaps
   capabilities = nil,                   -- override LSP capabilities (e.g. nvim-cmp)
@@ -42,6 +42,10 @@ require("floe").setup({
   cmd = { "/path/to/floe/target/debug/floe", "lsp" },
 })
 ```
+
+### Completion
+
+Check `:checkhealth vim.lsp` for the actual `floe lsp` command. Upgrading the parser does not upgrade the server. Try `le`, `Array.`, `from "./` in an import, or `<div cla`. Use `<C-x><C-o>` in Insert mode to request completion manually. For automatic menus use a completion frontend such as blink.cmp with its `lsp` source, or Neovim's `vim.lsp.completion.enable` with `autotrigger = true`. Blink blocks spaces by default; type the first attribute letter or press `<C-Space>` after a tag.
 
 ### Integrate with nvim-cmp
 

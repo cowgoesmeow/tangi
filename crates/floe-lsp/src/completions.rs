@@ -47,6 +47,12 @@ impl FloeLsp {
         let offset = position_to_offset(&doc.content, position);
         let prefix = word_prefix_at_offset(&doc.content, offset);
 
+        if super::config::is_config(&uri)
+            && let Some(items) = super::config::completions(&doc.content, offset, &prefix)
+        {
+            return Ok(Some(CompletionResponse::Array(items)));
+        }
+
         // ── Context suppression: no completions in comments or non-import strings ──
         if is_in_comment(&doc.content, offset) {
             return Ok(Some(CompletionResponse::Array(Vec::new())));
