@@ -2,7 +2,7 @@
   <img src="assets/logo.svg" alt="Floe logo" width="128">
 </p>
 
-**Private fork · `0.3.0-privfloe.5`.** On Linux x64 glibc, run `bun install --frozen-lockfile` then `bun run dist:verify`. Install from [local tarballs](docs/site/src/content/docs/docs/reference/cli.md#local-linux-packages), not upstream registries. See [migration and rollback](CHANGELOG.md#migration).
+**Private fork · `0.3.0-privfloe.6`.** On Linux x64 glibc, run `bun install --frozen-lockfile` then `bun run dist:verify`. Install from [local tarballs](docs/site/src/content/docs/docs/reference/cli.md#local-linux-packages), not upstream registries. See [migration and rollback](CHANGELOG.md#migration).
 
 A functional language that compiles to TypeScript. Pipes, pattern matching, Result/Option types, and typed npm interop.
 
