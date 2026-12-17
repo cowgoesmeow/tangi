@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.3.0-privfloe.4`
+
+- The editor and compiler now share TypeScript symbols and diagnostics. Hover, definition and signature help follow aliased re-exports and refresh after dependency edits.
+- Floe checks foreign method arguments at each call site. Invalid arguments and unsupported checks now report errors instead of passing silently.
+- **Migration:** package exports must point to a resolvable file rather than a directory. Use an explicit entry such as `./dist/index.js` with its declaration alongside it. Workspace source mappings still work.
+- Use the matching CLI and integration packages. For rollback, restore the previous lockfile and package set together, then rebuild.
+
 ### Private fork release `0.3.0-privfloe.3`
 
 - Preserve local React state across compatible Floe edits in Vite React and TanStack Start starters. Existing projects can include `.fl` in the React plugin filter: `react({ include: /\.(?:[jt]sx?|fl)$/ })`.
