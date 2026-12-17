@@ -16,12 +16,211 @@ use serde_json::{Value, json};
 use tsrs_api::{Handler, Response, Session, SessionOptions};
 use tsrs_vfs::{bundled, osvfs};
 
+use crate::environment::{Environment, Runtime};
+
+impl Environment {
+    pub fn effective_conditions(&self) -> Vec<String> {
+        let defaults: &[&str] = match self.runtime {
+            Runtime::Es => &["import", "default"],
+            Runtime::Browser | Runtime::Worker => &["browser", "import", "default"],
+            Runtime::Node => &["node", "import", "default"],
+            Runtime::Bun => &["bun", "node", "import", "default"],
+        };
+        let mut conditions: Vec<String> = defaults.iter().map(|s| (*s).into()).collect();
+        for condition in &self.conditions {
+            if !conditions.contains(condition) {
+                conditions.push(condition.clone());
+            }
+        }
+        conditions
+    }
+
+    pub fn apply_options(&self, options: &mut Value) {
+        let libs: &[&str] = match self.runtime {
+            Runtime::Browser => &["es2022", "dom", "dom.iterable"],
+            Runtime::Worker => &["es2022", "webworker"],
+            _ => &["es2022"],
+        };
+        let mut types: Vec<&str> = match self.runtime {
+            Runtime::Node => vec!["node"],
+            Runtime::Bun => vec!["bun"],
+            _ => Vec::new(),
+        };
+        for package in &self.types {
+            if !Path::new(package).is_absolute() && !types.contains(&package.as_str()) {
+                types.push(package);
+            }
+        }
+        options["lib"] = json!(libs);
+        options["types"] = json!(types);
+        options["customConditions"] = json!(self.effective_conditions());
+        options["noLib"] = json!(false);
+        options["module"] = json!("esnext");
+        options["moduleResolution"] = json!("bundler");
+    }
+}
+
+#[cfg(test)]
+mod environment_tests {
+    use super::*;
+
+    fn environment(runtime: Runtime) -> Environment {
+        Environment {
+            name: runtime.as_str().into(),
+            runtime,
+            types: vec![],
+            conditions: vec![],
+            files: vec![],
+        }
+    }
+
+    #[test]
+    fn configured_libs_expose_real_runtime_capabilities() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dir = tempfile::tempdir_in(root).unwrap();
+        let file = dir.path().join("query.ts");
+        for (runtime, source) in [
+            (Runtime::Es, "const n: number = Math.max(1, 2);"),
+            (
+                Runtime::Browser,
+                "const timer: number = setTimeout(() => {}, 1); fetch('/'); document.title;",
+            ),
+            (
+                Runtime::Worker,
+                "const timer: number = setTimeout(() => {}, 1); fetch('/');",
+            ),
+            (
+                Runtime::Node,
+                "const timer: NodeJS.Timeout = setTimeout(() => {}, 1); fetch('https://example.com');",
+            ),
+            (
+                Runtime::Bun,
+                "Bun.serve({ fetch() { return new Response('ok'); } }); globalThis.Bun.serve; fetch('https://example.com');",
+            ),
+        ] {
+            let mut project = Project::configured(dir.path(), &environment(runtime)).unwrap();
+            let snapshot = project.snapshot(&file, source).unwrap();
+            assert!(snapshot.diagnostics().unwrap().is_empty(), "{runtime:?}");
+            let globals = project.globals(Some(source), true).unwrap();
+            if runtime == Runtime::Bun {
+                let bun = globals
+                    .globals
+                    .iter()
+                    .find(|(name, _)| name == "Bun")
+                    .unwrap();
+                assert!(
+                    matches!(&bun.1, crate::checker::Type::Record(fields) if fields.iter().any(|(name, _)| name == "serve"))
+                );
+                assert!(globals.globals.iter().any(|(name, _)| name == "globalThis"));
+            }
+        }
+        for runtime in [Runtime::Es, Runtime::Worker, Runtime::Node] {
+            let mut project = Project::configured(dir.path(), &environment(runtime)).unwrap();
+            let source = "document.title; Bun.serve({}); globalThis.Bun;";
+            assert!(
+                !project
+                    .snapshot(&file, source)
+                    .unwrap()
+                    .diagnostics()
+                    .unwrap()
+                    .is_empty(),
+                "{runtime:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn configured_ambient_scope_ignores_imported_and_hoisted_globals() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("tsconfig.json"),
+            r#"{"compilerOptions":{"types":["leaked"],"lib":["es2022","dom"]}}"#,
+        )
+        .unwrap();
+        let package = dir.path().join("node_modules/@types/leaked");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(
+            package.join("index.d.ts"),
+            "declare const hoistedCapability: number;",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("sdk.d.ts"),
+            "export const value: number; declare global { const importedCapability: number; }",
+        )
+        .unwrap();
+        let mut project = Project::configured(dir.path(), &environment(Runtime::Es)).unwrap();
+        let file = dir.path().join("query.ts");
+        project
+            .snapshot(&file, "import {value} from './sdk'; value;")
+            .unwrap();
+        let revision = project.current.as_ref().unwrap().id;
+        let globals = project
+            .globals(
+                Some("importedCapability hoistedCapability document globalThis.Bun Math"),
+                true,
+            )
+            .unwrap();
+        assert!(globals.globals.iter().any(|(name, _)| name == "Math"));
+        assert!(!globals.globals.iter().any(|(name, _)| matches!(
+            name.as_str(),
+            "importedCapability" | "hoistedCapability" | "document" | "Bun"
+        )));
+        assert_eq!(project.current.as_ref().unwrap().id, revision);
+        assert!(project.session.snapshot_data(revision).is_ok());
+    }
+
+    #[test]
+    fn missing_explicit_declarations_are_actionable() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut env = environment(Runtime::Es);
+        env.types.push("absent-capabilities".into());
+        let error = Project::configured(dir.path(), &env).err().unwrap();
+        assert!(error.contains("absent-capabilities") && error.contains("install"));
+    }
+
+    #[test]
+    fn explicit_local_declarations_and_shadowed_names_are_supported() {
+        let dir = tempfile::tempdir().unwrap();
+        let declarations = dir.path().join("custom.d.ts");
+        std::fs::write(&declarations, "declare const customCapability: number;").unwrap();
+        let mut env = environment(Runtime::Es);
+        env.types.push(declarations.to_str().unwrap().into());
+        let mut project = Project::configured(dir.path(), &env).unwrap();
+        let file = dir.path().join("query.ts");
+        let source = "export {}; const Bun = { serve: () => 1 }; const document = { title: 'local' }; customCapability; Bun.serve(); document.title;";
+        assert!(
+            project
+                .snapshot(&file, source)
+                .unwrap()
+                .diagnostics()
+                .unwrap()
+                .is_empty()
+        );
+        let globals = project.globals(Some(source), true).unwrap();
+        assert!(
+            globals
+                .globals
+                .iter()
+                .any(|(name, _)| name == "customCapability")
+        );
+        assert!(
+            !globals
+                .globals
+                .iter()
+                .any(|(name, _)| name == "Bun" || name == "document")
+        );
+    }
+}
+
 pub struct Project {
     root: PathBuf,
     session: Arc<Session>,
     current: Option<Revision>,
     dependencies: Vec<PathBuf>,
     source_fingerprint: Option<u64>,
+    pub(crate) environment: Option<Environment>,
+    ambient: Option<Revision>,
 }
 
 struct Revision {
@@ -107,7 +306,47 @@ impl Project {
             current: None,
             dependencies: Vec::new(),
             source_fingerprint: None,
+            environment: None,
+            ambient: None,
         })
+    }
+
+    pub fn configured(root: &Path, environment: &Environment) -> Result<Self, String> {
+        let mut project = Self::open(root)?;
+        let mut options = json!({});
+        environment.apply_options(&mut options);
+        for package in options["types"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            let installed = project.root.ancestors().any(|dir| {
+                let modules = dir.join("node_modules");
+                modules.join(package).join("package.json").is_file()
+                    || modules
+                        .join("@types")
+                        .join(package.trim_start_matches('@').replace('/', "__"))
+                        .join("package.json")
+                        .is_file()
+            });
+            if !installed {
+                return Err(format!(
+                    "environment '{}': missing declaration package '{package}'; install it or its @types package",
+                    environment.name
+                ));
+            }
+        }
+        for path in &environment.types {
+            if Path::new(path).is_absolute() && !Path::new(path).is_file() {
+                return Err(format!(
+                    "environment '{}': declaration file '{path}' does not exist",
+                    environment.name
+                ));
+            }
+        }
+        project.environment = Some(environment.clone());
+        Ok(project)
     }
 
     /// Canonical TypeScript inputs and manifests read by the latest query.
@@ -120,8 +359,58 @@ impl Project {
         file: &'p Path,
         source: &'p str,
     ) -> Result<Snapshot<'p>, String> {
-        let graph = source_graph::SourceGraph::collect(file, source)?;
+        let graph =
+            source_graph::SourceGraph::collect_configured(file, source, self.environment.as_ref())?;
         self.snapshot_with_graph(file, source, graph)
+    }
+
+    fn query_config(
+        &self,
+        file: &Path,
+        graph: &source_graph::SourceGraph,
+    ) -> Result<Value, String> {
+        let options = json!({
+                "strict":true,"noEmit":true,"skipLibCheck":true,"noUnusedLocals":false,
+                "noUnusedParameters":false,"composite":false,"incremental":false
+        });
+        let mut config = json!({"files":[file],"include":[]});
+        config["compilerOptions"] = options;
+        // TSRS defaults to no automatic @types. Floe discovers visible
+        // packages unless the project (including its bases) sets `types`.
+        if self.environment.is_none()
+            && crate::resolve::with_compiler_options(&self.root, |options| options.types.is_none())?
+        {
+            config["compilerOptions"]["types"] = json!(["*"]);
+        }
+        if let Some(path) = crate::resolve::find_tsconfig_from(&self.root) {
+            config["extends"] = json!(path);
+        } else {
+            config["compilerOptions"]["module"] = json!("esnext");
+            config["compilerOptions"]["moduleResolution"] = json!("bundler");
+            config["compilerOptions"]["target"] = json!("es2022");
+            config["compilerOptions"]["jsx"] = json!("preserve");
+        }
+        graph.configure(&mut config);
+        if let Some(environment) = &self.environment {
+            environment.apply_options(&mut config["compilerOptions"]);
+            // A tsconfig typeRoots override must not hide the selected
+            // profile or redirect explicit declarations to unrelated roots.
+            let roots: Vec<PathBuf> = self
+                .root
+                .ancestors()
+                .flat_map(|dir| [dir.join("node_modules/@types"), dir.join("node_modules")])
+                .collect();
+            config["compilerOptions"]["typeRoots"] = json!(roots);
+            let files = config["files"]
+                .as_array_mut()
+                .ok_or("TSRS: missing input files")?;
+            for path in &environment.types {
+                if Path::new(path).is_absolute() {
+                    files.push(json!(path));
+                }
+            }
+        }
+        Ok(config)
     }
 
     fn snapshot_with_graph<'p>(
@@ -136,7 +425,10 @@ impl Project {
             .source_fingerprint
             .is_some_and(|previous| previous != fingerprint)
         {
-            *self = Self::open(&self.root)?;
+            *self = match &self.environment {
+                Some(environment) => Self::configured(&self.root, environment)?,
+                None => Self::open(&self.root)?,
+            };
         }
         self.source_fingerprint = Some(fingerprint);
         self.dependencies = std::mem::take(&mut graph.dependencies);
@@ -157,27 +449,7 @@ impl Project {
                 }),
             )?
         } else {
-            let options = json!({
-                    "strict":true,"noEmit":true,"skipLibCheck":true,"noUnusedLocals":false,
-                    "noUnusedParameters":false,"composite":false,"incremental":false
-            });
-            let mut config = json!({"files":[file],"include":[]});
-            config["compilerOptions"] = options;
-            // TSRS defaults to no automatic @types. Floe discovers visible
-            // packages unless the project (including its bases) sets `types`.
-            if crate::resolve::with_compiler_options(&self.root, |options| options.types.is_none())?
-            {
-                config["compilerOptions"]["types"] = json!(["*"]);
-            }
-            if let Some(path) = crate::resolve::find_tsconfig_from(&self.root) {
-                config["extends"] = json!(path);
-            } else {
-                config["compilerOptions"]["module"] = json!("esnext");
-                config["compilerOptions"]["moduleResolution"] = json!("bundler");
-                config["compilerOptions"]["target"] = json!("es2022");
-                config["compilerOptions"]["jsx"] = json!("preserve");
-            }
-            graph.configure(&mut config);
+            let config = self.query_config(file, &graph)?;
             let mut files = graph.files;
             files.insert(
                 config_path
@@ -233,6 +505,7 @@ impl Project {
 impl Drop for Project {
     fn drop(&mut self) {
         self.current = None;
+        self.ambient = None;
         self.session.close();
     }
 }

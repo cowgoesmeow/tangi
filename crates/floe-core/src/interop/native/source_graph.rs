@@ -17,16 +17,32 @@ pub(super) struct SourceGraph {
     seen: HashSet<PathBuf>,
     fingerprint: DefaultHasher,
     deployment: bool,
+    conditions: Vec<String>,
 }
 
 impl SourceGraph {
     pub fn collect(file: &Path, source: &str) -> Result<Self, String> {
-        let mut graph = Self::default();
+        Self::collect_configured(file, source, None)
+    }
+
+    pub fn collect_configured(
+        file: &Path,
+        source: &str,
+        environment: Option<&crate::environment::Environment>,
+    ) -> Result<Self, String> {
+        let mut graph = Self {
+            conditions: environment.map_or_else(Vec::new, |env| env.effective_conditions()),
+            ..Self::default()
+        };
         if let Some(dir) = file.parent() {
             graph
                 .paths
                 .extend(crate::resolve::TsconfigPaths::from_project_dir(dir).mappings);
+            if let Some(environment) = environment {
+                graph.track_environment(dir, environment)?;
+            }
         }
+        graph.conditions.hash(&mut graph.fingerprint);
         graph.visit(file, source, true)?;
         graph.paths.hash(&mut graph.fingerprint);
         graph.dependencies.sort();
@@ -36,14 +52,60 @@ impl SourceGraph {
     /// Check linked implementations in memory, without changing the package
     /// specifiers that consumers of the build will load at runtime.
     pub fn deployment(root: &Path, sources: &BTreeMap<PathBuf, String>) -> Result<Self, String> {
+        Self::deployment_configured(root, sources, None)
+    }
+
+    pub fn deployment_configured(
+        root: &Path,
+        sources: &BTreeMap<PathBuf, String>,
+        environment: Option<&crate::environment::Environment>,
+    ) -> Result<Self, String> {
         let mut graph = Self {
             deployment: true,
+            conditions: environment.map_or_else(Vec::new, |env| env.effective_conditions()),
             ..Self::default()
         };
         for (path, code) in sources {
             graph.visit(&root.join(path), code, true)?;
         }
         Ok(graph)
+    }
+
+    fn track_environment(
+        &mut self,
+        dir: &Path,
+        environment: &crate::environment::Environment,
+    ) -> Result<(), String> {
+        for declaration in &environment.types {
+            let path = Path::new(declaration);
+            let resolved = if path.is_absolute() {
+                Some(path.to_owned())
+            } else {
+                let package = if declaration.starts_with('@') {
+                    declaration.clone()
+                } else {
+                    format!("@types/{declaration}")
+                };
+                crate::interop::package_exports::find_package_dts_configured(
+                    dir,
+                    declaration,
+                    &self.conditions,
+                )
+                .or_else(|| {
+                    crate::interop::package_exports::find_package_dts_configured(
+                        dir,
+                        &package,
+                        &self.conditions,
+                    )
+                })
+            };
+            if let Some(path) = resolved.filter(|path| path.is_file())
+                && self.seen.insert(path.clone())
+            {
+                self.track_source(&path, None)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn fingerprint(&self) -> u64 {
@@ -132,7 +194,14 @@ impl SourceGraph {
                 .find(|p| p.is_file())
         } else {
             crate::resolve::with_compiler_options(dir, |options| {
-                crate::interop::package_exports::find_package_dts_with_options(dir, module, options)
+                let mut options = options.clone();
+                if !self.conditions.is_empty() {
+                    options.custom_conditions = Some(self.conditions.clone());
+                    options.module_resolution = tsrs_core::ModuleResolutionKind::BUNDLER;
+                }
+                crate::interop::package_exports::find_package_dts_with_options(
+                    dir, module, &options,
+                )
             })?
         };
         if let Some(path) = file.and_then(|file| file.canonicalize().ok())
@@ -148,11 +217,13 @@ impl SourceGraph {
         module: &str,
         relative: bool,
         aliases: &crate::resolve::TsconfigPaths,
+        conditions: &[String],
     ) -> Result<Option<PathBuf>, String> {
         if Path::new(module).is_absolute() {
             return Ok(Some(PathBuf::from(module)));
         }
-        let candidate = crate::resolve::classify_source(dir, module, aliases, Path::is_file)?;
+        let candidate =
+            crate::resolve::classify_source_for(dir, module, aliases, conditions, Path::is_file)?;
         if relative && candidate.is_none() {
             return Ok(crate::resolve::resolve_ts_path(dir, module));
         }
@@ -190,7 +261,7 @@ impl SourceGraph {
             if query && self.deployment && relative {
                 continue;
             }
-            let target = Self::source_target(dir, module, relative, &aliases)?;
+            let target = Self::source_target(dir, module, relative, &aliases, &self.conditions)?;
             let Some(target) = target else {
                 if !self.deployment {
                     self.track_declaration(dir, module, relative)?;

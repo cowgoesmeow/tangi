@@ -14,15 +14,32 @@ impl Project {
         source: Option<&str>,
         queried: bool,
     ) -> Result<AmbientDeclarations, String> {
-        // Reuse the import program (including its global augmentations), but
-        // never leak another file's imports into an import-free document.
-        if !queried {
+        // Configured globals use an import-free revision in the same session.
+        // Keep the import revision alive for editor handles and exported types.
+        if self.environment.is_some() && self.ambient.is_none() {
+            let current = self.current.take();
+            let fingerprint = self.source_fingerprint.take();
+            let dependencies = std::mem::take(&mut self.dependencies);
+            let file = self.root.join(".floe-globals.ts");
+            let result = self.snapshot(&file, "export {};").map(|_| ());
+            self.ambient = self.current.take();
+            self.current = current;
+            self.source_fingerprint = fingerprint;
+            self.dependencies = dependencies;
+            result?;
+        }
+        if self.environment.is_none() && !queried {
             let file = self.root.join(".floe-globals.ts");
             if self.current.as_ref().is_none_or(|r| r.file != file) {
                 self.snapshot(&file, "export {};")?;
             }
         }
-        let revision = self.current.as_ref().ok_or("TSRS: missing global scope")?;
+        let revision = if self.environment.is_some() {
+            self.ambient.as_ref()
+        } else {
+            self.current.as_ref()
+        }
+        .ok_or("TSRS: missing global scope")?;
         let data = self
             .session
             .snapshot_data(revision.id)
@@ -31,11 +48,12 @@ impl Project {
             .get_program(tsrs_project::Handle(revision.project))
             .map_err(|e| e.to_string())?;
         let mut checker = program.get_type_checker(&Default::default());
-        let meaning = Flags::Value | Flags::Type | Flags::Namespace;
+        let meaning = Flags::Value | Flags::Type | Flags::Namespace | Flags::Alias;
         let mut scope = Scope {
             checker: &mut checker,
             output: AmbientDeclarations::default(),
             seen: HashSet::new(),
+            configured: self.environment.is_some(),
         };
         if let Some(text) = source {
             // An over-approximation is enough: only actual checker symbols are
@@ -63,6 +81,22 @@ impl Project {
                 scope.register(symbol, "");
             }
         }
+        if self.environment.is_some()
+            && source.is_some_and(|text| {
+                text.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
+                    .any(|name| name == "globalThis")
+            })
+        {
+            scope
+                .output
+                .globals
+                .retain(|(name, _)| name != "globalThis");
+            let fields = scope.output.globals.clone();
+            scope
+                .output
+                .globals
+                .push(("globalThis".into(), crate::checker::Type::Record(fields)));
+        }
         Ok(scope.output)
     }
 }
@@ -71,6 +105,7 @@ struct Scope<'a> {
     checker: &'a mut Checker,
     output: AmbientDeclarations,
     seen: HashSet<P<Symbol>>,
+    configured: bool,
 }
 
 impl Scope<'_> {
@@ -78,8 +113,13 @@ impl Scope<'_> {
         if symbol.declarations().is_empty() || !self.seen.insert(symbol) {
             return;
         }
-        let flags = symbol.flags();
         let name = symbol.name();
+        let symbol = if symbol.flags().intersects(Flags::Alias) {
+            self.checker.get_aliased_symbol(symbol)
+        } else {
+            symbol
+        };
+        let flags = symbol.flags();
         let qualified = if prefix.is_empty() {
             name.to_owned()
         } else {
@@ -136,6 +176,15 @@ impl Scope<'_> {
         {
             self.register(symbol, "");
         }
-        View::global(self.checker).project(direct, 1)
+        let depth = if self.configured
+            && direct
+                .symbol()
+                .is_some_and(|s| s.flags().intersects(Flags::Module))
+        {
+            0
+        } else {
+            1
+        };
+        View::global(self.checker).project(direct, depth)
     }
 }

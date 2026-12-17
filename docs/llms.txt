@@ -495,23 +495,11 @@ let results = Promise.allSettled([fetchA(), fetchB()]) |> await  // Array<Result
 Promise.delay(1000) |> await   // wait 1 second
 
 // ── Globals (browser/runtime) ──
-// Globals like window, document, navigator, fetch, process, Buffer are loaded
-// automatically from the project's tsconfig.json — no imports needed.
-//
-// compilerOptions.lib controls which TS lib files load:
-//   "lib": ["ES2020", "DOM"]  → browser globals (window, document, navigator)
-//   "lib": ["ESNext"]         → core JS only (Date, Promise, Map — no DOM)
-//
-// compilerOptions.types controls which @types/* packages load:
-//   "types": ["node"]                      → process, Buffer, __dirname
-//   "types": ["@cloudflare/workers-types"] → Cloudflare Workers globals
-//   (omitted)                              → auto-includes all @types/*
-//
-// Examples:
-let url = window.location.href        // string (from lib.dom.d.ts)
-navigator.clipboard.writeText("hello")  // Promise<void>
-let w = window.innerWidth             // number
-let p = process.env                   // from @types/node
+// With floe.jsonc, globals come only from the runtime profile plus explicitly
+// listed types packages or local .d.ts files. Imports do not add ambient globals.
+// tsconfig lib/types and unlisted installed declarations do not expand the allowlist.
+// Without floe.jsonc, existing tsconfig lib/types behavior is unchanged.
+// See the runtime configuration reference below.
 
 // npm imports are untrusted by default: wrapped in try/catch, return Result<T, Error>
 import { npmSyncFn } from "sync-lib"
@@ -1056,6 +1044,66 @@ blocks, not object literals.
 | `expr \|> await` | `await expr` (enclosing function inferred `async`) |
 | `async let f() -> T = { body }` | `async function f(): Promise<T> { return body; }` |
 | `` tag`a ${x} b` `` | `` tag`a ${x} b` `` (byte-identical tagged template — passes a `TemplateStringsArray` to `tag`) |
+
+## Runtime Configuration
+
+Only `floe.jsonc` is supported; comments and trailing commas are allowed.
+
+```jsonc
+{
+  // Single-runtime shorthand; profiles: es, browser, node, bun, worker.
+  "runtime": "node",
+  "types": ["./types/app.d.ts"],
+}
+```
+
+Or use named environments instead of top-level `runtime`:
+
+```jsonc
+{
+  "environments": {
+    "server": "bun",
+    "client": {
+      "runtime": "browser",
+      "include": ["src/client/**"],
+    },
+  },
+}
+```
+
+Entries are runtime strings or `{ runtime, types?, conditions?, include? }`.
+Top-level `types`/`conditions` apply to every environment in addition to its extras.
+`conditions` adds package export conditions. The package manager never selects runtime.
+`include` is allowed only inside a named environment object, not at the top level.
+Names use nonempty ASCII letters/digits/`_`/`-`. Unknown fields are rejected (`$schema` is allowed).
+
+All profiles load ES2022. `browser` adds DOM/DOM iterable; `worker` adds WebWorker
+(not DOM); `node` loads installed `@types/node`; `bun` loads installed `@types/bun`.
+Install the selected runtime's declarations yourself; missing packages report an install hint.
+Default export conditions: es=`import,default`; browser/worker=`browser,import,default`;
+node=`node,import,default`; bun=`bun,node,import,default`. Extras are additive.
+Direct imports/re-exports of `node:*` and bare Node builtins require node or bun.
+`bun`/`bun:*` imports require bun. Extra types do not authorize runtime APIs.
+Unavailable APIs report E_RUNTIME, distinct from missing dependencies.
+Effective conditions apply to declarations and linked sources; matching conditional
+exports follow package manifest order. Consumer-facing ESM specifiers are preserved.
+
+Globals come only from the profile plus explicitly listed `types`: declaration package
+names (`"node"` for `@types/node`) or relative local `.d.ts` paths. Local paths resolve
+from the declaring config. Install required declaration packages yourself. Neither
+tsconfig settings, unlisted installed types nor import augmentations grant globals.
+Ordinary module exports remain importable.
+
+`.server.fl`/`.client.fl` suffixes select named targets. Include globs are package-relative
+(for example `src/client/**/*.fl`); absolute paths, `..` segments and backslashes are rejected.
+Multiple include matches or conflicting suffix/include selections are errors.
+Unmatched files are shared across targets, **not** a union of their globals.
+
+Discovery stops at the nearest `package.json` boundary. Explicit `"extends": "../base.jsonc"`
+may cross that boundary; no implicit workspace inheritance. Child arrays replace inherited
+fields; named environments merge by name. Switching inherited `runtime`/`environments`
+shapes conflicts. Cycles are errors. No config means unchanged legacy behavior.
+This is not a guarantee of transitive import-chain or bundle safety.
 
 ## CLI Commands
 
