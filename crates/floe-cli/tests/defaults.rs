@@ -263,6 +263,41 @@ fn root_dir_then_src_then_package_root_supply_implicit_sources() {
 }
 
 #[test]
+fn warnings_are_visible_without_failing_the_command() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(
+        root,
+        "src/main.fl",
+        "let unused = 42\ntest \"ok\" { assert true }\n",
+    );
+    for command in ["check", "check", "doctor", "build", "test"] {
+        let output = success(root, &[command]);
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            err.matches("unused variable").count(),
+            1,
+            "{command}: {err}"
+        );
+    }
+    put(
+        root,
+        "src/main.fl",
+        "let unused = 42\ntest \"bad\" { assert missing }\n",
+    );
+    for command in ["check", "doctor", "build", "test"] {
+        let output = run(root, &[command]);
+        assert!(!output.status.success(), "{command}");
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            err.contains("missing") && err.contains("unused variable"),
+            "{command}: {err}"
+        );
+    }
+}
+
+#[test]
 fn tsconfig_is_boundary_without_a_package_and_flat_directory_needs_no_config() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

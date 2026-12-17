@@ -1143,7 +1143,7 @@ floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/
 floe build src/ --backend oxc  # explicit spelling of the sole default TS/TSX target
 floe build --module-json src/main.fl  # checked TS/TSX + inline map and dependency paths, no writes
 floe build --module-json --platform ssr --environment server src/main.fl
-floe check src/              # type-check without generating output
+floe check src/              # no output files; warnings go to stderr, only errors fail
 floe check src/ --watch      # continuous diagnostics; no artifacts or disk cache
 floe fmt                     # same package boundaries as pathless check
 floe fmt src/                # preserves comments; editor formatting requires stable, token-preserving output
