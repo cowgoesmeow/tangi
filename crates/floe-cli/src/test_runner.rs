@@ -13,24 +13,47 @@ use crate::{
     source_project, source_relative_to_cwd, validate_config_file,
 };
 
-pub(super) fn run(project: &Project) -> Result<()> {
+pub(super) fn run(
+    project: &Project,
+    mut inputs: Option<&mut crate::watch::Inputs>,
+    filter: Option<&str>,
+    jobs: usize,
+) -> Result<()> {
     let files = ensure_fl_files_found(&project.source, project.implicit)?;
+    if let Some(inputs) = inputs.as_deref_mut() {
+        inputs.retain(&files);
+    }
     let mut suites = Vec::new();
     let mut errors = 0;
+    let mut pending = Vec::new();
     for file in files {
+        if inputs
+            .as_deref()
+            .is_some_and(|inputs| inputs.checked(&file))
+        {
+            continue;
+        }
         let source = read_fl_file(&file)?;
         if floe_core::environment::is_config_file(&file) {
             validate_config_file(&file)?;
             continue;
         }
         match Parser::new(&source).parse_program() {
-            Ok(program) => {
+            Ok(mut program) => {
+                if let Some(filter) = filter {
+                    program.items.retain(|item| match &item.kind {
+                        ItemKind::TestBlock(test) => test.name.contains(filter),
+                        _ => true,
+                    });
+                }
                 if program
                     .items
                     .iter()
                     .any(|item| matches!(item.kind, ItemKind::TestBlock(_)))
                 {
                     suites.push((file.canonicalize()?, source, program));
+                } else if let Some(inputs) = inputs.as_deref_mut() {
+                    inputs.remember(&file, [], None);
                 }
             }
             Err(errs) => {
@@ -53,6 +76,10 @@ pub(super) fn run(project: &Project) -> Result<()> {
             errors += 1;
             continue;
         };
+        let dependencies = compiled.dependencies.clone();
+        if let Some(inputs) = inputs.as_deref_mut() {
+            inputs.observe(&dependencies)?;
+        }
         let package_root;
         let root = if file.starts_with(&project.root) {
             &project.root
@@ -68,10 +95,36 @@ pub(super) fn run(project: &Project) -> Result<()> {
                 continue;
             }
         };
-        if !execute(root, &file, artifacts)? {
-            errors += 1;
+        pending.push((root.to_owned(), file, dependencies, artifacts));
+    }
+    // Compilation diagnostics remain ordered; runtime suites use independent
+    // temporary graphs and buffered output, never a shared module namespace.
+    for batch in pending.chunks(jobs.max(1)) {
+        let results = std::thread::scope(|scope| {
+            let handles: Vec<_> = batch
+                .iter()
+                .map(|(root, file, _, artifacts)| {
+                    scope.spawn(move || execute(root, file, artifacts))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("test worker panicked"))
+                .collect::<Vec<_>>()
+        });
+        for ((_, file, dependencies, _), result) in batch.iter().zip(results) {
+            println!("testing {}...", file.display());
+            let output = result?;
+            use std::io::Write;
+            std::io::stdout().write_all(&output.stdout)?;
+            std::io::stderr().write_all(&output.stderr)?;
+            if !output.status.success() {
+                errors += 1;
+            } else if let Some(inputs) = inputs.as_deref_mut() {
+                inputs.remember(file, dependencies.iter().cloned(), None);
+            }
+            tested += 1;
         }
-        tested += 1;
     }
     println!();
     if errors > 0 {
@@ -105,7 +158,11 @@ fn compile(file: &Path, source: String, program: Program) -> Option<CompiledFile
     })
 }
 
-fn execute(root: &Path, file: &Path, artifacts: BTreeMap<PathBuf, String>) -> Result<bool> {
+fn execute(
+    root: &Path,
+    file: &Path,
+    artifacts: &BTreeMap<PathBuf, String>,
+) -> Result<std::process::Output> {
     let temp = tempfile::Builder::new()
         .prefix(".floe-tests-")
         .tempdir_in(root)?;
@@ -145,12 +202,10 @@ fn execute(root: &Path, file: &Path, artifacts: BTreeMap<PathBuf, String>) -> Re
         }
     }
     // Root node_modules is already an ancestor of the temporary directory.
-    println!("testing {}...", file.display());
-    let status = std::process::Command::new("bun")
+    std::process::Command::new("bun")
         .arg(temp.path().join(entry))
-        .status()
-        .context("failed to run TypeScript tests with Bun")?;
-    Ok(status.success())
+        .output()
+        .context("failed to run TypeScript tests with Bun")
 }
 
 #[cfg(unix)]

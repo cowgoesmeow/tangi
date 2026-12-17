@@ -251,3 +251,107 @@ fn package_links_accept_shell_metacharacters_as_literal_paths() {
     );
     clean(root.path());
 }
+
+#[test]
+fn targeted_names_skip_failing_blocks_and_jobs_preserve_failures() {
+    let root = fixture(&[
+        (
+            "a.fl",
+            "test \"selected alpha\" { assert true }\ntest \"excluded\" { assert false }",
+        ),
+        ("b.fl", "test \"selected beta\" { assert true }"),
+    ]);
+    for jobs in ["1", "2"] {
+        let output = command(root.path())
+            .args(["--filter", "selected", "--jobs", jobs])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output));
+        assert!(text(&output).contains("PASS selected alpha"));
+        assert!(text(&output).contains("PASS selected beta"));
+        assert!(!text(&output).contains("FAIL excluded"));
+        clean(root.path());
+    }
+    let output = command(root.path()).args(["--jobs", "2"]).output().unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("FAIL excluded"), "{}", text(&output));
+    assert!(
+        text(&output).contains("PASS selected beta"),
+        "{}",
+        text(&output)
+    );
+    clean(root.path());
+}
+
+#[test]
+fn watch_reruns_dependency_users_but_not_unrelated_suites() {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    struct Child(std::process::Child);
+    impl Drop for Child {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let root = fixture(&[
+        ("value.fl", "export let value = 1"),
+        (
+            "a.fl",
+            "import { value } from \"./value\"\ntest \"dependent\" { assert value == 1 }",
+        ),
+        ("b.fl", "test \"unrelated\" { assert true }"),
+    ]);
+    let mut child = Child(
+        command(root.path())
+            .arg("--watch")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = child.0.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            if tx.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    let receive_until = |marker: &str| {
+        let mut lines = String::new();
+        loop {
+            let line = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            lines.push_str(&line);
+            lines.push('\n');
+            if line.contains(marker) {
+                return lines;
+            }
+        }
+    };
+    let initial = receive_until("watching ");
+    assert!(initial.contains("PASS dependent"), "{initial}");
+    assert!(initial.contains("PASS unrelated"), "{initial}");
+    fs::write(root.path().join("value.fl"), "export let value = 2").unwrap();
+    let rerun = receive_until("watch test failed");
+    assert!(
+        rerun.contains(&format!(
+            "testing {}...",
+            root.path().join("a.fl").display()
+        )),
+        "{rerun}"
+    );
+    assert!(
+        !rerun.contains(&format!(
+            "testing {}...",
+            root.path().join("b.fl").display()
+        )),
+        "{rerun}"
+    );
+    drop(child);
+    reader.join().unwrap();
+    clean(root.path());
+}
