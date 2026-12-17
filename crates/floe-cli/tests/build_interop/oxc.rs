@@ -173,6 +173,34 @@ const literal: 'x' = second.identity('x');
 }
 
 #[test]
+fn mapped_jsx_keeps_esm_and_the_expression_origin_after_earlier_items() {
+    use floe_core::{checker, codegen::Codegen, parser::Parser};
+
+    let source = "// λ and 𐐀\nexport let label = \"ok\"\nexport let Badge() -> JSX.Element = {\n    <span>{label}</span>\n}\n";
+    let program = Parser::new(source).parse_program().unwrap();
+    let (_, types, invalid, shadowed) = checker::Checker::new().check_full(&program);
+    let typed = checker::lower_to_typed(program, &types, &invalid, &shadowed, &Default::default());
+    let output = Codegen::new().generate_mapped(&typed, Path::new("card.fl"), source);
+    let code = output.code;
+    assert!(
+        code.starts_with("import type { JSX } from \"react\";"),
+        "{code}"
+    );
+    assert!(code.contains("export function Badge"), "{code}");
+    let start = code.find("<span>").unwrap();
+    let prefix = &code[..start];
+    let line = prefix.lines().count() as u32 - 1;
+    let col = prefix.rsplit('\n').next().unwrap().encode_utf16().count() as u32;
+    let encoded = code.rsplit_once(";base64,").unwrap().1.trim();
+    let bytes = base64_simd::STANDARD.decode_to_vec(encoded).unwrap();
+    let map = SourceMap::from_json_string(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    let token = map
+        .lookup_token(&map.generate_lookup_table(), line, col)
+        .unwrap();
+    assert_eq!((token.get_src_line(), token.get_src_col()), (3, 4));
+}
+
+#[test]
 fn stack_trace_points_to_original_floe_after_ts_compilation() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

@@ -1,11 +1,11 @@
 //! A single Oxc target for files, watch, plugins and the playground.
-//! Lowering owns the ABI and evaluation order. Instantiate its TS/TSX item
-//! templates in one arena, then bind and print the assembled module once.
+//! Lowering owns ABI and evaluation order. Parse the template body once,
+//! remap its spans, then bind and print the complete module.
 use std::collections::HashMap;
 use std::path::Path;
 
 use oxc_allocator::Allocator;
-use oxc_ast::AstBuilder;
+use oxc_ast::{AstBuilder, NONE, ast::ImportOrExportKind};
 use oxc_ast_visit::VisitMut;
 use oxc_codegen::{Codegen, CodegenOptions};
 use oxc_parser::Parser;
@@ -31,14 +31,18 @@ pub(crate) fn generate(
 // A template can expand one expression into several target nodes. Scope
 // markers restore the enclosing origin after each nested expression, even
 // when lowering emits operands in a different order than they were written.
-struct Origins(Vec<(usize, Span)>);
+struct Origins(Vec<(usize, Origin)>);
+
+impl Origins {
+    fn lookup(&self, offset: usize) -> Origin {
+        let index = self.0.partition_point(|(start, _)| *start <= offset);
+        self.0[index - 1].1
+    }
+}
 
 impl VisitMut<'_> for Origins {
     fn visit_span(&mut self, span: &mut Span) {
-        let index = self
-            .0
-            .partition_point(|(offset, _)| *offset <= span.start as usize);
-        *span = self.0[index - 1].1;
+        *span = at(self.lookup(span.start as usize));
     }
 }
 
@@ -87,59 +91,96 @@ fn scoped_names(mut scopes: oxc_semantic::Scoping) -> oxc_semantic::Scoping {
     scopes
 }
 
+fn module_body<'a>(
+    ast: AstBuilder<'a>,
+    program: oxc_ast::ast::Program<'a>,
+    span: Span,
+    import_jsx: bool,
+) -> oxc_allocator::Vec<'a, oxc_ast::ast::Statement<'a>> {
+    if !import_jsx && program.directives.is_empty() {
+        return program.body;
+    }
+    let mut body = ast
+        .vec_with_capacity(program.body.len() + program.directives.len() + usize::from(import_jsx));
+    if import_jsx {
+        let jsx = ast.import_declaration_specifier_import_specifier(
+            span,
+            ast.module_export_name_identifier_name(span, "JSX"),
+            ast.binding_identifier(span, "JSX"),
+            ImportOrExportKind::Value,
+        );
+        body.push(
+            ast.module_declaration_import_declaration(
+                span,
+                Some(ast.vec1(jsx)),
+                ast.string_literal(span, "react", None),
+                None,
+                NONE,
+                ImportOrExportKind::Type,
+            )
+            .into(),
+        );
+    }
+    // Floe string expressions are never JS directives.
+    for directive in program.directives {
+        body.push(ast.statement_expression(
+            directive.span,
+            oxc_ast::ast::Expression::StringLiteral(ast.alloc(directive.expression)),
+        ));
+    }
+    body.extend(program.body);
+    body
+}
+
 pub(crate) fn emit(
     fragments: impl Iterator<Item = (Origin, Document)>,
     name: &str,
     source: &str,
     has_jsx: bool,
+    import_jsx: bool,
     mut diagnostics: Vec<Diagnostic>,
 ) -> CodegenOutput {
     let arena = Allocator::default();
     let ast = AstBuilder::new(&arena);
     let kind = SourceType::ts().with_jsx(has_jsx);
-    let mut body = ast.vec_with_capacity(fragments.size_hint().0);
-    let mut origins = Origins(Vec::new());
+    let module_span = Origin::new(0, source.len(), 1, 1);
+    let mut origins = Origins(vec![(0, module_span)]);
     let mut stack = Vec::new();
-    let mut text = String::new();
-    let mut module_span = Origin::new(0, source.len(), 1, 1);
+    let mut text = String::with_capacity(source.len());
     for (origin, fragment) in fragments {
-        text.clear();
-        origins.0.clear();
-        origins.0.push((0, at(origin)));
-        let mut current = at(origin);
+        origins.0.push((text.len(), origin));
+        let mut current = origin;
         fragment.render_mapped(&mut text, |out, mark| {
             current = if let Some(inner) = mark {
                 stack.push(current);
-                at(inner)
+                inner
             } else {
                 stack.pop().expect("balanced expression origins")
             };
             origins.0.push((out.len(), current));
         });
-        if text.trim().is_empty() {
-            continue;
-        }
-        if body.is_empty() {
-            module_span = origin;
-        }
-        let parsed = Parser::new(&arena, arena.alloc_str(&text), kind).parse();
-        if let Some(error) = parsed.errors.first() {
-            diagnostics
-                .push(Diagnostic::error(format!("Oxc target: {error}"), origin).with_code("E059"));
-            continue;
-        }
-        let mut item = parsed.program;
-        origins.visit_program(&mut item);
-        for directive in item.directives {
-            body.push(ast.statement_expression(
-                directive.span,
-                oxc_ast::ast::Expression::StringLiteral(ast.alloc(directive.expression)),
-            ));
-        }
-        body.extend(item.body);
+        text.push('\n');
     }
+    let parsed = Parser::new(&arena, &text, kind).parse();
+    if let Some(error) = parsed.errors.first() {
+        let origin = error
+            .labels
+            .as_deref()
+            .and_then(|labels| labels.first())
+            .map_or(module_span, |label| origins.lookup(label.offset()));
+        diagnostics
+            .push(Diagnostic::error(format!("Oxc target: {error}"), origin).with_code("E059"));
+        return CodegenOutput {
+            code: String::new(),
+            has_jsx,
+            diagnostics,
+        };
+    }
+    let mut program = parsed.program;
+    origins.visit_program(&mut program);
+    let body = module_body(ast, program, at(module_span), import_jsx);
     let target = ast.program(
-        Span::new(0, source.len() as u32),
+        at(module_span),
         kind,
         source,
         ast.vec(),

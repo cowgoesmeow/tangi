@@ -359,7 +359,7 @@ impl<'a> TypeScriptGenerator<'a> {
             prefix.push(interface_doc);
             prefix.push(pretty::str("\n"));
         }
-        let prefix = self.with_jsx_import(pretty::concat(prefix));
+        let prefix = pretty::concat(prefix);
         if let Some((name, source)) = origin {
             let fragments = std::iter::once((program.span, prefix))
                 .chain(program.items.iter().map(|item| item.span).zip(items));
@@ -368,11 +368,12 @@ impl<'a> TypeScriptGenerator<'a> {
                 name,
                 source,
                 self.has_jsx,
+                self.needs_jsx_import(),
                 std::mem::take(&mut self.diagnostics),
             );
         }
         // In-memory lowering snapshots also cover incomplete editor programs.
-        let mut code = Self::doc_to_string(&prefix);
+        let mut code = Self::doc_to_string(&self.with_jsx_import(prefix));
         for (index, doc) in items.into_iter().enumerate() {
             if index != 0 {
                 code.push('\n');
