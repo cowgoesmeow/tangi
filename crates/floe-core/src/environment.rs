@@ -1,0 +1,499 @@
+//! Explicit package-scoped runtime environments. TypeScript configuration never grants globals.
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
+
+use globset::Glob;
+use serde_json::{Map, Value};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Runtime {
+    Es,
+    Browser,
+    Node,
+    Bun,
+    Worker,
+}
+
+impl Runtime {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Es => "es",
+            Self::Browser => "browser",
+            Self::Node => "node",
+            Self::Bun => "bun",
+            Self::Worker => "worker",
+        }
+    }
+    fn parse(value: &Value) -> Result<Self, String> {
+        match value.as_str() {
+            Some("es") => Ok(Self::Es),
+            Some("browser") => Ok(Self::Browser),
+            Some("node") => Ok(Self::Node),
+            Some("bun") => Ok(Self::Bun),
+            Some("worker") => Ok(Self::Worker),
+            _ => Err("runtime must be one of es, browser, node, bun, worker".into()),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Environment {
+    pub name: String,
+    pub runtime: Runtime,
+    pub types: Vec<String>,
+    pub conditions: Vec<String>,
+    pub files: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub root: PathBuf,
+    pub environments: Vec<Environment>,
+    matchers: Vec<globset::GlobSet>,
+}
+
+fn absolute(path: &Path) -> PathBuf {
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    };
+    let mut result = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                result.pop();
+            }
+            other => result.push(other.as_os_str()),
+        }
+    }
+    result
+}
+
+fn discover(dir: &Path, inputs: &mut BTreeSet<PathBuf>) -> Option<PathBuf> {
+    let mut current = absolute(dir);
+    loop {
+        let config = current.join("floe.jsonc");
+        inputs.insert(config.clone());
+        let manifest = current.join("package.json");
+        inputs.insert(manifest.clone());
+        if config.is_file() {
+            return Some(config);
+        }
+        if manifest.is_file() || !current.pop() {
+            return None;
+        }
+    }
+}
+
+fn strings(value: Option<&Value>, field: &str) -> Result<Vec<String>, String> {
+    match value {
+        None => Ok(Vec::new()),
+        Some(Value::Array(values)) => values
+            .iter()
+            .map(|value| {
+                value
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("{field} must contain nonempty strings"))
+            })
+            .collect(),
+        _ => Err(format!("{field} must be an array of strings")),
+    }
+}
+
+fn normalize_types(
+    object: &mut Map<String, Value>,
+    base: &Path,
+    inputs: &mut BTreeSet<PathBuf>,
+) -> Result<(), String> {
+    if let Some(value) = object.get_mut("types") {
+        let values = strings(Some(value), "types")?;
+        let mut normalized = Vec::new();
+        for entry in values {
+            if entry.starts_with("./") || entry.starts_with("../") {
+                if entry.contains('\\') {
+                    return Err(format!(
+                        "local declaration {entry:?} must use / path separators"
+                    ));
+                }
+                if !entry.ends_with(".d.ts") {
+                    return Err(format!(
+                        "local type declaration {entry:?} must end in .d.ts"
+                    ));
+                }
+                let path = absolute(&base.join(&entry));
+                inputs.insert(path.clone());
+                normalized.push(Value::String(path.to_string_lossy().into_owned()));
+            } else {
+                let package = entry.strip_prefix('@').unwrap_or(&entry);
+                let valid_parts = package.split('/').all(|part| {
+                    !part.is_empty()
+                        && part
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+                });
+                if !valid_parts
+                    || entry.starts_with('.')
+                    || entry.contains("..")
+                    || entry.ends_with(".d.ts")
+                    || entry.split('/').count() != if entry.starts_with('@') { 2 } else { 1 }
+                {
+                    return Err(format!(
+                        "type {entry:?} must be a declaration package name or an explicit relative .d.ts path"
+                    ));
+                }
+                normalized.push(Value::String(entry));
+            }
+        }
+        *value = Value::Array(normalized);
+    }
+    Ok(())
+}
+
+fn merge(base: &mut Map<String, Value>, child: Map<String, Value>) {
+    for (key, value) in child {
+        if key == "environments"
+            && let (Some(Value::Object(old)), Value::Object(new)) = (base.get_mut(&key), &value)
+        {
+            for (name, env) in new {
+                if let Value::Object(next) = env {
+                    match old.get_mut(name) {
+                        Some(Value::Object(previous)) => {
+                            previous.extend(next.clone());
+                        }
+                        Some(previous @ Value::String(_)) => {
+                            let mut expanded = Map::new();
+                            expanded.insert("runtime".into(), previous.clone());
+                            expanded.extend(next.clone());
+                            *previous = Value::Object(expanded);
+                        }
+                        _ => {
+                            old.insert(name.clone(), env.clone());
+                        }
+                    }
+                } else {
+                    old.insert(name.clone(), env.clone());
+                }
+            }
+            continue;
+        }
+        base.insert(key, value);
+    }
+}
+
+// serde_json's Value normally silently accepts duplicate keys, hiding configuration mistakes.
+struct UniqueValue(Value);
+impl<'de> serde::Deserialize<'de> for UniqueValue {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = UniqueValue;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON value without duplicate keys")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut values = Map::new();
+                while let Some((key, UniqueValue(value))) =
+                    map.next_entry::<String, UniqueValue>()?
+                {
+                    if values.insert(key.clone(), value).is_some() {
+                        return Err(serde::de::Error::custom(format!(
+                            "duplicate config key {key:?}"
+                        )));
+                    }
+                }
+                Ok(UniqueValue(Value::Object(values)))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut values = Vec::new();
+                while let Some(UniqueValue(value)) = seq.next_element()? {
+                    values.push(value);
+                }
+                Ok(UniqueValue(Value::Array(values)))
+            }
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(UniqueValue(Value::String(value.into())))
+            }
+            fn visit_bool<E: serde::de::Error>(self, value: bool) -> Result<Self::Value, E> {
+                Ok(UniqueValue(Value::Bool(value)))
+            }
+            fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Self::Value, E> {
+                Ok(UniqueValue(value.into()))
+            }
+            fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Self::Value, E> {
+                Ok(UniqueValue(value.into()))
+            }
+            fn visit_f64<E: serde::de::Error>(self, value: f64) -> Result<Self::Value, E> {
+                Ok(UniqueValue(Value::from(value)))
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                Ok(UniqueValue(Value::Null))
+            }
+        }
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
+fn load_file(
+    path: &Path,
+    stack: &mut Vec<PathBuf>,
+    inputs: &mut BTreeSet<PathBuf>,
+) -> Result<Map<String, Value>, String> {
+    let path = absolute(path);
+    let identity = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+    inputs.insert(path.clone());
+    if stack.contains(&identity) {
+        return Err(format!(
+            "environment config inheritance cycle: {} -> {}",
+            stack
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(" -> "),
+            path.display()
+        ));
+    }
+    stack.push(identity);
+    let result = (|| {
+        let text = std::fs::read_to_string(&path)
+            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        let UniqueValue(value) = serde_json::from_str(&crate::resolve::strip_jsonc_comments(&text))
+            .map_err(|error| format!("invalid {}: {error}", path.display()))?;
+        let Value::Object(mut object) = value else {
+            return Err("environment config must be an object".into());
+        };
+        for key in object.keys() {
+            if ![
+                "$schema",
+                "extends",
+                "runtime",
+                "environments",
+                "types",
+                "conditions",
+            ]
+            .contains(&key.as_str())
+            {
+                return Err(format!("unknown environment config setting {key:?}"));
+            }
+        }
+        let base = path.parent().unwrap();
+        normalize_types(&mut object, base, inputs)?;
+        if let Some(Value::Object(environments)) = object.get_mut("environments") {
+            for env in environments.values_mut() {
+                if let Value::Object(env) = env {
+                    normalize_types(env, base, inputs)?;
+                }
+            }
+        }
+        let mut inherited = Map::new();
+        if let Some(extends) = object.remove("extends") {
+            let extends = extends
+                .as_str()
+                .ok_or("extends must be an explicit relative .jsonc path")?;
+            if !(extends.starts_with("./") || extends.starts_with("../"))
+                || !extends.ends_with(".jsonc")
+            {
+                return Err("extends must be an explicit ./ or ../ .jsonc path".into());
+            }
+            inherited = load_file(&base.join(extends), stack, inputs)?;
+        }
+        merge(&mut inherited, object);
+        Ok(inherited)
+    })();
+    stack.pop();
+    result.map_err(|error: String| format!("{}: {error}", path.display()))
+}
+
+fn combined(defaults: &[String], additions: Vec<String>) -> Vec<String> {
+    let mut result = defaults.to_vec();
+    for entry in additions {
+        if !result.contains(&entry) {
+            result.push(entry);
+        }
+    }
+    result
+}
+
+impl Config {
+    pub fn load(dir: &Path) -> Result<Option<Self>, String> {
+        let mut inputs = BTreeSet::new();
+        let Some(path) = discover(dir, &mut inputs) else {
+            return Ok(None);
+        };
+        let object = load_file(&path, &mut Vec::new(), &mut inputs)?;
+        if object.contains_key("runtime") && object.contains_key("environments") {
+            return Err(
+                "runtime and environments conflict; choose a single runtime or named environments"
+                    .into(),
+            );
+        }
+        let types = strings(object.get("types"), "types")?;
+        let conditions = strings(object.get("conditions"), "conditions")?;
+        let mut environments = Vec::new();
+        let mut matchers = Vec::new();
+        let entries: Vec<(String, Value)> = if let Some(runtime) = object.get("runtime") {
+            vec![(
+                Runtime::parse(runtime)?.as_str().to_owned(),
+                runtime.clone(),
+            )]
+        } else {
+            object
+                .get("environments")
+                .and_then(Value::as_object)
+                .filter(|map| !map.is_empty())
+                .ok_or("configure runtime or a nonempty environments object")?
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect()
+        };
+        for (name, value) in entries {
+            if name.is_empty()
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            {
+                return Err(format!(
+                    "invalid environment name {name:?}; use letters, digits, _ or -"
+                ));
+            }
+            let (runtime, extra_types, extra_conditions, files) =
+                if let Some(env) = value.as_object() {
+                    for key in env.keys() {
+                        if !["runtime", "types", "conditions", "include"].contains(&key.as_str()) {
+                            return Err(format!("unknown setting {key:?} in environment {name}"));
+                        }
+                    }
+                    (
+                        Runtime::parse(
+                            env.get("runtime")
+                                .ok_or_else(|| format!("environment {name} requires runtime"))?,
+                        )?,
+                        strings(env.get("types"), "types")?,
+                        strings(env.get("conditions"), "conditions")?,
+                        strings(env.get("include"), "include")?,
+                    )
+                } else {
+                    (Runtime::parse(&value)?, Vec::new(), Vec::new(), Vec::new())
+                };
+            let mut matcher = globset::GlobSetBuilder::new();
+            for pattern in &files {
+                if Path::new(pattern).is_absolute()
+                    || pattern.contains('\\')
+                    || pattern.split('/').any(|p| p == "..")
+                {
+                    return Err(format!(
+                        "environment {name} include {pattern:?} must be package-relative"
+                    ));
+                }
+                matcher.add(
+                    Glob::new(pattern).map_err(|error| {
+                        format!("environment {name} include {pattern:?}: {error}")
+                    })?,
+                );
+            }
+            matchers.push(
+                matcher
+                    .build()
+                    .map_err(|error| format!("environment {name} includes: {error}"))?,
+            );
+            environments.push(Environment {
+                name,
+                runtime,
+                types: combined(&types, extra_types),
+                conditions: combined(&conditions, extra_conditions),
+                files,
+            });
+        }
+        Ok(Some(Self {
+            root: path
+                .parent()
+                .ok_or("missing configuration directory")?
+                .to_owned(),
+            environments,
+            matchers,
+        }))
+    }
+
+    pub fn select(&self, path: &Path) -> Result<Vec<&Environment>, String> {
+        let path = absolute(path);
+        let relative = path.strip_prefix(&self.root).map_err(|_| {
+            format!(
+                "{} is outside environment package {}",
+                path.display(),
+                self.root.display()
+            )
+        })?;
+        let mut parent = path.parent();
+        while let Some(dir) = parent {
+            if dir == self.root {
+                break;
+            }
+            if dir.join("package.json").is_file() {
+                return Err(format!(
+                    "{} belongs to nested package {}; load its own environment config",
+                    path.display(),
+                    dir.display()
+                ));
+            }
+            parent = dir.parent();
+        }
+        let suffix = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.rsplit_once('.'))
+            .and_then(|(_, suffix)| self.environments.iter().find(|env| env.name == suffix));
+        let mut included = Vec::new();
+        for (env, matcher) in self.environments.iter().zip(&self.matchers) {
+            if matcher.is_match(relative) {
+                included.push(env);
+            }
+        }
+        if included.len() > 1 {
+            return Err(format!(
+                "ambiguous environment include rules for {}: {}",
+                path.display(),
+                included
+                    .iter()
+                    .map(|env| env.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        if let Some(suffix) = suffix {
+            if included.first().is_some_and(|env| env.name != suffix.name) {
+                return Err(format!(
+                    "conflicting environment rules for {}: suffix selects {}, include selects {}",
+                    path.display(),
+                    suffix.name,
+                    included[0].name
+                ));
+            }
+            return Ok(vec![suffix]);
+        }
+        if !included.is_empty() {
+            return Ok(included);
+        }
+        Ok(self.environments.iter().collect())
+    }
+}
+
+/// Inputs include absent discovery/extends candidates so file creation invalidates caches.
+pub fn inputs(dir: &Path) -> Vec<PathBuf> {
+    let mut inputs = BTreeSet::new();
+    if let Some(path) = discover(dir, &mut inputs) {
+        let _ = load_file(&path, &mut Vec::new(), &mut inputs);
+    }
+    inputs.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests;

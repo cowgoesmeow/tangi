@@ -27,10 +27,11 @@ let label = if age < 13 {
 
 ## Environment model
 
-Proposed `floe.json` for a single target: `{ "runtime": "bun" }`. For a fullstack application:
+Use `floe.jsonc` for a single target: `{ "runtime": "bun" }`. For a fullstack application:
 
-```json
+```jsonc
 {
+  // Only runtime profiles and explicitly listed types grant globals.
   "environments": {
     "server": "bun",
     "client": "browser"

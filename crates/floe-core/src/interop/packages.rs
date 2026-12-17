@@ -26,8 +26,35 @@ use std::path::Path;
 use super::package_exports::{
     is_valid_package_name, package_dir_candidates, split_specifier, types_package_name,
 };
+use crate::diagnostic::Diagnostic;
+use crate::environment::{Environment, Runtime};
 use crate::parser::ast::{ItemKind, Program};
 use crate::resolve::{ResolvedImports, TsconfigPaths};
+
+/// Reject runtime-owned modules independently of declaration availability.
+/// Extra declaration packages describe APIs; they do not grant runtime capabilities.
+pub fn runtime_diagnostics(program: &Program, env: &Environment) -> Vec<Diagnostic> {
+    program.items.iter().filter_map(|item| {
+        let source = match &item.kind {
+            ItemKind::Import(decl) => decl.source.as_str(),
+            ItemKind::ReExport(decl) => decl.source.as_str(),
+            _ => return None,
+        };
+        let owner = if is_node_builtin(source) {
+            (!matches!(env.runtime, Runtime::Node | Runtime::Bun)).then_some("Node")
+        } else if source == "bun" || source.starts_with("bun:") {
+            (env.runtime != Runtime::Bun).then_some("Bun")
+        } else {
+            None
+        }?;
+        Some(Diagnostic::error(
+            format!("module `{source}` requires the {owner} runtime and is unavailable in environment `{}` ({})", env.name, env.runtime.as_str()),
+            item.span,
+        ).with_code("E_RUNTIME").with_help(
+            "Move this import to a module targeting a compatible runtime; installing declarations does not make the API available.",
+        ))
+    }).collect()
+}
 
 /// Declarations for the `node:` scheme live in `@types/node`, so an
 /// import of `node:crypto` needs that package and no other.

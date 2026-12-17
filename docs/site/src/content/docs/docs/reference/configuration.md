@@ -27,6 +27,101 @@ Package paths must stay inside the package and cannot contain `..`. The configur
 
 Only a directly declared local `rootDir` selects sources. Shared configs still supply type information and aliases. TypeScript’s `outDir` and `noEmit` apply to `tsc` only. Restart watch to change the selected source, output or emit mode. Use `floe doctor` to inspect these choices without writing files.
 
+## Runtime environments: `floe.jsonc`
+
+Runtime configuration is optional. Use **`floe.jsonc`**, not `floe.json`. Comments and trailing commas are accepted:
+
+```jsonc
+{
+  // One execution target for the package.
+  "runtime": "node",
+  "types": ["./types/app.d.ts"],
+}
+```
+
+The runtime is one of `es`, `browser`, `node`, `bun` or `worker`. Environment names describe where code runs; runtime profiles describe the APIs available there. Installing dependencies with Bun does not select the Bun runtime.
+
+The top-level fields are `runtime` or `environments`, plus optional `types`, `conditions`, `extends` and `$schema`. Unknown fields are errors. A single-runtime config accepts `types` and `conditions`, but not `include`.
+
+### Runtime profiles
+
+Every profile loads ECMAScript 2022 libraries. Additional declarations and default package export conditions are:
+
+| Runtime | Additional declarations | Default conditions |
+| --- | --- | --- |
+| `es` | None | `import`, `default` |
+| `browser` | DOM and DOM iterable libraries | `browser`, `import`, `default` |
+| `worker` | WebWorker library (not DOM) | `browser`, `import`, `default` |
+| `node` | Installed `@types/node` | `node`, `import`, `default` |
+| `bun` | Installed Bun declarations (`@types/bun`) | `bun`, `node`, `import`, `default` |
+
+For Node, install `@types/node`; for Bun, install `@types/bun`. Missing declarations produce an environment-specific diagnostic with an installation hint. Browser and worker libraries come from the TypeScript library set; `es` does not implicitly load either. `conditions` adds extra conditions without replacing these defaults.
+
+```bash
+bun add --dev @types/node  # runtime: node
+bun add --dev @types/bun   # runtime: bun
+```
+
+### Target-aware imports
+
+Direct imports and re-exports of Node built-ins (`node:fs` or bare `fs`, for example) require `node` or `bun`. Imports of `bun` or `bun:*` require `bun`. Listing extra declaration packages does not authorize these runtime APIs. An unavailable API reports `E_RUNTIME`, separately from a missing dependency.
+
+The effective conditions apply to package declarations and linked-source exports. Matching conditional exports follow their order in the package manifest; adding a condition does not force it ahead of an earlier matching branch. TypeScript aliases remain available, and consumer-facing ESM specifiers are preserved.
+
+### Ambient declarations are an explicit allowlist
+
+With `floe.jsonc`, globals come **only** from the runtime profile and the declarations explicitly listed in `types`. Neither `tsconfig.json` `lib`/`types`, installed but unlisted declaration packages, nor an imported module's global augmentations grant extra globals.
+
+`types` accepts declaration package names (for example `"node"` for `@types/node`) and explicit relative paths to local `.d.ts` files (for example `"./types/app.d.ts"`). Local paths resolve relative to the config that declares them, including inherited configs. Dependencies must already be installed; Floe does not install declaration packages.
+
+Imports still provide the exported types and values of their modules. The ambient allowlist controls globals, not whether an ordinary library can be imported.
+
+### Named environments
+
+Use `environments` instead of `runtime` for packages with more than one target:
+
+```jsonc
+{
+  "environments": {
+    "server": "bun",
+    "client": {
+      "runtime": "browser",
+      "types": ["./types/client.d.ts"],
+      "include": ["src/client/**"],
+    },
+  },
+}
+```
+
+Each entry is a runtime string or an object with `runtime` and optional `types`, `conditions` and `include` arrays. Top-level `types` and `conditions` apply to every environment; each environment adds its own entries. `conditions` adds package export conditions to the runtime's conditions.
+
+Environment names must be nonempty and contain only ASCII letters, digits, `_` or `-`.
+
+### File selection
+
+- `db.server.fl` selects the named `server` environment; `view.client.fl` selects `client`.
+- `include` patterns use standard glob syntax (for example `src/client/**/*.fl`) relative to the owning package, not the config's directory. Absolute paths, `..` segments and backslashes are rejected.
+- A file without a matching suffix or include rule is shared across all configured environments.
+- Multiple matching include environments are an error. A suffix and include rule that select different environments are also an error.
+
+Shared means multiple execution targets, **not** a union of their globals. This configuration does not promise transitive import-chain safety, framework callback narrowing or client-bundle secrecy.
+
+### Discovery and inheritance
+
+Floe searches for `floe.jsonc` up to the nearest enclosing `package.json` boundary. A workspace member does not implicitly inherit a parent or sibling package's runtime. Without a Floe config, existing TypeScript-based behavior is unchanged.
+
+Explicit inheritance uses one relative `.jsonc` path:
+
+```jsonc
+{
+  "extends": "../base.jsonc",
+  "runtime": "browser",
+  "types": ["./types/app.d.ts"],
+}
+```
+
+An explicit `extends` may cross a package boundary. Child arrays replace the same inherited field; named environments merge by name. Keep the same shape when inheriting: switching between `runtime` and `environments` is a conflict. Inheritance cycles and conflicting settings are errors. `tsconfig.json` does not supply or inherit Floe runtime configuration.
+
 ## tsconfig.json
 
 Standalone and library projects use a strict NodeNext `tsconfig.json` for the TypeScript consumer. For React, `floe init` configures the app’s project (`tsconfig.app.json` for Vite, `tsconfig.json` for TanStack Start). The same settings apply with `--workspace`. For a single-config React app, the relevant settings are:
@@ -52,9 +147,11 @@ Key settings:
 - `strict: true` - matches Floe's strictness philosophy
 - `moduleResolution: "bundler"` - works with Vite and modern bundlers
 
-### `lib` and `types` - controlling globals
+### `lib` and `types` without `floe.jsonc`
 
-Floe reads `compilerOptions.lib` and `compilerOptions.types` to determine which globals are available:
+The following legacy behavior applies only when no `floe.jsonc` is selected. Configured projects use the [runtime profile and explicit declaration allowlist](#ambient-declarations-are-an-explicit-allowlist) instead.
+
+Without a Floe runtime configuration, Floe reads `compilerOptions.lib` and `compilerOptions.types` to determine which globals are available:
 
 ```json
 // Browser project (default if lib is omitted)

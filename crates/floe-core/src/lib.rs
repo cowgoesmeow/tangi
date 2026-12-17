@@ -6,6 +6,7 @@ pub mod codegen;
 pub mod cst;
 pub mod desugar;
 pub mod diagnostic;
+pub mod environment;
 pub mod exhaustiveness;
 pub mod formatter;
 pub mod hir;
@@ -34,6 +35,9 @@ pub fn find_project_dir(start: &Path) -> PathBuf {
     let mut dir = start.to_path_buf();
     let mut package_json_dir: Option<PathBuf> = None;
     loop {
+        if dir.join("floe.jsonc").is_file() {
+            return package_json_dir.unwrap_or(dir);
+        }
         if dir.join("node_modules").is_dir() || dir.join("tsconfig.json").is_file() {
             return dir;
         }

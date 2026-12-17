@@ -92,12 +92,12 @@ impl LanguageServer for FloeLsp {
     async fn initialized(&self, _: InitializedParams) {
         if self.projects.lock().await.can_register {
             let mut watchers = vec![
-                serde_json::json!({"globPattern":"**/*.{fl,ts,tsx,mts,cts,json}"}),
+                serde_json::json!({"globPattern":"**/*.{fl,ts,tsx,mts,cts,json,jsonc}"}),
                 serde_json::json!({"globPattern":"**/bun.{lock,lockb}"}),
             ];
             for root in &self.projects.lock().await.watch_roots {
                 watchers.push(serde_json::json!({
-                    "globPattern": {"baseUri":root, "pattern":"**/*.{fl,ts,tsx,mts,cts,json,lock,lockb}"}
+                    "globPattern": {"baseUri":root, "pattern":"**/*.{fl,ts,tsx,mts,cts,json,jsonc,lock,lockb}"}
                 }));
             }
             let registration = tower_lsp::lsp_types::Registration {

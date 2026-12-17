@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::analyse::{self, ExternTypes, ModuleInputs};
 use crate::diagnostic::{self, Diagnostic, Severity};
+use crate::environment::{Config, Environment};
 use crate::interop::TsrsResolver;
 use crate::parser::Parser;
 use crate::parser::ast::{ItemKind, Program};
@@ -45,7 +46,8 @@ pub struct PackageCompiler {
     ambient: bool,
     cache: Option<CacheStore>,
     syntax: RefCell<resolve::ResolveCache>,
-    resolver: Option<RefCell<TsrsResolver>>,
+    config: Result<Option<Config>, String>,
+    resolvers: Option<RefCell<HashMap<String, TsrsResolver>>>,
 }
 
 impl PackageCompiler {
@@ -60,19 +62,20 @@ impl PackageCompiler {
                         || dir.join("node_modules/typescript/lib").is_dir()
                 }));
         Self {
+            config: Config::load(&project_dir),
             project_dir,
             tsconfig_paths,
             ambient,
             cache: None,
             syntax: RefCell::default(),
-            resolver: None,
+            resolvers: None,
         }
     }
 
     /// Keep a TSRS session while the host filesystem is fixed. Start a new
     /// compiler on disk/config changes. Floe overlays may change freely.
     pub fn in_revision(mut self) -> Self {
-        self.resolver = Some(RefCell::new(TsrsResolver::new(&self.project_dir)));
+        self.resolvers = Some(RefCell::default());
         self
     }
 
@@ -87,6 +90,7 @@ impl PackageCompiler {
         // Only persist closed Floe graphs. Ambient declarations and aliases
         // can depend on inputs outside the positive source dependency set.
         if !self.ambient
+            && matches!(self.config, Ok(None))
             && self.tsconfig_paths.mappings.is_empty()
             && self.tsconfig_paths.base_url.is_none()
         {
@@ -236,19 +240,41 @@ impl PackageCompiler {
         AnalysePass,
         HashMap<String, crate::interop::native::EditorSymbol>,
     ) {
-        let mut symbols = HashMap::new();
+        let mut symbols: Option<HashMap<String, crate::interop::native::EditorSymbol>> = None;
         let pass = self.analyse_with(path, source, program, overlay, |resolver, program| {
-            symbols = resolver.editor_symbols(program)?;
+            let current = resolver.editor_symbols(program)?;
+            if let Some(shared) = &mut symbols {
+                shared.retain(|name, symbol| {
+                    current
+                        .get(name)
+                        .is_some_and(|other| other.signature == symbol.signature)
+                });
+            } else {
+                symbols = Some(current);
+            }
             Ok(())
         });
-        (pass, symbols)
+        (pass, symbols.unwrap_or_default())
     }
 
-    fn with_resolver<T>(&self, f: impl FnOnce(&mut TsrsResolver) -> T) -> T {
-        match &self.resolver {
-            Some(resolver) => f(&mut resolver.borrow_mut()),
-            None => f(&mut TsrsResolver::new(&self.project_dir)),
+    fn with_resolver<T>(
+        &self,
+        target: Option<&Environment>,
+        f: impl FnOnce(&mut TsrsResolver) -> T,
+    ) -> Result<T, String> {
+        let create = || match target {
+            None => Ok(TsrsResolver::new(&self.project_dir)),
+            Some(env) => TsrsResolver::configured(&self.project_dir, env),
+        };
+        let Some(resolvers) = &self.resolvers else {
+            return Ok(f(&mut create()?));
+        };
+        let mut resolvers = resolvers.borrow_mut();
+        let key = target.map_or("", |env| env.name.as_str());
+        if let Some(resolver) = resolvers.get_mut(key) {
+            return Ok(f(resolver));
         }
+        Ok(f(resolvers.entry(key.to_owned()).or_insert(create()?)))
     }
 
     /// Shared CLI/editor semantics. Overlays shadow disk throughout the graph.
@@ -268,7 +294,56 @@ impl PackageCompiler {
         source: &str,
         program: Program,
         overlay: impl Fn(&Path) -> Option<&'a str>,
+        mut inspect: impl FnMut(&TsrsResolver, &Program) -> Result<(), String>,
+    ) -> AnalysePass {
+        let selection = match &self.config {
+            Ok(None) => return self.analyse_target(path, source, program, overlay, inspect, None),
+            Ok(Some(config)) => config.select(path),
+            Err(message) => Err(message.clone()),
+        };
+        let targets = match selection {
+            Ok(targets) => targets,
+            Err(message) => return AnalysePass::invalid(program, message),
+        };
+        let Some((last, rest)) = targets.split_last() else {
+            return AnalysePass::invalid(program, "no matching runtime environment".into());
+        };
+        // The checker consumes the program when attaching types. Parse and lower
+        // once, and only copy for additional targets of a shared module.
+        let mut check = |program, target| {
+            self.analyse_target(path, source, program, &overlay, &mut inspect, Some(target))
+        };
+        let mut diagnostics = Vec::new();
+        let mut dependencies = std::collections::HashSet::new();
+        for target in rest {
+            let pass = check(program.clone(), *target);
+            dependencies.extend(pass.dep_paths);
+            collect_diagnostics(&mut diagnostics, target, pass.analysed.diagnostics);
+        }
+        let mut pass = check(program, *last);
+        pass.dep_paths.extend(dependencies);
+        collect_diagnostics(
+            &mut diagnostics,
+            last,
+            std::mem::take(&mut pass.analysed.diagnostics),
+        );
+        for (mut diagnostic, names) in diagnostics {
+            if names.len() < targets.len() || targets.len() == 1 {
+                diagnostic.message = format!("[{}] {}", names.join(", "), diagnostic.message);
+            }
+            pass.analysed.diagnostics.push(diagnostic);
+        }
+        pass
+    }
+
+    fn analyse_target<'a>(
+        &self,
+        path: &Path,
+        source: &str,
+        program: Program,
+        overlay: impl Fn(&Path) -> Option<&'a str>,
         inspect: impl FnOnce(&TsrsResolver, &Program) -> Result<(), String>,
+        target: Option<&Environment>,
     ) -> AnalysePass {
         let source_dir = path
             .parent()
@@ -276,22 +351,36 @@ impl PackageCompiler {
             .unwrap_or(Path::new("."))
             .canonicalize()
             .unwrap_or_else(|_| path.parent().unwrap_or(Path::new(".")).to_path_buf());
-        let (resolved, mut dep_paths, graph_diagnostics) = resolve::resolve_imports_checked(
-            path,
-            &program,
-            &self.tsconfig_paths,
-            &mut self.syntax.borrow_mut(),
-            overlay,
-        );
+        #[cfg(feature = "native")]
+        let conditions = target
+            .map(Environment::effective_conditions)
+            .unwrap_or_default();
+        #[cfg(not(feature = "native"))]
+        let conditions = Vec::new();
+        let (resolved, mut dep_paths, graph_diagnostics) =
+            resolve::resolve_imports_inner_with_cache(
+                path,
+                &program,
+                &self.tsconfig_paths,
+                Some(&mut self.syntax.borrow_mut()),
+                overlay,
+                conditions,
+            );
         let foreign = self.cache.is_some()
             && program.items.iter().any(|item| match &item.kind {
                 ItemKind::Import(decl) => !resolved.contains_key(&decl.source),
                 ItemKind::ReExport(decl) => !resolved.contains_key(&decl.source),
                 _ => false,
             });
-        let (tsrs_result, ambient) = self.with_resolver(|resolver| {
+        let query = self.with_resolver(target, |resolver| {
             let mut result =
                 resolver.resolve_imports(&program, &resolved, &source_dir, &self.tsconfig_paths);
+            #[cfg(feature = "native")]
+            if let Some(env) = target {
+                result
+                    .diagnostics
+                    .extend(crate::interop::packages::runtime_diagnostics(&program, env));
+            }
             if result.queried
                 && let Err(message) = inspect(resolver, &program)
             {
@@ -300,16 +389,23 @@ impl PackageCompiler {
                     .push(Diagnostic::error(message, program.span).with_code("E059"));
             }
             let mut ambient = None;
-            if self.ambient {
+            if self.ambient || target.is_some() {
                 match resolver.globals(source, result.queried) {
                     Ok(declarations) => ambient = Some(declarations),
-                    Err(message) => result
-                        .diagnostics
-                        .push(Diagnostic::error(message, program.span).with_code("E059")),
+                    Err(message) => {
+                        ambient = Some(Default::default());
+                        result
+                            .diagnostics
+                            .push(Diagnostic::error(message, program.span).with_code("E059"));
+                    }
                 }
             }
             (result, ambient)
         });
+        let (tsrs_result, ambient) = match query {
+            Ok(result) => result,
+            Err(message) => return AnalysePass::invalid(program, message),
+        };
         dep_paths.extend(tsrs_result.dependencies);
         let mut analysed = analyse::analyse_parsed(
             program,
@@ -341,6 +437,35 @@ pub struct AnalysePass {
     pub analysed: analyse::AnalysedModule,
     /// Sources and resolution inputs reached during this analysis.
     pub dep_paths: std::collections::HashSet<PathBuf>,
+}
+
+impl AnalysePass {
+    fn invalid(program: Program, message: String) -> Self {
+        let error = Diagnostic::error(message, program.span).with_code("E060");
+        let mut analysed = analyse::analyse_parsed(program, ModuleInputs::default());
+        analysed.diagnostics = vec![error];
+        Self {
+            foreign: false,
+            analysed,
+            dep_paths: Default::default(),
+        }
+    }
+}
+
+fn collect_diagnostics<'a>(
+    combined: &mut Vec<(Diagnostic, Vec<&'a str>)>,
+    target: &'a Environment,
+    diagnostics: Vec<Diagnostic>,
+) {
+    for diagnostic in diagnostics {
+        if let Some((_, names)) = combined.iter_mut().find(|(d, _)| d == &diagnostic) {
+            if names.last() != Some(&target.name.as_str()) {
+                names.push(&target.name);
+            }
+        } else {
+            combined.push((diagnostic, vec![&target.name]));
+        }
+    }
 }
 
 /// Read every dependency source for freshness comparison. Missing files

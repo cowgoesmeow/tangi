@@ -320,28 +320,28 @@ Use `(event) -> event.preventDefault()` for common event operations. For element
 
 ## Globals (browser and runtime APIs)
 
-Browser globals like `window`, `document`, `navigator`, and `fetch` are available automatically -- no imports needed. Floe reads your `tsconfig.json` to determine which globals exist:
+Use `floe.jsonc` to select the APIs available to your package:
+
+```jsonc
+{
+  // Comments and trailing commas are allowed.
+  "runtime": "browser",
+}
+```
 
 ```floe
-// Browser project (lib includes "DOM")
 let url = window.location.href
 navigator.clipboard.writeText("hello") |> await
 let width = window.innerWidth
 ```
 
-For non-browser runtimes, configure `compilerOptions.lib` and `compilerOptions.types` in your `tsconfig.json`:
+Profiles are `es`, `browser`, `node`, `bun` and `worker`. For example, `"runtime": "node"` selects Node rather than browser globals. Install the declarations required by your runtime.
 
-```json
-// Node.js
-{ "compilerOptions": { "lib": ["ES2020"], "types": ["node"] } }
-```
+Configured globals come only from the profile plus explicitly listed `types` packages or local `.d.ts` files. `tsconfig.json` settings, other installed type packages and global augmentations in imported modules do not expand that allowlist. Imports still expose their ordinary module exports.
 
-```floe
-// Now process, Buffer, etc. are available
-let env = process.env
-```
+For multi-target packages, named environments select files by suffix or include patterns; unmatched files are shared, not granted the union of every target's globals.
 
-See [Configuration](/docs/reference/configuration/#lib-and-types---controlling-globals) for details.
+Without `floe.jsonc`, existing `tsconfig.json` `lib`/`types` behavior remains unchanged. See [Configuration](/docs/reference/configuration/#runtime-environments-floejsonc) for profiles, explicit declarations, file selection and inheritance.
 
 ## Output
 

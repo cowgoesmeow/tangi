@@ -17,6 +17,15 @@ pub fn manifest(source: &Path) -> Option<PathBuf> {
 /// The nearest installed package shadows hoisted copies, even if its exports
 /// deny this subpath. Never search a second root after finding a package.
 pub fn resolve(base_dir: &Path, specifier: &str) -> Result<Option<PathBuf>, String> {
+    resolve_configured(base_dir, specifier, &[])
+}
+
+/// Configured targets use only their effective runtime export conditions.
+pub fn resolve_configured(
+    base_dir: &Path,
+    specifier: &str,
+    conditions: &[String],
+) -> Result<Option<PathBuf>, String> {
     if specifier.starts_with(['.', '/', '#'])
         || specifier.contains([':', '\\'])
         || specifier
@@ -34,7 +43,7 @@ pub fn resolve(base_dir: &Path, specifier: &str) -> Result<Option<PathBuf>, Stri
     let Some((root, package)) = linked_package(base_dir, name)? else {
         return Ok(None);
     };
-    entry(&root, &package, &subpath).map_err(|err| {
+    entry_for(&root, &package, &subpath, conditions).map_err(|err| {
         format!(
             "{}: {specifier}: {err}",
             root.join("package.json").display()
@@ -111,10 +120,39 @@ fn condition(entry: &Value) -> Option<&str> {
 }
 
 fn entry(root: &Path, package: &Value, subpath: &str) -> Result<Option<PathBuf>, String> {
+    entry_for(root, package, subpath, &[])
+}
+
+fn configured_condition<'a>(entry: &'a Value, conditions: &[String]) -> Option<&'a str> {
+    match entry {
+        Value::String(path) => Some(path),
+        Value::Object(map) => map.iter().find_map(|(key, value)| {
+            (key == "default" || conditions.iter().any(|condition| condition == key))
+                .then(|| configured_condition(value, conditions))
+                .flatten()
+        }),
+        Value::Array(options) => options
+            .iter()
+            .find_map(|value| configured_condition(value, conditions)),
+        _ => None,
+    }
+}
+
+fn entry_for(
+    root: &Path,
+    package: &Value,
+    subpath: &str,
+    conditions: &[String],
+) -> Result<Option<PathBuf>, String> {
     let target = if let Some(exports) = package.get("exports") {
         let (entry, capture) = select_subpath_entry(exports, subpath)
             .ok_or_else(|| format!("package does not export {subpath}"))?;
-        let target = condition(entry).ok_or_else(|| format!("no matching export for {subpath}"))?;
+        let target = if conditions.is_empty() {
+            condition(entry)
+        } else {
+            configured_condition(entry, conditions)
+        }
+        .ok_or_else(|| format!("no matching export for {subpath}"))?;
         let target = target
             .strip_prefix("./")
             .ok_or("expected package-relative export")?;

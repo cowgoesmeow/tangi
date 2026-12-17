@@ -10,6 +10,66 @@ const STRING: &str = "export let value() -> string = { \"x\" }\n";
 
 #[cfg(feature = "native")]
 #[test]
+fn configured_checks_isolate_shared_and_targeted_files_across_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("floe.jsonc"),
+        r#"{
+        // Custom names are intentional.
+        "environments": {"web":"browser", "portable":"es",},
+    }"#,
+    )
+    .unwrap();
+    let compiler = PackageCompiler::new(root.into()).in_revision();
+    let source = "export let title() -> string = { document.title }";
+    let web = root.join("title.web.fl");
+    let shared = root.join("title.fl");
+    for path in [&web, &shared, &web] {
+        let errors = compiler.check_file(path, source);
+        if path == &web {
+            assert!(errors.is_empty(), "{errors:?}");
+        } else {
+            assert!(
+                errors
+                    .iter()
+                    .any(|d| d.message.contains("portable") && d.message.contains("document")),
+                "{errors:?}"
+            );
+        }
+    }
+    let diagnostics = compiler.check_file(&shared, "export let x = absentName");
+    assert_eq!(
+        diagnostics
+            .iter()
+            .filter(|d| d.message.contains("absentName"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn invalid_jsonc_blocks_check_and_build_without_inheriting_workspace_globals() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let app = root.join("child");
+    fs::create_dir_all(app.join("src")).unwrap();
+    fs::write(app.join("package.json"), "{}").unwrap();
+    fs::write(root.join("floe.jsonc"), r#"{"runtime":"es"}"#).unwrap();
+    assert_eq!(floe_core::find_project_dir(&app.join("src")), app);
+    fs::write(app.join("floe.jsonc"), r#"{"runtime":"browser"} /*"#).unwrap();
+    let compiler = PackageCompiler::new(app.clone());
+    let file = app.join("src/main.fl");
+    let errors = compiler.check_file(&file, NUMBER);
+    assert!(
+        errors.iter().any(|d| d.message.contains("floe.jsonc")),
+        "{errors:?}"
+    );
+    assert!(compiler.compile_file(&file, NUMBER.into()).has_errors());
+}
+
+#[cfg(feature = "native")]
+#[test]
 fn launcher_only_typescript_does_not_hide_bundled_libraries() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

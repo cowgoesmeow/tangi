@@ -131,6 +131,24 @@ pub fn find_package_dts(project_dir: &Path, specifier: &str) -> Option<PathBuf> 
     .flatten()
 }
 
+/// Resolve declarations with the configured target's conditions, never the
+/// tsconfig's ambient runtime conditions.
+#[cfg(feature = "native")]
+pub fn find_package_dts_configured(
+    project_dir: &Path,
+    specifier: &str,
+    conditions: &[String],
+) -> Option<PathBuf> {
+    crate::resolve::with_compiler_options(project_dir, |options| {
+        let mut options = options.clone();
+        options.custom_conditions = Some(conditions.to_vec());
+        options.module_resolution = tsrs_core::ModuleResolutionKind::BUNDLER;
+        find_package_dts_with_options(project_dir, specifier, &options)
+    })
+    .ok()
+    .flatten()
+}
+
 /// Declaration file extensions, in the order TypeScript tries them.
 const DTS_EXTENSIONS: [&str; 3] = [".d.ts", ".d.mts", ".d.cts"];
 
