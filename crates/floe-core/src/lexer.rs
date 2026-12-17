@@ -68,13 +68,13 @@ impl<'src> Lexer<'src> {
     /// Advance to the next token, emitting trivia tokens for whitespace/comments.
     pub fn next_token_with_trivia(&mut self) -> Token {
         if self.is_at_end() {
-            return self.make_token(TokenKind::Eof, self.pos);
+            return self.make_token(TokenKind::Eof, self.position());
         }
 
         // Check for trivia first
         match self.peek() {
             Some(b' ' | b'\t' | b'\r' | b'\n') => {
-                let start = self.pos;
+                let start = self.position();
                 while !self.is_at_end() && matches!(self.peek(), Some(b' ' | b'\t' | b'\r' | b'\n'))
                 {
                     self.advance();
@@ -82,14 +82,14 @@ impl<'src> Lexer<'src> {
                 return self.make_token(TokenKind::Whitespace, start);
             }
             Some(b'/') if self.peek_at(1) == Some(b'/') => {
-                let start = self.pos;
+                let start = self.position();
                 while !self.is_at_end() && self.peek() != Some(b'\n') {
                     self.advance();
                 }
                 return self.make_token(TokenKind::Comment, start);
             }
             Some(b'/') if self.peek_at(1) == Some(b'*') => {
-                let start = self.pos;
+                let start = self.position();
                 self.consume_block_comment();
                 return self.make_token(TokenKind::BlockComment, start);
             }
@@ -105,7 +105,7 @@ impl<'src> Lexer<'src> {
         self.skip_whitespace_and_comments();
 
         if self.is_at_end() {
-            return self.make_token(TokenKind::Eof, self.pos);
+            return self.make_token(TokenKind::Eof, self.position());
         }
 
         self.scan_non_trivia_token()
@@ -114,7 +114,7 @@ impl<'src> Lexer<'src> {
     /// Scan a non-trivia token. Assumes we are NOT at whitespace/comment/EOF.
     #[allow(clippy::too_many_lines)]
     fn scan_non_trivia_token(&mut self) -> Token {
-        let start = self.pos;
+        let start = self.position();
         let ch = self.advance();
 
         let kind = match ch {
@@ -253,14 +253,14 @@ impl<'src> Lexer<'src> {
             }
 
             // Numbers
-            b'0'..=b'9' => self.scan_number(start),
+            b'0'..=b'9' => self.scan_number(start.start),
 
             // Identifiers and keywords (including _ as standalone)
             b'_' if !self.peek_is_ident_char() => TokenKind::Underscore,
-            b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' => self.scan_identifier(start),
+            b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'$' => self.scan_identifier(start.start),
 
             // Non-ASCII — consume full UTF-8 character(s) as an identifier
-            UTF8_MULTIBYTE_FLAG..=0xFF => self.scan_unicode_text(start),
+            UTF8_MULTIBYTE_FLAG..=0xFF => self.scan_unicode_text(start.start),
 
             other => {
                 // Unknown ASCII character — emit as identifier for error recovery
@@ -596,27 +596,15 @@ impl<'src> Lexer<'src> {
         ch
     }
 
-    fn make_token(&self, kind: TokenKind, start: usize) -> Token {
-        // Calculate the line/column of the start position by counting back
-        let mut line = self.line;
-        let mut col = self.column;
+    fn position(&self) -> Span {
+        Span::new(self.pos, self.pos, self.line, self.column)
+    }
 
-        // We need the line/col at `start`, not at `self.pos`.
-        // Recompute from the source up to `start`.
-        if start < self.pos {
-            line = 1;
-            col = 1;
-            for &b in &self.bytes[..start] {
-                if b == b'\n' {
-                    line += 1;
-                    col = 1;
-                } else {
-                    col += 1;
-                }
-            }
-        }
-
-        Token::new(kind, Span::new(start, self.pos, line, col))
+    fn make_token(&self, kind: TokenKind, mut start: Span) -> Token {
+        // Capture the position before scanning: multi-line tokens can finish
+        // on a different line, and rescanning the prefix is quadratic.
+        start.end = self.pos;
+        Token::new(kind, start)
     }
 }
 
@@ -631,6 +619,29 @@ mod tests {
             .into_iter()
             .map(|t| t.kind)
             .collect()
+    }
+
+    #[test]
+    fn token_spans_preserve_byte_columns_across_multiline_tokens() {
+        let source = "  α /* a\n nested /* b */ c */\n`hello\nworld` 42\n";
+        for tokens in [
+            Lexer::new(source).tokenize(),
+            Lexer::new(source).tokenize_with_trivia(),
+        ] {
+            for token in tokens {
+                let prefix = &source[..token.span.start];
+                let line = 1 + prefix.bytes().filter(|&b| b == b'\n').count();
+                let column = prefix
+                    .rfind('\n')
+                    .map_or(prefix.len() + 1, |i| prefix.len() - i);
+                assert_eq!(
+                    token.span,
+                    Span::new(token.span.start, token.span.end, line, column),
+                    "{:?}",
+                    token.kind
+                );
+            }
+        }
     }
 
     #[test]
