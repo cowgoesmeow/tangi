@@ -158,14 +158,15 @@ TypeScript is the default. Use `--emit js` to refresh ESM, declarations and sour
 ### `floe config`
 
 ```bash
-floe config init          # create floe.config.fl
-floe config init --jsonc  # alternative: create floe.jsonc
-floe config validate      # check the active config and its base files
-floe config show          # show all resolved environments
+floe config init --runtime browser     # create floe.config.fl
+floe config init --jsonc --runtime bun # alternative: create floe.jsonc
+floe config validate                   # check the active config and its base files
+floe config show                       # show all resolved environments
 ```
 
-Run one form of `init` in the package directory. Both start with the portable
-`es` runtime and refuse to create a file if either config already exists there.
+Run one form of `init` in the package directory. `--runtime` accepts `es`
+(the portable default), `browser`, `node`, `bun` or `worker`. Both forms
+refuse to create a file if either config already exists there.
 
 `validate` and `show` use normal package discovery from the current directory.
 Both exit with an error if no config is found or validation fails. `show`

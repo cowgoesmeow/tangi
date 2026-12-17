@@ -8,11 +8,14 @@ use floe_core::environment::{Config, Environment};
 
 #[derive(Subcommand)]
 pub(super) enum ConfigCommand {
-    /// Create a portable floe.config.fl in the current directory
+    /// Create a runtime configuration in the current directory
     Init {
         /// Create floe.jsonc instead
         #[arg(long)]
         jsonc: bool,
+        /// Runtime profile for the generated configuration
+        #[arg(long, default_value = "es", value_parser = ["es", "browser", "node", "bun", "worker"])]
+        runtime: String,
     },
     /// Validate the active configuration and its inherited settings
     Validate,
@@ -23,7 +26,7 @@ pub(super) enum ConfigCommand {
 impl ConfigCommand {
     pub(super) fn run(self) -> Result<()> {
         match self {
-            Self::Init { jsonc } => init(jsonc),
+            Self::Init { jsonc, runtime } => init(jsonc, &runtime),
             Self::Validate => {
                 let config = active_config()?;
                 println!("Valid configuration: {}", config.path.display());
@@ -49,32 +52,32 @@ fn active_config() -> Result<Config> {
     Ok(config)
 }
 
-fn init(jsonc: bool) -> Result<()> {
-    let (path, other, contents) = if jsonc {
-        (
-            "floe.jsonc",
-            "floe.config.fl",
-            include_str!("scaffold/project/es.jsonc.in"),
-        )
+fn init(jsonc: bool, runtime: &str) -> Result<()> {
+    let (path, other) = if jsonc {
+        ("floe.jsonc", "floe.config.fl")
     } else {
-        (
-            "floe.config.fl",
-            "floe.jsonc",
-            r#"import { defineConfig } from "floe/config"
-
-let config = defineConfig({ runtime: "es" })
-
-export default config
-"#,
-        )
+        ("floe.config.fl", "floe.jsonc")
     };
     ensure!(
         !Path::new(other).try_exists()?,
         "{other} already exists; refusing to create {path}"
     );
     let mut file = File::create_new(path).with_context(|| format!("cannot create {path}"))?;
-    file.write_all(contents.as_bytes())
-        .with_context(|| format!("cannot write {path}"))?;
+    if jsonc && runtime == "es" {
+        file.write_all(include_bytes!("scaffold/project/es.jsonc.in"))
+    } else if jsonc {
+        writeln!(file, "{{\n  \"runtime\": \"{runtime}\",\n}}")
+    } else {
+        writeln!(
+            file,
+            r#"import {{ defineConfig }} from "floe/config"
+
+let config = defineConfig({{ runtime: "{runtime}" }})
+
+export default config"#
+        )
+    }
+    .with_context(|| format!("cannot write {path}"))?;
     println!("Created {path}");
     Ok(())
 }

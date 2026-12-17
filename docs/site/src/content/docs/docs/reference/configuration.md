@@ -31,7 +31,7 @@ Only a directly declared local `rootDir` selects sources. Shared configs still s
 
 Use `floe.config.fl` or `floe.jsonc` for optional runtime configuration. If both exist in the same directory, Floe uses `floe.config.fl` and warns that it ignored `floe.jsonc`. An invalid native file still fails validation. Run `floe env` to check which file was selected. Floe does not load `floe.json` or `floe.config.ts`.
 
-Start with `floe config init` for native Floe or `floe config init --jsonc` for JSONC. Edit the generated `es` runtime, then run `floe config validate` to check inheritance and `floe config show` to inspect all resolved environments.
+Start with `floe config init --runtime browser` for native Floe or add `--jsonc` for JSONC. Omit `--runtime` for portable `es`. Run `floe config validate` to check inheritance and `floe config show` to inspect all resolved environments.
 
 ### Native Floe configuration
 
