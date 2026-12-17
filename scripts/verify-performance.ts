@@ -1,11 +1,12 @@
 // Linux, same host and Cargo profile. Compare two binaries without changing the checkout.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createMessageConnection } from "vscode-jsonrpc/node";
+import { compare, type Metric, type Samples } from "./performance-budget";
 
 const [base, candidate = "target/ci/floe"] = process.argv.slice(2);
 assert(base, "usage: bun run verify:performance <baseline-binary> [candidate-binary]");
@@ -14,10 +15,10 @@ const file = join(dir, "main.fl");
 const uri = pathToFileURL(file).href;
 const source = (n: number) => `export let step(x: number) -> number = { x + ${n} }\n`;
 const mixed = (n: number) => `import trusted { identity } from "./identity"\nexport let step(x: number) -> number = { identity(x) + ${n} }\n`;
-type Samples = Record<string, number[]>;
+const rounds = 6;
 
 async function measure(binary: string, samples: Samples) {
-  const record = (key: string, value: number) => (samples[key] ??= []).push(value);
+  const record = (key: Metric, value: number) => (samples[key] ??= []).push(value);
   const run = (input: string) => {
     writeFileSync(file, input);
     const start = performance.now();
@@ -27,6 +28,14 @@ async function measure(binary: string, samples: Samples) {
   };
   const code = run(source(1));
   for (let i = 0; i < 4; i++) run(source(i));
+  for (let i = 0; i < 4; i++) {
+    const start = performance.now();
+    const checked = spawnSync(binary, ["check", "modules"], { cwd: dir, encoding: "utf8", timeout: 5000 });
+    record("check_25_ms", performance.now() - start);
+    if (checked.error) throw checked.error;
+    assert.equal(checked.status, 0, checked.stderr);
+    assert.match(checked.stdout + checked.stderr, /25 file\(s\) checked, no errors/);
+  }
   // Use the same hot loop for both outputs. Do not compare JIT startup.
   const path = join(dir, `step-${crypto.randomUUID()}.ts`);
   writeFileSync(path, code);
@@ -86,20 +95,17 @@ try {
     files: ["identity.ts"],
   }));
   copyFileSync("experiments/tsrs-interop/fixtures/bench/identity.ts", join(dir, "identity.ts"));
+  mkdirSync(join(dir, "modules"));
+  for (let i = 0; i < 25; i++) writeFileSync(join(dir, `modules/item${i}.fl`), source(i));
   const before: Samples = {}, after: Samples = {};
-  for (let round = 0; round < 6; round++) {
+  for (let round = 0; round < rounds; round++) {
     const pair = [[resolve(base), before], [resolve(candidate), after]] as const;
     for (const [binary, samples] of round % 2 ? [...pair].reverse() : pair) await measure(binary, samples);
   }
-  for (const key of Object.keys(before)) {
-    const summary = (xs: number[]) => {
-      xs.sort((a, b) => a - b);
-      return { p50: xs[Math.ceil(xs.length / 2) - 1], p95: xs[Math.ceil(xs.length * .95) - 1] };
-    };
-    const baseline = summary(before[key]), current = summary(after[key]);
-    console.log(JSON.stringify({ key, n: before[key].length, baseline, current }));
-    if (current.p50 > baseline.p50 * 1.2) {
-      console.error(`Investigate ${key}: median increased by more than 20%`);
+  for (const result of compare(before, after, rounds)) {
+    console.log(JSON.stringify(result));
+    for (const failure of result.failures) {
+      console.error(`Investigate ${result.key}: ${failure}`);
       process.exitCode = 1;
     }
   }
