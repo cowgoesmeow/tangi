@@ -13,7 +13,10 @@ fn last_expr_span(body: &Expr) -> Span {
     if let ExprKind::Block(items) = &body.kind
         && let Some(last) = items.last()
     {
-        return last.span;
+        return match &last.kind {
+            ItemKind::Expr(expr) => last_expr_span(expr),
+            _ => last.span,
+        };
     }
     body.span
 }
@@ -368,7 +371,13 @@ impl Checker {
                 );
             } else if !self.types_compatible(declared, &value_type) {
                 let (msg, label) = self.type_mismatch_detail(declared, &value_type);
-                self.emit_error(msg, span, ErrorCode::TypeMismatch, label);
+                self.emit_error_with_help(
+                    format!("binding annotation: {msg}"),
+                    value_expr.span,
+                    ErrorCode::TypeMismatch,
+                    label,
+                    "use a value matching the annotation, or change the annotation to the intended type",
+                );
             }
             declared.clone()
         } else {
@@ -674,7 +683,7 @@ impl Checker {
                             "default value for `{}`: expected `{}`, found `{}`",
                             param.name, ty, default_ty
                         ),
-                        param.span,
+                        default_expr.span,
                         ErrorCode::TypeMismatch,
                         format!("expected `{ty}`"),
                     );
@@ -798,11 +807,12 @@ impl Checker {
                         format!("expected `{resolved}`"),
                     )
                 };
-                self.emit_error(
+                self.emit_error_with_help(
                     msg,
                     last_expr_span(&decl.body),
                     ErrorCode::TypeMismatch,
                     label,
+                    "return a value matching the declared return type, or change the return annotation",
                 );
             }
 
@@ -1007,7 +1017,7 @@ impl Checker {
                                 "default value for `{}`: expected `{}`, found `{}`",
                                 param.name, ty, default_ty
                             ),
-                            param.span,
+                            default_expr.span,
                             ErrorCode::TypeMismatch,
                             format!("expected `{ty}`"),
                         );
@@ -1047,11 +1057,12 @@ impl Checker {
                             format!("expected `{resolved}`"),
                         )
                     };
-                    self.emit_error(
+                    self.emit_error_with_help(
                         msg,
                         last_expr_span(&func.body),
                         ErrorCode::TypeMismatch,
                         label,
+                        "return a value matching the declared return type, or change the return annotation",
                     );
                 }
             }

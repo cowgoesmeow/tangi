@@ -1040,7 +1040,11 @@ impl FloeLsp {
                     severity: Some(severity),
                     code: d.code.as_ref().map(|c| NumberOrString::String(c.clone())),
                     source: Some("floe".to_string()),
-                    message: d.message.clone(),
+                    message: if let Some(help) = &d.help {
+                        format!("{}\nhelp: {help}", d.message)
+                    } else {
+                        d.message.clone()
+                    },
                     related_information: None,
                     tags: None,
                     code_description: None,
