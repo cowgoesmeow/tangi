@@ -348,7 +348,7 @@ pub(super) fn package_dir_candidates(node_modules: &Path, package: &str) -> Vec<
 
 /// Resolve a `node:X` specifier. Those declarations live inside
 /// `@types/node/X.d.ts`, or in the package index, as `declare module "node:X"`
-/// blocks. Callers pair this with `parse_dts_exports_for_specifier`.
+/// blocks.
 fn find_node_builtin_dts(node_modules: &Path, submodule: &str) -> Option<PathBuf> {
     let at_node = node_modules.join("@types").join("node");
     if let Some(found) = probe_file(&at_node, &at_node, &format!("{submodule}.d.ts")) {

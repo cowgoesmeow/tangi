@@ -1,4 +1,4 @@
-//! .d.ts export parsing: reads declaration files and extracts exports using oxc_parser.
+//! Legacy syntax fixtures for boundary tests. Production queries use TSRS.
 
 use std::collections::HashSet;
 
@@ -12,28 +12,10 @@ use oxc_ast::ast::{
 use oxc_parser::Parser;
 use oxc_span::SourceType;
 
-use super::{FunctionParam, HashMap, ObjectField, Path, PathBuf, TsType};
+use super::{DtsExport, FunctionParam, HashMap, ObjectField, Path, PathBuf, TsType};
 
 #[cfg(test)]
 use super::ts_types::{find_matching_paren, parse_param_types, parse_type_str};
-
-/// An export entry from a .d.ts file.
-#[derive(Debug, Clone)]
-pub struct DtsExport {
-    pub name: String,
-    pub ts_type: TsType,
-}
-
-/// Generic type parameter metadata captured at declaration time. Used to
-/// pad partial type argument lists with TypeScript's own defaults so that
-/// `Context<{ Bindings: B }>` and `Context<{ Bindings: B }, any, {}>`
-/// resolve to the same Foreign type when the declaration reads
-/// `interface Context<E = Env, P extends string = any, I extends Input = {}>`.
-#[derive(Debug, Clone)]
-pub struct GenericParamInfo {
-    pub name: String,
-    pub default: Option<TsType>,
-}
 
 /// Reads a .d.ts file and extracts its named exports.
 ///
@@ -470,16 +452,6 @@ pub(super) fn parse_dts_exports_for_specifier_from_str(
         .module_block_exports
         .remove(specifier)
         .unwrap_or(result.exports))
-}
-
-/// File-reading variant of `parse_dts_exports_for_specifier_from_str`.
-pub fn parse_dts_exports_for_specifier(
-    dts_path: &Path,
-    specifier: &str,
-) -> Result<Vec<DtsExport>, String> {
-    let content = std::fs::read_to_string(dts_path)
-        .map_err(|e| format!("failed to read {}: {e}", dts_path.display()))?;
-    parse_dts_exports_for_specifier_from_str(&content, specifier)
 }
 
 /// Extract exports from an `export` declaration (export function/const/type/interface/class/enum).

@@ -38,7 +38,7 @@ pub struct TsrsResult {
     /// (e.g. "Context"). Lets the checker pad partial type argument lists
     /// with TypeScript's own defaults when a library writes
     /// `interface Context<E = Env, P = any, I = {}>`.
-    pub generic_param_defs: HashMap<String, Vec<super::dts::GenericParamInfo>>,
+    pub generic_param_defs: HashMap<String, Vec<super::GenericParamInfo>>,
     /// npm imports whose package is not installed, as `import specifier
     /// → package name`. The checker turns each one into E013. A package
     /// that is installed but ships no declarations never lands here.
