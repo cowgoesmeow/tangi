@@ -89,6 +89,9 @@ enum Command {
         /// Return one bundler module and its dependencies as JSON, without writing files
         #[arg(long, conflicts_with_all = ["emit_stdout", "out_dir", "emit"])]
         module_json: bool,
+        /// Read newline-delimited module paths until stdin closes (bundler-owned worker).
+        #[arg(long, requires = "module_json", hide = true)]
+        module_session: bool,
         /// Resolve linked sources in the emitted module for runtimes without resolver hooks
         #[arg(long, requires = "module_json")]
         resolve_imports: bool,
@@ -186,6 +189,7 @@ fn main() -> Result<()> {
             root_dir,
             emit_stdout,
             module_json,
+            module_session,
             resolve_imports,
             platform,
             environment,
@@ -193,6 +197,30 @@ fn main() -> Result<()> {
             backend: _,
         } => {
             if module_json {
+                if module_session {
+                    use std::io::{BufRead, Write};
+                    for line in std::io::stdin().lock().lines() {
+                        let response = (|| -> Result<serde_json::Value> {
+                            let path: PathBuf = serde_json::from_str(&line?)?;
+                            module_result(
+                                &path,
+                                resolve_imports,
+                                platform,
+                                environment.as_deref(),
+                                true,
+                            )
+                        })();
+                        let response = match response {
+                            Ok(value) => serde_json::json!({ "result": value }),
+                            Err(error) => serde_json::json!({ "error": format!("{error:#}") }),
+                        };
+                        let mut stdout = std::io::stdout().lock();
+                        serde_json::to_writer(&mut stdout, &response)?;
+                        writeln!(stdout)?;
+                        stdout.flush()?;
+                    }
+                    return Ok(());
+                }
                 return cmd_module(
                     path.as_deref().context("--module-json requires a file")?,
                     resolve_imports,
@@ -284,8 +312,26 @@ fn cmd_module(
     platform: Option<emit::Platform>,
     environment: Option<&str>,
 ) -> Result<()> {
+    serde_json::to_writer(
+        std::io::stdout().lock(),
+        &module_result(path, resolve_imports, platform, environment, false)?,
+    )?;
+    Ok(())
+}
+
+fn module_result(
+    path: &Path,
+    resolve_imports: bool,
+    platform: Option<emit::Platform>,
+    environment: Option<&str>,
+    framed_diagnostics: bool,
+) -> Result<serde_json::Value> {
     if floe_core::environment::is_config_file(path) {
-        validate_config_file(path)?;
+        if framed_diagnostics {
+            floe_core::environment::Config::load(path).map_err(anyhow::Error::msg)?;
+        } else {
+            validate_config_file(path)?;
+        }
         bail!("environment configuration is not an executable module");
     }
     let root = current_working_dir()?;
@@ -298,7 +344,11 @@ fn cmd_module(
         let workspace = scaffold::workspace(member.parent().context("missing package directory")?)?;
         source_relative_to_cwd(&root, workspace)?;
     }
-    let compiler = package_compiler(source_project(&path));
+    let compiler = if framed_diagnostics {
+        PackageCompiler::new(source_project(&path))
+    } else {
+        package_compiler(source_project(&path))
+    };
     let target = emit::module_target(&compiler, &path, platform, environment)?;
     let conditions = target
         .map(floe_core::environment::Environment::effective_conditions)
@@ -308,7 +358,20 @@ fn cmd_module(
         Some(name) => compiler.with_emit_target(name.clone()),
         None => compiler,
     };
-    let mut module = compile_checked(&compiler, &path, read_fl_file(&path)?)?;
+    let module = compiler.compile_file(&path, read_fl_file(&path)?);
+    let diagnostics = if framed_diagnostics {
+        diagnostic::render_diagnostics(&path.to_string_lossy(), &module.source, &module.diagnostics)
+    } else {
+        String::new()
+    };
+    let mut module = if framed_diagnostics {
+        if module.has_errors() {
+            bail!("{diagnostics}compilation failed for {}", path.display());
+        }
+        module
+    } else {
+        check_output(&path, module)?
+    };
     module
         .dependencies
         .extend(floe_core::resolve::project_inputs(
@@ -323,18 +386,15 @@ fn cmd_module(
     )?;
     let mut dependencies: Vec<_> = module.dependencies.into_iter().collect();
     dependencies.sort_unstable();
-    serde_json::to_writer(
-        std::io::stdout().lock(),
-        &serde_json::json!({
-            "version": 1,
-            "source": path,
-            "environment": environment,
-            "code": module.code,
-            "dependencies": dependencies,
-            "resolutions": resolutions,
-        }),
-    )?;
-    Ok(())
+    Ok(serde_json::json!({
+        "version": 1,
+        "source": path,
+        "environment": environment,
+        "code": module.code,
+        "dependencies": dependencies,
+        "resolutions": resolutions,
+        "diagnostics": diagnostics,
+    }))
 }
 
 fn cmd_build_file_stdout(path: &Path) -> Result<()> {

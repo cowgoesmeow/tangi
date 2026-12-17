@@ -1,4 +1,4 @@
-import { loadModule, findProjectRoot, resolveFloeFile, type FloeOptions } from "@floeorg/core";
+import { createModuleHost, findProjectRoot, resolveFloeFile, type FloeOptions } from "@floeorg/core";
 import type { BunPlugin } from "bun";
 import { dirname, resolve } from "node:path";
 
@@ -12,6 +12,7 @@ export default function floe(options: FloeOptions = {}): BunPlugin {
   return {
     name: "floe",
     setup(build) {
+      const { loadModule } = createModuleHost();
       const target = build.config?.target;
       const platform = options.platform ?? (target === "browser" ? "client" : target === "node" ? "ssr" : "bun");
       build.onResolve({ filter: /^(?:\.{1,2}[/\\]|\/|[A-Za-z]:[/\\])/ }, (args) => {

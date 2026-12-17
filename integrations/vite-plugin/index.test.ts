@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { watch, type FSWatcher } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import floe from "./src/index";
@@ -20,8 +21,14 @@ test("client and server compilation, resolutions, failures and HMR stay isolated
 const args = process.argv.slice(2);
 const platform = args[args.indexOf('--platform') + 1];
 const env = args.includes('--environment') ? args[args.indexOf('--environment') + 1] : 'inferred';
-if (platform === 'ssr' && await Bun.file(${JSON.stringify(failure)}).exists()) process.exit(1);
-console.log(JSON.stringify({version:1,code:platform + ':' + env,dependencies:[${JSON.stringify(root)} + '/' + platform + '.fl'],resolutions:{'./dep.js':${JSON.stringify(root)} + '/' + platform + '.fl'}}));
+import { createInterface } from "node:readline";
+for await (const line of createInterface({input:process.stdin})) {
+if (platform === 'ssr' && await Bun.file(${JSON.stringify(failure)}).exists()) {
+  console.log(JSON.stringify({error:"rejected server edit"}));
+} else {
+console.log(JSON.stringify({result:{version:1,code:platform + ':' + env,dependencies:[${JSON.stringify(root)} + '/' + platform + '.fl'],resolutions:{'./dep.js':${JSON.stringify(root)} + '/' + platform + '.fl'}}}));
+}
+}
 `);
     await chmod(compiler, 0o755);
     const plugin = floe({ compiler, environments: { browser: "web", render: "backend" } });
@@ -69,6 +76,63 @@ console.log(JSON.stringify({version:1,code:platform + ':' + env,dependencies:[${
     expect(hook(plugin, "handleHotUpdate")({}, { file: join(root, "client.fl"), modules: [], server: { environments: {}, moduleGraph: graph } })).toBeUndefined();
     expect(await hook(plugin, "load")(client, file + "?raw")).toBeNull();
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("hot update separates an outstanding load from the new filesystem revision", async () => {
+  const root = await mkdtemp(join(tmpdir(), "floe-vite-inflight-"));
+  const plugin = floe({ root, compiler: join(root, "compiler") });
+  let readyWatcher: FSWatcher | undefined;
+  try {
+    const file = join(root, "entry.fl");
+    const release = join(root, "release");
+    await writeFile(file, "old revision");
+    await writeFile(join(root, "compiler"), `#!${process.execPath}
+import { createInterface } from "node:readline";
+import { watch } from "node:fs";
+let first = true;
+for await (const line of createInterface({input:process.stdin})) {
+  const filename = JSON.parse(line);
+  const code = await Bun.file(filename).text();
+  if (first) {
+    first = false;
+    const released = new Promise(resolve => {
+      const watcher = watch(${JSON.stringify(root)}, (_, name) => {
+        if (name === "release") { watcher.close(); resolve(); }
+      });
+    });
+    await Bun.write(${JSON.stringify(join(root, "ready"))}, "");
+    await released;
+  }
+  console.log(JSON.stringify({result:{version:1,code,dependencies:[],resolutions:{}}}));
+}
+`);
+    await chmod(join(root, "compiler"), 0o755);
+    hook(plugin, "configResolved")({}, { root, createResolver: () => () => null, resolve: { conditions: [] } });
+    const context = {
+      environment: { name: "client", config: { consumer: "client" }, moduleGraph: {
+        getModulesByFile: () => undefined, invalidateModule() {},
+      } },
+      addWatchFile() {},
+      error: ({ message }: { message: string }) => { throw new Error(message); },
+    };
+    const ready = new Promise<void>(resolve => {
+      readyWatcher = watch(root, (_, name) => {
+        if (name === "ready") { readyWatcher?.close(); resolve(); }
+      });
+    });
+    const old = hook(plugin, "load")(context, file);
+    await ready;
+    await writeFile(file, "new revision");
+    hook(plugin, "hotUpdate")(context, { file, modules: [] });
+    const current = hook(plugin, "load")(context, file);
+    await writeFile(release, "");
+    expect((await old).code).toBe("old revision");
+    expect((await current).code).toBe("new revision");
+  } finally {
+    readyWatcher?.close();
+    hook(plugin, "closeBundle")({});
     await rm(root, { recursive: true, force: true });
   }
 });
