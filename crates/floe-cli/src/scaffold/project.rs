@@ -155,7 +155,23 @@ pub(super) fn init(
                 ""
             },
         );
+    let manifest = manifest.replace(
+        "$RUNTIME_TYPES",
+        if app {
+            ",\n    \"@types/node\": \"^22.0.0\""
+        } else {
+            ""
+        },
+    );
     plan.create("package.json", &manifest)?;
+    plan.create(
+        "floe.jsonc",
+        if app {
+            include_str!("project/node.jsonc.in")
+        } else {
+            include_str!("project/es.jsonc.in")
+        },
+    )?;
     plan.create("tsconfig.json", include_str!("project/tsconfig.json.in"))?;
     plan.create(".gitignore", "node_modules/\n.floe/\ndist/\n*.tgz\n")?;
     plan.create("src/index.fl", include_str!("project/index.fl"))?;

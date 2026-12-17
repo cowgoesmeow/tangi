@@ -1,6 +1,6 @@
 // Networked, opt-in. Use a disposable destination so browser checks can follow.
 import { strict as assert } from "node:assert";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const destination = process.argv[2];
@@ -30,6 +30,13 @@ for (const template of ["react", "tanstack"]) {
   run(existing, "bun", "install");
   run(existing, "floe", "add", template, "--dry-run");
   run(existing, "floe", "add", template);
+  assert(!existsSync(join(existing, "floe.jsonc")), "add must preserve legacy runtime discovery");
+  const config = readFileSync(join(fresh, "floe.jsonc"), "utf8");
+  assert.match(config, /\/\//);
+  assert(!existsSync(join(fresh, "floe.json")));
+  assert.match(config, react ? /"runtime": "browser"/ : /"client": "browser"/);
+  assert.match(config, /"types": \["react"\]/);
+  if (!react) assert.match(config, /"server": "node"/);
   for (const app of [fresh, existing]) {
     run(app, "floe", "add", template);
     run(app, "floe", "fmt", "--check", "src");

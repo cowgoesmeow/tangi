@@ -41,6 +41,7 @@ try {
   mkdirSync(app);
   write("package.json", JSON.stringify({ private: true, type: "module", devDependencies: {
     "@floeorg/cli": local("cli"), "@floeorg/core": local("core"), "@floeorg/bun-plugin": local("bun-plugin"),
+    "@types/bun": "^1.3.0",
   }, overrides: { "@floeorg/core": local("core") } }));
   run(app, bun, "install", "--ignore-scripts");
   run(app, bun, "install", "--ignore-scripts", "--frozen-lockfile");
@@ -76,12 +77,25 @@ try {
   assert.equal(failed.status, 1, failed.stderr);
   assert.match(failed.stderr, /shipping\.fl:4:/);
   assert(!existsSync(join(app, "broken/shipping.js")));
+  write("floe.jsonc", `{
+    // The second release opts into Bun; the first remains a legacy build.
+    "runtime": "bun",
+    "types": ["./shipping.d.ts"],
+  }`);
+  write("shipping.d.ts", "type ShippingCents = number;");
+  write("currency.ts", 'export function money(cents: ShippingCents): string { return "$" + (cents / 100).toFixed(2); }');
+  write("bun-runtime.ts", "export function runtime(): string { return Bun.version; }");
+  write("runtime.fl", 'import trusted { runtime } from "./bun-runtime"\nexport let version() -> string = { runtime() }\n');
+  run(app, cli, "check", "runtime.fl");
+  // Dynamic loading exercises the plugin registration boundary.
+  write("configured.ts", 'import floe from "@floeorg/bun-plugin"; Bun.plugin(floe()); console.log((await import("./runtime.fl")).version());');
+  assert.equal(run(app, bun, "configured.ts"), Bun.version);
   build("v2", "175");
   assert.equal(run(app, bun, "dev.ts"), "$3.50");
   rmSync(app, { recursive: true });
   deploy("v2", "$3.50");
   deploy("v1", "$2.50");
-  console.log("PASS: standalone plugin, rejected edit, Node/Bun HTTP deployment, upgrade and rollback");
+  console.log("PASS: legacy and configured standalone Bun plugin, rejected edit, Node/Bun HTTP deployment, upgrade and rollback");
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

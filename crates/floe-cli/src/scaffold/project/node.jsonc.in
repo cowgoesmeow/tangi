@@ -1,0 +1,5 @@
+{
+  // The app runs on Node; Bun can also execute its built output.
+  // @types/node is installed by this starter. Add extra declarations via types.
+  "runtime": "node",
+}

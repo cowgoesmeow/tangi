@@ -1097,6 +1097,7 @@ names (`"node"` for `@types/node`) or relative local `.d.ts` paths. Local paths 
 from the declaring config. Install required declaration packages yourself. Neither
 tsconfig settings, unlisted installed types nor import augmentations grant globals.
 Ordinary module exports remain importable.
+A single ES profile is portable across bundler hosts; it still checks with ES globals.
 
 `.server.fl`/`.client.fl` suffixes select named targets. Include globs are package-relative
 (for example `src/client/**/*.fl`); absolute paths, `..` segments and backslashes are rejected.

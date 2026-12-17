@@ -1,0 +1,4 @@
+{
+  // Client modules must not depend on server-only APIs.
+  "runtime": "browser",
+}

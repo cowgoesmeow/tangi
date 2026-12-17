@@ -177,6 +177,24 @@ fn module_request(project: &Path, file: &str, flags: &[&str]) -> Output {
 }
 
 #[test]
+fn portable_library_retains_es_checks_on_each_bundler_host() {
+    let project = fixture(&[
+        ("floe.jsonc", r#"{"runtime":"es"}"#),
+        ("index.fl", "export let x = 1\n"),
+        (
+            "host.fl",
+            "export let title() -> string = { document.title }\n",
+        ),
+    ]);
+    for platform in ["client", "ssr", "bun"] {
+        let flags = ["--platform", platform];
+        success(module_request(project.path(), "index.fl", &flags));
+        let bad = module_request(project.path(), "host.fl", &flags);
+        assert!(!bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("document"));
+    }
+}
+
+#[test]
 fn bundler_disambiguates_targets_without_bypassing_other_checks() {
     let project = fixture(&[
         (

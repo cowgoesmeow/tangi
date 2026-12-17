@@ -31,9 +31,12 @@ pub(super) fn graph_read() {
     COUNTS.set(counts);
 }
 
-fn measure(import: &str, expression: impl Fn(usize) -> String) {
+fn measure(import: &str, expression: impl Fn(usize) -> String, config: Option<&str>) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
+    if let Some(config) = config {
+        fs::write(root.join("floe.jsonc"), config).unwrap();
+    }
     fs::write(
         root.join("sdk.ts"),
         "export const base = 1; export function twice(n: number) { return n * 2; }",
@@ -82,11 +85,41 @@ fn measure(import: &str, expression: impl Fn(usize) -> String) {
 #[test]
 #[ignore = "manual semantic baseline; no timing thresholds"]
 fn profile_direct() {
-    measure("twice", |n| format!("twice({n})"));
+    measure("twice", |n| format!("twice({n})"), None);
 }
 
 #[test]
 #[ignore = "manual semantic baseline; no timing thresholds"]
 fn profile_value() {
-    measure("base", |n| format!("base + {n}"));
+    measure("base", |n| format!("base + {n}"), None);
+}
+
+#[test]
+#[ignore = "manual single-target semantic baseline"]
+fn profile_single_direct() {
+    measure(
+        "twice",
+        |n| format!("twice({n})"),
+        Some(r#"{"runtime":"es"}"#),
+    );
+}
+
+#[test]
+#[ignore = "manual single-target semantic baseline"]
+fn profile_single_value() {
+    measure(
+        "base",
+        |n| format!("base + {n}"),
+        Some(r#"{"runtime":"es"}"#),
+    );
+}
+
+#[test]
+#[ignore = "manual shared-module semantic baseline"]
+fn profile_shared_direct() {
+    measure(
+        "twice",
+        |n| format!("twice({n})"),
+        Some(r#"{"environments":{"core":"es","web":"browser","edge":"worker"}}"#),
+    );
 }

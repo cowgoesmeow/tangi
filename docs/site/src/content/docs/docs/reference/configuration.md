@@ -76,6 +76,8 @@ With `floe.jsonc`, globals come **only** from the runtime profile and the declar
 
 Imports still provide the exported types and values of their modules. The ambient allowlist controls globals, not whether an ordinary library can be imported.
 
+A library with just `"runtime": "es"` can be loaded on any bundler host. It still checks against ES, not the host's globals. This rule does not override named entry points in a multi-target application.
+
 ### Named environments
 
 Use `environments` instead of `runtime` for packages with more than one target:

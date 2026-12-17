@@ -8,7 +8,7 @@ import floe from "./dist/index.js";
 // Run after building core, the plugin and CLI, with floe on PATH.
 // Compiler-only inputs have no JavaScript import edges in Vite's graph.
 const workspace = await mkdtemp(join(tmpdir(), "floe-vite-dependencies-"));
-const root = join(workspace, "packages/app");
+const root = join(workspace, "packages/example app");
 const library = join(workspace, "packages/library");
 let server: ViteDevServer | undefined;
 try {
@@ -30,6 +30,9 @@ try {
   await writeFile(join(library, "index.js"), "export const value = () => 42;\n");
   await writeFile(declaration, "export declare function value(): number;\n");
   await symlink(library, join(root, "node_modules/@fixture/library"), "dir");
+  await mkdir(join(root, "src"));
+  await writeFile(join(root, "floe.jsonc"), '{"runtime":"browser"}');
+  await writeFile(join(root, "src/nested.fl"), "export let title() -> string = { document.title }\n");
   const source = join(root, "entry.fl");
   const good = 'import trusted { value } from "@fixture/library"\nexport let answer() -> number = { value() }\n';
   await writeFile(source, good);
@@ -44,6 +47,8 @@ try {
     server: { port: 0, watch: { awaitWriteFinish: { stabilityThreshold: 80, pollInterval: 10 } } },
   });
   await server.listen();
+  // Missing intermediate configs must be watched without becoming JS imports.
+  assert.ok((await server.transformRequest("/src/nested.fl"))?.code.includes("document.title"));
   async function transform() {
     const result = await server!.transformRequest("/entry.fl");
     assert.ok(result?.code.includes("answer"));

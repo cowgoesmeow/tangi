@@ -1,0 +1,5 @@
+{
+  // Keep the library portable: ECMAScript APIs only, without host globals.
+  // Choose a host runtime if the library requires Node, Bun or browser APIs.
+  "runtime": "es",
+}

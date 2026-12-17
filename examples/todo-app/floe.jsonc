@@ -1,0 +1,4 @@
+{
+  // The UI runs in the browser, even when Bun starts Vite.
+  "runtime": "browser",
+}

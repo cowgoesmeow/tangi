@@ -60,6 +60,7 @@ export default function floe(options: ViteFloeOptions = {}): vite.Plugin {
       platform: (ssr || current?.config.consumer === "server" ? "ssr" : "client") as "ssr" | "client",
     };
   };
+  let watcher: vite.ViteDevServer["watcher"] | undefined;
   const stateFor = (name: string) => {
     let state = states.get(name);
     if (!state) {
@@ -89,7 +90,13 @@ export default function floe(options: ViteFloeOptions = {}): vite.Plugin {
     name: "@floeorg/vite-plugin",
     enforce: "pre",
 
+    configureServer(server) {
+      watcher = server.watcher;
+    },
+
     configResolved(config) {
+      // The same plugin instance can be reused for a build after dev closes.
+      watcher = undefined;
       resolveLinked = config.createResolver({ conditions: ["floe", ...config.resolve.conditions] });
       projectRoot = options.root
         ? resolve(config.root, options.root)
@@ -141,7 +148,10 @@ export default function floe(options: ViteFloeOptions = {}): vite.Plugin {
         const files = new Set(compiled.dependencies);
         resolutions.set(filename, compiled.resolutions);
         dependencies.set(filename, files);
-        for (const dependency of files) this.addWatchFile(dependency);
+        // In dev, addWatchFile also creates import-analysis edges. Discovery
+        // candidates (e.g. src/floe.jsonc) may not exist and are not modules.
+        if (watcher) watcher.add(compiled.dependencies);
+        else for (const dependency of files) this.addWatchFile(dependency);
         failed.delete(filename);
         // Keep compilation and TSX lowering in separate hooks so Vite composes
         // the compiler's Floe map with the transformer's JavaScript map.

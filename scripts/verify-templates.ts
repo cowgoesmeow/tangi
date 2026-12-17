@@ -24,6 +24,10 @@ function blocks(dir: string, lang: string) {
   return guide(dir).split("```" + lang + "\n").slice(1).map(part => part.split("```")[0].trim());
 }
 function replay(dir: string) {
+  const config = readFileSync(join(dir, "floe.jsonc"), "utf8");
+  assert.match(config, /\/\//);
+  assert.match(config, /"runtime": "(node|es)"/);
+  assert(!existsSync(join(dir, "floe.json")));
   run(dir, "floe", "fmt", "--check", "src");
   for (const command of blocks(dir, "sh")[0].split("\n")) {
     const output = run(dir, ...command.split(" "));
@@ -89,6 +93,16 @@ try {
   for (const [path, template] of [["packages/domain", "library"], ["apps/cli", "standalone"], ["apps/web", "react"], ["apps/site", "tanstack"]]) {
     run(repo, "floe", "init", path, "--template", template, "--workspace");
     const dir = join(repo, path);
+    const config = readFileSync(join(dir, "floe.jsonc"), "utf8");
+    assert.match(config, /\/\//);
+    assert(!existsSync(join(dir, "floe.json")));
+    if (template === "tanstack") {
+      assert.match(config, /"server": "node"/);
+      assert.match(config, /"client": "browser"/);
+    } else {
+      const runtime = template === "library" ? "es" : template === "standalone" ? "node" : "browser";
+      assert.match(config, new RegExp('"runtime": "' + runtime + '"'));
+    }
     for (const file of ["node_modules", "bun.lock", "bun.lockb"]) {
       assert(!existsSync(join(dir, file)), path + "/" + file);
       assert(!existsSync(join(repo, file)), file);

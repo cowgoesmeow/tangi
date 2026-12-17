@@ -369,11 +369,17 @@ fn combined(defaults: &[String], additions: Vec<String>) -> Vec<String> {
 
 impl Config {
     pub fn load(dir: &Path) -> Result<Option<Self>, String> {
-        let mut inputs = BTreeSet::new();
-        let Some(path) = discover(dir, &mut inputs) else {
+        Self::load_tracking(dir, &mut BTreeSet::new())
+    }
+
+    pub(crate) fn load_tracking(
+        dir: &Path,
+        inputs: &mut BTreeSet<PathBuf>,
+    ) -> Result<Option<Self>, String> {
+        let Some(path) = discover(dir, inputs) else {
             return Ok(None);
         };
-        let object = load_file(&path, &mut Vec::new(), &mut inputs)?;
+        let object = load_file(&path, &mut Vec::new(), inputs)?;
         if object.contains_key("runtime") && object.contains_key("environments") {
             return Err(
                 "runtime and environments conflict; choose a single runtime or named environments"
@@ -465,6 +471,12 @@ impl Config {
             environments,
             matchers,
         }))
+    }
+
+    /// A portable library has no host-specific entry point. A named ES
+    /// environment inside a multi-target app still has its own file boundary.
+    pub fn is_portable(&self) -> bool {
+        matches!(self.environments.as_slice(), [env] if env.runtime == Runtime::Es)
     }
 
     pub fn select(&self, path: &Path) -> Result<Vec<&Environment>, String> {
