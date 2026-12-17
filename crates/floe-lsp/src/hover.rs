@@ -91,18 +91,7 @@ impl FloeLsp {
                 .references
                 .definition_at_offset(offset)
                 .is_none_or(|span| doc.index.covers_import(span.start, span.end))
-            && let Some((symbol, specifier)) = symbols.iter().find_map(|symbol| {
-                symbol
-                    .import_source
-                    .as_deref()
-                    .map(|specifier| (symbol, specifier))
-            })
-            && let Some(foreign) = super::foreign::resolve_symbol(
-                &docs,
-                &uri,
-                specifier,
-                super::goto_def::imported_name(symbol, &doc.content),
-            )
+            && let Some(foreign) = doc.foreign.get(word)
         {
             let inferred_type = foreign
                 .literal_type
@@ -144,6 +133,19 @@ impl FloeLsp {
             .typed_program
             .as_ref()
             .and_then(|p| find_expr_type_at_offset(p, offset));
+        // An invalid call can have a narrower error span than the
+        // parameter it references. Show the binding, not the failed call.
+        if matches!(typed_ast, Some((_, Type::Error)))
+            && let Some(span) = doc.references.definition_at_offset(offset)
+            && let Some(binding) = symbols
+                .iter()
+                .find(|s| s.import_source.is_none() && s.start <= span.start && s.end >= span.end)
+        {
+            return Ok(Some(markdown_hover(format!(
+                "```floe\n{}\n```",
+                binding.detail
+            ))));
+        }
 
         if let Some(sym) = best_sym {
             if let Some((ast_width, ref ty)) = typed_ast
@@ -298,15 +300,6 @@ impl FloeLsp {
         let Some((name, active, callee)) = call_at_offset(&doc.content, offset) else {
             return Ok(None);
         };
-        let symbols = doc.index.find_by_name(name);
-        let Some((symbol, specifier)) = symbols.iter().find_map(|symbol| {
-            symbol
-                .import_source
-                .as_deref()
-                .map(|specifier| (symbol, specifier))
-        }) else {
-            return Ok(None);
-        };
         if doc
             .references
             .definition_at_offset(callee)
@@ -314,26 +307,22 @@ impl FloeLsp {
         {
             return Ok(None);
         }
-        let Some(foreign) = super::foreign::resolve_symbol(
-            &docs,
-            &uri,
-            specifier,
-            super::goto_def::imported_name(symbol, &doc.content),
-        ) else {
+        let Some(foreign) = doc.foreign.get(name) else {
             return Ok(None);
         };
         let active = active.min(foreign.parameters.len().saturating_sub(1) as u32);
         Ok(Some(SignatureHelp {
             signatures: vec![SignatureInformation {
-                label: foreign.signature,
+                label: foreign.signature.clone(),
                 documentation: Some(Documentation::MarkupContent(MarkupContent {
                     kind: MarkupKind::Markdown,
-                    value: foreign.documentation,
+                    value: foreign.documentation.clone(),
                 })),
                 parameters: Some(
                     foreign
                         .parameters
-                        .into_iter()
+                        .iter()
+                        .cloned()
                         .map(|label| ParameterInformation {
                             label: ParameterLabel::Simple(label),
                             documentation: None,

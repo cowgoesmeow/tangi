@@ -1152,21 +1152,18 @@ fn resolve_spread_entries(
 }
 
 /// Resolve a relative import path to a TypeScript file.
-/// Tries `source.ts`, `source.tsx`, `source/index.ts`, `source/index.tsx`.
+/// Include adjacent declarations as well as implementation and index modules.
 /// Used when the import doesn't resolve to a `.fl` file.
 pub fn resolve_ts_path(base_dir: &Path, source: &str) -> Option<PathBuf> {
-    let relative = PathBuf::from(source);
-    let base = base_dir.join(&relative);
-
-    for ext in &["ts", "tsx"] {
+    let base = base_dir.join(source);
+    for ext in ["ts", "tsx", "d.ts"] {
         let candidate = base.with_extension(ext);
         if candidate.is_file() {
             return Some(candidate);
         }
     }
 
-    // Try source/index.ts, source/index.tsx
-    for ext in &["ts", "tsx"] {
+    for ext in ["ts", "tsx", "d.ts"] {
         let candidate = base.join("index").with_extension(ext);
         if candidate.is_file() {
             return Some(candidate);

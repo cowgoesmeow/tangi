@@ -1,7 +1,10 @@
 //! In-process TSRS. A project has at most one borrowed immutable revision.
 //! No TSRS object ID escapes the snapshot that allocated it.
+mod editor;
 mod emit;
+pub use editor::EditorSymbol;
 mod exports;
+pub use exports::LinkedExports;
 mod globals;
 mod projection;
 mod source_graph;
@@ -117,8 +120,17 @@ impl Project {
         file: &'p Path,
         source: &'p str,
     ) -> Result<Snapshot<'p>, String> {
-        // Disk-backed source and manifest changes must not reuse an immutable VFS revision.
-        let mut graph = source_graph::SourceGraph::collect(file, source)?;
+        let graph = source_graph::SourceGraph::collect(file, source)?;
+        self.snapshot_with_graph(file, source, graph)
+    }
+
+    fn snapshot_with_graph<'p>(
+        &'p mut self,
+        file: &'p Path,
+        source: &'p str,
+        mut graph: source_graph::SourceGraph,
+    ) -> Result<Snapshot<'p>, String> {
+        // Disk-backed source and manifest changes invalidate the VFS revision.
         let fingerprint = graph.fingerprint();
         if self
             .source_fingerprint

@@ -80,13 +80,18 @@ def test_member_context_filters_fields_and_globals(lsp, tmp_path):
 
 
 def test_linked_typescript_public_exports(lsp, tmp_path):
-    app = linked_package(tmp_path, 'export function typedWidget(value: number): number { return value; }\nfunction secretWidget() { return 0; }\n', "ts")
+    app = linked_package(tmp_path, 'export * from "./public";\n', "ts")
+    target = tmp_path / "packages/widgets/public.ts"
+    target.write_text('export function typedWidget(value: number): number { return value; }\nfunction secretWidget() { return 0; }\n')
     uri = (app / "main.fl").as_uri()
     open_doc(lsp, uri, "\n")
     suggestions = items(lsp.completion(uri, 0, 0))
     exported = next(item for item in suggestions if item["label"] == "typedWidget")
     assert 'from "@demo/widgets"' in exported["additionalTextEdits"][0]["newText"]
     assert "secretWidget" not in {item["label"] for item in suggestions}
+    target.write_text('export const updatedWidget = 1;\n')
+    labels = completion_labels(lsp.completion(uri, 0, 0))
+    assert 'updatedWidget' in labels and 'typedWidget' not in labels
 
 
 def test_component_attribute_already_present_is_not_suggested(lsp, tmp_path):

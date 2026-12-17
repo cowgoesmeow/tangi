@@ -8,7 +8,77 @@ use tsrs_core::P;
 use super::Snapshot;
 use crate::interop::{DtsExport, FunctionParam, GenericParamInfo, ObjectField, TsType};
 
+/// One bounded, owned index per editor. A prefix edit with an unchanged graph
+/// neither creates another program nor projects any exported types.
+#[derive(Default)]
+pub struct LinkedExports {
+    key: Option<u64>,
+    entries: Vec<(String, String, bool)>,
+}
+
+impl LinkedExports {
+    pub fn names(
+        &mut self,
+        root: &std::path::Path,
+        specifiers: &[String],
+    ) -> Result<&[(String, String, bool)], String> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut source = String::new();
+        for specifier in specifiers {
+            source.push_str("import ");
+            source.push_str(&serde_json::Value::from(specifier.as_str()).to_string());
+            source.push_str(";\n");
+        }
+        let path = root.join(".floe-exports.ts");
+        let graph = super::source_graph::SourceGraph::collect(&path, &source)?;
+        let mut key = DefaultHasher::new();
+        path.hash(&mut key);
+        source.hash(&mut key);
+        graph.fingerprint().hash(&mut key);
+        let key = key.finish();
+        if self.key != Some(key) {
+            let mut project = super::Project::open(root)?;
+            let snapshot = project.snapshot_with_graph(&path, &source, graph)?;
+            self.entries = snapshot.public_names()?;
+            self.key = Some(key);
+        }
+        Ok(&self.entries)
+    }
+}
+
 impl Snapshot<'_> {
+    fn public_names(&self) -> Result<Vec<(String, String, bool)>, String> {
+        let data = self
+            .session
+            .snapshot_data(self.id)
+            .map_err(|e| e.to_string())?;
+        let program = data
+            .get_program(tsrs_project::Handle(self.project))
+            .map_err(|e| e.to_string())?;
+        let file = program
+            .get_source_file(self.file.to_str().ok_or("non-UTF8 virtual path")?)
+            .ok_or("TSRS: missing virtual module")?;
+        let mut checker = program.get_type_checker(&Default::default());
+        let mut names = Vec::new();
+        for &specifier in file.imports() {
+            let Some(module) = checker.get_symbol_at_location_exported(specifier) else {
+                continue;
+            };
+            for binding in checker.get_exports_of_module_exported(module) {
+                if binding.name() == "default" {
+                    continue;
+                }
+                let target = checker.skip_alias(binding);
+                names.push((
+                    specifier.text().to_owned(),
+                    binding.name().to_owned(),
+                    target.flags().intersects(SymbolFlags::Function),
+                ));
+            }
+        }
+        Ok(names)
+    }
+
     pub(crate) fn exports(
         &self,
         defaults: &mut HashMap<String, Vec<GenericParamInfo>>,
@@ -27,9 +97,14 @@ impl Snapshot<'_> {
         let mut checker = program.get_type_checker(&Default::default());
         let module = file.symbol().ok_or("TSRS: unbound virtual module")?;
         for &specifier in file.imports() {
-            if checker
-                .get_symbol_at_location_exported(specifier)
-                .is_none_or(|s| checker.is_unknown_symbol(s))
+            // A resolved JS module may have no declaration symbol. Only
+            // report TS2307 when both resolution and ambient lookup fail.
+            if !program
+                .get_resolved_module_from_module_specifier(file, specifier)
+                .is_some_and(|module| module.is_resolved())
+                && checker
+                    .get_symbol_at_location_exported(specifier)
+                    .is_none_or(|s| checker.is_unknown_symbol(s))
             {
                 unresolved(specifier.text());
             }
@@ -202,6 +277,16 @@ impl<'a> View<'a> {
             {
                 return TsType::Array(Box::new(self.project(item, depth + 1)));
             }
+            // Preserve a reference alias both at its declaration and at use
+            // sites. Feed<T> can hide AsyncIterator's extra default arguments.
+            if let (Some(a), Some(n)) = (t.alias(), name)
+                && !a.type_arguments().is_empty()
+            {
+                return TsType::Generic {
+                    name: n.into(),
+                    args: self.list(a.type_arguments(), depth),
+                };
+            }
             if let Some(n) = name
                 && !args.is_empty()
                 && (depth > 0 || n == "Promise")
@@ -324,5 +409,42 @@ mod tests {
         };
         assert_eq!(params[0].ty, TsType::Primitive("boolean".into()));
         assert_eq!(**return_type, TsType::Primitive("number".into()));
+    }
+
+    #[test]
+    fn alias_arguments_bind_the_awaited_payload() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("sdk.ts"),
+            "
+            export type Feed<T> = AsyncIterator<T>;
+            export declare function readNext<T>(feed: Feed<T>): Promise<T>;
+        ",
+        )
+        .unwrap();
+        let mut project = Project::open(dir.path()).unwrap();
+        let file = dir.path().join("query.ts");
+        let exports = project
+            .snapshot(
+                &file,
+                "import { readNext } from './sdk'; export { readNext as read };",
+            )
+            .unwrap()
+            .exports(&mut HashMap::new(), |name| panic!("unresolved {name}"))
+            .unwrap();
+        let generic = |name: &str| TsType::Generic {
+            name: name.into(),
+            args: vec![TsType::Named("T".into())],
+        };
+        assert_eq!(
+            exports[0].ts_type,
+            TsType::Function {
+                params: vec![FunctionParam {
+                    ty: generic("Feed"),
+                    optional: false
+                }],
+                return_type: Box::new(generic("Promise")),
+            }
+        );
     }
 }

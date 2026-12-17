@@ -226,19 +226,25 @@ impl PackageCompiler {
         Ok(self.analyse_parsed(path, source, program, |_| None))
     }
 
-    /// Recovery trees deliberately skip import resolution but still have globals.
-    pub fn analyse_partial(&self, source: &str, program: Program) -> analyse::AnalysedModule {
-        let mut inputs = ModuleInputs::default();
-        if self.ambient {
-            self.with_resolver(|resolver| match resolver.globals(source, false) {
-                Ok(ambient) => inputs.externs.ambient = Some(ambient),
-                Err(message) => inputs
-                    .externs
-                    .foreign_diagnostics
-                    .push(Diagnostic::error(message, program.span).with_code("E059")),
-            });
-        }
-        analyse::analyse_parsed(program, inputs)
+    /// Editor metadata is taken while the exact checking revision is still alive.
+    /// CLI builds do not project unused signatures or read documentation.
+    #[cfg(feature = "native")]
+    pub fn analyse_editor<'a>(
+        &self,
+        path: &Path,
+        source: &str,
+        program: Program,
+        overlay: impl Fn(&Path) -> Option<&'a str>,
+    ) -> (
+        AnalysePass,
+        HashMap<String, crate::interop::native::EditorSymbol>,
+    ) {
+        let mut symbols = HashMap::new();
+        let pass = self.analyse_with(path, source, program, overlay, |resolver, program| {
+            symbols = resolver.editor_symbols(program)?;
+            Ok(())
+        });
+        (pass, symbols)
     }
 
     fn with_resolver<T>(&self, f: impl FnOnce(&mut TsrsResolver) -> T) -> T {
@@ -255,6 +261,17 @@ impl PackageCompiler {
         source: &str,
         program: Program,
         overlay: impl Fn(&Path) -> Option<&'a str>,
+    ) -> AnalysePass {
+        self.analyse_with(path, source, program, overlay, |_, _| Ok(()))
+    }
+
+    fn analyse_with<'a>(
+        &self,
+        path: &Path,
+        source: &str,
+        program: Program,
+        overlay: impl Fn(&Path) -> Option<&'a str>,
+        inspect: impl FnOnce(&TsrsResolver, &Program) -> Result<(), String>,
     ) -> AnalysePass {
         let source_dir = path
             .parent()
@@ -278,10 +295,16 @@ impl PackageCompiler {
         let (tsrs_result, ambient) = self.with_resolver(|resolver| {
             let mut result =
                 resolver.resolve_imports(&program, &resolved, &source_dir, &self.tsconfig_paths);
+            if result.queried
+                && let Err(message) = inspect(resolver, &program)
+            {
+                result
+                    .diagnostics
+                    .push(Diagnostic::error(message, program.span).with_code("E059"));
+            }
             let mut ambient = None;
             if self.ambient {
-                let queried = !result.exports.is_empty() || !result.calls.is_empty();
-                match resolver.globals(source, queried) {
+                match resolver.globals(source, result.queried) {
                     Ok(declarations) => ambient = Some(declarations),
                     Err(message) => result
                         .diagnostics

@@ -651,6 +651,7 @@ impl<'a> Plan<'a> {
             .map_err(|e| (fallback, e))?
             .snapshot(&file, &self.source)
             .map_err(|e| (fallback, e))?;
+        result.queried = true;
         for problem in snapshot.diagnostics().map_err(|e| (fallback, e))? {
             let span = self.origin(problem.start).unwrap_or(fallback);
             let message = if problem.code == 2591 {

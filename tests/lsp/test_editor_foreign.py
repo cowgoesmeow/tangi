@@ -1,8 +1,12 @@
 """Structural TypeScript navigation and generic editor signatures."""
 
+import re
+import subprocess
+from pathlib import Path
+
 import pytest
 
-from .conftest import at, def_locations, hover_text, open_doc
+from .conftest import at, def_locations, diag_errors, hover_text, open_doc
 
 
 def _project(lsp, tmp_path, declaration, expression='identity<string>("a", "b")'):
@@ -128,3 +132,125 @@ def test_annotated_constant_hover_preserves_type_and_value(lsp, tmp_path):
     text = hover_text(lsp.hover(uri, *at(source, "label", nth=1)))
     assert 'label: string = "ready"' in text
     assert "label: string" in text
+
+
+def _barrel(tmp_path):
+    target = tmp_path / "implementation.ts"
+    target.write_text(
+        "/** Increment a number. */\n"
+        "export function original(value: number): number { return value + 1; }\n"
+    )
+    (tmp_path / "aliases.ts").write_text(
+        'export { original as increment } from "./implementation";\n'
+    )
+    (tmp_path / "barrel.ts").write_text('export * from "./aliases";\n')
+    return target
+
+
+def _signature(lsp, uri, source, argument):
+    line, character = at(source, argument)
+    message = lsp.send("textDocument/signatureHelp", {
+        "textDocument": {"uri": uri},
+        "position": {"line": line, "character": character},
+    })
+    response = lsp.wait_response(message)
+    assert response and "error" not in response, response
+    return response["result"]
+
+
+def _foreign_editor_answer(lsp, uri, source, argument):
+    position = at(source, "local(")
+    return (
+        def_locations(lsp.goto_definition(uri, *position)),
+        hover_text(lsp.hover(uri, *position)),
+        _signature(lsp, uri, source, argument),
+    )
+
+
+def test_export_star_and_alias_preserve_foreign_editor_information(lsp, tmp_path):
+    target = _barrel(tmp_path)
+    source = 'import trusted { increment as local } from "./barrel"\nlet result = local(41)\n'
+    uri = (tmp_path / "main.fl").as_uri()
+    assert not open_doc(lsp, uri, source).errors
+    locations, hover, signature = _foreign_editor_answer(lsp, uri, source, "41")
+    assert locations == [{"uri": target.as_uri(), "range": {
+        "start": {"line": 1, "character": 16},
+        "end": {"line": 1, "character": 24},
+    }}]
+    assert "original(value: number): number" in hover
+    assert "Increment a number." in hover
+    assert signature["activeParameter"] == 0
+    assert "original(value: number): number" in signature["signatures"][0]["label"]
+    assert signature["signatures"][0]["parameters"] == [{"label": "value: number"}]
+
+
+@pytest.mark.parametrize("body", [
+    "let run(local: number) -> number = { local(1) }\n",
+    "let run() -> number = {\n    let local = 2\n    local(1)\n}\n",
+])
+def test_shadowed_foreign_alias_never_uses_foreign_definition_or_signature(
+    lsp, tmp_path, body
+):
+    target = _barrel(tmp_path)
+    source = 'import { increment as local } from "./barrel"\n' + body
+    uri = (tmp_path / "shadow.fl").as_uri()
+    open_doc(lsp, uri, source)
+    locations, hover, signature = _foreign_editor_answer(lsp, uri, source, "1)")
+    assert all(location["uri"] != target.as_uri() for location in locations)
+    assert locations and all(location["uri"] == uri for location in locations)
+    assert "number" in hover
+    assert "Increment a number." not in hover
+    assert "original(" not in hover
+    assert signature is None or not signature["signatures"]
+
+
+def test_foreign_editor_recovers_after_broken_edit_and_matches_clean_diagnostics(
+    lsp, tmp_path, request
+):
+    _barrel(tmp_path)
+    path = tmp_path / "main.fl"
+    uri = path.as_uri()
+    valid = 'import trusted { increment as local } from "./barrel"\nlet result = local(41)\n'
+    path.write_text(valid)
+    assert not open_doc(lsp, uri, valid).errors
+    initial = _foreign_editor_answer(lsp, uri, valid, "41")
+    invalid = valid.replace("41", '"wrong"')
+    for version, source in [(2, valid + "let unfinished =\n"), (3, invalid)]:
+        lsp.send("textDocument/didChange", {
+            "textDocument": {"uri": uri, "version": version},
+            "contentChanges": [{"text": source}],
+        }, notification=True)
+        notifications = lsp.collect_notifications(
+            "textDocument/publishDiagnostics", uri=uri, timeout=10,
+        )
+        assert notifications, "edit must publish diagnostics"
+        errors = diag_errors(notifications[-1:])
+        assert errors, errors
+        argument = "41" if version == 2 else '"wrong"'
+        assert _foreign_editor_answer(lsp, uri, source, argument) == initial
+
+    clean_uri = (tmp_path / "clean.fl").as_uri()
+    clean_errors = open_doc(lsp, clean_uri, invalid).errors
+    assert errors == clean_errors
+    assert _foreign_editor_answer(lsp, clean_uri, invalid, '"wrong"') == initial
+    [argument_error] = [error for error in errors if error["code"] == "TS2345"]
+    assert argument_error["range"]["start"] == {"line": 1, "character": 19}
+    assert "string" in argument_error["message"] and "number" in argument_error["message"]
+
+    path.write_text(invalid)
+    binary = Path(request.config.getoption("--floe-bin")).resolve()
+    result = subprocess.run(
+        [binary, "check", path], cwd=tmp_path, capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode == 1
+    output = re.sub(r"\x1b\[[0-9;]*m", "", result.stderr)
+    assert argument_error["code"] in output
+    assert argument_error["message"] in output
+
+    lsp.send("textDocument/didChange", {
+        "textDocument": {"uri": uri, "version": 4},
+        "contentChanges": [{"text": valid}],
+    }, notification=True)
+    repaired = lsp.collect_notifications("textDocument/publishDiagnostics", uri=uri, timeout=10)
+    assert repaired and not diag_errors(repaired[-1:])
+    assert _foreign_editor_answer(lsp, uri, valid, "41") == initial

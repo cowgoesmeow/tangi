@@ -70,7 +70,9 @@ impl FloeLsp {
             && !registry.is_module(obj_name)
         {
             let items =
-                dot_access_completions(obj_name, &prefix, &doc.type_map, &doc.index, &doc.dts);
+                dot_access_completions(obj_name, &prefix, &doc.type_map, &doc.index, |name| {
+                    doc.foreign.get(name).map(|s| &s.ts_type)
+                });
             // Always return here — never fall through to global completions in dot context.
             // If we can't resolve fields, returning empty is better than dumping every symbol.
             return Ok(Some(CompletionResponse::Array(items)));
@@ -168,7 +170,7 @@ impl FloeLsp {
 
         let mut seen: std::collections::HashSet<String> =
             items.iter().map(|item| item.label.clone()).collect();
-        for item in workspace::auto_imports(&uri, &prefix, &docs) {
+        for item in workspace::auto_imports(&uri, &prefix, &docs, &self.linked_exports) {
             if seen.insert(item.label.clone()) {
                 items.push(item);
             }

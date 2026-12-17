@@ -2,11 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use floe_core::checker::ErrorCode;
-use floe_core::diagnostic::{self as floe_diag};
 use floe_core::interop;
-use floe_core::parser::ast::{ItemKind, Program};
-use floe_core::resolve::TsconfigPaths;
 
 use super::index::SymbolIndex;
 
@@ -18,15 +14,7 @@ use super::index::SymbolIndex;
 /// `floe_core::interop`, so the language server and the compiler resolve a
 /// specifier the same way.
 pub(super) fn resolve_npm_dts(specifier: &str, project_dir: &Path) -> Option<PathBuf> {
-    let mut dir = project_dir.to_path_buf();
-    loop {
-        if let Some(found) = interop::find_package_dts(&dir, specifier) {
-            return Some(found);
-        }
-        if !dir.pop() {
-            return None;
-        }
-    }
+    interop::find_package_dts(project_dir, specifier)
 }
 
 /// Resolve a relative import to an actual file path.
@@ -55,120 +43,28 @@ pub(super) fn resolve_relative_import(specifier: &str, source_dir: &Path) -> Opt
     None
 }
 
-/// Enrich a symbol index with type info from resolved .d.ts files.
-/// Also returns diagnostics for unresolvable relative imports.
-pub(super) fn enrich_from_imports<T>(
-    program: &Program<T>,
-    project_dir: &Path,
-    source_dir: &Path,
+/// Enrich local bindings from this document's checked imports.
+pub(super) fn enrich_from_imports(
     index: &mut SymbolIndex,
-    tsconfig_paths: &TsconfigPaths,
-    resolved: &HashMap<String, floe_core::resolve::ResolvedImports>,
-) -> (
-    Vec<floe_diag::Diagnostic>,
-    HashMap<String, Vec<interop::DtsExport>>,
+    foreign: &HashMap<String, interop::native::EditorSymbol>,
 ) {
-    let mut import_diags = Vec::new();
-    let mut new_cache = HashMap::new();
-
-    for item in &program.items {
-        let ItemKind::Import(decl) = &item.kind else {
+    for sym in &mut index.symbols {
+        let Some(specifier) = sym.import_source.as_deref() else {
             continue;
         };
-
-        let specifier = &decl.source;
-        // The graph also includes unsaved buffers. A second disk lookup
-        // cannot disprove a successful resolution.
-        if resolved.contains_key(specifier) {
-            continue;
-        }
-        let is_relative = specifier.starts_with("./") || specifier.starts_with("../");
-
-        if is_relative {
-            // Validate relative imports exist
-            if resolve_relative_import(specifier, source_dir).is_none() {
-                import_diags.push(
-                    floe_diag::Diagnostic::error(
-                        format!("cannot find module `\"{specifier}\"`"),
-                        item.span,
-                    )
-                    .with_label("module not found")
-                    .with_help("check the file path and extension")
-                    .with_error_code(ErrorCode::ModuleNotFound),
-                );
-            }
-            continue;
-        }
-
-        // Check if this is a tsconfig path alias (e.g. "#/utils")
-        if tsconfig_paths.matches(specifier) {
-            if tsconfig_paths.resolve(specifier).is_none() {
-                import_diags.push(
-                    floe_diag::Diagnostic::error(
-                        format!("cannot find module `\"{specifier}\"`"),
-                        item.span,
-                    )
-                    .with_label("path alias resolved but file not found")
-                    .with_help("check the file path matches a tsconfig paths alias")
-                    .with_error_code(ErrorCode::ModuleNotFound),
-                );
-            }
-            // Path aliases are resolved as local files, not npm packages
-            continue;
-        }
-        // Linked packages expose their live source, never stale declarations.
-        // The compiler owns source resolution and its diagnostics.
-        if !matches!(
-            floe_core::resolve::workspace::resolve(source_dir, specifier),
-            Ok(None)
-        ) {
-            continue;
-        }
-
-        // npm package — try to resolve .d.ts
-        let exports = if let Some(dts_path) = resolve_npm_dts(specifier, project_dir) {
-            match interop::parse_dts_exports_for_specifier(&dts_path, specifier) {
-                Ok(exports) => exports,
-                Err(_) => continue,
-            }
-        } else {
-            // No declarations for this package. The checker owns the
-            // "package is not installed" call now and reports E013 from
-            // `interop::packages`, so both the editor and `floe check`
-            // give one answer (#1465). Nothing to enrich here either way.
+        let Some(symbol) = foreign.get(&sym.name) else {
             continue;
         };
+        let type_str = interop::ts_type_to_string(&symbol.ts_type);
+        sym.detail = format!("(import) {}: {type_str}\nfrom \"{specifier}\"", sym.name);
 
-        // Enrich imported symbols with type info from .d.ts. Detail
-        // format mirrors `SymbolIndex::build`'s import rendering so
-        // hover reads `Symbol.detail` directly.
-        for sym in &mut index.symbols {
-            if sym.import_source.as_deref() != Some(specifier) {
-                continue;
-            }
-            let imported = decl.specifiers.iter().find(|spec| {
-                spec.alias.as_ref().unwrap_or(&spec.name) == &sym.name
-                    && spec.span.start == sym.start
-                    && spec.span.end == sym.end
-            });
-            let export_name = imported.map_or(sym.name.as_str(), |spec| spec.name.as_str());
-            let Some(dts_export) = exports.iter().find(|e| e.name == export_name) else {
-                continue;
-            };
-            let type_str = interop::ts_type_to_string(&dts_export.ts_type);
-            sym.detail = format!("(import) {}: {type_str}\nfrom \"{specifier}\"", sym.name);
-
-            if let interop::TsType::Function { params, .. } = &dts_export.ts_type {
-                sym.kind = tower_lsp::lsp_types::SymbolKind::FUNCTION;
-                sym.first_param_type = params
-                    .first()
-                    .map(|p| Arc::new(interop::wrap_boundary_type(&p.ty)));
-            }
+        if let interop::TsType::Function { params, .. } = &symbol.ts_type {
+            sym.kind = tower_lsp::lsp_types::SymbolKind::FUNCTION;
+            sym.first_param_type = params
+                .first()
+                .map(|p| Arc::new(interop::wrap_boundary_type(&p.ty)));
         }
-        new_cache.insert(specifier.clone(), exports);
     }
-
-    (import_diags, new_cache)
 }
 
 #[cfg(test)]
