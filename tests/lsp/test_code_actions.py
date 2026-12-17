@@ -1,5 +1,7 @@
 """Tests for textDocument/codeAction."""
 
+import pytest
+
 from .conftest import URI, result_list, open_doc
 from . import fixtures as F
 
@@ -126,3 +128,33 @@ def test_return_type_correction_rechecks(lsp):
     fixed = apply_action(source, URI, action)
     assert "greet() -> string" in fixed
     assert not open_doc(lsp, URI, fixed).errors
+
+
+@pytest.mark.parametrize("comment", ["/* keep */ ", "// keep\n "])
+def test_unused_only_import_preserves_comments(lsp, tmp_path, comment):
+    module = tmp_path / "only_helpers.fl"
+    module.write_text("export let spare = 1\n")
+    open_doc(lsp, module.as_uri(), module.read_text())
+    uri = (tmp_path / "only_main.fl").as_uri()
+    source = f'import {{ {comment}spare }} from "./only_helpers.fl"\n'
+    diagnostics = open_doc(lsp, uri, source).all
+    unused = next(d for d in diagnostics if "unused import `spare`" in d["message"])
+    assert actions_for(lsp, uri, unused) == []
+
+
+@pytest.mark.parametrize("relative", [".hidden.fl", "nested/helper.fl", "../other/helper.fl"])
+def test_import_paths_recheck(lsp, tmp_path, relative):
+    base = tmp_path / "app"
+    base.mkdir()
+    module = base / relative
+    module.parent.mkdir(parents=True, exist_ok=True)
+    module.write_text("export let imported_value = 1\n")
+    open_doc(lsp, module.resolve().as_uri(), module.read_text())
+    uri = (base / "main.fl").as_uri()
+    source = "let answer = imported_value\n"
+    diagnostic = next(d for d in open_doc(lsp, uri, source).all if "is not defined" in d["message"])
+    expected = relative if relative.startswith("../") else f"./{relative}"
+    action = next(a for a in actions_for(lsp, uri, diagnostic) if f"`{expected}`" in a["title"])
+    fixed = apply_action(source, uri, action)
+    assert f'from "{expected}"' in fixed
+    assert not open_doc(lsp, uri, fixed).errors

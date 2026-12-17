@@ -70,7 +70,8 @@ impl FloeLsp {
                     spans.sort_by_key(|s| s.start);
                     let index = spans.iter().position(|s| *s == spec.span).unwrap();
                     let removal = if spans.len() == 1 && import.default_import.is_none() {
-                        Some((item.span.start, item.span.end))
+                        (!contains_comment(&doc.content[item.span.start..item.span.end]))
+                            .then_some((item.span.start, item.span.end))
                     } else if let Some(next) = spans.get(index + 1) {
                         clean_separator(&doc.content, spec.span.end, next.start)
                             .then_some((spec.span.start, next.start))
@@ -118,26 +119,11 @@ impl FloeLsp {
                     let (Ok(from), Ok(to)) = (uri.to_file_path(), target.to_file_path()) else {
                         continue;
                     };
-                    let Some(base) = from.parent() else { continue };
-                    let from_parts: Vec<_> = base.components().collect();
-                    let to_parts: Vec<_> = to.components().collect();
-                    let common = from_parts
-                        .iter()
-                        .zip(&to_parts)
-                        .take_while(|(a, b)| a == b)
-                        .count();
-                    let mut path = std::path::PathBuf::new();
-                    for _ in common..from_parts.len() {
-                        path.push("..");
-                    }
-                    for part in &to_parts[common..] {
-                        path.push(part.as_os_str());
-                    }
-                    let path = path.to_string_lossy();
-                    let path = if path.starts_with('.') {
-                        path.into_owned()
-                    } else {
-                        format!("./{path}")
+                    let Some(path) = from
+                        .parent()
+                        .and_then(|base| relative_import_path(base, &to))
+                    else {
+                        continue;
                     };
                     if path.contains(['"', '\n', '\r', '\\']) {
                         continue;
@@ -424,9 +410,18 @@ fn match_actions(
         }
         if matches!(&subject_type, Type::Bool) {
             for value in [true, false] {
-                if !arms.iter().any(|arm| arm.guard.is_none() && matches!(arm.pattern.kind, floe_core::parser::ast::PatternKind::Literal(floe_core::parser::ast::LiteralPattern::Bool(b)) if b == value)) {
-                                patterns.push(value.to_string());
-                            }
+                let covered = arms.iter().any(|arm| {
+                    arm.guard.is_none()
+                        && matches!(
+                            arm.pattern.kind,
+                            floe_core::parser::ast::PatternKind::Literal(
+                                floe_core::parser::ast::LiteralPattern::Bool(b)
+                            ) if b == value
+                        )
+                });
+                if !covered {
+                    patterns.push(value.to_string());
+                }
             }
         }
         if patterns.is_empty() {
@@ -485,4 +480,107 @@ fn correction_target<'a>(
         _ => return None,
     };
     Some((annotation?.span, &value.ty))
+}
+
+fn relative_import_path(base: &std::path::Path, target: &std::path::Path) -> Option<String> {
+    use std::path::Component;
+    if !base.is_absolute() || !target.is_absolute() {
+        return None;
+    }
+    let from: Vec<_> = base.components().collect();
+    let to: Vec<_> = target.components().collect();
+    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    // Different drive letters or UNC prefixes cannot form relative imports.
+    // Remaining components must be normal names, never a new root/prefix.
+    if common == 0
+        || from[common..]
+            .iter()
+            .chain(&to[common..])
+            .any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return None;
+    }
+    let mut parts = vec![".."; from.len() - common];
+    for part in &to[common..] {
+        let Component::Normal(name) = part else {
+            return None;
+        };
+        parts.push(name.to_str()?);
+    }
+    let path = parts.join("/");
+    if path.starts_with("./") || path.starts_with("../") {
+        Some(path)
+    } else {
+        Some(format!("./{path}"))
+    }
+}
+
+fn contains_comment(source: &str) -> bool {
+    use floe_core::lexer::token::TokenKind;
+    let mut lexer = floe_core::lexer::Lexer::new(source);
+    loop {
+        match lexer.next_token_with_trivia().kind {
+            TokenKind::Comment | TokenKind::BlockComment => return true,
+            TokenKind::Eof => return false,
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn relative_imports_use_module_separators_and_hidden_names() {
+        let root = std::env::temp_dir();
+        let base = root.join("app");
+        assert_eq!(
+            relative_import_path(&base, &base.join(".hidden.fl")).as_deref(),
+            Some("./.hidden.fl")
+        );
+        assert_eq!(
+            relative_import_path(&base, &base.join("nested/helper.fl")).as_deref(),
+            Some("./nested/helper.fl")
+        );
+        assert_eq!(
+            relative_import_path(&base, &root.join("lib/helper.fl")).as_deref(),
+            Some("../lib/helper.fl")
+        );
+        assert_eq!(relative_import_path(Path::new("relative"), &base), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_imports_reject_other_drives_and_unc_shares() {
+        assert_eq!(
+            relative_import_path(Path::new(r"C:\app"), Path::new(r"C:\lib\helper.fl")).as_deref(),
+            Some("../lib/helper.fl")
+        );
+        assert_eq!(
+            relative_import_path(Path::new(r"C:\app"), Path::new(r"D:\lib\helper.fl")),
+            None
+        );
+        assert_eq!(
+            relative_import_path(
+                Path::new(r"\\server\one\app"),
+                Path::new(r"\\server\two\helper.fl")
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn detects_import_comments_without_confusing_string_contents() {
+        assert!(contains_comment(
+            "import { /* retained */ unused } from \"./helper.fl\""
+        ));
+        assert!(contains_comment(
+            "import { unused // retained\n } from \"./helper.fl\""
+        ));
+        assert!(!contains_comment(
+            "import { unused } from \"https://example.test/helper\""
+        ));
+    }
 }
