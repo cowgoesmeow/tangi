@@ -18,6 +18,10 @@ use super::{FloeLsp, offset_to_range, position_to_offset, word_at_offset};
 #[tower_lsp::async_trait]
 impl LanguageServer for FloeLsp {
     async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
+        let watch = params
+            .capabilities
+            .workspace
+            .and_then(|workspace| workspace.did_change_watched_files);
         let mut watch_roots = Vec::new();
         for uri in params
             .workspace_folders
@@ -25,6 +29,7 @@ impl LanguageServer for FloeLsp {
             .flatten()
             .map(|folder| &folder.uri)
             .chain(params.root_uri.iter())
+            .filter(|_| watch.as_ref().and_then(|w| w.relative_pattern_support) == Some(true))
         {
             let Ok(path) = uri.to_file_path() else {
                 continue;
@@ -45,13 +50,11 @@ impl LanguageServer for FloeLsp {
                 watch_roots.push(root);
             }
         }
-        self.projects.lock().await.watch_roots = watch_roots;
-        self.projects.lock().await.can_register = params
-            .capabilities
-            .workspace
-            .and_then(|workspace| workspace.did_change_watched_files)
-            .and_then(|watch| watch.dynamic_registration)
-            == Some(true);
+        {
+            let mut projects = self.projects.lock().await;
+            projects.watch_roots = watch_roots;
+            projects.can_register = watch.and_then(|w| w.dynamic_registration) == Some(true);
+        }
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
                 text_document_sync: Some(TextDocumentSyncCapability::Kind(
@@ -115,6 +118,14 @@ impl LanguageServer for FloeLsp {
                 .await
                 .is_ok();
             self.projects.lock().await.watching = watching;
+            if !watching {
+                self.client
+                    .log_message(
+                        MessageType::WARNING,
+                        "File watching unavailable; dependencies will refresh on the next edit.",
+                    )
+                    .await;
+            }
         }
         let version = env!("CARGO_PKG_VERSION");
         let exe_path = std::env::current_exe()

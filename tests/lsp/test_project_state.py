@@ -340,6 +340,39 @@ def test_jsonc_changes_recheck_shared_buffers_without_cross_target_leaks(lsp, tm
     assert not errors(lsp, shared)
 
 
+def test_rejected_watch_registration_refreshes_declarations_on_edit(request, tmp_path):
+    app, _, _ = workspace_package(tmp_path)
+    client = LspClient(request.config.getoption("--floe-bin"))
+    try:
+        message = client.send("initialize", {
+            "rootUri": app.as_uri(),
+            "capabilities": {"workspace": {"didChangeWatchedFiles": {"dynamicRegistration": True}}},
+        })
+        assert client.wait_response(message)
+        client.send("initialized", {}, notification=True)
+        registration, = client.collect_notifications("client/registerCapability")
+        watchers = registration["params"]["registrations"][0]["registerOptions"]["watchers"]
+        assert all(isinstance(w["globPattern"], str) for w in watchers)
+        client.respond(registration["id"], error={"code": -32603, "message": "watch limit"})
+        logs = client.collect_notifications("window/logMessage")
+        assert any("next edit" in log["params"]["message"] for log in logs)
+
+        lib = app / "lib.d.ts"
+        uri = (app / "main.fl").as_uri()
+        source = 'import trusted { twice } from "./lib"\nexport let run() -> number = { twice(1) }\n'
+        lib.write_text("export declare function twice(n: number): number;")
+        assert not open_and_diagnose(client, uri, source).errors
+        for version, ty in [(2, "string"), (3, "number")]:
+            lib.write_text(f"export declare function twice(n: {ty}): number;")
+            client.send("textDocument/didChange", {
+                "textDocument": {"uri": uri, "version": version},
+                "contentChanges": [{"text": source + f"// edit {version}"}],
+            }, notification=True)
+            assert [d["code"] for d in errors(client, uri)] == (["TS2345"] if ty == "string" else [])
+    finally:
+        client.shutdown()
+
+
 def test_workspace_watch_registration_includes_sibling_packages(request, tmp_path):
     app, _, _ = workspace_package(tmp_path)
     client = LspClient(request.config.getoption("--floe-bin"))
@@ -347,7 +380,9 @@ def test_workspace_watch_registration_includes_sibling_packages(request, tmp_pat
         message = client.send("initialize", {
             "rootUri": app.as_uri(),
             "capabilities": {
-                "workspace": {"didChangeWatchedFiles": {"dynamicRegistration": True}},
+                "workspace": {"didChangeWatchedFiles": {
+                    "dynamicRegistration": True, "relativePatternSupport": True,
+                }},
             },
         })
         assert client.wait_response(message)
