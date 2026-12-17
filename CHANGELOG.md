@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-### Private fork candidate `0.5.0-privfloe.1`
+### Private fork candidate `0.6.0-privfloe.1`
+
+- Watch mode reuses emitted TypeScript and JavaScript for unaffected modules. Failed builds still leave the last successful output in place.
+- Argument, binding and return mismatches highlight the offending value. Editors now show the compiler's suggested fixes.
+- Large diagnostic batches use less editor memory and avoid repeated scans of the same source.
+- TypeScript interop supports schema builders with callable properties and reads common fields on object unions. Compatibility checks exercise Valibot and date-fns subpath imports directly.
+- The example gate enforces strict TypeScript even when project options exclude generated code or disable individual checks. Local performance checks now cover multi-file compilation and tail latency.
+
+### Private fork release `0.5.0-privfloe.1`
 
 - `floe watch` and `floe check --watch` reuse unaffected modules after source edits. Changes to configuration or resolution can still trigger a full pass.
 - Bundler plugins share concurrent requests and reuse short-lived compiler processes. Upgrade the CLI and plugins together.
