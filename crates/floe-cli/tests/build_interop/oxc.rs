@@ -82,6 +82,34 @@ fn option_equality_handles_nullish_values_without_confusing_false_or_zero() {
 }
 
 #[test]
+fn inferred_call_export_requires_semantic_declaration_emit() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = "declare function size(): number; export const count = size();";
+    let arena = Allocator::default();
+    let parsed = Parser::new(&arena, source, SourceType::ts()).parse();
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let isolated = IsolatedDeclarations::new(&arena, Default::default()).build(&parsed.program);
+    assert!(
+        isolated
+            .errors
+            .iter()
+            .any(|e| e.to_string().contains("TS9010")),
+        "{:?}",
+        isolated.errors
+    );
+    let sources = BTreeMap::from([("main.ts".into(), source.into())]);
+    let declarations = Project::open(dir.path())
+        .unwrap()
+        .emit(&sources, false)
+        .unwrap();
+    let text = &declarations[Path::new("main.d.ts")];
+    assert!(
+        text.contains("export declare const count: number"),
+        "{text}"
+    );
+}
+
+#[test]
 fn isolated_and_tsrs_declarations_have_the_same_consumer_contract() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -142,6 +170,34 @@ const literal: 'x' = second.identity('x');
         !errors.status.success() && text.contains("TS2345") && text.contains("TS2322"),
         "{errors:?}"
     );
+}
+
+#[test]
+fn mapped_jsx_keeps_esm_and_the_expression_origin_after_earlier_items() {
+    use floe_core::{checker, codegen::Codegen, parser::Parser};
+
+    let source = "// λ and 𐐀\nexport let label = \"ok\"\nexport let Badge() -> JSX.Element = {\n    <span>{label}</span>\n}\n";
+    let program = Parser::new(source).parse_program().unwrap();
+    let (_, types, invalid, shadowed) = checker::Checker::new().check_full(&program);
+    let typed = checker::lower_to_typed(program, &types, &invalid, &shadowed, &Default::default());
+    let output = Codegen::new().generate_mapped(&typed, Path::new("card.fl"), source);
+    let code = output.code;
+    assert!(
+        code.starts_with("import type { JSX } from \"react\";"),
+        "{code}"
+    );
+    assert!(code.contains("export function Badge"), "{code}");
+    let start = code.find("<span>").unwrap();
+    let prefix = &code[..start];
+    let line = prefix.lines().count() as u32 - 1;
+    let col = prefix.rsplit('\n').next().unwrap().encode_utf16().count() as u32;
+    let encoded = code.rsplit_once(";base64,").unwrap().1.trim();
+    let bytes = base64_simd::STANDARD.decode_to_vec(encoded).unwrap();
+    let map = SourceMap::from_json_string(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    let token = map
+        .lookup_token(&map.generate_lookup_table(), line, col)
+        .unwrap();
+    assert_eq!((token.get_src_line(), token.get_src_col()), (3, 4));
 }
 
 #[test]

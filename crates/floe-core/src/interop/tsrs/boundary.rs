@@ -1,14 +1,15 @@
 //! Direct named calls with representable input expressions. Decide eligibility
 //! for the entire file first: mixing partial evidence from two engines can
 //! accidentally give every use of a generic the first call's result.
-pub(super) mod jsx;
+mod jsx;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::ops::Range;
 use std::path::Path;
 
 use crate::diagnostic::Diagnostic;
-use crate::interop::{DtsExport, ObjectField, TsType, native::Project, packages};
+use crate::interop::native::{ForeignType, Project};
+use crate::interop::{DtsExport, ObjectField, TsType, packages};
 use crate::lexer::span::Span;
 use crate::parser::ast::{Arg, ConstBinding, Expr, ExprId, ExprKind, ItemKind, Program};
 use crate::resolve::{ImportSource, ResolvedImports, TsconfigPaths, classify_import};
@@ -16,6 +17,7 @@ use crate::walk::walk_item;
 
 use super::TsrsResult;
 use super::probe_gen::{type_decl_to_ts, type_expr_to_ts};
+use super::render::{render, render_type_args};
 
 struct Call<'a> {
     id: ExprId,
@@ -31,6 +33,7 @@ struct Call<'a> {
 struct Plan<'a> {
     source: String,
     regions: Vec<(Range<usize>, Span)>,
+    jsx: Vec<(Range<usize>, Span)>,
     calls: Vec<Call<'a>>,
     nested: HashMap<ExprId, usize>,
     reads: FieldReads<'a>,
@@ -39,13 +42,27 @@ struct Plan<'a> {
 #[derive(Default)]
 struct FieldReads<'a> {
     bindings: Vec<(&'a str, Option<ExprId>)>,
+    callbacks: Vec<(Span, &'a [crate::parser::ast::Param])>,
     method: Option<ExprId>,
+    receiver: Option<ExprId>,
+    whole: HashSet<ExprId>,
     by_source: HashMap<ExprId, Vec<&'a Expr>>,
 }
 
 impl<'a> FieldReads<'a> {
+    fn enter_scope(&mut self, item: &'a ItemKind) {
+        if let ItemKind::Function(function) = item {
+            self.bindings
+                .extend(function.params.iter().map(|p| (p.name.as_str(), None)));
+        }
+    }
+
     fn source(&self, expr: &Expr) -> ExprId {
         if let ExprKind::Identifier(name) = &expr.kind
+            && !self
+                .callbacks
+                .iter()
+                .any(|(_, params)| params.iter().any(|p| p.name == *name))
             && let Some((_, id)) = self.bindings.iter().rev().find(|(n, _)| *n == name)
         {
             return id.unwrap_or(expr.id);
@@ -53,7 +70,33 @@ impl<'a> FieldReads<'a> {
         expr.id
     }
 
-    fn observe(&mut self, expr: &'a Expr, names: &HashMap<ExprId, &'a str>) {
+    fn observe(&mut self, expr: &'a Expr, names: &HashMap<ExprId, &'a str>, module: bool) {
+        // The walker is preorder. Leave each callback before resolving the
+        // next expression outside its body, including a sibling callback.
+        while self
+            .callbacks
+            .last()
+            .is_some_and(|(span, _)| !span.contains_span(expr.span))
+        {
+            self.callbacks.pop();
+        }
+        if let ExprKind::Arrow { params, body, .. } = &expr.kind {
+            self.callbacks.push((body.span, params));
+        }
+        // A public binding or a use as a value needs its complete contract.
+        // Never narrow a record just because another occurrence reads a field.
+        let binding = names.get(&expr.id);
+        if module && binding.is_some() {
+            self.whole.insert(self.source(expr));
+        } else if matches!(expr.kind, ExprKind::Identifier(_))
+            && binding.is_none()
+            && self.receiver != Some(expr.id)
+        {
+            let source = self.source(expr);
+            if source != expr.id {
+                self.whole.insert(source);
+            }
+        }
         // Preorder visits the callee immediately after its call. A method
         // invocation uses the selected signature instead of a field query.
         if let ExprKind::Call { callee, .. } = &expr.kind {
@@ -62,17 +105,17 @@ impl<'a> FieldReads<'a> {
             && self.method.take() != Some(expr.id)
         {
             let source = self.source(object);
+            self.receiver = Some(object.id);
             self.by_source.entry(source).or_default().push(expr);
         }
-        if let Some(name) = names.get(&expr.id) {
+        if let Some(name) = binding {
             self.bindings.push((name, Some(self.source(expr))));
         }
     }
 }
 
 pub(super) fn resolve(
-    root: &Path,
-    native: &mut Option<Project>,
+    resolver: &mut super::TsrsResolver,
     program: &Program,
     resolved: &HashMap<String, ResolvedImports>,
     dir: &Path,
@@ -80,7 +123,20 @@ pub(super) fn resolve(
 ) -> Option<TsrsResult> {
     let mut plan = Plan::default();
     let imports = plan.collect_imports(program, resolved, dir, paths)?;
-    plan.collect_calls(program, &imports)?;
+    let direct = plan.collect_calls(program, &imports).is_some();
+    if !plan.jsx.is_empty() {
+        // Check component props in the same lexical module as their input values.
+        let mut result = resolver.symbol_imports(program, resolved, dir, paths);
+        if result.diagnostics.is_empty() {
+            plan.check_jsx(resolver, dir, &mut result);
+        }
+        return Some(result);
+    }
+    if !direct {
+        return None;
+    }
+    let root = &resolver.project_dir;
+    let native = &mut resolver.native;
     let mut result = TsrsResult::default();
     for (name, &(module, export)) in &imports {
         if references_type(program, name) {
@@ -108,6 +164,9 @@ pub(super) fn resolve(
     {
         result.missing_npm_packages =
             packages::find_missing_packages(program, resolved, paths, dir, root);
+    }
+    if let Some(project) = native {
+        result.dependencies = project.take_dependencies();
     }
     Some(result)
 }
@@ -327,6 +386,20 @@ impl<'a> Plan<'a> {
         binding(item).into_iter().collect()
     }
 
+    // Unsupported expressions must not leave partial syntax or origins in
+    // the module used to check later components.
+    fn attempt<T>(&mut self, render: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        let start = self.source.len();
+        let regions = self.regions.len();
+        let result = render(self);
+        if result.is_none() {
+            self.source.truncate(start);
+            self.regions.truncate(regions);
+            self.nested.retain(|_, end| *end <= start);
+        }
+        result
+    }
+
     fn render_call(
         &mut self,
         expr: &Expr,
@@ -396,27 +469,42 @@ impl<'a> Plan<'a> {
         }
     }
 
+    fn foreign_receiver(item: &ItemKind, root: &str, imports: &Imports<'_>) -> bool {
+        let ItemKind::Function(function) = item else {
+            return false;
+        };
+        function.params.iter().any(|param| {
+            param.name == root
+                && param.type_ann.as_ref().is_some_and(|ty| {
+                    matches!(&ty.kind, crate::parser::ast::TypeExprKind::Named { name, .. }
+                    if imports.contains_key(name.as_str()))
+                })
+        })
+    }
+
     fn collect_calls(&mut self, program: &'a Program, imports: &Imports<'a>) -> Option<()> {
         let mut references = HashSet::new();
         let mut unused: HashSet<_> = imports.keys().copied().collect();
         let mut bindings = self.declare_module(program, imports)?;
         let declared = bindings.len();
+        let mut valid = true;
         for (index, item) in program.items.iter().enumerate() {
             let names = Self::binding_names(&item.kind);
             let module_scope = matches!(item.kind, ItemKind::Const(_));
             let inherited = bindings.len();
             let inherited_reads = self.reads.bindings.len();
-            let generic = if let ItemKind::Function(f) = &item.kind {
-                self.reads
-                    .bindings
-                    .extend(f.params.iter().map(|p| (p.name.as_str(), None)));
-                !f.type_params.is_empty()
-            } else {
-                false
-            };
-            let mut valid = true;
+            self.reads.enter_scope(&item.kind);
+            let generic = matches!(&item.kind, ItemKind::Function(f) if !f.type_params.is_empty());
             let mut scope = None;
             walk_item(item, &mut |expr| {
+                if let ExprKind::Jsx(element) = &expr.kind {
+                    if let Some(names) =
+                        self.scope(&mut scope, &item.kind, index, imports, &bindings)
+                    {
+                        self.check_element(element, names, imports);
+                    }
+                    return;
+                }
                 // Early-return effects need the declaration projection of the whole pipeline.
                 if matches!(expr.kind, ExprKind::Unwrap(_)) {
                     valid = false;
@@ -427,7 +515,7 @@ impl<'a> Plan<'a> {
                 {
                     references.insert(expr.id);
                 }
-                self.reads.observe(expr, &names);
+                self.reads.observe(expr, &names, module_scope);
                 let Some((binding, member, args)) = Self::call_parts(expr, imports) else {
                     return;
                 };
@@ -440,7 +528,10 @@ impl<'a> Plan<'a> {
                     return;
                 };
                 let import = imports.get(root).copied();
-                if import.is_none() && !bindings[declared..].contains(&root) {
+                if import.is_none()
+                    && !bindings[declared..].contains(&root)
+                    && !(member.is_some() && Self::foreign_receiver(&item.kind, root, imports))
+                {
                     return;
                 }
                 let direct = matches!(
@@ -451,18 +542,14 @@ impl<'a> Plan<'a> {
                     unused.remove(root);
                     references.insert(binding.id);
                 }
-                if scope.is_none() {
-                    scope = self.open_scope(&item.kind, index, imports);
-                    if let Some(locals) = &mut scope {
-                        locals.extend_from_slice(&bindings);
-                    }
-                }
-                let Some(scope) = &mut scope else {
+                let Some(scope) = self.scope(&mut scope, &item.kind, index, imports, &bindings)
+                else {
                     valid = false;
                     return;
                 };
                 let name = names.get(&expr.id).copied();
-                let Some(end) = self.render_call(expr, name, scope, generic) else {
+                let Some(end) = self.attempt(|plan| plan.render_call(expr, name, scope, generic))
+                else {
                     valid = false;
                     return;
                 };
@@ -480,9 +567,6 @@ impl<'a> Plan<'a> {
                     end,
                 });
             });
-            if !valid {
-                return None;
-            }
             if !module_scope {
                 bindings.truncate(inherited);
                 self.reads.bindings.truncate(inherited_reads);
@@ -491,10 +575,67 @@ impl<'a> Plan<'a> {
                 self.source.push_str("}\n");
             }
         }
-        (!self.calls.is_empty()
+        (valid
+            && !self.calls.is_empty()
             && unused.iter().all(|name| references_type(program, name))
             && self.calls.iter().filter(|c| c.import.is_some()).count() == references.len())
         .then_some(())
+    }
+
+    fn scope<'s>(
+        &mut self,
+        scope: &'s mut Option<Vec<&'a str>>,
+        item: &'a ItemKind,
+        index: usize,
+        imports: &Imports<'a>,
+        bindings: &[&'a str],
+    ) -> Option<&'s mut Vec<&'a str>> {
+        if scope.is_none() {
+            let start = self.source.len();
+            let Some(mut names) = self.open_scope(item, index, imports) else {
+                self.source.truncate(start);
+                return None;
+            };
+            names.extend_from_slice(bindings);
+            *scope = Some(names);
+        }
+        scope.as_mut()
+    }
+
+    fn check_jsx(&self, resolver: &mut super::TsrsResolver, dir: &Path, result: &mut TsrsResult) {
+        let file = dir.join(".floe-foreign.tsx");
+        let problems = Project::acquire(&mut resolver.native, &resolver.project_dir)
+            .and_then(|project| project.snapshot(&file, &self.source)?.diagnostics());
+        match problems {
+            Err(message) => {
+                let span = self.jsx[0].1;
+                result
+                    .diagnostics
+                    .push(Diagnostic::error(message, span).with_code("E059"));
+            }
+            Ok(problems) => {
+                for problem in problems {
+                    if self
+                        .jsx
+                        .iter()
+                        .any(|(range, _)| range.contains(&problem.start))
+                        && let Some(span) = self.origin(problem.start)
+                    {
+                        result.diagnostics.push(
+                            Diagnostic::error(problem.message, span)
+                                .with_code(format!("TS{}", problem.code)),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn origin(&self, byte: usize) -> Option<Span> {
+        self.regions
+            .iter()
+            .find(|(range, _)| range.contains(&byte))
+            .map(|(_, span)| *span)
     }
 
     fn run(
@@ -506,19 +647,13 @@ impl<'a> Plan<'a> {
     ) -> Result<(), (Span, String)> {
         let fallback = self.calls[0].span;
         let file = dir.join(".floe-foreign.ts");
-        let project = match native {
-            Some(project) => project,
-            None => native.insert(Project::open(root).map_err(|e| (fallback, e))?),
-        };
-        let snapshot = project
+        let snapshot = Project::acquire(native, root)
+            .map_err(|e| (fallback, e))?
             .snapshot(&file, &self.source)
             .map_err(|e| (fallback, e))?;
+        result.queried = true;
         for problem in snapshot.diagnostics().map_err(|e| (fallback, e))? {
-            let span = self
-                .regions
-                .iter()
-                .find(|(r, _)| r.contains(&problem.start))
-                .map_or(fallback, |(_, s)| *s);
+            let span = self.origin(problem.start).unwrap_or(fallback);
             let message = if problem.code == 2591 {
                 problem.message.replace("npm i --save-dev", "bun add --dev")
             } else {
@@ -532,12 +667,14 @@ impl<'a> Plan<'a> {
             return Ok(());
         }
         for call in &self.calls {
-            let (ts_type, returned) = snapshot
+            let (params, returned) = snapshot
                 .call_signature(call.end, call.args)
                 .map_err(|e| (call.span, e))?;
-            if let TsType::Function { return_type, .. } = &ts_type {
-                self.resolve_reads(call.id, &returned, return_type, result)?;
-            }
+            let value = self.project_result(call.id, call.span, &returned, result)?;
+            let ts_type = TsType::Function {
+                params,
+                return_type: Box::new(value),
+            };
             // Only project the requested namespace member, not the entire
             // package (which can be recursive or contain unrelated overloads).
             let ts_type = if let Some(name) = call.member {
@@ -563,12 +700,57 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
+    fn project_result(
+        &self,
+        id: ExprId,
+        span: Span,
+        receiver: &ForeignType<'_>,
+        result: &mut TsrsResult,
+    ) -> Result<TsType, (Span, String)> {
+        // Only narrow a producer when every use selects a field. In particular,
+        // nullable receivers and values that escape must keep their contracts.
+        if let Some(members) = self.reads.by_source.get(&id)
+            && !self.reads.whole.contains(&id)
+            && receiver.can_select_fields()
+        {
+            let mut fields = Vec::with_capacity(members.len());
+            for member in members {
+                let ExprKind::Member { field, object } = &member.kind else {
+                    unreachable!()
+                };
+                let selected = receiver
+                    .lookup_property(field)
+                    .map_err(|e| (member.span, e))?;
+                let Some((ty, optional)) = selected else {
+                    continue;
+                };
+                let selected = ObjectField {
+                    name: field.clone(),
+                    ty: self.project_result(member.id, member.span, &ty, result)?,
+                    optional,
+                };
+                // Two reads of child may continue through different fields.
+                if fields.iter().any(|f: &ObjectField| f.name == *field) {
+                    result
+                        .calls
+                        .insert(object.id, TsType::Object(vec![selected]));
+                } else {
+                    fields.push(selected);
+                }
+            }
+            return Ok(TsType::Object(fields));
+        }
+        let projected = receiver.project().map_err(|e| (span, e))?;
+        self.resolve_reads(id, receiver, &projected, result)?;
+        Ok(projected)
+    }
+
     // Keep the full return type on the producer. Only the receiver occurrence
     // gets a selected field, so separate reads cannot overwrite each other.
     fn resolve_reads(
         &self,
         id: ExprId,
-        receiver: &crate::interop::native::ForeignType<'_>,
+        receiver: &ForeignType<'_>,
         projected: &TsType,
         result: &mut TsrsResult,
     ) -> Result<(), (Span, String)> {
@@ -590,8 +772,7 @@ impl<'a> Plan<'a> {
                 .lookup_property(field)
                 .map_err(|e| (member.span, e))?;
             if let Some((ty, optional)) = selected {
-                let value = ty.project().map_err(|e| (member.span, e))?;
-                self.resolve_reads(member.id, &ty, &value, result)?;
+                let value = self.project_result(member.id, member.span, &ty, result)?;
                 if opaque {
                     result.calls.insert(
                         object.id,
@@ -638,144 +819,5 @@ fn type_parameters(out: &mut String, params: &[crate::parser::ast::TypeParam]) -
         }
         out.push('>');
     }
-    Some(())
-}
-
-fn render_type_args(out: &mut String, type_args: &[crate::parser::ast::TypeExpr]) {
-    if !type_args.is_empty() {
-        out.push('<');
-        for ty in type_args {
-            out.push_str(&type_expr_to_ts(ty));
-            out.push(',');
-        }
-        out.pop();
-        out.push('>');
-    }
-}
-
-fn render(
-    out: &mut String,
-    expr: &Expr,
-    scope: &[&str],
-    nested: &mut HashMap<ExprId, usize>,
-    regions: &mut Vec<(Range<usize>, Span)>,
-) -> Option<()> {
-    match &expr.kind {
-        ExprKind::Identifier(name) if scope.contains(&name.as_str()) => out.push_str(name),
-        // Use the same present-value query as for an Option parameter. TSRS
-        // selects the formal; the checker enforces optionality and codegen
-        // chooses the formal's null or undefined representation.
-        ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE => {
-            out.push_str("undefined")
-        }
-        ExprKind::Call { args, .. }
-        | ExprKind::Construct {
-            args,
-            spread: None,
-            syntax: crate::parser::ast::ConstructSyntax::Paren,
-            ..
-        } => {
-            match &expr.kind {
-                ExprKind::Call {
-                    callee, type_args, ..
-                } => {
-                    render(out, callee, scope, nested, regions)?;
-                    render_type_args(out, type_args);
-                }
-                ExprKind::Construct { type_name, .. } if scope.contains(&type_name.as_str()) => {
-                    out.push_str(type_name)
-                }
-                ExprKind::Construct { type_name, .. }
-                    if type_name == crate::type_layout::VARIANT_SOME =>
-                {
-                    let [Arg::Positional(value)] = args.as_slice() else {
-                        return None;
-                    };
-                    return render(out, value, scope, nested, regions);
-                }
-                _ => return None,
-            }
-            out.push('(');
-            for arg in args {
-                let Arg::Positional(arg) = arg else {
-                    return None;
-                };
-                let start = out.len();
-                render(out, arg, scope, nested, regions)?;
-                regions.push((start..out.len(), arg.span));
-                out.push(',');
-            }
-            out.push(')');
-            nested.insert(expr.id, out.len());
-        }
-        ExprKind::Number(n) => out.push_str(n),
-        ExprKind::String(s) => out.push_str(&serde_json::to_string(s).ok()?),
-        ExprKind::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        ExprKind::Member { object, field } => {
-            render(out, object, scope, nested, regions)?;
-            out.push('.');
-            out.push_str(field);
-        }
-        ExprKind::Binary { left, op, right } => {
-            out.push('(');
-            render(out, left, scope, nested, regions)?;
-            write!(out, " {} ", crate::codegen::binop_str(*op)).ok()?;
-            render(out, right, scope, nested, regions)?;
-            out.push(')');
-        }
-        ExprKind::Array(elements) => {
-            out.push('[');
-            for e in elements {
-                render(out, e, scope, nested, regions)?;
-                out.push(',');
-            }
-            out.push(']');
-        }
-        ExprKind::Object(fields) => {
-            out.push('{');
-            for (key, e) in fields {
-                write!(out, "{}:", serde_json::to_string(key).ok()?).ok()?;
-                render(out, e, scope, nested, regions)?;
-                out.push(',');
-            }
-            out.push('}');
-        }
-        ExprKind::Arrow {
-            async_fn: false,
-            params,
-            body,
-        } => {
-            render_callback(out, params, body, scope, nested, regions)?;
-        }
-        _ => return None,
-    }
-    Some(())
-}
-
-fn render_callback(
-    out: &mut String,
-    params: &[crate::parser::ast::Param],
-    body: &Expr,
-    scope: &[&str],
-    nested: &mut HashMap<ExprId, usize>,
-    regions: &mut Vec<(Range<usize>, Span)>,
-) -> Option<()> {
-    let mut inner = scope.to_vec();
-    out.push('(');
-    for p in params {
-        if p.default.is_some() || p.destructure.is_some() {
-            return None;
-        }
-        inner.push(&p.name);
-        out.push_str(&p.name);
-        if let Some(ty) = &p.type_ann {
-            out.push(':');
-            out.push_str(&type_expr_to_ts(ty));
-        }
-        out.push(',');
-    }
-    out.push_str(")=>{const $body = ");
-    render(out, body, &inner, nested, regions)?;
-    out.push_str(";return $body;}");
     Some(())
 }

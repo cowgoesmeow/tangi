@@ -297,9 +297,6 @@ pub(crate) struct TypeScriptGenerator<'a> {
     pub(super) has_jsx: bool,
     /// Set when a type annotation emitted the name `JSX.Element`. It
     /// decides whether the file gets `type_layout::JSX_TYPE_IMPORT`.
-    /// `generate` clears it between the `.ts` and the `.d.ts`, because
-    /// the two files carry different items and only one may need the
-    /// import.
     pub(super) wrote_jsx_element: bool,
     /// Types whose `{T}__make` factory has already been emitted, so
     /// subsequent trait-impl for-blocks for the same type don't re-emit it.
@@ -340,7 +337,6 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             return CodegenOutput {
                 code: String::new(),
-                dts: String::new(),
                 has_jsx: false,
                 diagnostics: std::mem::take(&mut self.diagnostics),
             };
@@ -363,7 +359,7 @@ impl<'a> TypeScriptGenerator<'a> {
             prefix.push(interface_doc);
             prefix.push(pretty::str("\n"));
         }
-        let prefix = self.with_jsx_import(pretty::concat(prefix));
+        let prefix = pretty::concat(prefix);
         if let Some((name, source)) = origin {
             let fragments = std::iter::once((program.span, prefix))
                 .chain(program.items.iter().map(|item| item.span).zip(items));
@@ -372,11 +368,12 @@ impl<'a> TypeScriptGenerator<'a> {
                 name,
                 source,
                 self.has_jsx,
+                self.needs_jsx_import(),
                 std::mem::take(&mut self.diagnostics),
             );
         }
         // In-memory lowering snapshots also cover incomplete editor programs.
-        let mut code = Self::doc_to_string(&prefix);
+        let mut code = Self::doc_to_string(&self.with_jsx_import(prefix));
         for (index, doc) in items.into_iter().enumerate() {
             if index != 0 {
                 code.push('\n');
@@ -386,22 +383,9 @@ impl<'a> TypeScriptGenerator<'a> {
             code.push('\n');
         }
 
-        // The `.d.ts` declares only the exported items, so it may name
-        // `JSX.Element` where the `.ts` does not, or the other way
-        // round. Ask the question again over the declarations alone.
-        self.wrote_jsx_element = false;
-        let mut dts = self.generate_dts(program);
-        if self.needs_jsx_import() {
-            // One newline, not the two the `.ts` takes. `generate_dts`
-            // puts no blank line between its declarations, so a blank
-            // line here would single the import out.
-            dts.insert_str(0, &format!("{}\n", type_layout::JSX_TYPE_IMPORT));
-        }
-
         CodegenOutput {
             code,
             has_jsx: self.has_jsx,
-            dts,
             diagnostics: std::mem::take(&mut self.diagnostics),
         }
     }

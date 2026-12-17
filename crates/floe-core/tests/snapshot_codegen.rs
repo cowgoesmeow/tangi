@@ -63,32 +63,18 @@ fn compile_fixture(name: &str) -> String {
     compile(&source)
 }
 
-/// Compile a fixture and return both emitted files, one after the other.
-///
-/// Use this when a change writes into the `.d.ts` as well as the `.ts`.
-/// The two files carry different items, so a snapshot of the `.ts` alone
-/// proves nothing about the declarations.
-fn compile_fixture_with_dts(name: &str) -> String {
-    let path = format!("tests/fixtures/{name}.fl");
-    let source =
-        std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("failed to read fixture {path}"));
-    let program = Parser::new(&source)
-        .parse_program()
-        .expect("fixture should parse");
-    let (_, expr_types, _, shadowed) = Checker::new().check_full(&program);
-    let typed = checker::lower_to_typed(
-        program,
-        &expr_types,
-        &std::collections::HashSet::new(),
-        &shadowed,
-        &Default::default(),
-    );
-    let output = Codegen::new().preview_lowering(&typed);
-
-    format!(
-        "// ── {name}.tsx ──\n{}\n// ── {name}.d.ts ──\n{}",
-        output.code, output.dts
-    )
+#[cfg(feature = "native")]
+fn declarations(code: String) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    floe_core::interop::native::Project::open(dir.path())
+        .unwrap()
+        .emit(
+            &std::collections::BTreeMap::from([("main.tsx".into(), code)]),
+            false,
+        )
+        .unwrap()
+        .remove(std::path::Path::new("main.d.ts"))
+        .unwrap()
 }
 
 #[test]
@@ -158,10 +144,25 @@ fn snapshot_jsx_component() {
 /// into every emitted file that names `JSX.Element`. The import is
 /// type-only, so it erases at build time and adds no runtime dependency
 /// on React. Regression test for #1498.
+#[cfg(feature = "native")]
 #[test]
 fn snapshot_jsx_element_import() {
-    let output = compile_fixture_with_dts("jsx_element_import");
+    let name = "jsx_element_import";
+    let code = compile_fixture(name);
+    let mut output = format!("// ── {name}.tsx ──\n{code}\n// ── {name}.d.ts ──\n");
+    output.push_str(&declarations(code));
     insta::assert_snapshot!(output);
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn unexported_component_leaves_the_dts_import_out() {
+    let code = compile("let Badge() -> JSX.Element = { <span /> }\nexport let value = 1");
+    let dts = declarations(code);
+    assert!(
+        dts.contains("value") && !dts.contains("JSX") && !dts.contains("Badge"),
+        "{dts}"
+    );
 }
 
 #[test]

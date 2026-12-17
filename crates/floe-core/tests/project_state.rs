@@ -8,6 +8,37 @@ const MAIN: &str = "import { value } from \"./dep\"\nexport let run() -> number 
 const NUMBER: &str = "export let value() -> number = { 1 }\n";
 const STRING: &str = "export let value() -> string = { \"x\" }\n";
 
+#[cfg(feature = "native")]
+#[test]
+fn launcher_only_typescript_does_not_hide_bundled_libraries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join("node_modules/typescript/lib")).unwrap();
+    fs::write(
+        root.join("base.json"),
+        r#"{"compilerOptions":{"lib":["es2022"],"types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("tsconfig.json"), r#"{"extends":"./base.json"}"#).unwrap();
+    fs::write(
+        root.join("sdk.ts"),
+        "export const data: Pick<{name:string}, 'name'> = {name:'a'};",
+    )
+    .unwrap();
+    let compiler = PackageCompiler::new(root.into()).in_revision();
+    let file = root.join("main.fl");
+    let diagnostics = compiler.check_file(
+        &file,
+        "import trusted { data } from \"./sdk\"\nexport let label() -> string = { data.name }",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let errors = compiler.check_file(&file, "export let title() -> string = { document.title }");
+    assert!(
+        errors.iter().any(|d| d.message.contains("document")),
+        "{errors:?}"
+    );
+}
+
 #[test]
 fn cached_checks_and_emission_agree_with_clean_edits() {
     let tmp = tempfile::tempdir().unwrap();
@@ -37,10 +68,7 @@ fn cached_checks_and_emission_agree_with_clean_edits() {
         }
         let a = warm.compile_file(&main, MAIN.into());
         let b = clean.compile_file(&main, MAIN.into());
-        assert_eq!(
-            (a.diagnostics, a.code, a.dts),
-            (b.diagnostics, b.code, b.dts)
-        );
+        assert_eq!((a.diagnostics, a.code), (b.diagnostics, b.code));
     }
     for input in ["tsconfig.json", "package.json", "bun.lock"] {
         fs::write(root.join(input), "{}").unwrap();
@@ -73,8 +101,8 @@ fn reused_queries_match_clean_calls_across_success_error_and_recovery() {
             actual.diagnostics
         );
         assert_eq!(
-            (actual.diagnostics, actual.code, actual.dts),
-            (clean.diagnostics, clean.code, clean.dts)
+            (actual.diagnostics, actual.code),
+            (clean.diagnostics, clean.code)
         );
     }
 }
@@ -139,8 +167,8 @@ fn compare_mixed_graph(rounds: usize) {
         );
         assert_eq!(actual.dependencies, clean.dependencies, "{case}");
         assert_eq!(
-            (actual.code, actual.dts, actual.diagnostics),
-            (clean.code, clean.dts, clean.diagnostics),
+            (actual.code, actual.diagnostics),
+            (clean.code, clean.diagnostics),
             "{case}"
         );
     };
@@ -233,7 +261,7 @@ fn profile_revision() {
             let t = Instant::now();
             let program = Parser::new(&text).parse_program().unwrap();
             let parsed = t.elapsed();
-            let pass = project.analyse_parsed(&path, program, |_| None);
+            let pass = project.analyse_parsed(&path, &text, program, |_| None);
             let analysis = t.elapsed() - parsed;
             assert!(
                 pass.analysed.diagnostics.is_empty(),
@@ -278,7 +306,6 @@ fn diamond_imports_deduplicate_the_definition_not_the_import_route() {
     let bare = compiler.compile_file(&main, "import from \"./other\"\n".into());
     assert!(!bare.has_errors(), "{:?}", bare.diagnostics);
     assert!(!bare.code.contains("Todo__display"), "{}", bare.code);
-    assert!(!bare.dts.contains("Todo__display"), "{}", bare.dts);
     fs::write(
         &other,
         format!("{definitions}export type Another = {{ item: Todo }}\n"),

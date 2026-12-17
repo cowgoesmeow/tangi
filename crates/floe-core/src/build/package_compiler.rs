@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 use crate::analyse::{self, ExternTypes, ModuleInputs};
 use crate::diagnostic::{self, Diagnostic, Severity};
 use crate::interop::TsrsResolver;
-use crate::interop::ambient::{self, AmbientDeclarations};
 use crate::parser::Parser;
 use crate::parser::ast::{ItemKind, Program};
 use crate::resolve::{self, ResolvedImports, TsconfigPaths};
@@ -25,7 +24,6 @@ pub struct CompiledFile {
     pub dependencies: std::collections::HashSet<PathBuf>,
     pub code: String,
     pub has_jsx: bool,
-    pub dts: String,
     pub diagnostics: Vec<Diagnostic>,
     pub source: String,
 }
@@ -44,7 +42,7 @@ impl CompiledFile {
 pub struct PackageCompiler {
     project_dir: PathBuf,
     tsconfig_paths: TsconfigPaths,
-    ambient: Option<AmbientDeclarations>,
+    ambient: bool,
     cache: Option<CacheStore>,
     syntax: RefCell<resolve::ResolveCache>,
     resolver: Option<RefCell<TsrsResolver>>,
@@ -55,7 +53,12 @@ impl PackageCompiler {
     /// `node_modules` / `package.json`.
     pub fn new(project_dir: PathBuf) -> Self {
         let tsconfig_paths = TsconfigPaths::from_project_dir(&project_dir);
-        let ambient = ambient::load_ambient_types(&project_dir);
+        let ambient = cfg!(feature = "native")
+            && (resolve::find_tsconfig_from(&project_dir).is_some()
+                || project_dir.ancestors().any(|dir| {
+                    dir.join("node_modules/@types").is_dir()
+                        || dir.join("node_modules/typescript/lib").is_dir()
+                }));
         Self {
             project_dir,
             tsconfig_paths,
@@ -83,7 +86,7 @@ impl PackageCompiler {
     pub fn with_cache(mut self, cache_dir: PathBuf) -> Self {
         // Only persist closed Floe graphs. Ambient declarations and aliases
         // can depend on inputs outside the positive source dependency set.
-        if self.ambient.is_none()
+        if !self.ambient
             && self.tsconfig_paths.mappings.is_empty()
             && self.tsconfig_paths.base_url.is_none()
         {
@@ -115,7 +118,6 @@ impl PackageCompiler {
                     dependencies: pass.dep_paths,
                     code: output.code,
                     has_jsx: output.has_jsx,
-                    dts: output.dts,
                     diagnostics,
                     source,
                 }
@@ -125,7 +127,6 @@ impl PackageCompiler {
                 dependencies: Default::default(),
                 code: String::new(),
                 has_jsx: false,
-                dts: String::new(),
                 diagnostics,
                 source,
             },
@@ -219,22 +220,55 @@ impl PackageCompiler {
         let program = Parser::new(source)
             .parse_program()
             .map_err(|errs| diagnostic::from_parse_errors(&errs))?;
-        Ok(self.analyse_parsed(path, program, |_| None))
+        Ok(self.analyse_parsed(path, source, program, |_| None))
     }
 
-    /// Recovery trees deliberately skip import resolution but still have globals.
-    pub fn analyse_partial(&self, program: Program) -> analyse::AnalysedModule {
-        let mut inputs = ModuleInputs::default();
-        inputs.externs.ambient = self.ambient.clone();
-        analyse::analyse_parsed(program, inputs)
+    /// Editor metadata is taken while the exact checking revision is still alive.
+    /// CLI builds do not project unused signatures or read documentation.
+    #[cfg(feature = "native")]
+    pub fn analyse_editor<'a>(
+        &self,
+        path: &Path,
+        source: &str,
+        program: Program,
+        overlay: impl Fn(&Path) -> Option<&'a str>,
+    ) -> (
+        AnalysePass,
+        HashMap<String, crate::interop::native::EditorSymbol>,
+    ) {
+        let mut symbols = HashMap::new();
+        let pass = self.analyse_with(path, source, program, overlay, |resolver, program| {
+            symbols = resolver.editor_symbols(program)?;
+            Ok(())
+        });
+        (pass, symbols)
+    }
+
+    fn with_resolver<T>(&self, f: impl FnOnce(&mut TsrsResolver) -> T) -> T {
+        match &self.resolver {
+            Some(resolver) => f(&mut resolver.borrow_mut()),
+            None => f(&mut TsrsResolver::new(&self.project_dir)),
+        }
     }
 
     /// Shared CLI/editor semantics. Overlays shadow disk throughout the graph.
     pub fn analyse_parsed<'a>(
         &self,
         path: &Path,
+        source: &str,
         program: Program,
         overlay: impl Fn(&Path) -> Option<&'a str>,
+    ) -> AnalysePass {
+        self.analyse_with(path, source, program, overlay, |_, _| Ok(()))
+    }
+
+    fn analyse_with<'a>(
+        &self,
+        path: &Path,
+        source: &str,
+        program: Program,
+        overlay: impl Fn(&Path) -> Option<&'a str>,
+        inspect: impl FnOnce(&TsrsResolver, &Program) -> Result<(), String>,
     ) -> AnalysePass {
         let source_dir = path
             .parent()
@@ -255,20 +289,27 @@ impl PackageCompiler {
                 ItemKind::ReExport(decl) => !resolved.contains_key(&decl.source),
                 _ => false,
             });
-        let tsrs_result = match &self.resolver {
-            Some(resolver) => resolver.borrow_mut().resolve_imports(
-                &program,
-                &resolved,
-                &source_dir,
-                &self.tsconfig_paths,
-            ),
-            None => TsrsResolver::new(&self.project_dir).resolve_imports(
-                &program,
-                &resolved,
-                &source_dir,
-                &self.tsconfig_paths,
-            ),
-        };
+        let (tsrs_result, ambient) = self.with_resolver(|resolver| {
+            let mut result =
+                resolver.resolve_imports(&program, &resolved, &source_dir, &self.tsconfig_paths);
+            if result.queried
+                && let Err(message) = inspect(resolver, &program)
+            {
+                result
+                    .diagnostics
+                    .push(Diagnostic::error(message, program.span).with_code("E059"));
+            }
+            let mut ambient = None;
+            if self.ambient {
+                match resolver.globals(source, result.queried) {
+                    Ok(declarations) => ambient = Some(declarations),
+                    Err(message) => result
+                        .diagnostics
+                        .push(Diagnostic::error(message, program.span).with_code("E059")),
+                }
+            }
+            (result, ambient)
+        });
         dep_paths.extend(tsrs_result.dependencies);
         let mut analysed = analyse::analyse_parsed(
             program,
@@ -279,7 +320,7 @@ impl PackageCompiler {
                     foreign_calls: tsrs_result.calls,
                     foreign_diagnostics: tsrs_result.diagnostics,
                     dts_generic_params: tsrs_result.generic_param_defs,
-                    ambient: self.ambient.clone(),
+                    ambient,
                     missing_npm_packages: tsrs_result.missing_npm_packages,
                 },
             },

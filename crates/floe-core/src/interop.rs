@@ -9,6 +9,7 @@
 //! - `any`               -> `unknown`
 
 pub mod ambient;
+#[cfg(test)]
 mod dts;
 #[cfg(feature = "native")]
 pub mod native;
@@ -22,15 +23,14 @@ mod wrapper;
 mod tests;
 
 use std::collections::HashMap;
+#[cfg(test)]
 use std::path::{Path, PathBuf};
 
 use crate::checker::Type;
 
 // Re-export public API
-pub use dts::{
-    DtsExport, GenericParamInfo, collect_generic_param_defs_from_source, parse_dts_exports,
-    parse_dts_exports_for_specifier,
-};
+#[cfg(test)]
+pub(crate) use dts::parse_dts_exports;
 // `find_package_dts` is the whole surface other modules need. The rest of
 // `package_exports` stays reachable through the module path, which is how the
 // tests read it.
@@ -76,52 +76,20 @@ use dts::{
 #[allow(unused_imports)]
 use ts_types::{find_matching_paren, parse_param_types, parse_type_str, split_at_top_level};
 
-// ── Module Resolution ───────────────────────────────────────────
-
-/// Result of resolving an npm module.
+/// An export entry from a .d.ts file.
 #[derive(Debug, Clone)]
-pub struct ResolvedModule {
-    /// Absolute path to the .d.ts file
-    pub dts_path: PathBuf,
-    /// The module specifier as written in the import (e.g. "react")
-    pub specifier: String,
+pub struct DtsExport {
+    pub name: String,
+    pub ts_type: TsType,
 }
 
-/// Result of looking up exports from a resolved module.
+/// Generic type parameter metadata captured at declaration time. Used to
+/// pad partial type argument lists with TypeScript's own defaults so that
+/// `Context<{ Bindings: B }>` and `Context<{ Bindings: B }, any, {}>`
+/// resolve to the same Foreign type when the declaration reads
+/// `interface Context<E = Env, P extends string = any, I extends Input = {}>`.
 #[derive(Debug, Clone)]
-pub struct ModuleExports {
-    /// Named exports: name -> wrapped Floe type
-    pub exports: HashMap<String, Type>,
-    /// The module specifier
-    pub specifier: String,
-}
-
-/// Resolve the package declaration without invoking a global TypeScript installation.
-pub fn resolve_module(specifier: &str, project_dir: &Path) -> Result<ResolvedModule, String> {
-    let dts_path = find_package_dts(project_dir, specifier)
-        .ok_or_else(|| format!("could not resolve module '{specifier}'"))?;
-    Ok(ResolvedModule {
-        dts_path,
-        specifier: specifier.to_owned(),
-    })
-}
-
-/// Resolves a module specifier and returns wrapped Floe types for its exports.
-///
-/// This is the main entry point: resolve the module, parse its .d.ts,
-/// and wrap all exported types at the boundary.
-pub fn resolve_and_wrap(specifier: &str, project_dir: &Path) -> Result<ModuleExports, String> {
-    let resolved = resolve_module(specifier, project_dir)?;
-    let dts_exports = parse_dts_exports(&resolved.dts_path)?;
-
-    let mut exports = HashMap::new();
-    for export in dts_exports {
-        let wrapped = wrap_boundary_type(&export.ts_type);
-        exports.insert(export.name, wrapped);
-    }
-
-    Ok(ModuleExports {
-        exports,
-        specifier: specifier.to_string(),
-    })
+pub struct GenericParamInfo {
+    pub name: String,
+    pub default: Option<TsType>,
 }

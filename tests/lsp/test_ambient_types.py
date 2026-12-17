@@ -19,7 +19,7 @@ LIB_STUB = """interface AmbientProbe {
 }
 """
 
-TSCONFIG = '{"compilerOptions": {"lib": ["probe"]}}'
+TSCONFIG = '{"compilerOptions": {"lib": ["es2022"]}}'
 
 CLEAN_SOURCE = """type Holder = {
     probe: AmbientProbe,
@@ -40,9 +40,7 @@ type Other = {
 @pytest.fixture
 def ambient_uri(tmp_path):
     """URI of a source file in a project whose only ambient type is the stub."""
-    lib_dir = tmp_path / "node_modules" / "typescript" / "lib"
-    lib_dir.mkdir(parents=True)
-    (lib_dir / "lib.probe.d.ts").write_text(LIB_STUB)
+    install_ts_lib(tmp_path)
     (tmp_path / "tsconfig.json").write_text(TSCONFIG)
     src_dir = tmp_path / "src"
     src_dir.mkdir()
@@ -77,7 +75,7 @@ ES5_STUB = """interface Es5Probe {
 """
 
 TSCONFIG_WITHOUT_PROBE = '{"compilerOptions": {"lib": ["es5"]}}'
-TSCONFIG_WITH_PROBE = '{"compilerOptions": {"lib": ["es5", "probe"]}}'
+TSCONFIG_WITH_PROBE = '{"compilerOptions": {"lib": ["es5", "es2022"]}}'
 
 # The edit that follows the tsconfig change. It adds a type and leaves the
 # reference to `AmbientProbe` in place.
@@ -91,13 +89,12 @@ type Marker = {
 )
 
 
-def install_ts_lib(project_dir, *, with_es5: bool):
+def install_ts_lib(project_dir):
     """Write the stub TypeScript lib into a project directory."""
     lib_dir = project_dir / "node_modules" / "typescript" / "lib"
     lib_dir.mkdir(parents=True, exist_ok=True)
-    (lib_dir / "lib.probe.d.ts").write_text(LIB_STUB)
-    if with_es5:
-        (lib_dir / "lib.es5.d.ts").write_text(ES5_STUB)
+    (lib_dir / "lib.es2022.d.ts").write_text(LIB_STUB)
+    (lib_dir / "lib.es5.d.ts").write_text(ES5_STUB)
 
 
 def change_doc(lsp, uri, text, timeout=5.0):
@@ -129,7 +126,7 @@ def change_doc(lsp, uri, text, timeout=5.0):
 def test_ambient_types_reload_after_tsconfig_change(lsp, tmp_path):
     """A tsconfig edit takes effect on the next edit, without a restart."""
     (tmp_path / "package.json").write_text('{"name": "stale-probe"}')
-    install_ts_lib(tmp_path, with_es5=True)
+    install_ts_lib(tmp_path)
     (tmp_path / "tsconfig.json").write_text(TSCONFIG_WITHOUT_PROBE)
     src_dir = tmp_path / "src"
     src_dir.mkdir()
@@ -166,7 +163,7 @@ def test_ambient_types_load_after_typescript_is_installed(lsp, tmp_path):
 
     # Simulate `bun add typescript`. The project dir does not move,
     # because package.json already pinned it.
-    install_ts_lib(tmp_path, with_es5=False)
+    install_ts_lib(tmp_path)
     notifs = change_doc(lsp, uri, EDITED_SOURCE)
     assert notifs, "the edit must republish diagnostics for the document"
     diags = diag_all(notifs)
@@ -208,7 +205,7 @@ def install_types_package(project_dir):
 def test_ambient_types_reload_after_types_package_install(lsp, tmp_path):
     """`bun add @types/...` takes effect on the next edit."""
     (tmp_path / "package.json").write_text('{"name": "types-install"}')
-    install_ts_lib(tmp_path, with_es5=False)
+    install_ts_lib(tmp_path)
     (tmp_path / "node_modules" / ".package-lock.json").write_text(NPM_MARKER_BEFORE)
     (tmp_path / "tsconfig.json").write_text(TSCONFIG)
     src_dir = tmp_path / "src"
@@ -235,7 +232,7 @@ def test_ambient_types_reload_after_types_package_install(lsp, tmp_path):
 def test_ambient_types_drop_after_node_modules_removed(lsp, tmp_path):
     """Deleting `node_modules` retires the tables it produced."""
     (tmp_path / "package.json").write_text('{"name": "uninstall"}')
-    install_ts_lib(tmp_path, with_es5=False)
+    install_ts_lib(tmp_path)
     (tmp_path / "tsconfig.json").write_text(TSCONFIG)
     src_dir = tmp_path / "src"
     src_dir.mkdir()

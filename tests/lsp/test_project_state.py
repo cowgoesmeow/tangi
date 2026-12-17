@@ -55,7 +55,8 @@ def test_open_change_close_and_disk_changes_recheck_the_importer(lsp, tmp_path):
     assert errors(lsp, main) == expected
     dep.unlink()
     watched(lsp, dep, 3)
-    assert any("cannot find module" in error["message"] for error in errors(lsp, main))
+    missing = errors(lsp, main)
+    assert any(e["code"] == "TS2307" and "./dep" in e["message"] for e in missing), missing
     dep.write_text(GOOD)
     watched(lsp, dep, 1)
     assert not errors(lsp, main)

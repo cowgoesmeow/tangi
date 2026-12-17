@@ -383,8 +383,12 @@ fn uppercase_initial(name: &str) -> String {
 }
 
 impl Checker {
-    #[allow(clippy::too_many_lines)]
     pub fn new() -> Self {
+        Self::with_runtime_defaults(true)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn with_runtime_defaults(fallback: bool) -> Self {
         let mut env = TypeEnv::new();
 
         // ── Built-in runtime types ──────────────────────────────────
@@ -474,72 +478,73 @@ impl Checker {
         env.define(type_layout::VARIANT_ERR, result_unknown);
 
         // ── Browser/runtime globals ─────────────────────────────────
+        if fallback {
+            let browser_globals: &[(&str, Type)] = &[
+                (
+                    "fetch",
+                    Type::Function {
+                        params: vec![Type::String],
+                        return_type: Arc::new(Type::Promise(Arc::new(Type::Named(
+                            "Response".to_string(),
+                        )))),
+                        required_params: 1,
+                    },
+                ),
+                ("window", Type::Unknown),
+                ("document", Type::Unknown),
+                (
+                    "setTimeout",
+                    Type::Function {
+                        params: vec![
+                            Type::Function {
+                                params: vec![],
+                                return_type: Arc::new(Type::Unit),
+                                required_params: 0,
+                            },
+                            Type::Number,
+                        ],
+                        return_type: Arc::new(Type::Number),
+                        required_params: 2,
+                    },
+                ),
+                (
+                    "setInterval",
+                    Type::Function {
+                        params: vec![
+                            Type::Function {
+                                params: vec![],
+                                return_type: Arc::new(Type::Unit),
+                                required_params: 0,
+                            },
+                            Type::Number,
+                        ],
+                        return_type: Arc::new(Type::Number),
+                        required_params: 2,
+                    },
+                ),
+                (
+                    "clearTimeout",
+                    Type::Function {
+                        params: vec![Type::Number],
+                        return_type: Arc::new(Type::Unit),
+                        required_params: 1,
+                    },
+                ),
+                (
+                    "clearInterval",
+                    Type::Function {
+                        params: vec![Type::Number],
+                        return_type: Arc::new(Type::Unit),
+                        required_params: 1,
+                    },
+                ),
+                ("Promise", Type::Unknown),
+                ("JSON", Type::Unknown),
+            ];
 
-        let browser_globals: &[(&str, Type)] = &[
-            (
-                "fetch",
-                Type::Function {
-                    params: vec![Type::String],
-                    return_type: Arc::new(Type::Promise(Arc::new(Type::Named(
-                        "Response".to_string(),
-                    )))),
-                    required_params: 1,
-                },
-            ),
-            ("window", Type::Unknown),
-            ("document", Type::Unknown),
-            (
-                "setTimeout",
-                Type::Function {
-                    params: vec![
-                        Type::Function {
-                            params: vec![],
-                            return_type: Arc::new(Type::Unit),
-                            required_params: 0,
-                        },
-                        Type::Number,
-                    ],
-                    return_type: Arc::new(Type::Number),
-                    required_params: 2,
-                },
-            ),
-            (
-                "setInterval",
-                Type::Function {
-                    params: vec![
-                        Type::Function {
-                            params: vec![],
-                            return_type: Arc::new(Type::Unit),
-                            required_params: 0,
-                        },
-                        Type::Number,
-                    ],
-                    return_type: Arc::new(Type::Number),
-                    required_params: 2,
-                },
-            ),
-            (
-                "clearTimeout",
-                Type::Function {
-                    params: vec![Type::Number],
-                    return_type: Arc::new(Type::Unit),
-                    required_params: 1,
-                },
-            ),
-            (
-                "clearInterval",
-                Type::Function {
-                    params: vec![Type::Number],
-                    return_type: Arc::new(Type::Unit),
-                    required_params: 1,
-                },
-            ),
-            ("Promise", Type::Unknown),
-            ("JSON", Type::Unknown),
-        ];
-
-        for (name, ty) in browser_globals {
-            env.define(name, ty.clone());
+            for (name, ty) in browser_globals {
+                env.define(name, ty.clone());
+            }
         }
 
         // Browser globals that can throw (untrusted by default)
@@ -641,7 +646,7 @@ impl Checker {
         dts_imports: HashMap<String, Vec<DtsExport>>,
         ambient: Option<crate::interop::ambient::AmbientDeclarations>,
     ) -> Self {
-        let mut checker = Self::new();
+        let mut checker = Self::with_runtime_defaults(ambient.is_none());
         checker.resolved_imports = fl_imports;
         checker.dts_imports = dts_imports;
         if let Some(ambient) = ambient {

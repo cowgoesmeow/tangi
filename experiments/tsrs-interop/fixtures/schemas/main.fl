@@ -1,0 +1,22 @@
+import trusted { type as arkType } from "arktype"
+import trusted { greet, denied, forbiddenStatus } from "./sdk"
+
+let person = arkType({ name: "string", age: "number >= 0" })
+
+export let label(name: string, age: number) -> string = {
+    person.assert({ name: name, age: age }).name
+}
+
+export let errorStatus() -> number = {
+    forbiddenStatus()
+}
+
+export async let greeting(name: string, age: number) -> string = {
+    let result = greet(name, age) |> Promise.await
+
+    `${result.label}:${result.age}`
+}
+
+export async let forbidden() -> string = {
+    denied() |> Promise.await
+}

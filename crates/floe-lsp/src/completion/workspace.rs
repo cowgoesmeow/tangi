@@ -14,6 +14,7 @@ pub(crate) fn auto_imports(
     uri: &Url,
     prefix: &str,
     documents: &HashMap<Url, crate::Document>,
+    linked: &std::sync::Mutex<floe_core::interop::native::LinkedExports>,
 ) -> Vec<CompletionItem> {
     let Ok(source) = uri.to_file_path() else {
         return Vec::new();
@@ -39,8 +40,16 @@ pub(crate) fn auto_imports(
         }
     }
     let mut items = Vec::new();
+    let mut modules = Vec::new();
     for dependency in dependencies {
         for (specifier, path) in workspace::linked_entries(base, dependency) {
+            if matches!(
+                path.extension().and_then(|ext| ext.to_str()),
+                Some("ts" | "tsx")
+            ) {
+                modules.push(specifier);
+                continue;
+            }
             let overlay = Url::from_file_path(&path)
                 .ok()
                 .and_then(|uri| documents.get(&uri))
@@ -53,6 +62,21 @@ pub(crate) fn auto_imports(
             }
         }
     }
+    if !modules.is_empty()
+        && let Ok(mut cache) = linked.lock()
+        && let Ok(names) = cache.names(base, &modules)
+    {
+        for (specifier, name, function) in names {
+            if name.starts_with(prefix) {
+                let kind = if *function {
+                    CompletionItemKind::FUNCTION
+                } else {
+                    CompletionItemKind::CONSTANT
+                };
+                items.push(import_item(name.clone(), kind, specifier));
+            }
+        }
+    }
     items
 }
 
@@ -61,25 +85,6 @@ fn read_json(path: &Path) -> Option<serde_json::Value> {
 }
 
 fn disk_names(path: &Path) -> Vec<(String, CompletionItemKind)> {
-    if matches!(
-        path.extension().and_then(|extension| extension.to_str()),
-        Some("ts" | "tsx")
-    ) {
-        return floe_core::interop::parse_dts_exports(path)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|export| export.name != "default")
-            .map(|export| {
-                let kind = if matches!(export.ts_type, floe_core::interop::TsType::Function { .. })
-                {
-                    CompletionItemKind::FUNCTION
-                } else {
-                    CompletionItemKind::CONSTANT
-                };
-                (export.name, kind)
-            })
-            .collect();
-    }
     let Ok(source) = std::fs::read_to_string(path) else {
         return Vec::new();
     };

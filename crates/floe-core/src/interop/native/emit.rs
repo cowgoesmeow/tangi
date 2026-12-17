@@ -26,51 +26,6 @@ fn check(diagnostics: &Value) -> Result<(), String> {
 }
 
 impl Project {
-    /// Probe declarations beside the original source. Both the synthetic input
-    /// and all emitted files live only in this single-use TSRS session.
-    pub(crate) fn probe_declarations(
-        self,
-        dir: &Path,
-        source: String,
-    ) -> Result<(String, Vec<PathBuf>), String> {
-        let file = dir
-            .canonicalize()
-            .map_err(|e| e.to_string())?
-            .join(".floe-probe.ts");
-        let graph = super::source_graph::SourceGraph::collect(&file, &source)?;
-        let mut config = json!({"files":[file], "include":[], "compilerOptions":{
-            "module":"esnext", "moduleResolution":"bundler", "target":"es2022",
-            "jsx":"react-jsx", "strictNullChecks":true, "noImplicitAny":false,
-            "declaration":true, "emitDeclarationOnly":true, "noEmit":false,
-            "composite":false, "incremental":false, "skipLibCheck":true,
-            "noEmitOnError":false, "rootDir":"/", "outDir":self.root.join(".floe-probe-out")
-        }});
-        if self.root.join("tsconfig.json").is_file() {
-            config["extends"] = json!("./tsconfig.json");
-        }
-        graph.configure(&mut config);
-        let mut files = graph.files;
-        files.insert(
-            file.to_str().ok_or("non-UTF8 probe path")?.into(),
-            Value::String(source),
-        );
-        let mut emitted = self.emit_virtual(files, &config)?;
-        let output = emitted["outputFiles"]
-            .as_array_mut()
-            .and_then(|files| {
-                files.iter_mut().find(|output| {
-                    output["fileName"]
-                        .as_str()
-                        .is_some_and(|path| Path::new(path).ends_with(".floe-probe.d.ts"))
-                })
-            })
-            .ok_or("TSRS did not emit the virtual declaration")?;
-        match output["text"].take() {
-            Value::String(text) => Ok((text, graph.dependencies)),
-            _ => Err("TSRS: missing declaration text".into()),
-        }
-    }
-
     fn emit_virtual(
         &self,
         mut files: serde_json::Map<String, Value>,

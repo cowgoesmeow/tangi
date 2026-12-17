@@ -81,8 +81,6 @@ fn mangle_type_name<T>(type_expr: &TypeExpr<T>) -> String {
 pub struct CodegenOutput {
     pub code: String,
     pub has_jsx: bool,
-    /// Declaration stub content for `.d.ts` files.
-    pub dts: String,
     /// Diagnostics codegen itself raised. Codegen reports a state it
     /// cannot emit here, rather than writing a marker into the output
     /// that nothing reads (#1493).
@@ -118,7 +116,7 @@ impl Codegen {
         self
     }
 
-    /// Inspect lowering templates and declaration stubs without publishing artifacts.
+    /// Inspect lowering without publishing artifacts or running declaration emit.
     pub fn preview_lowering(self, program: &TypedProgram) -> CodegenOutput {
         let ctx = TypeContext::from_program(program, &self.resolved_imports, self.test_mode);
         let mut generator = TypeScriptGenerator::new(&ctx);

@@ -1,5 +1,5 @@
-// Import the declaration for the .fl specifier, not the unchecked emitted body.
-import * as api from "./.floe/main.fl";
+// Explicitly select the emitted declaration, never the sibling implementation.
+import * as api from "./.floe/main.d.fl";
 
 type Expected = {
   kysely: (id: number) => string;
@@ -16,5 +16,13 @@ export type Checked = Assert<Equal<{ [K in keyof Expected]: typeof api[K] }, Exp
 
 // @ts-expect-error A numeric string is not a row ID.
 api.kysely("7");
+// @ts-expect-error Inserted names remain strings.
+api.drizzle(7);
+// @ts-expect-error Store increments remain numeric.
+api.zustand("1");
+// @ts-expect-error Stream input remains text.
+api.ai(1);
+// @ts-expect-error Effect input remains numeric.
+api.effect("21");
 // @ts-expect-error Require the caller to await the streamed text.
 const synchronous: string = api.ai("hello");

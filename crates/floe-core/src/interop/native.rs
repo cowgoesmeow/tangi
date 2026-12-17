@@ -1,6 +1,11 @@
 //! In-process TSRS. A project has at most one borrowed immutable revision.
 //! No TSRS object ID escapes the snapshot that allocated it.
+mod editor;
 mod emit;
+pub use editor::EditorSymbol;
+mod exports;
+pub use exports::LinkedExports;
+mod globals;
 mod projection;
 mod source_graph;
 
@@ -56,6 +61,8 @@ fn number(value: &Value, key: &str) -> Result<u64, String> {
 }
 
 fn request(session: &Session, method: &str, params: &Value) -> Result<Value, String> {
+    #[cfg(all(test, target_os = "linux"))]
+    profile::request(method);
     let body = serde_json::to_vec(params).map_err(|e| e.to_string())?;
     match session
         .handle_request(method, &body)
@@ -69,13 +76,28 @@ fn request(session: &Session, method: &str, params: &Value) -> Result<Value, Str
 }
 
 impl Project {
+    pub(super) fn acquire<'a>(
+        slot: &'a mut Option<Self>,
+        root: &Path,
+    ) -> Result<&'a mut Self, String> {
+        match slot {
+            Some(project) => Ok(project),
+            None => Ok(slot.insert(Self::open(root)?)),
+        }
+    }
+
     pub fn open(root: &Path) -> Result<Self, String> {
         let root = root
             .canonicalize()
             .map_err(|e| format!("{}: {e}", root.display()))?;
         let options = SessionOptions::new(
             root.to_str().ok_or("non-UTF8 project root")?.into(),
-            bundled::lib_path(),
+            root.ancestors()
+                .map(|dir| dir.join("node_modules/typescript/lib"))
+                // TypeScript 7 also ships a launcher-only lib/ directory.
+                .find(|dir| dir.join("lib.es5.d.ts").is_file())
+                .and_then(|dir| dir.into_os_string().into_string().ok())
+                .unwrap_or_else(bundled::lib_path),
             Arc::new(bundled::wrap_fs(osvfs::fs())),
             false,
         );
@@ -89,8 +111,8 @@ impl Project {
     }
 
     /// Canonical TypeScript inputs and manifests read by the latest query.
-    pub fn dependencies(&self) -> &[PathBuf] {
-        &self.dependencies
+    pub(super) fn take_dependencies(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.dependencies)
     }
 
     pub fn snapshot<'p>(
@@ -98,9 +120,18 @@ impl Project {
         file: &'p Path,
         source: &'p str,
     ) -> Result<Snapshot<'p>, String> {
-        // Disk-backed source and manifest changes must not reuse an immutable VFS revision.
         let graph = source_graph::SourceGraph::collect(file, source)?;
-        let fingerprint = graph.fingerprint()?;
+        self.snapshot_with_graph(file, source, graph)
+    }
+
+    fn snapshot_with_graph<'p>(
+        &'p mut self,
+        file: &'p Path,
+        source: &'p str,
+        mut graph: source_graph::SourceGraph,
+    ) -> Result<Snapshot<'p>, String> {
+        // Disk-backed source and manifest changes invalidate the VFS revision.
+        let fingerprint = graph.fingerprint();
         if self
             .source_fingerprint
             .is_some_and(|previous| previous != fingerprint)
@@ -108,7 +139,7 @@ impl Project {
             *self = Self::open(&self.root)?;
         }
         self.source_fingerprint = Some(fingerprint);
-        self.dependencies.clone_from(&graph.dependencies);
+        self.dependencies = std::mem::take(&mut graph.dependencies);
         let config_path = self.root.join(".floe-query.json");
         // Only a query edit with the same root file and unchanged graph may
         // reuse the program. Disk changes above retire the whole TSRS session.
@@ -126,12 +157,20 @@ impl Project {
                 }),
             )?
         } else {
-            let mut config = json!({"files":[file],"include":[],"compilerOptions":{
-                "strict":true,"noEmit":true,"skipLibCheck":true,"noUnusedLocals":false,"noUnusedParameters":false,
-                "composite":false,"incremental":false
-            }});
-            if self.root.join("tsconfig.json").is_file() {
-                config["extends"] = json!("./tsconfig.json");
+            let options = json!({
+                    "strict":true,"noEmit":true,"skipLibCheck":true,"noUnusedLocals":false,
+                    "noUnusedParameters":false,"composite":false,"incremental":false
+            });
+            let mut config = json!({"files":[file],"include":[]});
+            config["compilerOptions"] = options;
+            // TSRS defaults to no automatic @types. Floe discovers visible
+            // packages unless the project (including its bases) sets `types`.
+            if crate::resolve::with_compiler_options(&self.root, |options| options.types.is_none())?
+            {
+                config["compilerOptions"]["types"] = json!(["*"]);
+            }
+            if let Some(path) = crate::resolve::find_tsconfig_from(&self.root) {
+                config["extends"] = json!(path);
             } else {
                 config["compilerOptions"]["module"] = json!("esnext");
                 config["compilerOptions"]["moduleResolution"] = json!("bundler");
@@ -210,23 +249,6 @@ impl Drop for Revision {
     }
 }
 
-fn byte_offset(source: &str, units: u64) -> Result<usize, String> {
-    let mut remaining = units;
-    for (byte, ch) in source.char_indices() {
-        if remaining == 0 {
-            return Ok(byte);
-        }
-        remaining = remaining
-            .checked_sub(ch.len_utf16() as u64)
-            .ok_or("TSRS position splits a surrogate pair")?;
-    }
-    if remaining == 0 {
-        Ok(source.len())
-    } else {
-        Err("TSRS position outside query".into())
-    }
-}
-
 impl Snapshot<'_> {
     fn query(&self, method: &str, mut params: Value) -> Result<Value, String> {
         params["snapshot"] = json!(self.id);
@@ -235,39 +257,49 @@ impl Snapshot<'_> {
     }
 
     pub fn diagnostics(&self) -> Result<Vec<Problem>, String> {
-        let mut problems = Vec::new();
-        for method in ["getSyntacticDiagnostics", "getSemanticDiagnostics"] {
-            let response = self.query(method, json!({"files":[self.file]}))?;
-            if response.is_null() {
-                continue;
-            }
-            for d in response.as_array().ok_or("TSRS: malformed diagnostics")? {
-                if d["fileName"] != json!(self.file) {
+        use tsrs_core::context::{CheckerLifetime, Context, with_checker_lifetime};
+
+        let data = self
+            .session
+            .snapshot_data(self.id)
+            .map_err(|e| e.to_string())?;
+        let program = data
+            .get_program(tsrs_project::Handle(self.project))
+            .map_err(|e| e.to_string())?;
+        let file = program
+            .get_source_file(self.file.to_str().ok_or("non-UTF8 virtual path")?)
+            .ok_or("TSRS: missing virtual module")?;
+        // The virtual source is already UTF-8. Keep diagnostic spans in bytes
+        // instead of serializing source lines and rescanning for UTF-16 offsets.
+        let ctx = with_checker_lifetime(&Context::background(), CheckerLifetime::API);
+        let syntax = program.get_syntactic_diagnostics(&ctx, Some(file));
+        let semantic = program.get_semantic_diagnostics(&ctx, Some(file));
+        syntax
+            .into_iter()
+            .chain(semantic)
+            .map(|d| {
+                if d.file() != Some(file) {
                     return Err(format!(
                         "TSRS diagnostic outside virtual file: {}",
-                        d["text"]
+                        d.localize()
                     ));
                 }
-                problems.push(Problem {
-                    code: u32::try_from(number(d, "code")?).map_err(|e| e.to_string())?,
-                    start: byte_offset(self.source, number(d, "pos")?)?,
-                    end: byte_offset(self.source, number(d, "end")?)?,
-                    message: d["text"]
-                        .as_str()
-                        .ok_or("TSRS: missing diagnostic text")?
-                        .into(),
-                });
-            }
-        }
-        Ok(problems)
+                Ok(Problem {
+                    code: u32::try_from(d.code()).map_err(|e| e.to_string())?,
+                    start: d.pos().ok_or("missing diagnostic start")? as usize,
+                    end: d.end().ok_or("missing diagnostic end")? as usize,
+                    message: d.localize(),
+                })
+            })
+            .collect()
     }
 
-    /// Project the selected signature after TSRS validates the complete call.
-    pub fn call_signature(
+    /// Leave the result in this snapshot until the caller selects what crosses the boundary.
+    pub(crate) fn call_signature(
         &self,
         end: usize,
         args: &[crate::parser::ast::Arg],
-    ) -> Result<(crate::interop::TsType, ForeignType<'_>), String> {
+    ) -> Result<(Vec<crate::interop::FunctionParam>, ForeignType<'_>), String> {
         // Response handles include the syntax kind and path; requests use only
         // the node table index and snapshot-local source ID (tsrs_api_codec).
         fn request_handle(response: &str) -> Result<String, String> {
@@ -275,20 +307,6 @@ impl Snapshot<'_> {
             let index = fields.next().ok_or("missing node index")?;
             let file = fields.nth(1).ok_or("missing source ID")?;
             Ok(format!("{index}.{file}"))
-        }
-        fn find(node: &tsrs_ast::Node, end: usize, session: &Session) -> Option<String> {
-            let mut found = None;
-            node.for_each_child(&mut |child| {
-                if child.kind() == tsrs_ast::Kind::CallExpression
-                    && child.end().source_offset().map(|pos| pos as usize) == Some(end)
-                {
-                    found = session.node_handle_from(child).ok();
-                } else {
-                    found = find(&child, end, session);
-                }
-                found.is_some()
-            });
-            found
         }
         let data = self
             .session
@@ -300,8 +318,22 @@ impl Snapshot<'_> {
         let file = program
             .get_source_file(self.file.to_str().ok_or("non-UTF8 virtual file")?)
             .ok_or("missing virtual source file")?;
-        let location =
-            find(&file.as_node(), end, self.session).ok_or("missing foreign call node")?;
+        // The closing parenthesis belongs to the call, including in a chain.
+        // Descend only through containing nodes, not every preceding subtree.
+        let close = u32::try_from(end)
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .ok_or("invalid foreign call end")?;
+        let node = tsrs_ast::get_node_at_position(file, close, false);
+        if node.kind() != tsrs_ast::Kind::CallExpression
+            || node.end().source_offset() != Some(close + 1)
+        {
+            return Err("missing foreign call node".into());
+        }
+        let location = self
+            .session
+            .node_handle_from(node)
+            .map_err(|e| e.to_string())?;
         let signature = self.query(
             "getResolvedSignature",
             json!({"location":request_handle(&location)?}),
@@ -341,12 +373,7 @@ impl Snapshot<'_> {
             "getReturnTypeOfSignature",
             json!({"objectId":signature["id"]}),
         )?;
-        let returned = self.foreign(&returned)?;
-        let signature = crate::interop::TsType::Function {
-            params,
-            return_type: Box::new(returned.project()?),
-        };
-        Ok((signature, returned))
+        Ok((params, self.foreign(&returned)?))
     }
 
     pub fn type_at(&self, byte: usize) -> Result<ForeignType<'_>, String> {
@@ -422,6 +449,11 @@ impl<'s> ForeignType<'s> {
 }
 
 #[cfg(test)]
+mod capabilities;
+#[cfg(all(test, target_os = "linux"))]
+mod profile;
+
+#[cfg(test)]
 mod tests {
     use super::Project;
     use crate::interop::TsType;
@@ -481,6 +513,38 @@ mod tests {
                 assert_eq!(errors[0].code, 2322);
             }
         }
+    }
+
+    #[test]
+    fn revised_exports_follow_edits_and_retire_old_handles() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = Project::open(dir.path()).unwrap();
+        let sdk = dir.path().join("sdk.ts");
+        std::fs::write(&sdk, "export const n: number = 1;").unwrap();
+        let probe = "import { n } from './sdk'; export const value = n;";
+        let query = |project: &mut Project, source: &str| {
+            let file = dir.path().join("probe.ts");
+            let snapshot = project.snapshot(&file, source).unwrap();
+            snapshot
+                .exports(&mut Default::default(), |name| panic!("unresolved {name}"))
+                .unwrap()
+                .remove(0)
+                .ts_type
+        };
+        let first = query(&mut project, probe);
+        assert_eq!(first, crate::interop::TsType::Primitive("number".into()));
+        let old = project.current.as_ref().unwrap().id;
+        let edit = "import { n } from './sdk'; export const value = String(n);";
+        assert_eq!(
+            query(&mut project, edit),
+            crate::interop::TsType::Primitive("string".into())
+        );
+        assert!(project.session.snapshot_data(old).is_err());
+        std::fs::write(&sdk, "export const n: boolean = true;").unwrap();
+        assert_eq!(
+            query(&mut project, probe),
+            crate::interop::TsType::Primitive("boolean".into())
+        );
     }
 
     #[test]

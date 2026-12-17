@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use tower_lsp::lsp_types::{CompletionItem, CompletionItemKind, InsertTextFormat, SymbolKind, Url};
 
 use floe_core::checker::Type;
-use floe_core::interop::{DtsExport, TsType, ts_type_to_string};
+use floe_core::interop::{TsType, ts_type_to_string};
 
 use super::index::SymbolIndex;
 
@@ -234,12 +234,12 @@ pub(super) fn identifier_before_dot(source: &str, offset: usize) -> Option<&str>
 }
 
 /// Generate completions for dot-access on a variable (e.g., `row.` → row's fields).
-pub(super) fn dot_access_completions(
+pub(super) fn dot_access_completions<'a>(
     obj_name: &str,
     prefix: &str,
     type_map: &HashMap<String, String>,
     index: &SymbolIndex,
-    dts_imports: &HashMap<String, Vec<DtsExport>>,
+    imported_type: impl Fn(&str) -> Option<&'a TsType>,
 ) -> Vec<CompletionItem> {
     let mut items = Vec::new();
 
@@ -308,47 +308,31 @@ pub(super) fn dot_access_completions(
         }
     }
 
-    // Strategy 4: imported type from a .d.ts module (e.g. `Context<...>` from
-    // Hono). The obj_type's base name is looked up across every cached dts
-    // import; if one exports an interface/type-alias whose resolved shape is
-    // an `Object`, enumerate its fields. Lets `c.` pop up `env`, `req`, `res`,
-    // `json`, ... on a parameter typed as an imported generic.
-    if items.is_empty() {
-        let base = base_type_name(obj_type);
-        for exports in dts_imports.values() {
-            let Some(export) = exports.iter().find(|e| e.name == base) else {
+    // Resolve the local alias, not the first package exporting this spelling.
+    if items.is_empty()
+        && let Some(TsType::Object(fields)) = imported_type(base_type_name(obj_type))
+    {
+        for field in fields {
+            if !prefix.is_empty() && !field.name.starts_with(prefix) {
                 continue;
-            };
-            let TsType::Object(fields) = &export.ts_type else {
+            }
+            if items.iter().any(|i: &CompletionItem| i.label == field.name) {
                 continue;
+            }
+            let rendered = ts_type_to_string(&field.ty);
+            let kind = if matches!(&field.ty, TsType::Function { .. }) {
+                CompletionItemKind::METHOD
+            } else {
+                CompletionItemKind::PROPERTY
             };
-            for field in fields {
-                if !prefix.is_empty() && !field.name.starts_with(prefix) {
-                    continue;
-                }
-                if items.iter().any(|i: &CompletionItem| i.label == field.name) {
-                    continue;
-                }
-                let rendered = ts_type_to_string(&field.ty);
-                let kind = if matches!(&field.ty, TsType::Function { .. }) {
-                    CompletionItemKind::METHOD
-                } else {
-                    CompletionItemKind::PROPERTY
-                };
-                items.push(CompletionItem {
-                    label: field.name.clone(),
-                    kind: Some(kind),
-                    detail: Some(format!("(property) {}: {}", field.name, rendered)),
-                    insert_text: Some(field.name.clone()),
-                    insert_text_format: Some(InsertTextFormat::PLAIN_TEXT),
-                    ..Default::default()
-                });
-            }
-            // First matching module wins — prevents duplicate items when the
-            // same name is re-exported across related packages.
-            if !items.is_empty() {
-                break;
-            }
+            items.push(CompletionItem {
+                label: field.name.clone(),
+                kind: Some(kind),
+                detail: Some(format!("(property) {}: {}", field.name, rendered)),
+                insert_text: Some(field.name.clone()),
+                insert_text_format: Some(InsertTextFormat::PLAIN_TEXT),
+                ..Default::default()
+            });
         }
     }
 
