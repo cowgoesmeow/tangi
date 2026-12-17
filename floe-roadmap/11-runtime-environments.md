@@ -8,7 +8,7 @@ One scoped PR per numbered task, in order, against `dev`. Record the PR and loca
 
 ## First slice: task 53
 
-- [ ] **53 — Restore `if` / `else` expressions.** Accept `if`, `else if` and `else` with braced branches. Require a boolean condition, a final `else` and compatible branch results under the existing `match` rules. Keep `match` for patterns and exhaustive multi-way choices.
+- [x] **53 — Restore `if` / `else` expressions.** [#41](https://github.com/cowgoesmeow/privfloe/pull/41) · 325 Rust tests, 73 grammar cases, eight conditional protocol tests, Clippy, portable core and three example builds passed. Two existing Node declaration assertions also fail on `.4` (TS2580 vs TS2591); resolve under task 57.
 
 ```floe
 let label = if age < 13 {

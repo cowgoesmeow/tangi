@@ -3,7 +3,7 @@
 from .conftest import URI, completion_labels, open_doc
 from . import fixtures as F
 
-KEYWORDS = ["fn", "const", "type", "match", "import", "export"]
+KEYWORDS = ["fn", "const", "type", "match", "if", "else", "import", "export"]
 
 DOT_ACCESS_SOURCE = 'type User = { name: string, age: number }\nlet u = User { name: "a", age: 1 }\nlet n = u.\n'
 

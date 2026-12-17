@@ -4,6 +4,24 @@ title: Pattern Matching
 
 The `match` expression lets you branch on the shape of data. The compiler ensures every case is handled.
 
+## Boolean Choices with `if`
+
+Use `if` / `else` for boolean choices, and `match` for patterns and exhaustive multi-way choices:
+
+```floe
+let label = if age < 13 {
+  "child"
+} else if age < 18 {
+  "teen"
+} else {
+  "adult"
+}
+```
+
+`if` is an expression: each branch returns its last expression. Every condition must be `boolean`, every branch must be braced, and a final `else` is required. Branch results must be compatible, using the same rules as `match`.
+
+The condition is evaluated once, and only the selected branch runs. Bindings inside a branch stay local to that branch. You can nest `if` expressions, pass them as arguments, or use them in JSX.
+
 ## Basic Match
 
 ```floe

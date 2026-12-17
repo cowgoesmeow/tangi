@@ -279,6 +279,11 @@ impl<'src> CstParser<'src> {
             }
 
             Some(TokenKind::Match) => self.parse_match_expr(),
+            Some(TokenKind::If) => self.parse_if_expr(),
+            Some(TokenKind::Else) => {
+                self.error("unexpected `else` without a matching `if`");
+                self.bump();
+            }
             Some(TokenKind::Collect) if self.peek_is(&TokenKind::LeftBrace) => {
                 self.builder.start_node(SyntaxKind::COLLECT_EXPR.into());
                 self.bump(); // collect
@@ -681,17 +686,51 @@ impl<'src> CstParser<'src> {
         self.builder.finish_node();
     }
 
+    fn parse_if_expr(&mut self) {
+        self.builder.start_node(SyntaxKind::IF_EXPR.into());
+        self.bump();
+        self.eat_trivia();
+        if self.at(&TokenKind::LeftBrace) || self.at_end() {
+            self.error("expected a condition after `if`");
+        } else {
+            self.parse_before_block();
+        }
+        if self.at(&TokenKind::LeftBrace) {
+            self.parse_block_expr();
+            self.eat_trivia();
+        } else {
+            self.error("expected `{` after the `if` condition");
+        }
+        if self.at(&TokenKind::Else) {
+            self.bump();
+            self.eat_trivia();
+            match self.current_kind() {
+                Some(TokenKind::If) => self.nested(Self::parse_if_expr),
+                Some(TokenKind::LeftBrace) => self.parse_block_expr(),
+                _ => self.error("expected `if` or `{` after `else`"),
+            }
+        } else {
+            self.error("expected `else` after the `if` branch");
+        }
+        self.builder.finish_node();
+    }
+
+    // The following brace starts the branch, not a record constructor.
+    fn parse_before_block(&mut self) {
+        let prev = self.no_struct_literal;
+        self.no_struct_literal = true;
+        self.parse_expr();
+        self.no_struct_literal = prev;
+        self.eat_trivia();
+    }
+
     // ── Match Expression ─────────────────────────────────────────
 
     fn parse_match_expr(&mut self) {
         self.builder.start_node(SyntaxKind::MATCH_EXPR.into());
         self.expect(&TokenKind::Match);
         self.eat_trivia();
-        let prev = self.no_struct_literal;
-        self.no_struct_literal = true;
-        self.parse_expr();
-        self.no_struct_literal = prev;
-        self.eat_trivia();
+        self.parse_before_block();
         self.expect(&TokenKind::LeftBrace);
         self.eat_trivia();
 

@@ -276,8 +276,8 @@ word may also name a **value**.
 | Role | Words | May name a value |
 |---|---|---|
 | Binding | `type`, `opaque`, `trusted`, `collect`, `parse`, `mock`, `todo`, `unreachable`, `clear`, `unchanged` | Yes |
-| Property only | `for`, `const`, `class`, `throw`, `null`, `undefined`, `any`, `as`, `enum`, `void`, `function`, `if`, `else`, `return` | No: JavaScript reserves it |
-| Keyword | `let`, `fn`, `match`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Floe reserves it |
+| Property only | `for`, `const`, `class`, `throw`, `null`, `undefined`, `any`, `as`, `enum`, `void`, `function`, `return` | No: JavaScript reserves it |
+| Keyword | `let`, `fn`, `if`, `else`, `match`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Floe reserves it |
 
 `true` and `false` are the one exception. Floe reads them as literals, not as
 words, so `{ true: 1 }` is legal JavaScript and is not legal Floe.
