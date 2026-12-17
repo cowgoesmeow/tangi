@@ -1,4 +1,4 @@
-import { loadModule, findProjectRoot, type FloeOptions } from "@floeorg/core";
+import { createModuleHost, findProjectRoot, type FloeOptions } from "@floeorg/core";
 import { existsSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import type { Plugin } from "rolldown";
@@ -7,10 +7,12 @@ export type { FloeOptions };
 
 /** Compile Floe imports with Rolldown or tsdown, preserving native TSX lowering. */
 export default function floe(options: FloeOptions = {}): Plugin {
+  const { loadModule, close } = createModuleHost();
   const roots = new Map<string, string>();
   const resolutions = new Map<string, Record<string, string>>();
   return {
     name: "floe",
+    closeBundle: close,
     buildStart() {
       roots.clear();
     },

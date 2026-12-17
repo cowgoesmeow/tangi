@@ -1,5 +1,5 @@
 import {
-  loadModule,
+  createModuleHost,
   findProjectRoot,
   resolveFloeFile,
   type FloeOptions,
@@ -35,6 +35,8 @@ export default function floe(options: FloeOptions = {}): Plugin {
   return {
     name: "floe",
     setup(build) {
+      const { loadModule, close } = createModuleHost();
+      build.onDispose(close);
       const resolutions = new Map<string, Record<string, string>>();
       build.onStart(() => { resolutions.clear(); });
       build.onResolve({ filter: /.*/ }, (args) => {
