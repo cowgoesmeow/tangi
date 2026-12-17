@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Private fork release `0.3.0-privfloe.6`
 
 - Use `floe.config.fl` with the built-in `defineConfig` helper instead of `floe.jsonc` if you prefer Floe syntax. If both files exist in the same directory, Floe uses the native file and warns that it ignored `floe.jsonc`. No application code runs during discovery.
-- Create a runtime config with `floe config init` or `floe config init --jsonc`. Check it with `floe config validate` and inspect resolved settings with `floe config show`.
+- Create a runtime config with `floe config init` or `floe config init --jsonc`. Both accept `--runtime` and default to `es`. Check it with `floe config validate` and inspect resolved settings with `floe config show`.
 - The language server suggests Floe keywords, import paths and attributes while editing incomplete code. Restart the editor's `floe lsp` process after upgrading the CLI.
 
 ### Private fork release `0.3.0-privfloe.5`

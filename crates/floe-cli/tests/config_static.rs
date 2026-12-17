@@ -42,6 +42,41 @@ fn init_creates_one_valid_portable_config_and_never_overwrites() {
 }
 
 #[test]
+fn init_selects_the_requested_runtime_in_either_format() {
+    for runtime in ["es", "browser", "node", "bun", "worker"] {
+        for jsonc in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut args = vec!["config", "init", "--runtime", runtime];
+            if jsonc {
+                args.push("--jsonc");
+            }
+            run(tmp.path(), &args, true);
+            let shown = run(tmp.path(), &["config", "show"], true);
+            let file = if jsonc {
+                "floe.jsonc"
+            } else {
+                "floe.config.fl"
+            };
+            assert!(shown.contains(file), "{shown}");
+            assert!(shown.contains(&format!("Runtime: {runtime}\n")), "{shown}");
+        }
+    }
+}
+
+#[test]
+fn invalid_or_missing_runtime_leaves_no_config_behind() {
+    let tmp = tempfile::tempdir().unwrap();
+    for args in [
+        &["config", "init", "--runtime", "deno"][..],
+        &["config", "init", "--jsonc", "--runtime"][..],
+    ] {
+        assert!(run(tmp.path(), args, false).contains("--runtime"));
+        assert!(!tmp.path().join("floe.config.fl").exists());
+        assert!(!tmp.path().join("floe.jsonc").exists());
+    }
+}
+
+#[test]
 fn show_resolves_all_targets_and_validate_checks_inherited_files() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
