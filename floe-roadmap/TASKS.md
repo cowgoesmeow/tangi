@@ -1,12 +1,12 @@
 # Release tasks
 
-[Roadmap and merge policy](README.md) · [Previous release](https://github.com/cowgoesmeow/privfloe/tree/v0.4.0-privfloe.3/floe-roadmap/TASKS.md)
+[Roadmap and merge policy](README.md) · [Previous release](https://github.com/cowgoesmeow/privfloe/tree/v0.5.0-privfloe.1/floe-roadmap/TASKS.md)
 
-## 0.5.0-privfloe.1 — [draft #73](https://github.com/cowgoesmeow/privfloe/pull/73)
+## [0.6.0-privfloe.1](https://github.com/cowgoesmeow/privfloe/pull/83) — compiler correctness and production readiness
 
-- [x] 8. **Incremental watch** [#78](https://github.com/cowgoesmeow/privfloe/pull/78). Reuse unaffected modules. Compare clean and watched results after interface changes, deletions, atomic saves, config changes and recovery.
-- [x] 9. **Bundler compiler reuse** [#77](https://github.com/cowgoesmeow/privfloe/pull/77). Measure startup, coalesce requests and reuse compiler processes. Isolate roots and targets; test rejected edits and invalidation.
-- [x] 10. **Editor scheduling** [#79](https://github.com/cowgoesmeow/privfloe/pull/79). Isolate unrelated projects, reject stale diagnostics during rapid edits and dependency rechecks, and compare [p95 latency](BASELINE.md).
-- [x] 11. **Editor recovery** [#74](https://github.com/cowgoesmeow/privfloe/pull/74). Recover symbols and CLI-equivalent diagnostics in one parse. Retain hover and completion while typing incomplete expressions.
-- [x] 12. **Dependency notifications** [#76](https://github.com/cowgoesmeow/privfloe/pull/76). Exercise declaration, manifest, config and lockfile changes from Neovim. Test rejected registration and recovery over JSON-RPC.
-- [x] 13. **Playground** [#75](https://github.com/cowgoesmeow/privfloe/pull/75). Share one WASM build between local and site playgrounds. Verify valid input, diagnostics, recovery and missing-asset messaging in Chrome.
+- [x] 14. [Strict generated TypeScript](https://github.com/cowgoesmeow/privfloe/pull/85). Check fresh bodies even when project options weaken strictness or exclude generated files.
+- [x] 15. [Incremental watch emission](https://github.com/cowgoesmeow/privfloe/pull/84). Reuse unaffected TS and JS output; compare against clean builds after edits, errors and deletions.
+- [x] 16. [Diagnostic UX](https://github.com/cowgoesmeow/privfloe/pull/87). Highlight the mismatched value and show expected and actual types with contextual help in the CLI and editor.
+- [x] 17. [Editor overhead](https://github.com/cowgoesmeow/privfloe/pull/86). Share document text and convert batches of diagnostic ranges in source order without losing Unicode positions.
+- [x] 18. [npm compatibility](https://github.com/cowgoesmeow/privfloe/pull/88). Check Valibot schemas and date-fns subpaths against real declarations, runtime behavior and invalid calls.
+- [x] 19. [Regression budgets](https://github.com/cowgoesmeow/privfloe/pull/89). Enforce paired compiler and editor comparisons with [tested thresholds](BASELINE.md#release-budgets).

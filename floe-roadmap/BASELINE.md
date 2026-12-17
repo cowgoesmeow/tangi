@@ -10,7 +10,31 @@ FLOE=/absolute/path/to/candidate/floe bun run bench:local > /tmp/candidate.json
 
 The fixture has 1, 10 or 50 independent files, each exporting a numeric function and testing it once. Setup is outside the timings. Cold check is the first process for each fixture, not a flushed OS cache. Warm check, build and test each start a new process per sample. The harness verifies output and test counts. Five rounds by default; set `FLOE_PERF_ROUNDS=30` for longer comparisons. The JSON includes raw samples and nearest-rank p95. With five samples, p95 is the maximum, not a reliable tail estimate.
 
-## Developer feedback: 0.5.0-privfloe.1 candidate
+## Release budgets
+
+Run `bun run verify:performance /absolute/path/to/previous/floe /absolute/path/to/candidate/floe` on an idle Linux host. Six paired rounds alternate the order of the binaries. The gate checks a cold module build, a 25-file check, emitted runtime, local and TypeScript-backed edits, hover and server peak RSS. Missing or invalid observations fail the run.
+
+A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
+
+## Compiler correctness: 0.6.0-privfloe.1 candidate
+
+Linux x64, Bun 1.4.5, optimized release binaries on the same host. All seven release budgets passed. Times in milliseconds; memory in KiB.
+
+| Workload | 0.5.0-privfloe.1 median | Candidate median | Previous p95 | Candidate p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Cold build | 21.31 | 21.14 | 22.74 | 23.60 |
+| Check 25 files | 23.48 | 24.19 | 26.15 | 26.77 |
+| 250k emitted calls | 0.84 | 0.63 | 1.22 | 1.16 |
+| Warm edit | 17.96 | 17.63 | 20.95 | 20.74 |
+| Edit with TypeScript import | 18.83 | 18.52 | 20.14 | 22.38 |
+| Hover | 0.176 | 0.160 | 0.732 | 0.648 |
+| Language server peak RSS | 88,828 | 91,222 | — | — |
+
+The small isolated editor fixture was sensitive to scheduling. The default five-round `bench:local` run showed slower error publication (0.32 → 0.68 ms) and clearing (0.34 → 0.62 ms). To separate that result from core selection, the LSP portion ran four times per binary, alternating pair order, with `taskset -c 0-5` and 20 rounds per run. Across 160 observations of each kind, median error publication went from 0.267 to 0.224 ms and clearing from 0.315 to 0.229 ms. Error publication p95 rose from 1.10 to 1.46 ms. Peak RSS on this smaller fixture fell from 18,194 to 17,778 KiB (median of four processes). These results do not establish a uniform latency or memory improvement.
+
+Editing one of 16 independent modules left untouched output timestamps unchanged. Five edits after warmup measured 46.09 → 46.16 ms for TypeScript and 49.68 → 49.79 ms for JavaScript, including file notification and debounce. The watch benefit here is avoiding unnecessary emission, not a measurable wall-clock speedup.
+
+## Developer feedback: 0.5.0-privfloe.1
 
 Linux x64, Bun 1.4.5, five rounds per optimized binary on the same host. Times in milliseconds. Each concurrent pair submits a 300-declaration document in a separate project first, then times the small foreground document until matching versioned diagnostics arrive. Both publications must complete before the next pair.
 

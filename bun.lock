@@ -129,7 +129,7 @@
     },
     "integrations/bun-plugin": {
       "name": "@floeorg/bun-plugin",
-      "version": "0.5.0-privfloe.1",
+      "version": "0.6.0-privfloe.1",
       "dependencies": {
         "@floeorg/core": "workspace:*",
       },
@@ -140,7 +140,7 @@
     },
     "integrations/core": {
       "name": "@floeorg/core",
-      "version": "0.5.0-privfloe.1",
+      "version": "0.6.0-privfloe.1",
       "devDependencies": {
         "@types/node": "^25.9.5",
         "typescript": "^6.0.3",
@@ -148,7 +148,7 @@
     },
     "integrations/esbuild-plugin": {
       "name": "@floeorg/esbuild-plugin",
-      "version": "0.5.0-privfloe.1",
+      "version": "0.6.0-privfloe.1",
       "dependencies": {
         "@floeorg/core": "workspace:*",
       },
@@ -186,7 +186,7 @@
     },
     "integrations/rolldown-plugin": {
       "name": "@floeorg/rolldown-plugin",
-      "version": "0.5.0-privfloe.1",
+      "version": "0.6.0-privfloe.1",
       "dependencies": {
         "@floeorg/core": "workspace:*",
       },
@@ -202,7 +202,7 @@
     },
     "integrations/vite-plugin": {
       "name": "@floeorg/vite-plugin",
-      "version": "0.5.0-privfloe.1",
+      "version": "0.6.0-privfloe.1",
       "dependencies": {
         "@floeorg/core": "workspace:*",
       },
