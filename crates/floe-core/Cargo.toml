@@ -25,6 +25,7 @@ tsrs_project = { version = "=7.1.0-rc.1", optional = true }
 tsrs_tsoptions = { version = "=7.1.0-rc.1", optional = true }
 ariadne.workspace = true
 bincode = { version = "2", features = ["serde"] }
+globset = "0.4"
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
 oxc_ast_visit.workspace = true
@@ -35,7 +36,7 @@ oxc_parser.workspace = true
 oxc_span.workspace = true
 rowan.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
 tsrs_api = { version = "=7.1.0-rc.1", optional = true }
 tsrs_vfs = { version = "=7.1.0-rc.1", optional = true }
 xxhash-rust = { version = "0.8.15", features = ["xxh3"] }

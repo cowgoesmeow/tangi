@@ -335,10 +335,10 @@ impl Formatter<'_> {
     }
 
     /// Heuristic: an expression child is multiline if it contains a match,
-    /// a block, or a nested JSX element with multiline props.
+    /// conditional, block, or a nested JSX element with multiline props.
     fn jsx_expr_is_multiline_node(&self, node: &SyntaxNode) -> bool {
         node.descendants().any(|d| match d.kind() {
-            SyntaxKind::MATCH_EXPR | SyntaxKind::BLOCK_EXPR => true,
+            SyntaxKind::MATCH_EXPR | SyntaxKind::IF_EXPR | SyntaxKind::BLOCK_EXPR => true,
             SyntaxKind::JSX_ELEMENT => self.jsx_has_multiline_props(&d),
             _ => false,
         })

@@ -325,6 +325,21 @@ def test_workspace_alias_config_changes_and_deletion_recheck_importer(lsp, tmp_p
     assert not errors(lsp, main)
 
 
+def test_jsonc_changes_recheck_shared_buffers_without_cross_target_leaks(lsp, tmp_path):
+    base = tmp_path / "base.jsonc"
+    base.write_text('{"environments":{"web":"browser","lib":"es"}}')
+    (tmp_path / "floe.jsonc").write_text('{\n// Inherit the targets.\n"extends":"./base.jsonc",\n}')
+    source = "export let title() -> string = { document.title }"
+    web = (tmp_path / "title.web.fl").as_uri()
+    shared = (tmp_path / "title.fl").as_uri()
+    assert not open_and_diagnose(lsp, web, source).errors
+    diagnostics = open_and_diagnose(lsp, shared, source).errors
+    assert any("lib" in d["message"] and "document" in d["message"] for d in diagnostics)
+    base.write_text('{"environments":{"web":"browser","lib":"browser"}}')
+    watched(lsp, base)
+    assert not errors(lsp, shared)
+
+
 def test_workspace_watch_registration_includes_sibling_packages(request, tmp_path):
     app, _, _ = workspace_package(tmp_path)
     client = LspClient(request.config.getoption("--floe-bin"))
@@ -346,6 +361,7 @@ def test_workspace_watch_registration_includes_sibling_packages(request, tmp_pat
             isinstance(watcher["globPattern"], dict)
             and watcher["globPattern"]["baseUri"] == tmp_path.as_uri()
             and "fl" in watcher["globPattern"]["pattern"]
+            and "jsonc" in watcher["globPattern"]["pattern"]
             for watcher in watchers
         ), watchers
     finally:

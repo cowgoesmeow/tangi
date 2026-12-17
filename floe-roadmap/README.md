@@ -1,4 +1,6 @@
-**Current roadmap: [Phase 10 — One TypeScript semantic service (tasks 41–52)](10-semantic-interop.md)**
+**Current roadmap: [Phase 11 — Conditional expressions and runtime environments](11-runtime-environments.md)** · Tasks 53–63 for `.5`, followed by execution contexts in tasks 64–72.
+
+[Completed Phase 10 — One TypeScript semantic service (tasks 41–52)](10-semantic-interop.md)
 
 # Phase 9 — Floe in TypeScript projects
 

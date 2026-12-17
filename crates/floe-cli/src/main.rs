@@ -1,5 +1,6 @@
 mod doctor;
 mod emit;
+mod env;
 mod project;
 mod publish;
 mod scaffold;
@@ -91,6 +92,12 @@ enum Command {
         /// Resolve linked sources in the emitted module for runtimes without resolver hooks
         #[arg(long, requires = "module_json")]
         resolve_imports: bool,
+        /// Select the runtime for a bundler request
+        #[arg(long, requires = "module_json")]
+        platform: Option<emit::Platform>,
+        /// Select a named environment from floe.config.fl or floe.jsonc
+        #[arg(long, requires = "module_json")]
+        environment: Option<String>,
         /// Emit bundler TypeScript or ESM with declarations and source maps
         #[arg(long, value_enum)]
         emit: Option<Emit>,
@@ -149,6 +156,14 @@ enum Command {
     },
     /// Explain package settings and check integrations and imports without writing
     Doctor,
+    /// Create, validate or inspect runtime configuration
+    #[command(subcommand)]
+    Config(env::ConfigCommand),
+    /// Explain active runtime environments and the rule selecting them
+    Env {
+        /// File or directory to explain (defaults to current directory)
+        path: Option<PathBuf>,
+    },
     /// Format .fl files
     Fmt {
         /// File or directory to format (default: package sources)
@@ -172,6 +187,8 @@ fn main() -> Result<()> {
             emit_stdout,
             module_json,
             resolve_imports,
+            platform,
+            environment,
             emit,
             backend: _,
         } => {
@@ -179,6 +196,8 @@ fn main() -> Result<()> {
                 return cmd_module(
                     path.as_deref().context("--module-json requires a file")?,
                     resolve_imports,
+                    platform,
+                    environment.as_deref(),
                 );
             }
             let stdin = path.as_deref() == Some(Path::new("-"));
@@ -205,6 +224,8 @@ fn main() -> Result<()> {
             }
         }
         Command::Doctor => doctor::run(),
+        Command::Config(command) => command.run(),
+        Command::Env { path } => env::run(path.as_deref()),
         Command::Test { path } => cmd_test(&Project::resolve(path, None, None)?),
         Command::Fmt { path, check } => match path {
             Some(path) => cmd_fmt(&path, false, check),
@@ -249,8 +270,10 @@ fn compile_checked(
 }
 
 fn check_output(path: &Path, output: CompiledFile) -> Result<CompiledFile> {
-    if output.has_errors() {
+    if !output.diagnostics.is_empty() {
         report_diagnostics(&path.to_string_lossy(), &output.source, &output.diagnostics);
+    }
+    if output.has_errors() {
         bail!("compilation failed for {}", path.display());
     }
     Ok(output)
@@ -258,7 +281,16 @@ fn check_output(path: &Path, output: CompiledFile) -> Result<CompiledFile> {
 
 // ── Build (file -> stdout) ────────────────────────────────────────
 
-fn cmd_module(path: &Path, resolve_imports: bool) -> Result<()> {
+fn cmd_module(
+    path: &Path,
+    resolve_imports: bool,
+    platform: Option<emit::Platform>,
+    environment: Option<&str>,
+) -> Result<()> {
+    if floe_core::environment::is_config_file(path) {
+        validate_config_file(path)?;
+        bail!("environment configuration is not an executable module");
+    }
     let root = current_working_dir()?;
     let path = path.canonicalize()?;
     // A module request is read-only. Vite may load sibling sources but not
@@ -269,14 +301,29 @@ fn cmd_module(path: &Path, resolve_imports: bool) -> Result<()> {
         let workspace = scaffold::workspace(member.parent().context("missing package directory")?)?;
         source_relative_to_cwd(&root, workspace)?;
     }
-    let compiler = PackageCompiler::new(source_project(&path));
+    let compiler = package_compiler(source_project(&path));
+    let target = emit::module_target(&compiler, &path, platform, environment)?;
+    let conditions = target
+        .map(floe_core::environment::Environment::effective_conditions)
+        .unwrap_or_default();
+    let environment = target.map(|env| env.name.clone());
+    let compiler = match &environment {
+        Some(name) => compiler.with_emit_target(name.clone()),
+        None => compiler,
+    };
     let mut module = compile_checked(&compiler, &path, read_fl_file(&path)?)?;
     module
         .dependencies
         .extend(floe_core::resolve::project_inputs(
             path.parent().context("missing source directory")?,
         ));
-    let resolutions = emit::bundler_imports(&path, &mut module.code, &compiler, resolve_imports)?;
+    let resolutions = emit::bundler_imports(
+        &path,
+        &mut module.code,
+        &compiler,
+        &conditions,
+        resolve_imports,
+    )?;
     let mut dependencies: Vec<_> = module.dependencies.into_iter().collect();
     dependencies.sort_unstable();
     serde_json::to_writer(
@@ -284,6 +331,7 @@ fn cmd_module(path: &Path, resolve_imports: bool) -> Result<()> {
         &serde_json::json!({
             "version": 1,
             "source": path,
+            "environment": environment,
             "code": module.code,
             "dependencies": dependencies,
             "resolutions": resolutions,
@@ -293,7 +341,10 @@ fn cmd_module(path: &Path, resolve_imports: bool) -> Result<()> {
 }
 
 fn cmd_build_file_stdout(path: &Path) -> Result<()> {
-    let compiler = PackageCompiler::new(source_project(path));
+    if floe_core::environment::is_config_file(path) {
+        return validate_config_file(path);
+    }
+    let compiler = package_compiler(source_project(path));
     let output = compile_checked(&compiler, path, read_fl_file(path)?)?;
 
     let cwd = current_working_dir()?;
@@ -327,7 +378,12 @@ fn cmd_build_stdin() -> Result<()> {
     let filename = std::env::var("FLOE_FILENAME").unwrap_or_else(|_| "<stdin>".to_string());
     let file_path = Path::new(&filename);
 
-    let compiler = PackageCompiler::new(source_project(file_path));
+    if floe_core::environment::is_config_file(file_path) {
+        env::warn_if_shadowed(file_path);
+        return floe_core::environment::validate_source(file_path, &source)
+            .map_err(anyhow::Error::msg);
+    }
+    let compiler = package_compiler(source_project(file_path));
     let output = compile_checked(&compiler, file_path, source)?;
     print!("{}", output.code);
 
@@ -354,6 +410,14 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
 
     for file in &files {
         let canonical = file.canonicalize()?;
+        if floe_core::environment::is_config_file(file) {
+            let compiler = package(&mut compilers, &canonical, &mut inputs, false)?;
+            compiler.config().map_err(|error| anyhow!("{error}"))?;
+            if let Some(inputs) = &mut inputs {
+                inputs.observe(&floe_core::environment::inputs(file))?;
+            }
+            continue;
+        }
         source_relative_to_cwd(&canonical, cwd)?;
         let compiler = package(&mut compilers, &canonical, &mut inputs, false)?;
         let output = compiler.compile_file(file, read_fl_file(file)?);
@@ -374,9 +438,10 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
     }
     let source = path.canonicalize()?;
     let scope = source_relative_to_cwd(&source, cwd)?;
+    let compiled = pending.len();
     let artifacts = emit::artifacts(cwd, pending, project.emit, &project.prefix)?;
     publish::publish_excluding(&project.output, scope, artifacts, &skipped, &project.prefix)?;
-    println!("\n{} file(s) compiled successfully", files.len());
+    println!("\n{compiled} file(s) compiled successfully");
     Ok(())
 }
 
@@ -393,6 +458,14 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
 
     for file in &files {
         let compiler = package(&mut compilers, file, &mut inputs, cache)?;
+        if floe_core::environment::is_config_file(file) {
+            compiler.config().map_err(|error| anyhow!("{error}"))?;
+            if let Some(inputs) = &mut inputs {
+                inputs.observe(&floe_core::environment::inputs(file))?;
+            }
+            checked += 1;
+            continue;
+        }
         let source = read_fl_file(file)?;
         let filename = file.to_string_lossy();
         let diagnostics = if let Some(inputs) = &mut inputs {
@@ -432,6 +505,10 @@ fn cmd_test(project: &Project) -> Result<()> {
     let mut test_files = Vec::new();
     for file in &files {
         let source = read_fl_file(file)?;
+        if floe_core::environment::is_config_file(file) {
+            validate_config_file(file)?;
+            continue;
+        }
 
         // Quick check: does the file contain "test " keyword?
         if source.contains("test ") {
@@ -468,7 +545,7 @@ fn cmd_test(project: &Project) -> Result<()> {
     let mut errors = 0;
 
     for (file, source, filename, program) in &mut test_files {
-        let compiler = PackageCompiler::new(source_project(file));
+        let compiler = package_compiler(source_project(file));
         let pass = compiler.analyse_parsed(file, source, program.clone(), |_| None);
         let analysed = pass.analysed;
         if has_errors(&analysed.diagnostics) {
@@ -523,6 +600,9 @@ fn cmd_fmt(path: &Path, implicit: bool, check_only: bool) -> Result<()> {
     let mut skipped = 0;
 
     for file in &files {
+        if floe_core::environment::is_config_file(file) {
+            validate_config_file(file)?;
+        }
         let source = read_fl_file(file)?;
 
         let Some(result) = floe_core::formatter::format(&source) else {
@@ -582,7 +662,7 @@ fn package<'a>(
             if let Some(inputs) = inputs {
                 inputs.observe(&floe_core::resolve::project_inputs(root))?;
             }
-            let mut compiler = PackageCompiler::new(root.clone()).in_revision();
+            let mut compiler = package_compiler(root.clone()).in_revision();
             if cache {
                 compiler = compiler.with_cache(root.join(".floe/cache"));
             }
@@ -596,6 +676,21 @@ fn package<'a>(
 /// Read a .fl source file with error context.
 fn read_fl_file(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))
+}
+
+fn package_compiler(root: PathBuf) -> PackageCompiler {
+    let compiler = PackageCompiler::new(root);
+    if let Ok(Some(config)) = compiler.config() {
+        env::warn_if_shadowed(&config.path);
+    }
+    compiler
+}
+
+fn validate_config_file(path: &Path) -> Result<()> {
+    if let Some(config) = floe_core::environment::Config::load(path).map_err(anyhow::Error::msg)? {
+        env::warn_if_shadowed(&config.path);
+    }
+    Ok(())
 }
 
 // ── File Discovery ───────────────────────────────────────────────

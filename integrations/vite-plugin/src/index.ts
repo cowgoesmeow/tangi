@@ -6,6 +6,26 @@ import * as vite from "vite";
 
 export type { FloeOptions };
 
+export interface ViteFloeOptions extends FloeOptions {
+  /** Map Vite environment names to configured Floe environments. */
+  environments?: Record<string, string>;
+}
+
+interface EnvironmentContext {
+  environment?: { name: string; config: { consumer?: string }; moduleGraph: ModuleGraph };
+}
+
+interface ModuleGraph {
+  getModulesByFile(file: string): Set<vite.EnvironmentModuleNode> | undefined;
+  invalidateModule(module: vite.EnvironmentModuleNode): void;
+}
+
+interface EnvironmentState {
+  dependencies: Map<string, Set<string>>;
+  resolutions: Map<string, Record<string, string>>;
+  failed: Set<string>;
+}
+
 function sourceFile(id: string): string | undefined {
   const [filename, query] = id.split("?", 2);
   if (!filename.endsWith(".fl")) return;
@@ -29,18 +49,54 @@ function linked(source: string, importer: string): boolean {
 }
 
 /** Compile Floe modules on demand, using Vite's root rather than process.cwd(). */
-export default function floe(options: FloeOptions = {}): vite.Plugin {
+export default function floe(options: ViteFloeOptions = {}): vite.Plugin {
   let projectRoot: string;
   let resolveLinked: ReturnType<vite.ResolvedConfig["createResolver"]>;
-  const dependencies = new Map<string, Set<string>>();
-  const resolutions = new Map<string, Record<string, string>>();
-  const failed = new Set<string>();
+  const states = new Map<string, EnvironmentState>();
+  const environment = (context: unknown, ssr = false) => {
+    const current = (context as EnvironmentContext).environment;
+    return {
+      name: current?.name ?? (ssr ? "ssr" : "client"),
+      platform: (ssr || current?.config.consumer === "server" ? "ssr" : "client") as "ssr" | "client",
+    };
+  };
+  let watcher: vite.ViteDevServer["watcher"] | undefined;
+  const stateFor = (name: string) => {
+    let state = states.get(name);
+    if (!state) {
+      state = { dependencies: new Map(), resolutions: new Map(), failed: new Set() };
+      states.set(name, state);
+    }
+    return state;
+  };
+  const invalidate = <Module>(state: EnvironmentState, file: string, graph: {
+    getModulesByFile(file: string): Set<Module> | undefined;
+    invalidateModule(module: Module): void;
+  }, affected: Set<Module>) => {
+    const invalidateFile = (filename: string) => {
+      for (const module of graph.getModulesByFile(filename) ?? []) {
+        graph.invalidateModule(module);
+        affected.add(module);
+      }
+    };
+    for (const [filename, files] of state.dependencies) {
+      if (filename === file || files.has(file)) invalidateFile(filename);
+    }
+    // Failed first loads have no dependency metadata; retry on any watched edit.
+    for (const filename of state.failed) invalidateFile(filename);
+  };
 
   return {
     name: "@floeorg/vite-plugin",
     enforce: "pre",
 
+    configureServer(server) {
+      watcher = server.watcher;
+    },
+
     configResolved(config) {
+      // The same plugin instance can be reused for a build after dev closes.
+      watcher = undefined;
       resolveLinked = config.createResolver({ conditions: ["floe", ...config.resolve.conditions] });
       projectRoot = options.root
         ? resolve(config.root, options.root)
@@ -53,15 +109,21 @@ export default function floe(options: FloeOptions = {}): vite.Plugin {
     },
 
     buildStart() {
-      dependencies.clear();
-      resolutions.clear();
-      failed.clear();
+      if (!(this as unknown as EnvironmentContext).environment) {
+        states.clear();
+        return;
+      }
+      const state = stateFor(environment(this).name);
+      state.dependencies.clear();
+      state.resolutions.clear();
+      state.failed.clear();
     },
 
-    async resolveId(source, importer) {
+    async resolveId(source, importer, resolveOptions) {
       if (!importer) return null;
       const filename = sourceFile(importer);
       if (!filename) return linked(source, importer) ? resolveLinked(source, importer) : null;
+      const { resolutions } = stateFor(environment(this, resolveOptions?.ssr).name);
       if (!Object.hasOwn(resolutions.get(filename) ?? {}, source)) return null;
       const target = resolutions.get(filename)?.[source];
       if (!target) return null;
@@ -70,18 +132,26 @@ export default function floe(options: FloeOptions = {}): vite.Plugin {
       return this.resolve(target, importer, { skipSelf: true });
     },
 
-    async load(id) {
+    async load(id, loadOptions) {
       const filename = sourceFile(id);
       if (!filename) return null;
+      const target = environment(this, loadOptions?.ssr);
+      const { dependencies, resolutions, failed } = stateFor(target.name);
       // Failed first loads have no compiler metadata yet, but their source must
       // remain watched so fixing a diagnostic can recover without a restart.
       this.addWatchFile(filename);
       try {
-        const compiled = await compileModule(filename, projectRoot, { ...options, root: projectRoot });
+        const compiled = await compileModule(filename, projectRoot, {
+          ...options, root: projectRoot, platform: target.platform,
+          environment: options.environments?.[target.name],
+        });
         const files = new Set(compiled.dependencies);
         resolutions.set(filename, compiled.resolutions);
         dependencies.set(filename, files);
-        for (const dependency of files) this.addWatchFile(dependency);
+        // In dev, addWatchFile also creates import-analysis edges. Discovery
+        // candidates (e.g. src/floe.jsonc) may not exist and are not modules.
+        if (watcher) watcher.add(compiled.dependencies);
+        else for (const dependency of files) this.addWatchFile(dependency);
         failed.delete(filename);
         // Keep compilation and TSX lowering in separate hooks so Vite composes
         // the compiler's Floe map with the transformer's JavaScript map.
@@ -96,9 +166,10 @@ export default function floe(options: FloeOptions = {}): vite.Plugin {
       }
     },
 
-    async transform(code, id) {
+    async transform(code, id, transformOptions) {
       const filename = sourceFile(id);
       if (!filename) return null;
+      const { failed } = stateFor(environment(this, transformOptions?.ssr).name);
       try {
         const result = await transformTsx(code, filename);
         // Vite 8 must not infer the output language from the .fl extension.
@@ -112,23 +183,20 @@ export default function floe(options: FloeOptions = {}): vite.Plugin {
       }
     },
 
-    handleHotUpdate({ file, modules, server }) {
+    hotUpdate({ file, modules }) {
+      const current = (this as unknown as EnvironmentContext).environment!;
       const affected = new Set(modules);
-      for (const [filename, files] of dependencies) {
-        if (filename !== file && !files.has(file)) continue;
-        for (const module of server.moduleGraph.getModulesByFile(filename) ?? []) {
-          affected.add(module);
-          server.moduleGraph.invalidateModule(module);
-        }
-      }
-      // A first-load failure cannot report dependencies. Retry it on the next
-      // watched edit rather than caching the failure until the source changes.
-      for (const filename of failed) {
-        for (const module of server.moduleGraph.getModulesByFile(filename) ?? []) {
-          server.moduleGraph.invalidateModule(module);
-          affected.add(module);
-        }
-      }
+      invalidate(stateFor(current.name), file, current.moduleGraph, affected);
+      return [...affected];
+    },
+
+    handleHotUpdate({ file, modules, server }) {
+      // Vite 6+ invokes hotUpdate separately for each environment. Its legacy
+      // hook is client-only and must not invalidate another environment's graph.
+      if (Reflect.has(server, "environments")) return;
+      const affected = new Set(modules);
+      // Vite 5 owns one shared graph for client and SSR.
+      for (const state of states.values()) invalidate(state, file, server.moduleGraph, affected);
       return [...affected];
     },
   };

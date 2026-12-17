@@ -13,7 +13,7 @@ use floe_core::build::ModuleInterface;
 fn relevant(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|ext| ext.to_str()),
-        Some("fl" | "ts" | "tsx" | "mts" | "cts" | "json")
+        Some("fl" | "ts" | "tsx" | "mts" | "cts" | "json" | "jsonc")
     ) || matches!(
         path.file_name().and_then(|s| s.to_str()),
         Some("bun.lock" | "bun.lockb")

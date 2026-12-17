@@ -67,6 +67,10 @@ impl LanguageServer for FloeLsp {
                         ".".to_string(),
                         "|".to_string(),
                         ">".to_string(),
+                        "\"".to_string(),
+                        "/".to_string(),
+                        "<".to_string(),
+                        " ".to_string(),
                     ]),
                     resolve_provider: Some(false),
                     ..Default::default()
@@ -92,12 +96,12 @@ impl LanguageServer for FloeLsp {
     async fn initialized(&self, _: InitializedParams) {
         if self.projects.lock().await.can_register {
             let mut watchers = vec![
-                serde_json::json!({"globPattern":"**/*.{fl,ts,tsx,mts,cts,json}"}),
+                serde_json::json!({"globPattern":"**/*.{fl,ts,tsx,mts,cts,json,jsonc}"}),
                 serde_json::json!({"globPattern":"**/bun.{lock,lockb}"}),
             ];
             for root in &self.projects.lock().await.watch_roots {
                 watchers.push(serde_json::json!({
-                    "globPattern": {"baseUri":root, "pattern":"**/*.{fl,ts,tsx,mts,cts,json,lock,lockb}"}
+                    "globPattern": {"baseUri":root, "pattern":"**/*.{fl,ts,tsx,mts,cts,json,jsonc,lock,lockb}"}
                 }));
             }
             let registration = tower_lsp::lsp_types::Registration {
@@ -153,24 +157,7 @@ impl LanguageServer for FloeLsp {
         params: tower_lsp::lsp_types::DidChangeWatchedFilesParams,
     ) {
         let mut projects = self.projects.lock().await;
-        let mut affected = std::collections::HashSet::new();
-        for change in params.changes {
-            if change.uri.path().contains("/.floe/") || change.uri.path().contains("/.floe-") {
-                continue;
-            }
-            if change.uri.path().ends_with(".fl")
-                && change.typ == tower_lsp::lsp_types::FileChangeType::CHANGED
-            {
-                affected.extend(self.dependents_of(&change.uri).await);
-            } else {
-                // Creation/deletion can change candidate ordering or repair an
-                // unresolved import with no reverse edge. Foreign/config inputs
-                // can also affect sibling projects.
-                projects.roots.clear();
-                affected.extend(self.documents.read().await.keys().cloned());
-                break;
-            }
-        }
+        let affected = self.watched_documents(&mut projects, params.changes).await;
         self.recheck(&mut projects, affected).await;
     }
 

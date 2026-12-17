@@ -123,7 +123,7 @@
       "patterns": [
         {
           "name": "keyword.control.floe",
-          "match": "\\b(match|return|collect|for|impl|trait|test|assert|when|todo|unreachable|parse|mock)\\b"
+          "match": "\\b(if|else|match|return|collect|for|impl|trait|test|assert|when|todo|unreachable|parse|mock)\\b"
         },
         {
           "name": "keyword.control.use.floe",

@@ -78,6 +78,27 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             return pretty::str(format!("import \"{}\";", decl.source));
         }
+        if crate::resolve::runtime::import_erased(
+            decl,
+            self.ctx.resolved_imports.get(&decl.source),
+            &self.ctx.value_used_names,
+        ) {
+            let names = decl
+                .specifiers
+                .iter()
+                .map(|spec| {
+                    spec.alias.as_ref().map_or_else(
+                        || spec.name.clone(),
+                        |alias| format!("{} as {alias}", spec.name),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            return pretty::str(format!(
+                "import type {{ {names} }} from \"{}\";",
+                decl.source
+            ));
+        }
 
         let dropped_names = self.trait_import_names(decl);
 

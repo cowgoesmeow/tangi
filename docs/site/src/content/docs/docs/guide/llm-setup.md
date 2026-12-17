@@ -46,7 +46,8 @@ https://floe-lang.dev/llms.txt
 Floe compiles to TypeScript. Key differences from TypeScript:
 - Use `let` instead of `function` for named functions
 - Use `|>` pipes for data transformation
-- Use `match` instead of switch/if-else chains
+- Use `if` / `else` expressions for boolean choices (braces and final `else` required)
+- Use `match` for patterns and exhaustive multi-way choices instead of `switch`
 - Use `Result<T, E>` and `Option<T>` instead of null/exceptions
 - No semicolons, no `const`/`var`, no classes
 ```

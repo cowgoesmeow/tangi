@@ -1,0 +1,84 @@
+//! Execute conditional lowering in both TypeScript and stripped JavaScript with Bun.
+use floe_core::checker::{self, Checker};
+use floe_core::codegen::Codegen;
+use floe_core::diagnostic::Severity;
+use floe_core::parser::Parser;
+use std::process::Command;
+
+#[test]
+fn conditionals_evaluate_once_and_only_selected_branches_in_both_modes() {
+    let source = r#"
+export let choose(test: (number) -> boolean, branch: (number) -> number) = {
+    if test(1) { branch(10) } else if test(2) { branch(20) } else { branch(30) }
+}
+export let equivalent(test: (number) -> boolean, branch: (number) -> number) = {
+    match test(1) {
+        true -> branch(10),
+        false -> match test(2) { true -> branch(20), false -> branch(30) },
+    }
+}
+export let scoped(flag: boolean) = {
+    2 * (if flag { let value = 3
+value + 1 } else { let value = 5
+value + 1 })
+}
+"#;
+    let program = Parser::new(source).parse_program().expect("source parses");
+    let (diagnostics, expr_types, invalid, shadowed) = Checker::new().check_full(&program);
+    assert!(
+        diagnostics.iter().all(|d| d.severity != Severity::Error),
+        "{diagnostics:?}"
+    );
+    let typed = checker::lower_to_typed(
+        program,
+        &expr_types,
+        &invalid,
+        &shadowed,
+        &Default::default(),
+    );
+    let emitted = Codegen::new().preview_lowering(&typed);
+    assert!(emitted.diagnostics.is_empty(), "{:?}", emitted.diagnostics);
+    let driver = r#"
+const results = [];
+for (const selected of [1, 2, 0]) {
+  for (const chooseFn of [choose, equivalent]) {
+    const calls = [];
+    const value = chooseFn(n => { calls.push(`test:${n}`); return n === selected; },
+      n => { calls.push(`branch:${n}`); return n; });
+    results.push([value, calls]);
+  }
+}
+results.push(scoped(true), scoped(false));
+console.log(JSON.stringify(results));
+"#;
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let ts = dir.path().join("conditional.ts");
+    std::fs::write(&ts, format!("{}\n{driver}", emitted.code)).expect("write TypeScript");
+    let js = dir.path().join("conditional.mjs");
+    let transform = Command::new("bun")
+        .args(["-e", "const [input, output] = Bun.argv.slice(1); await Bun.write(output, new Bun.Transpiler({loader: 'ts'}).transformSync(await Bun.file(input).text()));"])
+        .arg(&ts).arg(&js).output().expect("Bun is required");
+    assert!(
+        transform.status.success(),
+        "{}",
+        String::from_utf8_lossy(&transform.stderr)
+    );
+    let expected = "[[10,[\"test:1\",\"branch:10\"]],[10,[\"test:1\",\"branch:10\"]],[20,[\"test:1\",\"test:2\",\"branch:20\"]],[20,[\"test:1\",\"test:2\",\"branch:20\"]],[30,[\"test:1\",\"test:2\",\"branch:30\"]],[30,[\"test:1\",\"test:2\",\"branch:30\"]],8,12]";
+    for path in [&ts, &js] {
+        let result = Command::new("bun")
+            .arg(path)
+            .output()
+            .expect("Bun is required");
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(result.stdout)
+                .expect("UTF-8 output")
+                .trim(),
+            expected
+        );
+    }
+}

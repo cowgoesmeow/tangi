@@ -185,6 +185,38 @@ impl Formatter<'_> {
         }
     }
 
+    // ── Conditional ────────────────────────────────────────────
+
+    pub(crate) fn fmt_if(&mut self, node: &SyntaxNode) -> Document {
+        let mut parts = Vec::new();
+        let mut prev = node.text_range().start().into();
+        for child in node.children_with_tokens() {
+            if child.kind().is_trivia() {
+                continue;
+            }
+            if !parts.is_empty() {
+                let commented =
+                    self.emit_gap(&mut parts, prev, child.text_range().start().into(), false);
+                parts.push(if commented {
+                    pretty::line()
+                } else {
+                    pretty::str(" ")
+                });
+            }
+            match child {
+                rowan::NodeOrToken::Node(child) => {
+                    prev = Self::content_end(&child);
+                    parts.push(self.fmt_node(&child));
+                }
+                rowan::NodeOrToken::Token(token) => {
+                    prev = token.text_range().end().into();
+                    parts.push(pretty::str(token.text()));
+                }
+            }
+        }
+        pretty::concat(parts)
+    }
+
     // ── Match ───────────────────────────────────────────────────
 
     pub(crate) fn fmt_match(&mut self, node: &SyntaxNode) -> Document {

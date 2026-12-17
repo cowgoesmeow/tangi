@@ -1,6 +1,7 @@
 mod code_actions;
 mod completion;
 mod completions;
+mod config;
 mod goto_def;
 mod handlers;
 mod hover;
@@ -252,6 +253,8 @@ struct Document {
     version: i32,
     foreign: HashMap<String, floe_core::interop::native::EditorSymbol>,
     project: Option<PathBuf>,
+    pub(crate) environment_globals: Vec<String>,
+    environment_label: Option<String>,
     index: SymbolIndex,
     /// Type map from the checker: variable/function name -> inferred type display name.
     /// Used for completions, dot-access, and pipe type resolution.
@@ -273,19 +276,33 @@ struct Document {
 
 /// Floe keywords and builtins for completion.
 const KEYWORDS: &[(&str, &str)] = &[
-    ("const", "let ${1:name} = ${0:value}"),
-    (
-        "function",
-        "function ${1:name}(${2:params}): ${3:ReturnType} {\n\t$0\n}",
-    ),
+    ("let", "let ${1:name} = ${0:value}"),
+    ("for", "for ${1:Type} {\n\t$0\n}"),
+    ("async", "async "),
+    ("trusted", "trusted "),
+    ("from", "from "),
+    ("typealias", "typealias ${1:Name} = ${0:Type}"),
+    ("trait", "trait ${1:Name} {\n\t$0\n}"),
+    ("impl", "impl ${1:Trait} for ${2:Type} {\n\t$0\n}"),
+    ("self", "self"),
+    ("assert", "assert ${0:condition}"),
+    ("when", "when "),
+    ("collect", "collect "),
+    ("typeof", "typeof ${0:value}"),
     ("export", "export "),
     ("import", "import { ${1:name} } from \"${0:module}\""),
     (
         "match",
         "match ${1:expr} {\n\t${2:pattern} -> ${3:body},\n\t_ -> ${0:default},\n}",
     ),
+    (
+        "if",
+        "if ${1:condition} {\n\t${2:then}\n} else {\n\t${0:otherwise}\n}",
+    ),
+    ("else", "else {\n\t$0\n}"),
     ("type", "type ${1:Name} = {\n\t${0:field}: ${2:Type},\n}"),
-    ("return", "return ${0:expr}"),
+    ("todo", "todo"),
+    ("unreachable", "unreachable"),
     ("opaque", "opaque type ${1:Name} = ${0:BaseType}"),
 ];
 
@@ -486,7 +503,15 @@ impl FloeLsp {
 
         let mut project = None;
         let mut foreign = HashMap::new();
-        let (analysed, dep_paths) = if let Ok(path) = uri.to_file_path() {
+        let mut environment_globals = Vec::new();
+        let mut environment_label = None;
+        let path = uri.to_file_path().ok();
+        let config_path = path
+            .as_deref()
+            .filter(|p| floe_core::environment::is_config_file(p));
+        let (analysed, dep_paths) = if let Some(path) =
+            path.as_ref().filter(|_| config_path.is_none())
+        {
             let dir = path.parent().unwrap_or(Path::new(".")).to_owned();
             let root = find_project_dir(&dir);
             let stamp = AmbientFingerprint::read(&root);
@@ -512,12 +537,14 @@ impl FloeLsp {
             // Recovery trees retain complete imports. Keep semantic answers, but
             // publish only parser errors until the buffer parses again.
             let documents = self.documents.read().await;
-            let (pass, symbols) = compiler.analyse_editor(&path, source, program, |path| {
+            let (pass, symbols) = compiler.analyse_editor(path, source, program, |path| {
                 documents
                     .get(&Url::from_file_path(path).ok()?)
                     .map(|d| d.content.as_str())
             });
             foreign = symbols;
+            environment_globals = pass.environment_globals;
+            environment_label = pass.environment_label;
             (pass.analysed, pass.dep_paths)
         } else {
             (
@@ -540,10 +567,12 @@ impl FloeLsp {
         // Add imported for-block functions to the symbol index.
         index.add_imported_for_blocks(&analysed.resolved_imports);
 
-        let combined = if full_parse_ok {
-            analysed.diagnostics
-        } else {
+        let combined = if !full_parse_ok {
             parse_diags
+        } else if let Some(path) = config_path {
+            config::diagnostics(path, source)
+        } else {
+            analysed.diagnostics
         };
         let diagnostics = self.convert_diagnostics(source, &combined);
         let type_map = analysed.name_types;
@@ -559,6 +588,8 @@ impl FloeLsp {
                 version,
                 foreign,
                 project,
+                environment_globals,
+                environment_label,
                 index,
                 type_map,
                 typed_program,
@@ -630,6 +661,93 @@ impl FloeLsp {
                 self.update_document(projects, uri, &source, version).await;
             }
         }
+    }
+
+    async fn watched_documents(
+        &self,
+        projects: &mut Projects,
+        changes: Vec<tower_lsp::lsp_types::FileEvent>,
+    ) -> HashSet<Url> {
+        let mut affected = HashSet::new();
+        let mut reset = HashSet::new();
+        let configs: HashMap<_, _> = projects
+            .roots
+            .keys()
+            .map(|root| (root.clone(), floe_core::environment::Config::load(root)))
+            .collect();
+        for change in changes {
+            if change.uri.path().contains("/.floe/") || change.uri.path().contains("/.floe-") {
+                continue;
+            }
+            let Ok(path) = change.uri.to_file_path() else {
+                continue;
+            };
+            let path = path.canonicalize().unwrap_or(path);
+            let changed = change.typ == tower_lsp::lsp_types::FileChangeType::CHANGED;
+            let config_file = floe_core::environment::is_config_file(&path);
+            let floe = !config_file && path.extension().is_some_and(|ext| ext == "fl");
+            let dependents = self.dependents_of(&change.uri).await;
+            let documents = self.documents.read().await;
+            for (uri, document) in documents.iter() {
+                let Some(root) = &document.project else {
+                    continue;
+                };
+                let config = configs.get(root);
+                let configured = !matches!(config, Some(Ok(None)) | None);
+                if !configured {
+                    if changed && floe {
+                        if dependents.contains(uri) {
+                            affected.insert(uri.clone());
+                        }
+                    } else {
+                        // Preserve the legacy cross-project foreign refresh.
+                        affected.insert(uri.clone());
+                        reset.insert(root.clone());
+                    }
+                    continue;
+                }
+                let metadata = config_file
+                    || !path.extension().is_some_and(|ext| {
+                        matches!(ext.to_str(), Some("fl" | "ts" | "tsx" | "mts" | "cts"))
+                    });
+                let explicit = match (config, uri.to_file_path()) {
+                    (Some(Ok(Some(config))), Ok(document_path)) => {
+                        config.select(&document_path).is_ok_and(|selected| {
+                            selected.iter().any(|environment| {
+                                environment
+                                    .types
+                                    .iter()
+                                    .any(|entry| Path::new(entry) == path)
+                            })
+                        })
+                    }
+                    _ => false,
+                };
+                let direct = uri == &change.uri || dependents.contains(uri);
+                let structural = !changed
+                    && match (config, uri.to_file_path()) {
+                        (Some(Ok(Some(config))), Ok(document_path)) => {
+                            match (config.select(&path), config.select(&document_path)) {
+                                (Ok(changed), Ok(selected)) => changed.iter().any(|target| {
+                                    selected.iter().any(|other| target.name == other.name)
+                                }),
+                                _ => true,
+                            }
+                        }
+                        _ => true,
+                    };
+                if metadata || explicit || direct || structural {
+                    affected.insert(uri.clone());
+                    if !floe || !changed || metadata || explicit {
+                        reset.insert(root.clone());
+                    }
+                }
+            }
+        }
+        for root in reset {
+            projects.roots.remove(&root);
+        }
+        affected
     }
 
     async fn edit_document(&self, uri: Url, source: &str, version: i32, opening: bool) {
@@ -861,6 +979,34 @@ impl FloeLsp {
         let source_dir = source_path.parent()?;
         let root = find_project_dir(source_dir);
         let paths = floe_core::resolve::TsconfigPaths::from_project_dir(&root);
+        match floe_core::environment::Config::load(&root) {
+            Ok(Some(config)) => {
+                let selected = config.select(&source_path).ok()?;
+                let mut resolved = None;
+                for environment in selected {
+                    let path = floe_core::resolve::classify_source_for(
+                        source_dir,
+                        specifier,
+                        &paths,
+                        &environment.effective_conditions(),
+                        |candidate| {
+                            candidate.is_file()
+                                || Url::from_file_path(candidate)
+                                    .is_ok_and(|uri| documents.contains_key(&uri))
+                        },
+                    )
+                    .ok()??;
+                    let path = path.canonicalize().unwrap_or(path);
+                    if resolved.as_ref().is_some_and(|previous| previous != &path) {
+                        return None;
+                    }
+                    resolved = Some(path);
+                }
+                return resolved;
+            }
+            Err(_) => return None,
+            Ok(None) => {}
+        }
         if let floe_core::resolve::ImportSource::Floe(path) =
             floe_core::resolve::classify_import_with(source_dir, specifier, &paths, |candidate| {
                 candidate.is_file()

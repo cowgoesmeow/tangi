@@ -70,6 +70,39 @@ impl TsrsResolver {
         }
     }
 
+    pub fn configured(
+        root: &Path,
+        environment: &crate::environment::Environment,
+    ) -> Result<Self, String> {
+        #[cfg(feature = "native")]
+        {
+            Ok(Self {
+                project_dir: root.to_path_buf(),
+                native: Some(super::native::Project::configured(root, environment)?),
+            })
+        }
+        #[cfg(not(feature = "native"))]
+        {
+            let _ = (root, environment);
+            Err("configured environments require the native compiler".into())
+        }
+    }
+
+    #[cfg(feature = "native")]
+    pub(crate) fn for_environment(
+        &self,
+        environment: &crate::environment::Environment,
+    ) -> Result<Self, String> {
+        let native = self
+            .native
+            .as_ref()
+            .ok_or("TSRS: missing configured project")?;
+        Ok(Self {
+            project_dir: self.project_dir.clone(),
+            native: Some(native.for_environment(environment)?),
+        })
+    }
+
     #[cfg(feature = "native")]
     pub(crate) fn editor_symbols(
         &self,
@@ -97,7 +130,22 @@ impl TsrsResolver {
                 ));
             }
         }
+        if requests.is_empty() {
+            return Ok(HashMap::new());
+        }
         project.editor_symbols(requests)
+    }
+
+    #[cfg(feature = "native")]
+    pub(crate) fn editor_globals(
+        &self,
+        source: &str,
+        symbols: &mut HashMap<String, super::native::EditorSymbol>,
+    ) -> Result<std::collections::BTreeSet<String>, String> {
+        self.native
+            .as_ref()
+            .ok_or("TSRS: missing editor revision")?
+            .editor_globals(source, symbols)
     }
 
     pub(crate) fn globals(
@@ -127,12 +175,21 @@ impl TsrsResolver {
     ) -> TsrsResult {
         #[cfg(feature = "native")]
         {
-            if let Some(result) =
+            let mut result =
                 boundary::resolve(self, program, resolved_imports, source_dir, tsconfig_paths)
+                    .unwrap_or_else(|| {
+                        self.symbol_imports(program, resolved_imports, source_dir, tsconfig_paths)
+                    });
+            if self
+                .native
+                .as_ref()
+                .is_some_and(|project| project.environment.is_some())
             {
-                return result;
+                result.missing_npm_packages.remove("bun");
             }
+            result
         }
+        #[cfg(not(feature = "native"))]
         self.symbol_imports(program, resolved_imports, source_dir, tsconfig_paths)
     }
 

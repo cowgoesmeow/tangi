@@ -3,6 +3,8 @@
 //! Resolves relative `.fl` imports by parsing the imported file and extracting
 //! exported symbols (types, functions, for-block functions, consts).
 
+pub(super) mod foreign_edges;
+pub mod runtime;
 pub mod workspace;
 
 #[cfg(feature = "native")]
@@ -306,6 +308,16 @@ pub fn classify_source(
     base_dir: &Path,
     source: &str,
     paths: &TsconfigPaths,
+    exists: impl FnMut(&Path) -> bool,
+) -> Result<Option<PathBuf>, String> {
+    classify_source_for(base_dir, source, paths, &[], exists)
+}
+
+pub fn classify_source_for(
+    base_dir: &Path,
+    source: &str,
+    paths: &TsconfigPaths,
+    conditions: &[String],
     mut exists: impl FnMut(&Path) -> bool,
 ) -> Result<Option<PathBuf>, String> {
     if source.starts_with('.') || Path::new(source).is_absolute() {
@@ -319,7 +331,11 @@ pub fn classify_source(
     {
         return Ok(Some(path));
     }
-    workspace::resolve(base_dir, source)
+    if conditions.is_empty() {
+        workspace::resolve(base_dir, source)
+    } else {
+        workspace::resolve_configured(base_dir, source, conditions)
+    }
 }
 
 /// Local foreign-file suffixes used for alias diagnostics, not package resolution.
@@ -333,20 +349,29 @@ const MODULE_SUFFIXES: [&str; 6] = [
 ];
 
 /// Find the file a module path names, or `None` when nothing is there.
-fn resolve_module_file(candidate: &Path, exists: impl FnMut(&Path) -> bool) -> Option<PathBuf> {
-    if let Some(path) = resolve_path_if(Path::new(""), &candidate.to_string_lossy(), exists) {
+fn resolve_module_file(candidate: &Path, mut exists: impl FnMut(&Path) -> bool) -> Option<PathBuf> {
+    if let Some(path) = resolve_path_if(Path::new(""), &candidate.to_string_lossy(), &mut exists) {
         return Some(path);
     }
-    if candidate.extension().is_some() {
-        return candidate.is_file().then(|| candidate.to_path_buf());
+    if candidate
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext,
+                "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" | "json" | "fl"
+            )
+        })
+    {
+        return exists(candidate).then(|| candidate.to_path_buf());
     }
     for suffix in MODULE_SUFFIXES {
         let path = PathBuf::from(format!("{}{suffix}", candidate.display()));
-        if path.is_file() {
+        if exists(&path) {
             return Some(path);
         }
     }
-    if candidate.is_file() {
+    if exists(candidate) {
         return Some(candidate.to_path_buf());
     }
 
@@ -356,92 +381,68 @@ fn resolve_module_file(candidate: &Path, exists: impl FnMut(&Path) -> bool) -> O
 /// Strip comments and trailing commas from JSONC content so it can be parsed by serde_json.
 /// Handles `//` line comments, `/* */` block comments, and trailing commas before `}` or `]`.
 pub fn strip_jsonc_comments(input: &str) -> String {
-    let mut result = String::with_capacity(input.len());
-    let mut chars = input.chars().peekable();
-    let mut in_string = false;
-
-    while let Some(&ch) = chars.peek() {
-        if in_string {
-            result.push(ch);
-            chars.next();
-            if ch == '\\' {
-                // Skip escaped character
-                if let Some(&next) = chars.peek() {
-                    result.push(next);
-                    chars.next();
-                }
-            } else if ch == '"' {
-                in_string = false;
-            }
-            continue;
-        }
-
-        match ch {
-            '"' => {
-                in_string = true;
-                result.push(ch);
-                chars.next();
-            }
-            '/' => {
-                chars.next();
-                match chars.peek() {
-                    Some('/') => {
-                        // Line comment — skip until newline
-                        chars.next();
-                        while let Some(&c) = chars.peek() {
-                            chars.next();
-                            if c == '\n' {
-                                result.push('\n');
-                                break;
-                            }
-                        }
-                    }
-                    Some('*') => {
-                        // Block comment — skip until */
-                        chars.next();
-                        while let Some(&c) = chars.peek() {
-                            chars.next();
-                            if c == '*' && chars.peek() == Some(&'/') {
-                                chars.next();
-                                result.push(' ');
-                                break;
-                            }
-                        }
-                    }
-                    _ => {
-                        result.push('/');
-                    }
-                }
-            }
-            _ => {
-                result.push(ch);
-                chars.next();
-            }
-        }
-    }
-
-    // Remove trailing commas before } or ]
-    let mut cleaned = String::with_capacity(result.len());
-    let result_chars: Vec<char> = result.chars().collect();
-    let len = result_chars.len();
+    // Blank comments rather than deleting them: serde's byte offsets and line
+    // numbers must still point into the original config. Only ASCII is changed.
+    let mut bytes = input.as_bytes().to_vec();
+    let mut comma = None;
     let mut i = 0;
-    while i < len {
-        if result_chars[i] == ',' {
-            // Look ahead past whitespace for } or ]
-            let mut j = i + 1;
-            while j < len && result_chars[j].is_whitespace() {
-                j += 1;
-            }
-            if j < len && (result_chars[j] == '}' || result_chars[j] == ']') {
-                // Skip the trailing comma
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                comma = None;
                 i += 1;
+                while i < bytes.len() {
+                    match bytes[i] {
+                        b'\\' => i += 2,
+                        b'"' => break,
+                        _ => i += 1,
+                    }
+                }
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'/') => {
+                while i < bytes.len() && !matches!(bytes[i], b'\r' | b'\n') {
+                    bytes[i] = b' ';
+                    i += 1;
+                }
                 continue;
             }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                let start = i;
+                i += 2;
+                while i + 1 < bytes.len() && &bytes[i..i + 2] != b"*/" {
+                    i += 1;
+                }
+                if i + 1 >= bytes.len() {
+                    // Leave the opening slash for serde to reject.
+                    break;
+                }
+                i += 2;
+                for byte in &mut bytes[start..i] {
+                    if !matches!(*byte, b'\r' | b'\n') {
+                        *byte = b' ';
+                    }
+                }
+                continue;
+            }
+            b',' => {
+                comma = bytes[..i]
+                    .iter()
+                    .rev()
+                    .find(|b| !b.is_ascii_whitespace())
+                    .filter(|&&b| !matches!(b, b'{' | b'[' | b','))
+                    .map(|_| i);
+            }
+            b'}' | b']' => {
+                if let Some(index) = comma.take() {
+                    bytes[index] = b' ';
+                }
+            }
+            ch if ch.is_ascii_whitespace() => {}
+            _ => comma = None,
         }
-        cleaned.push(result_chars[i]);
         i += 1;
     }
-    cleaned
+    String::from_utf8(bytes).expect("only complete comments and ASCII commas were blanked")
 }
 
 /// Find the nearest tsconfig.json by walking up from a directory.
@@ -464,7 +465,7 @@ pub fn find_tsconfig_from(dir: &Path) -> Option<PathBuf> {
 /// absolute paths so watchers can recover when a broken inheritance chain is fixed.
 pub fn project_inputs(dir: &Path) -> Vec<PathBuf> {
     let dir = dependency_path(dir);
-    let mut inputs = Vec::new();
+    let mut inputs = crate::environment::inputs(&dir);
     #[cfg(feature = "native")]
     inputs.extend(config::inputs(&dir));
     #[cfg(not(feature = "native"))]
@@ -599,7 +600,14 @@ pub fn resolve_imports_checked<'a>(
     HashSet<PathBuf>,
     Vec<crate::diagnostic::Diagnostic>,
 ) {
-    resolve_imports_inner_with_cache(file_path, program, tsconfig_paths, Some(cache), overlay)
+    resolve_imports_inner_with_cache(
+        file_path,
+        program,
+        tsconfig_paths,
+        Some(cache),
+        overlay,
+        None,
+    )
 }
 
 pub fn resolve_imports_with_paths(
@@ -608,23 +616,31 @@ pub fn resolve_imports_with_paths(
     tsconfig_paths: &TsconfigPaths,
 ) -> (HashMap<String, ResolvedImports>, HashSet<PathBuf>) {
     let (resolved, dependencies, _) =
-        resolve_imports_inner_with_cache(file_path, program, tsconfig_paths, None, |_| None);
+        resolve_imports_inner_with_cache(file_path, program, tsconfig_paths, None, |_| None, None);
     (resolved, dependencies)
 }
 
-fn resolve_imports_inner_with_cache<'a>(
+pub(crate) fn resolve_imports_inner_with_cache<'a>(
     file_path: &Path,
     program: &Program,
     tsconfig_paths: &TsconfigPaths,
     mut cache: Option<&mut ResolveCache>,
     overlay: impl Fn(&Path) -> Option<&'a str>,
+    target: Option<(
+        &crate::environment::Config,
+        &crate::environment::Environment,
+    )>,
 ) -> (
     HashMap<String, ResolvedImports>,
     HashSet<PathBuf>,
     Vec<crate::diagnostic::Diagnostic>,
 ) {
     let root = dependency_path(file_path);
-    let mut graph = ImportGraph::default();
+    let mut graph = ImportGraph {
+        conditions: target.map_or_else(Vec::new, |(_, env)| env.effective_conditions()),
+        runtime_enabled: target.is_some(),
+        ..Default::default()
+    };
     graph.active.insert(root.clone());
     let results = resolve_imports_inner(
         &root,
@@ -634,6 +650,9 @@ fn resolve_imports_inner_with_cache<'a>(
         &mut cache,
         &overlay,
     );
+    if let Some((config, environment)) = target {
+        runtime::check(&root, config, environment, &mut graph, &mut cache, &overlay);
+    }
     graph.dependencies.remove(&root);
     (results, graph.dependencies, graph.diagnostics)
 }
@@ -678,9 +697,106 @@ fn dependency_exists<'a>(
 
 #[derive(Default)]
 struct ImportGraph {
+    conditions: Vec<String>,
     active: HashSet<PathBuf>,
     dependencies: HashSet<PathBuf>,
     diagnostics: Vec<crate::diagnostic::Diagnostic>,
+    edges: HashMap<PathBuf, Vec<runtime::Edge>>,
+    runtime_enabled: bool,
+}
+
+impl ImportGraph {
+    fn track(&mut self, source: &str, path: &Path) {
+        self.dependencies.insert(path.to_owned());
+        if !source.starts_with('.')
+            && let Some(manifest) = workspace::manifest(path)
+        {
+            self.dependencies.insert(manifest);
+        }
+    }
+}
+
+fn resolve_import_path<'a>(
+    source: &str,
+    graph: &mut ImportGraph,
+    tsconfig_paths: &TsconfigPaths,
+    cache: &mut Option<&mut ResolveCache>,
+    overlay: &impl Fn(&Path) -> Option<&'a str>,
+    importer: &Path,
+    span: crate::lexer::span::Span,
+) -> Option<PathBuf> {
+    let base_dir = importer.parent().unwrap_or(Path::new("."));
+    if graph.runtime_enabled {
+        graph
+            .edges
+            .entry(importer.to_owned())
+            .or_default()
+            .push(runtime::Edge {
+                source: source.to_owned(),
+                path: None,
+                span,
+                erased: false,
+            });
+    }
+    let resolved_path = match classify_source_for(
+        base_dir,
+        source,
+        tsconfig_paths,
+        &graph.conditions,
+        |path| dependency_exists(path, &mut graph.dependencies, cache, overlay),
+    ) {
+        Ok(Some(path)) => path,
+        Ok(None)
+            if graph.runtime_enabled
+                && (source.starts_with('.') || Path::new(source).is_absolute()) =>
+        {
+            let candidate = base_dir.join(source);
+            let mut exists =
+                |path: &Path| dependency_exists(path, &mut graph.dependencies, cache, overlay);
+            resolve_module_file(&candidate, &mut exists).or_else(|| {
+                [
+                    ".js",
+                    ".jsx",
+                    ".mjs",
+                    ".cjs",
+                    ".mts",
+                    ".cts",
+                    "/index.js",
+                    "/index.mjs",
+                    "/index.cjs",
+                ]
+                .into_iter()
+                .map(|suffix| PathBuf::from(format!("{}{suffix}", candidate.display())))
+                .find(|path| exists(path))
+            })?
+        }
+        Ok(None) => return None,
+        Err(message) => {
+            graph
+                .diagnostics
+                .push(import_diagnostic(importer, source, span, message));
+            return None;
+        }
+    };
+    let path = dependency_path(&resolved_path);
+    if crate::environment::is_config_file(&path) {
+        graph.diagnostics.push(import_diagnostic(
+            importer,
+            source,
+            span,
+            "floe.config.fl is configuration, not an application module",
+        ));
+        return None;
+    }
+    if let Some(edge) = graph
+        .edges
+        .get_mut(importer)
+        .and_then(|edges| edges.last_mut())
+    {
+        edge.path = Some(path.clone());
+    }
+    graph.track(source, &path);
+    Some(path)
 }
 
 fn resolve_single_import<'a>(
@@ -692,26 +808,15 @@ fn resolve_single_import<'a>(
     importer: &Path,
     span: crate::lexer::span::Span,
 ) -> Option<ResolvedImports> {
-    let base_dir = importer.parent().unwrap_or(Path::new("."));
-    let resolved_path = match classify_source(base_dir, source, tsconfig_paths, |path| {
-        dependency_exists(path, &mut graph.dependencies, cache, overlay)
-    }) {
-        Ok(Some(path)) => path,
-        Ok(None) => return None,
-        Err(message) => {
-            graph
-                .diagnostics
-                .push(import_diagnostic(importer, source, span, message));
-            return None;
-        }
-    };
-    let path = dependency_path(&resolved_path);
-    graph.dependencies.insert(path.clone());
-    if !source.starts_with('.')
-        && let Some(manifest) = workspace::manifest(&path)
-    {
-        graph.dependencies.insert(manifest);
-    }
+    let path = resolve_import_path(
+        source,
+        graph,
+        tsconfig_paths,
+        cache,
+        overlay,
+        importer,
+        span,
+    )?;
     if path.extension().is_none_or(|extension| extension != "fl") {
         return None;
     }
@@ -773,7 +878,7 @@ fn resolve_single_import<'a>(
         let producer_dir = path.parent().unwrap_or(Path::new("."));
         let config = find_tsconfig_from(producer_dir);
         let paths = if (config.is_some() || workspace::manifest(&path).is_some())
-            && config != find_tsconfig_from(base_dir)
+            && config != find_tsconfig_from(importer.parent().unwrap_or(Path::new(".")))
         {
             graph.dependencies.extend(config);
             producer_paths = TsconfigPaths::from_project_dir(producer_dir);
@@ -1012,6 +1117,11 @@ fn resolve_imports_inner<'a>(
     overlay: &impl Fn(&Path) -> Option<&'a str>,
 ) -> HashMap<String, ResolvedImports> {
     let mut results = HashMap::new();
+    let value_names = if graph.runtime_enabled {
+        crate::codegen::collect_value_used_names(program)
+    } else {
+        HashSet::new()
+    };
 
     for item in &program.items {
         let source = match &item.kind {
@@ -1020,6 +1130,19 @@ fn resolve_imports_inner<'a>(
             _ => continue,
         };
         if results.contains_key(source) {
+            if let Some(edge) = graph
+                .edges
+                .get_mut(file_path)
+                .and_then(|edges| edges.iter_mut().find(|edge| edge.source == *source))
+            {
+                let erased = match &item.kind {
+                    ItemKind::Import(decl) => {
+                        runtime::import_erased(decl, results.get(source), &value_names)
+                    }
+                    _ => false,
+                };
+                edge.erased &= erased;
+            }
             continue;
         }
         let diagnostic_start = graph.diagnostics.len();
@@ -1033,6 +1156,18 @@ fn resolve_imports_inner<'a>(
             item.span,
         ) {
             results.insert(source.clone(), resolved);
+        }
+        if graph.runtime_enabled
+            && let ItemKind::Import(decl) = &item.kind
+        {
+            let erased = runtime::import_erased(decl, results.get(source), &value_names);
+            if let Some(edge) = graph
+                .edges
+                .get_mut(file_path)
+                .and_then(|edges| edges.iter_mut().rev().find(|edge| edge.source == *source))
+            {
+                edge.erased = erased;
+            }
         }
         // Diagnostic has no filename field: retain the original location in its
         // message, but underline the root import that led to that failure.
@@ -1186,10 +1321,15 @@ fn resolve_path_if(
     mut exists: impl FnMut(&Path) -> bool,
 ) -> Option<PathBuf> {
     let base = base_dir.join(source);
-    if base.extension().is_some() {
-        return (base.extension().is_some_and(|ext| ext == "fl") && exists(&base)).then_some(base);
+    if let Some(ext) = base.extension().and_then(|ext| ext.to_str()) {
+        match ext {
+            "fl" => return exists(&base).then_some(base),
+            "ts" | "tsx" | "js" | "jsx" | "mts" | "cts" | "mjs" | "cjs" | "json" => return None,
+            _ => {}
+        }
     }
-    let candidate = base.with_extension("fl");
+    // `./service.server` names `service.server.fl`, never `service.fl`.
+    let candidate = base.with_added_extension("fl");
     if exists(&candidate) {
         return Some(candidate);
     }
@@ -1678,6 +1818,24 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
+
+    #[test]
+    fn jsonc_preserves_strings_and_source_positions() {
+        let text = r#"{
+          "url": "https://example.org/a/*b*/,}",
+          "escaped": "\"//", /* π
+          */ "list": [1, // comment
+          ], // trailing
+        }"#;
+        let clean = strip_jsonc_comments(text);
+        assert_eq!(clean.len(), text.len());
+        assert_eq!(clean.lines().count(), text.lines().count());
+        let value: serde_json::Value = serde_json::from_str(&clean).unwrap();
+        assert_eq!(value["url"], "https://example.org/a/*b*/,}");
+        assert_eq!(value["escaped"], "\"//");
+        assert_eq!(value["list"], serde_json::json!([1]));
+        assert!(serde_json::from_str::<serde_json::Value>(&strip_jsonc_comments("{} /*")).is_err());
+    }
 
     #[test]
     fn project_inputs_tracks_inheritance_and_workspace_environment() {

@@ -343,7 +343,7 @@ fn import_type_only_specifier() {
             r#"import { Session } from "@supabase/supabase-js"
 let x: Option<Session> = None"#
         ),
-        "import { type Session } from \"@supabase/supabase-js\";\n\nconst x: Session | null | undefined = undefined;"
+        "import type { Session } from \"@supabase/supabase-js\";\n\nconst x: Session | null | undefined = undefined;"
     );
 }
 
@@ -624,6 +624,16 @@ fn settable_type_emits_nullable() {
 // ── Match ────────────────────────────────────────────────────
 
 #[test]
+fn conditional_uses_boolean_match_codegen() {
+    let conditional =
+        emit_typed("let choose(flag: boolean) = { if flag { 1 } else if false { 2 } else { 3 } }");
+    let equivalent = emit_typed(
+        "let choose(flag: boolean) = { match flag { true -> { 1 }, false -> match false { true -> { 2 }, false -> { 3 } } } }",
+    );
+    assert_eq!(conditional, equivalent);
+}
+
+#[test]
 fn match_simple() {
     let result = emit("match x { Ok(v) -> v, Err(e) -> e }");
     assert!(result.contains(".ok === true"));
@@ -795,8 +805,9 @@ fn written_jsx_import_wins_over_the_emitted_one() {
     let code = emit_typed(
         "import trusted { JSX } from \"react\"\n\nlet Badge() -> JSX.Element = { <span /> }",
     );
-    assert!(
-        !code.contains(crate::type_layout::JSX_TYPE_IMPORT),
+    assert_eq!(
+        code.matches("from \"react\"").count(),
+        1,
         "codegen should not add a second JSX import, got: {code}"
     );
     assert!(code.contains("JSX.Element"), "got: {code}");

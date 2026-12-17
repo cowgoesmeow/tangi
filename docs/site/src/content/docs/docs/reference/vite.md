@@ -30,10 +30,14 @@ floe({
   compiler: "/usr/local/bin/floe",
   // Optional Floe project root, relative to Vite's root (or absolute)
   root: "../",
+  // Only needed if more than one target matches a Vite environment
+  environments: { client: "web", ssr: "server" },
 })
 ```
 
 By default, the plugin finds the nearest package root starting at Vite's resolved `root`, not the directory where you launched Vite. Set `root` when your Floe project and Vite application have different roots.
+
+With [runtime configuration](./configuration/), the plugin selects a browser target for the client and a non-browser target for SSR. If several match, map the Vite environment name to a Floe environment as above. The mapping cannot make a server-only module available to the client. A shared module still has to check under every declared target, even when Vite requests only one. Use `floe env src/page.fl` to inspect the selection.
 
 ## TypeScript Setup
 

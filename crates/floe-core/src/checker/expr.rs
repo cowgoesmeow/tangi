@@ -859,12 +859,30 @@ impl Checker {
 
     fn check_match(&mut self, subject: &Expr, arms: &[MatchArm], span: Span) -> Type {
         let subject_ty = self.check_expr(subject);
-        self.check_match_exhaustiveness(&subject_ty, arms, span);
+        let conditional = arms.first().is_some_and(|arm| arm.conditional);
+        if conditional {
+            let concrete = self.resolve_type_to_concrete(&subject_ty);
+            if !matches!(concrete, Type::Bool | Type::Error)
+                && (!matches!(concrete, Type::Var(_))
+                    || super::unify::unify(&subject_ty, &Type::Bool).is_err())
+            {
+                self.emit_error(
+                    format!("if condition must be boolean, found `{subject_ty}`"),
+                    subject.span,
+                    ErrorCode::TypeMismatch,
+                    "expected `boolean`",
+                );
+            }
+        } else {
+            self.check_match_exhaustiveness(&subject_ty, arms, span);
+        }
 
         let mut result_type: Option<Type> = None;
         for arm in arms {
             self.env.push_scope();
-            self.check_pattern(&arm.pattern, &subject_ty);
+            if !conditional {
+                self.check_pattern(&arm.pattern, &subject_ty);
+            }
             // Type-check guard expression if present
             if let Some(guard) = &arm.guard {
                 self.check_expr(guard);

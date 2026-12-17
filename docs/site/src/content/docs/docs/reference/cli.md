@@ -9,11 +9,11 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.3.0-privfloe.4.tgz
+bun add -d ./linux-x64/cli-0.3.0-privfloe.6.tgz
 bunx --no-install floe --version
 ```
 
-The current fork release is `0.3.0-privfloe.4`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The fork version in this checkout is `0.3.0-privfloe.6`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
@@ -154,6 +154,24 @@ floe watch src/ --emit js --out-dir dist/
 ```
 
 TypeScript is the default. Use `--emit js` to refresh ESM, declarations and source maps together. Watch tracks linked sources and project inputs, including inherited local tsconfigs and Bun locks. Unchanged artifacts are not replaced. For the Vite plugin, use `floe check src/ --watch` alongside Vite instead: Vite already compiles the source in memory.
+
+### `floe config`
+
+```bash
+floe config init --runtime browser     # create floe.config.fl
+floe config init --jsonc --runtime bun # alternative: create floe.jsonc
+floe config validate                   # check the active config and its base files
+floe config show                       # show all resolved environments
+```
+
+Run one form of `init` in the package directory. `--runtime` accepts `es`
+(the portable default), `browser`, `node`, `bun` or `worker`. Both forms
+refuse to create a file if either config already exists there.
+
+`validate` and `show` use normal package discovery from the current directory.
+Both exit with an error if no config is found or validation fails. `show`
+lists each runtime, declaration sources, effective export conditions and
+include patterns. Use `floe env src/main.fl` for the selection rule for one file.
 
 ### `floe init` and `floe add`
 

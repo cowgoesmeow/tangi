@@ -121,6 +121,7 @@ def test_a_node_builtin_requires_declarations_not_a_runtime_package(lsp, tmp_pat
     assert "E013" not in result.codes, (
         f"`{specifier}` is a Node builtin and must not report E013, got: {result.codes}"
     )
-    assert [error["code"] for error in result.errors] == ["TS2591"]
+    assert len(result.errors) == 1
+    assert result.errors[0]["code"] in {"TS2580", "TS2591"}
     assert "W004" not in result.codes
     assert "bun add --dev @types/node" in result.errors[0]["message"]

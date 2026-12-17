@@ -11,11 +11,14 @@ export for Product {
     }
 
     let stockLabel(self) -> string = {
-        self.stock |> match {
-            0 -> "Out of stock",
-            n when n < 5 -> `Only ${n} left!`,
-            n when n < 20 -> "In stock",
-            _ -> "Plenty in stock",
+        if self.stock == 0 {
+            "Out of stock"
+        } else if self.stock < 5 {
+            `Only ${self.stock} left!`
+        } else if self.stock < 20 {
+            "In stock"
+        } else {
+            "Plenty in stock"
         }
     }
 
@@ -34,9 +37,10 @@ export for Array<CartItem> {
 
         existing |> match {
             None -> self |> Array.append(CartItem { product, quantity: qty }),
-            Some(_) -> self |> Array.map((item) -> match item.product.id == product.id {
-                    true -> CartItem { quantity: item.quantity + qty, ..item },
-                    false -> item,
+            Some(_) -> self |> Array.map((item) -> if item.product.id == product.id {
+                    CartItem { quantity: item.quantity + qty, ..item }
+                } else {
+                    item
                 }),
         }
     }
@@ -46,12 +50,14 @@ export for Array<CartItem> {
     }
 
     let updateQuantity(self, productId: ProductId, qty: number) -> Array<CartItem> = {
-        qty |> match {
-            0 -> self |> removeItem(productId),
-            _ -> self |> Array.map((item) -> match item.product.id == productId {
-                    true -> CartItem { quantity: qty, ..item },
-                    false -> item,
-                }),
+        if qty == 0 {
+            self |> removeItem(productId)
+        } else {
+            self |> Array.map((item) -> if item.product.id == productId {
+                    CartItem { quantity: qty, ..item }
+                } else {
+                    item
+                })
         }
     }
 

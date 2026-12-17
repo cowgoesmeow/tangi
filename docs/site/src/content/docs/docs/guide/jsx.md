@@ -42,16 +42,19 @@ export let Button(props: ButtonProps) -> JSX.Element = {
 
 ## Conditional Rendering
 
-Use `match` expressions:
+Use `if` / `else` expressions for boolean choices:
 
 ```floe
 <div>
-  {match isLoggedIn {
-    true -> <UserProfile user={user} />,
-    false -> <LoginForm />,
+  {if isLoggedIn {
+    <UserProfile user={user} />
+  } else {
+    <LoginForm />
   }}
 </div>
 ```
+
+Both branches are required. Use `match` when rendering by variant or another pattern.
 
 ### Optional Rendering
 
@@ -144,4 +147,4 @@ The import is type-only, so every bundler erases it and the emitted module gains
 - No `class` components - only function components
 - No `any` in props - every prop must be typed
 - Pipes instead of method chaining for data transformations
-- Pattern matching instead of ternaries for complex conditionals
+- `if` / `else` expressions instead of ternaries; `match` for pattern-based choices

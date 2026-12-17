@@ -47,6 +47,11 @@ impl FloeLsp {
 
         let offset = position_to_offset(&doc.content, position);
         let word = word_at_offset(&doc.content, offset);
+        if super::config::is_config(&uri)
+            && let Some(help) = super::config::help(word)
+        {
+            return Ok(Some(markdown_hover(format!("**`{word}`** — {help}"))));
+        }
 
         if word.is_empty() {
             // Check for pipe operator `|>` at cursor
@@ -97,8 +102,13 @@ impl FloeLsp {
                 .literal_type
                 .map(|ty| format!("\n\n```floe\n{word}: {ty}\n```"))
                 .unwrap_or_default();
+            let context = doc
+                .environment_label
+                .as_ref()
+                .map(|label| format!("\n\nEnvironment: {label}"))
+                .unwrap_or_default();
             return Ok(Some(markdown_hover(format!(
-                "```typescript\n{}\n```{}\n\n{}",
+                "```typescript\n{}\n```{}\n\n{}{context}",
                 foreign.signature, inferred_type, foreign.documentation
             ))));
         }
@@ -270,6 +280,9 @@ impl FloeLsp {
             }
             "match" => {
                 "```floe\nmatch expr { pattern -> body, ... }\n```\nExhaustive pattern matching expression."
+            }
+            "if" | "else" => {
+                "```floe\nif condition { value } else { alternative }\n```\nConditional expression. The condition must be boolean; a final `else` is required. Branch results follow the same compatibility rules as `match`."
             }
             // Note: |> is handled earlier (before empty word check) since it's not a word char
             "todo" => "```floe\ntodo\n```\nPlaceholder for unfinished code. Throws at runtime.",

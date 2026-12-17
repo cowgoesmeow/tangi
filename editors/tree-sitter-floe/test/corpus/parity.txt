@@ -302,5 +302,8 @@ let result = fetchProducts(category:)
   (const_declaration
     (identifier)
     (call_expression
-      (primary_expression (identifier))
-      (argument_list (argument (identifier))))))
+      (primary_expression
+        (identifier))
+      (argument_list
+        (argument
+          (identifier))))))

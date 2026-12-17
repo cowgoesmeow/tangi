@@ -82,12 +82,13 @@ let OrderSummary(props: OrderSummaryProps) -> JSX.Element = {
                 <span className="text-zinc-400">Subtotal</span>
                 <span className="text-zinc-200">{formatPrice(subtotal)}</span>
             </div>
-            {match discount > 0 {
-                true -> <div className="flex justify-between">
+            {if discount > 0 {
+                <div className="flex justify-between">
                     <span className="text-emerald-400">Discount</span>
                     <span className="text-emerald-400">{`-${formatPrice(discount)}`}</span>
-                </div>,
-                false -> <span />,
+                </div>
+            } else {
+                <span />
             }}
             <div className="my-3 border-t border-zinc-800" />
             <div className="flex justify-between text-base font-semibold">

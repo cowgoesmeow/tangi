@@ -2,7 +2,7 @@
   <img src="assets/logo.svg" alt="Floe logo" width="128">
 </p>
 
-**Private fork · `0.3.0-privfloe.4`.** On Linux x64 glibc, run `bun install --frozen-lockfile` then `bun run dist:verify`. Install from [local tarballs](docs/site/src/content/docs/docs/reference/cli.md#local-linux-packages), not upstream registries. See [migration and rollback](CHANGELOG.md#migration).
+**Private fork · `0.3.0-privfloe.6`.** On Linux x64 glibc, run `bun install --frozen-lockfile` then `bun run dist:verify`. Install from [local tarballs](docs/site/src/content/docs/docs/reference/cli.md#local-linux-packages), not upstream registries. See [migration and rollback](CHANGELOG.md#migration).
 
 A functional language that compiles to TypeScript. Pipes, pattern matching, Result/Option types, and typed npm interop.
 
@@ -14,6 +14,20 @@ File builds use a single checked Oxc TypeScript/TSX target by default
 checking defines exports, and embedded TSRS checks generated bodies and emits
 the authoritative declarations. Builds include source maps; plugins and watch
 use the same checked target. See the [CLI reference](docs/site/src/content/docs/docs/reference/cli.md).
+
+Use `if` / `else` expressions for boolean choices and `match` for patterns:
+
+```floe
+let label = if age < 13 {
+  "child"
+} else if age < 18 {
+  "teen"
+} else {
+  "adult"
+}
+```
+
+Conditions must be boolean; braced branches and a final `else` are required.
 
 ```floe
 import trusted { useState } from "react"

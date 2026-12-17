@@ -541,6 +541,7 @@ impl Attacher<'_> {
 
     fn match_arm(&self, arm: MatchArm<()>) -> MatchArm<Arc<Type>> {
         MatchArm {
+            conditional: arm.conditional,
             pattern: arm.pattern,
             guard: arm.guard.map(|e| self.expr(e)),
             body: self.expr(arm.body),

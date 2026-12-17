@@ -3,7 +3,7 @@
 from .conftest import URI, completion_labels, open_doc
 from . import fixtures as F
 
-KEYWORDS = ["fn", "const", "type", "match", "import", "export"]
+KEYWORDS = ["let", "type", "match", "if", "else", "import", "export"]
 
 DOT_ACCESS_SOURCE = 'type User = { name: string, age: number }\nlet u = User { name: "a", age: 1 }\nlet n = u.\n'
 
@@ -17,7 +17,8 @@ class TestCompletionBasic:
     def test_includes_keywords(self, lsp):
         open_doc(lsp, URI, F.SIMPLE + "\n")
         labels = completion_labels(lsp.completion(URI, 11, 0))
-        assert any(k in labels for k in ["fn", "const", "type", "match", "import"]), f"Labels: {labels[:10]}"
+        assert set(KEYWORDS) <= set(labels)
+        assert not {"const", "return", "function"} & set(labels)
 
     def test_includes_document_symbols(self, lsp):
         open_doc(lsp, URI, F.SIMPLE + "\n")

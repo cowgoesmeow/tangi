@@ -376,7 +376,7 @@ checksum = "37909eebbb50d72f9059c3b6d82c0463f2ff062c9e95845c43a6c9c0355411be"
 
 [[package]]
 name = "floe"
-version = "0.3.0-privfloe.4"
+version = "0.3.0-privfloe.6"
 dependencies = [
  "anyhow",
  "base64-simd",
@@ -400,10 +400,11 @@ dependencies = [
 
 [[package]]
 name = "floe-core"
-version = "0.3.0-privfloe.4"
+version = "0.3.0-privfloe.6"
 dependencies = [
  "ariadne",
  "bincode",
+ "globset",
  "insta",
  "oxc_allocator",
  "oxc_ast",
@@ -430,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "floe-doc-check"
-version = "0.3.0-privfloe.4"
+version = "0.3.0-privfloe.6"
 dependencies = [
  "anyhow",
  "clap",
@@ -440,7 +441,7 @@ dependencies = [
 
 [[package]]
 name = "floe-lsp"
-version = "0.3.0-privfloe.4"
+version = "0.3.0-privfloe.6"
 dependencies = [
  "floe-core",
  "insta",
@@ -452,14 +453,14 @@ dependencies = [
 
 [[package]]
 name = "floe-test-helpers"
-version = "0.3.0-privfloe.4"
+version = "0.3.0-privfloe.6"
 dependencies = [
  "floe-core",
 ]
 
 [[package]]
 name = "floe-wasm"
-version = "0.3.0-privfloe.4"
+version = "0.3.0-privfloe.6"
 dependencies = [
  "floe-core",
  "serde",
@@ -1633,6 +1634,7 @@ version = "1.0.150"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9"
 dependencies = [
+ "indexmap",
  "itoa",
  "memchr",
  "serde",

@@ -1609,18 +1609,43 @@ fn promise_await_is_member_access() {
     assert!(matches!(expr, ExprKind::Member { .. }));
 }
 
-// ── If/Else is Banned ────────────────────────────────────────
+#[test]
+fn conditional_chain_binds_as_one_operand() {
+    let ExprKind::Binary {
+        op: BinOp::Add,
+        right,
+        ..
+    } = first_expr("1 + if ready { 2 } else if x > 0 { 3 } else { 4 }")
+    else {
+        panic!("expected addition");
+    };
+    let ExprKind::Match { subject, arms } = right.kind else {
+        panic!("expected lowered conditional");
+    };
+    assert!(matches!(&subject.kind, ExprKind::Identifier(name) if name == "ready"));
+    assert!(matches!(
+        arms[0].pattern.kind,
+        PatternKind::Literal(LiteralPattern::Bool(true))
+    ));
+    assert!(matches!(arms[1].body.kind, ExprKind::Match { .. }));
+}
 
 #[test]
-fn if_is_banned() {
-    let result = parse("if x { 1 } else { 2 }");
-    assert!(result.is_err());
-    let errors = result.unwrap_err();
-    assert!(
-        errors.iter().any(|e| e.message.contains("banned keyword")),
-        "expected banned keyword error for `if`, got: {:?}",
-        errors.iter().map(|e| &e.message).collect::<Vec<_>>()
-    );
+fn conditional_requires_condition_and_braced_alternatives() {
+    for (source, message) in [
+        ("if { 1 } else { 2 }", "condition"),
+        ("if true 1 else { 2 }", "expected `{`"),
+        ("if true { 1 }", "expected `else`"),
+        ("if true { 1 } else if false { 2 }", "expected `else`"),
+        ("if true { 1 } else 2", "after `else`"),
+        ("else { 2 }", "without a matching `if`"),
+    ] {
+        let errors = parse(source).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.message.contains(message)),
+            "{source}: {errors:?}"
+        );
+    }
 }
 
 // ── Grouped Expression ───────────────────────────────────────

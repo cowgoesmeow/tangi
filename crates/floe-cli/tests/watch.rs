@@ -381,6 +381,29 @@ fn check_watch_tracks_external_inputs_and_recovers_without_writes() {
     assert!(!app.join(".floe").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn check_watch_reloads_inherited_jsonc_profiles() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    let base = tmp.path().join("profile.jsonc");
+    let browser = "{ // browser globals\n \"runtime\":\"browser\", }";
+    std::fs::write(&base, browser).unwrap();
+    std::fs::write(app.join("floe.jsonc"), r#"{"extends":"../profile.jsonc"}"#).unwrap();
+    std::fs::write(
+        app.join("src/main.fl"),
+        "export let title() -> string = { document.title }",
+    )
+    .unwrap();
+    let watch = Watch::with_args(&app, &["check", "src", "--watch"]);
+    std::fs::write(&base, r#"{"runtime":"es"}"#).unwrap();
+    watch.until("watch check failed");
+    watch.same_diagnostics(&app, &["check", "src"]);
+    std::fs::write(&base, browser).unwrap();
+    watch.until("watch check complete");
+}
+
 #[test]
 fn selected_hidden_sources_receive_edits_in_build_and_check_watch() {
     use std::fs;
