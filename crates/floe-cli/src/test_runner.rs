@@ -23,9 +23,10 @@ pub(super) fn run(
     if let Some(inputs) = inputs.as_deref_mut() {
         inputs.retain(&files);
     }
-    let mut suites = Vec::new();
     let mut errors = 0;
+    let mut tested = 0;
     let mut pending = Vec::new();
+    let jobs = jobs.clamp(1, 64);
     for file in files {
         if inputs
             .as_deref()
@@ -38,7 +39,7 @@ pub(super) fn run(
             validate_config_file(&file)?;
             continue;
         }
-        match Parser::new(&source).parse_program() {
+        let program = match Parser::new(&source).parse_program() {
             Ok(mut program) => {
                 if let Some(filter) = filter {
                     program.items.retain(|item| match &item.kind {
@@ -46,15 +47,17 @@ pub(super) fn run(
                         _ => true,
                     });
                 }
-                if program
+                if !program
                     .items
                     .iter()
                     .any(|item| matches!(item.kind, ItemKind::TestBlock(_)))
                 {
-                    suites.push((file.canonicalize()?, source, program));
-                } else if let Some(inputs) = inputs.as_deref_mut() {
-                    inputs.remember(&file, [], None);
+                    if let Some(inputs) = inputs.as_deref_mut() {
+                        inputs.remember(&file, [], None);
+                    }
+                    continue;
                 }
+                program
             }
             Err(errs) => {
                 report_diagnostics(
@@ -63,23 +66,23 @@ pub(super) fn run(
                     &diagnostic::from_parse_errors(&errs),
                 );
                 errors += 1;
+                continue;
             }
+        };
+        let file = file.canonicalize()?;
+        if let Some(inputs) = inputs.as_deref_mut() {
+            inputs.observe(&floe_core::resolve::project_inputs(&source_project(&file)))?;
         }
-    }
-    if suites.is_empty() && errors == 0 {
-        println!("no test blocks found");
-        return Ok(());
-    }
-    let mut tested = 0;
-    for (file, source, program) in suites {
         let Some(compiled) = compile(&file, source, program) else {
             errors += 1;
             continue;
         };
-        let dependencies = compiled.dependencies.clone();
-        if let Some(inputs) = inputs.as_deref_mut() {
-            inputs.observe(&dependencies)?;
-        }
+        let dependencies = if let Some(inputs) = inputs.as_deref_mut() {
+            inputs.observe(&compiled.dependencies)?;
+            compiled.dependencies.iter().cloned().collect()
+        } else {
+            Vec::new()
+        };
         let package_root;
         let root = if file.starts_with(&project.root) {
             &project.root
@@ -95,42 +98,76 @@ pub(super) fn run(
                 continue;
             }
         };
-        pending.push((root.to_owned(), file, dependencies, artifacts));
-    }
-    // Compilation diagnostics remain ordered; runtime suites use independent
-    // temporary graphs and buffered output, never a shared module namespace.
-    for batch in pending.chunks(jobs.max(1)) {
-        let results = std::thread::scope(|scope| {
-            let handles: Vec<_> = batch
-                .iter()
-                .map(|(root, file, _, artifacts)| {
-                    scope.spawn(move || execute(root, file, artifacts))
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|handle| handle.join().expect("test worker panicked"))
-                .collect::<Vec<_>>()
+        pending.push(Suite {
+            root: root.to_owned(),
+            file,
+            dependencies,
+            artifacts,
         });
-        for ((_, file, dependencies, _), result) in batch.iter().zip(results) {
-            println!("testing {}...", file.display());
-            let output = result?;
-            use std::io::Write;
-            std::io::stdout().write_all(&output.stdout)?;
-            std::io::stderr().write_all(&output.stderr)?;
-            if !output.status.success() {
-                errors += 1;
-            } else if let Some(inputs) = inputs.as_deref_mut() {
-                inputs.remember(file, dependencies.iter().cloned(), None);
-            }
-            tested += 1;
+        if pending.len() == jobs {
+            flush(&mut pending, &mut inputs, &mut tested, &mut errors)?;
         }
+    }
+    flush(&mut pending, &mut inputs, &mut tested, &mut errors)?;
+    if tested == 0 && errors == 0 {
+        println!("no test blocks found");
+        return Ok(());
     }
     println!();
     if errors > 0 {
         bail!("{tested} file(s) tested, {errors} with failures");
     }
     println!("{tested} file(s) tested, all passed");
+    Ok(())
+}
+
+struct Suite {
+    root: PathBuf,
+    file: PathBuf,
+    dependencies: Vec<PathBuf>,
+    artifacts: BTreeMap<PathBuf, String>,
+}
+
+fn flush(
+    pending: &mut Vec<Suite>,
+    inputs: &mut Option<&mut crate::watch::Inputs>,
+    tested: &mut usize,
+    errors: &mut usize,
+) -> Result<()> {
+    // Both artifact graphs and buffered runtime output are bounded by jobs.
+    // Join and print in discovery order, regardless of completion order.
+    let results = std::thread::scope(|scope| -> Result<Vec<_>> {
+        let mut handles = Vec::with_capacity(pending.len());
+        for suite in pending.iter() {
+            handles.push(
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        execute(&suite.root, &suite.file, &suite.artifacts)
+                    })
+                    .context("failed to start test worker")?,
+            );
+        }
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("test worker panicked"))?
+            })
+            .collect()
+    })?;
+    for (suite, output) in pending.drain(..).zip(results) {
+        println!("testing {}...", suite.file.display());
+        use std::io::Write;
+        std::io::stdout().write_all(&output.stdout)?;
+        std::io::stderr().write_all(&output.stderr)?;
+        if !output.status.success() {
+            *errors += 1;
+        } else if let Some(inputs) = inputs.as_deref_mut() {
+            inputs.remember(&suite.file, suite.dependencies, None);
+        }
+        *tested += 1;
+    }
     Ok(())
 }
 

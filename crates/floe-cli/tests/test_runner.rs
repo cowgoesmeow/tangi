@@ -284,6 +284,29 @@ fn targeted_names_skip_failing_blocks_and_jobs_preserve_failures() {
 }
 
 #[test]
+fn bounded_batches_run_every_suite_in_discovery_order() {
+    let root = fixture(&[]);
+    for index in 0..5 {
+        fs::write(
+            root.path().join(format!("suite{index}.fl")),
+            format!("test \"batch{index}\" {{ assert true }}"),
+        )
+        .unwrap();
+    }
+    let output = command(root.path()).args(["--jobs", "2"]).output().unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut previous = 0;
+    for index in 0..5 {
+        let position = stdout.find(&format!("PASS batch{index}")).unwrap();
+        assert!(position > previous, "{stdout}");
+        previous = position;
+    }
+    assert!(stdout.contains("5 file(s) tested, all passed"), "{stdout}");
+    clean(root.path());
+}
+
+#[test]
 fn watch_reruns_dependency_users_but_not_unrelated_suites() {
     use std::io::{BufRead, BufReader};
     use std::sync::mpsc;

@@ -163,7 +163,7 @@ enum Command {
         #[arg(long)]
         watch: bool,
         /// Maximum concurrent isolated Bun processes
-        #[arg(short, long, default_value_t = default_test_jobs(), value_parser = clap::value_parser!(u16).range(1..))]
+        #[arg(short, long, default_value_t = default_test_jobs(), value_parser = clap::value_parser!(u16).range(1..=64))]
         jobs: u16,
     },
     /// Explain package settings and check integrations and imports without writing
