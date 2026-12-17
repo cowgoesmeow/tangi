@@ -305,12 +305,12 @@ impl Snapshot<'_> {
         Ok(problems)
     }
 
-    /// Project the selected signature after TSRS validates the complete call.
-    pub fn call_signature(
+    /// Leave the result in this snapshot until the caller selects what crosses the boundary.
+    pub(crate) fn call_signature(
         &self,
         end: usize,
         args: &[crate::parser::ast::Arg],
-    ) -> Result<(crate::interop::TsType, ForeignType<'_>), String> {
+    ) -> Result<(Vec<crate::interop::FunctionParam>, ForeignType<'_>), String> {
         // Response handles include the syntax kind and path; requests use only
         // the node table index and snapshot-local source ID (tsrs_api_codec).
         fn request_handle(response: &str) -> Result<String, String> {
@@ -384,12 +384,7 @@ impl Snapshot<'_> {
             "getReturnTypeOfSignature",
             json!({"objectId":signature["id"]}),
         )?;
-        let returned = self.foreign(&returned)?;
-        let signature = crate::interop::TsType::Function {
-            params,
-            return_type: Box::new(returned.project()?),
-        };
-        Ok((signature, returned))
+        Ok((params, self.foreign(&returned)?))
     }
 
     pub fn type_at(&self, byte: usize) -> Result<ForeignType<'_>, String> {

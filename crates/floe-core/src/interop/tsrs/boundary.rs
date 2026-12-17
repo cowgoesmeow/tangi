@@ -8,7 +8,8 @@ use std::ops::Range;
 use std::path::Path;
 
 use crate::diagnostic::Diagnostic;
-use crate::interop::{DtsExport, ObjectField, TsType, native::Project, packages};
+use crate::interop::native::{ForeignType, Project};
+use crate::interop::{DtsExport, ObjectField, TsType, packages};
 use crate::lexer::span::Span;
 use crate::parser::ast::{Arg, ConstBinding, Expr, ExprId, ExprKind, ItemKind, Program};
 use crate::resolve::{ImportSource, ResolvedImports, TsconfigPaths, classify_import};
@@ -41,6 +42,8 @@ struct Plan<'a> {
 struct FieldReads<'a> {
     bindings: Vec<(&'a str, Option<ExprId>)>,
     method: Option<ExprId>,
+    receiver: Option<ExprId>,
+    whole: HashSet<ExprId>,
     by_source: HashMap<ExprId, Vec<&'a Expr>>,
 }
 
@@ -61,7 +64,21 @@ impl<'a> FieldReads<'a> {
         expr.id
     }
 
-    fn observe(&mut self, expr: &'a Expr, names: &HashMap<ExprId, &'a str>) {
+    fn observe(&mut self, expr: &'a Expr, names: &HashMap<ExprId, &'a str>, module: bool) {
+        // A public binding or a use as a value needs its complete contract.
+        // Never narrow a record just because another occurrence reads a field.
+        let binding = names.get(&expr.id);
+        if module && binding.is_some() {
+            self.whole.insert(self.source(expr));
+        } else if matches!(expr.kind, ExprKind::Identifier(_))
+            && binding.is_none()
+            && self.receiver != Some(expr.id)
+        {
+            let source = self.source(expr);
+            if source != expr.id {
+                self.whole.insert(source);
+            }
+        }
         // Preorder visits the callee immediately after its call. A method
         // invocation uses the selected signature instead of a field query.
         if let ExprKind::Call { callee, .. } = &expr.kind {
@@ -70,9 +87,10 @@ impl<'a> FieldReads<'a> {
             && self.method.take() != Some(expr.id)
         {
             let source = self.source(object);
+            self.receiver = Some(object.id);
             self.by_source.entry(source).or_default().push(expr);
         }
-        if let Some(name) = names.get(&expr.id) {
+        if let Some(name) = binding {
             self.bindings.push((name, Some(self.source(expr))));
         }
     }
@@ -467,7 +485,7 @@ impl<'a> Plan<'a> {
                 {
                     references.insert(expr.id);
                 }
-                self.reads.observe(expr, &names);
+                self.reads.observe(expr, &names, module_scope);
                 let Some((binding, member, args)) = Self::call_parts(expr, imports) else {
                     return;
                 };
@@ -615,12 +633,14 @@ impl<'a> Plan<'a> {
             return Ok(());
         }
         for call in &self.calls {
-            let (ts_type, returned) = snapshot
+            let (params, returned) = snapshot
                 .call_signature(call.end, call.args)
                 .map_err(|e| (call.span, e))?;
-            if let TsType::Function { return_type, .. } = &ts_type {
-                self.resolve_reads(call.id, &returned, return_type, result)?;
-            }
+            let value = self.project_result(call.id, call.span, &returned, result)?;
+            let ts_type = TsType::Function {
+                params,
+                return_type: Box::new(value),
+            };
             // Only project the requested namespace member, not the entire
             // package (which can be recursive or contain unrelated overloads).
             let ts_type = if let Some(name) = call.member {
@@ -646,12 +666,57 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
+    fn project_result(
+        &self,
+        id: ExprId,
+        span: Span,
+        receiver: &ForeignType<'_>,
+        result: &mut TsrsResult,
+    ) -> Result<TsType, (Span, String)> {
+        // Only narrow a producer when every use selects a field. In particular,
+        // nullable receivers and values that escape must keep their contracts.
+        if let Some(members) = self.reads.by_source.get(&id)
+            && !self.reads.whole.contains(&id)
+            && receiver.can_select_fields()
+        {
+            let mut fields = Vec::with_capacity(members.len());
+            for member in members {
+                let ExprKind::Member { field, object } = &member.kind else {
+                    unreachable!()
+                };
+                let selected = receiver
+                    .lookup_property(field)
+                    .map_err(|e| (member.span, e))?;
+                let Some((ty, optional)) = selected else {
+                    continue;
+                };
+                let selected = ObjectField {
+                    name: field.clone(),
+                    ty: self.project_result(member.id, member.span, &ty, result)?,
+                    optional,
+                };
+                // Two reads of child may continue through different fields.
+                if fields.iter().any(|f: &ObjectField| f.name == *field) {
+                    result
+                        .calls
+                        .insert(object.id, TsType::Object(vec![selected]));
+                } else {
+                    fields.push(selected);
+                }
+            }
+            return Ok(TsType::Object(fields));
+        }
+        let projected = receiver.project().map_err(|e| (span, e))?;
+        self.resolve_reads(id, receiver, &projected, result)?;
+        Ok(projected)
+    }
+
     // Keep the full return type on the producer. Only the receiver occurrence
     // gets a selected field, so separate reads cannot overwrite each other.
     fn resolve_reads(
         &self,
         id: ExprId,
-        receiver: &crate::interop::native::ForeignType<'_>,
+        receiver: &ForeignType<'_>,
         projected: &TsType,
         result: &mut TsrsResult,
     ) -> Result<(), (Span, String)> {
@@ -673,8 +738,7 @@ impl<'a> Plan<'a> {
                 .lookup_property(field)
                 .map_err(|e| (member.span, e))?;
             if let Some((ty, optional)) = selected {
-                let value = ty.project().map_err(|e| (member.span, e))?;
-                self.resolve_reads(member.id, &ty, &value, result)?;
+                let value = self.project_result(member.id, member.span, &ty, result)?;
                 if opaque {
                     result.calls.insert(
                         object.id,
