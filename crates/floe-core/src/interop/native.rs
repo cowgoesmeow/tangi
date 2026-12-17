@@ -533,15 +533,21 @@ mod tests {
         let sdk = dir.path().join("sdk.ts");
         std::fs::write(&sdk, "export const n: number = 1;").unwrap();
         let probe = "import { n } from './sdk'; export const value = n;";
-        let first = project.probe_declarations(dir.path(), probe).unwrap();
+        let first = project
+            .probe_declarations(dir.path(), probe, &[], &mut Vec::new())
+            .unwrap();
         assert!(first.contains("value: number"), "{first}");
         let old = project.current.as_ref().unwrap().id;
         let edit = "import { n } from './sdk'; export const value = String(n);";
-        let second = project.probe_declarations(dir.path(), edit).unwrap();
+        let second = project
+            .probe_declarations(dir.path(), edit, &[], &mut Vec::new())
+            .unwrap();
         assert!(second.contains("value: string"), "{second}");
         assert!(project.session.snapshot_data(old).is_err());
         std::fs::write(&sdk, "export const n: boolean = true;").unwrap();
-        let third = project.probe_declarations(dir.path(), probe).unwrap();
+        let third = project
+            .probe_declarations(dir.path(), probe, &[], &mut Vec::new())
+            .unwrap();
         assert!(third.contains("value: boolean"), "{third}");
     }
 

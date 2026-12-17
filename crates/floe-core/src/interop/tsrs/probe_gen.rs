@@ -17,7 +17,25 @@ use crate::parser::ast::{
     TypeExpr, TypeExprKind,
 };
 
-use super::call_key::{chain_call_fingerprint, render_call_args};
+use super::render::render;
+use crate::diagnostic::Diagnostic;
+use crate::lexer::span::Span;
+
+#[derive(Default)]
+pub(super) struct Probe {
+    pub source: String,
+    pub regions: Vec<(std::ops::Range<usize>, Span)>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+#[cfg(test)]
+pub(super) fn generate_probe(
+    program: &Program,
+    resolved_imports: &HashMap<String, crate::resolve::ResolvedImports>,
+    ts_imports: &HashMap<String, PathBuf>,
+) -> String {
+    plan_probe(program, resolved_imports, ts_imports).source
+}
 
 /// Information about a const declaration that calls an imported function.
 pub(super) struct ProbeCall {
@@ -95,11 +113,11 @@ fn collect_consts_from_expr<'a>(expr: &'a Expr, consts: &mut Vec<&'a ConstDecl>)
 ///
 /// The virtual file sits in the source directory, preserving relative paths.
 #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
-pub(super) fn generate_probe(
+pub(super) fn plan_probe(
     program: &Program,
     resolved_imports: &HashMap<String, crate::resolve::ResolvedImports>,
     ts_imports: &HashMap<String, PathBuf>,
-) -> String {
+) -> Probe {
     let mut lines = Vec::new();
     let mut probe_index = 0usize;
 
@@ -174,7 +192,7 @@ pub(super) fn generate_probe(
         .collect();
 
     if external_imports.is_empty() && fl_module_npm_imports.is_empty() {
-        return String::new();
+        return Probe::default();
     }
 
     // Emit import statements
@@ -870,16 +888,6 @@ pub(super) fn generate_probe(
                         }
                         let field = &path[end_idx];
                         lines.push(format!("export let {export_name} = {expr}.{field};"));
-                        // `__chain_call_{key}` delegates overload resolution to
-                        // tsrs by invoking the terminal with `null! as any`.
-                        // The checker prefers this over the bare `__chain_{key}`
-                        // property probe when the callee is a Member chain call.
-                        if chain_call_keys.contains(&chain_key) {
-                            let call_name = format!("__chain_call_{chain_key}");
-                            lines.push(format!(
-                                "export let {call_name} = {expr}.{field}(null! as any);"
-                            ));
-                        }
                         // Also capture the result of CALLING the method (the builder value)
                         // and its awaited form. This handles thenable builders (e.g. drizzle's
                         // `.returning()` returns a PromiseLike that resolves to the rows).
@@ -1047,21 +1055,32 @@ pub(super) fn generate_probe(
 
     let has_jsx_probes = !collector.probes.is_empty() || !collector.children_probes.is_empty();
 
-    emit_per_handler_chain_probes(program, &imported_names, &mut lines);
+    let mut probe = Probe::default();
+    emit_per_handler_chain_probes(program, &imported_names, &mut lines, &mut probe);
 
     if probe_index == 0
         && member_accesses.is_empty()
         && !has_chain_probes
         && !has_type_probes
         && !has_jsx_probes
+        && probe.source.is_empty()
         && !lines
             .iter()
             .any(|l| l.contains("__chain_base_") && l.contains("__"))
     {
-        return String::new();
+        return Probe::default();
     }
 
-    lines.join("\n") + "\n"
+    let mut source = lines.join("\n");
+    source.push('\n');
+    let offset = source.len();
+    for (range, _) in &mut probe.regions {
+        range.start += offset;
+        range.end += offset;
+    }
+    source.push_str(&probe.source);
+    probe.source = source;
+    probe
 }
 
 /// Emit per-handler scoped chain probes that thread the registration path
@@ -1073,7 +1092,7 @@ pub(super) fn generate_probe(
 /// Emits for each registered handler:
 ///   declare const __chain_base_<fn>__<Base>: <Base><...args, "path">;
 ///   export let __chain_<fn>__<Base>$f1$f2 = __chain_base_...f1.f2;
-///   export let __chain_call_<fn>__<Base>$f1$f2 = ...f1.f2(null! as any);
+///   export const __chain_call_site$<callee-id> = ...;
 ///   export let __chain_await_<fn>__<Base>$f1$f2 = ...;
 ///
 /// The checker's per-function chain lookup prefers these over the global
@@ -1082,75 +1101,77 @@ fn emit_per_handler_chain_probes(
     program: &Program,
     imported_names: &HashMap<String, String>,
     lines: &mut Vec<String>,
+    probe: &mut Probe,
 ) {
     let handler_paths = collect_handler_paths(program);
-    if handler_paths.is_empty() {
-        return;
-    }
 
     for item in &program.items {
         let ItemKind::Function(decl) = &item.kind else {
             continue;
         };
-        let Some(path_literal) = handler_paths.get(decl.name.as_str()) else {
-            continue;
-        };
-
-        // Find the first imported-typed parameter (e.g. `c: Context<...>`)
-        // and render its annotation with the path threaded as an extra
-        // trailing type argument.
-        let Some((param_name, base_type, threaded_ann)) =
-            handler_param_with_path(decl, imported_names, path_literal)
-        else {
-            continue;
-        };
-
-        let chain_prefix = format!("{}__{}", decl.name, base_type);
-        let base_name = format!("__chain_base_{chain_prefix}");
-        lines.push(format!("declare const {base_name}: {threaded_ann};"));
-
-        // Walk the handler body for chain expressions rooted in `param_name`,
-        // then emit one probe per chain (plus `_call_` and `_await_` variants)
-        // using the per-function scoped base.
-        let chains = collect_param_rooted_chains(&decl.body, &param_name);
-        for ChainSite {
-            steps,
-            call_arg_tuples,
-        } in chains
-        {
-            let chain_key = format!("{chain_prefix}${}", steps.join("$"));
-            let mut expr = base_name.clone();
-            for step in &steps {
-                expr = format!("{expr}.{step}");
+        let path = handler_paths.get(decl.name.as_str());
+        for (index, param) in decl.params.iter().enumerate() {
+            let Some(ann) = &param.type_ann else { continue };
+            let TypeExprKind::Named {
+                name: base_type,
+                type_args,
+                ..
+            } = &ann.kind
+            else {
+                continue;
+            };
+            if !imported_names.contains_key(base_type) {
+                continue;
             }
-            lines.push(format!("export let __chain_{chain_key} = {expr};"));
-            // One `__chain_call_` per distinct call-site arg tuple so
-            // literal-narrowed overloads (hono's `c.json(body, 201)` →
-            // `JSONRespondReturn<T, 201>`) reach the checker with their
-            // narrow type. The bare `__chain_call_{key}` is kept as a
-            // fallback for chains where literal threading isn't relevant
-            // (e.g. existing `c.req.param(id)` tests register the bare key
-            // directly; a checker-side fallback lookup preserves those).
-            if !call_arg_tuples.is_empty() {
-                lines.push(format!(
-                    "export let __chain_call_{chain_key} = {expr}(null! as any);"
-                ));
-                for rendered in &call_arg_tuples {
-                    let fp = chain_call_fingerprint(rendered);
-                    lines.push(format!(
-                        "export let __chain_call_{chain_key}__{fp} = {expr}({});",
-                        rendered.join(", ")
-                    ));
+            let chains = collect_param_rooted_chains(&decl.body, &param.name);
+            if chains.is_empty() {
+                continue;
+            }
+            let threaded = path.filter(|_| index == 0);
+            let annotation = if let Some(path) = threaded {
+                let mut args: Vec<_> = type_args.iter().map(type_expr_to_ts).collect();
+                args.push(serde_json::Value::from(path.as_str()).to_string());
+                format!("{base_type}<{}>", args.join(", "))
+            } else {
+                type_expr_to_ts(ann)
+            };
+            let chain_prefix = format!("{}__{}", decl.name, base_type);
+            let mut base_name = format!("__chain_base_{chain_prefix}");
+            if index != 0 {
+                base_name.push_str(&format!("${index}"));
+            }
+            let start = probe.source.len();
+            probe
+                .source
+                .push_str(&format!("declare const {base_name}: {annotation};\n"));
+            probe.regions.push((start..probe.source.len(), ann.span));
+            emit_handler_calls(
+                probe,
+                decl,
+                &param.name,
+                &base_name,
+                imported_names,
+                &chains,
+            );
+            if threaded.is_none() {
+                continue;
+            }
+            for ChainSite { steps, .. } in chains {
+                let chain_key = format!("{chain_prefix}${}", steps.join("$"));
+                let mut expr = base_name.clone();
+                for step in &steps {
+                    expr = format!("{expr}.{step}");
                 }
+                lines.push(format!("export let __chain_{chain_key} = {expr};"));
+                lines.push(format!("export let __chain_called_{chain_key} = {expr}();"));
+                let await_fn = format!("__chain_await_{chain_key}_fn");
+                lines.push(format!(
+                    "declare function {await_fn}(): Awaited<typeof __chain_called_{chain_key}>;"
+                ));
+                lines.push(format!(
+                    "export let __chain_await_{chain_key} = {await_fn}();"
+                ));
             }
-            lines.push(format!("export let __chain_called_{chain_key} = {expr}();"));
-            let await_fn = format!("__chain_await_{chain_key}_fn");
-            lines.push(format!(
-                "declare function {await_fn}(): Awaited<typeof __chain_called_{chain_key}>;"
-            ));
-            lines.push(format!(
-                "export let __chain_await_{chain_key} = {await_fn}();"
-            ));
         }
     }
 }
@@ -1207,59 +1228,114 @@ fn collect_handler_paths(program: &Program) -> HashMap<String, String> {
     out
 }
 
-/// For a function whose first parameter is `c: Import<...>`, render the
-/// TS annotation with `path_literal` appended as an additional type
-/// argument — e.g. `Context<{ Bindings: B }>` + `/users/:id` becomes
-/// `Context<{ Bindings: B }, "/users/:id">`. Returns the parameter name,
-/// the base type name (e.g. `"Context"`), and the rendered annotation.
-fn handler_param_with_path(
-    decl: &FunctionDecl,
-    imported_names: &HashMap<String, String>,
-    path_literal: &str,
-) -> Option<(String, String, String)> {
-    let param = decl.params.first()?;
-    let ann = param.type_ann.as_ref()?;
-    let TypeExprKind::Named {
-        name: base_type,
-        type_args,
-        ..
-    } = &ann.kind
-    else {
-        return None;
-    };
-    if !imported_names.contains_key(base_type) {
-        return None;
-    }
-    let mut args_str: Vec<String> = type_args.iter().map(type_expr_to_ts).collect();
-    args_str.push(format!("\"{path_literal}\""));
-    let threaded_ann = format!("{base_type}<{}>", args_str.join(", "));
-    Some((param.name.clone(), base_type.clone(), threaded_ann))
+#[derive(Default)]
+struct ChainSite<'a> {
+    steps: Vec<String>,
+    calls: Vec<&'a Expr>,
 }
 
-/// One chain expression rooted in a handler parameter, plus every
-/// distinct call-site argument tuple observed for its terminal call
-/// (if any). Each tuple is rendered for the probe so literal args
-/// thread through — hono's `c.json(body, 201)` overload needs the
-/// literal `201` to narrow the return type to `JSONRespondReturn<T,
-/// 201>`; `null! as any` alone loses that.
-pub(crate) struct ChainSite {
-    pub(crate) steps: Vec<String>,
-    /// Rendered arg lists, one per distinct call-site tuple. Empty
-    /// when the chain was only observed as a bare member read
-    /// (`c.env`), i.e. no `__chain_call_` variants to emit.
-    pub(crate) call_arg_tuples: Vec<Vec<String>>,
+// Keep argument expressions in one lexical scope. TSRS checks the actual
+// overload; a missing representation is not permission to substitute `any`.
+fn emit_handler_calls(
+    probe: &mut Probe,
+    decl: &FunctionDecl,
+    param: &str,
+    base: &str,
+    imports: &HashMap<String, String>,
+    chains: &[ChainSite<'_>],
+) {
+    use std::fmt::Write;
+    if chains.iter().all(|chain| chain.calls.is_empty()) {
+        return;
+    }
+    let out = &mut probe.source;
+    let mut scope: Vec<_> = imports.keys().map(String::as_str).collect();
+    scope.push(param);
+    let mut nested = HashMap::new();
+    let start = out.len();
+    for arg in &decl.params {
+        if arg.name != param
+            && let Some(annotation) = &arg.type_ann
+        {
+            let _ = writeln!(
+                out,
+                "declare const {base}${}: {};",
+                arg.name,
+                type_expr_to_ts(annotation)
+            );
+            scope.push(&arg.name);
+        }
+    }
+    let _ = writeln!(out, "const {base}$sites = (()=>{{const {param} = {base};");
+    for arg in &decl.params {
+        if arg.name != param && arg.type_ann.is_some() {
+            let _ = writeln!(out, "const {} = {base}${};", arg.name, arg.name);
+        }
+    }
+    if let ExprKind::Block(items) = &decl.body.kind {
+        for item in items {
+            let ItemKind::Const(binding) = &item.kind else {
+                continue;
+            };
+            let ConstBinding::Name(name) = &binding.binding else {
+                continue;
+            };
+            let mark = out.len();
+            let before = probe.regions.len();
+            let _ = write!(out, "const {name}");
+            if let Some(ty) = &binding.type_ann {
+                let _ = write!(out, ":{}", type_expr_to_ts(ty));
+            }
+            out.push('=');
+            if render(out, &binding.value, &scope, &mut nested, &mut probe.regions).is_none() {
+                out.truncate(mark);
+                probe.regions.truncate(before);
+                continue;
+            }
+            out.push_str(";\n");
+            probe.regions.push((mark..out.len(), binding.value.span));
+            scope.push(name);
+        }
+    }
+    out.push_str("return {");
+    let mut sites = Vec::new();
+    for call in chains.iter().flat_map(|chain| &chain.calls) {
+        let ExprKind::Call { callee, .. } = &call.kind else {
+            unreachable!()
+        };
+        let id = callee.id.0;
+        let mark = out.len();
+        let before = probe.regions.len();
+        let _ = write!(out, "${id}:");
+        if render(out, call, &scope, &mut nested, &mut probe.regions).is_none() {
+            out.truncate(mark);
+            probe.regions.truncate(before);
+            probe.diagnostics.push(
+                Diagnostic::error(
+                    "cannot check this foreign method call; use a typed wrapper",
+                    call.span,
+                )
+                .with_code("E059"),
+            );
+            continue;
+        }
+        out.push(',');
+        probe.regions.push((mark..out.len(), call.span));
+        sites.push(id);
+    }
+    out.push_str("};})();\n");
+    probe.regions.push((start..out.len(), decl.body.span));
+    for id in sites {
+        let _ = writeln!(
+            out,
+            "export const __chain_call_site${id} = {base}$sites.${id};"
+        );
+    }
 }
 
 /// Walk `body` collecting chain expressions rooted in `param_name`.
-fn collect_param_rooted_chains(body: &Expr, param_name: &str) -> Vec<ChainSite> {
-    struct Entry {
-        steps: Vec<String>,
-        // BTreeSet keeps insertion-order-independent dedup *and* a stable
-        // iteration order for probe emission — different programs with the
-        // same arg tuples produce the same probe output.
-        tuples: std::collections::BTreeSet<Vec<String>>,
-    }
-    let mut by_key: HashMap<String, Entry> = HashMap::new();
+fn collect_param_rooted_chains<'a>(body: &'a Expr, param_name: &str) -> Vec<ChainSite<'a>> {
+    let mut by_key = BTreeMap::new();
     crate::walk::walk_expr(body, &mut |expr| {
         let (member_expr, call_args): (&Expr, Option<&[Arg]>) = match &expr.kind {
             ExprKind::Call { callee, args, .. } => (callee.as_ref(), Some(args)),
@@ -1277,22 +1353,15 @@ fn collect_param_rooted_chains(body: &Expr, param_name: &str) -> Vec<ChainSite> 
         if steps.len() < 2 && call_args.is_none() {
             return;
         }
-        let key = steps.join("$");
-        let entry = by_key.entry(key).or_insert_with(|| Entry {
-            steps: steps.clone(),
-            tuples: std::collections::BTreeSet::new(),
+        let entry = by_key.entry(steps.join("$")).or_insert_with(|| ChainSite {
+            steps,
+            calls: Vec::new(),
         });
-        if let Some(args) = call_args {
-            entry.tuples.insert(render_call_args(args));
+        if call_args.is_some() {
+            entry.calls.push(expr);
         }
     });
-    by_key
-        .into_values()
-        .map(|e| ChainSite {
-            steps: e.steps,
-            call_arg_tuples: e.tuples.into_iter().collect(),
-        })
-        .collect()
+    by_key.into_values().collect()
 }
 
 /// If `expr` is a Member chain rooted in `param_name`, return the field
@@ -1301,10 +1370,14 @@ fn collect_member_chain(expr: &Expr, param_name: &str) -> Option<Vec<String>> {
     let ExprKind::Member { object, field } = &expr.kind else {
         return None;
     };
-    match &object.kind {
+    let mut receiver = object.as_ref();
+    while let ExprKind::Call { callee, .. } = &receiver.kind {
+        receiver = callee;
+    }
+    match &receiver.kind {
         ExprKind::Identifier(name) if name == param_name => Some(vec![field.clone()]),
         ExprKind::Member { .. } => {
-            let mut prior = collect_member_chain(object, param_name)?;
+            let mut prior = collect_member_chain(receiver, param_name)?;
             prior.push(field.clone());
             Some(prior)
         }

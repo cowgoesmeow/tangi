@@ -56,16 +56,6 @@ fn extract_chain_key(object: &Expr, field: &str) -> Option<String> {
 
 use super::hydrator::is_single_uppercase as is_generic_param;
 
-/// Chain-call probe lookups try the `__<fp>` fingerprinted suffix first
-/// (so literal-narrowed overloads land on their specific variant), then
-/// the bare key (backward compat for probes that don't yet include
-/// arg-tuple fingerprints).
-fn fp_then_bare(fp: Option<&str>) -> impl Iterator<Item = String> + use<'_> {
-    fp.map(|s| format!("__{s}"))
-        .into_iter()
-        .chain(std::iter::once(String::new()))
-}
-
 use super::type_compat::foreign_base;
 
 /// Parse a Foreign type string like "Context<AuthContextValue>" into
@@ -1175,14 +1165,11 @@ impl Checker {
             .collect();
         self.ctx.lambda_param_hints.clear();
 
-        // A `__chain_call_{key}` probe means tsrs already resolved this call
-        // site's overload and produced a concrete return type. Skip Floe-side
-        // arg validation (same as the Foreign-member branch below): the probe
-        // captures `.field(null! as any)`, so arg-vs-param checks would be
-        // against `any` anyway.
+        // Prefer the overload TSRS checked at this exact handler call.
         if !(has_placeholder && piped_ty_was_none)
             && let ExprKind::Member { object, field } = &callee.kind
-            && let Some(ty) = self.lookup_chain_call_probe(callee.id, object, field, args)
+            && let Some(ty) =
+                self.lookup_prefixed_chain_probe(Some(callee.id), "__chain_call_", object, field)
         {
             return ty;
         }
@@ -3255,61 +3242,40 @@ impl Checker {
     /// type-rooted key (e.g. `Database$insert$values`). `prefix` selects the
     /// probe family: `"__chain_call_"` for overload-resolved call results,
     /// `"__chain_await_"` for awaited chain results.
-    ///
-    /// `call_site_fp` is the arg-tuple fingerprint for `__chain_call_`
-    /// lookups — when set, each base key is first probed with the
-    /// `__{fp}` suffix so literal-narrowed overloads (e.g. hono's
-    /// `c.json(body, 201)`) land on their narrow variant instead of the
-    /// generic `null! as any` fallback.
     fn lookup_prefixed_chain_probe(
         &mut self,
         callee: Option<ExprId>,
         prefix: &str,
         object: &Expr,
         field: &str,
-        call_site_fp: Option<&str>,
     ) -> Option<Type> {
+        if let Some(id) = callee {
+            let site = format!("__chain_call_site${}", id.0);
+            if let Some(ty) = self.lookup_dts_probe(&site) {
+                self.selected_probes.insert(id, site);
+                return Some(ty);
+            }
+        }
         let chain_key = extract_chain_key(object, field)?;
         let fn_name = self.ctx.current_function.clone();
-        // Try every base key with the fingerprint suffix first (one pass),
-        // then fall back to the bare keys. Each variant goes through the
-        // same per-function / type-rooted cascade the bare lookup used.
         let type_key = self.chain_key_by_root_type(object, field);
-        for suffix in fp_then_bare(call_site_fp) {
-            for key in std::iter::once(&chain_key).chain(type_key.as_ref()) {
-                let scoped = fn_name
-                    .as_ref()
-                    .map(|name| format!("{prefix}{name}__{key}{suffix}"));
-                for probe in scoped
-                    .into_iter()
-                    .chain(std::iter::once_with(|| format!("{prefix}{key}{suffix}")))
-                {
-                    if let Some(ty) = self.lookup_dts_probe(&probe) {
-                        if let Some(id) = callee {
-                            self.selected_probes.insert(id, probe);
-                        }
-                        return Some(ty);
+        for key in std::iter::once(&chain_key).chain(type_key.as_ref()) {
+            let scoped = fn_name
+                .as_ref()
+                .map(|name| format!("{prefix}{name}__{key}"));
+            for probe in scoped
+                .into_iter()
+                .chain(std::iter::once_with(|| format!("{prefix}{key}")))
+            {
+                if let Some(ty) = self.lookup_dts_probe(&probe) {
+                    if let Some(id) = callee {
+                        self.selected_probes.insert(id, probe);
                     }
+                    return Some(ty);
                 }
             }
         }
         None
-    }
-
-    /// Look up the call-result chain probe for a Member chain callee
-    /// (e.g. `c.req.param("code")` → `__chain_call_Context$req$param`).
-    /// tsrs has already resolved the correct overload, so the probe type
-    /// is the concrete return value.
-    fn lookup_chain_call_probe(
-        &mut self,
-        callee: ExprId,
-        object: &Expr,
-        field: &str,
-        args: &[Arg],
-    ) -> Option<Type> {
-        let rendered = interop::tsrs::call_key::render_call_args(args);
-        let fp = interop::tsrs::call_key::chain_call_fingerprint(&rendered);
-        self.lookup_prefixed_chain_probe(Some(callee), "__chain_call_", object, field, Some(&fp))
     }
 
     /// Look up the awaited chain probe for a chain call expression
@@ -3327,7 +3293,7 @@ impl Checker {
         let ExprKind::Member { object, field } = &callee.kind else {
             return None;
         };
-        self.lookup_prefixed_chain_probe(None, "__chain_await_", object, field, None)
+        self.lookup_prefixed_chain_probe(None, "__chain_await_", object, field)
     }
 
     /// Resolve a member type without emitting diagnostics (for probe key lookups).
