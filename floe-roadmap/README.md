@@ -6,7 +6,7 @@
 
 A successful command should mean Floe checked everything it promised. Reject malformed interpolations rather than compiling part of them. Run tests in the same module context as application code. Make warnings visible without turning them into errors and distinguish a clean formatting check from a skipped file.
 
-Remove repeated source scans in lowering. Measure compiler, test runner, editor and bundler performance on fixed inputs before changing caching or concurrency. Compare like-for-like release binaries on the same host; keep fixture setup outside timings. A faster run that misses an edit or diagnostic is a failure.
+Remove repeated source scans in lowering. Measure compiler, test runner, editor and bundler performance on [fixed inputs](BASELINE.md) before changing caching or concurrency. Compare like-for-like release binaries on the same host; keep fixture setup outside timings. A faster run that misses an edit or diagnostic is a failure.
 
 Use mise for CLI installation. Build Linux x64 locally and Linux ARM64 and Windows x64 through Kiri. The macOS downloads remain on the previous release only.
 
