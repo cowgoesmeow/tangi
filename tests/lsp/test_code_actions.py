@@ -158,3 +158,56 @@ def test_import_paths_recheck(lsp, tmp_path, relative):
     fixed = apply_action(source, uri, action)
     assert f'from "{expected}"' in fixed
     assert not open_doc(lsp, uri, fixed).errors
+
+
+@pytest.mark.parametrize("specifiers", [
+    "spare /* keep */, useful",
+    "useful, spare /* keep */",
+    "spare // keep\n, useful",
+])
+def test_unused_specifier_preserves_its_comments(lsp, tmp_path, specifiers):
+    module = tmp_path / "specifier_helpers.fl"
+    module.write_text("export let spare = 1\nexport let useful = 2\n")
+    open_doc(lsp, module.as_uri(), module.read_text())
+    uri = (tmp_path / "specifier_main.fl").as_uri()
+    source = f'import {{ {specifiers} }} from "./specifier_helpers.fl"\nlet answer = useful\n'
+    diagnostics = open_doc(lsp, uri, source).all
+    unused = next(d for d in diagnostics if "unused import `spare`" in d["message"])
+    assert actions_for(lsp, uri, unused) == []
+
+
+@pytest.mark.parametrize("tail", [", /* keep */ ", " /* keep */ ", ", // keep\n ", " // keep\n "])
+def test_match_fix_preserves_trailing_comments(lsp, tail):
+    source = f"let choose(value: boolean) -> number = {{ match value {{ true -> 1{tail}}} }}\n"
+    diagnostic = next(d for d in open_doc(lsp, URI, source).all if "non-exhaustive" in d["message"])
+    fixed = apply_action(source, URI, actions_for(lsp, URI, diagnostic)[0])
+    assert "keep" in fixed
+    assert "false -> todo" in fixed
+    assert not open_doc(lsp, URI, fixed).errors
+
+
+@pytest.mark.parametrize("literal", [r'"a\"b"', r'"a\\b"', r'"a\nb"', '"a`b"', '"😃"'])
+def test_match_fix_escapes_string_union_values(lsp, literal):
+    source = f'opaque type Choice = "covered" | {literal}\nlet choose(value: Choice) -> number = {{ match value {{ "covered" -> 1 }} }}\n'
+    diagnostic = next(d for d in open_doc(lsp, URI, source).all if "non-exhaustive" in d["message"])
+    fixed = apply_action(source, URI, actions_for(lsp, URI, diagnostic)[0])
+    assert f"{literal} -> todo" in fixed
+    assert not open_doc(lsp, URI, fixed).errors
+
+
+def test_stale_mismatch_does_not_replace_valid_alias(lsp):
+    source = "typealias Amount = number\nlet value: string = 1\n"
+    diagnostic = next(d for d in open_doc(lsp, URI, source).all if "binding annotation" in d["message"])
+    assert actions_for(lsp, URI, diagnostic)
+    fixed = source.replace("value: string", "value: Amount")
+    assert not open_doc(lsp, URI, fixed).errors
+    assert actions_for(lsp, URI, diagnostic) == []
+
+
+def test_stale_return_mismatch_does_not_replace_valid_alias(lsp):
+    source = "typealias Amount = number\nlet value() -> string = { 1 }\n"
+    diagnostic = next(d for d in open_doc(lsp, URI, source).all if "expected return type" in d["message"])
+    assert actions_for(lsp, URI, diagnostic)
+    fixed = source.replace("-> string", "-> Amount")
+    assert not open_doc(lsp, URI, fixed).errors
+    assert actions_for(lsp, URI, diagnostic) == []

@@ -35,6 +35,7 @@ impl FloeLsp {
             return Ok(None);
         }
         let mut actions = Vec::new();
+        let mut current_diagnostics = None;
         for diagnostic in &params.context.diagnostics {
             if diagnostic.range.end < params.range.start
                 || diagnostic.range.start > params.range.end
@@ -82,6 +83,9 @@ impl FloeLsp {
                         None
                     };
                     if let Some((a, b)) = removal {
+                        if contains_comment(&doc.content[a..b]) {
+                            continue;
+                        }
                         actions.push(action(
                             uri,
                             doc,
@@ -143,6 +147,31 @@ impl FloeLsp {
             } else if diagnostic.message.contains("expected")
                 && diagnostic.message.contains("found")
             {
+                // Diagnostic context may outlive edits that leave its range
+                // unchanged. Only a current checker mismatch authorizes an
+                // annotation change; aliases and contextual types matter.
+                let current = current_diagnostics.get_or_insert_with(|| {
+                    let overlays = docs
+                        .iter()
+                        .map(|(uri, doc)| (uri.clone(), doc.content.clone()))
+                        .collect();
+                    Self::analyse_document(
+                        &mut None,
+                        false,
+                        &overlays,
+                        uri,
+                        &doc.content,
+                        doc.version,
+                    )
+                    .1
+                });
+                if !current.iter().any(|current| {
+                    current.range == diagnostic.range
+                        && current.code == diagnostic.code
+                        && current.message == diagnostic.message
+                }) {
+                    continue;
+                }
                 for item in &program.items {
                     let Some((annotation, ty)) =
                         correction_target(item, start, end, &diagnostic.message)
@@ -366,45 +395,56 @@ fn match_actions(
         if missing.is_empty() {
             return;
         }
+        use floe_core::parser::ast::{LiteralPattern, PatternKind};
         let mut patterns = Vec::new();
-        for missing in missing {
-            if let Some((_, names)) = missing.message.split_once(": missing ") {
-                for name in names.split('`').skip(1).step_by(2) {
-                    let pattern = match &subject_type {
-                        Type::Union {
-                            name: owner,
-                            variants,
-                        } => {
-                            let Some((_, fields)) =
-                                variants.iter().find(|(variant, _)| variant == name)
-                            else {
-                                continue;
-                            };
-                            if let Some(names) = named_variant_fields(
-                                docs,
-                                uri,
-                                owner,
-                                name,
-                                &mut std::collections::HashSet::new(),
-                            ) {
-                                format!(
-                                    "{name} {{ {} }}",
-                                    names
-                                        .iter()
-                                        .map(|field| format!("{field}: _"))
-                                        .collect::<Vec<_>>()
-                                        .join(", ")
-                                )
-                            } else if fields.is_empty() {
-                                name.to_owned()
-                            } else {
-                                format!("{name}({})", vec!["_"; fields.len()].join(", "))
-                            }
-                        }
-                        _ if name.starts_with('"') => name.to_owned(),
-                        _ => continue,
-                    };
-                    patterns.push(pattern);
+        if let Type::Union {
+            name: owner,
+            variants,
+        } = &subject_type
+        {
+            for (name, fields) in variants {
+                if arms.iter().any(|arm| arm.guard.is_none()
+                    && matches!(&arm.pattern.kind, PatternKind::Variant { name: covered, .. } if covered == name))
+                {
+                    continue;
+                }
+                let pattern = if let Some(names) = named_variant_fields(
+                    docs,
+                    uri,
+                    owner,
+                    name,
+                    &mut std::collections::HashSet::new(),
+                ) {
+                    format!(
+                        "{name} {{ {} }}",
+                        names
+                            .iter()
+                            .map(|field| format!("{field}: _"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                } else if fields.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{name}({})", vec!["_"; fields.len()].join(", "))
+                };
+                patterns.push(pattern);
+            }
+        }
+        if let Type::TsUnion(values) = &subject_type
+            && values
+                .iter()
+                .all(|value| matches!(value, Type::StringLiteral(_)))
+        {
+            for value in values {
+                let Type::StringLiteral(value) = value else {
+                    continue;
+                };
+                if !arms.iter().any(|arm| arm.guard.is_none()
+                    && matches!(&arm.pattern.kind, PatternKind::Literal(LiteralPattern::String(covered)) if covered == value))
+                {
+                    // JSON string escaping is valid Floe literal syntax.
+                    patterns.push(serde_json::to_string(value).expect("strings serialize"));
                 }
             }
         }
@@ -436,12 +476,8 @@ fn match_actions(
         else {
             return;
         };
-        let insertion = start + close.trim_end().len();
-        let prefix = if close.trim_end().ends_with(['{', ',']) {
-            ""
-        } else {
-            ","
-        };
+        let (relative_insertion, prefix) = match_insertion(close);
+        let insertion = start + relative_insertion;
         let branches = patterns
             .iter()
             .map(|pattern| format!("    {pattern} -> todo,\n"))
@@ -527,6 +563,24 @@ fn contains_comment(source: &str) -> bool {
     }
 }
 
+fn match_insertion(source: &str) -> (usize, &'static str) {
+    use floe_core::lexer::token::TokenKind;
+    let mut lexer = floe_core::lexer::Lexer::new(source);
+    let mut end = 0;
+    let mut separator = "";
+    loop {
+        let token = lexer.next_token();
+        if token.kind == TokenKind::Eof {
+            return (end, separator);
+        }
+        end = token.span.end;
+        separator = if matches!(token.kind, TokenKind::LeftBrace | TokenKind::Comma) {
+            ""
+        } else {
+            ","
+        };
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
