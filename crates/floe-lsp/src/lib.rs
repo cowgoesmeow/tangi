@@ -490,16 +490,9 @@ impl FloeLsp {
     }
 
     async fn update_document(&self, projects: &mut Projects, uri: Url, source: &str, version: i32) {
-        let (program, parse_diags, full_parse_ok) = match Parser::parse(source) {
-            Ok(program) => (program, Vec::new(), true),
-            // Keep the recovery tree for editor queries, but report the same
-            // parse errors as the CLI, not secondary errors from missing nodes.
-            Err(errors) => (
-                Parser::parse_lossy(source).0,
-                floe_diag::from_parse_errors(&errors),
-                false,
-            ),
-        };
+        let (program, errors) = Parser::parse_lossy(source);
+        let full_parse_ok = errors.is_empty();
+        let parse_diags = floe_diag::from_parse_errors(&errors);
 
         let mut project = None;
         let mut foreign = HashMap::new();

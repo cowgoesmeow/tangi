@@ -1,10 +1,17 @@
 """Tests for edge cases, error recovery, and rapid document updates."""
 
-from .conftest import URI, completion_labels, symbol_names, open_doc
+from .conftest import URI, completion_labels, hover_text, symbol_names, open_doc
 from . import fixtures as F
 
 
 class TestEdgeCases:
+    def test_incomplete_expression_keeps_earlier_symbols(self, lsp):
+        source = "let answer = 42\nlet copy = answer\nlet pending = answer +"
+        result = open_doc(lsp, URI, source)
+        assert result.errors
+        assert "number" in hover_text(lsp.hover(URI, 1, 13))
+        assert "answer" in completion_labels(lsp.completion(URI, 2, 14))
+
     def test_empty_file_no_crash(self, lsp):
         result = open_doc(lsp, URI, F.EMPTY_FILE)
         assert result.errors == []

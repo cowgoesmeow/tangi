@@ -28,6 +28,20 @@ fn first_expr(input: &str) -> ExprKind {
 }
 
 #[test]
+fn recovery_keeps_symbols_and_matches_strict_error_precedence() {
+    for suffix in [
+        "let partial = ",
+        "let s = `${1 +}`",
+        "let s = `${1 +}`\nlet x = (",
+    ] {
+        let source = format!("let saved = 42\n{suffix}");
+        let (program, errors) = Parser::parse_lossy(&source);
+        assert!(matches!(program.items[0].kind, ItemKind::Const(_)));
+        assert_eq!(errors, Parser::parse(&source).unwrap_err(), "{source}");
+    }
+}
+
+#[test]
 fn template_interpolation_requires_one_complete_expression() {
     for source in [
         "`${}`",
