@@ -278,6 +278,52 @@ export let count() -> number = {
 }
 
 #[test]
+fn bound_nullable_results_adapt_to_the_consumers_wire_sentinel() {
+    let sdk = r#"
+        export function read(present: boolean): number | null { return present ? 7 : null; }
+        export function consume(value: number | undefined): number { return value === undefined ? 10 : value; }
+    "#;
+    let source = r#"import trusted { read, consume } from "./sdk"
+let missing = read(false)
+let found = read(true)
+export let result() -> number = { consume(missing) + consume(found) }"#;
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(
+        run_checked(
+            dir.path(),
+            "import {result} from './main'; console.log(result());"
+        )
+        .trim(),
+        "17"
+    );
+}
+
+#[test]
+fn recursive_builders_keep_methods_after_large_property_lists() {
+    let fields = (0..130)
+        .map(|i| format!("p{i}?: string;"))
+        .collect::<String>();
+    let sdk = format!(
+        "interface Reader {{ {fields} next(): Reader; get(): number }}
+         export function reader(): Reader {{ return {{ next() {{ return this }}, get() {{ return 42 }} }} }}"
+    );
+    let source = r#"import trusted { reader } from "./sdk"
+let first = reader()
+export let count() -> number = { first.next().get() }"#;
+    let dir = fixture(&[("sdk.ts", &sdk), ("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(
+        run_checked(
+            dir.path(),
+            "import {count} from './main'; console.log(count());"
+        )
+        .trim(),
+        "42"
+    );
+}
+
+#[test]
 fn schema_builders_preserve_common_fields_without_exposing_opaque_payloads() {
     let sdk = r#"
         interface Schema { readonly parse: { (v: string): string; (v: number): number } }

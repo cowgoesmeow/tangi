@@ -240,17 +240,22 @@ impl ForeignType<'_> {
     }
 
     fn has_method(&self, fields: &[serde_json::Value]) -> Result<bool, String> {
-        // Libraries also declare methods as readonly function properties.
         const METHOD: u64 = 1 << 13;
-        for field in fields.iter().take(128) {
-            if field["flags"]
+        if fields.iter().any(|field| {
+            field["flags"]
                 .as_u64()
                 .is_some_and(|flags| flags & METHOD != 0)
-                || self
-                    .snapshot
-                    .symbol_type(&field["reference"])?
-                    .signature_count()?
-                    > 0
+        }) {
+            return Ok(true);
+        }
+        // Only callable properties require extra TS queries. Bound those,
+        // not the cheap method-flag scan above.
+        for field in fields.iter().take(128) {
+            if self
+                .snapshot
+                .symbol_type(&field["reference"])?
+                .signature_count()?
+                > 0
             {
                 return Ok(true);
             }

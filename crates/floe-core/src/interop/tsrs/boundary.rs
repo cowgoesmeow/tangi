@@ -279,9 +279,7 @@ impl<'a> Plan<'a> {
             // not the scoped type parameter selected by the original call.
             // Deep mapped types erase private members and widen literals in schema factories.
             let mut needs_present = false;
-            // A bound foreign result has the same wire shape as the inline
-            // call. Remapping it loses private members and overloads.
-            let mut opaque = self.reads.source(arg) != arg.id;
+            let mut opaque = false;
             crate::walk::walk_expr(arg, &mut |e| match e.kind {
                 ExprKind::Identifier(_) => needs_present = true,
                 ExprKind::Call { .. } | ExprKind::Arrow { .. } => opaque = true,
@@ -290,7 +288,13 @@ impl<'a> Plan<'a> {
             let adapt = !generic && needs_present && !opaque;
             let offset = self.source.len();
             if adapt {
-                self.source.push_str("$out(");
+                // Preserve bound schema builders; ordinary values still need
+                // nullable adaptation, including nested record fields.
+                self.source.push_str(if self.reads.source(arg) != arg.id {
+                    "$bound("
+                } else {
+                    "$out("
+                });
             }
             render(
                 &mut self.source,
@@ -356,6 +360,9 @@ impl<'a> Plan<'a> {
         self.source
             .push_str("type FloeOption<T> = T | null | undefined;\n");
         self.source.push_str("type $Present<T> = T extends null | undefined ? never : T extends (...args: never[]) => unknown ? T : T extends object ? { [K in keyof T]: $Present<T[K]> } : T;\ndeclare function $out<T>(value: T): $Present<T>;\n");
+        self.source.push_str(
+            "type $Bound<T> = T extends object ? Extract<T[keyof T], (...args: never[]) => unknown> extends never ? $Present<T> : T : $Present<T>;\ndeclare function $bound<T>(value: T): $Bound<T>;\n",
+        );
         let mut bindings: Vec<_> = imports.keys().copied().collect();
         self.declare_locals(program, &mut bindings)?;
         for item in &program.items {
