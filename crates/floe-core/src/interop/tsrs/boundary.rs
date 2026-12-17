@@ -506,11 +506,8 @@ impl<'a> Plan<'a> {
     ) -> Result<(), (Span, String)> {
         let fallback = self.calls[0].span;
         let file = dir.join(".floe-foreign.ts");
-        let project = match native {
-            Some(project) => project,
-            None => native.insert(Project::open(root).map_err(|e| (fallback, e))?),
-        };
-        let snapshot = project
+        let snapshot = Project::acquire(native, root)
+            .map_err(|e| (fallback, e))?
             .snapshot(&file, &self.source)
             .map_err(|e| (fallback, e))?;
         for problem in snapshot.diagnostics().map_err(|e| (fallback, e))? {

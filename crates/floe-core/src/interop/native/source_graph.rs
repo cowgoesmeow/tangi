@@ -15,6 +15,7 @@ pub(super) struct SourceGraph {
     pub dependencies: Vec<PathBuf>,
     pub files: serde_json::Map<String, Value>,
     seen: HashSet<PathBuf>,
+    fingerprint: DefaultHasher,
     deployment: bool,
 }
 
@@ -27,6 +28,7 @@ impl SourceGraph {
                 .extend(crate::resolve::TsconfigPaths::from_project_dir(dir).mappings);
         }
         graph.visit(file, source, true)?;
+        graph.paths.hash(&mut graph.fingerprint);
         graph.dependencies.sort();
         Ok(graph)
     }
@@ -44,35 +46,45 @@ impl SourceGraph {
         Ok(graph)
     }
 
-    pub fn fingerprint(&self) -> Result<u64, String> {
-        let mut hash = DefaultHasher::new();
-        self.paths.hash(&mut hash);
-        for path in &self.dependencies {
-            path.hash(&mut hash);
-            #[cfg(all(test, target_os = "linux"))]
-            super::profile::graph_read();
-            std::fs::read(path)
-                .map_err(|e| format!("{}: {e}", path.display()))?
-                .hash(&mut hash);
-        }
-        Ok(hash.finish())
+    pub fn fingerprint(&self) -> u64 {
+        self.fingerprint.finish()
     }
 
-    fn track_source(&mut self, target: &Path) {
-        self.dependencies.push(target.to_owned());
+    // Hash source bytes while visiting them. Only declarations, configs and
+    // manifests need a separate read; deployment never reuses a snapshot.
+    fn track(&mut self, path: PathBuf, source: Option<&str>) -> Result<(), String> {
+        if !self.deployment {
+            path.hash(&mut self.fingerprint);
+            if let Some(text) = source {
+                text.as_bytes().hash(&mut self.fingerprint);
+            } else {
+                #[cfg(all(test, target_os = "linux"))]
+                super::profile::graph_read();
+                std::fs::read(&path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?
+                    .hash(&mut self.fingerprint);
+            }
+        }
+        self.dependencies.push(path);
+        Ok(())
+    }
+
+    fn track_source(&mut self, target: &Path, source: Option<&str>) -> Result<(), String> {
+        self.track(target.to_owned(), source)?;
         if let Some(manifest) = crate::resolve::workspace::manifest(target)
             && self.seen.insert(manifest.clone())
         {
-            self.dependencies.push(manifest);
+            self.track(manifest, None)?;
         }
+        Ok(())
     }
 
     fn load(&mut self, target: &Path, projected: &Path, floe: bool) -> Result<(), String> {
-        self.track_source(target);
         #[cfg(all(test, target_os = "linux"))]
         super::profile::graph_read();
         let content =
             std::fs::read_to_string(target).map_err(|e| format!("{}: {e}", target.display()))?;
+        self.track_source(target, Some(&content))?;
         if !floe {
             return self.visit(target, &content, false);
         }
@@ -107,7 +119,12 @@ impl SourceGraph {
     }
 
     // Declarations are filesystem inputs, not virtual source replacements.
-    fn track_declaration(&mut self, dir: &Path, module: &str, relative: bool) {
+    fn track_declaration(
+        &mut self,
+        dir: &Path,
+        module: &str,
+        relative: bool,
+    ) -> Result<(), String> {
         let file = if relative {
             let base = dir.join(module);
             [base.with_extension("d.ts"), base.join("index.d.ts")]
@@ -120,8 +137,9 @@ impl SourceGraph {
         if let Some(path) = file.and_then(|file| file.canonicalize().ok())
             && self.seen.insert(path.clone())
         {
-            self.track_source(&path);
+            self.track_source(&path, None)?;
         }
+        Ok(())
     }
 
     fn source_target(
@@ -147,7 +165,7 @@ impl SourceGraph {
         if let Some(config) = crate::resolve::find_tsconfig_from(dir)
             && self.seen.insert(config.clone())
         {
-            self.dependencies.push(config);
+            self.track(config, None)?;
         }
         let aliases = crate::resolve::TsconfigPaths::from_project_dir(dir);
         let allocator = Allocator::default();
@@ -174,7 +192,7 @@ impl SourceGraph {
             let target = Self::source_target(dir, module, relative, &aliases)?;
             let Some(target) = target else {
                 if !self.deployment {
-                    self.track_declaration(dir, module, relative);
+                    self.track_declaration(dir, module, relative)?;
                 }
                 continue;
             };
@@ -192,7 +210,7 @@ impl SourceGraph {
                 .map_err(|e| format!("{}: {e}", target.display()))?;
             if target.to_string_lossy().ends_with(".d.ts") {
                 if !self.deployment && self.seen.insert(target.clone()) {
-                    self.track_source(&target);
+                    self.track_source(&target, None)?;
                 }
                 continue;
             }

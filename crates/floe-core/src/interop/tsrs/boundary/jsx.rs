@@ -13,6 +13,7 @@ use super::{Imports, Plan, render};
 
 pub(in crate::interop::tsrs) fn check(
     root: &Path,
+    native: &mut Option<Project>,
     program: &Program,
     resolved: &HashMap<String, ResolvedImports>,
     dir: &Path,
@@ -60,8 +61,8 @@ pub(in crate::interop::tsrs) fn check(
         return Vec::new();
     };
     let file = dir.join(".floe-foreign.tsx");
-    let problems = Project::open(root)
-        .and_then(|mut project| project.snapshot(&file, &plan.source)?.diagnostics());
+    let problems = Project::acquire(native, root)
+        .and_then(|project| project.snapshot(&file, &plan.source)?.diagnostics());
     match problems {
         Err(message) => vec![Diagnostic::error(message, *span).with_code("E059")],
         Ok(problems) => problems
