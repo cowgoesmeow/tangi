@@ -297,7 +297,7 @@ fn cmd_module(
         let workspace = scaffold::workspace(member.parent().context("missing package directory")?)?;
         source_relative_to_cwd(&root, workspace)?;
     }
-    let compiler = PackageCompiler::new(source_project(&path));
+    let compiler = package_compiler(source_project(&path));
     let target = emit::module_target(&compiler, &path, platform, environment)?;
     let conditions = target
         .map(floe_core::environment::Environment::effective_conditions)
@@ -340,7 +340,7 @@ fn cmd_build_file_stdout(path: &Path) -> Result<()> {
     if floe_core::environment::is_config_file(path) {
         return validate_config_file(path);
     }
-    let compiler = PackageCompiler::new(source_project(path));
+    let compiler = package_compiler(source_project(path));
     let output = compile_checked(&compiler, path, read_fl_file(path)?)?;
 
     let cwd = current_working_dir()?;
@@ -374,11 +374,12 @@ fn cmd_build_stdin() -> Result<()> {
     let filename = std::env::var("FLOE_FILENAME").unwrap_or_else(|_| "<stdin>".to_string());
     let file_path = Path::new(&filename);
 
-    let compiler = PackageCompiler::new(source_project(file_path));
     if floe_core::environment::is_config_file(file_path) {
+        env::warn_if_shadowed(file_path);
         return floe_core::environment::validate_source(file_path, &source)
             .map_err(anyhow::Error::msg);
     }
+    let compiler = package_compiler(source_project(file_path));
     let output = compile_checked(&compiler, file_path, source)?;
     print!("{}", output.code);
 
@@ -406,7 +407,8 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
     for file in &files {
         let canonical = file.canonicalize()?;
         if floe_core::environment::is_config_file(file) {
-            validate_config_file(file)?;
+            let compiler = package(&mut compilers, &canonical, &mut inputs, false)?;
+            compiler.config().map_err(|error| anyhow!("{error}"))?;
             if let Some(inputs) = &mut inputs {
                 inputs.observe(&floe_core::environment::inputs(file))?;
             }
@@ -453,7 +455,7 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
     for file in &files {
         let compiler = package(&mut compilers, file, &mut inputs, cache)?;
         if floe_core::environment::is_config_file(file) {
-            validate_config_file(file)?;
+            compiler.config().map_err(|error| anyhow!("{error}"))?;
             if let Some(inputs) = &mut inputs {
                 inputs.observe(&floe_core::environment::inputs(file))?;
             }
@@ -539,7 +541,7 @@ fn cmd_test(project: &Project) -> Result<()> {
     let mut errors = 0;
 
     for (file, source, filename, program) in &mut test_files {
-        let compiler = PackageCompiler::new(source_project(file));
+        let compiler = package_compiler(source_project(file));
         let pass = compiler.analyse_parsed(file, source, program.clone(), |_| None);
         let analysed = pass.analysed;
         if has_errors(&analysed.diagnostics) {
@@ -656,7 +658,7 @@ fn package<'a>(
             if let Some(inputs) = inputs {
                 inputs.observe(&floe_core::resolve::project_inputs(root))?;
             }
-            let mut compiler = PackageCompiler::new(root.clone()).in_revision();
+            let mut compiler = package_compiler(root.clone()).in_revision();
             if cache {
                 compiler = compiler.with_cache(root.join(".floe/cache"));
             }
@@ -672,8 +674,18 @@ fn read_fl_file(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))
 }
 
+fn package_compiler(root: PathBuf) -> PackageCompiler {
+    let compiler = PackageCompiler::new(root);
+    if let Ok(Some(config)) = compiler.config() {
+        env::warn_if_shadowed(&config.path);
+    }
+    compiler
+}
+
 fn validate_config_file(path: &Path) -> Result<()> {
-    floe_core::environment::Config::load(path).map_err(anyhow::Error::msg)?;
+    if let Some(config) = floe_core::environment::Config::load(path).map_err(anyhow::Error::msg)? {
+        env::warn_if_shadowed(&config.path);
+    }
     Ok(())
 }
 

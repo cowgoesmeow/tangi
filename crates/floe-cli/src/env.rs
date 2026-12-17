@@ -3,6 +3,12 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use floe_core::environment::Config;
 
+pub(super) fn warn_if_shadowed(path: &Path) {
+    if let Some(message) = floe_core::environment::precedence_warning(path) {
+        eprintln!("warning: {message}");
+    }
+}
+
 pub fn run(path: Option<&Path>) -> Result<()> {
     let input = path.unwrap_or(Path::new("."));
     let path = input
@@ -23,6 +29,7 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         println!("Reason: unconfigured (no package environment config)");
         return Ok(());
     };
+    warn_if_shadowed(&config.path);
     let selection = config.explain(&path).map_err(anyhow::Error::msg)?;
     println!("Root: {}", config.root.display());
     println!("Config: {}", config.path.display());

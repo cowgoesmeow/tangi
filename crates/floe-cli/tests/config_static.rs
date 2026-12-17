@@ -44,8 +44,46 @@ fn static_config_is_checked_formatted_and_never_emitted() {
     )
     .unwrap();
     assert!(run(root, &["check", "consumer.fl"], false).contains("not an application module"));
+}
+
+#[test]
+fn native_config_wins_without_parsing_shadowed_jsonc() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("floe.config.fl"), "import { defineConfig } from \"floe/config\"\nlet config = defineConfig({runtime: \"browser\"})\nexport default config\n").unwrap();
+    fs::write(root.join("main.fl"), "export let title = document.title\n").unwrap();
+    fs::write(root.join("floe.jsonc"), "not valid jsonc").unwrap();
+    for args in [
+        &["env", "main.fl"],
+        &["check", "."],
+        &["check", "floe.config.fl"],
+        &["build", "."],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{args:?}: {stderr}");
+        assert_eq!(stderr.matches("warning: using").count(), 1, "{stderr}");
+        assert!(
+            stderr.contains("floe.config.fl; ignoring") && stderr.contains("floe.jsonc"),
+            "{stderr}"
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(!stdout.contains("ignoring"));
+        if args[0] == "env" {
+            assert!(stdout.contains("Runtime: browser"), "{stdout}");
+        }
+    }
     fs::write(root.join("floe.jsonc"), r#"{"runtime":"node"}"#).unwrap();
-    assert!(run(root, &["check", "floe.config.fl"], false).contains("competing"));
+    fs::write(root.join("floe.config.fl"), "let invalid = 1").unwrap();
+    let error = run(root, &["env"], false);
+    assert!(
+        error.contains("ignoring") && error.contains("defineConfig"),
+        "{error}"
+    );
 }
 
 #[test]

@@ -321,7 +321,14 @@ export default config
         assert!(tracked.contains(&root.join(name)), "{name}");
     }
     put(root, "floe.jsonc", r#"{"runtime":"node"}"#);
-    assert!(Config::load(root).unwrap_err().contains("competing"));
+    let selected = Config::load(root).unwrap().unwrap();
+    assert_eq!(selected.path, path);
+    assert_eq!(selected.environments[0].runtime, Runtime::Browser);
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(
+        Config::load(root).unwrap().unwrap().environments[0].runtime,
+        Runtime::Node
+    );
 }
 
 #[test]

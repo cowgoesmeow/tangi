@@ -16,10 +16,14 @@ pub(super) fn is_config(uri: &Url) -> bool {
 }
 
 pub(super) fn diagnostics(path: &Path, source: &str) -> Vec<Diagnostic> {
-    match environment::validate_source(path, source) {
-        Ok(()) => Vec::new(),
-        Err(message) => vec![Diagnostic::error(message, Span::new(0, source.len(), 1, 1))],
+    let mut diagnostics = Vec::new();
+    if let Some(message) = environment::precedence_warning(path) {
+        diagnostics.push(Diagnostic::warning(message, Span::new(0, 0, 1, 1)));
     }
+    if let Err(message) = environment::validate_source(path, source) {
+        diagnostics.push(Diagnostic::error(message, Span::new(0, source.len(), 1, 1)));
+    }
+    diagnostics
 }
 
 pub(super) fn help(word: &str) -> Option<&'static str> {

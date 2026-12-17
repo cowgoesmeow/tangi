@@ -121,7 +121,22 @@ pub fn is_config_file(path: &Path) -> bool {
         .is_some_and(|name| name == "floe.config.fl")
 }
 
-fn discover(dir: &Path, inputs: &mut BTreeSet<PathBuf>) -> Result<Option<PathBuf>, String> {
+/// Both names remain discovery inputs, but only the native file is loaded.
+pub fn precedence_warning(path: &Path) -> Option<String> {
+    if !is_config_file(path) {
+        return None;
+    }
+    let jsonc = path.with_file_name("floe.jsonc");
+    jsonc.is_file().then(|| {
+        format!(
+            "using {}; ignoring {} as the project configuration",
+            path.display(),
+            jsonc.display()
+        )
+    })
+}
+
+fn discover(dir: &Path, inputs: &mut BTreeSet<PathBuf>) -> Option<PathBuf> {
     let mut current = absolute(if dir.is_file() {
         dir.parent().unwrap_or(dir)
     } else {
@@ -134,21 +149,14 @@ fn discover(dir: &Path, inputs: &mut BTreeSet<PathBuf>) -> Result<Option<PathBuf
         inputs.insert(special.clone());
         let manifest = current.join("package.json");
         inputs.insert(manifest.clone());
-        if config.is_file() && special.is_file() {
-            return Err(format!(
-                "competing configuration files: {} and {}",
-                config.display(),
-                special.display()
-            ));
-        }
         if special.is_file() {
-            return Ok(Some(special));
+            return Some(special);
         }
         if config.is_file() {
-            return Ok(Some(config));
+            return Some(config);
         }
         if manifest.is_file() || !current.pop() {
-            return Ok(None);
+            return None;
         }
     }
 }
@@ -405,9 +413,6 @@ fn parse_config(path: &Path, source: &str) -> Result<Value, String> {
 /// Validate editor-provided text, including relative JSONC inheritance.
 pub fn validate_source(path: &Path, source: &str) -> Result<(), String> {
     let path = absolute(path);
-    if is_config_file(&path) && path.with_file_name("floe.jsonc").is_file() {
-        return Err("competing configuration files: floe.config.fl and floe.jsonc".into());
-    }
     let mut inputs = BTreeSet::new();
     let identity = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
     let object = load_source(&path, source, &mut vec![identity], &mut inputs)?;
@@ -511,11 +516,18 @@ impl Config {
         dir: &Path,
         inputs: &mut BTreeSet<PathBuf>,
     ) -> Result<Option<Self>, String> {
-        let Some(path) = discover(dir, inputs)? else {
+        let Some(path) = discover(dir, inputs) else {
             return Ok(None);
         };
-        let object = load_file(&path, &mut Vec::new(), inputs)?;
-        Self::from_object(path, &object).map(Some)
+        let result = load_file(&path, &mut Vec::new(), inputs)
+            .and_then(|object| Self::from_object(path.clone(), &object));
+        result.map(Some).map_err(|error| {
+            if let Some(warning) = precedence_warning(&path) {
+                format!("warning: {warning}\n{error}")
+            } else {
+                error
+            }
+        })
     }
 
     fn from_object(path: PathBuf, object: &Map<String, Value>) -> Result<Self, String> {
@@ -716,7 +728,7 @@ impl Config {
 /// Inputs include absent discovery/extends candidates so file creation invalidates caches.
 pub fn inputs(dir: &Path) -> Vec<PathBuf> {
     let mut inputs = BTreeSet::new();
-    if let Ok(Some(path)) = discover(dir, &mut inputs) {
+    if let Some(path) = discover(dir, &mut inputs) {
         let _ = load_file(&path, &mut Vec::new(), &mut inputs);
     }
     inputs.into_iter().collect()

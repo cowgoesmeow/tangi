@@ -1047,8 +1047,9 @@ blocks, not object literals.
 
 ## Runtime Configuration
 
-Choose one: `floe.config.fl` or `floe.jsonc` (comments and trailing commas).
-Both together are an error. `floe.config.ts` is not loaded.
+Use `floe.config.fl` or `floe.jsonc` (comments and trailing commas).
+In the same directory, `floe.config.fl` wins with a warning. Invalid native
+config does not fall back to JSONC. `floe.config.ts` is not loaded.
 
 ```floe
 import { defineConfig } from "floe/config"

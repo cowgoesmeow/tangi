@@ -33,6 +33,14 @@ def test_native_config_checks_buffer_instead_of_disk(lsp, tmp_path):
     assert any('runtime' in e['message'] for e in errors)
 
 
+def test_native_config_warns_without_loading_sibling_jsonc(lsp, tmp_path):
+    (tmp_path / 'floe.jsonc').write_text('invalid JSONC')
+    result = open_and_diagnose(lsp, (tmp_path / 'floe.config.fl').as_uri(), CONFIG)
+    assert not result.errors
+    assert any(d['severity'] == 2 and 'ignoring' in d['message'] and 'floe.jsonc' in d['message']
+               for d in result.all)
+
+
 def test_native_config_save_rechecks_open_app(lsp, tmp_path):
     config = tmp_path / 'floe.config.fl'
     config.write_text(CONFIG)
