@@ -46,6 +46,30 @@ fn package_formatting_changes_only_the_selected_floe_sources() {
 }
 
 #[test]
+fn formatting_check_fails_for_skipped_files_without_writing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let broken = "export let broken = (\n";
+    let raw = "export let value()->number={1}\n";
+    put(root, "bad.fl", broken);
+    for count in 0..=1 {
+        if count == 1 {
+            put(root, "main.fl", raw);
+        }
+        let output = run(root, &["fmt", "--check", "."]);
+        assert!(!output.status.success());
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(err.contains("bad.fl"), "{err}");
+        assert!(err.contains(&format!(
+            "{count} file(s) would be reformatted, 1 file(s) skipped"
+        )));
+    }
+    assert_eq!(fs::read_to_string(root.join("main.fl")).unwrap(), raw);
+    success(root, &["fmt", "."]);
+    assert_eq!(fs::read_to_string(root.join("bad.fl")).unwrap(), broken);
+}
+
+#[test]
 fn invalid_settings_report_the_key_and_explicit_flags_override_it() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

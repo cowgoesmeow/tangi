@@ -1147,7 +1147,7 @@ floe check src/              # type-check without generating output
 floe check src/ --watch      # continuous diagnostics; no artifacts or disk cache
 floe fmt                     # same package boundaries as pathless check
 floe fmt src/                # preserves comments; editor formatting requires stable, token-preserving output
-floe fmt --check src/        # check formatting without modifying (CI)
+floe fmt --check src/        # no writes; fails on unformatted or skipped files
 floe test src/               # run inline test blocks
 floe watch src/              # rebuild scope on source, config, declaration or Bun lock changes
 floe watch src/ --emit js --out-dir dist/  # ESM, .d.ts and maps; preserve last good build on errors

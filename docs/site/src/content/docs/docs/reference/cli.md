@@ -143,9 +143,12 @@ Format `.fl` files in place. Without a path, use the same package source and nes
 ```bash
 floe fmt src/
 floe fmt src/main.fl
+floe fmt --check src/
 ```
 
 `floe fmt` keeps comments with their code. It skips files that fail to parse or would lose comments. Editors can request formatting through the language server. The server offers an edit only when formatting is stable and changes nothing except whitespace and optional trailing commas. Format on save is an editor preference.
+
+`--check` writes nothing and exits nonzero if any file needs formatting or had to be skipped. The summary counts both cases.
 
 The formatter enforces a canonical style. Notable conventions:
 - Blank line before the final expression in multi-statement blocks (visually separates the return value)
