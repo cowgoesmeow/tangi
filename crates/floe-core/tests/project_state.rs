@@ -68,10 +68,7 @@ fn cached_checks_and_emission_agree_with_clean_edits() {
         }
         let a = warm.compile_file(&main, MAIN.into());
         let b = clean.compile_file(&main, MAIN.into());
-        assert_eq!(
-            (a.diagnostics, a.code, a.dts),
-            (b.diagnostics, b.code, b.dts)
-        );
+        assert_eq!((a.diagnostics, a.code), (b.diagnostics, b.code));
     }
     for input in ["tsconfig.json", "package.json", "bun.lock"] {
         fs::write(root.join(input), "{}").unwrap();
@@ -104,8 +101,8 @@ fn reused_queries_match_clean_calls_across_success_error_and_recovery() {
             actual.diagnostics
         );
         assert_eq!(
-            (actual.diagnostics, actual.code, actual.dts),
-            (clean.diagnostics, clean.code, clean.dts)
+            (actual.diagnostics, actual.code),
+            (clean.diagnostics, clean.code)
         );
     }
 }
@@ -170,8 +167,8 @@ fn compare_mixed_graph(rounds: usize) {
         );
         assert_eq!(actual.dependencies, clean.dependencies, "{case}");
         assert_eq!(
-            (actual.code, actual.dts, actual.diagnostics),
-            (clean.code, clean.dts, clean.diagnostics),
+            (actual.code, actual.diagnostics),
+            (clean.code, clean.diagnostics),
             "{case}"
         );
     };
@@ -309,7 +306,6 @@ fn diamond_imports_deduplicate_the_definition_not_the_import_route() {
     let bare = compiler.compile_file(&main, "import from \"./other\"\n".into());
     assert!(!bare.has_errors(), "{:?}", bare.diagnostics);
     assert!(!bare.code.contains("Todo__display"), "{}", bare.code);
-    assert!(!bare.dts.contains("Todo__display"), "{}", bare.dts);
     fs::write(
         &other,
         format!("{definitions}export type Another = {{ item: Todo }}\n"),

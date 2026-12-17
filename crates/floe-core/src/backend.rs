@@ -175,7 +175,6 @@ pub(crate) fn emit(
     CodegenOutput {
         code,
         has_jsx,
-        dts: String::new(),
         diagnostics,
     }
 }

@@ -779,58 +779,12 @@ fn no_jsx_detection() {
 
 // ── JSX namespace import (#1498) ─────────────────────────────
 
-/// Compile a source and return the emitted `.ts` and `.d.ts`.
-fn emit_ts_and_dts(input: &str) -> (String, String) {
-    let program = Parser::new(input).parse_program().unwrap_or_else(|errs| {
-        panic!(
-            "parse failed:\n{}",
-            errs.iter()
-                .map(|e| e.to_string())
-                .collect::<Vec<_>>()
-                .join("\n")
-        )
-    });
-    let (_diags, expr_types, invalid_exprs, shadowed) =
-        crate::checker::Checker::new().check_full(&program);
-    let typed = crate::checker::lower_to_typed(
-        program,
-        &expr_types,
-        &invalid_exprs,
-        &shadowed,
-        &Default::default(),
-    );
-    let output = Codegen::new().preview_lowering(&typed);
-
-    (output.code, output.dts)
-}
-
 #[test]
 fn jsx_element_return_type_imports_the_namespace() {
-    let (code, _dts) = emit_ts_and_dts("let Badge() -> JSX.Element = { <span /> }");
+    let code = emit_typed("let Badge() -> JSX.Element = { <span /> }");
     assert!(
         code.starts_with(crate::type_layout::JSX_TYPE_IMPORT),
         "the emitted file should import the JSX namespace, got: {code}"
-    );
-}
-
-#[test]
-fn jsx_element_in_dts_imports_the_namespace() {
-    let (_code, dts) = emit_ts_and_dts("export let Badge() -> JSX.Element = { <span /> }");
-    assert!(
-        dts.starts_with(crate::type_layout::JSX_TYPE_IMPORT),
-        "the emitted declarations should import the JSX namespace, got: {dts}"
-    );
-}
-
-/// A component the file keeps to itself declares no `.d.ts` entry, so the
-/// declarations name no `JSX.Element` and take no import.
-#[test]
-fn unexported_component_leaves_the_dts_import_out() {
-    let (code, dts) = emit_ts_and_dts("let Badge() -> JSX.Element = { <span /> }");
-    assert!(code.contains(crate::type_layout::JSX_TYPE_IMPORT));
-    assert!(
-        !dts.contains(crate::type_layout::JSX_TYPE_IMPORT),
-        "the declarations name no JSX.Element, got: {dts}"
     );
 }
 
@@ -838,7 +792,7 @@ fn unexported_component_leaves_the_dts_import_out() {
 /// import would be a duplicate identifier, so the written one wins.
 #[test]
 fn written_jsx_import_wins_over_the_emitted_one() {
-    let (code, _dts) = emit_ts_and_dts(
+    let code = emit_typed(
         "import trusted { JSX } from \"react\"\n\nlet Badge() -> JSX.Element = { <span /> }",
     );
     assert!(
@@ -853,8 +807,7 @@ fn written_jsx_import_wins_over_the_emitted_one() {
 /// and the emitted file kept the `TS2503` this fix removes.
 #[test]
 fn a_value_named_jsx_still_gets_the_import() {
-    let (code, _dts) =
-        emit_ts_and_dts("let JSX() = { 1 }\n\nlet Badge() -> JSX.Element = { <span /> }");
+    let code = emit_typed("let JSX() = { 1 }\n\nlet Badge() -> JSX.Element = { <span /> }");
     assert!(
         code.starts_with(crate::type_layout::JSX_TYPE_IMPORT),
         "a value named JSX binds no namespace, so it must not suppress the import, got: {code}"
@@ -867,7 +820,7 @@ fn a_value_named_jsx_still_gets_the_import() {
 /// makes `JSX.Element` resolve.
 #[test]
 fn a_type_named_jsx_still_gets_the_import() {
-    let (code, _dts) = emit_ts_and_dts(
+    let code = emit_typed(
         "type JSX = { Element: unknown }\n\nexport let take(a: JSX.Element) -> number = { 1 }",
     );
     assert!(
@@ -880,7 +833,7 @@ fn a_type_named_jsx_still_gets_the_import() {
 /// JSX. The type is what needs the namespace, not the syntax.
 #[test]
 fn a_file_without_the_type_gets_no_import() {
-    let (code, _dts) = emit_ts_and_dts("let render() = { <span /> }");
+    let code = emit_typed("let render() = { <span /> }");
     assert!(!code.contains("from \"react\""), "got: {code}");
 }
 
@@ -3785,7 +3738,7 @@ fn a_scrutinee_codegen_emits_twice_reports_one_diagnostic() {
          }\n",
     );
 
-    assert!(output.code.is_empty() && output.dts.is_empty());
+    assert!(output.code.is_empty());
     assert_eq!(
         count_unemittable(&output),
         1,
