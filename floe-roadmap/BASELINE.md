@@ -16,7 +16,30 @@ Run `bun run verify:performance /absolute/path/to/previous/floe /absolute/path/t
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
-## Compiler correctness: 0.6.0-privfloe.1 candidate
+## Scalability: 0.7.0-privfloe.1 candidate
+
+Linux x64, Bun 1.4.5, installed 0.6.0-privfloe.1 versus the optimized Linux x64 archive from `69b443f8`. Times in milliseconds, memory in KiB. All seven paired release budgets passed. These comparisons use a fresh same-host baseline, not the planning run.
+
+| Workload | 0.6.0 | Candidate |
+|---|---:|---:|
+| Compile 150 declarations | 3.82 | 2.74 |
+| Compile 600 declarations | 25.12 | 5.74 |
+| Compile 1,200 declarations | 73.09 | 10.24 |
+| First build of 50 files (one observation) | 40.02 | 44.84 |
+| Repeat build of 50 files | 38.24 | 21.46 |
+| Repeat build peak RSS | 42,148 | 12,404 |
+| Test 50 files | 162.95 | 52.97 |
+| Watch one edit | 43.84 | 44.70 |
+| Editor burst: median of maximum diagnostic delays | 1,049.93 | 24.69 |
+| Editor burst: median peak RSS | 72,128 | 62,244 |
+
+Compile medians use six alternating pairs of `build --module-json` runs per size, checking the last export in the [source position fixture](#source-position-scaling). The large case took 86% less time. `bench:local` supplied the file workloads: five samples for test and watch, and four repeat builds after the first. The repeat build saved 44%, short of the 50% target; it still checks sources. The first build was slower. Running test files concurrently saved 67%.
+
+For the burst, run `bun tests/lsp/bench_edits.ts /absolute/path/to/floe` three times per binary, alternating order. Each process receives five bursts of 16 edits to a file containing 1,800 functions. Measure from the final change to diagnostics for that version. The integrated result includes faster lexing, not just cancellation. Peak RSS fell 13.7%, short of 15%, with overlapping ranges (59,900–76,800 versus 60,128–68,880 KiB).
+
+Small edits did not uniformly improve. In the paired release gate, warm edit median was 17.44 → 17.32 ms but p95 rose from 20.68 to 30.44 ms. Peak RSS there was 91,872 → 92,472 KiB. In `bench:local`, isolated error publication rose from 0.30 to 1.23 ms and Vite HMR from 1.94 to 3.13 ms. A separate single-function probe (`FLOE_LSP_FUNCTIONS=1 FLOE_LSP_BURST=1 taskset -c 0-5 bun tests/lsp/bench_edits.ts /absolute/path/to/floe`, ten alternating pairs, 50 edits per binary) measured 0.56 → 0.36 ms median and 1.02 → 0.79 ms p95. This probe changes a valid binding; it does not measure error publication.
+
+## Compiler correctness: 0.6.0-privfloe.1
 
 Linux x64, Bun 1.4.5, optimized release binaries on the same host. All seven release budgets passed. Times in milliseconds; memory in KiB.
 
