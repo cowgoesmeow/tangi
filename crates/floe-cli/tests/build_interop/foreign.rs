@@ -1,5 +1,52 @@
 use super::{compile, fixture, rejected, run_checked};
 
+#[test]
+fn handler_calls_check_actual_arguments_including_local_bindings() {
+    let sdk = r#"
+        export interface Context<T, P = string> { json(value: string, status: 200 | 201): string }
+        export function router<T>() { return 1; }
+        export function get(app: number, path: string, handler: (c: Context<any>) => string) {
+            return handler({json: (value, status) => value + status});
+        }
+    "#;
+    let source = r#"import trusted { router, get, Context } from "./sdk"
+type Bindings = { DB: string }
+let handleCreate(c: Context<{ Bindings: Bindings }>) -> string = {
+    let status = 201
+    c.json("hi", status)
+}
+export let app = router<Bindings>() |> get("/c", handleCreate)"#;
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(
+        run_checked(dir.path(), "import {app} from './main'; console.log(app);").trim(),
+        "hi201"
+    );
+    for invalid in [
+        source.replace("201", "\"wrong\""),
+        source.replace("201", "500"),
+        source.replace(", status)", ", 500)"),
+    ] {
+        let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
+        let errors = rejected(dir.path(), "main.fl", &["TS2345"]);
+        assert!(errors.contains("main.fl:5:18"), "{errors}");
+    }
+    let standalone = r#"import trusted { Context } from "./sdk"
+export let create(message: string, c: Context<string>) -> string = { c.json(message, 201) }"#;
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", standalone)]);
+    compile(dir.path(), "main.fl");
+    let invalid = standalone.replace("201", "500");
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
+    rejected(dir.path(), "main.fl", &["TS2345"]);
+    let mixed = standalone.replace("{ Context }", "{ Context, router }")
+        + "\nexport let other() = { router<string>() }";
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &mixed)]);
+    compile(dir.path(), "main.fl");
+    let invalid = mixed.replace("201", "500");
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
+    rejected(dir.path(), "main.fl", &["TS2345"]);
+}
+
 const LIB: &str = "export function identity<T>(x:T):T { return x; }
 export function pick(x:string): string;
 export function pick(x:number): number;

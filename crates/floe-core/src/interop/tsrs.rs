@@ -3,7 +3,8 @@
 
 #[cfg(feature = "native")]
 mod boundary;
-pub(crate) mod call_key;
+#[cfg(any(feature = "native", test))]
+mod render;
 
 #[cfg(any(feature = "native", test))]
 pub(crate) mod probe_gen;
@@ -31,7 +32,7 @@ use super::dts::{
 #[cfg(any(feature = "native", test))]
 use super::package_exports::find_package_dts;
 
-#[cfg(any(feature = "native", test))]
+#[cfg(test)]
 use probe_gen::generate_probe;
 #[cfg(any(feature = "native", test))]
 use specifier_map::build_specifier_map;
@@ -127,12 +128,14 @@ impl TsrsResolver {
             );
 
             let mut dependencies = Vec::new();
+            let mut diagnostics = Vec::new();
             let mut result = match self.run_probe(
                 program,
                 resolved_imports,
                 &ts_imports,
                 source_dir,
                 &mut dependencies,
+                &mut diagnostics,
             ) {
                 Ok(exports) => exports,
                 Err(message) => {
@@ -158,6 +161,7 @@ impl TsrsResolver {
             let generic_param_defs = self.collect_generic_param_defs(program, resolved_imports);
             TsrsResult {
                 exports: result,
+                diagnostics,
                 generic_param_defs,
                 missing_npm_packages,
                 dependencies,
@@ -213,14 +217,17 @@ impl TsrsResolver {
         ts_imports: &HashMap<String, PathBuf>,
         source_dir: &Path,
         dependencies: &mut Vec<PathBuf>,
+        diagnostics: &mut Vec<crate::diagnostic::Diagnostic>,
     ) -> Result<HashMap<String, Vec<DtsExport>>, String> {
-        let probe = generate_probe(program, resolved_imports, ts_imports);
-        if probe.is_empty() {
+        let probe = probe_gen::plan_probe(program, resolved_imports, ts_imports);
+        diagnostics.extend(probe.diagnostics);
+        if probe.source.is_empty() {
             return Ok(HashMap::new());
         }
 
         let project = super::native::Project::acquire(&mut self.native, &self.project_dir)?;
-        let dts_content = project.probe_declarations(source_dir, &probe)?;
+        let dts_content =
+            project.probe_declarations(source_dir, &probe.source, &probe.regions, diagnostics)?;
         *dependencies = project.take_dependencies();
 
         if std::env::var("FLOE_DEBUG_PROBE").is_ok() {
@@ -1080,10 +1087,8 @@ export let handler(c: Context<unknown>) -> string ={
         // The terminal `.param(...)` must be probed as a call so tsrs picks
         // the overload matching a string-typed key argument.
         assert!(
-            probe.contains(
-                "__chain_call_Context$req$param = __chain_base_Context.req.param(null! as any);"
-            ),
-            "expected __chain_call_ probe with .req.param(null! as any), got:\n{probe}"
+            probe.contains("c.req.param(\"code\",)"),
+            "expected the actual key argument, got:\n{probe}"
         );
     }
 
@@ -1114,9 +1119,7 @@ export let app = router<Bindings>()
             "per-function chain base must thread the registered path, got:\n{probe}"
         );
         assert!(
-            probe.contains(
-                "export let __chain_call_handleUser__Context$req$param = __chain_base_handleUser__Context.req.param(null! as any);"
-            ),
+            probe.contains("c.req.param(\"id\",)"),
             "per-function chain call probe missing for handler body, got:\n{probe}"
         );
     }
@@ -1145,9 +1148,7 @@ export let app = router<Bindings>()
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
 
         assert!(
-            probe.contains(
-                "export let __chain_call_handleCreate__Context$json = __chain_base_handleCreate__Context.json(null! as any);"
-            ),
+            probe.contains("c.json(\"hi\",201,)"),
             "depth-1 terminal-call chain must emit __chain_call_ probe, got:\n{probe}"
         );
     }
@@ -1200,20 +1201,13 @@ export let app = router<Bindings>()
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
 
         assert!(
-            probe.contains("__chain_base_handleCreate__Context.json(\"hi\", 201)"),
+            probe.contains("c.json(\"hi\",201,)"),
             "literal args should appear verbatim in the call probe, got:\n{probe}"
-        );
-        let fp = call_key::chain_call_fingerprint(&["\"hi\"".to_string(), "201".to_string()]);
-        assert!(
-            probe.contains(&format!(
-                "export let __chain_call_handleCreate__Context$json__{fp} ="
-            )),
-            "fingerprinted probe variant missing, got:\n{probe}"
         );
     }
 
     #[test]
-    fn generate_probe_emits_distinct_fingerprints_per_literal_tuple() {
+    fn handler_branches_preserve_object_arguments_and_statuses() {
         // A handler with two `c.json(_, status)` calls at different
         // statuses must produce two distinct `__chain_call_` probes so
         // tsrs narrows each to its own `JSONRespondReturn<T, S>` — a
@@ -1235,15 +1229,10 @@ export let app = router<Bindings>()
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
 
-        let fp200 =
-            call_key::chain_call_fingerprint(&["null! as any".to_string(), "200".to_string()]);
-        let fp400 =
-            call_key::chain_call_fingerprint(&["null! as any".to_string(), "400".to_string()]);
-        assert_ne!(fp200, fp400);
         assert!(
-            probe.contains(&format!("__chain_call_handleUpdate__Context$json__{fp200}"))
-                && probe.contains(&format!("__chain_call_handleUpdate__Context$json__{fp400}")),
-            "expected one probe per distinct literal tuple (200, 400), got:\n{probe}"
+            probe.contains("c.json({\"ok\":true,},200,)")
+                && probe.contains("c.json({\"error\":\"missing\",},400,)"),
+            "expected both handler calls including their object arguments, got:\n{probe}"
         );
     }
 

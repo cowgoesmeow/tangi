@@ -30,12 +30,28 @@ impl Project {
         &mut self,
         dir: &Path,
         source: &str,
+        regions: &[(std::ops::Range<usize>, crate::lexer::span::Span)],
+        diagnostics: &mut Vec<crate::diagnostic::Diagnostic>,
     ) -> Result<String, String> {
         let file = dir
             .canonicalize()
             .map_err(|e| e.to_string())?
             .join(".floe-probe.ts");
         let snapshot = self.revise(&file, source, super::Purpose::Declarations)?;
+        if !regions.is_empty() {
+            for problem in snapshot.diagnostics()? {
+                if let Some((_, span)) = regions
+                    .iter()
+                    .filter(|(range, _)| range.contains(&problem.start))
+                    .min_by_key(|(range, _)| range.len())
+                {
+                    diagnostics.push(
+                        crate::diagnostic::Diagnostic::error(problem.message, *span)
+                            .with_code(format!("TS{}", problem.code)),
+                    );
+                }
+            }
+        }
         let mut emitted = snapshot.query("emitToString", json!({}))?;
         let output = emitted["outputFiles"]
             .as_array_mut()

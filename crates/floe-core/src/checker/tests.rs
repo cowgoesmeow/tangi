@@ -7967,15 +7967,7 @@ export async let handler(c: Context<unknown>) -> string = {
 }
 
 #[test]
-fn chain_call_probe_resolves_per_literal_arg_tuple() {
-    // Regression for #1352. When a handler calls `c.json(body, 201)`,
-    // the fingerprinted `__chain_call_Context$json__<fp>` probe captures
-    // the narrow `TypedResponse<any, 201, "json">`. The checker must
-    // prefer it over the bare probe (still emitted as a fallback) —
-    // we prove it by giving the two probes disjoint field sets and
-    // accessing the narrow-only field: a lookup that went to the bare
-    // probe would report "has no field".
-    use crate::interop::tsrs::call_key;
+fn chain_call_site_takes_precedence_over_the_generic_result() {
     use crate::interop::{DtsExport, ObjectField, TsType};
     use std::collections::HashMap;
 
@@ -8003,9 +7995,14 @@ export let handler(c: Context<unknown>) -> string = {
             optional: false,
         }]),
     };
-    let fp = call_key::chain_call_fingerprint(&["\"ok\"".to_string(), "201".to_string()]);
+    let mut site = None;
+    crate::walk::walk_program(&program, &mut |expr| {
+        if let ExprKind::Call { callee, .. } = &expr.kind {
+            site = Some(callee.id.0);
+        }
+    });
     let narrow = DtsExport {
-        name: format!("__chain_call_Context$json__{fp}"),
+        name: format!("__chain_call_site${}", site.unwrap()),
         ts_type: TsType::Object(vec![ObjectField {
             name: "narrowOnly".to_string(),
             ty: TsType::Primitive("string".to_string()),
@@ -8021,7 +8018,7 @@ export let handler(c: Context<unknown>) -> string = {
 
     assert!(
         !has_error_containing(&diags, "has no field"),
-        "fingerprinted probe should win lookup — accessing narrowOnly must succeed, got errors: {:?}",
+        "call-site result should win lookup, got errors: {:?}",
         diags.iter().map(|d| &d.message).collect::<Vec<_>>()
     );
 }
@@ -8034,7 +8031,6 @@ fn handler_match_branches_infer_to_ts_union() {
     // types (first narrow vs second narrow) or collapses to the first
     // arm's shape — both erase half the status-code surface the RPC
     // client consumer needs.
-    use crate::interop::tsrs::call_key;
     use crate::interop::{DtsExport, TsType};
     use std::collections::HashMap;
 
@@ -8057,8 +8053,14 @@ export let handler(c: Context<unknown>) = {
         name: "Context".to_string(),
         ts_type: TsType::Any,
     };
-    let fp_200 = call_key::chain_call_fingerprint(&["\"ok\"".to_string(), "200".to_string()]);
-    let fp_400 = call_key::chain_call_fingerprint(&["\"bad\"".to_string(), "400".to_string()]);
+    let mut sites = Vec::new();
+    crate::walk::walk_program(&program, &mut |expr| {
+        if let ExprKind::Call { callee, .. } = &expr.kind
+            && matches!(&callee.kind, ExprKind::Member { field, .. } if field == "json")
+        {
+            sites.push(callee.id.0);
+        }
+    });
     let narrow = |status: u16| TsType::Generic {
         name: "TypedResponse".to_string(),
         args: vec![
@@ -8068,11 +8070,11 @@ export let handler(c: Context<unknown>) = {
         ],
     };
     let probe_200 = DtsExport {
-        name: format!("__chain_call_handler__Context$json__{fp_200}"),
+        name: format!("__chain_call_site${}", sites[0]),
         ts_type: narrow(200),
     };
     let probe_400 = DtsExport {
-        name: format!("__chain_call_handler__Context$json__{fp_400}"),
+        name: format!("__chain_call_site${}", sites[1]),
         ts_type: narrow(400),
     };
 
