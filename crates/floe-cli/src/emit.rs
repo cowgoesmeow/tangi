@@ -30,15 +30,12 @@ fn output_path<'a>(path: &'a Path, prefix: &Path) -> Result<&'a Path> {
     })
 }
 
-pub(super) fn artifacts(
+fn source_graph(
     cwd: &Path,
     inputs: Vec<CompiledFile>,
     mode: Emit,
     prefix: &Path,
-) -> Result<Files> {
-    if inputs.is_empty() {
-        return Ok(Files::new());
-    }
+) -> Result<(Files, BTreeMap<PathBuf, PathBuf>)> {
     let mut sources = Files::new();
     let mut originals = BTreeMap::new();
     let mut pending = BTreeSet::new();
@@ -95,6 +92,25 @@ pub(super) fn artifacts(
             })?;
         }
     }
+    Ok((sources, originals))
+}
+
+/// Bun consumes TypeScript directly: reuse deployment graph compilation without
+/// constructing another TSRS project or emitting unused declarations and maps.
+pub(super) fn test_artifacts(cwd: &Path, input: CompiledFile) -> Result<Files> {
+    Ok(source_graph(cwd, vec![input], Emit::Js, Path::new(""))?.0)
+}
+
+pub(super) fn artifacts(
+    cwd: &Path,
+    inputs: Vec<CompiledFile>,
+    mode: Emit,
+    prefix: &Path,
+) -> Result<Files> {
+    if inputs.is_empty() {
+        return Ok(Files::new());
+    }
+    let (sources, originals) = source_graph(cwd, inputs, mode, prefix)?;
     let project = Project::open(cwd).map_err(anyhow::Error::msg)?;
     let mut emitted = project
         .emit_configured(&sources, &originals, mode == Emit::Js)
@@ -253,7 +269,9 @@ fn rewrite(
     };
     for (name, requests) in &parsed.module_record.requested_modules {
         for import in requests {
-            request(name.as_str(), import.span)?;
+            if !import.is_type {
+                request(name.as_str(), import.span)?;
+            }
         }
     }
     for import in &parsed.module_record.dynamic_imports {

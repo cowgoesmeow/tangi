@@ -157,7 +157,7 @@ The formatter enforces a canonical style. Notable conventions:
 
 ### `floe test`
 
-Run inline test blocks.
+Run inline test blocks with Bun. Local imports resolve from the original module. A parse error in the selected sources, a compilation error or a failed assertion makes the command exit nonzero, even when other tests pass.
 
 ```bash
 floe test src/

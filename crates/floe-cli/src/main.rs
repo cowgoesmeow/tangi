@@ -4,6 +4,7 @@ mod env;
 mod project;
 mod publish;
 mod scaffold;
+mod test_runner;
 mod watch;
 
 use emit::Emit;
@@ -14,7 +15,6 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
 
 use floe_core::build::{CompiledFile, PackageCompiler};
-use floe_core::codegen::Codegen;
 use floe_core::diagnostic;
 use floe_core::find_project_dir;
 
@@ -493,96 +493,8 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
 
 // ── Test ─────────────────────────────────────────────────────────
 
-#[allow(clippy::too_many_lines)]
 fn cmd_test(project: &Project) -> Result<()> {
-    let files = ensure_fl_files_found(&project.source, project.implicit)?;
-
-    // Find all files that contain test blocks
-    let mut test_files = Vec::new();
-    for file in &files {
-        let source = read_fl_file(file)?;
-        if floe_core::environment::is_config_file(file) {
-            validate_config_file(file)?;
-            continue;
-        }
-
-        // Quick check: does the file contain "test " keyword?
-        if source.contains("test ") {
-            let filename = file.to_string_lossy();
-            match floe_core::parser::Parser::new(&source).parse_program() {
-                Ok(program) => {
-                    // Check if program has any test blocks
-                    let has_tests = program.items.iter().any(|item| {
-                        matches!(item.kind, floe_core::parser::ast::ItemKind::TestBlock(_))
-                    });
-                    if has_tests {
-                        test_files.push((
-                            file.clone(),
-                            source.clone(),
-                            filename.to_string(),
-                            program,
-                        ));
-                    }
-                }
-                Err(errs) => {
-                    let diags = diagnostic::from_parse_errors(&errs);
-                    report_diagnostics(&filename, &source, &diags);
-                }
-            }
-        }
-    }
-
-    if test_files.is_empty() {
-        println!("no test blocks found");
-        return Ok(());
-    }
-
-    let mut total_files = 0;
-    let mut errors = 0;
-
-    for (file, source, filename, program) in &mut test_files {
-        let compiler = package_compiler(source_project(file));
-        let pass = compiler.analyse_parsed(file, source, program.clone(), |_| None);
-        let analysed = pass.analysed;
-        if report_diagnostics(filename, source, &analysed.diagnostics) {
-            errors += 1;
-            continue;
-        }
-
-        let output = Codegen::with_imports(&analysed.resolved_imports)
-            .with_test_mode()
-            .generate_mapped(&analysed.program, file, source);
-        if report_diagnostics(filename, source, &output.diagnostics) {
-            errors += 1;
-            continue;
-        }
-
-        // Write to a temp file and execute with Bun.
-        let ext = if output.has_jsx { "tsx" } else { "ts" };
-        let temp_dir = std::env::temp_dir().join("floe-tests");
-        std::fs::create_dir_all(&temp_dir)?;
-        let temp_file = temp_dir.join(file.file_stem().unwrap()).with_extension(ext);
-        std::fs::write(&temp_file, &output.code)?;
-
-        println!("testing {}...", file.display());
-
-        let status = std::process::Command::new("bun")
-            .arg(&temp_file)
-            .status()
-            .context("failed to run TypeScript tests with Bun")?;
-        if !status.success() {
-            errors += 1;
-        }
-
-        total_files += 1;
-    }
-
-    println!();
-    if errors > 0 {
-        bail!("{total_files} file(s) tested, {errors} with failures");
-    }
-    println!("{total_files} file(s) tested, all passed");
-    Ok(())
+    test_runner::run(project)
 }
 
 // ── Fmt ──────────────────────────────────────────────────────────
