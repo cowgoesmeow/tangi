@@ -1592,3 +1592,470 @@ fn fingerprint_moves_when_node_modules_disappears() {
 
     assert_ne!(before, AmbientFingerprint::read(dir.path()));
 }
+
+// Keep the real client transport running: publication assertions below inspect
+// actual JSON-RPC notifications, rather than only the cached document.
+async fn scheduling_server() -> (
+    Arc<FloeLsp>,
+    tokio::io::BufReader<tokio::io::DuplexStream>,
+    tokio::task::JoinHandle<()>,
+) {
+    let mut client = None;
+    let (service, socket) = LspService::new(|value| {
+        client = Some(value.clone());
+        FloeLsp::new(value)
+    });
+    let (wire, reader) = tokio::io::duplex(64 * 1024);
+    let (input, output) = tokio::io::split(wire);
+    let transport = tokio::spawn(async move {
+        Server::new(input, output, socket).serve(service).await;
+    });
+    let mut reader = tokio::io::BufReader::new(reader);
+    scheduling_send(
+        &mut reader,
+        serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": { "capabilities": {} }
+        }),
+    )
+    .await;
+    assert_eq!(scheduling_message(&mut reader).await["id"], 1);
+    scheduling_send(
+        &mut reader,
+        serde_json::json!({
+            "jsonrpc": "2.0", "method": "initialized", "params": {}
+        }),
+    )
+    .await;
+    // The initialized handler logs after the protocol state transitions.
+    while scheduling_message(&mut reader).await["method"] != "window/logMessage" {}
+    (Arc::new(FloeLsp::new(client.unwrap())), reader, transport)
+}
+
+async fn scheduling_message(
+    wire: &mut tokio::io::BufReader<tokio::io::DuplexStream>,
+) -> serde_json::Value {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt};
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            assert_ne!(wire.read_line(&mut line).await.unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+            if let Some(value) = line.strip_prefix("Content-Length: ") {
+                length = value.trim().parse::<usize>().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        wire.read_exact(&mut body).await.unwrap();
+        serde_json::from_slice(&body).unwrap()
+    })
+    .await
+    .unwrap()
+}
+
+async fn scheduling_send(
+    wire: &mut tokio::io::BufReader<tokio::io::DuplexStream>,
+    message: serde_json::Value,
+) {
+    use tokio::io::AsyncWriteExt;
+    let body = message.to_string();
+    wire.get_mut()
+        .write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes())
+        .await
+        .unwrap();
+}
+
+async fn scheduling_diagnostic(
+    wire: &mut tokio::io::BufReader<tokio::io::DuplexStream>,
+) -> serde_json::Value {
+    loop {
+        let message = scheduling_message(wire).await;
+        if message["method"] == "textDocument/publishDiagnostics" {
+            return message["params"].clone();
+        }
+    }
+}
+
+async fn scheduling_accepted(server: &FloeLsp, uri: &Url, version: i32) {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if server
+                .inputs
+                .lock()
+                .await
+                .open
+                .get(uri)
+                .is_some_and(|input| input.version == version)
+            {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+async fn scheduling_pause(
+    project: &Project,
+) -> (
+    tokio::sync::oneshot::Receiver<()>,
+    tokio::sync::oneshot::Sender<()>,
+) {
+    let (reached, waiting) = tokio::sync::oneshot::channel();
+    let (resume, paused) = tokio::sync::oneshot::channel();
+    *project.before_commit.lock().await = Some((reached, paused));
+    (waiting, resume)
+}
+
+fn scheduling_project() -> (tempfile::TempDir, Url) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("package.json"), "{}").unwrap();
+    let uri = Url::from_file_path(dir.path().join("main.fl")).unwrap();
+    (dir, uri)
+}
+
+#[tokio::test]
+async fn scheduling_unrelated_project_and_reads_remain_responsive() {
+    use tower_lsp::LanguageServer;
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (_a, a) = scheduling_project();
+    let (_b, b) = scheduling_project();
+    server
+        .edit_document(a.clone(), "let answer = 42", 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let project = server.inputs.lock().await.open[&a].project.clone();
+    let (reached, resume) = scheduling_pause(&project).await;
+    let editing = {
+        let server = server.clone();
+        let a = a.clone();
+        tokio::spawn(async move {
+            server.edit_document(a, "let answer = 43", 2, false).await;
+        })
+    };
+    reached.await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        server
+            .edit_document(b.clone(), "let independent = 1", 1, true)
+            .await;
+        let hover = server
+            .hover(tower_lsp::lsp_types::HoverParams {
+                text_document_position_params: tower_lsp::lsp_types::TextDocumentPositionParams {
+                    text_document: tower_lsp::lsp_types::TextDocumentIdentifier { uri: b.clone() },
+                    position: Position::new(0, 5),
+                },
+                work_done_progress_params: Default::default(),
+            })
+            .await
+            .unwrap();
+        assert!(hover.is_some());
+    })
+    .await
+    .expect("unrelated analysis and reads must not wait for project A");
+    let notification = scheduling_diagnostic(&mut wire).await;
+    assert_eq!(notification["uri"], b.as_str());
+    assert_eq!(notification["version"], 1);
+    resume.send(()).unwrap();
+    editing.await.unwrap();
+    assert_eq!(scheduling_diagnostic(&mut wire).await["version"], 2);
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_rapid_edits_discard_inflight_and_queued_versions() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (_dir, uri) = scheduling_project();
+    server
+        .edit_document(uri.clone(), "let answer = 1", 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let project = server.inputs.lock().await.open[&uri].project.clone();
+    let (reached, resume) = scheduling_pause(&project).await;
+    let spawn_edit = |version| {
+        let server = server.clone();
+        let uri = uri.clone();
+        tokio::spawn(async move {
+            server
+                .edit_document(uri, &format!("let answer = {version}"), version, false)
+                .await;
+        })
+    };
+    let first = spawn_edit(2);
+    reached.await.unwrap();
+    let second = spawn_edit(3);
+    scheduling_accepted(&server, &uri, 3).await;
+    let third = spawn_edit(4);
+    scheduling_accepted(&server, &uri, 4).await;
+    resume.send(()).unwrap();
+    first.await.unwrap();
+    second.await.unwrap();
+    third.await.unwrap();
+    assert_eq!(scheduling_diagnostic(&mut wire).await["version"], 4);
+    assert_eq!(
+        server.documents.read().await[&uri].content,
+        "let answer = 4"
+    );
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_close_and_reopen_do_not_resurrect_old_analysis() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (_dir, uri) = scheduling_project();
+    server
+        .edit_document(uri.clone(), "let old = 1", 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let project = server.inputs.lock().await.open[&uri].project.clone();
+    let (reached, resume) = scheduling_pause(&project).await;
+    let editing = {
+        let server = server.clone();
+        let uri = uri.clone();
+        tokio::spawn(async move { server.edit_document(uri, "let old = 2", 2, false).await })
+    };
+    reached.await.unwrap();
+    server.forget_document(&uri).await;
+    let close = scheduling_diagnostic(&mut wire).await;
+    assert!(close["version"].is_null());
+    assert_eq!(close["diagnostics"], serde_json::json!([]));
+    assert!(!server.documents.read().await.contains_key(&uri));
+    let reopening = {
+        let server = server.clone();
+        let uri = uri.clone();
+        tokio::spawn(async move { server.edit_document(uri, "let fresh = true", 1, true).await })
+    };
+    scheduling_accepted(&server, &uri, 1).await;
+    resume.send(()).unwrap();
+    editing.await.unwrap();
+    reopening.await.unwrap();
+    assert_eq!(scheduling_diagnostic(&mut wire).await["version"], 1);
+    assert_eq!(
+        server.documents.read().await[&uri].content,
+        "let fresh = true"
+    );
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_dependency_recheck_uses_latest_overlay_and_version() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    let dependency = Url::from_file_path(dir.path().join("dep.fl")).unwrap();
+    let original = "export let value() -> number = { 1 }";
+    std::fs::write(dir.path().join("dep.fl"), original).unwrap();
+    server
+        .edit_document(dependency.clone(), original, 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let source = "import { value } from \"./dep\"\nexport let result() -> number = { value() }";
+    server.edit_document(uri.clone(), source, 1, true).await;
+    assert_eq!(
+        scheduling_diagnostic(&mut wire).await["diagnostics"],
+        serde_json::json!([])
+    );
+    let project = server.inputs.lock().await.open[&uri].project.clone();
+    let (reached, resume) = scheduling_pause(&project).await;
+    let checking = {
+        let server = server.clone();
+        let uri = uri.clone();
+        tokio::spawn(async move { server.recheck([uri]).await })
+    };
+    reached.await.unwrap();
+    let editing = {
+        let server = server.clone();
+        let dependency = dependency.clone();
+        tokio::spawn(async move {
+            server
+                .edit_document(
+                    dependency,
+                    "export let value() -> string = { \"changed\" }",
+                    2,
+                    false,
+                )
+                .await;
+        })
+    };
+    scheduling_accepted(&server, &dependency, 2).await;
+    resume.send(()).unwrap();
+    checking.await.unwrap();
+    editing.await.unwrap();
+    let mut dependent_publications = 0;
+    // Both the invalidated in-flight recheck and the dependency cascade
+    // may publish, but neither may expose the old, clean result.
+    for _ in 0..3 {
+        let notification = scheduling_diagnostic(&mut wire).await;
+        if notification["uri"] == uri.as_str() {
+            dependent_publications += 1;
+            assert_eq!(notification["version"], 1);
+            assert!(!notification["diagnostics"].as_array().unwrap().is_empty());
+        }
+    }
+    assert_eq!(dependent_publications, 2);
+    transport.abort();
+}
+
+#[tokio::test]
+#[ignore = "manual bounded edit-to-diagnostics latency probe"]
+async fn scheduling_edit_diagnostics_p95_probe() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (_dir, uri) = scheduling_project();
+    server
+        .edit_document(uri.clone(), "let answer = 0", 0, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let (_other_dir, other_uri) = scheduling_project();
+    server
+        .edit_document(other_uri.clone(), "let busy = 1", 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let other_project = server.inputs.lock().await.open[&other_uri].project.clone();
+    // Deterministic contention: no machine-dependent large/slow fixture.
+    let _busy = other_project.analysis.lock().await;
+    let mut samples = Vec::with_capacity(40);
+    for version in 1..=40 {
+        let start = std::time::Instant::now();
+        server
+            .edit_document(
+                uri.clone(),
+                &format!("let answer = {version}"),
+                version,
+                false,
+            )
+            .await;
+        assert_eq!(scheduling_diagnostic(&mut wire).await["version"], version);
+        samples.push(start.elapsed());
+    }
+    samples.sort_unstable();
+    eprintln!(
+        "edit-to-publish p95={:?} (40 warm samples; unrelated project analysis gate held)",
+        samples[37]
+    );
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_protocol_open_change_read_and_close() {
+    let (_server, mut wire, transport) = scheduling_server().await;
+    let (_dir, uri) = scheduling_project();
+    scheduling_send(
+        &mut wire,
+        serde_json::json!({
+            "jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": { "textDocument": {
+                "uri": uri, "languageId": "floe", "version": 1,
+                "text": "export let answer() -> number = { 42 }"
+            }}
+        }),
+    )
+    .await;
+    assert_eq!(scheduling_diagnostic(&mut wire).await["version"], 1);
+    scheduling_send(
+        &mut wire,
+        serde_json::json!({
+            "jsonrpc": "2.0", "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": uri, "version": 3 },
+                "contentChanges": [{ "text": "export let answer() -> string = { \"fresh\" }" }]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(scheduling_diagnostic(&mut wire).await["version"], 3);
+    scheduling_send(
+        &mut wire,
+        serde_json::json!({
+            "jsonrpc": "2.0", "id": 2, "method": "textDocument/hover",
+            "params": { "textDocument": { "uri": uri }, "position": { "line": 0, "character": 12 } }
+        }),
+    )
+    .await;
+    loop {
+        let message = scheduling_message(&mut wire).await;
+        if message["id"] == 2 {
+            assert!(
+                message["result"].to_string().contains("string"),
+                "{message}"
+            );
+            break;
+        }
+    }
+    scheduling_send(
+        &mut wire,
+        serde_json::json!({
+            "jsonrpc": "2.0", "method": "textDocument/didClose",
+            "params": { "textDocument": { "uri": uri } }
+        }),
+    )
+    .await;
+    let close = scheduling_diagnostic(&mut wire).await;
+    assert!(close["version"].is_null());
+    assert_eq!(close["diagnostics"], serde_json::json!([]));
+    scheduling_send(
+        &mut wire,
+        serde_json::json!({
+            "jsonrpc": "2.0", "id": 3, "method": "textDocument/hover",
+            "params": { "textDocument": { "uri": uri }, "position": { "line": 0, "character": 12 } }
+        }),
+    )
+    .await;
+    let response = scheduling_message(&mut wire).await;
+    assert_eq!(response["id"], 3);
+    assert!(response["result"].is_null());
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_watch_during_first_analysis_rechecks_unindexed_dependency() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    let path = dir.path().join("dep.fl");
+    let dependency = Url::from_file_path(&path).unwrap();
+    std::fs::write(&path, "export let value() -> number = { 1 }").unwrap();
+    // Install the project gate before opening the first importer.
+    let project = Arc::new(Project::default());
+    server
+        .projects
+        .lock()
+        .await
+        .roots
+        .insert(dir.path().to_path_buf(), project.clone());
+    let (reached, resume) = scheduling_pause(&project).await;
+    let opening = {
+        let server = server.clone();
+        let uri = uri.clone();
+        tokio::spawn(async move {
+            server
+                .edit_document(
+                    uri,
+                    "import { value } from \"./dep\"\nexport let result() -> number = { value() }",
+                    1,
+                    true,
+                )
+                .await;
+        })
+    };
+    reached.await.unwrap();
+    std::fs::write(&path, "export let value() -> string = { \"changed\" }").unwrap();
+    {
+        let projects = server.projects.lock().await.clone();
+        server
+            .watched_documents(
+                &projects,
+                vec![tower_lsp::lsp_types::FileEvent {
+                    uri: dependency,
+                    typ: tower_lsp::lsp_types::FileChangeType::CHANGED,
+                }],
+            )
+            .await;
+    }
+    resume.send(()).unwrap();
+    opening.await.unwrap();
+    let diagnostics = scheduling_diagnostic(&mut wire).await;
+    assert_eq!(diagnostics["version"], 1);
+    assert!(!diagnostics["diagnostics"].as_array().unwrap().is_empty());
+    transport.abort();
+}

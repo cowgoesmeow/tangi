@@ -167,24 +167,30 @@ impl LanguageServer for FloeLsp {
         &self,
         params: tower_lsp::lsp_types::DidChangeWatchedFilesParams,
     ) {
-        let mut projects = self.projects.lock().await;
-        let affected = self.watched_documents(&mut projects, params.changes).await;
-        self.recheck(&mut projects, affected).await;
+        let projects = self.projects.lock().await.clone();
+        let affected = self.watched_documents(&projects, params.changes).await;
+        self.recheck(affected).await;
     }
 
     // ── Hover ───────────────────────────────────────────────────
 
     async fn hover(&self, params: HoverParams) -> Result<Option<Hover>> {
+        self.await_document(&params.text_document_position_params.text_document.uri)
+            .await;
         self.handle_hover(params).await
     }
 
     async fn signature_help(&self, params: SignatureHelpParams) -> Result<Option<SignatureHelp>> {
+        self.await_document(&params.text_document_position_params.text_document.uri)
+            .await;
         self.handle_signature_help(params).await
     }
 
     // ── Completion ──────────────────────────────────────────────
 
     async fn completion(&self, params: CompletionParams) -> Result<Option<CompletionResponse>> {
+        self.await_document(&params.text_document_position.text_document.uri)
+            .await;
         self.handle_completion(params).await
     }
 
@@ -194,6 +200,8 @@ impl LanguageServer for FloeLsp {
         &self,
         params: GotoDefinitionParams,
     ) -> Result<Option<GotoDefinitionResponse>> {
+        self.await_document(&params.text_document_position_params.text_document.uri)
+            .await;
         self.handle_goto_definition(params).await
     }
 
@@ -201,6 +209,7 @@ impl LanguageServer for FloeLsp {
 
     async fn references(&self, params: ReferenceParams) -> Result<Option<Vec<Location>>> {
         let uri = params.text_document_position.text_document.uri;
+        self.await_document(&uri).await;
         let position = params.text_document_position.position;
         let include_decl = params.context.include_declaration;
 
@@ -247,10 +256,13 @@ impl LanguageServer for FloeLsp {
         &self,
         params: TextDocumentPositionParams,
     ) -> Result<Option<PrepareRenameResponse>> {
+        self.await_document(&params.text_document.uri).await;
         self.handle_prepare_rename(params).await
     }
 
     async fn rename(&self, params: RenameParams) -> Result<Option<WorkspaceEdit>> {
+        self.await_document(&params.text_document_position.text_document.uri)
+            .await;
         self.handle_rename(params).await
     }
 
@@ -261,6 +273,7 @@ impl LanguageServer for FloeLsp {
         params: DocumentSymbolParams,
     ) -> Result<Option<DocumentSymbolResponse>> {
         let uri = params.text_document.uri;
+        self.await_document(&uri).await;
 
         let docs = self.documents.read().await;
         let Some(doc) = docs.get(&uri) else {
@@ -295,6 +308,7 @@ impl LanguageServer for FloeLsp {
     // ── Code Actions ─────────────────────────────────────────
 
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
+        self.await_document(&params.text_document.uri).await;
         self.handle_code_action(params).await
     }
 
@@ -302,6 +316,7 @@ impl LanguageServer for FloeLsp {
 
     async fn formatting(&self, params: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
         let uri = params.text_document.uri;
+        self.await_document(&uri).await;
         let Some(source) = self
             .documents
             .read()
