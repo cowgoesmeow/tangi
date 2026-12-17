@@ -168,7 +168,7 @@ enum Command {
     Fmt {
         /// File or directory to format (default: package sources)
         path: Option<PathBuf>,
-        /// Check formatting without writing (exit 1 if unformatted)
+        /// Check without writing; fail if files need formatting or cannot be checked
         #[arg(long)]
         check: bool,
     },
@@ -631,8 +631,8 @@ fn cmd_fmt(path: &Path, implicit: bool, check_only: bool) -> Result<()> {
     }
 
     println!();
-    if check_only && unformatted > 0 {
-        bail!("{unformatted} file(s) would be reformatted");
+    if check_only && (unformatted > 0 || skipped > 0) {
+        bail!("{unformatted} file(s) would be reformatted, {skipped} file(s) skipped");
     }
 
     let total = formatted + unformatted;
