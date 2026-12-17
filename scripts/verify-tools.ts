@@ -34,7 +34,10 @@ try {
   }
   // Count real module compiles so aliases cannot quietly double the work.
   const log = join(root, "calls");
-  writeFileSync(join(bin, "floe"), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$FLOE_LOG"\nexec "$FLOE_BIN" "$@"\n', {mode:0o755});
+  writeFileSync(join(bin, "floe"), `#!/bin/sh
+printf '%s\\n' "$*" >> "$FLOE_LOG"
+tee -a "$FLOE_LOG" | "$FLOE_BIN" "$@"
+`, { mode: 0o755 });
   Object.assign(options.env, { FLOE_LOG: log, FLOE_BIN: cli });
   write("src/index.fl", 'import { inc } from "./dep"\nexport let answer() -> number = { inc(41) }\n');
   write("src/dep.fl", 'export let inc(n: number) -> number = { n + 1 }\nexport let unused() -> string = { "TREE_SHAKE_ME" }\n');
@@ -55,9 +58,10 @@ export default defineConfig({build:{sourcemap:true,outDir:'dist/vite',lib:{entry
     const map = JSON.parse(read(js + ".map"));
     assert(map.sources.some((source: string) => source.endsWith("dep.fl")), tool);
     assert.equal(run("-e", `import {answer} from "./${js}"; console.log(answer())`), "42", tool);
-    const calls = readFileSync(log, "utf8").trim().split("\n");
-    assert.equal(calls.length, 2, tool + ": " + calls.join("\n"));
-    assert.equal(new Set(calls).size, 2, tool);
+    const [session, ...requests] = readFileSync(log, "utf8").trim().split("\n");
+    assert.match(session, /--module-session/, tool);
+    assert.deepEqual(requests.map(line => JSON.parse(line)).sort(),
+      ["dep.fl", "index.fl"].map(file => join(app, "src", file)), tool);
     console.log("PASS", tool, "runtime, map, dependency, tree shaking, one compile/module");
   }
   for (const tool of ["tsdown", "bunup"]) {
