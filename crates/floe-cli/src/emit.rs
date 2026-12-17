@@ -41,6 +41,7 @@ enum Requests {
 pub(super) fn watch_dependencies(dependencies: &mut BTreeSet<PathBuf>) -> Result<()> {
     let mut pending = dependencies.clone();
     let mut visited = BTreeSet::new();
+    let mut complete = true;
     while let Some(file) = pending.pop_first() {
         if !visited.insert(file.clone()) {
             continue;
@@ -51,19 +52,57 @@ pub(super) fn watch_dependencies(dependencies: &mut BTreeSet<PathBuf>) -> Result
         ) {
             continue;
         }
-        let mut code = std::fs::read_to_string(&file)?;
+        let Ok(mut code) = std::fs::read_to_string(&file) else {
+            complete = false;
+            continue;
+        };
         let mut targets = BTreeSet::new();
-        rewrite(&file, &mut code, Requests::All, |name| {
-            ensure!(
-                name.starts_with("./") || name.starts_with("../"),
-                "watch dependency requires configured resolution: {name}"
-            );
-            deployment_target(&file, name, &mut targets)
-        })?;
+        // References can introduce ambient types without a module edge. Fall
+        // back globally, but still observe path references outside the project.
+        for line in code
+            .lines()
+            .filter_map(|line| line.trim_start().strip_prefix("///"))
+        {
+            if !line.trim_start().starts_with("<reference") {
+                continue;
+            }
+            complete = false;
+            if let Some((_, value)) = line.split_once("path")
+                && let Some(value) = value.trim_start().strip_prefix('=')
+            {
+                let value = value.trim_start();
+                if let Some(quote @ ('\'' | '"')) = value.chars().next()
+                    && let Some(end) = value[1..].find(quote)
+                    && let Some(parent) = file.parent()
+                {
+                    let target = parent.join(&value[1..end + 1]);
+                    targets.insert(target.canonicalize().unwrap_or(target));
+                }
+            }
+        }
+        let result = rewrite(&file, &mut code, Requests::All, |name| {
+            if !name.starts_with("./") && !name.starts_with("../") {
+                complete = false;
+                return Ok(None);
+            }
+            match deployment_target(&file, name, &mut targets) {
+                Ok(target) => Ok(target),
+                Err(_) => {
+                    complete = false;
+                    Ok(None)
+                }
+            }
+        });
+        complete &= result.is_ok();
         for target in targets {
             if target.extension().is_some_and(|ext| ext == "fl") && visited.insert(target.clone()) {
                 let compiler = PackageCompiler::new(super::source_project(&target));
-                let output = compiler.compile_file(&target, read_fl_file(&target)?);
+                let Ok(source) = read_fl_file(&target) else {
+                    dependencies.insert(target);
+                    complete = false;
+                    continue;
+                };
+                let output = compiler.compile_file(&target, source);
                 pending.extend(output.dependencies.iter().cloned());
                 dependencies.extend(output.dependencies);
             } else {
@@ -72,6 +111,10 @@ pub(super) fn watch_dependencies(dependencies: &mut BTreeSet<PathBuf>) -> Result
             dependencies.insert(target);
         }
     }
+    ensure!(
+        complete,
+        "watch dependencies require conservative invalidation"
+    );
     Ok(())
 }
 

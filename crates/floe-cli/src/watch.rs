@@ -31,11 +31,41 @@ pub(super) fn emission_input(
 fn relevant(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|ext| ext.to_str()),
-        Some("fl" | "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" | "json" | "jsonc")
+        Some(
+            "fl" | "ts"
+                | "tsx"
+                | "mts"
+                | "cts"
+                | "js"
+                | "jsx"
+                | "mjs"
+                | "cjs"
+                | "json"
+                | "jsonc"
+                | "yaml"
+                | "yml"
+                | "toml"
+                | "lock"
+                | "lockb"
+        )
     ) || matches!(
         path.file_name().and_then(|s| s.to_str()),
         Some("bun.lock" | "bun.lockb")
     )
+}
+
+// Ambient declarations and project/resolution settings can affect roots which
+// never recorded an import edge to them. Never treat them as ordinary modules.
+fn global_input(path: &Path) -> bool {
+    floe_core::environment::is_config_file(path)
+        || path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| stem.ends_with(".d"))
+        || !matches!(
+            path.extension().and_then(|ext| ext.to_str()),
+            Some("fl" | "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs")
+        )
 }
 
 #[derive(Clone, Copy)]
@@ -72,7 +102,7 @@ impl Revision {
             || paths.is_empty()
             || self.modules.values().any(|module| !module.complete)
             || paths.iter().any(|path| {
-                floe_core::environment::is_config_file(path)
+                global_input(path)
                     || !self
                         .modules
                         .values()
@@ -387,6 +417,133 @@ fn rebuild(
 mod tests {
     use super::*;
     use floe_core::build::PackageCompiler;
+
+    #[test]
+    fn ambient_inputs_never_reuse_success_when_clean_check_fails() {
+        for declarations in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("project");
+            let external = dir.path().join("external");
+            std::fs::create_dir(&root).unwrap();
+            std::fs::create_dir(&external).unwrap();
+            let changed = if declarations {
+                let base = external.join("base.d.ts");
+                std::fs::write(&base, "export const independent: number;\ndeclare global { interface GlobalValue { value: number } }\n").unwrap();
+                std::fs::write(root.join("api.d.ts"), "/// <reference path='../external/base.d.ts' />\nexport const value: GlobalValue;\n").unwrap();
+                std::fs::write(root.join("main.fl"), "import trusted { value } from \"./api\"\nexport let result: number = value.value\n").unwrap();
+                std::fs::write(root.join("other.fl"), "import trusted { independent } from \"../external/base.d.ts\"\nexport let other = independent\n").unwrap();
+                base
+            } else {
+                let config = root.join("tsconfig.json");
+                std::fs::write(&config, r#"{"compilerOptions":{"lib":["esnext","dom"]}}"#).unwrap();
+                std::fs::write(root.join("peer.ts"), "export const value = 1;\n").unwrap();
+                std::fs::write(
+                    root.join("main.fl"),
+                    "import trusted { value } from \"./peer\"\nexport let result = value\n",
+                )
+                .unwrap();
+                std::fs::write(
+                    root.join("other.fl"),
+                    "export let title() -> string = { document.title }\n",
+                )
+                .unwrap();
+                config
+            };
+            let project = Project {
+                root: root.clone(),
+                source: root.clone(),
+                output: root.join("out"),
+                emit: crate::emit::Emit::Ts,
+                manifest: None,
+                tsconfig: (!declarations).then(|| changed.clone()),
+                config: None,
+                implicit: false,
+                prefix: PathBuf::new(),
+            };
+            let mut inputs = Inputs {
+                watcher: notify::recommended_watcher(|_| {}).unwrap(),
+                project: root,
+                peers: BTreeSet::new(),
+                revision: Revision::default(),
+            };
+            cmd_check(&project, Some(&mut inputs), false).unwrap();
+            if declarations {
+                assert!(inputs.peers.contains(&external));
+                std::fs::write(&changed, "export const independent: number;\ndeclare global { interface GlobalValue { value: string } }\n").unwrap();
+            } else {
+                std::fs::write(&changed, r#"{"compilerOptions":{"lib":["esnext"]}}"#).unwrap();
+            }
+            inputs
+                .revision
+                .invalidate(&BTreeSet::from([changed]), false);
+            assert!(cmd_check(&project, None, false).is_err());
+            assert!(cmd_check(&project, Some(&mut inputs), false).is_err());
+        }
+    }
+
+    #[test]
+    fn known_resolution_inputs_invalidate_even_roots_without_edges() {
+        let dir = tempfile::tempdir().unwrap();
+        let consumer = dir.path().join("consumer.fl");
+        let ambient = dir.path().join("ambient.fl");
+        for name in [
+            "tsconfig.json",
+            "package.json",
+            "bun.lock",
+            "bun.lockb",
+            "package-lock.json",
+            "pnpm-lock.yaml",
+            "types.d.ts",
+            "types.d.mts",
+            "types.d.cts",
+        ] {
+            let input = dir.path().join(name);
+            std::fs::write(&input, "").unwrap();
+            let mut revision = Revision::default();
+            revision.save(&consumer, [input.clone()], None);
+            revision.save(&ambient, [], None);
+            assert!(relevant(&input));
+            revision.invalidate(&BTreeSet::from([input]), false);
+            assert!(revision.fresh(&ambient).is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn incomplete_peer_graph_still_observes_external_reference_and_import_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        let external = dir.path().join("external");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&external).unwrap();
+        let peer = root.join("peer.ts");
+        std::fs::write(&peer, "/// <reference path='../external/base.d.ts' />\nimport 'configured-alias';\nexport { value } from '../external/peer';\n").unwrap();
+        std::fs::write(
+            external.join("base.d.ts"),
+            "declare const ambient: string;\n",
+        )
+        .unwrap();
+        std::fs::write(external.join("peer.ts"), "export const value = 1;\n").unwrap();
+        let mut inputs = Inputs {
+            watcher: notify::recommended_watcher(|_| {}).unwrap(),
+            project: root,
+            peers: BTreeSet::new(),
+            revision: Revision::default(),
+        };
+        inputs.observe([&peer]).unwrap();
+        assert!(inputs.peers.contains(&external));
+        inputs.remember(&peer, [peer.clone()], None);
+        assert!(!inputs.revision.fresh(&peer).unwrap().complete);
+        for name in ["base.d.ts", "peer.ts"] {
+            assert!(
+                inputs
+                    .revision
+                    .fresh(&peer)
+                    .unwrap()
+                    .dependencies
+                    .contains(&external.join(name))
+            );
+        }
+    }
 
     #[test]
     fn mixed_peer_edges_are_transitive_shared_and_resolution_safe() {
