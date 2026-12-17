@@ -367,25 +367,13 @@
     <div class="diagnostics-empty">no diagnostics</div>
   </div>
 
-  <script is:inline type="module">
-    let CDN = 'https://esm.sh';
-
-    // Load CodeMirror modules in parallel
-    const [view, state, cmds, lang, highlight, jsLang] = await Promise.all([
-      import(`${CDN}/@codemirror/view@6`),
-      import(`${CDN}/@codemirror/state@6`),
-      import(`${CDN}/@codemirror/commands@6`),
-      import(`${CDN}/@codemirror/language@6`),
-      import(`${CDN}/@lezer/highlight@1`),
-      import(`${CDN}/@codemirror/lang-javascript@6`),
-    ]);
-
-    const { EditorView, keymap, lineNumbers, highlightActiveLineGutter, highlightActiveLine } = view;
-    const { EditorState } = state;
-    const { defaultKeymap, indentWithTab } = cmds;
-    const { syntaxHighlighting, HighlightStyle, StreamLanguage, bracketMatching } = lang;
-    const { tags } = highlight;
-    const { javascript } = jsLang;
+  <script>
+    import { EditorView, keymap, lineNumbers, highlightActiveLineGutter, highlightActiveLine } from '@codemirror/view';
+    import { EditorState } from '@codemirror/state';
+    import { defaultKeymap, indentWithTab } from '@codemirror/commands';
+    import { syntaxHighlighting, HighlightStyle, StreamLanguage, bracketMatching } from '@codemirror/language';
+    import { tags } from '@lezer/highlight';
+    import { javascript } from '@codemirror/lang-javascript';
 
     // ===== Floe language definition =====
     let floeLang = StreamLanguage.define({
@@ -451,18 +439,18 @@
 
     // ===== Default code =====
     // @floe-check
-    let defaultCode = `let greet(name: string) -> string = {
+    let defaultCode = `export let greet(name: string) -> string = {
   \`Hello, \${name}!\`
 }
 
-let message = "world"
+export let message = "world"
   |> greet
 
 type Color = | Red
   | Green
   | Blue
 
-let describe(color: Color) -> string = {
+export let describe(color: Color) -> string = {
   match color {
     Red -> "red",
     Green -> "green",
@@ -470,7 +458,7 @@ let describe(color: Color) -> string = {
   }
 }
 
-let safeDivide(a: number, b: number) -> Result<number, string> = {
+export let safeDivide(a: number, b: number) -> Result<number, string> = {
   match b {
     0 -> Err("division by zero"),
     _ -> Ok(a / b),
@@ -553,13 +541,17 @@ let safeDivide(a: number, b: number) -> Result<number, string> = {
 
     // Load WASM
     try {
-      let wasm = await import('/playground/pkg/floe_wasm.js');
+      const url = '/playground/pkg/floe_wasm.js';
+      const wasm = await import(/* @vite-ignore */ url);
       await wasm.default();
       compileFn = wasm.compile;
       doCompile();
     } catch (e) {
+      console.error(e);
+      document.getElementById('status-dot').className = 'dot err';
+      document.getElementById('diagnostics').textContent = 'Compiler unavailable. Reload the page or run bun run build:playground locally.';
       outputEditor.dispatch({
-        changes: { from: 0, to: outputEditor.state.doc.length, insert: '// compiler not loaded\n// run: wasm-pack build crates/floe-wasm --target web --out-dir ../../docs/site/public/playground/pkg' },
+        changes: { from: 0, to: outputEditor.state.doc.length, insert: '// Compiler unavailable' },
       });
     }
 

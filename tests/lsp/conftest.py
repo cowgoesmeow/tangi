@@ -89,8 +89,9 @@ class LspClient:
         self.proc.stdin.flush()
         return msg_id
 
-    def respond(self, msg_id: int, result=None):
-        body = json.dumps({"jsonrpc": "2.0", "id": msg_id, "result": result}).encode()
+    def respond(self, msg_id: int, result=None, *, error=None):
+        response = {"result": result} if error is None else {"error": error}
+        body = json.dumps({"jsonrpc": "2.0", "id": msg_id, **response}).encode()
         self.proc.stdin.write(f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
         self.proc.stdin.flush()
 

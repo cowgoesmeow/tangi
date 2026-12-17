@@ -33,6 +33,10 @@ require("floe").setup({
 })
 ```
 
+### Dependency changes
+
+Floe registers watchers for declarations, project files and Bun lockfiles. Neovim disables recursive watching by default on Linux. To refresh diagnostics without editing the importer, set `capabilities = { workspace = { didChangeWatchedFiles = { dynamicRegistration = true } } }` in `setup`. This can consume many file watches in large workspaces. Without registration, edit the Floe buffer to refresh dependencies.
+
 ### Dev builds
 
 Point `cmd` at a local build:

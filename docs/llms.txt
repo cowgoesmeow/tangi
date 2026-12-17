@@ -1130,7 +1130,9 @@ This is not a guarantee of transitive import-chain or bundle safety.
 
 ## CLI Commands
 
-Pin the fork CLI with `mise use github:cowgoesmeow/floe-releases@0.4.0-privfloe.2` (published example). Verify with `mise exec -- floe --version`. Use Linux x64/ARM64 glibc or Windows x64.
+Pin the fork CLI with `mise use github:cowgoesmeow/floe-releases@0.4.0-privfloe.3` (published example). Verify with `mise exec -- floe --version`. Use Linux x64/ARM64 glibc or Windows x64.
+
+Upgrade bundler plugins and CLI together. Plugins reuse short-lived compiler processes. Restart the dev server and LSP after upgrading. If editor file watching is unavailable, edit the importer to refresh changed declarations or project inputs.
 
 ```bash
 floe doctor                  # read-only roots, workspace membership, integration hints and import checks
@@ -1147,12 +1149,12 @@ floe build src/ --backend oxc  # explicit spelling of the sole default TS/TSX ta
 floe build --module-json src/main.fl  # checked TS/TSX + inline map and dependency paths, no writes
 floe build --module-json --platform ssr --environment server src/main.fl
 floe check src/              # no output files; warnings go to stderr, only errors fail
-floe check src/ --watch      # continuous diagnostics; no artifacts or disk cache
+floe check src/ --watch      # recheck edited modules and importers; no artifacts or disk cache
 floe fmt                     # same package boundaries as pathless check
 floe fmt src/                # preserves comments; editor formatting requires stable, token-preserving output
 floe fmt --check src/        # no writes; fails on unformatted or skipped files
 floe test src/               # Bun; local imports; parse, compilation and assertion failures exit nonzero
-floe watch src/              # rebuild scope on source, config, declaration or Bun lock changes
+floe watch src/              # reuse unaffected modules; config, declaration or Bun lock changes can rebuild all
 floe watch src/ --emit js --out-dir dist/  # ESM, .d.ts and maps; preserve last good build on errors
 floe init [path]             # standalone app; bun install, bun run test, bun run start
 floe init my-lib --template library  # ESM + declarations; bun install, bun run build

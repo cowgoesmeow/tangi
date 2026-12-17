@@ -69,16 +69,16 @@ impl Parser {
         lower_program(&cst_parse.syntax(), source).map(|program| (program, extra))
     }
 
-    /// Parse on a best-effort basis, returning whatever AST was successfully
-    /// built along with any parse errors. Used by the LSP so that a partial
-    /// symbol index can be built even when the source has errors.
+    /// Keep a recovery tree for editor queries, but report exactly the errors
+    /// `parse` would return. Missing CST nodes can cause secondary lowering errors.
     pub fn parse_lossy(source: &str) -> (Program, Vec<ParseError>) {
         let cst_parse = lex_and_cst(source);
-        let root = cst_parse.syntax();
-        let mut errors = classify_cst_errors(cst_parse.errors);
-        let (program, lower_errors) = lower_program_lossy(&root, source);
-        errors.extend(lower_errors);
-        (program, errors)
+        let (program, errors) = lower_program_lossy(&cst_parse.syntax(), source);
+        if cst_parse.errors.is_empty() {
+            (program, errors)
+        } else {
+            (program, classify_cst_errors(cst_parse.errors))
+        }
     }
 
     /// Best-effort parse that also returns the [`ModuleExtra`] side channel.

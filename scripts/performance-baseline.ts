@@ -95,20 +95,43 @@ async function main() {
       await deadline(rpc.sendRequest("initialize", { rootUri: pathToFileURL(root).href, capabilities: {} }));
       await rpc.sendNotification("initialized", {});
       const uri = pathToFileURL(file).href;
-      for (let version = 1; version <= rounds * 4; version++) {
-        const invalid = version % 2 === 0;
-        const text = invalid ? 'export let step(x: number) -> number = { "wrong" }\n' : source(version);
-        const ready = Promise.withResolvers<{ severity?: number }[]>();
-        const subscription = rpc.onNotification("textDocument/publishDiagnostics", params => {
-          if (params.uri === uri && params.version === version) { subscription.dispose(); ready.resolve(params.diagnostics); }
-        });
-        const start = performance.now();
+      const other = join(root, "other");
+      // A package manifest alone would resolve to the parent's node_modules
+      // and put both documents in the same project queue.
+      mkdirSync(join(other, "node_modules"), { recursive: true });
+      writeFileSync(join(other, "package.json"), "{}");
+      const busy = pathToFileURL(join(other, "busy.fl")).href;
+      const declarations = Array.from({ length: 300 }, (_, i) => `export let item${i} = ${i}`).join("\n");
+      type Diagnostics = { severity?: number }[];
+      const awaiting = new Map<string, { version: number; resolve: (value: Diagnostics) => void }>();
+      rpc.onNotification("textDocument/publishDiagnostics", params => {
+        const request = awaiting.get(params.uri);
+        if (request && request.version === params.version) {
+          awaiting.delete(params.uri);
+          request.resolve(params.diagnostics);
+        }
+      });
+      const publish = async (uri: string, version: number, text: string) => {
+        const ready = Promise.withResolvers<Diagnostics>();
+        awaiting.set(uri, { version, resolve: ready.resolve });
         await rpc.sendNotification(version === 1 ? "textDocument/didOpen" : "textDocument/didChange", version === 1
           ? { textDocument: { uri, version, languageId: "floe", text } }
           : { textDocument: { uri, version }, contentChanges: [{ text }] });
-        const diagnostics = await deadline(ready.promise);
+        return deadline(ready.promise);
+      };
+      for (let version = 1; version <= rounds * 8; version++) {
+        const invalid = version % 2 === 0;
+        const text = invalid ? 'export let step(x: number) -> number = { "wrong" }\n' : source(version);
+        const concurrent = version - rounds * 4;
+        // Enqueue the larger project first. Drain both publications before
+        // the next pair so superseded edits cannot skew the sample.
+        const background = concurrent > 0 ? publish(busy, concurrent, `${declarations}\nexport let edit = ${version}`) : null;
+        const start = performance.now();
+        const diagnostics = await publish(uri, version, text);
         assert.equal(diagnostics.some(d => d.severity === 1), invalid);
-        record(invalid ? "lsp_error_diagnostics_ms" : "lsp_clear_diagnostics_ms", performance.now() - start);
+        const key = invalid ? "lsp_error_diagnostics_ms" : "lsp_clear_diagnostics_ms";
+        record(background ? "lsp_concurrent_edit_ms" : key, performance.now() - start);
+        if (background) assert(!(await background).some(d => d.severity === 1));
       }
       record("lsp_peak_rss_kib", Number(readFileSync(`/proc/${child.pid}/status`, "utf8").match(/^VmHWM:\s+(\d+)/m)![1]));
       await deadline(rpc.sendRequest("shutdown"));
