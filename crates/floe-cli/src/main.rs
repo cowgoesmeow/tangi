@@ -1,5 +1,6 @@
 mod doctor;
 mod emit;
+mod env;
 mod project;
 mod publish;
 mod scaffold;
@@ -149,6 +150,11 @@ enum Command {
     },
     /// Explain package settings and check integrations and imports without writing
     Doctor,
+    /// Explain active runtime environments and the rule selecting them
+    Env {
+        /// File or directory to explain (defaults to current directory)
+        path: Option<PathBuf>,
+    },
     /// Format .fl files
     Fmt {
         /// File or directory to format (default: package sources)
@@ -205,6 +211,7 @@ fn main() -> Result<()> {
             }
         }
         Command::Doctor => doctor::run(),
+        Command::Env { path } => env::run(path.as_deref()),
         Command::Test { path } => cmd_test(&Project::resolve(path, None, None)?),
         Command::Fmt { path, check } => match path {
             Some(path) => cmd_fmt(&path, false, check),

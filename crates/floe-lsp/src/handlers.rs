@@ -153,24 +153,7 @@ impl LanguageServer for FloeLsp {
         params: tower_lsp::lsp_types::DidChangeWatchedFilesParams,
     ) {
         let mut projects = self.projects.lock().await;
-        let mut affected = std::collections::HashSet::new();
-        for change in params.changes {
-            if change.uri.path().contains("/.floe/") || change.uri.path().contains("/.floe-") {
-                continue;
-            }
-            if change.uri.path().ends_with(".fl")
-                && change.typ == tower_lsp::lsp_types::FileChangeType::CHANGED
-            {
-                affected.extend(self.dependents_of(&change.uri).await);
-            } else {
-                // Creation/deletion can change candidate ordering or repair an
-                // unresolved import with no reverse edge. Foreign/config inputs
-                // can also affect sibling projects.
-                projects.roots.clear();
-                affected.extend(self.documents.read().await.keys().cloned());
-                break;
-            }
-        }
+        let affected = self.watched_documents(&mut projects, params.changes).await;
         self.recheck(&mut projects, affected).await;
     }
 

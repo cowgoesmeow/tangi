@@ -343,7 +343,7 @@ fn import_type_only_specifier() {
             r#"import { Session } from "@supabase/supabase-js"
 let x: Option<Session> = None"#
         ),
-        "import { type Session } from \"@supabase/supabase-js\";\n\nconst x: Session | null | undefined = undefined;"
+        "import type { Session } from \"@supabase/supabase-js\";\n\nconst x: Session | null | undefined = undefined;"
     );
 }
 
@@ -805,8 +805,9 @@ fn written_jsx_import_wins_over_the_emitted_one() {
     let code = emit_typed(
         "import trusted { JSX } from \"react\"\n\nlet Badge() -> JSX.Element = { <span /> }",
     );
-    assert!(
-        !code.contains(crate::type_layout::JSX_TYPE_IMPORT),
+    assert_eq!(
+        code.matches("from \"react\"").count(),
+        1,
         "codegen should not add a second JSX import, got: {code}"
     );
     assert!(code.contains("JSX.Element"), "got: {code}");

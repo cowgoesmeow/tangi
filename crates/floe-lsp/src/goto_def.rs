@@ -14,19 +14,19 @@ fn find_def_in_doc(
     word: &str,
     cursor_offset: Option<usize>,
 ) -> Option<Location> {
+    if let Some(target) = doc.foreign.get(word) {
+        let (line, character) = target.start_pos;
+        let (end_line, end_character) = target.end_pos;
+        return Some(Location::new(
+            Url::from_file_path(&target.path).ok()?,
+            tower_lsp::lsp_types::Range::new(
+                tower_lsp::lsp_types::Position::new(line, character),
+                tower_lsp::lsp_types::Position::new(end_line, end_character),
+            ),
+        ));
+    }
     for sym in doc.index.find_by_name(word) {
         if let Some(source_spec) = &sym.import_source {
-            if let Some(target) = doc.foreign.get(word) {
-                let (line, character) = target.start_pos;
-                let (end_line, end_character) = target.end_pos;
-                return Some(Location::new(
-                    Url::from_file_path(&target.path).ok()?,
-                    tower_lsp::lsp_types::Range::new(
-                        tower_lsp::lsp_types::Position::new(line, character),
-                        tower_lsp::lsp_types::Position::new(end_line, end_character),
-                    ),
-                ));
-            }
             if cursor_offset.is_some()
                 && let Some(location) = FloeLsp::resolve_import_location(
                     documents,

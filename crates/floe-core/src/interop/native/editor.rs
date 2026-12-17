@@ -23,6 +23,61 @@ pub struct EditorSymbol {
 }
 
 impl Project {
+    /// Enumerate names for completion, but only project declarations referenced
+    /// in this buffer. Imported modules must not augment this scope.
+    pub(crate) fn editor_globals(
+        &self,
+        source: &str,
+        symbols: &mut HashMap<String, EditorSymbol>,
+    ) -> Result<std::collections::BTreeSet<String>, String> {
+        let mut names = std::collections::BTreeSet::new();
+        let Some(revision) = &self.ambient else {
+            return Ok(names);
+        };
+        let data = self
+            .session
+            .snapshot_data(revision.id)
+            .map_err(|e| e.to_string())?;
+        let program = data
+            .get_program(tsrs_project::Handle(revision.project))
+            .map_err(|e| e.to_string())?;
+        let file = program
+            .get_source_file(revision.file.to_str().ok_or("non-UTF8 virtual path")?)
+            .ok_or("TSRS: missing globals module")?;
+        let mut checker = program.get_type_checker(&Default::default());
+        let used: std::collections::HashSet<_> = source
+            .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '$')
+            .collect();
+        let meaning =
+            SymbolFlags::Value | SymbolFlags::Type | SymbolFlags::Namespace | SymbolFlags::Alias;
+        for symbol in checker.get_symbols_in_scope_exported(file.as_node(), meaning) {
+            let name = symbol.name();
+            if symbol.declarations().is_empty() || name.starts_with('"') || name == "exports" {
+                continue;
+            }
+            names.insert(name.to_owned());
+            if !used.contains(name) || symbols.contains_key(name) {
+                continue;
+            }
+            let Some(mut info) = symbol
+                .value_declaration()
+                .or_else(|| symbol.declarations().first().copied())
+                .and_then(declaration_info)
+            else {
+                continue;
+            };
+            let target = checker.skip_alias(symbol);
+            let ty = if target.flags().intersects(SymbolFlags::Value) {
+                checker.get_type_of_symbol_exported(target)
+            } else {
+                checker.get_declared_type_of_symbol_exported(target)
+            };
+            info.ts_type = View::global(&mut checker).project(ty, 0);
+            symbols.insert(name.to_owned(), info);
+        }
+        Ok(names)
+    }
+
     /// Resolve (exported, local) names only once per module in this revision.
     pub(crate) fn editor_symbols(
         &self,

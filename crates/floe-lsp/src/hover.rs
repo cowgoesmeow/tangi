@@ -97,8 +97,13 @@ impl FloeLsp {
                 .literal_type
                 .map(|ty| format!("\n\n```floe\n{word}: {ty}\n```"))
                 .unwrap_or_default();
+            let context = doc
+                .environment_label
+                .as_ref()
+                .map(|label| format!("\n\nEnvironment: {label}"))
+                .unwrap_or_default();
             return Ok(Some(markdown_hover(format!(
-                "```typescript\n{}\n```{}\n\n{}",
+                "```typescript\n{}\n```{}\n\n{}{context}",
                 foreign.signature, inferred_type, foreign.documentation
             ))));
         }

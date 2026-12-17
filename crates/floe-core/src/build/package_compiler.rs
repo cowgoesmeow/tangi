@@ -19,6 +19,8 @@ use crate::resolve::{self, ResolvedImports, TsconfigPaths};
 
 use super::cache::{CacheStore, ModuleInterface};
 
+mod shared;
+
 /// One compiled file's outputs.
 pub struct CompiledFile {
     pub source_path: PathBuf,
@@ -241,19 +243,47 @@ impl PackageCompiler {
         HashMap<String, crate::interop::native::EditorSymbol>,
     ) {
         let mut symbols: Option<HashMap<String, crate::interop::native::EditorSymbol>> = None;
-        let pass = self.analyse_with(path, source, program, overlay, |resolver, program| {
-            let current = resolver.editor_symbols(program)?;
-            if let Some(shared) = &mut symbols {
-                shared.retain(|name, symbol| {
-                    current
-                        .get(name)
-                        .is_some_and(|other| other.signature == symbol.signature)
-                });
-            } else {
-                symbols = Some(current);
-            }
-            Ok(())
-        });
+        let mut globals: Option<std::collections::BTreeSet<String>> = None;
+        let mut pass = self.analyse_with(
+            path,
+            source,
+            program,
+            overlay,
+            |resolver, program, queried| {
+                let mut current = if queried {
+                    resolver.editor_symbols(program)?
+                } else {
+                    HashMap::new()
+                };
+                let names = resolver.editor_globals(source, &mut current)?;
+                if let Some(shared) = &mut globals {
+                    shared.retain(|name| names.contains(name));
+                } else {
+                    globals = Some(names);
+                }
+                if let Some(shared) = &mut symbols {
+                    shared.retain(|name, symbol| {
+                        current
+                            .get(name)
+                            .is_some_and(|other| other.signature == symbol.signature)
+                    });
+                } else {
+                    symbols = Some(current);
+                }
+                Ok(())
+            },
+        );
+        pass.environment_globals = globals.into_iter().flatten().collect();
+        if let Ok(Some(config)) = &self.config
+            && let Ok(selection) = config.explain(path)
+        {
+            let labels: Vec<_> = selection
+                .environments
+                .iter()
+                .map(|env| format!("{} ({})", env.name, env.runtime.as_str()))
+                .collect();
+            pass.environment_label = Some(format!("{} — {}", labels.join(", "), selection.reason));
+        }
         (pass, symbols.unwrap_or_default())
     }
 
@@ -274,7 +304,15 @@ impl PackageCompiler {
         if let Some(resolver) = resolvers.get_mut(key) {
             return Ok(f(resolver));
         }
-        Ok(f(resolvers.entry(key.to_owned()).or_insert(create()?)))
+        #[cfg(feature = "native")]
+        let resolver = if let (Some(env), Some(peer)) = (target, resolvers.values().next()) {
+            peer.for_environment(env)?
+        } else {
+            create()?
+        };
+        #[cfg(not(feature = "native"))]
+        let resolver = create()?;
+        Ok(f(resolvers.entry(key.to_owned()).or_insert(resolver)))
     }
 
     /// Shared CLI/editor semantics. Overlays shadow disk throughout the graph.
@@ -285,7 +323,7 @@ impl PackageCompiler {
         program: Program,
         overlay: impl Fn(&Path) -> Option<&'a str>,
     ) -> AnalysePass {
-        self.analyse_with(path, source, program, overlay, |_, _| Ok(()))
+        self.analyse_with(path, source, program, overlay, |_, _, _| Ok(()))
     }
 
     fn analyse_with<'a>(
@@ -294,14 +332,14 @@ impl PackageCompiler {
         source: &str,
         program: Program,
         overlay: impl Fn(&Path) -> Option<&'a str>,
-        mut inspect: impl FnMut(&TsrsResolver, &Program) -> Result<(), String>,
+        mut inspect: impl FnMut(&TsrsResolver, &Program, bool) -> Result<(), String>,
     ) -> AnalysePass {
-        let selection = match &self.config {
+        let config = match &self.config {
             Ok(None) => return self.analyse_target(path, source, program, overlay, inspect, None),
-            Ok(Some(config)) => config.select(path),
-            Err(message) => Err(message.clone()),
+            Ok(Some(config)) => config,
+            Err(message) => return AnalysePass::invalid(program, message.clone()),
         };
-        let targets = match selection {
+        let targets = match config.select(path) {
             Ok(targets) => targets,
             Err(message) => return AnalysePass::invalid(program, message),
         };
@@ -311,16 +349,28 @@ impl PackageCompiler {
         // The checker consumes the program when attaching types. Parse and lower
         // once, and only copy for additional targets of a shared module.
         let mut check = |program, target| {
-            self.analyse_target(path, source, program, &overlay, &mut inspect, Some(target))
+            self.analyse_target(
+                path,
+                source,
+                program,
+                &overlay,
+                &mut inspect,
+                Some((config, target)),
+            )
         };
         let mut diagnostics = Vec::new();
         let mut dependencies = std::collections::HashSet::new();
+        let mut exports = shared::Exports::default();
         for target in rest {
             let pass = check(program.clone(), *target);
+            exports.observe(&pass.analysed, target);
             dependencies.extend(pass.dep_paths);
             collect_diagnostics(&mut diagnostics, target, pass.analysed.diagnostics);
         }
         let mut pass = check(program, *last);
+        if !rest.is_empty() {
+            exports.observe(&pass.analysed, last);
+        }
         pass.dep_paths.extend(dependencies);
         collect_diagnostics(
             &mut diagnostics,
@@ -333,6 +383,7 @@ impl PackageCompiler {
             }
             pass.analysed.diagnostics.push(diagnostic);
         }
+        pass.analysed.diagnostics.extend(exports.diagnostics);
         pass
     }
 
@@ -342,8 +393,8 @@ impl PackageCompiler {
         source: &str,
         program: Program,
         overlay: impl Fn(&Path) -> Option<&'a str>,
-        inspect: impl FnOnce(&TsrsResolver, &Program) -> Result<(), String>,
-        target: Option<&Environment>,
+        inspect: impl FnOnce(&TsrsResolver, &Program, bool) -> Result<(), String>,
+        selection: Option<(&Config, &Environment)>,
     ) -> AnalysePass {
         let source_dir = path
             .parent()
@@ -351,12 +402,7 @@ impl PackageCompiler {
             .unwrap_or(Path::new("."))
             .canonicalize()
             .unwrap_or_else(|_| path.parent().unwrap_or(Path::new(".")).to_path_buf());
-        #[cfg(feature = "native")]
-        let conditions = target
-            .map(Environment::effective_conditions)
-            .unwrap_or_default();
-        #[cfg(not(feature = "native"))]
-        let conditions = Vec::new();
+        let target = selection.map(|(_, target)| target);
         let (resolved, mut dep_paths, graph_diagnostics) =
             resolve::resolve_imports_inner_with_cache(
                 path,
@@ -364,7 +410,7 @@ impl PackageCompiler {
                 &self.tsconfig_paths,
                 Some(&mut self.syntax.borrow_mut()),
                 overlay,
-                conditions,
+                selection,
             );
         let foreign = self.cache.is_some()
             && program.items.iter().any(|item| match &item.kind {
@@ -381,13 +427,6 @@ impl PackageCompiler {
                     .diagnostics
                     .extend(crate::interop::packages::runtime_diagnostics(&program, env));
             }
-            if result.queried
-                && let Err(message) = inspect(resolver, &program)
-            {
-                result
-                    .diagnostics
-                    .push(Diagnostic::error(message, program.span).with_code("E059"));
-            }
             let mut ambient = None;
             if self.ambient || target.is_some() {
                 match resolver.globals(source, result.queried) {
@@ -399,6 +438,13 @@ impl PackageCompiler {
                             .push(Diagnostic::error(message, program.span).with_code("E059"));
                     }
                 }
+            }
+            if (result.queried || target.is_some() && ambient.is_some())
+                && let Err(message) = inspect(resolver, &program, result.queried)
+            {
+                result
+                    .diagnostics
+                    .push(Diagnostic::error(message, program.span).with_code("E059"));
             }
             (result, ambient)
         });
@@ -426,6 +472,8 @@ impl PackageCompiler {
             foreign,
             analysed,
             dep_paths,
+            environment_globals: Vec::new(),
+            environment_label: None,
         }
     }
 }
@@ -437,6 +485,9 @@ pub struct AnalysePass {
     pub analysed: analyse::AnalysedModule,
     /// Sources and resolution inputs reached during this analysis.
     pub dep_paths: std::collections::HashSet<PathBuf>,
+    /// Globals present in every selected ambient scope, for editor completion.
+    pub environment_globals: Vec<String>,
+    pub environment_label: Option<String>,
 }
 
 impl AnalysePass {
@@ -448,6 +499,8 @@ impl AnalysePass {
             foreign: false,
             analysed,
             dep_paths: Default::default(),
+            environment_globals: Vec::new(),
+            environment_label: None,
         }
     }
 }

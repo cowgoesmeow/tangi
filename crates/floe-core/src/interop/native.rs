@@ -19,22 +19,6 @@ use tsrs_vfs::{bundled, osvfs};
 use crate::environment::{Environment, Runtime};
 
 impl Environment {
-    pub fn effective_conditions(&self) -> Vec<String> {
-        let defaults: &[&str] = match self.runtime {
-            Runtime::Es => &["import", "default"],
-            Runtime::Browser | Runtime::Worker => &["browser", "import", "default"],
-            Runtime::Node => &["node", "import", "default"],
-            Runtime::Bun => &["bun", "node", "import", "default"],
-        };
-        let mut conditions: Vec<String> = defaults.iter().map(|s| (*s).into()).collect();
-        for condition in &self.conditions {
-            if !conditions.contains(condition) {
-                conditions.push(condition.clone());
-            }
-        }
-        conditions
-    }
-
     pub fn apply_options(&self, options: &mut Value) {
         let libs: &[&str] = match self.runtime {
             Runtime::Browser => &["es2022", "dom", "dom.iterable"],
@@ -300,19 +284,31 @@ impl Project {
             Arc::new(bundled::wrap_fs(osvfs::fs())),
             false,
         );
-        Ok(Self {
+        Ok(Self::in_session(root, Session::new(options)))
+    }
+
+    fn in_session(root: PathBuf, session: Arc<Session>) -> Self {
+        Self {
             root,
-            session: Session::new(options),
+            session,
             current: None,
             dependencies: Vec::new(),
             source_fingerprint: None,
             environment: None,
             ambient: None,
-        })
+        }
     }
 
     pub fn configured(root: &Path, environment: &Environment) -> Result<Self, String> {
-        let mut project = Self::open(root)?;
+        Self::open(root)?.with_environment(environment)
+    }
+
+    // Targets share the VFS and library cache, not program handles or revisions.
+    pub(super) fn for_environment(&self, environment: &Environment) -> Result<Self, String> {
+        Self::in_session(self.root.clone(), Arc::clone(&self.session)).with_environment(environment)
+    }
+
+    fn with_environment(mut self, environment: &Environment) -> Result<Self, String> {
         let mut options = json!({});
         environment.apply_options(&mut options);
         for package in options["types"]
@@ -321,7 +317,7 @@ impl Project {
             .flatten()
             .filter_map(Value::as_str)
         {
-            let installed = project.root.ancestors().any(|dir| {
+            let installed = self.root.ancestors().any(|dir| {
                 let modules = dir.join("node_modules");
                 modules.join(package).join("package.json").is_file()
                     || modules
@@ -345,8 +341,8 @@ impl Project {
                 ));
             }
         }
-        project.environment = Some(environment.clone());
-        Ok(project)
+        self.environment = Some(environment.clone());
+        Ok(self)
     }
 
     /// Canonical TypeScript inputs and manifests read by the latest query.

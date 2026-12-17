@@ -104,7 +104,11 @@ Environment names must be nonempty and contain only ASCII letters, digits, `_` o
 - A file without a matching suffix or include rule is shared across all configured environments.
 - Multiple matching include environments are an error. A suffix and include rule that select different environments are also an error.
 
-Shared means multiple execution targets, **not** a union of their globals. This configuration does not promise transitive import-chain safety, framework callback narrowing or client-bundle secrecy.
+Run `floe env src/db.server.fl` to see which rule selected the file, the active runtimes, declaration packages and export conditions. Without a path, `floe env` explains the current directory. Hover a runtime declaration in the editor to see its environment. Shared files offer only globals common to all their targets.
+
+Shared means multiple execution targets, **not** a union of their globals. Each target must accept the file and agree on the types it exports. If an import reaches a module that cannot run there, follow the shortest reported import chain. Move the runtime-dependent code behind a target-specific entry point. Type-only imports are exempt only when erased; side effects and re-exports still count.
+
+Floe follows source it can resolve, including literal dynamic imports in TypeScript. Opaque packages and computed imports produce `W_RUNTIME` warnings without blocking a build. Missing dependencies and known runtime violations are errors. These checks do not narrow framework callbacks or guarantee that a client bundle contains no secrets.
 
 ### Discovery and inheritance
 

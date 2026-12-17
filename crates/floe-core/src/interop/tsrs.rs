@@ -89,6 +89,21 @@ impl TsrsResolver {
     }
 
     #[cfg(feature = "native")]
+    pub(crate) fn for_environment(
+        &self,
+        environment: &crate::environment::Environment,
+    ) -> Result<Self, String> {
+        let native = self
+            .native
+            .as_ref()
+            .ok_or("TSRS: missing configured project")?;
+        Ok(Self {
+            project_dir: self.project_dir.clone(),
+            native: Some(native.for_environment(environment)?),
+        })
+    }
+
+    #[cfg(feature = "native")]
     pub(crate) fn editor_symbols(
         &self,
         program: &Program,
@@ -115,7 +130,22 @@ impl TsrsResolver {
                 ));
             }
         }
+        if requests.is_empty() {
+            return Ok(HashMap::new());
+        }
         project.editor_symbols(requests)
+    }
+
+    #[cfg(feature = "native")]
+    pub(crate) fn editor_globals(
+        &self,
+        source: &str,
+        symbols: &mut HashMap<String, super::native::EditorSymbol>,
+    ) -> Result<std::collections::BTreeSet<String>, String> {
+        self.native
+            .as_ref()
+            .ok_or("TSRS: missing editor revision")?
+            .editor_globals(source, symbols)
     }
 
     pub(crate) fn globals(

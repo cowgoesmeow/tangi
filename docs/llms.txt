@@ -1087,6 +1087,10 @@ Direct imports/re-exports of `node:*` and bare Node builtins require node or bun
 Unavailable APIs report E_RUNTIME, distinct from missing dependencies.
 Effective conditions apply to declarations and linked sources; matching conditional
 exports follow package manifest order. Consumer-facing ESM specifiers are preserved.
+Use `floe env [path]` to inspect active targets and the winning rule. Shared files
+must check under every target with compatible exports. Runtime edges include
+side effects, re-exports and literal dynamic imports, not erased type imports.
+Opaque packages and computed imports warn (`W_RUNTIME`); missing dependencies and known violations fail.
 
 Globals come only from the profile plus explicitly listed `types`: declaration package
 names (`"node"` for `@types/node`) or relative local `.d.ts` paths. Local paths resolve
