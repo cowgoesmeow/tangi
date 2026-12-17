@@ -68,10 +68,10 @@ fn global_input(path: &Path) -> bool {
         )
 }
 
-#[derive(Clone, Copy)]
 pub(super) enum Mode {
     Check,
     Build,
+    Test { filter: Option<String>, jobs: usize },
 }
 
 pub(super) struct Inputs {
@@ -270,7 +270,7 @@ impl Inputs {
     }
 }
 
-pub(super) fn run(settings: &Project, mode: Mode) -> Result<()> {
+pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
     let source = settings
         .source
         .canonicalize()
@@ -283,7 +283,7 @@ pub(super) fn run(settings: &Project, mode: Mode) -> Result<()> {
         find_project_dir(source.parent().unwrap_or(&source))
     };
     let build = match mode {
-        Mode::Check => None,
+        Mode::Check | Mode::Test { .. } => None,
         Mode::Build => Some(source_relative_to_cwd(&source, &settings.root)?),
     };
     let (tx, rx) = mpsc::channel();
@@ -305,7 +305,7 @@ pub(super) fn run(settings: &Project, mode: Mode) -> Result<()> {
     if build.is_some() {
         generated.extend(publish::generated_paths(&settings.output)?);
     }
-    rebuild(settings, &source, build, &mut inputs, &mut generated)?;
+    rebuild(settings, &source, build, &mut inputs, &mut generated, mode)?;
     println!("watching {} for changes...", settings.source.display());
     std::io::stdout().flush()?;
     while let Ok(first) = rx.recv() {
@@ -372,7 +372,7 @@ pub(super) fn run(settings: &Project, mode: Mode) -> Result<()> {
             if rescan || !paths.is_empty() {
                 inputs.revision.invalidate(&paths, rescan);
             }
-            rebuild(settings, &source, build, &mut inputs, &mut generated)?;
+            rebuild(settings, &source, build, &mut inputs, &mut generated, mode)?;
         }
     }
     Ok(())
@@ -384,6 +384,7 @@ fn rebuild(
     build: Option<&Path>,
     inputs: &mut Inputs,
     generated: &mut BTreeSet<PathBuf>,
+    mode: &Mode,
 ) -> Result<()> {
     let (action, result) = if let Some(scope) = build {
         let output = &settings.output;
@@ -397,6 +398,11 @@ fn rebuild(
             generated.extend(publish::generated_paths(output)?);
         }
         ("build", result)
+    } else if let Mode::Test { filter, jobs } = mode {
+        (
+            "test",
+            crate::test_runner::run(settings, Some(inputs), filter.as_deref(), *jobs),
+        )
     } else {
         ("check", cmd_check(settings, Some(inputs), false))
     };
@@ -983,6 +989,7 @@ mod tests {
                 Some(Path::new("src")),
                 &mut inputs,
                 &mut generated,
+                &Mode::Build,
             )
             .unwrap();
             assert!(inputs.revision.modules.is_empty());

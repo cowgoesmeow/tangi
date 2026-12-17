@@ -85,12 +85,11 @@ pub(super) fn watch_dependencies(dependencies: &mut BTreeSet<PathBuf>) -> Result
                 complete = false;
                 return Ok(None);
             }
-            match deployment_target(&file, name, &mut targets) {
-                Ok(target) => Ok(target),
-                Err(_) => {
-                    complete = false;
-                    Ok(None)
-                }
+            if let Ok(target) = deployment_target(&file, name, &mut targets) {
+                Ok(target)
+            } else {
+                complete = false;
+                Ok(None)
             }
         });
         complete &= result.is_ok();
@@ -118,16 +117,51 @@ pub(super) fn watch_dependencies(dependencies: &mut BTreeSet<PathBuf>) -> Result
     Ok(())
 }
 
+struct SourceGraph {
+    sources: Files,
+    originals: BTreeMap<PathBuf, PathBuf>,
+    edges: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+}
+
+impl SourceGraph {
+    fn selected(&self, cwd: &Path, cache: &Cache, dirty: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
+        let original = |path: &Path| {
+            self.originals
+                .get(path)
+                .cloned()
+                .unwrap_or_else(|| cwd.join(path))
+        };
+        let mut affected = dirty.clone();
+        for (path, code) in &self.sources {
+            if cache.sources.get(path) != Some(code) {
+                affected.insert(original(path));
+            }
+        }
+        loop {
+            let mut changed = false;
+            for (path, dependencies) in &self.edges {
+                if !dependencies.is_disjoint(&affected) {
+                    changed |= affected.insert(original(path));
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        self.sources
+            .keys()
+            .filter(|path| affected.contains(&original(path)))
+            .cloned()
+            .collect()
+    }
+}
+
 fn source_graph(
     cwd: &Path,
     inputs: Vec<CompiledFile>,
     traverse: Option<Requests>,
     prefix: &Path,
-) -> Result<(
-    Files,
-    BTreeMap<PathBuf, PathBuf>,
-    BTreeMap<PathBuf, BTreeSet<PathBuf>>,
-)> {
+) -> Result<SourceGraph> {
     let mut sources = Files::new();
     let mut originals = BTreeMap::new();
     let mut pending = BTreeSet::new();
@@ -188,13 +222,17 @@ fn source_graph(
             edges.insert(path, targets);
         }
     }
-    Ok((sources, originals, edges))
+    Ok(SourceGraph {
+        sources,
+        originals,
+        edges,
+    })
 }
 
 /// Bun consumes TypeScript directly: reuse deployment graph compilation without
 /// constructing another TSRS project or emitting unused declarations and maps.
 pub(super) fn test_artifacts(cwd: &Path, input: CompiledFile) -> Result<Files> {
-    Ok(source_graph(cwd, vec![input], Some(Requests::Runtime), Path::new(""))?.0)
+    Ok(source_graph(cwd, vec![input], Some(Requests::Runtime), Path::new(""))?.sources)
 }
 
 pub(super) fn artifacts(
@@ -227,48 +265,13 @@ pub(super) fn artifacts_incremental(
     }
     // JS deployment also produces declarations, which need type-only dependencies.
     let traverse = (mode == Emit::Js).then_some(Requests::All);
-    let (sources, originals, edges) = source_graph(cwd, inputs, traverse, prefix)?;
-    let selected = cache.as_ref().map(|cache| {
-        let mut affected = dirty.clone();
-        for (path, code) in &sources {
-            if cache.sources.get(path) != Some(code) {
-                affected.insert(
-                    originals
-                        .get(path)
-                        .cloned()
-                        .unwrap_or_else(|| cwd.join(path)),
-                );
-            }
-        }
-        loop {
-            let mut changed = false;
-            for (path, dependencies) in &edges {
-                if !dependencies.is_disjoint(&affected) {
-                    changed |= affected.insert(
-                        originals
-                            .get(path)
-                            .cloned()
-                            .unwrap_or_else(|| cwd.join(path)),
-                    );
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        sources
-            .keys()
-            .filter(|path| {
-                affected.contains(
-                    &originals
-                        .get(*path)
-                        .cloned()
-                        .unwrap_or_else(|| cwd.join(path)),
-                )
-            })
-            .cloned()
-            .collect::<BTreeSet<_>>()
-    });
+    let graph = source_graph(cwd, inputs, traverse, prefix)?;
+    let selected = cache
+        .as_ref()
+        .map(|cache| graph.selected(cwd, cache, dirty));
+    let SourceGraph {
+        sources, originals, ..
+    } = graph;
     let project = Project::open(cwd).map_err(anyhow::Error::msg)?;
     let mut emitted = project
         .emit_configured_selected(&sources, &originals, mode == Emit::Js, selected.as_ref())
@@ -483,7 +486,7 @@ fn rewrite(
     Ok(())
 }
 
-fn deployment_target(
+pub(super) fn deployment_target(
     file: &Path,
     name: &str,
     pending: &mut BTreeSet<PathBuf>,

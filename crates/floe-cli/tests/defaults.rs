@@ -26,6 +26,51 @@ fn success(root: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
+fn repeated_builds_validate_inputs_and_owned_outputs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "src/main.fl", SOURCE);
+    let args = ["build", "src"];
+    success(root, &args);
+    let stamp = fs::read_dir(root.join(".floe/cache"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let initial = fs::read(&stamp).unwrap();
+    let held = fs::File::open(&stamp).unwrap();
+    held.set_modified(std::time::SystemTime::UNIX_EPOCH)
+        .unwrap();
+    let modified = held.metadata().unwrap().modified().unwrap();
+    drop(held);
+    success(root, &args);
+    assert_eq!(fs::metadata(&stamp).unwrap().modified().unwrap(), modified);
+    let declaration = root.join(".floe/src/main.d.fl.ts");
+    fs::remove_file(&declaration).unwrap();
+    success(root, &args);
+    assert!(declaration.is_file());
+    fs::write(&stamp, b"broken").unwrap();
+    success(root, &args);
+    assert_eq!(fs::read(&stamp).unwrap(), initial);
+    put(root, "package.json", "{}");
+    success(root, &args);
+    assert_ne!(fs::read(&stamp).unwrap(), initial);
+    put(root, "src/main.fl", INVALID);
+    assert!(!run(root, &args).status.success());
+    put(root, "src/main.fl", &SOURCE.replace('1', "42"));
+    success(root, &args);
+    assert!(
+        fs::read_to_string(root.join(".floe/src/main.ts"))
+            .unwrap()
+            .contains("42")
+    );
+    fs::write(&declaration, "user edit").unwrap();
+    assert!(!run(root, &args).status.success());
+    assert_eq!(fs::read_to_string(declaration).unwrap(), "user edit");
+}
+
+#[test]
 fn package_formatting_changes_only_the_selected_floe_sources() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -507,6 +552,33 @@ fn single_file_js_build_keeps_type_only_declaration_dependencies() {
     assert!(types.contains("width"), "{types}");
     let main = fs::read_to_string(root.join("dist/main.d.ts")).unwrap();
     assert!(main.contains("./types.js"), "{main}");
+}
+
+#[test]
+fn cached_js_build_follows_dependency_edits_and_rechecks_ambiguity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(root, "src/api.fl", SOURCE);
+    put(
+        root,
+        "src/main.fl",
+        "import { value } from \"./api\"\nexport let run() -> number = { value() }\n",
+    );
+    let args = ["build", "src", "--emit", "js", "--out-dir", "dist"];
+    success(root, &args);
+    assert!(root.join(".floe/cache").is_dir());
+    success(root, &args);
+    put(root, "src/api.fl", &SOURCE.replace('1', "42"));
+    success(root, &args);
+    let output = fs::read_to_string(root.join("dist/api.js")).unwrap();
+    assert!(output.contains("42"));
+    put(root, "src/api.ts", "export const value = () => 10;");
+    assert!(!run(root, &args).status.success());
+    assert_eq!(
+        fs::read_to_string(root.join("dist/api.js")).unwrap(),
+        output
+    );
 }
 
 #[test]

@@ -1,3 +1,4 @@
+mod build_cache;
 mod doctor;
 mod emit;
 mod env;
@@ -156,6 +157,15 @@ enum Command {
     Test {
         /// File or directory to test (default: package sources)
         path: Option<PathBuf>,
+        /// Run only test blocks whose names contain this text
+        #[arg(short, long)]
+        filter: Option<String>,
+        /// Rerun affected suites when their dependencies change
+        #[arg(long)]
+        watch: bool,
+        /// Maximum concurrent isolated Bun processes
+        #[arg(short, long, default_value_t = default_test_jobs(), value_parser = clap::value_parser!(u16).range(1..=64))]
+        jobs: u16,
     },
     /// Explain package settings and check integrations and imports without writing
     Doctor,
@@ -225,7 +235,7 @@ fn main() -> Result<()> {
         Command::Check { path, watch } => {
             let project = Project::resolve(path, None, None)?;
             if watch {
-                watch::run(&project, watch::Mode::Check)
+                watch::run(&project, &watch::Mode::Check)
             } else {
                 cmd_check(&project, None, true)
             }
@@ -233,7 +243,20 @@ fn main() -> Result<()> {
         Command::Doctor => doctor::run(),
         Command::Config(command) => command.run(),
         Command::Env { path } => env::run(path.as_deref()),
-        Command::Test { path } => cmd_test(&Project::resolve(path, None, None)?),
+        Command::Test {
+            path,
+            filter,
+            watch,
+            jobs,
+        } => {
+            let project = Project::resolve(path, None, None)?;
+            let jobs = usize::from(jobs);
+            if watch {
+                watch::run(&project, &watch::Mode::Test { filter, jobs })
+            } else {
+                test_runner::run(&project, None, filter.as_deref(), jobs)
+            }
+        }
         Command::Fmt { path, check } => match path {
             Some(path) => cmd_fmt(&path, false, check),
             None => cmd_fmt(&Project::load()?.source, true, check),
@@ -245,7 +268,7 @@ fn main() -> Result<()> {
             emit,
         } => watch::run(
             &Project::build(path, out_dir, emit, root_dir)?,
-            watch::Mode::Build,
+            &watch::Mode::Build,
         ),
         Command::Init {
             path,
@@ -518,12 +541,23 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
     let source = path.canonicalize()?;
     let scope = source_relative_to_cwd(&source, cwd)?;
     let compiled = files.len();
+    let mut stamp = None;
     let artifacts = if let Some(inputs) = &mut inputs {
         inputs.artifacts(project, &files)?
     } else {
-        emit::artifacts(cwd, pending, project.emit, &project.prefix)?
+        let receipt = build_cache::Receipt::new(project, &pending);
+        if let Some(files) = receipt.as_ref().and_then(|r| r.reuse(&project.output)) {
+            files
+        } else {
+            let files = emit::artifacts(cwd, pending, project.emit, &project.prefix)?;
+            stamp = receipt.map(|r| (r.digest(&files), r));
+            files
+        }
     };
     publish::publish_excluding(&project.output, scope, artifacts, &skipped, &project.prefix)?;
+    if let Some((digest, receipt)) = stamp {
+        let _ = receipt.save(digest);
+    }
     println!("\n{compiled} file(s) compiled successfully");
     Ok(())
 }
@@ -609,8 +643,8 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
 
 // ── Test ─────────────────────────────────────────────────────────
 
-fn cmd_test(project: &Project) -> Result<()> {
-    test_runner::run(project)
+fn default_test_jobs() -> u16 {
+    std::thread::available_parallelism().map_or(1, |count| count.get().min(8) as u16)
 }
 
 // ── Fmt ──────────────────────────────────────────────────────────
