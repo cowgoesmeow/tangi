@@ -321,16 +321,18 @@ impl<'src> Lexer<'src> {
                 let mut depth = 1;
                 let mut interp_tokens = Vec::new();
                 while !self.is_at_end() && depth > 0 {
-                    if self.peek() == Some(b'{') {
-                        depth += 1;
-                    } else if self.peek() == Some(b'}') {
-                        depth -= 1;
-                        if depth == 0 {
-                            self.advance(); // consume the closing `}`
-                            break;
-                        }
-                    }
                     let token = self.next_token();
+                    match token.kind {
+                        TokenKind::LeftBrace => depth += 1,
+                        TokenKind::RightBrace => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        TokenKind::Eof => break,
+                        _ => {}
+                    }
                     if matches!(token.kind, TokenKind::NestingLimit) {
                         return TokenKind::NestingLimit;
                     }

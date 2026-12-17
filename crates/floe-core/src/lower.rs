@@ -114,19 +114,35 @@ impl Lowerer<'_> {
     /// `TemplatePart`s, properly lowering interpolated expressions.
     #[allow(clippy::too_many_lines)]
     pub(super) fn lower_template_literal(
-        &self,
+        &mut self,
         text: &str,
         template_token_start: usize,
+        tagged: bool,
     ) -> Vec<TemplatePart> {
-        // Strip backticks. `inner_start_in_outer` is the absolute offset in the
-        // outer file where `inner` begins (1 past the opening backtick when
-        // present, otherwise the template token's own start).
-        let (inner, inner_start_in_outer) =
-            if text.len() >= 2 && text.starts_with('`') && text.ends_with('`') {
-                (&text[1..text.len() - 1], template_token_start + 1)
-            } else {
-                (text, template_token_start)
-            };
+        let closed = text.len() >= 2
+            && text.ends_with('`')
+            && text[..text.len() - 1]
+                .bytes()
+                .rev()
+                .take_while(|&b| b == b'\\')
+                .count()
+                % 2
+                == 0;
+        if !closed {
+            let (line, column) = self.offset_to_line_col(template_token_start);
+            self.errors.push(ParseError {
+                message: "unterminated template literal".into(),
+                span: Span::new(
+                    template_token_start,
+                    template_token_start + text.len(),
+                    line,
+                    column,
+                ),
+                kind: crate::parser::ParseErrorKind::General,
+            });
+        }
+        let inner = &text[1..text.len() - usize::from(closed)];
+        let inner_start_in_outer = template_token_start + 1;
 
         let mut parts = Vec::new();
         let mut current_raw = String::new();
@@ -143,47 +159,46 @@ impl Lowerer<'_> {
                 // Skip `${`
                 i += 2;
 
-                // Find matching `}` with brace depth tracking
+                // Let the lexer skip strings, comments and arbitrarily nested
+                // templates rather than duplicating their delimiter rules.
+                use crate::lexer::{Lexer, token::TokenKind};
+                let mut lexer = Lexer::new(&inner[i..]);
                 let mut depth = 1;
                 let interp_start = i;
-                while i < bytes.len() && depth > 0 {
-                    match bytes[i] {
-                        b'{' => depth += 1,
-                        b'}' => {
+                let mut tokens = Vec::new();
+                loop {
+                    let mut token = lexer.next_token_with_trivia();
+                    match token.kind {
+                        TokenKind::LeftBrace => depth += 1,
+                        TokenKind::RightBrace => {
                             depth -= 1;
                             if depth == 0 {
+                                i = interp_start + token.span.start;
+                                token.kind = TokenKind::Eof;
+                                token.span.end = token.span.start;
+                                tokens.push(token);
                                 break;
                             }
                         }
-                        b'`' => {
-                            // Skip nested template literals
-                            i += 1;
-                            while i < bytes.len() && bytes[i] != b'`' {
-                                if bytes[i] == b'\\' {
-                                    i += 1; // skip escaped char
-                                }
-                                i += 1;
-                            }
-                            // i now points at closing backtick (or end)
-                        }
-                        b'"' => {
-                            // Skip string literals
-                            i += 1;
-                            while i < bytes.len() && bytes[i] != b'"' {
-                                if bytes[i] == b'\\' {
-                                    i += 1;
-                                }
-                                i += 1;
-                            }
+                        TokenKind::Eof => {
+                            i = inner.len();
+                            tokens.push(token);
+                            break;
                         }
                         _ => {}
                     }
-                    i += 1;
+                    tokens.push(token);
                 }
-                // After the loop: if depth == 0, i points one past the closing `}`
-                // (we broke at `}`, then i += 1 didn't execute, so i points AT `}`)
-                // Actually: when depth hits 0, we break BEFORE i += 1, so i is AT `}`
                 let interp_end = i;
+                if depth != 0 {
+                    let start = inner_start_in_outer + interp_start;
+                    let (line, column) = self.offset_to_line_col(start);
+                    self.errors.push(ParseError {
+                        message: "unterminated template interpolation".into(),
+                        span: Span::new(start, inner_start_in_outer + interp_end, line, column),
+                        kind: crate::parser::ParseErrorKind::General,
+                    });
+                }
                 let interp_source = &inner[interp_start..interp_end.min(inner.len())];
 
                 // Parse the interpolation as a Floe expression. Pass the
@@ -191,12 +206,10 @@ impl Lowerer<'_> {
                 // lowered expressions carry spans in outer coordinates —
                 // LSP's tightest-span walk depends on this.
                 let interp_outer_start = inner_start_in_outer + interp_start;
-                if let Some(expr) = self.parse_interpolation_expr(interp_source, interp_outer_start)
+                if let Some(expr) =
+                    self.parse_interpolation_expr(interp_source, interp_outer_start, tokens)
                 {
                     parts.push(TemplatePart::Expr(expr));
-                } else {
-                    // Fallback: store as raw if parsing fails
-                    parts.push(TemplatePart::Raw(format!("${{{interp_source}}}")));
                 }
 
                 // Skip past the closing `}`
@@ -204,6 +217,13 @@ impl Lowerer<'_> {
                     i += 1;
                 }
             } else if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                if tagged {
+                    let escaped = inner[i + 1..].chars().next().expect("escape character");
+                    let end = i + 1 + escaped.len_utf8();
+                    current_raw.push_str(&inner[i..end]);
+                    i = end;
+                    continue;
+                }
                 // Process escape sequences
                 i += 1;
                 match bytes[i] {
@@ -254,40 +274,65 @@ impl Lowerer<'_> {
         parts
     }
 
-    /// Parse a string of Floe source code as a single expression.
-    #[allow(clippy::unused_self)]
-    fn parse_interpolation_expr(&self, source: &str, outer_start: usize) -> Option<Expr> {
+    /// Parse exactly one complete expression, preserving outer-file diagnostics.
+    fn parse_interpolation_expr(
+        &mut self,
+        source: &str,
+        outer_start: usize,
+        tokens: Vec<crate::lexer::token::Token>,
+    ) -> Option<Expr> {
         use crate::cst::CstParser;
-        use crate::lexer::Lexer;
-
-        let tokens = Lexer::new(source).tokenize_with_trivia();
-        let cst_parse = CstParser::new(source, tokens).parse();
-
-        // Ignore CST errors for interpolations — they may be complex expressions
-        let root = cst_parse.syntax();
-        // Draw ids from the outer counter. A fresh counter here restarts
-        // at 0 and collides with the file's first expressions (#1530).
+        let cst_parse = CstParser::new(source, tokens).parse_expression();
+        let mut errors: Vec<ParseError> = cst_parse
+            .errors
+            .iter()
+            .map(|error| ParseError {
+                message: error.message.clone(),
+                span: error.span,
+                kind: error.kind,
+            })
+            .collect();
         let mut lowerer = Lowerer {
             lines: LineNumbers::new(source),
             errors: Vec::new(),
             id_gen: self.id_gen,
         };
-        let program = lowerer.lower_root(&root);
-
-        // Extract the first expression; shift every span from interpolation-
-        // source coordinates to outer-file coordinates so downstream tools
-        // (LSP hover, diagnostics, go-to-def) report the right position.
-        program.items.into_iter().find_map(|item| {
-            if let ItemKind::Expr(mut expr) = item.kind {
-                crate::walk::walk_expr_mut(&mut expr, &mut |e: &mut Expr| {
-                    e.span.start += outer_start;
-                    e.span.end += outer_start;
+        let program = lowerer.lower_root(&cst_parse.syntax());
+        errors.extend(lowerer.errors);
+        let mut items = program.items.into_iter();
+        let expr = match (items.next(), items.next()) {
+            (
+                Some(Item {
+                    kind: ItemKind::Expr(expr),
+                    ..
+                }),
+                None,
+            ) => Some(expr),
+            _ => {
+                errors.push(ParseError {
+                    message: "template interpolation must contain exactly one expression".into(),
+                    span: Span::new(0, source.len(), 1, 1),
+                    kind: crate::parser::ParseErrorKind::General,
                 });
-                Some(expr)
-            } else {
                 None
             }
+        };
+        for mut error in errors {
+            self.shift_interpolation_span(&mut error.span, outer_start);
+            self.errors.push(error);
+        }
+        expr.map(|mut expr| {
+            crate::walk::walk_expr_mut(&mut expr, &mut |e: &mut Expr| {
+                self.shift_interpolation_span(&mut e.span, outer_start);
+            });
+            expr
         })
+    }
+
+    fn shift_interpolation_span(&self, span: &mut Span, outer_start: usize) {
+        span.start += outer_start;
+        span.end += outer_start;
+        (span.line, span.column) = self.offset_to_line_col(span.start);
     }
 
     // ── Utility helpers ─────────────────────────────────────────

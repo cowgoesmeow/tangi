@@ -480,7 +480,27 @@ impl<'a> TypeScriptGenerator<'a> {
         docs.push(pretty::str("`"));
         for part in parts {
             match part {
-                TemplatePart::Raw(s) => docs.push(pretty::str(s)),
+                TemplatePart::Raw(s) => {
+                    if tag.is_some() || (!s.contains(['\\', '`', '\0', '\r']) && !s.contains("${"))
+                    {
+                        docs.push(pretty::str(s));
+                        continue;
+                    }
+                    let mut escaped = String::with_capacity(s.len());
+                    for (offset, ch) in s.char_indices() {
+                        if matches!(ch, '\\' | '`')
+                            || (ch == '$' && s.as_bytes().get(offset + 1) == Some(&b'{'))
+                        {
+                            escaped.push('\\');
+                        }
+                        match ch {
+                            '\0' => escaped.push_str("\\x00"),
+                            '\r' => escaped.push_str("\\r"),
+                            _ => escaped.push(ch),
+                        }
+                    }
+                    docs.push(pretty::str(escaped));
+                }
                 TemplatePart::Expr(e) => {
                     docs.push(pretty::str("${"));
                     docs.push(self.emit_expr(e));

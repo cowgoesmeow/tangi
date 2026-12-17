@@ -27,6 +27,95 @@ fn first_expr(input: &str) -> ExprKind {
     }
 }
 
+#[test]
+fn template_interpolation_requires_one_complete_expression() {
+    for source in [
+        "`${}`",
+        "`${1 2}`",
+        "`${1; 2}`",
+        "`${type Other = number}`",
+        "`${opaque Other = number}`",
+        "`${let x = 1}`",
+        "`${1 +}`",
+        "`${1",
+        "`${`nested ${1 +}`}`",
+    ] {
+        assert!(parse(source).is_err(), "accepted {source}");
+        assert!(
+            !Parser::parse_lossy(source).1.is_empty(),
+            "lossy accepted {source}"
+        );
+    }
+}
+
+#[test]
+fn template_interpolation_contextual_names_are_expressions() {
+    for name in ["type", "opaque"] {
+        let source = format!("let {name} = 5\n`${{{name}}}`");
+        let program = parse_ok(&source);
+        let ItemKind::Expr(template) = &program.items[1].kind else {
+            panic!("expected template expression");
+        };
+        let ExprKind::TemplateLiteral(parts) = &template.kind else {
+            panic!("expected template");
+        };
+        let TemplatePart::Expr(expr) = &parts[0] else {
+            panic!("expected interpolation expression");
+        };
+        assert!(matches!(&expr.kind, ExprKind::Identifier(value) if value == name));
+        assert_eq!(&source[expr.span.start..expr.span.end], name);
+        assert!(Parser::parse_lossy(&source).1.is_empty());
+    }
+}
+
+#[test]
+fn template_literals_require_closing_delimiters() {
+    for source in [
+        "`",
+        "`text",
+        "`escaped\\`",
+        "`${1}",
+        "tag`text",
+        "`${`nested`",
+    ] {
+        assert!(parse(source).is_err(), "accepted {source}");
+        assert!(
+            !Parser::parse_lossy(source).1.is_empty(),
+            "lossy accepted {source}"
+        );
+    }
+}
+
+#[test]
+fn template_interpolation_spans_use_outer_coordinates() {
+    let source = "let text = `head\n${`nested ${\n  value}`}`";
+    let program = parse_ok(source);
+    let mut found = None;
+    for item in &program.items {
+        if let ItemKind::Const(decl) = &item.kind {
+            crate::walk::walk_expr(&decl.value, &mut |expr| {
+                if matches!(&expr.kind, ExprKind::Identifier(name) if name == "value") {
+                    found = Some(expr.span);
+                }
+            });
+        }
+    }
+    let span = found.expect("nested interpolation identifier");
+    assert_eq!(&source[span.start..span.end], "value");
+    assert_eq!((span.line, span.column), (3, 3));
+}
+
+#[test]
+fn template_interpolation_errors_use_outer_coordinates() {
+    let source = "let text = `head\n${`nested ${1 +}`}`";
+    let errors = parse(source).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .all(|error| error.span.start >= source.find("1 +").unwrap())
+    );
+    assert!(errors.iter().all(|error| error.span.line == 2));
+}
 // ── Literals ─────────────────────────────────────────────────
 
 #[test]
