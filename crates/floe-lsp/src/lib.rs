@@ -249,7 +249,7 @@ use floe_core::find_project_dir;
 /// State for an open document.
 #[derive(Debug, Clone)]
 struct Document {
-    content: String,
+    content: Arc<str>,
     version: i32,
     foreign: HashMap<String, floe_core::interop::native::EditorSymbol>,
     project: Option<PathBuf>,
@@ -562,7 +562,7 @@ impl FloeLsp {
         watching: bool,
         overlays: &HashMap<Url, Arc<str>>,
         uri: &Url,
-        source: &str,
+        source: &Arc<str>,
         version: i32,
     ) -> (Document, Vec<Diagnostic>) {
         let (program, errors) = Parser::parse_lossy(source);
@@ -641,7 +641,7 @@ impl FloeLsp {
 
         (
             Document {
-                content: source.to_string(),
+                content: source.clone(),
                 version,
                 foreign,
                 project,
@@ -997,6 +997,33 @@ impl FloeLsp {
         source: &str,
         floe_diagnostics: &[floe_diag::Diagnostic],
     ) -> Vec<Diagnostic> {
+        // Walk source once in byte order rather than rescanning its prefix for
+        // each diagnostic endpoint. Preserve UTF-16 columns and offsets inside
+        // a multi-byte character exactly as offset_to_position does.
+        let mut offsets: Vec<_> = floe_diagnostics
+            .iter()
+            .flat_map(|d| [d.span.start, d.span.end])
+            .collect();
+        offsets.sort_unstable();
+        offsets.dedup();
+        let mut positions = HashMap::with_capacity(offsets.len());
+        let mut chars = source.char_indices().peekable();
+        let mut position = Position::default();
+        for offset in offsets {
+            while let Some(&(index, ch)) = chars.peek() {
+                if index >= offset {
+                    break;
+                }
+                chars.next();
+                if ch == '\n' {
+                    position.line += 1;
+                    position.character = 0;
+                } else {
+                    position.character += ch.len_utf16() as u32;
+                }
+            }
+            positions.insert(offset, position);
+        }
         floe_diagnostics
             .iter()
             .map(|d| {
@@ -1006,7 +1033,7 @@ impl FloeLsp {
                     Severity::Help => DiagnosticSeverity::HINT,
                 };
 
-                let range = offset_to_range(source, d.span.start, d.span.end);
+                let range = Range::new(positions[&d.span.start], positions[&d.span.end]);
 
                 Diagnostic {
                     range,
@@ -1230,7 +1257,7 @@ impl FloeLsp {
             return None;
         }
         let disk;
-        let source = if let Some(doc) = documents.get(&target_uri) {
+        let source: &str = if let Some(doc) = documents.get(&target_uri) {
             &doc.content
         } else {
             disk = std::fs::read_to_string(&resolved_path).ok()?;
