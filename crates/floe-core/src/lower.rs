@@ -300,22 +300,20 @@ impl Lowerer<'_> {
         let program = lowerer.lower_root(&cst_parse.syntax());
         errors.extend(lowerer.errors);
         let mut items = program.items.into_iter();
-        let expr = match (items.next(), items.next()) {
-            (
-                Some(Item {
-                    kind: ItemKind::Expr(expr),
-                    ..
-                }),
-                None,
-            ) => Some(expr),
-            _ => {
-                errors.push(ParseError {
-                    message: "template interpolation must contain exactly one expression".into(),
-                    span: Span::new(0, source.len(), 1, 1),
-                    kind: crate::parser::ParseErrorKind::General,
-                });
-                None
-            }
+        let expr = if let Some(Item {
+            kind: ItemKind::Expr(expr),
+            ..
+        }) = items.next()
+            && items.next().is_none()
+        {
+            Some(expr)
+        } else {
+            errors.push(ParseError {
+                message: "template interpolation must contain exactly one expression".into(),
+                span: Span::new(0, source.len(), 1, 1),
+                kind: crate::parser::ParseErrorKind::General,
+            });
+            None
         };
         for mut error in errors {
             self.shift_interpolation_span(&mut error.span, outer_start);
