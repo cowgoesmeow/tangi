@@ -276,13 +276,15 @@ impl SourceGraph {
             let target = target
                 .canonicalize()
                 .map_err(|e| format!("{}: {e}", target.display()))?;
+            #[cfg(windows)]
+            let target = crate::environment::absolute(&target);
             if target.to_string_lossy().ends_with(".d.ts") {
                 if !self.deployment && self.seen.insert(target.clone()) {
                     self.track_source(&target, None)?;
                 }
                 continue;
             }
-            if target.to_string_lossy().contains("/node_modules/") {
+            if target.iter().any(|part| part == "node_modules") {
                 continue;
             }
             let projected = if floe {
