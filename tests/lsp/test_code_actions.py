@@ -16,3 +16,113 @@ class TestCodeActions:
         open_doc(lsp, URI, F.SIMPLE)
         actions = result_list(lsp.code_action(URI, 0))
         assert len(actions) == 0, f"Got {len(actions)} unexpected actions"
+
+
+def actions_for(lsp, uri, diagnostic, **context):
+    request = lsp.send("textDocument/codeAction", {
+        "textDocument": {"uri": uri},
+        "range": diagnostic["range"],
+        "context": {"diagnostics": [diagnostic], **context},
+    })
+    return result_list(lsp.wait_response(request))
+
+
+def apply_action(source, uri, action):
+    lines = source.splitlines(keepends=True)
+    def offset(position):
+        prefix = "".join(lines[:position["line"]])
+        line = lines[position["line"]]
+        units = position["character"]
+        consumed = 0
+        for index, character in enumerate(line):
+            if consumed == units:
+                return len(prefix) + index
+            consumed += len(character.encode("utf-16-le")) // 2
+        return len(prefix) + len(line)
+    edits = action["edit"]["changes"][uri]
+    for edit in sorted(edits, key=lambda e: offset(e["range"]["start"]), reverse=True):
+        start, end = offset(edit["range"]["start"]), offset(edit["range"]["end"])
+        source = source[:start] + edit["newText"] + source[end:]
+    return source
+
+
+def test_type_correction_rechecks(lsp):
+    source = 'let value: number = "hello"\n'
+    diagnostics = open_doc(lsp, URI, source).all
+    diagnostic = next(d for d in diagnostics if "binding annotation" in d["message"])
+    actions = actions_for(lsp, URI, diagnostic)
+    action = next(a for a in actions if a["title"] == "Change type to `string`")
+    fixed = apply_action(source, URI, action)
+    assert 'value: string' in fixed
+    assert not open_doc(lsp, URI, fixed).errors
+    assert actions_for(lsp, URI, diagnostic) == []
+
+
+def test_missing_import_rechecks_and_unused_removal_preserves_sibling(lsp, tmp_path):
+    module = tmp_path / "helpers.fl"
+    module.write_text("export let useful() -> number = { 1 }\nexport let spare() -> number = { 2 }\n")
+    open_doc(lsp, module.as_uri(), module.read_text())
+    uri = (tmp_path / "main.fl").as_uri()
+    source = "let answer = useful()\n"
+    diagnostic = next(d for d in open_doc(lsp, uri, source).all if "is not defined" in d["message"])
+    action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"].startswith("Import `useful`"))
+    fixed = apply_action(source, uri, action)
+    assert not open_doc(lsp, uri, fixed).errors
+    source = 'import { spare, useful } from "./helpers.fl"\nlet answer = useful()\n'
+    diagnostic = next(d for d in open_doc(lsp, uri, source).all if "unused import `spare`" in d["message"])
+    fixed = apply_action(source, uri, actions_for(lsp, uri, diagnostic)[0])
+    assert 'import { useful }' in fixed
+    assert not open_doc(lsp, uri, fixed).errors
+
+
+def test_generate_boolean_match_branch(lsp):
+    source = "let choose(value: boolean) -> number = { match value { true -> 1 } }\n"
+    diagnostic = next(d for d in open_doc(lsp, URI, source).all if "non-exhaustive" in d["message"])
+    action = actions_for(lsp, URI, diagnostic)[0]
+    fixed = apply_action(source, URI, action)
+    assert "false -> todo" in fixed
+    assert "true -> todo" not in fixed
+    assert not any("non-exhaustive" in d["message"] for d in open_doc(lsp, URI, fixed).all)
+    assert actions_for(lsp, URI, diagnostic, only=["refactor"]) == []
+
+
+def test_rename_rejects_discard(lsp):
+    open_doc(lsp, URI, "let value = 1\nlet result = value + 1\n")
+    response = lsp.rename(URI, 0, 5, "_")
+    assert response["error"]["code"] == -32602
+
+
+def test_generate_constructor_match_branches(lsp):
+    source = """type Choice = A | B(number) | C { name: string }
+let choose(value: Choice) -> number = {
+    match value { A -> 1 }
+}
+"""
+    diagnostic = next(d for d in open_doc(lsp, URI, source).all if "non-exhaustive" in d["message"])
+    actions = actions_for(lsp, URI, diagnostic)
+    assert actions
+    fixed = apply_action(source, URI, actions[0])
+    assert "B(_) -> todo" in fixed
+    assert "C { name: _ } -> todo" in fixed
+    remaining = open_doc(lsp, URI, fixed).all
+    assert not any(d.get("severity") == 1 for d in remaining), remaining
+
+
+def test_unused_import_keeps_separator_comment(lsp, tmp_path):
+    module = tmp_path / "comment_helpers.fl"
+    module.write_text("export let spare = 1\nexport let useful = 2\n")
+    open_doc(lsp, module.as_uri(), module.read_text())
+    uri = (tmp_path / "comment_main.fl").as_uri()
+    source = 'import { spare, // keep\n useful } from "./comment_helpers.fl"\nlet answer = useful\n'
+    diagnostics = open_doc(lsp, uri, source).all
+    unused = next(d for d in diagnostics if "unused import `spare`" in d["message"])
+    assert actions_for(lsp, uri, unused) == []
+
+
+def test_return_type_correction_rechecks(lsp):
+    source = 'let greet() -> number = { "hello" }\n'
+    diagnostic = next(d for d in open_doc(lsp, URI, source).all if "expected return type" in d["message"])
+    action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Change type to `string`")
+    fixed = apply_action(source, URI, action)
+    assert "greet() -> string" in fixed
+    assert not open_doc(lsp, URI, fixed).errors
