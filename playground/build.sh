@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
-# Build the WASM package for the playground
-# Requires: wasm-pack (cargo install wasm-pack)
-
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-CRATE_DIR="$SCRIPT_DIR/../crates/floe-wasm"
-OUT_DIR="$SCRIPT_DIR/pkg"
-
-echo "Building floe-wasm..."
-wasm-pack build "$CRATE_DIR" --target web --out-dir "$OUT_DIR"
-
-echo "Done! Open playground/index.html in a browser."
+# Both pages consume the same web bindings. Never publish a stale compiler
+# just because a previous build left assets in the site directory.
+target=wasm32-unknown-unknown
+cargo build --locked --release --target "$target" -p floe-wasm
+out=$(cargo metadata --locked --no-deps --format-version 1 | bun -e 'console.log((await Bun.stdin.json()).target_directory)')
+wasm-bindgen --target web --no-typescript --out-dir playground/pkg "$out/$target/release/floe_wasm.wasm"
+site=docs/site/public/playground/pkg
+mkdir -p "$site"
+cp playground/pkg/floe_wasm{.js,_bg.wasm} "$site/"

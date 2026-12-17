@@ -67,6 +67,20 @@ export let Dashboard() -> JSX.Element = {
 }
 ```
 
+## Run the playground
+
+Install the WebAssembly target and the CLI matching `wasm-bindgen` in `Cargo.lock`:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install --locked wasm-bindgen-cli --version 0.2.115
+bun install --frozen-lockfile
+bun run build:playground
+python3 -m http.server 8080 --bind 127.0.0.1 --directory playground
+```
+
+Open `http://127.0.0.1:8080/` over HTTP, not `file://`. The build also supplies the docs playground. `bun run dev:docs` builds the same compiler before serving `/playground/`.
+
 ## Links
 
 - [Website](https://floe-lang.dev)
