@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.4.0-privfloe.2`
+
+- Standalone CLI archives for Windows x64, macOS Apple Silicon and Intel, and Linux ARM64 join Linux x64. Windows paths now work across runtime selection, TypeScript queries and output publication.
+
 ### Private fork release `0.4.0-privfloe.1`
 
 - `floe build` now accepts literal and narrowed boolean conditions in `if` expressions without TypeScript error TS2367 (#53).
