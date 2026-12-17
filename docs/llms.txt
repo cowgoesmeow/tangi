@@ -1130,9 +1130,10 @@ This is not a guarantee of transitive import-chain or bundle safety.
 
 ## CLI Commands
 
-Pin the fork CLI with `mise use github:cowgoesmeow/floe-releases@0.5.0-privfloe.1` (published example). Verify with `mise exec -- floe --version`. Use Linux x64/ARM64 glibc or Windows x64.
+Pin the fork CLI with `mise use github:cowgoesmeow/floe-releases@0.6.0-privfloe.1` (published example). Verify with `mise exec -- floe --version`. Use Linux x64/ARM64 glibc or Windows x64.
 
 Upgrade bundler plugins and CLI together. Plugins reuse short-lived compiler processes. Restart the dev server and LSP after upgrading. If editor file watching is unavailable, edit the importer to refresh changed declarations or project inputs.
+Editor quick fixes can import indexed names, remove unused imports, correct primitive annotations and generate missing match branches. Replace generated `todo` expressions before shipping.
 
 ```bash
 floe doctor                  # read-only roots, workspace membership, integration hints and import checks
@@ -1142,6 +1143,8 @@ floe doctor                  # read-only roots, workspace membership, integratio
 # --out-dir / --emit override package settings, then .floe / ts. tsc outDir is independent.
 # Explicit paths use cwd; implicit inputs mirror paths from package root. Restart watch to change scope.
 floe build src/              # compilation errors exit nonzero without replacing previous output
+# Repeated builds recheck sources but can reuse verified output for self-contained Floe modules.
+# .floe/cache is disposable. Keep .floe-manifest.json in the output directory to preserve ownership.
 floe build src/ --out-dir dist/  # specify output directory
 floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/; include reachable local TS
 # build/watch --root-dir overrides the stripped directory (JS: input directory or file parent; TS: project root). Use --root-dir . for the old JS layout or sibling imports.
@@ -1154,6 +1157,8 @@ floe fmt                     # same package boundaries as pathless check
 floe fmt src/                # preserves comments; editor formatting requires stable, token-preserving output
 floe fmt --check src/        # no writes; fails on unformatted or skipped files
 floe test src/               # Bun; local imports; parse, compilation and assertion failures exit nonzero
+floe test src/ --filter checkout --watch  # case-sensitive name substring; rerun affected suites
+floe test src/ --jobs 1      # serialize suites that share resources; default up to 8, range 1..64
 floe watch src/              # reuse unaffected modules; config, declaration or Bun lock changes can rebuild all
 floe watch src/ --emit js --out-dir dist/  # ESM, .d.ts and maps; preserve last good build on errors
 floe init [path]             # standalone app; bun install, bun run test, bun run start

@@ -36,16 +36,137 @@ enum Requests {
     Runtime,
 }
 
+// The checker stops at TypeScript boundaries. Complete those edges for watch,
+// including Floe modules reached again through a peer.
+pub(super) fn watch_dependencies(dependencies: &mut BTreeSet<PathBuf>) -> Result<()> {
+    let mut pending = dependencies.clone();
+    let mut visited = BTreeSet::new();
+    let mut complete = true;
+    while let Some(file) = pending.pop_first() {
+        if !visited.insert(file.clone()) {
+            continue;
+        }
+        if !matches!(
+            file.extension().and_then(|ext| ext.to_str()),
+            Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs")
+        ) {
+            continue;
+        }
+        let Ok(mut code) = std::fs::read_to_string(&file) else {
+            complete = false;
+            continue;
+        };
+        let mut targets = BTreeSet::new();
+        // References can introduce ambient types without a module edge. Fall
+        // back globally, but still observe path references outside the project.
+        for line in code
+            .lines()
+            .filter_map(|line| line.trim_start().strip_prefix("///"))
+        {
+            if !line.trim_start().starts_with("<reference") {
+                continue;
+            }
+            complete = false;
+            if let Some((_, value)) = line.split_once("path")
+                && let Some(value) = value.trim_start().strip_prefix('=')
+            {
+                let value = value.trim_start();
+                if let Some(quote @ ('\'' | '"')) = value.chars().next()
+                    && let Some(end) = value[1..].find(quote)
+                    && let Some(parent) = file.parent()
+                {
+                    let target = parent.join(&value[1..end + 1]);
+                    targets.insert(target.canonicalize().unwrap_or(target));
+                }
+            }
+        }
+        let result = rewrite(&file, &mut code, Requests::All, |name| {
+            if !name.starts_with("./") && !name.starts_with("../") {
+                complete = false;
+                return Ok(None);
+            }
+            if let Ok(target) = deployment_target(&file, name, &mut targets) {
+                Ok(target)
+            } else {
+                complete = false;
+                Ok(None)
+            }
+        });
+        complete &= result.is_ok();
+        for target in targets {
+            if target.extension().is_some_and(|ext| ext == "fl") && visited.insert(target.clone()) {
+                let compiler = PackageCompiler::new(super::source_project(&target));
+                let Ok(source) = read_fl_file(&target) else {
+                    dependencies.insert(target);
+                    complete = false;
+                    continue;
+                };
+                let output = compiler.compile_file(&target, source);
+                pending.extend(output.dependencies.iter().cloned());
+                dependencies.extend(output.dependencies);
+            } else {
+                pending.insert(target.clone());
+            }
+            dependencies.insert(target);
+        }
+    }
+    ensure!(
+        complete,
+        "watch dependencies require conservative invalidation"
+    );
+    Ok(())
+}
+
+struct SourceGraph {
+    sources: Files,
+    originals: BTreeMap<PathBuf, PathBuf>,
+    edges: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+}
+
+impl SourceGraph {
+    fn selected(&self, cwd: &Path, cache: &Cache, dirty: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
+        let original = |path: &Path| {
+            self.originals
+                .get(path)
+                .cloned()
+                .unwrap_or_else(|| cwd.join(path))
+        };
+        let mut affected = dirty.clone();
+        for (path, code) in &self.sources {
+            if cache.sources.get(path) != Some(code) {
+                affected.insert(original(path));
+            }
+        }
+        loop {
+            let mut changed = false;
+            for (path, dependencies) in &self.edges {
+                if !dependencies.is_disjoint(&affected) {
+                    changed |= affected.insert(original(path));
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        self.sources
+            .keys()
+            .filter(|path| affected.contains(&original(path)))
+            .cloned()
+            .collect()
+    }
+}
+
 fn source_graph(
     cwd: &Path,
     inputs: Vec<CompiledFile>,
     traverse: Option<Requests>,
     prefix: &Path,
-) -> Result<(Files, BTreeMap<PathBuf, PathBuf>)> {
+) -> Result<SourceGraph> {
     let mut sources = Files::new();
     let mut originals = BTreeMap::new();
     let mut pending = BTreeSet::new();
     let mut visited = BTreeSet::new();
+    let mut edges = BTreeMap::new();
     for input in inputs {
         let source = input.source_path.canonicalize()?;
         let path = source_relative_to_cwd(&source, cwd)?.with_extension(if input.has_jsx {
@@ -93,18 +214,25 @@ fn source_graph(
                 rel.to_owned()
             };
             let code = sources.get_mut(&path).context("missing module body")?;
+            let mut targets = BTreeSet::new();
             rewrite(&file, code, requests, |name| {
-                deployment_target(&file, name, &mut pending)
+                deployment_target(&file, name, &mut targets)
             })?;
+            pending.extend(targets.iter().cloned());
+            edges.insert(path, targets);
         }
     }
-    Ok((sources, originals))
+    Ok(SourceGraph {
+        sources,
+        originals,
+        edges,
+    })
 }
 
 /// Bun consumes TypeScript directly: reuse deployment graph compilation without
 /// constructing another TSRS project or emitting unused declarations and maps.
 pub(super) fn test_artifacts(cwd: &Path, input: CompiledFile) -> Result<Files> {
-    Ok(source_graph(cwd, vec![input], Some(Requests::Runtime), Path::new(""))?.0)
+    Ok(source_graph(cwd, vec![input], Some(Requests::Runtime), Path::new(""))?.sources)
 }
 
 pub(super) fn artifacts(
@@ -137,30 +265,13 @@ pub(super) fn artifacts_incremental(
     }
     // JS deployment also produces declarations, which need type-only dependencies.
     let traverse = (mode == Emit::Js).then_some(Requests::All);
-    let roots = inputs
-        .iter()
-        .map(|input| input.source_path.canonicalize())
-        .collect::<std::io::Result<BTreeSet<_>>>()?;
-    let (sources, originals) = source_graph(cwd, inputs, traverse, prefix)?;
-    let selected = cache.as_ref().map(|cache| {
-        sources
-            .iter()
-            .filter_map(|(path, code)| {
-                // Deployment-only peers can infer declarations from a changed
-                // Floe root without changing their own bytes. Re-emit this peer
-                // closure, while leaving independent saved Floe roots alone.
-                ((!dirty.is_empty()
-                    && !originals
-                        .get(path)
-                        .is_some_and(|original| roots.contains(original)))
-                    || cache.sources.get(path) != Some(code)
-                    || originals
-                        .get(path)
-                        .is_some_and(|original| dirty.contains(original)))
-                .then_some(path.clone())
-            })
-            .collect::<BTreeSet<_>>()
-    });
+    let graph = source_graph(cwd, inputs, traverse, prefix)?;
+    let selected = cache
+        .as_ref()
+        .map(|cache| graph.selected(cwd, cache, dirty));
+    let SourceGraph {
+        sources, originals, ..
+    } = graph;
     let project = Project::open(cwd).map_err(anyhow::Error::msg)?;
     let mut emitted = project
         .emit_configured_selected(&sources, &originals, mode == Emit::Js, selected.as_ref())
@@ -375,7 +486,7 @@ fn rewrite(
     Ok(())
 }
 
-fn deployment_target(
+pub(super) fn deployment_target(
     file: &Path,
     name: &str,
     pending: &mut BTreeSet<PathBuf>,

@@ -62,7 +62,7 @@ impl FloeLsp {
 
         let offset = position_to_offset(&doc.content, position);
         let word = word_at_offset(&doc.content, offset);
-        if word.is_empty() {
+        if word.is_empty() || word == params.new_name {
             return Ok(None);
         }
 
@@ -115,6 +115,10 @@ impl FloeLsp {
             )));
         }
 
+        for edits in changes.values_mut() {
+            edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
+            edits.dedup();
+        }
         if changes.is_empty() {
             return Ok(None);
         }
@@ -348,6 +352,11 @@ fn token_contains_name(kind: &floe_core::lexer::token::TokenKind, name: &str) ->
 }
 
 fn is_valid_identifier(s: &str) -> bool {
+    // `_` is a discard pattern, not a binding. Renaming a real binding
+    // to it would silently disconnect its references.
+    if s == "_" {
+        return false;
+    }
     let mut chars = s.chars();
     let Some(first) = chars.next() else {
         return false;
@@ -384,6 +393,7 @@ mod tests {
     #[test]
     fn valid_identifier_rejects_bad_input() {
         assert!(!is_valid_identifier(""));
+        assert!(!is_valid_identifier("_"));
         assert!(!is_valid_identifier("2foo"));
         assert!(!is_valid_identifier("foo bar"));
         assert!(!is_valid_identifier("foo-bar"));
