@@ -41,6 +41,7 @@ struct Plan<'a> {
 #[derive(Default)]
 struct FieldReads<'a> {
     bindings: Vec<(&'a str, Option<ExprId>)>,
+    callbacks: Vec<(Span, &'a [crate::parser::ast::Param])>,
     method: Option<ExprId>,
     receiver: Option<ExprId>,
     whole: HashSet<ExprId>,
@@ -57,6 +58,10 @@ impl<'a> FieldReads<'a> {
 
     fn source(&self, expr: &Expr) -> ExprId {
         if let ExprKind::Identifier(name) = &expr.kind
+            && !self
+                .callbacks
+                .iter()
+                .any(|(_, params)| params.iter().any(|p| p.name == *name))
             && let Some((_, id)) = self.bindings.iter().rev().find(|(n, _)| *n == name)
         {
             return id.unwrap_or(expr.id);
@@ -65,6 +70,18 @@ impl<'a> FieldReads<'a> {
     }
 
     fn observe(&mut self, expr: &'a Expr, names: &HashMap<ExprId, &'a str>, module: bool) {
+        // The walker is preorder. Leave each callback before resolving the
+        // next expression outside its body, including a sibling callback.
+        while self
+            .callbacks
+            .last()
+            .is_some_and(|(span, _)| !span.contains_span(expr.span))
+        {
+            self.callbacks.pop();
+        }
+        if let ExprKind::Arrow { params, body, .. } = &expr.kind {
+            self.callbacks.push((body.span, params));
+        }
         // A public binding or a use as a value needs its complete contract.
         // Never narrow a record just because another occurrence reads a field.
         let binding = names.get(&expr.id);

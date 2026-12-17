@@ -127,6 +127,33 @@ export let input() -> string = { select({ label: "ok" }) }"#;
 }
 
 #[test]
+fn callback_field_reads_do_not_select_an_outer_binding_with_the_same_name() {
+    let sdk = r#"
+        export function read() { return { label: "Ada", age: null as unknown }; }
+        export function apply(fn: (row: { age: number }) => number) { return fn({ age: 37 }); }
+    "#;
+    let source = r#"import trusted { read, apply } from "./sdk"
+export let label() -> string = {
+    let row = read()
+    let _age = apply((row) -> row.age)
+    row.label
+}"#;
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(
+        run_checked(
+            dir.path(),
+            "import {label} from './main'; console.log(label());"
+        )
+        .trim(),
+        "Ada"
+    );
+    let invalid = source.replace("row.label", "row.age");
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
+    rejected(dir.path(), "main.fl", &["E059"]);
+}
+
+#[test]
 fn opaque_receivers_check_each_selected_field() {
     let sdk = r#"export interface Person {
     label: string; age: number; payload: unknown; next(): Person; child: Person
