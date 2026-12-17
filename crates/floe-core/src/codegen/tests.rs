@@ -624,6 +624,16 @@ fn settable_type_emits_nullable() {
 // ── Match ────────────────────────────────────────────────────
 
 #[test]
+fn conditional_uses_boolean_match_codegen() {
+    let conditional =
+        emit_typed("let choose(flag: boolean) = { if flag { 1 } else if false { 2 } else { 3 } }");
+    let equivalent = emit_typed(
+        "let choose(flag: boolean) = { match flag { true -> { 1 }, false -> match false { true -> { 2 }, false -> { 3 } } } }",
+    );
+    assert_eq!(conditional, equivalent);
+}
+
+#[test]
 fn match_simple() {
     let result = emit("match x { Ok(v) -> v, Err(e) -> e }");
     assert!(result.contains(".ok === true"));

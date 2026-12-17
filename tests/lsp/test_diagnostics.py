@@ -78,7 +78,7 @@ def test_ambiguous_erased_payload(lsp, value):
 
 
 def test_banned_keywords_produce_errors(lsp):
-    """let/var/class/enum should produce parse errors."""
+    """var/class/enum should produce parse errors."""
     result = open_doc(lsp, URI, F.ERRORS_BANNED_KEYWORDS)
     assert len(result.errors) > 0, "Expected errors for banned keywords"
 

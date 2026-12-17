@@ -15,6 +15,20 @@ checking defines exports, and embedded TSRS checks generated bodies and emits
 the authoritative declarations. Builds include source maps; plugins and watch
 use the same checked target. See the [CLI reference](docs/site/src/content/docs/docs/reference/cli.md).
 
+Use `if` / `else` expressions for boolean choices and `match` for patterns:
+
+```floe
+let label = if age < 13 {
+  "child"
+} else if age < 18 {
+  "teen"
+} else {
+  "adult"
+}
+```
+
+Conditions must be boolean; braced branches and a final `else` are required.
+
 ```floe
 import trusted { useState } from "react"
 

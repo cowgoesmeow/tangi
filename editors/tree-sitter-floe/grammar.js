@@ -312,8 +312,6 @@ module.exports = grammar({
         "enum",
         "void",
         "function",
-        "if",
-        "else",
         "return",
         // Floe reserves these. `IdentRole::Keyword`.
         "let",
@@ -322,6 +320,8 @@ module.exports = grammar({
         "import",
         "from",
         "match",
+        "if",
+        "else",
         "typealias",
         "impl",
         "trait",
@@ -469,6 +469,7 @@ module.exports = grammar({
         $.pipe_expression,
         $.unwrap_expression,
         $.match_expression,
+        $.if_expression,
         $.call_expression,
         $.tagged_template_expression,
         $.member_expression,
@@ -637,6 +638,15 @@ module.exports = grammar({
 
     unwrap_expression: ($) =>
       prec.left("unwrap", seq($._expression, "?")),
+
+    if_expression: ($) =>
+      seq(
+        "if",
+        field("condition", $._expression),
+        field("consequence", $.block),
+        "else",
+        field("alternative", choice($.block, $.if_expression)),
+      ),
 
     // ── Match ───────────────────────────────────────────────
 

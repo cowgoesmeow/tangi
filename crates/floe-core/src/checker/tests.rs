@@ -2023,21 +2023,71 @@ let test() -> () = {
     );
 }
 
-// ── 5. If/else is banned (parse-level) ────────────────────
+// ── Conditional expressions ──────────────────────────────
 
 #[test]
-fn if_else_is_banned() {
-    let result = Parser::new("let _x = if true { 1 } else { 2 }").parse_program();
-    assert!(
-        result.is_err(),
-        "if/else should be banned at the parse level"
+fn conditional_types_match_boolean_match() {
+    let source = r#"
+let choice = if true { 1 } else if false { 2 } else { 3 }
+let equivalent = match true { true -> 1, false -> match false { true -> 2, false -> 3 } }
+let inferred(flag) = { if flag { 1 } else { 2 } }
+"#;
+    let program = Parser::new(source)
+        .parse_program()
+        .expect("conditional parses");
+    let (diagnostics, types, _, _) = Checker::new().check_with_types(&program);
+    assert!(error_messages(&diagnostics).is_empty(), "{diagnostics:?}");
+    assert_eq!(types.get("choice").map(String::as_str), Some("number"));
+    assert_eq!(types.get("choice"), types.get("equivalent"));
+    assert!(has_error_containing(
+        &check("let inferred(flag) = { if flag { 1 } else { 2 } }\nlet _bad = inferred(1)"),
+        "number"
+    ));
+}
+
+#[test]
+fn conditional_rejects_nonboolean_conditions_at_source() {
+    for condition in ["42", "\"truthy\"", "[]"] {
+        let source = format!("let _x = if {condition} {{ 1 }} else {{ 2 }}");
+        let diagnostics = check(&source);
+        let diagnostic = diagnostics
+            .iter()
+            .find(|d| d.message.contains("if condition"))
+            .expect("nonboolean condition should fail");
+        assert_eq!(
+            &source[diagnostic.span.start..diagnostic.span.end],
+            condition
+        );
+    }
+    assert!(has_error_containing(
+        &check("let choose(value: unknown) = { if value { 1 } else { 2 } }"),
+        "if condition"
+    ));
+}
+
+#[test]
+fn conditional_incompatible_results_point_at_else_body() {
+    let source = "let _x = if true { 1 } else { \"no\" }";
+    let diagnostics = check(source);
+    let diagnostic = diagnostics
+        .iter()
+        .find(|d| d.message.contains("incompatible types"))
+        .expect("incompatible branches should fail");
+    assert_eq!(
+        &source[diagnostic.span.start..diagnostic.span.end],
+        "{ \"no\" }"
     );
-    let errors = result.unwrap_err();
-    assert!(
-        errors.iter().any(|e| e.message.contains("banned keyword")),
-        "expected banned keyword error for `if`, got: {:?}",
-        errors.iter().map(|e| &e.message).collect::<Vec<_>>()
+}
+
+#[test]
+fn conditional_branches_have_independent_scopes() {
+    let diagnostics = check(
+        "let _x = if true { let local = 1\nlocal } else { let local = 2\nlocal }\nlet _leak = local",
     );
+    assert_eq!(error_messages(&diagnostics).len(), 1, "{diagnostics:?}");
+    assert!(has_error(&diagnostics, ErrorCode::UndefinedName));
+    let diagnostics = check("let _x = if true { let local = 1\nlocal } else { local }");
+    assert!(has_error(&diagnostics, ErrorCode::UndefinedName));
 }
 
 // ── 6. Object destructuring ───────────────────────────────

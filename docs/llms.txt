@@ -295,6 +295,24 @@ let first = list |>? Array.first               // pipe lookup, unwrap Option
 let data = input |>? JSON.parse                // pipe parse, unwrap Result
 ```
 
+## If / Else Expressions
+
+```floe
+let label = if age < 13 {
+    "child"
+} else if age < 18 {
+    "teen"
+} else {
+    "adult"
+}
+```
+
+Conditions must be `boolean`. Branches require braces and a final `else`.
+Each branch returns its last expression; results must be compatible under the
+same rules as `match`. Conditions are evaluated once, only the selected branch
+runs, and branch-local bindings do not escape. Use `if` for boolean choices and
+`match` for patterns and exhaustive multi-way choices.
+
 ## Match Expressions
 
 ```floe
@@ -317,7 +335,7 @@ match group {
     Child(age) -> "child",
 }
 
-// Match on booleans (replaces if/else and ternary)
+// Boolean match is also supported
 match isActive {
     true -> "active",
     false -> "inactive",
@@ -367,8 +385,8 @@ match items {
     [head, ..tail] -> `head: ${head}`,
 }
 
-// Inline match in JSX
-<div className={match active { true -> "bold", false -> "dim" }}>
+// Inline if and match in JSX
+<div className={if active { "bold" } else { "dim" }}>
     {match error {
         "" -> <span />,
         _ -> <p>{error}</p>,
@@ -938,8 +956,8 @@ word may also name a **value**.
 | Role | Words | May name a value |
 |---|---|---|
 | Binding | `type`, `opaque`, `trusted`, `collect`, `parse`, `mock`, `todo`, `unreachable`, `clear`, `unchanged` | Yes |
-| Property only | `for`, `const`, `class`, `throw`, `null`, `undefined`, `any`, `as`, `enum`, `void`, `function`, `if`, `else`, `return` | No: JavaScript reserves it |
-| Keyword | `let`, `fn`, `match`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Floe reserves it |
+| Property only | `for`, `const`, `class`, `throw`, `null`, `undefined`, `any`, `as`, `enum`, `void`, `function`, `return` | No: JavaScript reserves it |
+| Keyword | `let`, `fn`, `if`, `else`, `match`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Floe reserves it |
 
 One exception to "any word": `true` and `false` are literals, not words, so
 `{ true: 1 }` is legal JavaScript and is not legal Floe.
@@ -1002,8 +1020,8 @@ blocks, not object literals.
 | `class` | Functions + types |
 | `enum` | `type Name = { \| A \| B }` variants |
 | `throw` | Return `Result<T, E>` |
-| `if`/`else` | `match` expression |
-| `? :` (ternary) | `match` expression |
+| `if`/`else` | `if` / `else` expression (boolean condition, braced branches, final `else`) |
+| `? :` (ternary) | `if` / `else` expression |
 | `?.` (optional chain) | `match` on `Option` or `?` |
 | `??` (nullish coalesce) | `Option.unwrapOr` |
 | `->` (arrow function) | `(x) -> expr` closure; function types also use `->`: `(T) -> U` |

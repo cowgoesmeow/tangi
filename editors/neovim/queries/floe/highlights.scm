@@ -4,6 +4,8 @@
 "type" @keyword
 "typealias" @keyword
 "match" @keyword
+"if" @keyword
+"else" @keyword
 "import" @keyword
 "from" @keyword
 "export" @keyword

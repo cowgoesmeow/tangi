@@ -271,6 +271,9 @@ impl FloeLsp {
             "match" => {
                 "```floe\nmatch expr { pattern -> body, ... }\n```\nExhaustive pattern matching expression."
             }
+            "if" | "else" => {
+                "```floe\nif condition { value } else { alternative }\n```\nConditional expression. The condition must be boolean; a final `else` is required. Branch results follow the same compatibility rules as `match`."
+            }
             // Note: |> is handled earlier (before empty word check) since it's not a word char
             "todo" => "```floe\ntodo\n```\nPlaceholder for unfinished code. Throws at runtime.",
             "unreachable" => {

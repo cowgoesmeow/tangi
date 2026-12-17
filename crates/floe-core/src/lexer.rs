@@ -763,7 +763,7 @@ mod tests {
 
     #[test]
     fn banned_keywords() {
-        let tokens = lex("const class throw null undefined any as enum function if else return");
+        let tokens = lex("const class throw null undefined any as enum function return");
         assert_eq!(
             tokens,
             vec![
@@ -776,8 +776,6 @@ mod tests {
                 TokenKind::Banned(BannedKeyword::As),
                 TokenKind::Banned(BannedKeyword::Enum),
                 TokenKind::Banned(BannedKeyword::Function),
-                TokenKind::Banned(BannedKeyword::If),
-                TokenKind::Banned(BannedKeyword::Else),
                 TokenKind::Banned(BannedKeyword::Return),
                 TokenKind::Eof,
             ]

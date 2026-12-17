@@ -1,6 +1,6 @@
 use super::{
-    Arg, Expr, ExprKind, FloeLang, Item, ItemKind, Lowerer, Param, ParamDestructure, Span,
-    SyntaxKind, SyntaxNode, TypeExpr,
+    Arg, Expr, ExprKind, FloeLang, Item, ItemKind, LiteralPattern, Lowerer, MatchArm, Param,
+    ParamDestructure, Pattern, PatternKind, Span, SyntaxKind, SyntaxNode, TypeExpr,
 };
 
 impl Lowerer<'_, '_> {
@@ -366,6 +366,37 @@ impl Lowerer<'_, '_> {
                         async_fn: false,
                         params,
                         body: Box::new(body?),
+                    },
+                    span,
+                ))
+            }
+
+            SyntaxKind::IF_EXPR => {
+                let mut expressions =
+                    node.children_with_tokens()
+                        .filter_map(|element| match element {
+                            rowan::NodeOrToken::Node(child) => self.lower_expr_node(&child),
+                            rowan::NodeOrToken::Token(token) => self.token_to_expr(&token),
+                        });
+                let subject = expressions.next()?;
+                let branch = |value, body: Expr| MatchArm {
+                    conditional: true,
+                    pattern: Pattern {
+                        kind: PatternKind::Literal(LiteralPattern::Bool(value)),
+                        span: subject.span,
+                    },
+                    guard: None,
+                    span: body.span,
+                    body,
+                };
+                let arms = vec![
+                    branch(true, expressions.next()?),
+                    branch(false, expressions.next()?),
+                ];
+                Some(self.expr(
+                    ExprKind::Match {
+                        subject: Box::new(subject),
+                        arms,
                     },
                     span,
                 ))

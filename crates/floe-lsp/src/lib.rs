@@ -284,6 +284,11 @@ const KEYWORDS: &[(&str, &str)] = &[
         "match",
         "match ${1:expr} {\n\t${2:pattern} -> ${3:body},\n\t_ -> ${0:default},\n}",
     ),
+    (
+        "if",
+        "if ${1:condition} {\n\t${2:then}\n} else {\n\t${0:otherwise}\n}",
+    ),
+    ("else", "else {\n\t$0\n}"),
     ("type", "type ${1:Name} = {\n\t${0:field}: ${2:Type},\n}"),
     ("return", "return ${0:expr}"),
     ("opaque", "opaque type ${1:Name} = ${0:BaseType}"),

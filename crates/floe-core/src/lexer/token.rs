@@ -43,6 +43,8 @@ pub enum TokenKind {
     Import,
     From,
     Match,
+    If,
+    Else,
     Type,
     Typealias,
     Opaque,
@@ -247,6 +249,8 @@ impl TokenKind {
             | Self::Import
             | Self::From
             | Self::Match
+            | Self::If
+            | Self::Else
             | Self::Typealias
             | Self::Impl
             | Self::SelfKw
@@ -324,8 +328,6 @@ pub enum BannedKeyword {
     Enum,
     Void,
     Function,
-    If,
-    Else,
     Return,
 }
 
@@ -344,8 +346,6 @@ impl BannedKeyword {
             Self::Enum => "Use `type` with `|` variants instead of enum",
             Self::Void => "Use the unit type `()` instead of `void`",
             Self::Function => "Use `fn` instead of `function`",
-            Self::If => "Use `match` instead of `if`",
-            Self::Else => "Use `match` instead of `else`",
             Self::Return => {
                 "Floe uses implicit returns — the last expression in a block is the return value"
             }
@@ -365,8 +365,6 @@ impl BannedKeyword {
             Self::Enum => "enum",
             Self::Void => "void",
             Self::Function => "function",
-            Self::If => "if",
-            Self::Else => "else",
             Self::Return => "return",
         }
     }
@@ -382,6 +380,8 @@ pub fn lookup_keyword(word: &str) -> Option<TokenKind> {
         "import" => Some(TokenKind::Import),
         "from" => Some(TokenKind::From),
         "match" => Some(TokenKind::Match),
+        "if" => Some(TokenKind::If),
+        "else" => Some(TokenKind::Else),
         "type" => Some(TokenKind::Type),
         "typealias" => Some(TokenKind::Typealias),
         "opaque" => Some(TokenKind::Opaque),
@@ -420,8 +420,6 @@ pub fn lookup_keyword(word: &str) -> Option<TokenKind> {
         "enum" => Some(TokenKind::Banned(BannedKeyword::Enum)),
         "void" => Some(TokenKind::Banned(BannedKeyword::Void)),
         "function" => Some(TokenKind::Banned(BannedKeyword::Function)),
-        "if" => Some(TokenKind::Banned(BannedKeyword::If)),
-        "else" => Some(TokenKind::Banned(BannedKeyword::Else)),
         "return" => Some(TokenKind::Banned(BannedKeyword::Return)),
 
         _ => None,
@@ -537,8 +535,6 @@ mod tests {
             BannedKeyword::Enum,
             BannedKeyword::Void,
             BannedKeyword::Function,
-            BannedKeyword::If,
-            BannedKeyword::Else,
             BannedKeyword::Return,
         ] {
             let word = TokenKind::Banned(keyword.clone());
@@ -558,6 +554,8 @@ mod tests {
             TokenKind::Let,
             TokenKind::Fn,
             TokenKind::Match,
+            TokenKind::If,
+            TokenKind::Else,
             TokenKind::Impl,
             TokenKind::When,
             TokenKind::From,

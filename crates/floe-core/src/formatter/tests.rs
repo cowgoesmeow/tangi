@@ -1274,3 +1274,58 @@ fn use_decl_no_binding() {
         "let f() = {\n    use <- wrap()\n\n    done\n}",
     );
 }
+
+#[test]
+fn format_conditionals_and_else_if_chains() {
+    assert_fmt(
+        "let label=if age<13{\"child\"}else if age<18{\"teen\"}else{\"adult\"}",
+        "let label = if age < 13 {\n    \"child\"\n} else if age < 18 {\n    \"teen\"\n} else {\n    \"adult\"\n}",
+    );
+    assert_fmt(
+        "let value=if ready{let x=1\nx+1}else{0}",
+        "let value = if ready {\n    let x = 1\n\n    x + 1\n} else {\n    0\n}",
+    );
+}
+
+#[test]
+fn format_conditional_comments_stay_at_branch_boundaries() {
+    let source = concat!(
+        "let value = if /* condition */\n",
+        "ready // then\n",
+        "{\n",
+        "    // selected\n",
+        "    1 // result\n",
+        "} // alternative\n",
+        "else /* fallback */\n",
+        "{\n",
+        "    0\n",
+        "}",
+    );
+    assert_fmt(source, source);
+    assert_idempotent(source);
+}
+
+#[test]
+fn format_conditional_jsx_child() {
+    assert_fmt(
+        "<div>{if ready{<span>Yes</span>}else{<span>No</span>}}</div>",
+        "<div>\n    {if ready {\n        <span>Yes</span>\n    } else {\n        <span>No</span>\n    }}\n</div>",
+    );
+}
+
+#[test]
+fn conditional_formatting_round_trips_nested_contexts() {
+    for source in [
+        "let result = if a { if b { 1 } else { 2 } } else if c { 3 } else { 4 }",
+        "let result = (if ready { 1 } else { 2 }) + 3",
+        "let result = choose(if ready { 1 } else { 2 }, 3)",
+        "let result = if ready { [1, 2] } else { [3] } |> Array.map((x) -> x + 1)",
+        "let result = data |> choose((x) -> if x > 0 { x } else { 0 })",
+        "let result = if ready { <Button label=\"Ready\" /> } else { <Button label=\"Wait\" /> }",
+        "<div>{if ready { <span>Yes</span> } else if waiting { <span>Wait</span> } else { <span>No</span> }}</div>",
+        "let result = if ready {\n// branch\nlet x = load()\nx\n} /* between */ else if waiting { 1 } else {\n// fallback\n0\n}",
+        "let result = if ready { choose(firstArgument, secondArgument, thirdArgument, fourthArgument, fifthArgument, sixthArgument, seventhArgument) } else { 0 }",
+    ] {
+        assert_idempotent(source);
+    }
+}

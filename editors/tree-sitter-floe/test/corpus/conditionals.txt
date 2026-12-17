@@ -1,0 +1,214 @@
+===
+Boolean conditional expression
+===
+
+let value = if ready { 1 } else { 2 }
+
+---
+
+(source_file
+  (const_declaration
+    (identifier)
+    (if_expression
+      (primary_expression
+        (identifier))
+      (block
+        (expression_statement
+          (primary_expression
+            (number))))
+      (block
+        (expression_statement
+          (primary_expression
+            (number)))))))
+
+===
+Else if chain with comparison conditions
+===
+
+let label = if age < 13 {
+  "child"
+} else if age < 18 {
+  "teen"
+} else {
+  "adult"
+}
+
+---
+
+(source_file
+  (const_declaration
+    (identifier)
+    (if_expression
+      (binary_expression
+        (primary_expression
+          (identifier))
+        (operator)
+        (primary_expression
+          (number)))
+      (block
+        (expression_statement
+          (primary_expression
+            (string
+              (string_content)))))
+      (if_expression
+        (binary_expression
+          (primary_expression
+            (identifier))
+          (operator)
+          (primary_expression
+            (number)))
+        (block
+          (expression_statement
+            (primary_expression
+              (string
+                (string_content)))))
+        (block
+          (expression_statement
+            (primary_expression
+              (string
+                (string_content)))))))))
+
+===
+Nested conditional with branch local bindings and effectful condition
+===
+
+let value = if ready() {
+  let local = 1
+  if local == 1 { local } else { 0 }
+} else {
+  2
+}
+
+---
+
+(source_file
+  (const_declaration
+    (identifier)
+    (if_expression
+      (call_expression
+        (primary_expression
+          (identifier))
+        (argument_list))
+      (block
+        (const_declaration
+          (identifier)
+          (primary_expression
+            (number)))
+        (expression_statement
+          (if_expression
+            (binary_expression
+              (primary_expression
+                (identifier))
+              (operator)
+              (primary_expression
+                (number)))
+            (block
+              (expression_statement
+                (primary_expression
+                  (identifier))))
+            (block
+              (expression_statement
+                (primary_expression
+                  (number)))))))
+      (block
+        (expression_statement
+          (primary_expression
+            (number)))))))
+
+===
+Conditional in call arguments with operator precedence
+===
+
+consume(if ready && enabled { 1 + 2 * 3 } else { 4 }, 5)
+
+---
+
+(source_file
+  (expression_statement
+    (call_expression
+      (primary_expression
+        (identifier))
+      (argument_list
+        (argument
+          (if_expression
+            (binary_expression
+              (primary_expression
+                (identifier))
+              (operator)
+              (primary_expression
+                (identifier)))
+            (block
+              (expression_statement
+                (binary_expression
+                  (primary_expression
+                    (number))
+                  (operator)
+                  (binary_expression
+                    (primary_expression
+                      (number))
+                    (operator)
+                    (primary_expression
+                      (number))))))
+            (block
+              (expression_statement
+                (primary_expression
+                  (number))))))
+        (argument
+          (primary_expression
+            (number)))))))
+
+===
+Conditional keywords remain property names
+===
+
+let record = { if: true, else: false }
+let result = if record.if { record.else } else { record.if }
+consume(if: true, else: false)
+
+---
+
+(source_file
+  (const_declaration
+    (identifier)
+    (primary_expression
+      (object_literal
+        (brace_construct_field
+          (keyword_property)
+          (primary_expression
+            (boolean)))
+        (brace_construct_field
+          (keyword_property)
+          (primary_expression
+            (boolean))))))
+  (const_declaration
+    (identifier)
+    (if_expression
+      (member_expression
+        (primary_expression
+          (identifier))
+        (keyword_property))
+      (block
+        (expression_statement
+          (member_expression
+            (primary_expression
+              (identifier))
+            (keyword_property))))
+      (block
+        (expression_statement
+          (member_expression
+            (primary_expression
+              (identifier))
+            (keyword_property))))))
+  (expression_statement
+    (call_expression
+      (primary_expression
+        (identifier))
+      (argument_list
+        (argument
+          (keyword_property)
+          (primary_expression
+            (boolean)))
+        (argument
+          (keyword_property)
+          (primary_expression
+            (boolean)))))))

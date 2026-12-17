@@ -587,7 +587,8 @@ fn collect_expr(expr: &TypedExpr, symbols: &mut Vec<Symbol>) {
             }
             collect_expr(body, symbols);
         }
-        ExprKind::Match { arms, .. } => {
+        ExprKind::Match { subject, arms } => {
+            collect_expr(subject, symbols);
             for arm in arms {
                 collect_pattern_bindings(&arm.pattern, symbols);
                 collect_expr(&arm.body, symbols);
