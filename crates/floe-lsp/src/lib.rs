@@ -251,6 +251,9 @@ use floe_core::find_project_dir;
 struct Document {
     content: Arc<str>,
     version: i32,
+    /// Validate client diagnostic context without retaining message strings
+    /// or running a second compiler under the documents read lock.
+    action_diagnostics: Box<[u64]>,
     foreign: HashMap<String, floe_core::interop::native::EditorSymbol>,
     project: Option<PathBuf>,
     pub(crate) environment_globals: Vec<String>,
@@ -669,6 +672,11 @@ impl FloeLsp {
             analysed.diagnostics
         };
         let diagnostics = Self::convert_diagnostics(source, &combined);
+        let action_diagnostics = if full_parse_ok {
+            code_actions::diagnostic_keys(&diagnostics)
+        } else {
+            Box::default()
+        };
         let type_map = analysed.name_types;
         let references = analysed.references;
         let typed_program = Some(typed_program);
@@ -677,6 +685,7 @@ impl FloeLsp {
             Document {
                 content: source.clone(),
                 version,
+                action_diagnostics,
                 foreign,
                 project,
                 environment_globals,
