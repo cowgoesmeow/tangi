@@ -24,7 +24,23 @@ impl<'a> TypeScriptGenerator<'a> {
         if scoped_arms {
             return self.emit_scoped_match(subject, reference, arms, lowered_subject.is_some());
         }
-        let body = self.emit_match_arms(reference, arms, 0);
+        // `if` is exhaustive. Comparing a narrowed boolean to the opposite
+        // literal would make TypeScript reject the generated code (TS2367).
+        let body = if let [yes, no] = arms
+            && yes.conditional
+        {
+            pretty::concat([
+                pretty::str("("),
+                self.emit_expr(reference),
+                pretty::str(" ? "),
+                self.emit_match_body(reference, &yes.pattern, &yes.body),
+                pretty::str(" : "),
+                self.emit_match_body(reference, &no.pattern, &no.body),
+                pretty::str(")"),
+            ])
+        } else {
+            self.emit_match_arms(reference, arms, 0)
+        };
         if lowered_subject.is_none() {
             return body;
         }
