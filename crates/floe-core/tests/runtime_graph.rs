@@ -72,6 +72,22 @@ fn foreign_side_effects_expose_transitive_builtins() {
 }
 
 #[test]
+fn browser_can_import_a_portable_library_but_not_its_node_dependencies() {
+    let dir = fixture(&[
+        ("lib/package.json", "{}"),
+        ("lib/floe.jsonc", r#"{"runtime":"es"}"#),
+        ("lib/index.fl", "export let value = 1\n"),
+    ]);
+    assert!(check(dir.path(), "import \"./lib/index\"\n").is_empty());
+    fs::write(dir.path().join("lib/index.fl"), "import \"node:fs\"\n").unwrap();
+    assert!(
+        check(dir.path(), "import \"./lib/index\"\n")
+            .iter()
+            .any(|d| d.message.contains("node:fs"))
+    );
+}
+
+#[test]
 fn unconfigured_producer_is_not_forbidden() {
     let dir = fixture(&[
         ("producer/package.json", "{}"),

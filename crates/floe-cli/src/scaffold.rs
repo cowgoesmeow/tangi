@@ -336,6 +336,14 @@ fn integrate(plan: &mut Plan<'_>, template: Framework, fresh: Option<Layout>) ->
     }
     if let Some(layout) = fresh {
         plan.create("integration.md", &project::react_guide(tanstack, layout))?;
+        plan.create(
+            "floe.jsonc",
+            if tanstack {
+                include_str!("scaffold/project/tanstack.jsonc.in")
+            } else {
+                include_str!("scaffold/project/browser.jsonc.in")
+            },
+        )?;
     }
     Ok(())
 }

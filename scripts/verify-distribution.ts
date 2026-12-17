@@ -62,6 +62,53 @@ const wrong: string = answer({ value: 41 });`);
   assert.match(diagnostics, /plusOne/);
 }
 
+function configuredConsumers(cli: string) {
+  const dir = join(app, "configured");
+  mkdirSync(dir);
+  write(dir, "floe.jsonc", `{
+    // Both targets must use their own declarations and linked export branch.
+    "types": ["./extra.d.ts"],
+    "environments": { "server": "node", "client": "browser", },
+  }`);
+  write(dir, "extra.d.ts", "type ReleaseNumber = number;");
+  write(dir, "bridge.ts", "export function read(value: ReleaseNumber): number { return value; }");
+  for (const target of ["server", "client"]) {
+    write(dir, `entry.${target}.fl`, `import trusted { selected } from "@example/targets"
+import trusted { read } from "./bridge"
+export let answer() -> number = { read(selected()) }
+`);
+    run(dir, cli, "check", `entry.${target}.fl`);
+    run(dir, cli, "build", `entry.${target}.fl`, "--emit", "js", "--out-dir", `lib-${target}`);
+    const map = json(dir, `lib-${target}/bridge.js.map`);
+    assert.deepEqual(map.sources, ["../bridge.ts"]);
+  }
+  write(dir, "consume.ts", `import { answer as server } from "./lib-server/entry.server.js";
+import { answer as client } from "./lib-client/entry.client.js";
+const a: number = server();
+const b: number = client();
+// @ts-expect-error target declarations must retain their return types
+const wrong: string = client();`);
+  run(dir, node, join(repo, "node_modules/typescript/bin/tsc"), "--strict", "--noEmit", "--module", "nodenext", "consume.ts");
+  write(dir, "bundle.mjs", `
+    import { build } from "vite";
+    import floe from "@floeorg/vite-plugin";
+    await build({root:".",configFile:false,logLevel:"error",plugins:[floe()],
+      ssr:{noExternal:["@example/targets"]},
+      build:{ssr:"entry.server.fl",outDir:"ssr",rollupOptions:{output:{entryFileNames:"server.mjs"}}}});
+    await build({root:".",configFile:false,logLevel:"error",plugins:[floe()],
+      build:{outDir:"client",lib:{entry:"entry.client.fl",formats:["es"],fileName:()=>"client.mjs"}}});
+    // The SSR output does not exist until the preceding build finishes.
+    console.log((await import("./ssr/server.mjs")).answer());
+  `);
+  assert.equal(run(dir, node, "bundle.mjs"), "42");
+  assert(existsSync(join(dir, "client/client.mjs")));
+  write(dir, "invalid.client.fl", 'import trusted { basename } from "node:path"\nexport let name() -> string = { basename("example") }\n');
+  const invalid = spawnSync(cli, ["check", "invalid.client.fl"], { cwd: dir, encoding: "utf8", timeout: 30_000,
+    env: { HOME: sandbox, PATH: join(dir, "node_modules/.bin") } });
+  assert.equal(invalid.status, 1, invalid.stderr);
+  assert.match(invalid.stderr, /E_RUNTIME/);
+}
+
 try {
   execFileSync("sha256sum", ["--check", "SHA256SUMS"], { cwd: out, stdio: "inherit" });
   mkdirSync(join(app, "src"), { recursive: true });
@@ -73,11 +120,20 @@ try {
   write(scale, "index.d.ts", "export declare function twice(n: number): number;");
   write(scale, "index.js", "export function twice(n) { return n * 2; }");
   const scalePack = join(sandbox, "scale.tgz");
+  const targets = join(app, "packages/targets");
+  mkdirSync(targets, { recursive: true });
+  write(targets, "package.json", JSON.stringify({ name: "@example/targets", version: "1.0.0", type: "module",
+    exports: { ".": {
+      browser: { types: "./browser.ts", import: "./browser.ts" },
+      node: { types: "./server.ts", import: "./server.ts" },
+    } } }));
+  write(targets, "server.ts", "export function selected(): number { return Number(process.versions.node.length > 0) + 41; }");
+  write(targets, "browser.ts", 'export function selected(): number { return document.title.length + 42; }');
   write(app, "package.json", JSON.stringify({ name: "producer", type: "module", private: true,
-    workspaces: ["packages/*"], dependencies: { "@example/scale": "workspace:*" },
+    workspaces: ["packages/*"], dependencies: { "@example/scale": "workspace:*", "@example/targets": "workspace:*" },
     devDependencies: { "@floeorg/cli": local("cli"), "@floeorg/core": local("core"), "@floeorg/bun-plugin": local("bun-plugin"),
       "@floeorg/vite-plugin": local("vite-plugin"), "@floeorg/esbuild-plugin": local("esbuild-plugin"),
-      "@floeorg/rolldown-plugin": local("rolldown-plugin"),
+      "@floeorg/rolldown-plugin": local("rolldown-plugin"), "@types/node": "^22",
       rolldown: "link:" + join(repo, "node_modules/rolldown"),
       // Only peer tools are linked. The Floe packages themselves must install
       // from tarballs; reuse the repository lock for the entire peer graph.
@@ -125,6 +181,7 @@ try {
     env: { ...process.env, FLOE: cli }, timeout: 90_000 });
   assert(!existsSync(join(app, ".floe")), "imports must not publish files");
   run(scale, bun, "pm", "pack", "--filename", scalePack);
+  configuredConsumers(cli);
   // Only the ancestor config defines this alias. Package resolution alone
   // must not be enough for the nested check to succeed.
   const nested = join(app, "tools/nested");
@@ -171,7 +228,7 @@ try {
   write(consumer, "check.ts", body + '\nconst n: number = answer();\n// @ts-expect-error a number is not a string\nconst s: string = answer();');
   run(consumer, node, join(repo, "node_modules/typescript/bin/tsc"), "--strict", "--noEmit", "--module", "nodenext", "check.ts");
   for (const runtime of [node, bun]) assert.equal(run(consumer, runtime, "main.mjs"), "43");
-  console.log("PASS: isolated CLI, packaged Bun plugin and compiler-free Node/Bun + strict TS consumers");
+  console.log("PASS: isolated CLI, legacy and configured plugins, linked SSR/client targets and compiler-free Node/Bun + strict TS consumers");
 } finally {
   rmSync(sandbox, { recursive: true, force: true });
 }

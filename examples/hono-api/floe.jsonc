@@ -1,0 +1,4 @@
+{
+  // The request handler uses Web Worker APIs, not the Node test host.
+  "runtime": "worker",
+}

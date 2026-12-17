@@ -158,6 +158,14 @@ fn package_init_preserves_edits_and_rejects_unrelated_directories() {
     let manifest = app.join("package.json");
     let mut pkg: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
     assert_eq!(pkg["name"], "@local/my-app");
+    assert!(pkg["devDependencies"]["@types/node"].is_string());
+    assert!(
+        fs::read_to_string(app.join("floe.jsonc"))
+            .unwrap()
+            .contains(r#""runtime": "node""#)
+    );
+    // Reinitializing older starters must not opt them into runtime checking.
+    fs::remove_file(app.join("floe.jsonc")).unwrap();
     pkg["scripts"]["dev"] = "custom".into();
     let edited = pkg.to_string();
     fs::write(&manifest, &edited).unwrap();
@@ -169,6 +177,7 @@ fn package_init_preserves_edits_and_rejects_unrelated_directories() {
         fs::read_to_string(app.join("src/index.fl")).unwrap(),
         "mine"
     );
+    assert!(!app.join("floe.jsonc").exists());
     run(root, &["init"], false);
     assert!(!root.join("package.json").exists());
     run(root, &["add", "library"], false);
@@ -230,6 +239,12 @@ fn workspace_membership_uses_the_nearest_root_and_never_installs() {
             .unwrap();
     assert_eq!(domain["name"], "@local/domain");
     assert_eq!(domain["private"], true);
+    assert!(domain["devDependencies"]["@types/node"].is_null());
+    assert!(
+        fs::read_to_string(root.join("packages/domain/floe.jsonc"))
+            .unwrap()
+            .contains(r#""runtime": "es""#)
+    );
     run(
         root,
         &["init", "packages/legacy", "--template", "workspace"],
@@ -264,6 +279,11 @@ fn workspace_membership_uses_the_nearest_root_and_never_installs() {
     assert!(!root.join("packages/web").exists());
     run(root, &["init", "packages/cli", "--workspace"], true);
     assert!(root.join("packages/cli/main.mjs").is_file());
+    assert!(
+        fs::read_to_string(root.join("packages/cli/floe.jsonc"))
+            .unwrap()
+            .contains(r#""runtime": "node""#)
+    );
 }
 
 #[test]
@@ -360,6 +380,17 @@ fn plan_checks_conflicts_before_writing_and_reruns_are_clean() {
         let second = run(root, &args, true);
         assert!(read("package.json").contains("fmt:all"));
         assert!(String::from_utf8_lossy(&second.stdout).contains("already configured"));
+        assert!(!root.join("floe.jsonc").exists());
+        // Existing runtime choices are user-owned, even when adding again.
+        write(
+            "floe.jsonc",
+            "{ // keep my runtime\n \"runtime\": \"bun\",\n}\n",
+        );
+        run(root, &args, true);
+        assert_eq!(
+            read("floe.jsonc"),
+            "{ // keep my runtime\n \"runtime\": \"bun\",\n}\n"
+        );
         assert_eq!(read("src/main.fl"), "keep me");
         assert!(read(entry).contains("Mine"));
         assert_eq!(read(entry).matches("<FloeCounter ").count(), 1);

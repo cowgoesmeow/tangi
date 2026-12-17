@@ -1,0 +1,6 @@
+{
+  // Application code runs in the browser, not in the Bun package manager.
+  "runtime": "browser",
+  // Ambient declarations beyond the runtime profile are an explicit allowlist.
+  "types": ["react"],
+}

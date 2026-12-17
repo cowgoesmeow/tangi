@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.3.0-privfloe.5`
+
+- Write `if condition { value } else { other }` for a boolean choice. Existing `match` expressions still work.
+- Set a runtime or named targets in [floe.jsonc](docs/site/src/content/docs/docs/reference/configuration.md). Comments and trailing commas are supported. Run `floe env src/main.fl` to see which targets apply and why.
+- Shared files must check and expose compatible declarations on every target. Known runtime violations fail with an import chain. Computed imports and opaque packages warn; verify their behavior in the final bundle.
+- **Migration:** existing projects without `floe.jsonc` keep their previous global lookup. When opting in, list extra declaration packages and local `.d.ts` files in `types`. Split runtime-specific code into named modules. Map ambiguous client and SSR targets in the [Vite plugin](docs/site/src/content/docs/docs/reference/vite.md).
+- **Rollback:** restore the `.4` app artifact, source revision, CLI, plugins and lockfile together. The old compiler rejects `if` and does not enforce runtime profiles.
+
 ### Private fork release `0.3.0-privfloe.4`
 
 - The editor and compiler now share TypeScript symbols and diagnostics. Hover, definition and signature help follow aliased re-exports and refresh after dependency edits.

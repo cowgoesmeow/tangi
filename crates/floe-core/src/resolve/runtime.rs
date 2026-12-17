@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::{
     ImportGraph, ResolveCache, ResolvedImports, TsconfigPaths, import_diagnostic,
-    resolve_single_import, workspace,
+    resolve_single_import,
 };
 use crate::environment::{Config, Environment};
 use crate::lexer::span::Span;
@@ -66,20 +66,32 @@ pub(crate) fn import_erased(
         })
 }
 
-fn compatible(path: &Path, config: &Config, environment: &Environment) -> Result<(), String> {
+fn compatible(
+    path: &Path,
+    config: &Config,
+    environment: &Environment,
+    dependencies: &mut HashSet<PathBuf>,
+) -> Result<(), String> {
     // Discovery stops at package boundaries. An unconfigured producer is not forbidden.
     let owned;
-    let owner = if workspace::manifest(path) == workspace::manifest(&config.root.join("__root.fl"))
-        && path.starts_with(&config.root)
-    {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    // The host already watches the requesting package's config. Only discover
+    // additional config inputs when crossing into another directory.
+    let owner = if dir == config.root {
         config
     } else {
-        owned = Config::load(path.parent().unwrap_or(Path::new(".")))?;
+        let mut inputs = std::collections::BTreeSet::new();
+        let loaded = Config::load_tracking(dir, &mut inputs);
+        dependencies.extend(inputs);
+        owned = loaded?;
         let Some(owner) = owned.as_ref() else {
             return Ok(());
         };
         owner
     };
+    if owner.is_portable() {
+        return Ok(());
+    }
     let selected = owner.select(path)?;
     if selected.iter().any(|env| {
         env.runtime == environment.runtime
@@ -139,6 +151,9 @@ pub(super) fn check<'a>(
                     continue;
                 }
             };
+            if requests.is_empty() {
+                continue;
+            }
             let paths = TsconfigPaths::from_project_dir(path.parent().unwrap_or(Path::new(".")));
             for request in requests {
                 let Some(source) = request else {
@@ -182,10 +197,9 @@ pub(super) fn check<'a>(
                     opaque(graph, span, &next_chain, &edge.source);
                     continue;
                 }
-                graph.dependencies.extend(crate::environment::inputs(
-                    target.parent().unwrap_or(Path::new(".")),
-                ));
-                if let Err(error) = compatible(&target, config, environment) {
+                if let Err(error) =
+                    compatible(&target, config, environment, &mut graph.dependencies)
+                {
                     if failures.insert(target) {
                         report(graph, root, span, &next_chain, error);
                     }

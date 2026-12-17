@@ -166,7 +166,8 @@ impl Project {
                     .ok_or("workspace sources must share a filesystem root")?;
             }
         }
-        let owned = out.join(self.root.strip_prefix(base).map_err(|e| e.to_string())?);
+        let package = self.root.strip_prefix(base).map_err(|e| e.to_string())?;
+        let owned = out.join(package);
         let mut config = json!({"files":files.keys().collect::<Vec<_>>(), "include":[], "compilerOptions":{
             "target":"es2022", "module":"esnext", "moduleResolution":"bundler", "strict":true,
             "jsx":"react-jsx", "skipLibCheck":true, "rootDir":base, "outDir":out,
@@ -216,9 +217,27 @@ impl Project {
                 continue;
             };
             let relative = relative.to_owned();
-            let Value::String(text) = file["text"].take() else {
+            let Value::String(mut text) = file["text"].take() else {
                 return Err("TSRS: missing output text".into());
             };
+            // Removing the workspace prefix from the emitted path also moves
+            // its map closer to the source. Keep all other map fields intact.
+            if owned != out && relative.extension().is_some_and(|ext| ext == "map") {
+                let mut map: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+                let prefix = "../".repeat(package.components().count());
+                for source in map["sources"]
+                    .as_array_mut()
+                    .ok_or("TSRS: missing map sources")?
+                {
+                    let Value::String(path) = source else {
+                        return Err("TSRS: invalid map source".into());
+                    };
+                    if path.starts_with(&prefix) {
+                        path.drain(..prefix.len());
+                    }
+                }
+                text = map.to_string();
+            }
             if outputs.insert(relative, text).is_some() {
                 return Err("TSRS: conflicting outputs".into());
             }

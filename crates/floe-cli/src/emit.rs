@@ -151,12 +151,13 @@ pub(super) fn module_target<'a>(
     let selected = config.select(file).map_err(anyhow::Error::msg)?;
     let mut matches = selected.into_iter().filter(|env| {
         name.is_none_or(|name| name == env.name)
-            && match platform {
-                Some(Platform::Client) => env.runtime == Runtime::Browser,
-                Some(Platform::Ssr) => env.runtime != Runtime::Browser,
-                Some(Platform::Bun) => env.runtime == Runtime::Bun,
-                None => true,
-            }
+            && (config.is_portable()
+                || match platform {
+                    Some(Platform::Client) => env.runtime == Runtime::Browser,
+                    Some(Platform::Ssr) => env.runtime != Runtime::Browser,
+                    Some(Platform::Bun) => env.runtime == Runtime::Bun,
+                    None => true,
+                })
     });
     let target = matches.next().with_context(|| {
         format!(
