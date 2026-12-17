@@ -292,13 +292,19 @@ fn bound_nullable_results_adapt_to_the_consumers_wire_sentinel() {
         export function check(r: { value: number | undefined; get(): number }): number {
             return r.value === undefined && r.get() === 7 ? 1000 : 0;
         }
+        interface Recursive { value: number | null; next(): Recursive }
+        export function recursive(): Recursive { return { value: null, next() { return this; } }; }
+        export function field(r: { value: number | undefined }): number {
+            return r.value === undefined ? 10000 : 0;
+        }
     "#;
-    let source = r#"import trusted { read, consume, list, score, row, check } from "./sdk"
+    let source = r#"import trusted { read, consume, list, score, row, check, recursive, field } from "./sdk"
 let missing = read(false)
 let found = read(true)
 let values = list()
 let record = row()
-export let result() -> number = { consume(missing) + consume(found) + score(values) + check(record) }"#;
+let node = recursive()
+export let result() -> number = { consume(missing) + consume(found) + score(values) + check(record) + field(node) }"#;
     let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
     compile(dir.path(), "main.fl");
     assert_eq!(
@@ -307,7 +313,7 @@ export let result() -> number = { consume(missing) + consume(found) + score(valu
             "import {result} from './main'; console.log(result());"
         )
         .trim(),
-        "1117"
+        "11117"
     );
 }
 
