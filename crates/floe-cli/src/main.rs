@@ -235,7 +235,7 @@ fn main() -> Result<()> {
         Command::Check { path, watch } => {
             let project = Project::resolve(path, None, None)?;
             if watch {
-                watch::run(&project, watch::Mode::Check)
+                watch::run(&project, &watch::Mode::Check)
             } else {
                 cmd_check(&project, None, true)
             }
@@ -250,16 +250,11 @@ fn main() -> Result<()> {
             jobs,
         } => {
             let project = Project::resolve(path, None, None)?;
+            let jobs = usize::from(jobs);
             if watch {
-                watch::run(
-                    &project,
-                    watch::Mode::Test {
-                        filter,
-                        jobs: usize::from(jobs),
-                    },
-                )
+                watch::run(&project, &watch::Mode::Test { filter, jobs })
             } else {
-                test_runner::run(&project, None, filter.as_deref(), usize::from(jobs))
+                test_runner::run(&project, None, filter.as_deref(), jobs)
             }
         }
         Command::Fmt { path, check } => match path {
@@ -273,7 +268,7 @@ fn main() -> Result<()> {
             emit,
         } => watch::run(
             &Project::build(path, out_dir, emit, root_dir)?,
-            watch::Mode::Build,
+            &watch::Mode::Build,
         ),
         Command::Init {
             path,

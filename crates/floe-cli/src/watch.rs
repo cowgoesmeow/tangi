@@ -31,14 +31,43 @@ pub(super) fn emission_input(
 fn relevant(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|ext| ext.to_str()),
-        Some("fl" | "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" | "json" | "jsonc")
+        Some(
+            "fl" | "ts"
+                | "tsx"
+                | "mts"
+                | "cts"
+                | "js"
+                | "jsx"
+                | "mjs"
+                | "cjs"
+                | "json"
+                | "jsonc"
+                | "yaml"
+                | "yml"
+                | "toml"
+                | "lock"
+                | "lockb"
+        )
     ) || matches!(
         path.file_name().and_then(|s| s.to_str()),
         Some("bun.lock" | "bun.lockb")
     )
 }
 
-#[derive(Clone)]
+// Ambient declarations and project/resolution settings can affect roots which
+// never recorded an import edge to them. Never treat them as ordinary modules.
+fn global_input(path: &Path) -> bool {
+    floe_core::environment::is_config_file(path)
+        || path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| stem.ends_with(".d"))
+        || !matches!(
+            path.extension().and_then(|ext| ext.to_str()),
+            Some("fl" | "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs")
+        )
+}
+
 pub(super) enum Mode {
     Check,
     Build,
@@ -62,6 +91,7 @@ struct SavedModule {
     dependencies: BTreeSet<PathBuf>,
     output: Option<floe_core::build::CompiledFile>,
     emitted: bool,
+    complete: bool,
 }
 
 impl Revision {
@@ -70,9 +100,9 @@ impl Revision {
         // Known paths include external transitive dependencies as well as roots.
         if rescan
             || paths.is_empty()
+            || self.modules.values().any(|module| !module.complete)
             || paths.iter().any(|path| {
-                path.extension().is_none_or(|ext| ext != "fl")
-                    || floe_core::environment::is_config_file(path)
+                global_input(path)
                     || !self
                         .modules
                         .values()
@@ -82,24 +112,7 @@ impl Revision {
             self.modules.clear();
             self.emission = Default::default();
         } else {
-            // Checking stops at TypeScript peers, so it cannot expose a
-            // peer -> Floe -> peer cycle to this graph. Conservatively invalidate
-            // roots using peers and their complete reverse Floe closure.
             let mut affected = paths.clone();
-            affected.extend(self.modules.iter().filter_map(|(file, module)| {
-                module
-                    .dependencies
-                    .iter()
-                    .any(|dependency| {
-                        matches!(
-                            dependency
-                                .extension()
-                                .and_then(|extension| extension.to_str()),
-                            Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs")
-                        )
-                    })
-                    .then_some(file.clone())
-            }));
             loop {
                 let importers: Vec<_> = self
                     .modules
@@ -131,16 +144,18 @@ impl Revision {
         output: Option<floe_core::build::CompiledFile>,
     ) {
         let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
-        let dependencies = dependencies
+        let mut dependencies = dependencies
             .into_iter()
             .chain(std::iter::once(file.clone()))
             .collect();
+        let complete = crate::emit::watch_dependencies(&mut dependencies).is_ok();
         self.modules.insert(
             file,
             SavedModule {
                 dependencies,
                 output,
                 emitted: false,
+                complete,
             },
         );
     }
@@ -215,7 +230,11 @@ impl Inputs {
         &mut self,
         paths: impl IntoIterator<Item = &'a PathBuf>,
     ) -> Result<()> {
-        for path in paths {
+        let mut paths: BTreeSet<_> = paths.into_iter().cloned().collect();
+        // Partial discovery still observes resolved inputs; incomplete graphs
+        // force conservative invalidation when the next event arrives.
+        let _ = crate::emit::watch_dependencies(&mut paths);
+        for path in &paths {
             if !path.starts_with(&self.project) {
                 self.watch_parent(path)?;
             }
@@ -251,7 +270,7 @@ impl Inputs {
     }
 }
 
-pub(super) fn run(settings: &Project, mode: Mode) -> Result<()> {
+pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
     let source = settings
         .source
         .canonicalize()
@@ -263,7 +282,7 @@ pub(super) fn run(settings: &Project, mode: Mode) -> Result<()> {
     } else {
         find_project_dir(source.parent().unwrap_or(&source))
     };
-    let build = match &mode {
+    let build = match mode {
         Mode::Check | Mode::Test { .. } => None,
         Mode::Build => Some(source_relative_to_cwd(&source, &settings.root)?),
     };
@@ -286,7 +305,7 @@ pub(super) fn run(settings: &Project, mode: Mode) -> Result<()> {
     if build.is_some() {
         generated.extend(publish::generated_paths(&settings.output)?);
     }
-    rebuild(settings, &source, build, &mut inputs, &mut generated, &mode)?;
+    rebuild(settings, &source, build, &mut inputs, &mut generated, mode)?;
     println!("watching {} for changes...", settings.source.display());
     std::io::stdout().flush()?;
     while let Ok(first) = rx.recv() {
@@ -353,7 +372,7 @@ pub(super) fn run(settings: &Project, mode: Mode) -> Result<()> {
             if rescan || !paths.is_empty() {
                 inputs.revision.invalidate(&paths, rescan);
             }
-            rebuild(settings, &source, build, &mut inputs, &mut generated, &mode)?;
+            rebuild(settings, &source, build, &mut inputs, &mut generated, mode)?;
         }
     }
     Ok(())
@@ -404,6 +423,181 @@ fn rebuild(
 mod tests {
     use super::*;
     use floe_core::build::PackageCompiler;
+
+    #[test]
+    fn ambient_inputs_never_reuse_success_when_clean_check_fails() {
+        for declarations in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("project");
+            let external = dir.path().join("external");
+            std::fs::create_dir(&root).unwrap();
+            std::fs::create_dir(&external).unwrap();
+            let changed = if declarations {
+                let base = external.join("base.d.ts");
+                std::fs::write(&base, "export const independent: number;\ndeclare global { interface GlobalValue { value: number } }\n").unwrap();
+                std::fs::write(root.join("api.d.ts"), "/// <reference path='../external/base.d.ts' />\nexport const value: GlobalValue;\n").unwrap();
+                std::fs::write(root.join("main.fl"), "import trusted { value } from \"./api\"\nexport let result: number = value.value\n").unwrap();
+                std::fs::write(root.join("other.fl"), "import trusted { independent } from \"../external/base.d.ts\"\nexport let other = independent\n").unwrap();
+                base
+            } else {
+                let config = root.join("tsconfig.json");
+                std::fs::write(&config, r#"{"compilerOptions":{"lib":["esnext","dom"]}}"#).unwrap();
+                std::fs::write(root.join("peer.ts"), "export const value = 1;\n").unwrap();
+                std::fs::write(
+                    root.join("main.fl"),
+                    "import trusted { value } from \"./peer\"\nexport let result = value\n",
+                )
+                .unwrap();
+                std::fs::write(
+                    root.join("other.fl"),
+                    "export let title() -> string = { document.title }\n",
+                )
+                .unwrap();
+                config
+            };
+            let project = Project {
+                root: root.clone(),
+                source: root.clone(),
+                output: root.join("out"),
+                emit: crate::emit::Emit::Ts,
+                manifest: None,
+                tsconfig: (!declarations).then(|| changed.clone()),
+                config: None,
+                implicit: false,
+                prefix: PathBuf::new(),
+            };
+            let mut inputs = Inputs {
+                watcher: notify::recommended_watcher(|_| {}).unwrap(),
+                project: root,
+                peers: BTreeSet::new(),
+                revision: Revision::default(),
+            };
+            cmd_check(&project, Some(&mut inputs), false).unwrap();
+            if declarations {
+                assert!(inputs.peers.contains(&external));
+                std::fs::write(&changed, "export const independent: number;\ndeclare global { interface GlobalValue { value: string } }\n").unwrap();
+            } else {
+                std::fs::write(&changed, r#"{"compilerOptions":{"lib":["esnext"]}}"#).unwrap();
+            }
+            inputs
+                .revision
+                .invalidate(&BTreeSet::from([changed]), false);
+            assert!(cmd_check(&project, None, false).is_err());
+            assert!(cmd_check(&project, Some(&mut inputs), false).is_err());
+        }
+    }
+
+    #[test]
+    fn known_resolution_inputs_invalidate_even_roots_without_edges() {
+        let dir = tempfile::tempdir().unwrap();
+        let consumer = dir.path().join("consumer.fl");
+        let ambient = dir.path().join("ambient.fl");
+        for name in [
+            "tsconfig.json",
+            "package.json",
+            "bun.lock",
+            "bun.lockb",
+            "package-lock.json",
+            "pnpm-lock.yaml",
+            "types.d.ts",
+            "types.d.mts",
+            "types.d.cts",
+        ] {
+            let input = dir.path().join(name);
+            std::fs::write(&input, "").unwrap();
+            let mut revision = Revision::default();
+            revision.save(&consumer, [input.clone()], None);
+            revision.save(&ambient, [], None);
+            assert!(relevant(&input));
+            revision.invalidate(&BTreeSet::from([input]), false);
+            assert!(revision.fresh(&ambient).is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn incomplete_peer_graph_still_observes_external_reference_and_import_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        let external = dir.path().join("external");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&external).unwrap();
+        let peer = root.join("peer.ts");
+        std::fs::write(&peer, "/// <reference path='../external/base.d.ts' />\nimport 'configured-alias';\nexport { value } from '../external/peer';\n").unwrap();
+        std::fs::write(
+            external.join("base.d.ts"),
+            "declare const ambient: string;\n",
+        )
+        .unwrap();
+        std::fs::write(external.join("peer.ts"), "export const value = 1;\n").unwrap();
+        let mut inputs = Inputs {
+            watcher: notify::recommended_watcher(|_| {}).unwrap(),
+            project: root,
+            peers: BTreeSet::new(),
+            revision: Revision::default(),
+        };
+        inputs.observe([&peer]).unwrap();
+        assert!(inputs.peers.contains(&external));
+        inputs.remember(&peer, [peer.clone()], None);
+        assert!(!inputs.revision.fresh(&peer).unwrap().complete);
+        for name in ["base.d.ts", "peer.ts"] {
+            assert!(
+                inputs
+                    .revision
+                    .fresh(&peer)
+                    .unwrap()
+                    .dependencies
+                    .contains(&external.join(name))
+            );
+        }
+    }
+
+    #[test]
+    fn mixed_peer_edges_are_transitive_shared_and_resolution_safe() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let leaf = root.join("leaf.fl");
+        let peer = root.join("peer.tsx");
+        let bridge = root.join("bridge.ts");
+        let unrelated = root.join("unrelated.fl");
+        std::fs::write(&leaf, "export let value = 1\n").unwrap();
+        std::fs::write(&peer, "export { value } from './leaf.js';\n").unwrap();
+        std::fs::write(&bridge, "export { value } from './peer';\n").unwrap();
+        std::fs::write(&unrelated, "export let value = 2\n").unwrap();
+        let left = root.join("left.fl");
+        let right = root.join("right.fl");
+        let save = |revision: &mut Revision| {
+            for file in [&left, &right] {
+                revision.save(file, [bridge.clone()], None);
+            }
+            revision.save(&unrelated, [], None);
+        };
+        let mut revision = Revision::default();
+        for changed in [&peer, &leaf] {
+            save(&mut revision);
+            revision.invalidate(&BTreeSet::from([changed.clone()]), false);
+            assert!(revision.fresh(&left).is_none());
+            assert!(revision.fresh(&right).is_none());
+            assert!(revision.fresh(&unrelated).is_some());
+        }
+        save(&mut revision);
+        std::fs::remove_file(&peer).unwrap();
+        revision.invalidate(&BTreeSet::from([peer.clone()]), false);
+        assert!(revision.fresh(&left).is_none());
+        assert!(revision.fresh(&unrelated).is_some());
+        // Failed resolution must not retain an incomplete graph.
+        save(&mut revision);
+        revision.invalidate(&BTreeSet::from([unrelated.clone()]), false);
+        assert!(revision.fresh(&left).is_none());
+        std::fs::write(&peer, "export const value = 3;\n").unwrap();
+        save(&mut revision);
+        let ambiguous = root.join("peer.ts");
+        std::fs::write(&ambiguous, "export const value = 4;\n").unwrap();
+        revision.invalidate(&BTreeSet::from([ambiguous]), false);
+        assert!(revision.fresh(&unrelated).is_none());
+        save(&mut revision);
+        revision.invalidate(&BTreeSet::from([root.join("tsconfig.json")]), false);
+        assert!(revision.fresh(&left).is_none());
+    }
 
     #[test]
     fn shared_transitive_edit_invalidates_importers_not_unrelated_modules() {
@@ -485,7 +679,12 @@ mod tests {
     #[test]
     fn peer_inferred_declarations_track_transitive_floe_changes_without_emitting_independent_roots()
     {
-        for emit in [crate::emit::Emit::Ts, crate::emit::Emit::Js] {
+        for (emit, change_peer) in [
+            (crate::emit::Emit::Ts, false),
+            (crate::emit::Emit::Js, false),
+            (crate::emit::Emit::Ts, true),
+            (crate::emit::Emit::Js, true),
+        ] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path().canonicalize().unwrap();
             let source = root.join("src");
@@ -494,9 +693,11 @@ mod tests {
             std::fs::write(&dep, "export let value = 1\n").unwrap();
             std::fs::write(
                 source.join("bridge.ts"),
-                "import { value } from './dep.js'; export const copy = value;\n",
+                "export { value as copy } from './transitive';\n",
             )
             .unwrap();
+            let transitive = source.join("transitive.tsx");
+            std::fs::write(&transitive, "export { value } from './dep.js';\n").unwrap();
             std::fs::write(
                 source.join("main.fl"),
                 "import trusted { copy } from \"./bridge\"\nexport let own = copy\n",
@@ -507,7 +708,16 @@ mod tests {
                 "import { own } from \"./main\"\nexport let top = own\n",
             )
             .unwrap();
-            std::fs::write(source.join("independent.fl"), "export let other = 1\n").unwrap();
+            std::fs::write(
+                source.join("independent.fl"),
+                "import trusted { other } from \"./independent-peer\"\nexport let own = other\n",
+            )
+            .unwrap();
+            std::fs::write(
+                source.join("independent-peer.ts"),
+                "export const other = 1;\n",
+            )
+            .unwrap();
             let mut project = Project {
                 root: root.clone(),
                 source,
@@ -534,10 +744,30 @@ mod tests {
                 },
             );
             let before = std::fs::metadata(&independent).unwrap();
-            std::fs::write(&dep, "export let value = \"changed\"\n").unwrap();
-            inputs.revision.invalidate(&BTreeSet::from([dep]), false);
+            let changed = if change_peer {
+                std::fs::write(&transitive, "export const value = 'changed';\n").unwrap();
+                transitive
+            } else {
+                std::fs::write(&dep, "export let value = \"changed\"\n").unwrap();
+                dep
+            };
+            inputs
+                .revision
+                .invalidate(&BTreeSet::from([changed]), false);
+            assert!(
+                inputs
+                    .revision
+                    .fresh(&project.source.join("independent.fl"))
+                    .is_some()
+            );
+            assert!(
+                inputs
+                    .revision
+                    .fresh(&project.source.join("main.fl"))
+                    .is_none()
+            );
             cmd_build(&project, Some(&mut inputs)).unwrap();
-            for module in ["dep", "main", "upper"] {
+            for module in ["main", "upper"] {
                 assert!(
                     inputs
                         .revision
@@ -554,6 +784,15 @@ mod tests {
                     .selected
                     .contains(Path::new("src/independent.ts"))
             );
+            if emit == crate::emit::Emit::Js {
+                assert!(
+                    !inputs
+                        .revision
+                        .emission
+                        .selected
+                        .contains(Path::new("src/independent-peer.ts"))
+                );
+            }
             let extension = if emit == crate::emit::Emit::Js {
                 "d.ts"
             } else {
@@ -581,7 +820,7 @@ mod tests {
             cmd_build(&project, None).unwrap();
             let mut modules = vec!["dep", "main", "upper", "independent"];
             if emit == crate::emit::Emit::Js {
-                modules.push("bridge");
+                modules.extend(["bridge", "transitive", "independent-peer"]);
             }
             let extensions: &[&str] = if emit == crate::emit::Emit::Js {
                 &["js", "js.map", "d.ts"]

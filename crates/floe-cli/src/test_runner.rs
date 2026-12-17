@@ -229,7 +229,7 @@ fn execute(
             "test graph cannot publish inside node_modules: {}",
             path.display()
         );
-        let target = temp.path().join(&path);
+        let target = temp.path().join(path);
         std::fs::create_dir_all(target.parent().context("missing output directory")?)?;
         std::fs::write(target, code)?;
         if let Some(parent) = path.parent() {
