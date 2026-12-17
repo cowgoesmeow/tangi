@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { dirname, extname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -10,7 +10,12 @@ export interface FloeOptions {
   compiler?: string;
   /** Project directory used for tsconfig, imports and output containment. */
   root?: string;
+  /** Select the configured target matching the bundler's runtime. */
+  platform?: "client" | "ssr" | "bun";
+  /** Explicit configured Floe environment, when supplied by the integration. */
+  environment?: string;
 }
+
 
 export interface CompileResult {
   code: string;
@@ -37,7 +42,7 @@ const isFile = (path: string) => statSync(path, { throwIfNoEntry: false })?.isFi
 /** Bun and esbuild should only claim an extensionless request if no native file wins. */
 export function resolveFloeFile(path: string): { path: string } | undefined {
   if (path.endsWith(".fl")) return { path };
-  if (extname(path) || !isFile(path + ".fl") || isFile(path)) return;
+  if (!isFile(path + ".fl") || isFile(path)) return;
   for (const extension of NATIVE_EXTENSIONS) {
     if (isFile(path + extension) || isFile(join(path, "index" + extension))) return;
   }
@@ -57,6 +62,8 @@ export async function loadModule(
   const compiler = options.compiler ?? (local ? join(local, bin) : "floe");
   const args = ["build", "--module-json"];
   if (resolveImports) args.push("--resolve-imports");
+  if (options.platform) args.push("--platform", options.platform);
+  if (options.environment !== undefined) args.push("--environment", options.environment);
   args.push(resolve(cwd, filename));
   const { stdout } = await run(compiler, args, {
     cwd, encoding: "utf8", timeout: 30_000, maxBuffer: 32 * 1024 * 1024,

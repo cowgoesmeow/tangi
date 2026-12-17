@@ -51,13 +51,9 @@ impl SourceGraph {
 
     /// Check linked implementations in memory, without changing the package
     /// specifiers that consumers of the build will load at runtime.
-    pub fn deployment(root: &Path, sources: &BTreeMap<PathBuf, String>) -> Result<Self, String> {
-        Self::deployment_configured(root, sources, None)
-    }
-
     pub fn deployment_configured(
         root: &Path,
-        sources: &BTreeMap<PathBuf, String>,
+        sources: &BTreeMap<PathBuf, impl AsRef<str>>,
         environment: Option<&crate::environment::Environment>,
     ) -> Result<Self, String> {
         let mut graph = Self {
@@ -66,7 +62,7 @@ impl SourceGraph {
             ..Self::default()
         };
         for (path, code) in sources {
-            graph.visit(&root.join(path), code, true)?;
+            graph.visit(&root.join(path), code.as_ref(), true)?;
         }
         Ok(graph)
     }

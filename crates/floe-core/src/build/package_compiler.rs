@@ -49,6 +49,7 @@ pub struct PackageCompiler {
     cache: Option<CacheStore>,
     syntax: RefCell<resolve::ResolveCache>,
     config: Result<Option<Config>, String>,
+    emit_target: Option<String>,
     resolvers: Option<RefCell<HashMap<String, TsrsResolver>>>,
 }
 
@@ -65,6 +66,7 @@ impl PackageCompiler {
                 }));
         Self {
             config: Config::load(&project_dir),
+            emit_target: None,
             project_dir,
             tsconfig_paths,
             ambient,
@@ -78,6 +80,19 @@ impl PackageCompiler {
     /// compiler on disk/config changes. Floe overlays may change freely.
     pub fn in_revision(mut self) -> Self {
         self.resolvers = Some(RefCell::default());
+        self
+    }
+
+    pub fn config(&self) -> Result<Option<&Config>, &str> {
+        self.config
+            .as_ref()
+            .map(Option::as_ref)
+            .map_err(String::as_str)
+    }
+
+    /// Keep the requested typed tree for codegen without skipping other targets.
+    pub fn with_emit_target(mut self, name: String) -> Self {
+        self.emit_target = Some(name);
         self
     }
 
@@ -339,10 +354,19 @@ impl PackageCompiler {
             Ok(Some(config)) => config,
             Err(message) => return AnalysePass::invalid(program, message.clone()),
         };
-        let targets = match config.select(path) {
+        let mut targets = match config.select(path) {
             Ok(targets) => targets,
             Err(message) => return AnalysePass::invalid(program, message),
         };
+        if let Some(name) = &self.emit_target {
+            let Some(index) = targets.iter().position(|target| target.name == *name) else {
+                return AnalysePass::invalid(
+                    program,
+                    format!("{} is unavailable in environment {name}", path.display()),
+                );
+            };
+            targets[index..].rotate_left(1);
+        }
         let Some((last, rest)) = targets.split_last() else {
             return AnalysePass::invalid(program, "no matching runtime environment".into());
         };

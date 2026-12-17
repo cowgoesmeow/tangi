@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use floe_core::build::{CompiledFile, PackageCompiler};
+use floe_core::environment::{Environment, Runtime};
 use floe_core::interop::native::Project;
 use oxc_allocator::Allocator;
 use oxc_parser::Parser;
@@ -39,6 +40,7 @@ pub(super) fn artifacts(
         return Ok(Files::new());
     }
     let mut sources = Files::new();
+    let mut originals = BTreeMap::new();
     let mut pending = BTreeSet::new();
     let mut visited = BTreeSet::new();
     for input in inputs {
@@ -48,6 +50,7 @@ pub(super) fn artifacts(
         } else {
             "ts"
         });
+        originals.insert(path.clone(), source.clone());
         ensure!(
             sources.insert(path, input.code).is_none(),
             "duplicate input {}",
@@ -78,6 +81,7 @@ pub(super) fn artifacts(
                     if compiled.has_jsx {
                         path.set_extension("tsx");
                     }
+                    originals.insert(path.clone(), file.clone());
                     sources.insert(path.clone(), compiled.code);
                 }
                 path
@@ -93,7 +97,7 @@ pub(super) fn artifacts(
     }
     let project = Project::open(cwd).map_err(anyhow::Error::msg)?;
     let mut emitted = project
-        .emit(&sources, mode == Emit::Js)
+        .emit_configured(&sources, &originals, mode == Emit::Js)
         .map_err(anyhow::Error::msg)?;
     let mut outputs = Files::new();
     for (path, code) in sources {
@@ -127,20 +131,69 @@ pub(super) fn artifacts(
     Ok(outputs)
 }
 
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+pub(super) enum Platform {
+    Client,
+    Ssr,
+    Bun,
+}
+
+pub(super) fn module_target<'a>(
+    compiler: &'a PackageCompiler,
+    file: &Path,
+    platform: Option<Platform>,
+    name: Option<&str>,
+) -> Result<Option<&'a Environment>> {
+    let Some(config) = compiler.config().map_err(|error| anyhow!("{error}"))? else {
+        ensure!(name.is_none(), "named environments require floe.jsonc");
+        return Ok(None);
+    };
+    let selected = config.select(file).map_err(anyhow::Error::msg)?;
+    let mut matches = selected.into_iter().filter(|env| {
+        name.is_none_or(|name| name == env.name)
+            && match platform {
+                Some(Platform::Client) => env.runtime == Runtime::Browser,
+                Some(Platform::Ssr) => env.runtime != Runtime::Browser,
+                Some(Platform::Bun) => env.runtime == Runtime::Bun,
+                None => true,
+            }
+    });
+    let target = matches.next().with_context(|| {
+        format!(
+            "{} is unavailable for {}{}; check floe env and floe.jsonc",
+            file.display(),
+            platform.map_or("this module", |p| match p {
+                Platform::Client => "client",
+                Platform::Ssr => "SSR",
+                Platform::Bun => "Bun",
+            }),
+            name.map_or_else(String::new, |n| format!(" environment {n}"))
+        )
+    })?;
+    ensure!(
+        matches.next().is_none(),
+        "ambiguous runtime for {}; set --environment or the Vite plugin's environments mapping",
+        file.display()
+    );
+    Ok(Some(target))
+}
+
 // Bun only dispatches extension-bearing requests to runtime plugin hooks.
 pub(super) fn bundler_imports(
     file: &Path,
     code: &mut String,
     compiler: &PackageCompiler,
+    conditions: &[String],
     resolve_imports: bool,
 ) -> Result<BTreeMap<String, PathBuf>> {
-    use floe_core::resolve::{ImportSource, classify_import, classify_source};
+    use floe_core::resolve::{ImportSource, classify_import, classify_source_for};
     let mut resolutions = BTreeMap::new();
     let dir = file.parent().context("missing module directory")?;
     rewrite(file, code, |name| {
         if !name.starts_with('.') {
-            if let Some(target) = classify_source(dir, name, compiler.paths(), Path::is_file)
-                .map_err(anyhow::Error::msg)?
+            if let Some(target) =
+                classify_source_for(dir, name, compiler.paths(), conditions, Path::is_file)
+                    .map_err(anyhow::Error::msg)?
                 && !target.to_string_lossy().ends_with(".d.ts")
             {
                 let target = target.canonicalize()?;
@@ -153,10 +206,10 @@ pub(super) fn bundler_imports(
             }
             return Ok(None);
         }
-        if Path::new(name).extension().is_none()
+        if !name.ends_with(".fl")
             && let ImportSource::Floe(path) = classify_import(dir, name, compiler.paths())
         {
-            let suffix = if path == dir.join(name).with_extension("fl") {
+            let suffix = if path == dir.join(name).with_added_extension("fl") {
                 ".fl"
             } else {
                 "/index.fl"

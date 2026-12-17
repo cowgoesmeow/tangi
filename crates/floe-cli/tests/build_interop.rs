@@ -167,6 +167,102 @@ fn fixture(files: &[(&str, &str)]) -> tempfile::TempDir {
     dir
 }
 
+fn module_request(project: &Path, file: &str, flags: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(project)
+        .args(["build", "--module-json", file])
+        .args(flags)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn bundler_disambiguates_targets_without_bypassing_other_checks() {
+    let project = fixture(&[
+        (
+            "floe.jsonc",
+            r#"{"environments":{"web":"browser","server":"es","edge":"worker"}}"#,
+        ),
+        ("shared.fl", "export let x = 1\n"),
+        ("only.web.fl", "export let x = 1\n"),
+        (
+            "unsafe.fl",
+            "export let title() -> string = { document.title }\n",
+        ),
+    ]);
+    let request = |file, flags: &[&str]| module_request(project.path(), file, flags);
+    let ambiguous = request("shared.fl", &["--platform", "ssr"]);
+    assert!(!ambiguous.status.success());
+    assert!(String::from_utf8_lossy(&ambiguous.stderr).contains("ambiguous runtime"));
+    let selected = success(request(
+        "shared.fl",
+        &["--platform", "ssr", "--environment", "server"],
+    ));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&selected).unwrap()["environment"],
+        "server"
+    );
+    for (file, flags) in [
+        ("only.web.fl", &["--platform", "ssr"][..]),
+        (
+            "shared.fl",
+            &["--platform", "client", "--environment", "server"],
+        ),
+        ("unsafe.fl", &["--platform", "client"]),
+    ] {
+        let output = request(file, flags);
+        assert!(
+            !output.status.success() && output.stdout.is_empty(),
+            "{output:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn client_and_ssr_resolve_the_same_specifier_to_different_files() {
+    let project = fixture(&[
+        (
+            "floe.jsonc",
+            r#"{"environments":{"web":"browser","server":"es"}}"#,
+        ),
+        ("shared.fl", "import \"linked\"\nexport let x = 1\n"),
+        (
+            "linked/package.json",
+            r#"{"exports":{".":{"browser":"./browser.ts","default":"./server.ts"}}}"#,
+        ),
+        ("linked/browser.ts", "export const side = 'browser';"),
+        ("linked/server.ts", "export const side = 'server';"),
+    ]);
+    let root = project.path();
+    fs::create_dir(root.join("node_modules")).unwrap();
+    std::os::unix::fs::symlink(root.join("linked"), root.join("node_modules/linked")).unwrap();
+    for (platform, expected) in [("client", "browser.ts"), ("ssr", "server.ts")] {
+        let output = success(module_request(root, "shared.fl", &["--platform", platform]));
+        let result: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(
+            result["resolutions"]["linked"],
+            root.join("linked").join(expected).to_str().unwrap()
+        );
+    }
+}
+
+#[test]
+fn bundler_reports_opaque_edges_without_corrupting_module_json() {
+    let project = fixture(&[
+        ("floe.jsonc", r#"{"runtime":"browser"}"#),
+        ("main.fl", "import \"./bridge.ts\"\nexport let x = 1\n"),
+        ("bridge.ts", "const path = './plugin.js'; import(path);"),
+    ]);
+    let result = module_request(project.path(), "main.fl", &["--platform", "client"]);
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("computed dynamic"),
+        "{result:?}"
+    );
+    let module: serde_json::Value = serde_json::from_str(&success(result)).unwrap();
+    assert!(module["code"].as_str().unwrap().contains("./bridge.ts"));
+}
+
 #[test]
 fn bundler_checks_against_hoisted_package_signatures() {
     let project = mixed_project();
@@ -250,14 +346,19 @@ fn bundler_module_tracks_transitive_edits_without_publishing() {
             .expect("module request")
     };
     let module: serde_json::Value = serde_json::from_str(&success(request("src/main.fl"))).unwrap();
-    assert_eq!(
-        module["dependencies"],
-        serde_json::json!([
-            root.join("package.json"),
-            root.join("src/leaf.fl"),
-            root.join("src/math.fl")
-        ])
-    );
+    let dependencies = module["dependencies"].as_array().unwrap();
+    for input in [
+        "package.json",
+        "src/leaf.fl",
+        "src/math.fl",
+        "floe.jsonc",
+        "src/floe.jsonc",
+    ] {
+        assert!(
+            dependencies.contains(&serde_json::json!(root.join(input))),
+            "missing {input}"
+        );
+    }
     assert!(
         module["code"]
             .as_str()
