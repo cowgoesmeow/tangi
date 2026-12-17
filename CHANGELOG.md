@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.4.0-privfloe.1`
+
+- `floe build` now accepts literal and narrowed boolean conditions in `if` expressions without TypeScript error TS2367 (#53).
+
 ### Private fork release `0.3.0-privfloe.6`
 
 - Use `floe.config.fl` with the built-in `defineConfig` helper instead of `floe.jsonc` if you prefer Floe syntax. If both files exist in the same directory, Floe uses the native file and warns that it ignored `floe.jsonc`. No application code runs during discovery.

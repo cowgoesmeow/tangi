@@ -1,6 +1,6 @@
 {
   "name": "@floeorg/rolldown-plugin",
-  "version": "0.3.0-privfloe.6",
+  "version": "0.4.0-privfloe.1",
   "description": "Rolldown and tsdown plugin for Floe - resolves and compiles .fl imports",
   "type": "module",
   "main": "dist/index.js",

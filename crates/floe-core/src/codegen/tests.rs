@@ -624,13 +624,14 @@ fn settable_type_emits_nullable() {
 // ── Match ────────────────────────────────────────────────────
 
 #[test]
-fn conditional_uses_boolean_match_codegen() {
+fn conditional_tests_the_boolean_once_without_literal_comparisons() {
     let conditional =
         emit_typed("let choose(flag: boolean) = { if flag { 1 } else if false { 2 } else { 3 } }");
-    let equivalent = emit_typed(
-        "let choose(flag: boolean) = { match flag { true -> { 1 }, false -> match false { true -> { 2 }, false -> { 3 } } } }",
-    );
-    assert_eq!(conditional, equivalent);
+    insta::assert_snapshot!(conditional, @r"
+    function choose(flag: boolean) {
+      return (flag ? (() => { return 1;  })() : (false ? (() => { return 2;  })() : (() => { return 3;  })()));
+    }
+    ");
 }
 
 #[test]
