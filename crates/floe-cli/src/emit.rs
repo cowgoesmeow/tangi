@@ -30,15 +30,18 @@ fn output_path<'a>(path: &'a Path, prefix: &Path) -> Result<&'a Path> {
     })
 }
 
-pub(super) fn artifacts(
+#[derive(Clone, Copy)]
+enum Requests {
+    All,
+    Runtime,
+}
+
+fn source_graph(
     cwd: &Path,
     inputs: Vec<CompiledFile>,
-    mode: Emit,
+    traverse: Option<Requests>,
     prefix: &Path,
-) -> Result<Files> {
-    if inputs.is_empty() {
-        return Ok(Files::new());
-    }
+) -> Result<(Files, BTreeMap<PathBuf, PathBuf>)> {
     let mut sources = Files::new();
     let mut originals = BTreeMap::new();
     let mut pending = BTreeSet::new();
@@ -58,7 +61,7 @@ pub(super) fn artifacts(
         );
         pending.insert(source);
     }
-    if mode == Emit::Js {
+    if let Some(requests) = traverse {
         while let Some(file) = pending.pop_first() {
             if !visited.insert(file.clone()) {
                 continue;
@@ -90,11 +93,32 @@ pub(super) fn artifacts(
                 rel.to_owned()
             };
             let code = sources.get_mut(&path).context("missing module body")?;
-            rewrite(&file, code, |name| {
+            rewrite(&file, code, requests, |name| {
                 deployment_target(&file, name, &mut pending)
             })?;
         }
     }
+    Ok((sources, originals))
+}
+
+/// Bun consumes TypeScript directly: reuse deployment graph compilation without
+/// constructing another TSRS project or emitting unused declarations and maps.
+pub(super) fn test_artifacts(cwd: &Path, input: CompiledFile) -> Result<Files> {
+    Ok(source_graph(cwd, vec![input], Some(Requests::Runtime), Path::new(""))?.0)
+}
+
+pub(super) fn artifacts(
+    cwd: &Path,
+    inputs: Vec<CompiledFile>,
+    mode: Emit,
+    prefix: &Path,
+) -> Result<Files> {
+    if inputs.is_empty() {
+        return Ok(Files::new());
+    }
+    // JS deployment also produces declarations, which need type-only dependencies.
+    let traverse = (mode == Emit::Js).then_some(Requests::All);
+    let (sources, originals) = source_graph(cwd, inputs, traverse, prefix)?;
     let project = Project::open(cwd).map_err(anyhow::Error::msg)?;
     let mut emitted = project
         .emit_configured(&sources, &originals, mode == Emit::Js)
@@ -194,7 +218,7 @@ pub(super) fn bundler_imports(
     use floe_core::resolve::{ImportSource, classify_import, classify_source_for};
     let mut resolutions = BTreeMap::new();
     let dir = file.parent().context("missing module directory")?;
-    rewrite(file, code, |name| {
+    rewrite(file, code, Requests::All, |name| {
         if !name.starts_with('.') {
             if let Some(target) =
                 classify_source_for(dir, name, compiler.paths(), conditions, Path::is_file)
@@ -231,6 +255,7 @@ pub(super) fn bundler_imports(
 fn rewrite(
     file: &Path,
     code: &mut String,
+    requests: Requests,
     mut target: impl FnMut(&str) -> Result<Option<String>>,
 ) -> Result<()> {
     let arena = Allocator::default();
@@ -251,9 +276,11 @@ fn rewrite(
         }
         Ok(())
     };
-    for (name, requests) in &parsed.module_record.requested_modules {
-        for import in requests {
-            request(name.as_str(), import.span)?;
+    for (name, imports) in &parsed.module_record.requested_modules {
+        for import in imports {
+            if matches!(requests, Requests::All) || !import.is_type {
+                request(name.as_str(), import.span)?;
+            }
         }
     }
     for import in &parsed.module_record.dynamic_imports {

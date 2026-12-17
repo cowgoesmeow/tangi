@@ -489,6 +489,27 @@ fn explicit_root_is_relative_to_invocation_not_the_nearest_package() {
 }
 
 #[test]
+fn single_file_js_build_keeps_type_only_declaration_dependencies() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(root, "types.fl", "export type Shape = { width: number }\n");
+    put(
+        root,
+        "main.fl",
+        "import { Shape } from \"./types\"\nexport let identity(value: Shape) -> Shape = { value }\n",
+    );
+    success(
+        root,
+        &["build", "main.fl", "--emit", "js", "--out-dir", "dist"],
+    );
+    let types = fs::read_to_string(root.join("dist/types.d.ts")).unwrap();
+    assert!(types.contains("width"), "{types}");
+    let main = fs::read_to_string(root.join("dist/main.d.ts")).unwrap();
+    assert!(main.contains("./types.js"), "{main}");
+}
+
+#[test]
 fn js_transitive_graph_escape_preserves_output_and_recovers_with_a_wider_root() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
