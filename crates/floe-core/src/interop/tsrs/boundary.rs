@@ -36,6 +36,7 @@ struct Plan<'a> {
     jsx: Vec<(Range<usize>, Span)>,
     calls: Vec<Call<'a>>,
     nested: HashMap<ExprId, usize>,
+    bound_arguments: Vec<usize>,
     reads: FieldReads<'a>,
 }
 
@@ -288,13 +289,10 @@ impl<'a> Plan<'a> {
             let adapt = !generic && needs_present && !opaque;
             let offset = self.source.len();
             if adapt {
-                // Preserve bound schema builders; ordinary values still need
-                // nullable adaptation, including nested record fields.
-                self.source.push_str(if self.reads.source(arg) != arg.id {
-                    "$bound("
-                } else {
-                    "$out("
-                });
+                if self.reads.source(arg) != arg.id {
+                    self.bound_arguments.push(offset);
+                }
+                self.source.push_str("$out(");
             }
             render(
                 &mut self.source,
@@ -360,12 +358,6 @@ impl<'a> Plan<'a> {
         self.source
             .push_str("type FloeOption<T> = T | null | undefined;\n");
         self.source.push_str("type $Present<T> = T extends null | undefined ? never : T extends (...args: never[]) => unknown ? T : T extends object ? { [K in keyof T]: $Present<T[K]> } : T;\ndeclare function $out<T>(value: T): $Present<T>;\n");
-        self.source.push_str(
-            "type $Bound<T> = T extends readonly unknown[] ? $Present<T>
-                : T extends object ? Extract<T[keyof T], (...args: never[]) => unknown> extends never ? $Present<T> : T
-                : $Present<T>;
-             declare function $bound<T>(value: T): $Bound<T>;\n",
-        );
         let mut bindings: Vec<_> = imports.keys().copied().collect();
         self.declare_locals(program, &mut bindings)?;
         for item in &program.items {
@@ -403,10 +395,12 @@ impl<'a> Plan<'a> {
     fn attempt<T>(&mut self, render: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
         let start = self.source.len();
         let regions = self.regions.len();
+        let bound = self.bound_arguments.len();
         let result = render(self);
         if result.is_none() {
             self.source.truncate(start);
             self.regions.truncate(regions);
+            self.bound_arguments.truncate(bound);
             self.nested.retain(|_, end| *end <= start);
         }
         result
@@ -659,10 +653,27 @@ impl<'a> Plan<'a> {
     ) -> Result<(), (Span, String)> {
         let fallback = self.calls[0].span;
         let file = dir.join(".floe-foreign.ts");
-        let snapshot = Project::acquire(native, root)
-            .map_err(|e| (fallback, e))?
+        let project = Project::acquire(native, root).map_err(|e| (fallback, e))?;
+        let snapshot = project
             .snapshot(&file, &self.source)
             .map_err(|e| (fallback, e))?;
+        // Only nominal results cross the boundary unchanged. Structural
+        // records (even those with methods) still need nullable adaptation.
+        // Keep byte offsets stable for call signatures and source diagnostics.
+        let mut adjusted = None;
+        for &offset in &self.bound_arguments {
+            let ty = snapshot.type_at(offset + "$out(".len());
+            if matches!(ty.and_then(|t| t.project()), Ok(TsType::Named(_))) {
+                let source = adjusted.get_or_insert_with(|| self.source.clone());
+                source.replace_range(offset..offset + "$out".len(), "    ");
+            }
+        }
+        let snapshot = if let Some(source) = &adjusted {
+            project.snapshot(&file, source)
+        } else {
+            Ok(snapshot)
+        }
+        .map_err(|e| (fallback, e))?;
         result.queried = true;
         for problem in snapshot.diagnostics().map_err(|e| (fallback, e))? {
             let span = self.origin(problem.start).unwrap_or(fallback);
