@@ -367,6 +367,41 @@ struct Inputs {
     in_flight: HashMap<u64, HashSet<PathBuf>>,
 }
 
+impl Inputs {
+    fn current(&self, uri: &Url, input: &Input) -> bool {
+        self.open
+            .get(uri)
+            .is_some_and(|current| Arc::ptr_eq(&current.source, &input.source))
+    }
+
+    fn dependencies_changed(
+        &self,
+        document: &Document,
+        overlays: &HashMap<Url, Arc<str>>,
+        changed: &HashSet<PathBuf>,
+    ) -> bool {
+        document.dep_paths.iter().any(|path| {
+            if changed.contains(path) {
+                return true;
+            }
+            let Ok(uri) = Url::from_file_path(path) else {
+                return false;
+            };
+            match (overlays.get(&uri), self.open.get(&uri)) {
+                (Some(old), Some(current)) => !Arc::ptr_eq(old, &current.source),
+                (None, None) => false,
+                _ => true,
+            }
+        })
+    }
+}
+
+impl Project {
+    fn epoch(&self) -> u64 {
+        self.epoch.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 /// The Floe Language Server.
 pub struct FloeLsp {
     client: Client,
@@ -698,21 +733,14 @@ impl FloeLsp {
             let watching = self.projects.lock().await.watching;
             let (epoch, analysis, overlays) = {
                 let mut inputs = self.inputs.lock().await;
-                if !inputs
-                    .open
-                    .get(&uri)
-                    .is_some_and(|current| Arc::ptr_eq(&current.source, &input.source))
-                {
+                if !inputs.current(&uri, &input) {
                     return;
                 }
                 let analysis = inputs.next_analysis;
                 inputs.next_analysis += 1;
                 inputs.in_flight.insert(analysis, HashSet::new());
                 (
-                    input
-                        .project
-                        .epoch
-                        .load(std::sync::atomic::Ordering::Relaxed),
+                    input.project.epoch(),
                     analysis,
                     inputs
                         .open
@@ -755,33 +783,11 @@ impl FloeLsp {
                 .in_flight
                 .remove(&analysis)
                 .expect("registered analysis");
-            if !inputs
-                .open
-                .get(&uri)
-                .is_some_and(|current| Arc::ptr_eq(&current.source, &input.source))
-            {
+            if !inputs.current(&uri, &input) {
                 return;
             }
-            let dependency_changed = document.dep_paths.iter().any(|path| {
-                if changed.contains(path) {
-                    return true;
-                }
-                let Ok(uri) = Url::from_file_path(path) else {
-                    return false;
-                };
-                match (overlays.get(&uri), inputs.open.get(&uri)) {
-                    (Some(old), Some(current)) => !Arc::ptr_eq(old, &current.source),
-                    (None, None) => false,
-                    _ => true,
-                }
-            });
-            if dependency_changed
-                || epoch
-                    != input
-                        .project
-                        .epoch
-                        .load(std::sync::atomic::Ordering::Relaxed)
-            {
+            let dependency_changed = inputs.dependencies_changed(&document, &overlays, &changed);
+            if dependency_changed || epoch != input.project.epoch() {
                 if dependency_changed {
                     input
                         .project

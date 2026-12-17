@@ -198,28 +198,7 @@ fn main() -> Result<()> {
         } => {
             if module_json {
                 if module_session {
-                    use std::io::{BufRead, Write};
-                    for line in std::io::stdin().lock().lines() {
-                        let response = (|| -> Result<serde_json::Value> {
-                            let path: PathBuf = serde_json::from_str(&line?)?;
-                            module_result(
-                                &path,
-                                resolve_imports,
-                                platform,
-                                environment.as_deref(),
-                                true,
-                            )
-                        })();
-                        let response = match response {
-                            Ok(value) => serde_json::json!({ "result": value }),
-                            Err(error) => serde_json::json!({ "error": format!("{error:#}") }),
-                        };
-                        let mut stdout = std::io::stdout().lock();
-                        serde_json::to_writer(&mut stdout, &response)?;
-                        writeln!(stdout)?;
-                        stdout.flush()?;
-                    }
-                    return Ok(());
+                    return cmd_module_session(resolve_imports, platform, environment.as_deref());
                 }
                 return cmd_module(
                     path.as_deref().context("--module-json requires a file")?,
@@ -305,6 +284,30 @@ fn check_output(path: &Path, output: CompiledFile) -> Result<CompiledFile> {
 }
 
 // ── Build (file -> stdout) ────────────────────────────────────────
+
+fn cmd_module_session(
+    resolve_imports: bool,
+    platform: Option<emit::Platform>,
+    environment: Option<&str>,
+) -> Result<()> {
+    use std::io::{BufRead, Write};
+
+    let mut stdout = std::io::stdout().lock();
+    for line in std::io::stdin().lock().lines() {
+        let line = line?;
+        let result = serde_json::from_str::<PathBuf>(&line)
+            .map_err(anyhow::Error::from)
+            .and_then(|path| module_result(&path, resolve_imports, platform, environment, true));
+        let response = match result {
+            Ok(value) => serde_json::json!({ "result": value }),
+            Err(error) => serde_json::json!({ "error": format!("{error:#}") }),
+        };
+        serde_json::to_writer(&mut stdout, &response)?;
+        writeln!(stdout)?;
+        stdout.flush()?;
+    }
+    Ok(())
+}
 
 fn cmd_module(
     path: &Path,
