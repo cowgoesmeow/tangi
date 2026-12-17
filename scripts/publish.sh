@@ -30,5 +30,5 @@ gh api "repos/$source_repo/tarball/refs/tags/$tag" | tar -xz --strip-components=
 cd "$work/source/dist/release"
 sha256sum -c SHA256SUMS
 gh release create "$tag" -R "$public_repo" --target main --title "Floe $version" \
-  --notes "Independent fork of https://github.com/floeorg/floe. Linux x64 and ARM64 (glibc), Windows x64, and macOS Apple Silicon and Intel. Verify your archive against SHA256SUMS. macOS builds are not notarized." \
+  --notes "Independent fork of https://github.com/floeorg/floe. Linux x64 and ARM64 (glibc) and Windows x64. Verify your archive against SHA256SUMS." \
   floe-*.tar.gz floe-*.zip SHA256SUMS

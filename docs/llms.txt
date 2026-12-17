@@ -22,6 +22,7 @@ export let greet(name: string) -> string = {
     `Hello, ${name}!`
 }
 
+// Each ${...} takes exactly one Floe expression. Use \${name} for literal ${name}.
 // Tagged template literals — pass through to TS unchanged so npm libraries
 // like Drizzle, styled-components, and graphql-tag work out of the box
 let query = sql`select * from users where id = ${id}`
@@ -1129,6 +1130,8 @@ This is not a guarantee of transitive import-chain or bundle safety.
 
 ## CLI Commands
 
+Pin the fork CLI with `mise use github:cowgoesmeow/floe-releases@0.4.0-privfloe.2` (published example). Verify with `mise exec -- floe --version`. Use Linux x64/ARM64 glibc or Windows x64.
+
 ```bash
 floe doctor                  # read-only roots, workspace membership, integration hints and import checks
 # Omit the path for build/check/watch/check --watch/test: nearest package.json > tsconfig directory > cwd.
@@ -1143,12 +1146,12 @@ floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/
 floe build src/ --backend oxc  # explicit spelling of the sole default TS/TSX target
 floe build --module-json src/main.fl  # checked TS/TSX + inline map and dependency paths, no writes
 floe build --module-json --platform ssr --environment server src/main.fl
-floe check src/              # type-check without generating output
+floe check src/              # no output files; warnings go to stderr, only errors fail
 floe check src/ --watch      # continuous diagnostics; no artifacts or disk cache
 floe fmt                     # same package boundaries as pathless check
 floe fmt src/                # preserves comments; editor formatting requires stable, token-preserving output
-floe fmt --check src/        # check formatting without modifying (CI)
-floe test src/               # run inline test blocks
+floe fmt --check src/        # no writes; fails on unformatted or skipped files
+floe test src/               # Bun; local imports; parse, compilation and assertion failures exit nonzero
 floe watch src/              # rebuild scope on source, config, declaration or Bun lock changes
 floe watch src/ --emit js --out-dir dist/  # ESM, .d.ts and maps; preserve last good build on errors
 floe init [path]             # standalone app; bun install, bun run test, bun run start

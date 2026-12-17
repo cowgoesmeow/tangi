@@ -9,11 +9,11 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.4.0-privfloe.2.tgz
+bun add -d ./linux-x64/cli-0.4.0-privfloe.3.tgz
 bunx --no-install floe --version
 ```
 
-The fork version in this checkout is `0.4.0-privfloe.2`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The fork version in this checkout is `0.4.0-privfloe.3`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
@@ -32,14 +32,10 @@ cross-build output under `target/kiri` and in its image store.
 | Linux x64 (glibc) | `floe-linux-x64.tar.gz` | Native distribution tests |
 | Linux ARM64 (glibc) | `floe-linux-arm64.tar.gz` | QEMU |
 | Windows x64 | `floe-windows-x64.zip` | Wine |
-| macOS 11+ Apple Silicon | `floe-darwin-arm64.tar.gz` | Mach-O and signature load command |
-| macOS 11+ Intel | `floe-darwin-x64.tar.gz` | Mach-O |
 
 Verify the archive against `SHA256SUMS`, extract it, and put `floe`
-(`floe.exe` on Windows) on `PATH`. The macOS binaries are not notarized.
-The pinned cargo-zigbuild image includes the macOS SDK; review its terms
-before use. Test downloaded builds on native machines before relying on
-them, especially for Gatekeeper, filesystem watching and editor integration.
+(`floe.exe` on Windows) on `PATH`. Test filesystem watching and editor
+integration on the target machine before relying on them.
 
 ## Commands
 
@@ -136,7 +132,7 @@ floe check src/main.fl
 floe check src/ --watch
 ```
 
-`floe check` exits non-zero when any file reported an error, and zero when the files hold only warnings.
+`floe check`, `floe doctor`, `floe build` and `floe test` print compiler warnings to stderr even when there are no errors. Warnings alone do not fail the command.
 
 With `--watch`, the process stays alive after errors and rechecks the whole scope on edits, including linked workspace dependencies. It writes neither build artifacts nor the on-disk check cache.
 
@@ -147,9 +143,12 @@ Format `.fl` files in place. Without a path, use the same package source and nes
 ```bash
 floe fmt src/
 floe fmt src/main.fl
+floe fmt --check src/
 ```
 
 `floe fmt` keeps comments with their code. It skips files that fail to parse or would lose comments. Editors can request formatting through the language server. The server offers an edit only when formatting is stable and changes nothing except whitespace and optional trailing commas. Format on save is an editor preference.
+
+`--check` writes nothing and exits nonzero if any file needs formatting or had to be skipped. The summary counts both cases.
 
 The formatter enforces a canonical style. Notable conventions:
 - Blank line before the final expression in multi-statement blocks (visually separates the return value)
@@ -158,7 +157,7 @@ The formatter enforces a canonical style. Notable conventions:
 
 ### `floe test`
 
-Run inline test blocks.
+Run inline test blocks with Bun. Local imports resolve from the original module. A parse error in the selected sources, a compilation error or a failed assertion makes the command exit nonzero, even when other tests pass.
 
 ```bash
 floe test src/

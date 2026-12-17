@@ -633,7 +633,7 @@ impl<'a> TypeScriptGenerator<'a> {
                     let escaped = escape_string(&expr_str);
                     inner.push(pretty::line());
                     inner.push(pretty::str(format!(
-                        "try {{ if (!({expr_str})) {{ __failed++; console.error(`  FAIL: {escaped}`); }} else {{ __passed++; }} }} catch (e) {{ __failed++; console.error(`  FAIL: {escaped}`, e); }}"
+                        "try {{ if (!({expr_str})) {{ __failed++; console.error(\"  FAIL: {escaped}\"); }} else {{ __passed++; }} }} catch (e) {{ __failed++; console.error(\"  FAIL: {escaped}\", e); }}"
                     )));
                 }
                 TestStatement::Let(decl) => {
@@ -649,7 +649,7 @@ impl<'a> TypeScriptGenerator<'a> {
         }
 
         inner.push(pretty::line());
-        inner.push(pretty::str("if (__failed > 0) { console.error(`FAIL ${__testName}: ${__passed} passed, ${__failed} failed`); process.exitCode = 1; }"));
+        inner.push(pretty::str("if (__failed > 0) { console.error(`FAIL ${__testName}: ${__passed} passed, ${__failed} failed`); (globalThis as unknown as { process: { exitCode: number } }).process.exitCode = 1; }"));
         inner.push(pretty::line());
         inner.push(pretty::str(
             "else { console.log(`PASS ${__testName}: ${__passed} passed`); }",

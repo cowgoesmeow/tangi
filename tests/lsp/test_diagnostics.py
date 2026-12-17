@@ -11,6 +11,7 @@ from . import fixtures as F
 
 VALID_SOURCES = [
     ("user Ok constructor", "type Left = Ok(number, number) | Missing\nexport let pair() -> Left = { Ok(3, 5) }"),
+    ("contextual name in template", "let type = 5\nexport let text = `${type}`\n"),
     ("simple", F.SIMPLE),
     ("types + unions", F.TYPES),
     ("pipes", F.PIPES),
@@ -69,6 +70,14 @@ def test_valid_file_no_errors(lsp, name, source):
 
 
 # ── Error detection ──────────────────────────────────────────────
+
+
+def test_nested_interpolation_reports_the_original_line(lsp):
+    result = open_doc(lsp, URI, "let text = `first\n${`nested ${1 +}`}`\n")
+    assert result.errors
+    for error in result.errors:
+        start = error["range"]["start"]
+        assert start["line"] == 1 and 12 <= start["character"] <= 15, error
 
 
 @pytest.mark.parametrize("value", ["Some(None)", "Value(Clear)"])
