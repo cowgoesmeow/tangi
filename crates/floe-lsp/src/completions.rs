@@ -23,8 +23,8 @@ const EVENT_HANDLERS: &[&str] = &[
 ];
 
 use super::completion::{
-    dot_access_completions, identifier_before_dot, import_path_completions, is_in_comment,
-    is_in_import_string, is_in_string_literal, is_pipe_context, resolve_piped_type,
+    dot_access_completions, identifier_before_dot, is_in_comment, is_in_string_literal,
+    is_pipe_context, paths, resolve_piped_type,
 };
 use super::index::{SymbolIndex, VariantShapeHint, symbol_kind_to_completion};
 use super::stdlib_hover;
@@ -53,8 +53,7 @@ impl FloeLsp {
         }
 
         // ── Import path completions ─────────────────────────────
-        if is_in_import_string(&doc.content, offset) {
-            let items = import_path_completions(&uri, &doc.content, offset);
+        if let Some(items) = paths::completions(&uri, &doc.content, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
 
@@ -63,16 +62,32 @@ impl FloeLsp {
             return Ok(Some(CompletionResponse::Array(Vec::new())));
         }
 
+        // Avoid opening a global menu on every ordinary space or division.
+        let trigger = params
+            .context
+            .as_ref()
+            .and_then(|c| c.trigger_character.as_deref());
+        if matches!(trigger, Some("/" | "\""))
+            || (trigger == Some(" ")
+                && !is_in_jsx_tag(&doc.content, offset)
+                && !is_pipe_context(&doc.content, offset))
+        {
+            return Ok(None);
+        }
+
         let registry = StdlibRegistry::new();
 
         // ── Dot-access field completions ────────────────────────
         if let Some(obj_name) = identifier_before_dot(&doc.content, offset)
             && !registry.is_module(obj_name)
         {
-            let items =
+            let mut items =
                 dot_access_completions(obj_name, &prefix, &doc.type_map, &doc.index, |name| {
                     doc.foreign.get(name).map(|s| &s.ts_type)
                 });
+            if items.is_empty() {
+                items = lambda_event_completions(&doc.content, offset, &prefix).unwrap_or_default();
+            }
             // Always return here — never fall through to global completions in dot context.
             // If we can't resolve fields, returning empty is better than dumping every symbol.
             return Ok(Some(CompletionResponse::Array(items)));
@@ -104,15 +119,13 @@ impl FloeLsp {
                         }
                     })
                     .collect();
-                if !items.is_empty() {
-                    return Ok(Some(CompletionResponse::Array(items)));
-                }
+                return Ok(Some(CompletionResponse::Array(items)));
             }
         }
 
         // ── Pipe-aware completions ──────────────────────────────
         if is_pipe_context(&doc.content, offset) {
-            let piped_type = resolve_piped_type(&doc.content, offset, &doc.type_map);
+            let piped_type = resolve_piped_type(&doc.content, offset - prefix.len(), &doc.type_map);
             let items = self.pipe_completions(&docs, &uri, &prefix, piped_type.as_deref());
             return Ok(Some(CompletionResponse::Array(items)));
         }
@@ -189,7 +202,7 @@ impl FloeLsp {
             .ok()
             .and_then(|path| path.parent().map(std::path::Path::to_path_buf));
         for (other_uri, other_doc) in docs.iter() {
-            if other_uri == &uri {
+            if other_uri == &uri || other_uri.path().ends_with("/floe.config.fl") {
                 continue;
             }
             let Ok(path) = other_uri.to_file_path() else {
@@ -209,6 +222,21 @@ impl FloeLsp {
                 if name.starts_with(&prefix) && seen.insert(name.clone()) {
                     items.push(workspace::import_item(name, kind, &specifier));
                 }
+            }
+        }
+
+        for module in registry
+            .all_functions()
+            .iter()
+            .map(|function| function.module)
+        {
+            if module.starts_with(&prefix) && !seen.contains(module) {
+                seen.insert(module.to_owned());
+                items.push(CompletionItem {
+                    label: module.to_string(),
+                    kind: Some(CompletionItemKind::MODULE),
+                    ..Default::default()
+                });
             }
         }
 
@@ -378,23 +406,48 @@ fn find_variants_for_expr(
 /// Detect if cursor is inside a JSX opening tag (e.g., `<button on|`).
 pub(super) fn is_in_jsx_tag(source: &str, offset: usize) -> bool {
     let before = &source[..offset];
-
-    // Scan backwards for `<` that isn't closed by `>`
-    let mut angle_depth: i32 = 0;
-    for ch in before.chars().rev() {
-        match ch {
-            '>' => angle_depth += 1,
-            '<' => {
-                if angle_depth == 0 {
-                    // Found an unclosed `<` — we're inside a tag
-                    return true;
-                }
-                angle_depth -= 1;
+    let Some(start) = before.rfind('<') else {
+        return false;
+    };
+    let tag = &before[start + 1..];
+    let Some(first) = tag.chars().next() else {
+        return false;
+    };
+    if !first.is_alphabetic() {
+        return false;
+    }
+    let name_end = tag.find(|c: char| !c.is_alphanumeric() && c != '_' && c != '.');
+    let Some(name_end) = name_end else {
+        return false;
+    };
+    if !tag[name_end..].starts_with(char::is_whitespace) {
+        return false;
+    }
+    let mut braces = 0usize;
+    let mut quote = None;
+    let mut escaped = false;
+    for ch in tag[name_end..].chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if let Some(delimiter) = quote {
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == delimiter {
+                quote = None;
             }
+            continue;
+        }
+        match ch {
+            '"' | '\'' | '`' => quote = Some(ch),
+            '{' => braces += 1,
+            '}' => braces = braces.saturating_sub(1),
+            '>' if braces == 0 => return false,
             _ => {}
         }
     }
-    false
+    braces == 0 && quote.is_none()
 }
 
 /// Generate JSX attribute completion items.
@@ -478,10 +531,11 @@ fn typed_jsx_attributes(
             .iter()
             .filter(|(name, _)| {
                 name.starts_with(prefix)
-                    && !tag
-                        .split_whitespace()
-                        .skip(1)
-                        .any(|attribute| attribute.split('=').next() == Some(name.as_str()))
+                    && !tag.split_whitespace().skip(1).any(|attribute| {
+                        attribute
+                            .split_once('=')
+                            .is_some_and(|(present, _)| present == name)
+                    })
             })
             .map(|(name, ty)| CompletionItem {
                 label: name.clone(),
