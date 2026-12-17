@@ -47,14 +47,21 @@ impl Watch {
 
     fn until(&self, marker: &str) {
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let mut observed = Vec::new();
         loop {
             let line = self
                 .lines
                 .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
-                .expect("watch did not reach completion before deadline");
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "watch did not reach {marker:?}: {error}; stdout: {observed:?}; stderr: {}",
+                        std::fs::read_to_string(self.stderr.path()).unwrap()
+                    )
+                });
             if line.contains(marker) {
                 return;
             }
+            observed.push(line);
         }
     }
 
@@ -532,6 +539,16 @@ fn js_watch_transitive_root_escape_keeps_last_output_and_recovers() {
         "import { value as shared } from \"../shared/value\"\nexport let value() -> number = { shared() }\n",
     )
     .unwrap();
+    let clean = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root)
+        .args(["build", "src", "--emit", "js", "--out-dir", "clean"])
+        .output()
+        .unwrap();
+    assert!(
+        !clean.status.success(),
+        "clean unexpectedly succeeded: {}",
+        String::from_utf8_lossy(&clean.stderr)
+    );
     watch.until("watch build failed");
     assert_eq!(fs::read(&output).unwrap(), before);
     assert!(!root.join(".floe/shared/value.js").exists());
@@ -571,5 +588,34 @@ fn js_single_file_watch_respects_explicit_root_for_edits_and_deletion() {
         assert!(!output.exists());
         assert!(!output.with_extension("d.ts").exists());
         assert!(!output.with_extension("js.map").exists());
+    }
+}
+
+#[test]
+fn cached_build_and_check_modules_repeat_their_warnings() {
+    for args in [vec!["watch", "src"], vec!["check", "src", "--watch"]] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("src")).unwrap();
+        std::fs::write(root.join("package.json"), "{}").unwrap();
+        std::fs::write(
+            root.join("src/warnings.fl"),
+            "let unused = 1\nexport let value = 2\n",
+        )
+        .unwrap();
+        let other = root.join("src/other.fl");
+        std::fs::write(&other, "export let other = 1\n").unwrap();
+        let watch = Watch::with_args(root, &args);
+        let initial = std::fs::read_to_string(watch.stderr.path()).unwrap();
+        assert!(!initial.is_empty(), "fixture must produce a warning");
+        std::fs::write(&other, "export let other = 2\n").unwrap();
+        watch.until(if args[0] == "watch" {
+            "watch build complete"
+        } else {
+            "watch check complete"
+        });
+        let repeated = std::fs::read_to_string(watch.stderr.path()).unwrap();
+        assert!(repeated.starts_with(&initial));
+        assert!(repeated[initial.len()..].contains(&initial), "{repeated}");
     }
 }
