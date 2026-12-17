@@ -1465,6 +1465,7 @@ export let read(input: string) -> string = {
     let module = compiler
         .analyse_parsed(
             &dir.path().join("main.fl"),
+            source,
             Parser::new(source).parse_program().unwrap(),
             |_| None,
         )
@@ -1502,6 +1503,21 @@ fn fingerprint_moves_when_tsconfig_content_changes() {
     .expect("rewrite tsconfig");
 
     // The rewrite keeps the byte count, so a length check alone misses it.
+    assert_ne!(before, AmbientFingerprint::read(dir.path()));
+}
+
+#[test]
+fn inherited_ambient_changes_invalidate_live_projects() {
+    let dir = ambient_project();
+    std::fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"extends":"./base.json"}"#,
+    )
+    .unwrap();
+    let base = dir.path().join("base.json");
+    std::fs::write(&base, r#"{"compilerOptions":{"lib":["es5"]}}"#).unwrap();
+    let before = AmbientFingerprint::read(dir.path());
+    std::fs::write(base, r#"{"compilerOptions":{"lib":["dom"]}}"#).unwrap();
     assert_ne!(before, AmbientFingerprint::read(dir.path()));
 }
 

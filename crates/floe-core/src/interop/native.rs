@@ -2,6 +2,7 @@
 //! No TSRS object ID escapes the snapshot that allocated it.
 mod emit;
 mod exports;
+mod globals;
 mod projection;
 mod source_graph;
 
@@ -88,7 +89,12 @@ impl Project {
             .map_err(|e| format!("{}: {e}", root.display()))?;
         let options = SessionOptions::new(
             root.to_str().ok_or("non-UTF8 project root")?.into(),
-            bundled::lib_path(),
+            root.ancestors()
+                .map(|dir| dir.join("node_modules/typescript/lib"))
+                // TypeScript 7 also ships a launcher-only lib/ directory.
+                .find(|dir| dir.join("lib.es5.d.ts").is_file())
+                .and_then(|dir| dir.into_os_string().into_string().ok())
+                .unwrap_or_else(bundled::lib_path),
             Arc::new(bundled::wrap_fs(osvfs::fs())),
             false,
         );
@@ -145,8 +151,14 @@ impl Project {
             });
             let mut config = json!({"files":[file],"include":[]});
             config["compilerOptions"] = options;
-            if self.root.join("tsconfig.json").is_file() {
-                config["extends"] = json!("./tsconfig.json");
+            // TSRS defaults to no automatic @types. Floe discovers visible
+            // packages unless the project (including its bases) sets `types`.
+            if crate::resolve::with_compiler_options(&self.root, |options| options.types.is_none())?
+            {
+                config["compilerOptions"]["types"] = json!(["*"]);
+            }
+            if let Some(path) = crate::resolve::find_tsconfig_from(&self.root) {
+                config["extends"] = json!(path);
             } else {
                 config["compilerOptions"]["module"] = json!("esnext");
                 config["compilerOptions"]["moduleResolution"] = json!("bundler");
@@ -509,7 +521,7 @@ mod tests {
             let file = dir.path().join("probe.ts");
             let snapshot = project.snapshot(&file, source).unwrap();
             snapshot
-                .exports(&mut Default::default())
+                .exports(&mut Default::default(), |name| panic!("unresolved {name}"))
                 .unwrap()
                 .remove(0)
                 .ts_type

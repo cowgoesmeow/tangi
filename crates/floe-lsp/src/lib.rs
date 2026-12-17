@@ -386,54 +386,28 @@ impl InstallStamp {
 
 /// Identity of the files that an ambient cache entry was built from.
 ///
-/// `load_ambient_types` reads the tsconfig, then the TypeScript lib files
-/// that `compilerOptions.lib` names, then the `@types/*` packages. This
-/// fingerprint tracks both sources: the tsconfig by content, and the
-/// installed packages by their install stamp. Any move retires the entry.
-///
-/// Two holes stay. A TypeScript upgrade that rewrites the lib files in
-/// place moves no path this reads, unless the package manager also
-/// rewrites its lockfile, which npm and pnpm both do. And a tsconfig that
-/// pulls its `lib` list from an `extends` base does not react to an edit
-/// of that base, because the loader itself never reads `extends` (#1467).
+/// Include inherited configs, manifest and workspace lockfile contents.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct AmbientFingerprint {
-    /// The tsconfig the project resolves to, or `None` when it has none.
-    tsconfig_path: Option<PathBuf>,
-    /// Hash of that file's bytes, or `None` when the read failed.
-    tsconfig_hash: Option<u64>,
+    inputs: Vec<(PathBuf, Option<u64>)>,
     /// Stamp of the installed packages under `node_modules`.
     install: InstallStamp,
-    /// Bun writes its lockfile at the workspace root, outside node_modules.
-    bun_lock: Option<u64>,
-    package: Option<u64>,
 }
 
 impl AmbientFingerprint {
-    /// Read the current fingerprint for `project_dir`. The tsconfig is
-    /// small, so hashing it costs far less than the ambient load it
-    /// guards, and the install stamp adds one `stat` per candidate it
-    /// tries. The whole read measures 8.3 microseconds on this repo,
-    /// against about 945 ms for the load it guards.
     fn read(project_dir: &Path) -> Self {
-        let tsconfig_path = floe_core::resolve::find_tsconfig_from(project_dir);
-        let tsconfig_hash = tsconfig_path
-            .as_ref()
-            .and_then(|p| std::fs::read(p).ok())
-            .map(|bytes| floe_core::build::ModuleInterface::fingerprint(&bytes));
-
-        Self {
-            tsconfig_path,
-            tsconfig_hash,
-            install: InstallStamp::read(project_dir),
-            bun_lock: project_dir.ancestors().find_map(|dir| {
-                std::fs::read(dir.join("bun.lock"))
+        let inputs = floe_core::resolve::project_inputs(project_dir)
+            .into_iter()
+            .map(|path| {
+                let hash = std::fs::read(&path)
                     .ok()
-                    .map(|bytes| floe_core::build::ModuleInterface::fingerprint(&bytes))
-            }),
-            package: std::fs::read(project_dir.join("package.json"))
-                .ok()
-                .map(|bytes| floe_core::build::ModuleInterface::fingerprint(&bytes)),
+                    .map(|bytes| floe_core::build::ModuleInterface::fingerprint(&bytes));
+                (path, hash)
+            })
+            .collect();
+        Self {
+            inputs,
+            install: InstallStamp::read(project_dir),
         }
     }
 }
@@ -536,7 +510,7 @@ impl FloeLsp {
             project = Some(root.clone());
             if full_parse_ok {
                 let documents = self.documents.read().await;
-                let pass = compiler.analyse_parsed(&path, program, |path| {
+                let pass = compiler.analyse_parsed(&path, &source, program, |path| {
                     documents
                         .get(&Url::from_file_path(path).ok()?)
                         .map(|d| d.content.as_str())
@@ -544,7 +518,7 @@ impl FloeLsp {
                 context = Some((root, dir, compiler.paths()));
                 (pass.analysed, pass.dep_paths)
             } else {
-                (compiler.analyse_partial(program), HashSet::new())
+                (compiler.analyse_partial(&source, program), HashSet::new())
             }
         } else {
             (

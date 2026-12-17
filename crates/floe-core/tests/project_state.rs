@@ -8,6 +8,37 @@ const MAIN: &str = "import { value } from \"./dep\"\nexport let run() -> number 
 const NUMBER: &str = "export let value() -> number = { 1 }\n";
 const STRING: &str = "export let value() -> string = { \"x\" }\n";
 
+#[cfg(feature = "native")]
+#[test]
+fn launcher_only_typescript_does_not_hide_bundled_libraries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir_all(root.join("node_modules/typescript/lib")).unwrap();
+    fs::write(
+        root.join("base.json"),
+        r#"{"compilerOptions":{"lib":["es2022"],"types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("tsconfig.json"), r#"{"extends":"./base.json"}"#).unwrap();
+    fs::write(
+        root.join("sdk.ts"),
+        "export const data: Pick<{name:string}, 'name'> = {name:'a'};",
+    )
+    .unwrap();
+    let compiler = PackageCompiler::new(root.into()).in_revision();
+    let file = root.join("main.fl");
+    let diagnostics = compiler.check_file(
+        &file,
+        "import trusted { data } from \"./sdk\"\nexport let label() -> string = { data.name }",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let errors = compiler.check_file(&file, "export let title() -> string = { document.title }");
+    assert!(
+        errors.iter().any(|d| d.message.contains("document")),
+        "{errors:?}"
+    );
+}
+
 #[test]
 fn cached_checks_and_emission_agree_with_clean_edits() {
     let tmp = tempfile::tempdir().unwrap();
@@ -233,7 +264,7 @@ fn profile_revision() {
             let t = Instant::now();
             let program = Parser::new(&text).parse_program().unwrap();
             let parsed = t.elapsed();
-            let pass = project.analyse_parsed(&path, program, |_| None);
+            let pass = project.analyse_parsed(&path, &text, program, |_| None);
             let analysis = t.elapsed() - parsed;
             assert!(
                 pass.analysed.diagnostics.is_empty(),

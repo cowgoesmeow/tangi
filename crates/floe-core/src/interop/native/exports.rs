@@ -12,6 +12,7 @@ impl Snapshot<'_> {
     pub(crate) fn exports(
         &self,
         defaults: &mut HashMap<String, Vec<GenericParamInfo>>,
+        mut unresolved: impl FnMut(&str),
     ) -> Result<Vec<DtsExport>, String> {
         let data = self
             .session
@@ -25,6 +26,14 @@ impl Snapshot<'_> {
             .ok_or("TSRS: missing virtual module")?;
         let mut checker = program.get_type_checker(&Default::default());
         let module = file.symbol().ok_or("TSRS: unbound virtual module")?;
+        for &specifier in file.imports() {
+            if checker
+                .get_symbol_at_location_exported(specifier)
+                .is_none_or(|s| checker.is_unknown_symbol(s))
+            {
+                unresolved(specifier.text());
+            }
+        }
         let symbols = checker.get_exports_of_module_exported(module);
         let mut exports = Vec::with_capacity(symbols.len());
         for export in symbols {
@@ -58,13 +67,21 @@ impl Snapshot<'_> {
     }
 }
 
-struct View<'a> {
+pub(super) struct View<'a> {
     checker: &'a mut Checker,
     locals: Option<P<tsrs_ast::SymbolTable>>,
     remaining: usize,
 }
 
-impl View<'_> {
+impl<'a> View<'a> {
+    pub(super) fn global(checker: &'a mut Checker) -> Self {
+        Self {
+            checker,
+            locals: None,
+            remaining: 512,
+        }
+    }
+
     fn defaults(&mut self, symbol: P<Symbol>, out: &mut HashMap<String, Vec<GenericParamInfo>>) {
         let params = self
             .checker
@@ -90,7 +107,7 @@ impl View<'_> {
         types.iter().map(|&t| self.project(t, depth + 1)).collect()
     }
 
-    fn project(&mut self, t: P<Type>, depth: usize) -> TsType {
+    pub(super) fn project(&mut self, t: P<Type>, depth: usize) -> TsType {
         let flags = t.flags();
         let alias = t.alias();
         let name = alias
@@ -281,7 +298,9 @@ mod tests {
             )
             .unwrap();
         let mut defaults = HashMap::new();
-        let exports = snapshot.exports(&mut defaults).unwrap();
+        let exports = snapshot
+            .exports(&mut defaults, |name| panic!("unresolved {name}"))
+            .unwrap();
         assert_eq!(
             defaults["Options"][0].default,
             Some(TsType::Primitive("string".into()))
