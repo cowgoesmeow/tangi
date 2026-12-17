@@ -7,7 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-### Private fork candidate `0.6.0-privfloe.1`
+### Private fork candidate `0.7.0-privfloe.1`
+
+- Large modules compile faster. Repeated builds of self-contained Floe modules can reuse verified output while still checking the source and reporting warnings.
+- Watch follows local TypeScript, TSX and Floe imports to refresh affected modules without re-emitting independent ones.
+- `floe test` runs files concurrently. Use `--jobs 1` for shared resources, `--filter` to select tests by name and `--watch` to rerun affected suites.
+- The language server drops superseded work during rapid edits. Quick fixes can add and remove imports, correct primitive annotations and generate missing match branches. Rename rejects `_`.
+
+### Private fork release `0.6.0-privfloe.1`
 
 - Watch mode reuses emitted TypeScript and JavaScript for unaffected modules. Failed builds still leave the last successful output in place.
 - Argument, binding and return mismatches highlight the offending value. Editors now show the compiler's suggested fixes.
