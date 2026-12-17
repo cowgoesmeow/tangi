@@ -54,6 +54,88 @@ fn diagnostic_batch_preserves_unsorted_unicode_ranges() {
 }
 
 #[test]
+fn type_mismatches_preserve_offending_values_and_actionable_help() {
+    let source = "let take(value: number) -> number = { value }\nlet assigned: number = \"bad\"\nlet returned() -> number = { \"wrong\" }\nlet called = take(\"argument\")\n";
+    let analysed = analyse::analyse_module(source, ModuleInputs::default());
+    let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
+    for (value, context, help) in [
+        ("\"bad\"", "binding annotation", "change the annotation"),
+        (
+            "\"wrong\"",
+            "function `returned`",
+            "change the return annotation",
+        ),
+        (
+            "\"argument\"",
+            "argument 1 to `take`",
+            "parameter's expected type",
+        ),
+    ] {
+        let diagnostic = diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.message.contains(context))
+            .expect("missing contextual mismatch");
+        let start = source.find(value).unwrap();
+        assert_eq!(
+            diagnostic.range,
+            offset_to_range(source, start, start + value.len())
+        );
+        assert!(diagnostic.message.contains("`number`"), "{diagnostic:?}");
+        assert!(
+            diagnostic.message.contains("found `string`"),
+            "{diagnostic:?}"
+        );
+        assert!(diagnostic.message.contains(help), "{diagnostic:?}");
+        assert!(!diagnostic.message.contains("Some("), "{diagnostic:?}");
+        assert!(!diagnostic.message.contains("await"), "{diagnostic:?}");
+    }
+}
+
+#[test]
+fn type_mismatches_pin_named_and_partial_arguments_to_the_value() {
+    for source in [
+        "let take(first: number, second: string) -> number = { first }\nlet bad = take(second: \"ok\", first: \"bad\")",
+        "let take(first: number, second: string) -> number = { first }\nlet bad = take(\"bad\", _)",
+    ] {
+        let analysed = analyse::analyse_module(source, ModuleInputs::default());
+        let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
+        let diagnostic = diagnostics
+            .iter()
+            .find(|d| d.message.contains("found `string`"))
+            .unwrap();
+        let start = source.find("\"bad\"").unwrap();
+        assert_eq!(diagnostic.range, offset_to_range(source, start, start + 5));
+        assert!(
+            diagnostic.message.contains("expected `number`"),
+            "{diagnostic:?}"
+        );
+    }
+}
+
+#[test]
+fn type_mismatches_only_suggest_option_wrapping_for_compatible_payloads() {
+    for (value, wrapping) in [("1", true), ("\"bad\"", false)] {
+        let source = format!("let value: Option<number> = {value}");
+        let analysed = analyse::analyse_module(&source, ModuleInputs::default());
+        let diagnostic = analysed
+            .diagnostics
+            .iter()
+            .find(|d| d.code.as_deref() == Some("E001"))
+            .unwrap();
+        assert_eq!(
+            diagnostic.message.contains("Some(...)"),
+            wrapping,
+            "{diagnostic:?}"
+        );
+        assert!(
+            diagnostic.message.contains("expected `Option<number>`"),
+            "{diagnostic:?}"
+        );
+        assert!(diagnostic.message.contains("found `"), "{diagnostic:?}");
+    }
+}
+
+#[test]
 fn template_interpolation_diagnostics_retain_editor_range() {
     let source = "let text = `😀\n${`nested ${1 +}`}`";
     let (_, errors) = Parser::parse_lossy(source);
