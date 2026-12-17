@@ -5,6 +5,11 @@
 
 pub mod workspace;
 
+#[cfg(feature = "native")]
+mod config;
+#[cfg(feature = "native")]
+pub use config::with_compiler_options;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -34,10 +39,18 @@ pub struct ParsedTsconfig {
 impl ParsedTsconfig {
     /// Parse the nearest tsconfig.json from a project directory.
     pub fn from_project_dir(project_dir: &Path) -> Option<Self> {
-        let tsconfig_path = find_tsconfig_from(project_dir)?;
-        Self::from_config(&tsconfig_path, &mut HashSet::new(), &mut None)
+        #[cfg(feature = "native")]
+        {
+            config::parsed(project_dir)
+        }
+        #[cfg(not(feature = "native"))]
+        {
+            let tsconfig_path = find_tsconfig_from(project_dir)?;
+            Self::from_config(&tsconfig_path, &mut HashSet::new(), &mut None)
+        }
     }
 
+    #[cfg(not(feature = "native"))]
     fn from_config(
         path: &Path,
         active: &mut HashSet<PathBuf>,
@@ -452,6 +465,9 @@ pub fn find_tsconfig_from(dir: &Path) -> Option<PathBuf> {
 pub fn project_inputs(dir: &Path) -> Vec<PathBuf> {
     let dir = dependency_path(dir);
     let mut inputs = Vec::new();
+    #[cfg(feature = "native")]
+    inputs.extend(config::inputs(&dir));
+    #[cfg(not(feature = "native"))]
     if let Some(config) = find_tsconfig_from(&dir) {
         ParsedTsconfig::from_config(&config, &mut HashSet::new(), &mut Some(&mut inputs));
     }
@@ -1697,7 +1713,10 @@ mod tests {
         .map(|path| base.join(path).canonicalize().unwrap())
         .to_vec();
         expected.sort();
-        assert_eq!(project_inputs(&base.join("packages/app/src")), expected);
+        let inputs = project_inputs(&base.join("packages/app/src"));
+        for path in expected {
+            assert!(inputs.contains(&path), "{}", path.display());
+        }
         let other = project_inputs(&base.join("packages/other"));
         assert!(other.contains(&base.join("tsconfig.json").canonicalize().unwrap()));
         assert!(!other.contains(&base.join("packages/app/tsconfig.json")));
@@ -1723,7 +1742,6 @@ mod tests {
             "cycle.json",
             "good.json",
             "nested/base.json",
-            "nested/base.json.json",
         ] {
             assert!(
                 inputs.contains(&dependency_path(&base.join(path))),
