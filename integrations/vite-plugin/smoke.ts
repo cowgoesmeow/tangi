@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build, createServer, type ViteDevServer } from "vite";
@@ -86,7 +86,32 @@ try {
   await assert.rejects(() => server!.transformRequest("/src/answer.fl"), {
     message: /Floe compilation failed[\s\S]*answer\.fl/,
   });
-  console.log("Vite smoke passed: root, maps, mixed imports, HMR, JSX, production, diagnostics");
+  await server.close();
+  server = undefined;
+
+  await writeFile(join(root, "floe.jsonc"), `{
+    // The same import must resolve independently for both requests.
+    "environments": { "web": "browser", "server": "es" }
+  }`);
+  const peer = join(root, "peer");
+  await mkdir(peer);
+  await mkdir(join(root, "node_modules"), { recursive: true });
+  await symlink(peer, join(root, "node_modules", "runtime-peer"), "dir");
+  await writeFile(join(peer, "package.json"), JSON.stringify({
+    name: "runtime-peer", type: "module", exports: { ".": { browser: "./web.ts", default: "./server.ts" } },
+  }));
+  await writeFile(join(peer, "web.ts"), 'export const side = "web";');
+  await writeFile(join(peer, "server.ts"), 'export const side = "server";');
+  await writeFile(answer, 'import trusted { side } from "runtime-peer"\nexport let answer() -> string = { side }\n');
+  server = await createServer({ ...config, server: { port: 0 }, optimizeDeps: { exclude: ["runtime-peer"] } });
+  await server.listen();
+  const client = await server.transformRequest("/src/answer.fl");
+  assert.ok(client?.code.includes("/peer/web.ts"), client?.code);
+  assert.equal((await server.ssrLoadModule("/src/answer.fl")).answer(), "server");
+  await writeFile(join(root, "src/private.server.fl"), "export let secret = 123\n");
+  await assert.rejects(() => server!.transformRequest("/src/private.server.fl"), { message: /unavailable for client/ });
+  assert.equal((await server.ssrLoadModule("/src/private.server.fl")).secret, 123);
+  console.log("Vite smoke passed: root, maps, mixed imports, HMR, JSX, production, diagnostics, client and SSR");
 } finally {
   await server?.close();
   await rm(root, { recursive: true, force: true });

@@ -12,6 +12,8 @@ export default function floe(options: FloeOptions = {}): BunPlugin {
   return {
     name: "floe",
     setup(build) {
+      const target = build.config?.target;
+      const platform = options.platform ?? (target === "browser" ? "client" : target === "node" ? "ssr" : "bun");
       build.onResolve({ filter: /^(?:\.{1,2}[/\\]|\/|[A-Za-z]:[/\\])/ }, (args) => {
         return resolveFloeFile(resolve(args.resolveDir || dirname(args.importer), args.path));
       });
@@ -19,7 +21,7 @@ export default function floe(options: FloeOptions = {}): BunPlugin {
         const projectRoot = root ?? findProjectRoot(dirname(args.path));
         // Bun runtime skips onResolve for imports emitted by onLoad. Ask the
         // compiler to rewrite only module-request spans, including aliases.
-        const { code } = await loadModule(args.path, projectRoot, options, true);
+        const { code } = await loadModule(args.path, projectRoot, { ...options, platform }, true);
         return { contents: code, loader: "tsx" };
       });
     },

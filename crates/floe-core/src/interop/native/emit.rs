@@ -26,6 +26,79 @@ fn check(diagnostics: &Value) -> Result<(), String> {
 }
 
 impl Project {
+    /// Select environments using original Floe paths, not generated TS names.
+    /// Shared inputs are emitted independently and must produce identical artifacts.
+    pub fn emit_configured(
+        self,
+        sources: &BTreeMap<PathBuf, String>,
+        originals: &BTreeMap<PathBuf, PathBuf>,
+        javascript: bool,
+    ) -> Result<BTreeMap<PathBuf, String>, String> {
+        let mut groups = BTreeMap::<
+            (PathBuf, String),
+            (
+                Option<crate::environment::Environment>,
+                BTreeMap<PathBuf, &str>,
+            ),
+        >::new();
+        let mut configs = BTreeMap::new();
+        for (path, code) in sources {
+            let original = self.root.join(originals.get(path).unwrap_or(path));
+            let dir = original.parent().ok_or("input has no parent directory")?;
+            let config = match configs.entry(dir.to_owned()) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(crate::environment::Config::load(dir)?)
+                }
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            };
+            if let Some(config) = config {
+                for environment in config.select(&original)? {
+                    let group = groups
+                        .entry((config.root.clone(), environment.name.clone()))
+                        .or_insert_with(|| (Some(environment.clone()), BTreeMap::new()));
+                    group.1.insert(path.clone(), code);
+                }
+            } else {
+                groups
+                    .entry((self.root.clone(), String::new()))
+                    .or_insert_with(|| (None, BTreeMap::new()))
+                    .1
+                    .insert(path.clone(), code);
+            }
+        }
+        let mut outputs = BTreeMap::<PathBuf, String>::new();
+        let mut owners = BTreeMap::<PathBuf, String>::new();
+        for ((_, name), (environment, inputs)) in groups {
+            let project = match environment {
+                Some(environment) => self.for_environment(&environment)?,
+                None => Self::in_session(self.root.clone(), std::sync::Arc::clone(&self.session)),
+            };
+            let emitted = project.emit_batch(&inputs, javascript).map_err(|error| {
+                if name.is_empty() {
+                    error
+                } else {
+                    format!("environment '{name}': {error}")
+                }
+            })?;
+            for (path, text) in emitted {
+                if let Some(previous) = outputs.get(&path) {
+                    if previous != &text {
+                        return Err(format!(
+                            "incompatible shared output {} between environments '{}' and '{}'",
+                            path.display(),
+                            owners[&path],
+                            name
+                        ));
+                    }
+                } else {
+                    owners.insert(path.clone(), name.clone());
+                    outputs.insert(path, text);
+                }
+            }
+        }
+        Ok(outputs)
+    }
+
     fn emit_virtual(
         &self,
         mut files: serde_json::Map<String, Value>,
@@ -42,14 +115,31 @@ impl Project {
             &json!({"openProjects":[config_path],
             "fileSystem":{"kind":"layer","files":files}}),
         )?;
-        let params = json!({"snapshot":number(&opened,"snapshot")?,"project":number(&opened["projects"][0],"handle")?});
-        request(&self.session, "emitToString", &params)
+        let revision = super::Revision {
+            file: config_path,
+            id: number(&opened, "snapshot")?,
+            project: number(&opened["projects"][0], "handle")?,
+            session: std::sync::Arc::clone(&self.session),
+        };
+        request(
+            &self.session,
+            "emitToString",
+            &json!({"snapshot":revision.id,"project":revision.project}),
+        )
     }
 
-    /// A single-use session: the virtual build revision dies with the project.
+    /// Emit one project using its current runtime options.
     pub fn emit(
         self,
         sources: &BTreeMap<PathBuf, String>,
+        javascript: bool,
+    ) -> Result<BTreeMap<PathBuf, String>, String> {
+        self.emit_batch(sources, javascript)
+    }
+
+    fn emit_batch(
+        &self,
+        sources: &BTreeMap<PathBuf, impl AsRef<str>>,
         javascript: bool,
     ) -> Result<BTreeMap<PathBuf, String>, String> {
         let out = self.root.join(".floe-emit");
@@ -58,10 +148,14 @@ impl Project {
             let full = self.root.join(path);
             files.insert(
                 full.to_str().ok_or("non-UTF8 file name")?.into(),
-                json!(code),
+                json!(code.as_ref()),
             );
         }
-        let graph = super::source_graph::SourceGraph::deployment(&self.root, sources)?;
+        let graph = super::source_graph::SourceGraph::deployment_configured(
+            &self.root,
+            sources,
+            self.environment.as_ref(),
+        )?;
         // TSRS must see the peer sources under rootDir, but the consumer owns
         // only its own output subtree. No producer files are published here.
         let mut base = self.root.as_path();
@@ -77,8 +171,25 @@ impl Project {
             "target":"es2022", "module":"esnext", "moduleResolution":"bundler", "strict":true,
             "jsx":"react-jsx", "skipLibCheck":true, "rootDir":base, "outDir":out,
             "declaration":true, "emitDeclarationOnly":!javascript, "sourceMap":javascript,
-            "inlineSources":javascript, "noEmitOnError":javascript, "newLine":"lf"
+            "inlineSources":javascript, "noEmitOnError":javascript || self.environment.is_some(), "newLine":"lf"
         }});
+        if let Some(environment) = &self.environment {
+            environment.apply_options(&mut config["compilerOptions"]);
+            let roots: Vec<PathBuf> = self
+                .root
+                .ancestors()
+                .flat_map(|dir| [dir.join("node_modules/@types"), dir.join("node_modules")])
+                .collect();
+            config["compilerOptions"]["typeRoots"] = json!(roots);
+            let inputs = config["files"]
+                .as_array_mut()
+                .ok_or("TSRS: missing input files")?;
+            for declaration in &environment.types {
+                if Path::new(declaration).is_absolute() {
+                    inputs.push(json!(declaration));
+                }
+            }
+        }
         if !graph.paths.is_empty() {
             config["compilerOptions"]["paths"] = json!(graph.paths);
         }

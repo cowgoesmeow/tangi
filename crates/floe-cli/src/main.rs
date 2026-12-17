@@ -92,6 +92,12 @@ enum Command {
         /// Resolve linked sources in the emitted module for runtimes without resolver hooks
         #[arg(long, requires = "module_json")]
         resolve_imports: bool,
+        /// Select the runtime for a bundler request
+        #[arg(long, requires = "module_json")]
+        platform: Option<emit::Platform>,
+        /// Select a named environment from floe.jsonc
+        #[arg(long, requires = "module_json")]
+        environment: Option<String>,
         /// Emit bundler TypeScript or ESM with declarations and source maps
         #[arg(long, value_enum)]
         emit: Option<Emit>,
@@ -178,6 +184,8 @@ fn main() -> Result<()> {
             emit_stdout,
             module_json,
             resolve_imports,
+            platform,
+            environment,
             emit,
             backend: _,
         } => {
@@ -185,6 +193,8 @@ fn main() -> Result<()> {
                 return cmd_module(
                     path.as_deref().context("--module-json requires a file")?,
                     resolve_imports,
+                    platform,
+                    environment.as_deref(),
                 );
             }
             let stdin = path.as_deref() == Some(Path::new("-"));
@@ -256,8 +266,10 @@ fn compile_checked(
 }
 
 fn check_output(path: &Path, output: CompiledFile) -> Result<CompiledFile> {
-    if output.has_errors() {
+    if !output.diagnostics.is_empty() {
         report_diagnostics(&path.to_string_lossy(), &output.source, &output.diagnostics);
+    }
+    if output.has_errors() {
         bail!("compilation failed for {}", path.display());
     }
     Ok(output)
@@ -265,7 +277,12 @@ fn check_output(path: &Path, output: CompiledFile) -> Result<CompiledFile> {
 
 // ── Build (file -> stdout) ────────────────────────────────────────
 
-fn cmd_module(path: &Path, resolve_imports: bool) -> Result<()> {
+fn cmd_module(
+    path: &Path,
+    resolve_imports: bool,
+    platform: Option<emit::Platform>,
+    environment: Option<&str>,
+) -> Result<()> {
     let root = current_working_dir()?;
     let path = path.canonicalize()?;
     // A module request is read-only. Vite may load sibling sources but not
@@ -277,13 +294,28 @@ fn cmd_module(path: &Path, resolve_imports: bool) -> Result<()> {
         source_relative_to_cwd(&root, workspace)?;
     }
     let compiler = PackageCompiler::new(source_project(&path));
+    let target = emit::module_target(&compiler, &path, platform, environment)?;
+    let conditions = target
+        .map(floe_core::environment::Environment::effective_conditions)
+        .unwrap_or_default();
+    let environment = target.map(|env| env.name.clone());
+    let compiler = match &environment {
+        Some(name) => compiler.with_emit_target(name.clone()),
+        None => compiler,
+    };
     let mut module = compile_checked(&compiler, &path, read_fl_file(&path)?)?;
     module
         .dependencies
         .extend(floe_core::resolve::project_inputs(
             path.parent().context("missing source directory")?,
         ));
-    let resolutions = emit::bundler_imports(&path, &mut module.code, &compiler, resolve_imports)?;
+    let resolutions = emit::bundler_imports(
+        &path,
+        &mut module.code,
+        &compiler,
+        &conditions,
+        resolve_imports,
+    )?;
     let mut dependencies: Vec<_> = module.dependencies.into_iter().collect();
     dependencies.sort_unstable();
     serde_json::to_writer(
@@ -291,6 +323,7 @@ fn cmd_module(path: &Path, resolve_imports: bool) -> Result<()> {
         &serde_json::json!({
             "version": 1,
             "source": path,
+            "environment": environment,
             "code": module.code,
             "dependencies": dependencies,
             "resolutions": resolutions,

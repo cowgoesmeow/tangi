@@ -197,9 +197,21 @@ mod environment_tests {
     }
 }
 
+// TSRS requires an explicit close. Projects and their snapshots can outlive
+// one another, so only the last owner may shut down the underlying session.
+struct SharedSession(Arc<Session>);
+
+impl std::ops::Deref for SharedSession {
+    type Target = Session;
+
+    fn deref(&self) -> &Session {
+        &self.0
+    }
+}
+
 pub struct Project {
     root: PathBuf,
-    session: Arc<Session>,
+    session: Arc<SharedSession>,
     current: Option<Revision>,
     dependencies: Vec<PathBuf>,
     source_fingerprint: Option<u64>,
@@ -211,7 +223,7 @@ struct Revision {
     file: PathBuf,
     id: u64,
     project: u64,
-    session: Arc<Session>,
+    session: Arc<SharedSession>,
 }
 
 pub struct Snapshot<'p> {
@@ -284,10 +296,13 @@ impl Project {
             Arc::new(bundled::wrap_fs(osvfs::fs())),
             false,
         );
-        Ok(Self::in_session(root, Session::new(options)))
+        Ok(Self::in_session(
+            root,
+            Arc::new(SharedSession(Session::new(options))),
+        ))
     }
 
-    fn in_session(root: PathBuf, session: Arc<Session>) -> Self {
+    fn in_session(root: PathBuf, session: Arc<SharedSession>) -> Self {
         Self {
             root,
             session,
@@ -498,11 +513,9 @@ impl Project {
     }
 }
 
-impl Drop for Project {
+impl Drop for SharedSession {
     fn drop(&mut self) {
-        self.current = None;
-        self.ambient = None;
-        self.session.close();
+        self.0.close();
     }
 }
 

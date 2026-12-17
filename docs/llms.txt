@@ -1124,6 +1124,7 @@ floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/
 # build/watch --root-dir overrides the stripped directory (JS: input directory or file parent; TS: project root). Use --root-dir . for the old JS layout or sibling imports.
 floe build src/ --backend oxc  # explicit spelling of the sole default TS/TSX target
 floe build --module-json src/main.fl  # checked TS/TSX + inline map and dependency paths, no writes
+floe build --module-json --platform ssr --environment server src/main.fl
 floe check src/              # type-check without generating output
 floe check src/ --watch      # continuous diagnostics; no artifacts or disk cache
 floe fmt                     # same package boundaries as pathless check
@@ -1171,6 +1172,9 @@ Bundler output includes inline expression source maps to `.fl`; deployment
 the same checked target through `--module-json`, which writes no declarations
 or build files. Run `floe build` separately for declarations. Watch uses the
 same build and declaration path, retaining the last successful output on error.
+With floe.jsonc, Vite infers one browser client and one non-browser SSR target.
+Disambiguate with `floe({ environments: { client: "web", ssr: "server" } })`.
+Mappings do not bypass runtime checks. Shared declarations must agree across targets.
 
 ## Key Rules
 
