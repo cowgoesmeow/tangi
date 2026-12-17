@@ -11,6 +11,10 @@ impl ForeignType<'_> {
         self.materialize(&mut Vec::new(), &mut 128)
     }
 
+    pub(crate) fn can_select_fields(&self) -> bool {
+        !self.tuple && matches!(self.flags, 1_048_576 | 268_435_456)
+    }
+
     // Only the selected wire representation needs conversion. In particular,
     // a number supplied to `number | Options` never needs Options' callbacks.
     pub(super) fn project_input(
@@ -18,13 +22,22 @@ impl ForeignType<'_> {
         arg: &crate::parser::ast::Arg,
         optional: &mut bool,
     ) -> Result<TsType, String> {
-        use crate::parser::ast::{Arg, ExprKind};
+        use crate::parser::ast::Arg;
         if matches!(self.flags, 1 | 2) {
             return Ok(TsType::Unknown);
         }
         let Arg::Positional(expr) = arg else {
             return self.project();
         };
+        self.project_literal(expr, optional)
+    }
+
+    fn project_literal(
+        &self,
+        expr: &crate::parser::ast::Expr,
+        optional: &mut bool,
+    ) -> Result<TsType, String> {
+        use crate::parser::ast::ExprKind;
         if self.flags == 134_217_728 {
             let flag = match expr.kind {
                 ExprKind::Number(_) => Some(64),
@@ -38,6 +51,25 @@ impl ForeignType<'_> {
                 *optional = false;
                 return part.project();
             }
+        }
+        if let ExprKind::Object(fields) = &expr.kind
+            && self.can_select_fields()
+        {
+            let mut selected = Vec::with_capacity(fields.len());
+            for (name, value) in fields {
+                let Some((ty, mut field_optional)) = self.lookup_property(name)? else {
+                    // Index signatures do not necessarily have a named symbol.
+                    return self.project();
+                };
+                let ty = ty.project_literal(value, &mut field_optional)?;
+                selected.push(ObjectField {
+                    name: name.clone(),
+                    ty,
+                    optional: field_optional,
+                });
+            }
+            *optional = false;
+            return Ok(TsType::Object(selected));
         }
         let mut ty = self.project()?;
         // A supplied object literal cannot be omitted. Adapt only its own

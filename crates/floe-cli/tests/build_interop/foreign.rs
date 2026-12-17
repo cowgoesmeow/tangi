@@ -87,6 +87,73 @@ export let greeting() -> string = { read().greet() }"#;
 }
 
 #[test]
+fn selected_paths_do_not_materialize_unrelated_unknown_fields() {
+    let sdk = r#"
+        interface Row { label: string; extra?: string; payload: unknown; child: Row }
+        export function read(): Row {
+            return { label: "Ada", payload: null, get child() { return this } };
+        }
+        export function select(input: { label: string; unused?: Row }): string { return input.label; }
+    "#;
+    let source = r#"import trusted { read, select } from "./sdk"
+export let selected() -> string = {
+    let row = read()
+    let nested = row.child
+    let alias = nested
+    alias.label
+}
+export let optional() -> string = {
+    match read().extra { Some(v) -> v, None -> "none" }
+}
+export let input() -> string = { select({ label: "ok" }) }"#;
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(
+        run_checked(dir.path(), "import {selected, optional, input} from './main'; console.log(selected(), optional(), input());").trim(),
+        "Ada none ok"
+    );
+    for (body, codes) in [
+        ("read().child.payload", &["E059"][..]),
+        ("read().missing", &["E021", "E059"]),
+        (
+            "let row = read()\n    let label = row.label\n    row",
+            &["E059"],
+        ),
+    ] {
+        let invalid = format!("{source}\nexport let bad() = {{ {body} }}");
+        let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
+        rejected(dir.path(), "main.fl", codes);
+    }
+}
+
+#[test]
+fn callback_field_reads_do_not_select_an_outer_binding_with_the_same_name() {
+    let sdk = r#"
+        export function read() { return { label: "Ada", age: null as unknown }; }
+        export function apply(fn: (row: { age: number }) => number) { return fn({ age: 37 }); }
+    "#;
+    let source = r#"import trusted { read, apply } from "./sdk"
+export let label() -> string = {
+    let row = read()
+    let _age = apply((row) -> row.age)
+    row.label
+}"#;
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(
+        run_checked(
+            dir.path(),
+            "import {label} from './main'; console.log(label());"
+        )
+        .trim(),
+        "Ada"
+    );
+    let invalid = source.replace("row.label", "row.age");
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
+    rejected(dir.path(), "main.fl", &["E059"]);
+}
+
+#[test]
 fn opaque_receivers_check_each_selected_field() {
     let sdk = r#"export interface Person {
     label: string; age: number; payload: unknown; next(): Person; child: Person
