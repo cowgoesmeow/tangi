@@ -70,26 +70,30 @@ try {
   await flush();
   await receive(message => message.id === 1);
   send("initialized", {});
-  const source = Array.from({ length: 1800 }, (_, i) => `export let f${i}(x: number) -> number = { x + ${i} }`).join("\n") + "\n";
+  const functions = Number(process.env.FLOE_LSP_FUNCTIONS ?? 1800);
+  const burst = Number(process.env.FLOE_LSP_BURST ?? 16);
+  if (!Number.isSafeInteger(functions) || functions < 1 || !Number.isSafeInteger(burst) || burst < 1) throw new Error("Expected positive function and burst counts");
+  const source = Array.from({ length: functions }, (_, i) => `export let f${i}(x: number) -> number = { x + ${i} }`).join("\n") + "\n";
   send("textDocument/didOpen", { textDocument: { uri, languageId: "floe", version: 1, text: source } });
   await flush();
   await receive(message => message.method === "textDocument/publishDiagnostics" && message.params?.version === 1);
   const tails: number[] = [];
   let version = 1;
   for (let trial = 0; trial < 5; trial++) {
-    for (let edit = 0; edit < 16; edit++) {
+    let start = performance.now();
+    for (let edit = 0; edit < burst; edit++) {
       version++;
+      start = performance.now();
       send("textDocument/didChange", { textDocument: { uri, version }, contentChanges: [{ text: source + `let newest = ${version}\n` }] });
       await flush();
-      await Bun.sleep(1);
+      if (edit + 1 < burst) await Bun.sleep(1);
     }
-    const start = performance.now();
     const diagnostic = await receive(message => message.method === "textDocument/publishDiagnostics" && message.params?.version === version);
     tails.push(performance.now() - start);
     if (diagnostic.params?.diagnostics?.some(d => d.severity === 1)) throw new Error("Unexpected diagnostics");
   }
   const status = await readFile(`/proc/${child.pid}/status`, "utf8");
-  console.log(JSON.stringify({ binary, sourceBytes: Buffer.byteLength(source), edits: 80, tailMs: tails, maxTailMs: Math.max(...tails), rssKiB: Number(/VmRSS:\s+(\d+)/.exec(status)![1]), peakKiB: Number(/VmHWM:\s+(\d+)/.exec(status)![1]) }));
+  console.log(JSON.stringify({ binary, sourceBytes: Buffer.byteLength(source), edits: burst * 5, tailMs: tails, maxTailMs: Math.max(...tails), rssKiB: Number(/VmRSS:\s+(\d+)/.exec(status)![1]), peakKiB: Number(/VmHWM:\s+(\d+)/.exec(status)![1]) }));
 } finally {
   clearTimeout(timeout);
   child.kill();

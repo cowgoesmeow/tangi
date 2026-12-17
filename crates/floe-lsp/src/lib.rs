@@ -364,17 +364,20 @@ impl Input {
         &self,
     ) -> Option<tokio::sync::OwnedMutexGuard<Option<(AmbientFingerprint, PackageCompiler)>>> {
         let mut cancelled = self.cancelled.subscribe();
-        // Coalesce a short burst before entering the non-interruptible compiler.
-        // Requests still await the newest snapshot, not the previous document.
-        tokio::select! {
-            biased;
-            _ = cancelled.wait_for(|cancelled| *cancelled) => return None,
-            () = tokio::time::sleep(std::time::Duration::from_millis(5)) => {}
-        }
         tokio::select! {
             biased;
             _ = cancelled.wait_for(|cancelled| *cancelled) => None,
             cache = self.project.analysis.clone().lock_owned() => Some(cache),
+        }
+    }
+
+    async fn coalesce_edit(mut cancelled: tokio::sync::watch::Receiver<bool>) -> bool {
+        // Only edits accepted while this URI is already pending enter here.
+        // Opens, isolated edits, retries and dependency cascades never wait.
+        tokio::select! {
+            biased;
+            _ = cancelled.wait_for(|cancelled| *cancelled) => false,
+            () = tokio::time::sleep(std::time::Duration::from_millis(5)) => true,
         }
     }
 }
@@ -959,7 +962,7 @@ impl FloeLsp {
             .ok()
             .map(|path| find_project_dir(path.parent().unwrap_or(Path::new("."))))
             .unwrap_or_else(|| PathBuf::from(uri.as_str()));
-        {
+        let burst = {
             let mut projects = self.projects.lock().await;
             let mut inputs = self.inputs.lock().await;
             if !opening
@@ -974,6 +977,7 @@ impl FloeLsp {
             project
                 .epoch
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let overlapping = !opening && inputs.pending.contains_key(&uri);
             inputs.pending.entry(uri.clone()).or_default();
             if let Some(previous) = inputs.open.get(&uri) {
                 previous.cancelled.send_replace(true);
@@ -988,6 +992,12 @@ impl FloeLsp {
                     cancelled: tokio::sync::watch::channel(false).0,
                 },
             );
+            overlapping.then(|| inputs.open[&uri].cancelled.subscribe())
+        };
+        if let Some(cancelled) = burst
+            && !Input::coalesce_edit(cancelled).await
+        {
+            return;
         }
         self.update_document(uri.clone()).await;
         if self

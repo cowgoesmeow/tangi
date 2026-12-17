@@ -1826,6 +1826,34 @@ fn scheduling_project() -> (tempfile::TempDir, Url) {
 }
 
 #[tokio::test]
+async fn scheduling_idle_compiler_has_no_debounce_timer() {
+    let input = Input {
+        source: Arc::from("let answer = 1"),
+        version: 1,
+        project: Arc::default(),
+        root: PathBuf::new(),
+        cancelled: tokio::sync::watch::channel(false).0,
+    };
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    // Poll once: an uncontended compiler must be available immediately,
+    // regardless of the runtime clock. A debounce sleep fails this assertion.
+    let mut compiler = std::pin::pin!(input.compiler());
+    let guard = match compiler.as_mut().poll(&mut context) {
+        std::task::Poll::Ready(Some(guard)) => guard,
+        _ => panic!("idle analysis must not wait for a burst timer"),
+    };
+    drop(guard);
+    // The overlap-only path does wait, but supersession wakes it immediately.
+    let mut overlapping = std::pin::pin!(Input::coalesce_edit(input.cancelled.subscribe()));
+    assert!(overlapping.as_mut().poll(&mut context).is_pending());
+    input.cancelled.send_replace(true);
+    assert_eq!(
+        overlapping.as_mut().poll(&mut context),
+        std::task::Poll::Ready(false)
+    );
+}
+
+#[tokio::test]
 async fn scheduling_unrelated_project_and_reads_remain_responsive() {
     use tower_lsp::LanguageServer;
     let (server, mut wire, transport) = scheduling_server().await;
