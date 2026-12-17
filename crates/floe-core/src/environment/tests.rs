@@ -14,6 +14,17 @@ fn names(config: &Config, path: &Path) -> Vec<String> {
         .collect()
 }
 
+#[cfg(windows)]
+#[test]
+fn canonical_and_editor_paths_have_the_same_package_identity() {
+    for (canonical, editor) in [
+        (r"\\?\C:\app\main.fl", r"C:\app\main.fl"),
+        (r"\\?\UNC\server\share\main.fl", r"\\server\share\main.fl"),
+    ] {
+        assert_eq!(absolute(Path::new(canonical)), Path::new(editor));
+    }
+}
+
 #[test]
 fn single_runtime_jsonc_and_explicit_extras() {
     let temp = tempfile::tempdir().unwrap();
