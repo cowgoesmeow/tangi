@@ -2,12 +2,12 @@
 # Exercise the zero-diagnostic gate with the real compiler and tsc.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-floe="$root/target/ci/floe"
+floe=$(realpath "${FLOE:-$root/target/ci/floe}")
 project=$(mktemp -d)
 trap 'rm -rf -- "$project"' EXIT
 cd "$project"
 mkdir scripts
-cp "$root/scripts/typecheck-emitted.sh" scripts/
+cp "$root/scripts/"{typecheck-emitted.sh,strict-output.ts} scripts/
 ln -s "$root/node_modules" node_modules
 for app in store todo-app hono-api stream-chat; do
   mkdir -p "examples/$app/src"
@@ -32,6 +32,15 @@ echo 'import { value } from "./main"; const n: number = value();' > examples/sto
 scripts/typecheck-emitted.sh "$floe"
 echo 'import { value } from "./main"; const n: string = value();' > examples/store/src/consumer.ts
 expect_failure 'TS2322'
+
+# The application's exclude and explicit strictness opt-outs must not hide errors.
+echo '{"compilerOptions":{"types":[],"strictNullChecks":false,"noImplicitAny":false},"exclude":["src",".floe"]}' > examples/store/tsconfig.json
+echo 'const required: number = null;' > examples/store/src/consumer.ts
+expect_failure 'TS2322'
+echo 'export function identity(x) { return x }' > examples/store/src/consumer.ts
+expect_failure 'TS7006'
+# Give the SDK fixture the standard library that defines AsyncIterator<T>.
+echo '{"compilerOptions":{"target":"ES2022","strict":true,"types":[],"skipLibCheck":true}}' > examples/store/tsconfig.json
 rm examples/store/src/consumer.ts
 
 # Local TS does not implicitly catch: awaiting Promise<T> cannot feed Result.mapErr.
@@ -57,7 +66,7 @@ expect_failure 'argument 1 to `Result.mapErr`'
 rm examples/store/src/{sdk.ts,chat.fl}
 
 # A config cannot turn off checking for the generated bodies.
-echo '{"compilerOptions":{"types":[],"skipLibCheck":true,"noUnusedParameters":true,"noCheck":true}}' > examples/store/tsconfig.json
+echo '{"compilerOptions":{"types":[],"skipLibCheck":true,"noUnusedParameters":true,"noCheck":true},"exclude":[".floe"]}' > examples/store/tsconfig.json
 echo 'export let value(unused: number) -> number = { 1 }' > examples/store/src/main.fl
 expect_failure 'TS6133'
 
@@ -66,7 +75,7 @@ echo 'export let wrong() -> boolean = { 1 == "hello" }' > examples/store/src/mai
 expect_failure 'E008'
 echo 'export let value() -> number = { 1 }' > examples/store/src/main.fl
 echo '{"compilerOptions":{"badOption":true}}' > examples/store/tsconfig.json
-expect_failure 'TS5023'
+expect_failure "could not parse the project's tsconfig"
 rm examples/store/src/main.fl
 expect_failure 'no Floe inputs'
 echo 'PASS: generated TypeScript, build and configuration failures rejected'
