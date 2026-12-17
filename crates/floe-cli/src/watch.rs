@@ -444,6 +444,87 @@ mod tests {
     }
 
     #[test]
+    fn js_peer_inferred_declaration_tracks_floe_dependency_without_emitting_independent_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let source = root.join("src");
+        std::fs::create_dir(&source).unwrap();
+        let dep = source.join("dep.fl");
+        std::fs::write(&dep, "export let value = 1\n").unwrap();
+        std::fs::write(
+            source.join("bridge.ts"),
+            "import { value } from './dep.js'; export const copy = value;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            source.join("main.fl"),
+            "import \"./bridge.ts\"\nexport let main = 1\n",
+        )
+        .unwrap();
+        std::fs::write(source.join("independent.fl"), "export let other = 1\n").unwrap();
+        let mut project = Project {
+            root: root.clone(),
+            source,
+            output: root.join("out"),
+            emit: crate::emit::Emit::Js,
+            manifest: None,
+            tsconfig: None,
+            config: None,
+            implicit: false,
+            prefix: PathBuf::new(),
+        };
+        let mut inputs = Inputs {
+            watcher: notify::recommended_watcher(|_| {}).unwrap(),
+            project: root,
+            peers: BTreeSet::new(),
+            revision: Revision::default(),
+        };
+        cmd_build(&project, Some(&mut inputs)).unwrap();
+        let independent = project.output.join("src/independent.js");
+        let before = std::fs::metadata(&independent).unwrap();
+        std::fs::write(&dep, "export let value = \"changed\"\n").unwrap();
+        inputs.revision.invalidate(&BTreeSet::from([dep]), false);
+        cmd_build(&project, Some(&mut inputs)).unwrap();
+        assert!(
+            inputs
+                .revision
+                .emission
+                .selected
+                .contains(Path::new("src/bridge.ts"))
+        );
+        assert!(
+            !inputs
+                .revision
+                .emission
+                .selected
+                .contains(Path::new("src/independent.ts"))
+        );
+        let declaration = std::fs::read_to_string(project.output.join("src/bridge.d.ts")).unwrap();
+        assert!(declaration.contains("\"changed\""), "{declaration}");
+        let after = std::fs::metadata(&independent).unwrap();
+        assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(before.ino(), after.ino());
+        }
+        let incremental = project.output.clone();
+        project.output = dir.path().join("clean");
+        cmd_build(&project, None).unwrap();
+        for module in ["dep", "bridge", "main", "independent"] {
+            for extension in ["js", "js.map", "d.ts"] {
+                let path = PathBuf::from(format!("src/{module}.{extension}"));
+                assert_eq!(
+                    std::fs::read(incremental.join(&path)).unwrap(),
+                    std::fs::read(project.output.join(&path)).unwrap(),
+                    "{}",
+                    path.display()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn incremental_publication_matches_clean_ts_and_js_after_failure_and_delete() {
         for (emit, configured) in [
             (crate::emit::Emit::Ts, false),

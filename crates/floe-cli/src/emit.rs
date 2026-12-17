@@ -143,16 +143,16 @@ pub(super) fn artifacts_incremental(
         .collect::<std::io::Result<BTreeSet<_>>>()?;
     let (sources, originals) = source_graph(cwd, inputs, traverse, prefix)?;
     let selected = cache.as_ref().map(|cache| {
-        let changed_peer = sources.iter().any(|(path, code)| {
-            !originals
-                .get(path)
-                .is_some_and(|original| roots.contains(original))
-                && cache.sources.get(path) != Some(code)
-        });
         sources
             .iter()
             .filter_map(|(path, code)| {
-                (changed_peer
+                // Deployment-only peers can infer declarations from a changed
+                // Floe root without changing their own bytes. Re-emit this peer
+                // closure, while leaving independent saved Floe roots alone.
+                ((!dirty.is_empty()
+                    && !originals
+                        .get(path)
+                        .is_some_and(|original| roots.contains(original)))
                     || cache.sources.get(path) != Some(code)
                     || originals
                         .get(path)
