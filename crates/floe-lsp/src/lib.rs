@@ -327,20 +327,54 @@ const BUILTINS: &[(&str, &str, &str)] = &[
 
 // ── The Floe Language Server ────────────────────────────────────
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Projects {
     can_register: bool,
     watching: bool,
     watch_roots: Vec<Url>,
-    roots: HashMap<PathBuf, (AmbientFingerprint, PackageCompiler)>,
+    roots: HashMap<PathBuf, Arc<Project>>,
+}
+
+#[derive(Default)]
+struct Project {
+    analysis: Arc<Mutex<Option<(AmbientFingerprint, PackageCompiler)>>>,
+    epoch: std::sync::atomic::AtomicU64,
+    invalidate: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    before_commit: Mutex<
+        Option<(
+            tokio::sync::oneshot::Sender<()>,
+            tokio::sync::oneshot::Receiver<()>,
+        )>,
+    >,
+}
+
+#[derive(Clone)]
+struct Input {
+    source: Arc<str>,
+    version: i32,
+    project: Arc<Project>,
+    root: PathBuf,
+}
+
+#[derive(Default)]
+struct Inputs {
+    open: HashMap<Url, Input>,
+    pending: HashMap<Url, Arc<tokio::sync::Notify>>,
+    // A first analysis has no reverse edges yet. Retain disk events only
+    // until the analyses that could have missed them finish.
+    next_analysis: u64,
+    in_flight: HashMap<u64, HashSet<PathBuf>>,
 }
 
 /// The Floe Language Server.
 pub struct FloeLsp {
     client: Client,
     documents: Arc<RwLock<HashMap<Url, Document>>>,
-    // Serialize the entire edit + dependent publication, not individual cache accesses.
+    // Metadata only: never held while analysing a project.
     projects: Mutex<Projects>,
+    // Input acceptance and publication share a short gate, never analysis.
+    inputs: Mutex<Inputs>,
     linked_exports: std::sync::Mutex<floe_core::interop::native::LinkedExports>,
     /// Project directories we've already logged startup info for
     logged_projects: Arc<RwLock<HashSet<PathBuf>>>,
@@ -435,6 +469,7 @@ impl FloeLsp {
             client,
             documents: Arc::new(RwLock::new(HashMap::new())),
             projects: Mutex::default(),
+            inputs: Mutex::default(),
             linked_exports: Default::default(),
             logged_projects: Arc::new(RwLock::new(HashSet::new())),
             reverse_deps: Arc::new(RwLock::new(HashMap::new())),
@@ -442,11 +477,7 @@ impl FloeLsp {
     }
 
     /// Log project directory, tsconfig, and path alias info (once per project).
-    async fn log_project_info(
-        &self,
-        project_dir: &Path,
-        tsconfig_paths: &floe_core::resolve::TsconfigPaths,
-    ) {
+    async fn log_project_info(&self, project_dir: &Path) {
         let canonical = project_dir.to_path_buf();
         {
             let logged = self.logged_projects.read().await;
@@ -480,7 +511,9 @@ impl FloeLsp {
             }
         }
 
-        let alias_count = tsconfig_paths.mappings.len();
+        let alias_count = floe_core::resolve::TsconfigPaths::from_project_dir(project_dir)
+            .mappings
+            .len();
         self.client
             .log_message(
                 MessageType::INFO,
@@ -489,7 +522,14 @@ impl FloeLsp {
             .await;
     }
 
-    async fn update_document(&self, projects: &mut Projects, uri: Url, source: &str, version: i32) {
+    fn analyse_document(
+        compiler_cache: &mut Option<(AmbientFingerprint, PackageCompiler)>,
+        watching: bool,
+        overlays: &HashMap<Url, Arc<str>>,
+        uri: &Url,
+        source: &str,
+        version: i32,
+    ) -> (Document, Vec<Diagnostic>) {
         let (program, errors) = Parser::parse_lossy(source);
         let full_parse_ok = errors.is_empty();
         let parse_diags = floe_diag::from_parse_errors(&errors);
@@ -502,49 +542,41 @@ impl FloeLsp {
         let config_path = path
             .as_deref()
             .filter(|p| floe_core::environment::is_config_file(p));
-        let (analysed, dep_paths) = if let Some(path) =
-            path.as_ref().filter(|_| config_path.is_none())
-        {
-            let dir = path.parent().unwrap_or(Path::new(".")).to_owned();
-            let root = find_project_dir(&dir);
-            let stamp = AmbientFingerprint::read(&root);
-            let entry = projects.roots.entry(root.clone());
-            let compiler = match entry {
-                std::collections::hash_map::Entry::Occupied(entry) if entry.get().0 == stamp => {
-                    &mut entry.into_mut().1
-                }
-                entry => {
-                    let compiler = PackageCompiler::new(root.clone());
-                    // Without watcher registration we cannot assume that TS files
-                    // stayed put between two editor notifications.
-                    let compiler = if projects.watching {
-                        compiler.in_revision()
-                    } else {
-                        compiler
-                    };
-                    &mut entry.insert_entry((stamp, compiler)).into_mut().1
-                }
+        let (analysed, dep_paths) =
+            if let Some(path) = path.as_ref().filter(|_| config_path.is_none()) {
+                let dir = path.parent().unwrap_or(Path::new(".")).to_owned();
+                let root = find_project_dir(&dir);
+                let stamp = AmbientFingerprint::read(&root);
+                let compiler = match compiler_cache {
+                    Some((previous, compiler)) if *previous == stamp => compiler,
+                    cache => {
+                        let compiler = PackageCompiler::new(root.clone());
+                        let compiler = if watching {
+                            compiler.in_revision()
+                        } else {
+                            compiler
+                        };
+                        &mut cache.insert((stamp, compiler)).1
+                    }
+                };
+                project = Some(root.clone());
+                // Recovery trees retain complete imports. Keep semantic answers, but
+                // publish only parser errors until the buffer parses again.
+                let (pass, symbols) = compiler.analyse_editor(path, source, program, |path| {
+                    overlays
+                        .get(&Url::from_file_path(path).ok()?)
+                        .map(AsRef::as_ref)
+                });
+                foreign = symbols;
+                environment_globals = pass.environment_globals;
+                environment_label = pass.environment_label;
+                (pass.analysed, pass.dep_paths)
+            } else {
+                (
+                    analyse::analyse_parsed(program, ModuleInputs::default()),
+                    HashSet::new(),
+                )
             };
-            self.log_project_info(&root, compiler.paths()).await;
-            project = Some(root.clone());
-            // Recovery trees retain complete imports. Keep semantic answers, but
-            // publish only parser errors until the buffer parses again.
-            let documents = self.documents.read().await;
-            let (pass, symbols) = compiler.analyse_editor(path, source, program, |path| {
-                documents
-                    .get(&Url::from_file_path(path).ok()?)
-                    .map(|d| d.content.as_str())
-            });
-            foreign = symbols;
-            environment_globals = pass.environment_globals;
-            environment_label = pass.environment_label;
-            (pass.analysed, pass.dep_paths)
-        } else {
-            (
-                analyse::analyse_parsed(program, ModuleInputs::default()),
-                HashSet::new(),
-            )
-        };
 
         let mut typed_program = analysed.program;
         floe_core::checker::mark_async_functions(&mut typed_program);
@@ -567,15 +599,12 @@ impl FloeLsp {
         } else {
             analysed.diagnostics
         };
-        let diagnostics = self.convert_diagnostics(source, &combined);
+        let diagnostics = Self::convert_diagnostics(source, &combined);
         let type_map = analysed.name_types;
         let references = analysed.references;
         let typed_program = Some(typed_program);
 
-        self.update_reverse_deps(&uri, &dep_paths).await;
-
-        self.documents.write().await.insert(
-            uri.clone(),
+        (
             Document {
                 content: source.to_string(),
                 version,
@@ -589,11 +618,8 @@ impl FloeLsp {
                 references,
                 dep_paths,
             },
-        );
-
-        self.client
-            .publish_diagnostics(uri, diagnostics, Some(version))
-            .await;
+            diagnostics,
+        )
     }
 
     /// Update the reverse-dependency index so that `uri` is listed as a
@@ -642,23 +668,152 @@ impl FloeLsp {
             .unwrap_or_default()
     }
 
-    async fn recheck(&self, projects: &mut Projects, urls: impl IntoIterator<Item = Url>) {
+    async fn recheck(&self, urls: impl IntoIterator<Item = Url>) {
         for uri in urls {
-            let input = self
-                .documents
-                .read()
-                .await
-                .get(&uri)
-                .map(|d| (d.content.clone(), d.version));
-            if let Some((source, version)) = input {
-                self.update_document(projects, uri, &source, version).await;
+            self.update_document(uri).await;
+        }
+    }
+
+    // A request immediately following didOpen/didChange must not read an
+    // absent or older snapshot. Only wait for edits to the requested URI.
+    async fn await_document(&self, uri: &Url) {
+        let ready = self
+            .inputs
+            .lock()
+            .await
+            .pending
+            .get(uri)
+            .map(|notify| notify.clone().notified_owned());
+        if let Some(ready) = ready {
+            ready.await;
+        }
+    }
+
+    async fn update_document(&self, uri: Url) {
+        loop {
+            let Some(input) = self.inputs.lock().await.open.get(&uri).cloned() else {
+                return;
+            };
+            let cache = input.project.analysis.clone().lock_owned().await;
+            let watching = self.projects.lock().await.watching;
+            let (epoch, analysis, overlays) = {
+                let mut inputs = self.inputs.lock().await;
+                if !inputs
+                    .open
+                    .get(&uri)
+                    .is_some_and(|current| Arc::ptr_eq(&current.source, &input.source))
+                {
+                    return;
+                }
+                let analysis = inputs.next_analysis;
+                inputs.next_analysis += 1;
+                inputs.in_flight.insert(analysis, HashSet::new());
+                (
+                    input
+                        .project
+                        .epoch
+                        .load(std::sync::atomic::Ordering::Relaxed),
+                    analysis,
+                    inputs
+                        .open
+                        .iter()
+                        .map(|(uri, input)| (uri.clone(), input.source.clone()))
+                        .collect::<HashMap<_, _>>(),
+                )
+            };
+            let worker_uri = uri.clone();
+            let source = input.source.clone();
+            let version = input.version;
+            let input_project = input.project.clone();
+            let (cache, document, diagnostics, overlays) = tokio::task::spawn_blocking(move || {
+                let mut cache = cache;
+                if input_project
+                    .invalidate
+                    .swap(false, std::sync::atomic::Ordering::Relaxed)
+                {
+                    *cache = None;
+                }
+                let (document, diagnostics) = Self::analyse_document(
+                    &mut cache,
+                    watching,
+                    &overlays,
+                    &worker_uri,
+                    &source,
+                    version,
+                );
+                (cache, document, diagnostics, overlays)
+            })
+            .await
+            .expect("LSP analysis worker panicked");
+            #[cfg(test)]
+            if let Some((reached, resume)) = input.project.before_commit.lock().await.take() {
+                let _ = reached.send(());
+                let _ = resume.await;
             }
+            let mut inputs = self.inputs.lock().await;
+            let changed = inputs
+                .in_flight
+                .remove(&analysis)
+                .expect("registered analysis");
+            if !inputs
+                .open
+                .get(&uri)
+                .is_some_and(|current| Arc::ptr_eq(&current.source, &input.source))
+            {
+                return;
+            }
+            let dependency_changed = document.dep_paths.iter().any(|path| {
+                if changed.contains(path) {
+                    return true;
+                }
+                let Ok(uri) = Url::from_file_path(path) else {
+                    return false;
+                };
+                match (overlays.get(&uri), inputs.open.get(&uri)) {
+                    (Some(old), Some(current)) => !Arc::ptr_eq(old, &current.source),
+                    (None, None) => false,
+                    _ => true,
+                }
+            });
+            if dependency_changed
+                || epoch
+                    != input
+                        .project
+                        .epoch
+                        .load(std::sync::atomic::Ordering::Relaxed)
+            {
+                if dependency_changed {
+                    input
+                        .project
+                        .invalidate
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                drop(inputs);
+                drop(cache);
+                continue;
+            }
+            self.update_reverse_deps(&uri, &document.dep_paths).await;
+            let project = document.project.clone();
+            let version = document.version;
+            self.documents.write().await.insert(uri.clone(), document);
+            if let Some(ready) = inputs.pending.remove(&uri) {
+                ready.notify_waiters();
+            }
+            self.client
+                .publish_diagnostics(uri.clone(), diagnostics, Some(version))
+                .await;
+            drop(inputs);
+            drop(cache);
+            if let Some(root) = project {
+                self.log_project_info(&root).await;
+            }
+            return;
         }
     }
 
     async fn watched_documents(
         &self,
-        projects: &mut Projects,
+        projects: &Projects,
         changes: Vec<tower_lsp::lsp_types::FileEvent>,
     ) -> HashSet<Url> {
         let mut affected = HashSet::new();
@@ -668,6 +823,9 @@ impl FloeLsp {
             .keys()
             .map(|root| (root.clone(), floe_core::environment::Config::load(root)))
             .collect();
+        // Reading reverse edges and marking in-flight work must be atomic
+        // with publishing a new document and its first dependency set.
+        let mut inputs = self.inputs.lock().await;
         for change in changes {
             if change.uri.path().contains("/.floe/") || change.uri.path().contains("/.floe-") {
                 continue;
@@ -680,11 +838,11 @@ impl FloeLsp {
             let config_file = floe_core::environment::is_config_file(&path);
             let floe = !config_file && path.extension().is_some_and(|ext| ext == "fl");
             let dependents = self.dependents_of(&change.uri).await;
-            let documents = self.documents.read().await;
-            for (uri, document) in documents.iter() {
-                let Some(root) = &document.project else {
-                    continue;
-                };
+            for changed_files in inputs.in_flight.values_mut() {
+                changed_files.insert(path.clone());
+            }
+            for (uri, input) in &inputs.open {
+                let root = &input.root;
                 let config = configs.get(root);
                 let configured = !matches!(config, Some(Ok(None)) | None);
                 if !configured {
@@ -738,45 +896,71 @@ impl FloeLsp {
             }
         }
         for root in reset {
-            projects.roots.remove(&root);
+            if let Some(project) = projects.roots.get(&root) {
+                // Invalidate in-flight snapshots before waiting for this project's worker.
+                project
+                    .epoch
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                project
+                    .invalidate
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+            }
         }
         affected
     }
 
     async fn edit_document(&self, uri: Url, source: &str, version: i32, opening: bool) {
-        let mut projects = self.projects.lock().await;
-        if !opening
-            && self
-                .documents
-                .read()
-                .await
-                .get(&uri)
-                .is_none_or(|old| old.version >= version)
+        let root = uri
+            .to_file_path()
+            .ok()
+            .map(|path| find_project_dir(path.parent().unwrap_or(Path::new("."))))
+            .unwrap_or_else(|| PathBuf::from(uri.as_str()));
         {
-            return;
+            let mut projects = self.projects.lock().await;
+            let mut inputs = self.inputs.lock().await;
+            if !opening
+                && inputs
+                    .open
+                    .get(&uri)
+                    .is_none_or(|old| old.version >= version)
+            {
+                return;
+            }
+            let project = projects.roots.entry(root.clone()).or_default().clone();
+            project
+                .epoch
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            inputs.pending.entry(uri.clone()).or_default();
+            inputs.open.insert(
+                uri.clone(),
+                Input {
+                    source: Arc::from(source),
+                    version,
+                    project,
+                    root,
+                },
+            );
         }
-        self.update_document(&mut projects, uri.clone(), source, version)
-            .await;
+        self.update_document(uri.clone()).await;
         let dependents = self.dependents_of(&uri).await;
-        self.recheck(&mut projects, dependents).await;
+        self.recheck(dependents).await;
     }
 
     /// Drop the document's state and remove it from the reverse-dependency
     /// index so closed files no longer receive cascade rechecks.
     pub(crate) async fn forget_document(&self, uri: &Url) {
-        let mut projects = self.projects.lock().await;
+        let mut inputs = self.inputs.lock().await;
+        if let Some(ready) = inputs.pending.remove(uri) {
+            ready.notify_waiters();
+        }
+        if let Some(input) = inputs.open.remove(uri) {
+            input
+                .project
+                .epoch
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         let removed = self.documents.write().await.remove(uri);
         if let Some(doc) = removed {
-            if let Some(root) = doc.project
-                && !self
-                    .documents
-                    .read()
-                    .await
-                    .values()
-                    .any(|d| d.project.as_ref() == Some(&root))
-            {
-                projects.roots.remove(&root);
-            }
             let mut reverse = self.reverse_deps.write().await;
             for path in &doc.dep_paths {
                 if let Some(set) = reverse.get_mut(path) {
@@ -790,14 +974,20 @@ impl FloeLsp {
         self.client
             .publish_diagnostics(uri.clone(), Vec::new(), None)
             .await;
+        drop(inputs);
+        {
+            let mut projects = self.projects.lock().await;
+            let inputs = self.inputs.lock().await;
+            projects
+                .roots
+                .retain(|root, _| inputs.open.values().any(|input| &input.root == root));
+        }
         let dependents = self.dependents_of(uri).await;
-        self.recheck(&mut projects, dependents).await;
+        self.recheck(dependents).await;
     }
 
     /// Convert Floe diagnostics to LSP diagnostics.
-    #[allow(clippy::unused_self)]
     fn convert_diagnostics(
-        &self,
         source: &str,
         floe_diagnostics: &[floe_diag::Diagnostic],
     ) -> Vec<Diagnostic> {
