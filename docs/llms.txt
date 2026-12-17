@@ -1050,6 +1050,10 @@ blocks, not object literals.
 Use `floe.config.fl` or `floe.jsonc` (comments and trailing commas).
 In the same directory, `floe.config.fl` wins with a warning. Invalid native
 config does not fall back to JSONC. `floe.config.ts` is not loaded.
+`floe config init` creates a portable `es` config in the current directory;
+`--jsonc` selects JSONC instead. Neither overwrites an existing configuration.
+`floe config validate` checks the active config and inheritance.
+`floe config show` prints all resolved environments; `floe env <file>` explains selection.
 
 ```floe
 import { defineConfig } from "floe/config"

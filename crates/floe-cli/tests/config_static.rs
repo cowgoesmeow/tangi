@@ -16,6 +16,85 @@ fn run(root: &Path, args: &[&str], success: bool) -> String {
 }
 
 #[test]
+fn init_creates_one_valid_portable_config_and_never_overwrites() {
+    for (name, other, args) in [
+        ("floe.config.fl", "floe.jsonc", &["config", "init"][..]),
+        (
+            "floe.jsonc",
+            "floe.config.fl",
+            &["config", "init", "--jsonc"][..],
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        run(root, args, true);
+        assert!(run(root, &["config", "validate"], true).contains(name));
+        assert!(run(root, &["config", "show"], true).contains("Runtime: es"));
+        if name == "floe.config.fl" {
+            run(root, &["fmt", "--check", name], true);
+        }
+        fs::write(root.join(name), "user edits").unwrap();
+        run(root, &["config", "init"], false);
+        run(root, &["config", "init", "--jsonc"], false);
+        assert_eq!(fs::read_to_string(root.join(name)).unwrap(), "user edits");
+        assert!(!root.join(other).exists());
+    }
+}
+
+#[test]
+fn show_resolves_all_targets_and_validate_checks_inherited_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let child = root.join("src");
+    fs::create_dir(&child).unwrap();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::write(
+        root.join("base.jsonc"),
+        r#"{"conditions":["development"],"types":["custom"]}"#,
+    )
+    .unwrap();
+    fs::write(root.join("floe.jsonc"), "ignored").unwrap();
+    fs::write(
+        root.join("floe.config.fl"),
+        r#"import { defineConfig } from "floe/config"
+let config = defineConfig({
+    extends: "./base.jsonc",
+    environments: { web: { runtime: "browser", include: ["src/**"] }, api: "node" },
+})
+export default config
+"#,
+    )
+    .unwrap();
+    for cmd in ["show", "validate"] {
+        let text = run(&child, &["config", cmd], true);
+        assert!(
+            text.contains("ignoring") && text.contains("floe.jsonc"),
+            "{text}"
+        );
+        if cmd == "show" {
+            for value in [
+                "Environment: web",
+                "Environment: api",
+                "Runtime: node",
+                "Types: custom",
+                "Conditions: browser, import, default, development",
+                "Include: src/**",
+            ] {
+                assert!(text.contains(value), "{text}");
+            }
+        }
+    }
+    fs::write(root.join("base.jsonc"), "broken").unwrap();
+    for cmd in ["validate", "show"] {
+        assert!(run(&child, &["config", cmd], false).contains("base.jsonc"));
+    }
+    fs::write(child.join("package.json"), "{}").unwrap();
+    for cmd in ["validate", "show"] {
+        assert!(run(&child, &["config", cmd], false).contains("floe config init"));
+    }
+}
+
+#[test]
 fn static_config_is_checked_formatted_and_never_emitted() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
