@@ -495,10 +495,10 @@ let results = Promise.allSettled([fetchA(), fetchB()]) |> await  // Array<Result
 Promise.delay(1000) |> await   // wait 1 second
 
 // ── Globals (browser/runtime) ──
-// With floe.jsonc, globals come only from the runtime profile plus explicitly
+// With a Floe config, globals come only from the runtime profile plus explicitly
 // listed types packages or local .d.ts files. Imports do not add ambient globals.
 // tsconfig lib/types and unlisted installed declarations do not expand the allowlist.
-// Without floe.jsonc, existing tsconfig lib/types behavior is unchanged.
+// Without a Floe config, existing tsconfig lib/types behavior is unchanged.
 // See the runtime configuration reference below.
 
 // npm imports are untrusted by default: wrapped in try/catch, return Result<T, Error>
@@ -1047,7 +1047,24 @@ blocks, not object literals.
 
 ## Runtime Configuration
 
-Only `floe.jsonc` is supported; comments and trailing commas are allowed.
+Use `floe.config.fl` or `floe.jsonc` (comments and trailing commas).
+In the same directory, `floe.config.fl` wins with a warning. Invalid native
+config does not fall back to JSONC. `floe.config.ts` is not loaded.
+`floe config init [--runtime es|browser|node|bun|worker] [--jsonc]` creates a
+config in the current directory (default: native `es`). Neither format overwrites existing configuration.
+`floe config validate` checks the active config and inheritance.
+`floe config show` prints all resolved environments; `floe env <file>` explains selection.
+
+```floe
+import { defineConfig } from "floe/config"
+let target = "browser"
+let config = defineConfig({ runtime: target })
+export default config
+```
+
+Only in `floe.config.fl`: built-in `floe/config`, static strings, arrays,
+records and earlier `let` bindings. No execution or application output.
+`extends` still refers to a relative JSONC file.
 
 ```jsonc
 {
@@ -1173,7 +1190,7 @@ Bundler output includes inline expression source maps to `.fl`; deployment
 the same checked target through `--module-json`, which writes no declarations
 or build files. Run `floe build` separately for declarations. Watch uses the
 same build and declaration path, retaining the last successful output on error.
-With floe.jsonc, Vite infers one browser client and one non-browser SSR target.
+With a Floe config, Vite infers one browser client and one non-browser SSR target.
 Disambiguate with `floe({ environments: { client: "web", ssr: "server" } })`.
 Mappings do not bypass runtime checks. Shared declarations must agree across targets.
 

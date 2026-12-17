@@ -56,7 +56,14 @@ Environment names describe **where** code runs. Runtime profiles describe **what
 - [x] **62 — Align build and bundler behavior.** [#46](https://github.com/cowgoesmeow/privfloe/pull/46) · Target-specific JS and declaration emission, conflicting shared output rejection, isolated Vite resolution and HMR. Verified 127 Rust tests, four plugin tests, client and SSR on Vite 5–8, Bun runtime and builds, portable core, Clippy, examples and docs.
 - [x] **63 — Verify and prepare `.5`.** [#47](https://github.com/cowgoesmeow/privfloe/pull/47) · Configured starters, examples, migration and release notes. Verified standalone, workspace and SSR projects, strict consumers, React and TanStack browser interaction, six reproducible Linux x64 archives and deployment rollback. [Matched edit and memory results](../experiments/tsrs-interop/results/environment-baseline.md#task-63--release-comparison), including the 80 µs single-ES value-edit overhead.
 
-## Follow-on tasks — execution inside a module (proposed `.6`)
+## `.6` — native configuration and editor completion
+
+- [x] [#50](https://github.com/cowgoesmeow/privfloe/pull/50) Read `floe.config.fl` statically with `defineConfig`. Prefer it over an adjacent `floe.jsonc` and warn when JSONC is ignored. TypeScript configuration remains deferred.
+- [x] [#50](https://github.com/cowgoesmeow/privfloe/pull/50) Validate unsaved config buffers, complete fields and runtime names, and support hover and definition lookup. Keep the special file out of application imports and output.
+- [x] [#49](https://github.com/cowgoesmeow/privfloe/pull/49) Restore keyword, module and attribute completion. Verified the Neovim/Blink menu on incomplete keywords, local paths, dependencies, standard modules and JSX attributes.
+- [x] Create native or JSONC configuration with `floe config init`, validate inheritance with `floe config validate` and inspect resolved environments with `floe config show`.
+
+## Follow-on tasks — execution inside a module
 
 A callback that runs only in the browser is not the same thing as code removed from the server bundle. Module initialization and captured values still need separate checks. Until a transformation is verified, keep the enclosing module's restrictions and recommend a separate module or typed adapter.
 

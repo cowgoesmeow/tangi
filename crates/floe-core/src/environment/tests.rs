@@ -285,3 +285,118 @@ fn inheritance_cycles_through_symlink_aliases_are_detected() {
     std::os::unix::fs::symlink(root, root.join("alias")).unwrap();
     assert!(Config::load(root).unwrap_err().contains("cycle"));
 }
+
+#[test]
+fn static_floe_config_inherits_and_tracks_actual_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(root, "package.json", "{}");
+    put(
+        root,
+        "base.jsonc",
+        r#"{"conditions":["inherited"],"types":["./base.d.ts"]}"#,
+    );
+    put(
+        root,
+        "floe.config.fl",
+        r#"
+import { defineConfig } from "floe/config"
+let target = "browser"
+let includes = ["ui/**"]
+let client = {runtime: target, include: includes}
+let config = defineConfig({extends: "./base.jsonc", environments: {client: client}})
+export default config
+"#,
+    );
+    put(root, "ui/main.fl", "let answer = 42");
+    let path = root.join("floe.config.fl");
+    let config = Config::load(&root.join("ui/main.fl")).unwrap().unwrap();
+    assert_eq!(config.path, path);
+    assert_eq!(config.environments[0].runtime, Runtime::Browser);
+    assert_eq!(config.environments[0].conditions, ["inherited"]);
+    assert_eq!(names(&config, &root.join("ui/main.fl")), ["client"]);
+    assert_eq!(crate::find_project_dir(&root.join("ui/main.fl")), root);
+    let tracked = inputs(root);
+    for name in ["floe.config.fl", "floe.jsonc", "base.jsonc", "base.d.ts"] {
+        assert!(tracked.contains(&root.join(name)), "{name}");
+    }
+    put(root, "floe.jsonc", r#"{"runtime":"node"}"#);
+    let selected = Config::load(root).unwrap().unwrap();
+    assert_eq!(selected.path, path);
+    assert_eq!(selected.environments[0].runtime, Runtime::Browser);
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(
+        Config::load(root).unwrap().unwrap().environments[0].runtime,
+        Runtime::Node
+    );
+}
+
+#[test]
+fn static_config_validation_uses_supplied_text_and_rejects_execution() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("floe.config.fl");
+    std::fs::write(&path, "invalid disk contents").unwrap();
+    let wrap = |value: &str| {
+        format!(
+            "import {{ defineConfig }} from \"floe/config\"\nlet config = defineConfig({value})\nexport default config\n"
+        )
+    };
+    validate_source(&path, &wrap("{runtime: \"browser\"}")).unwrap();
+    for record in [
+        "{runtime: compute()}",
+        "{runtime: \"browser\" + \"\"}",
+        "{runtime: unknown}",
+        "{runtime: \"browser\", runtime: \"node\"}",
+        "{runtime: \"unsupported\"}",
+        "{runtime: \"browser\", extra: \"no\"}",
+        "{runtime: \"browser\", types: [\"../wrong.ts\"]}",
+        "{runtime: \"browser\", extends: \"package\"}",
+    ] {
+        assert!(validate_source(&path, &wrap(record)).is_err(), "{record}");
+    }
+    assert!(
+        validate_source(
+            &path,
+            &format!("{}\ncompute()", wrap("{runtime: \"browser\"}"))
+        )
+        .is_err()
+    );
+    assert!(is_config_file(&path));
+    assert!(!is_config_file(Path::new("other.config.fl")));
+    assert!(!is_config_file(Path::new("floe.config.ts")));
+}
+
+#[test]
+fn repeated_constants_cannot_expand_without_bound() {
+    let root = tempfile::tempdir().unwrap();
+    let mut source = String::from("import { defineConfig } from \"floe/config\"\nlet x0 = \"x\"\n");
+    for n in 0..24 {
+        source.push_str(&format!("let x{} = [x{n}, x{n}]\n", n + 1));
+    }
+    source.push_str("let config = defineConfig({runtime: \"es\"})\nexport default config\n");
+    assert!(
+        validate_source(&root.path().join("floe.config.fl"), &source)
+            .unwrap_err()
+            .contains("expands")
+    );
+}
+
+#[test]
+fn special_config_obeys_package_boundaries_and_ignores_typescript() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    put(
+        root,
+        "floe.config.fl",
+        "import { defineConfig } from \"floe/config\"\nlet config = defineConfig({runtime: \"bun\"})\nexport default config",
+    );
+    put(root, "nested/package.json", "{}");
+    put(
+        root,
+        "nested/floe.config.ts",
+        "throw new Error('never execute')",
+    );
+    assert!(Config::load(&root.join("nested")).unwrap().is_none());
+    assert!(inputs(&root.join("nested")).contains(&root.join("nested/floe.config.fl")));
+    assert!(!inputs(&root.join("nested")).contains(&root.join("floe.config.fl")));
+}

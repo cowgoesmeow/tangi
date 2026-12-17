@@ -27,9 +27,30 @@ Package paths must stay inside the package and cannot contain `..`. The configur
 
 Only a directly declared local `rootDir` selects sources. Shared configs still supply type information and aliases. TypeScript’s `outDir` and `noEmit` apply to `tsc` only. Restart watch to change the selected source, output or emit mode. Use `floe doctor` to inspect these choices without writing files.
 
-## Runtime environments: `floe.jsonc`
+## Runtime environments
 
-Runtime configuration is optional. Use **`floe.jsonc`**, not `floe.json`. Comments and trailing commas are accepted:
+Use `floe.config.fl` or `floe.jsonc` for optional runtime configuration. If both exist in the same directory, Floe uses `floe.config.fl` and warns that it ignored `floe.jsonc`. An invalid native file still fails validation. Run `floe env` to check which file was selected. Floe does not load `floe.json` or `floe.config.ts`.
+
+Start with `floe config init --runtime browser` for native Floe or add `--jsonc` for JSONC. Omit `--runtime` for portable `es`. Run `floe config validate` to check inheritance and `floe config show` to inspect all resolved environments.
+
+### Native Floe configuration
+
+```floe
+import { defineConfig } from "floe/config"
+
+let server = "bun"
+let config = defineConfig({
+    environments: { server: server, client: "browser" },
+})
+
+export default config
+```
+
+`floe.config.fl` is a special file, not an application module. `floe/config` is built in: there is nothing to install. Floe reads strings, arrays, records and earlier `let` bindings without executing code. Other calls, dynamic values and imports are not allowed. Bind the result of `defineConfig` before exporting it. Use `floe env` to inspect the selected file and targets. The build does not emit the config.
+
+### JSONC configuration
+
+`floe.jsonc` accepts comments and trailing commas:
 
 ```jsonc
 {
@@ -70,7 +91,7 @@ The effective conditions apply to package declarations and linked-source exports
 
 ### Ambient declarations are an explicit allowlist
 
-With `floe.jsonc`, globals come **only** from the runtime profile and the declarations explicitly listed in `types`. Neither `tsconfig.json` `lib`/`types`, installed but unlisted declaration packages, nor an imported module's global augmentations grant extra globals.
+With either config format, globals come **only** from the runtime profile and the declarations explicitly listed in `types`. Neither `tsconfig.json` `lib`/`types`, installed but unlisted declaration packages, nor an imported module's global augmentations grant extra globals.
 
 `types` accepts declaration package names (for example `"node"` for `@types/node`) and explicit relative paths to local `.d.ts` files (for example `"./types/app.d.ts"`). Local paths resolve relative to the config that declares them, including inherited configs. Dependencies must already be installed; Floe does not install declaration packages.
 
@@ -114,7 +135,7 @@ Floe follows source it can resolve, including literal dynamic imports in TypeScr
 
 ### Discovery and inheritance
 
-Floe searches for `floe.jsonc` up to the nearest enclosing `package.json` boundary. A workspace member does not implicitly inherit a parent or sibling package's runtime. Without a Floe config, existing TypeScript-based behavior is unchanged.
+Floe searches for `floe.config.fl` or `floe.jsonc` up to the nearest enclosing `package.json` boundary. A workspace member does not implicitly inherit a parent or sibling package's runtime. Without a Floe config, existing TypeScript-based behavior is unchanged.
 
 Explicit inheritance uses one relative `.jsonc` path:
 
@@ -153,9 +174,9 @@ Key settings:
 - `strict: true` - matches Floe's strictness philosophy
 - `moduleResolution: "bundler"` - works with Vite and modern bundlers
 
-### `lib` and `types` without `floe.jsonc`
+### `lib` and `types` without runtime configuration
 
-The following legacy behavior applies only when no `floe.jsonc` is selected. Configured projects use the [runtime profile and explicit declaration allowlist](#ambient-declarations-are-an-explicit-allowlist) instead.
+The following legacy behavior applies only when no Floe config is selected. Configured projects use the [runtime profile and explicit declaration allowlist](#ambient-declarations-are-an-explicit-allowlist) instead.
 
 Without a Floe runtime configuration, Floe reads `compilerOptions.lib` and `compilerOptions.types` to determine which globals are available:
 

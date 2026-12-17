@@ -32,10 +32,15 @@ use std::path::{Path, PathBuf};
 /// Prefer the package owning the source's TypeScript configuration. Node
 /// resolution can still walk to hoisted dependencies above that package.
 pub fn find_project_dir(start: &Path) -> PathBuf {
+    let start = if start.is_file() {
+        start.parent().unwrap_or(start)
+    } else {
+        start
+    };
     let mut dir = start.to_path_buf();
     let mut package_json_dir: Option<PathBuf> = None;
     loop {
-        if dir.join("floe.jsonc").is_file() {
+        if dir.join("floe.jsonc").is_file() || dir.join("floe.config.fl").is_file() {
             return package_json_dir.unwrap_or(dir);
         }
         if dir.join("node_modules").is_dir() || dir.join("tsconfig.json").is_file() {

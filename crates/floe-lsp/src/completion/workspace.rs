@@ -19,30 +19,14 @@ pub(crate) fn auto_imports(
     let Ok(source) = uri.to_file_path() else {
         return Vec::new();
     };
-    let Some(manifest) = workspace::manifest(&source) else {
-        return Vec::new();
-    };
     let Some(base) = source.parent() else {
         return Vec::new();
     };
-    let Some(package) = read_json(&manifest) else {
-        return Vec::new();
-    };
-    let mut dependencies = BTreeSet::new();
-    for section in [
-        "dependencies",
-        "devDependencies",
-        "peerDependencies",
-        "optionalDependencies",
-    ] {
-        if let Some(entries) = package.get(section).and_then(serde_json::Value::as_object) {
-            dependencies.extend(entries.keys());
-        }
-    }
+    let dependencies = dependencies(&source);
     let mut items = Vec::new();
     let mut modules = Vec::new();
     for dependency in dependencies {
-        for (specifier, path) in workspace::linked_entries(base, dependency) {
+        for (specifier, path) in workspace::linked_entries(base, &dependency) {
             if matches!(
                 path.extension().and_then(|ext| ext.to_str()),
                 Some("ts" | "tsx")
@@ -80,8 +64,27 @@ pub(crate) fn auto_imports(
     items
 }
 
-fn read_json(path: &Path) -> Option<serde_json::Value> {
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+pub(super) fn dependencies(source: &Path) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let Some(mut manifest) = workspace::manifest(source)
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+    else {
+        return names;
+    };
+    for section in [
+        "dependencies",
+        "devDependencies",
+        "peerDependencies",
+        "optionalDependencies",
+    ] {
+        if let Some(entries) = manifest.get_mut(section)
+            && let serde_json::Value::Object(entries) = entries.take()
+        {
+            names.extend(entries.into_iter().map(|(name, _)| name));
+        }
+    }
+    names
 }
 
 fn disk_names(path: &Path) -> Vec<(String, CompletionItemKind)> {

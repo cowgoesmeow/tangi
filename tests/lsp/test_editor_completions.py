@@ -101,3 +101,66 @@ def test_component_attribute_already_present_is_not_suggested(lsp, tmp_path):
     labels = completion_labels(lsp.completion(uri, 2, len('let view = <Card caption={"x"} c')))
     assert "count" in labels
     assert "caption" not in labels
+
+
+def test_incomplete_let_keyword(lsp, tmp_path):
+    uri = (tmp_path / "keyword.fl").as_uri()
+    open_doc(lsp, uri, "le")
+    suggestions = items(lsp.completion(uri, 0, 2))
+    assert next(item for item in suggestions if item["label"] == "let")["insertText"].startswith("let ")
+
+
+def test_import_quote_offers_local_and_declared_dependencies(lsp, tmp_path):
+    (tmp_path / "helper.fl").write_text("export let helper = 1\n")
+    (tmp_path / "floe.config.fl").write_text("let config = 1\n")
+    (tmp_path / "package.json").write_text(json.dumps({"dependencies": {"demo-library": "*", "@demo/ui": "*"}}))
+    uri = (tmp_path / "main.fl").as_uri()
+    source = 'import { helper } from "'
+    open_doc(lsp, uri, source)
+    labels = completion_labels(lsp.completion(uri, 0, len(source)))
+    assert {"helper", "demo-library", "@demo/ui"} <= set(labels)
+    assert "floe.config" not in labels
+
+
+def test_dependency_prefix_replaces_scoped_specifier(lsp, tmp_path):
+    (tmp_path / "package.json").write_text(json.dumps({"dependencies": {"@demo/ui": "*"}}))
+    uri = (tmp_path / "main.fl").as_uri()
+    source = 'import { Widget } from "@demo/u'
+    open_doc(lsp, uri, source)
+    suggestion = next(item for item in items(lsp.completion(uri, 0, len(source))) if item["label"] == "@demo/ui")
+    assert suggestion["textEdit"]["newText"] == "@demo/ui"
+    assert suggestion["textEdit"]["range"]["start"]["character"] == source.index('"') + 1
+
+
+def test_jsx_space_offers_attributes(lsp, tmp_path):
+    uri = (tmp_path / "jsx.fl").as_uri()
+    source = "let view = <button "
+    open_doc(lsp, uri, source)
+    assert "className" in completion_labels(lsp.completion(uri, 0, len(source)))
+
+
+def test_comparison_does_not_enter_jsx_context(lsp, tmp_path):
+    uri = (tmp_path / "compare.fl").as_uri()
+    source = "let limit = 10\nlet result = 1 < li"
+    open_doc(lsp, uri, source)
+    labels = completion_labels(lsp.completion(uri, 1, len("let result = 1 < li")))
+    assert "limit" in labels
+    assert "className" not in labels
+
+
+def test_unknown_module_member_prefix_does_not_leak_keywords(lsp, tmp_path):
+    uri = (tmp_path / "module.fl").as_uri()
+    source = "let result = Array.zzz"
+    open_doc(lsp, uri, source)
+    assert completion_labels(lsp.completion(uri, 0, len(source))) == []
+
+
+def test_module_name_and_side_effect_import(lsp, tmp_path):
+    (tmp_path / "helper.fl").write_text("export let value = 42\n")
+    uri = (tmp_path / "main.fl").as_uri()
+    source = 'import "./he"\nlet values = Arr'
+    open_doc(lsp, uri, source)
+    result = items(lsp.completion(uri, 0, len('import "./he')))
+    helper = next(item for item in result if item["label"] == "helper")
+    assert helper["textEdit"]["newText"] == "./helper"
+    assert "Array" in completion_labels(lsp.completion(uri, 1, len("let values = Arr")))

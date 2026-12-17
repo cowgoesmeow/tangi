@@ -1,6 +1,7 @@
 mod code_actions;
 mod completion;
 mod completions;
+mod config;
 mod goto_def;
 mod handlers;
 mod hover;
@@ -275,11 +276,19 @@ struct Document {
 
 /// Floe keywords and builtins for completion.
 const KEYWORDS: &[(&str, &str)] = &[
-    ("const", "let ${1:name} = ${0:value}"),
-    (
-        "function",
-        "function ${1:name}(${2:params}): ${3:ReturnType} {\n\t$0\n}",
-    ),
+    ("let", "let ${1:name} = ${0:value}"),
+    ("for", "for ${1:Type} {\n\t$0\n}"),
+    ("async", "async "),
+    ("trusted", "trusted "),
+    ("from", "from "),
+    ("typealias", "typealias ${1:Name} = ${0:Type}"),
+    ("trait", "trait ${1:Name} {\n\t$0\n}"),
+    ("impl", "impl ${1:Trait} for ${2:Type} {\n\t$0\n}"),
+    ("self", "self"),
+    ("assert", "assert ${0:condition}"),
+    ("when", "when "),
+    ("collect", "collect "),
+    ("typeof", "typeof ${0:value}"),
     ("export", "export "),
     ("import", "import { ${1:name} } from \"${0:module}\""),
     (
@@ -292,7 +301,8 @@ const KEYWORDS: &[(&str, &str)] = &[
     ),
     ("else", "else {\n\t$0\n}"),
     ("type", "type ${1:Name} = {\n\t${0:field}: ${2:Type},\n}"),
-    ("return", "return ${0:expr}"),
+    ("todo", "todo"),
+    ("unreachable", "unreachable"),
     ("opaque", "opaque type ${1:Name} = ${0:BaseType}"),
 ];
 
@@ -495,7 +505,13 @@ impl FloeLsp {
         let mut foreign = HashMap::new();
         let mut environment_globals = Vec::new();
         let mut environment_label = None;
-        let (analysed, dep_paths) = if let Ok(path) = uri.to_file_path() {
+        let path = uri.to_file_path().ok();
+        let config_path = path
+            .as_deref()
+            .filter(|p| floe_core::environment::is_config_file(p));
+        let (analysed, dep_paths) = if let Some(path) =
+            path.as_ref().filter(|_| config_path.is_none())
+        {
             let dir = path.parent().unwrap_or(Path::new(".")).to_owned();
             let root = find_project_dir(&dir);
             let stamp = AmbientFingerprint::read(&root);
@@ -521,7 +537,7 @@ impl FloeLsp {
             // Recovery trees retain complete imports. Keep semantic answers, but
             // publish only parser errors until the buffer parses again.
             let documents = self.documents.read().await;
-            let (pass, symbols) = compiler.analyse_editor(&path, source, program, |path| {
+            let (pass, symbols) = compiler.analyse_editor(path, source, program, |path| {
                 documents
                     .get(&Url::from_file_path(path).ok()?)
                     .map(|d| d.content.as_str())
@@ -551,10 +567,12 @@ impl FloeLsp {
         // Add imported for-block functions to the symbol index.
         index.add_imported_for_blocks(&analysed.resolved_imports);
 
-        let combined = if full_parse_ok {
-            analysed.diagnostics
-        } else {
+        let combined = if !full_parse_ok {
             parse_diags
+        } else if let Some(path) = config_path {
+            config::diagnostics(path, source)
+        } else {
+            analysed.diagnostics
         };
         let diagnostics = self.convert_diagnostics(source, &combined);
         let type_map = analysed.name_types;
@@ -666,7 +684,8 @@ impl FloeLsp {
             };
             let path = path.canonicalize().unwrap_or(path);
             let changed = change.typ == tower_lsp::lsp_types::FileChangeType::CHANGED;
-            let floe = path.extension().is_some_and(|ext| ext == "fl");
+            let config_file = floe_core::environment::is_config_file(&path);
+            let floe = !config_file && path.extension().is_some_and(|ext| ext == "fl");
             let dependents = self.dependents_of(&change.uri).await;
             let documents = self.documents.read().await;
             for (uri, document) in documents.iter() {
@@ -687,9 +706,10 @@ impl FloeLsp {
                     }
                     continue;
                 }
-                let metadata = !path.extension().is_some_and(|ext| {
-                    matches!(ext.to_str(), Some("fl" | "ts" | "tsx" | "mts" | "cts"))
-                });
+                let metadata = config_file
+                    || !path.extension().is_some_and(|ext| {
+                        matches!(ext.to_str(), Some("fl" | "ts" | "tsx" | "mts" | "cts"))
+                    });
                 let explicit = match (config, uri.to_file_path()) {
                     (Some(Ok(Some(config))), Ok(document_path)) => {
                         config.select(&document_path).is_ok_and(|selected| {

@@ -66,6 +66,7 @@ impl Environment {
 #[derive(Clone, Debug)]
 pub struct Config {
     pub root: PathBuf,
+    pub path: PathBuf,
     pub environments: Vec<Environment>,
     matchers: Vec<globset::GlobSet>,
 }
@@ -115,13 +116,42 @@ fn absolute(path: &Path) -> PathBuf {
     result
 }
 
+pub fn is_config_file(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name == "floe.config.fl")
+}
+
+/// Both names remain discovery inputs, but only the native file is loaded.
+pub fn precedence_warning(path: &Path) -> Option<String> {
+    if !is_config_file(path) {
+        return None;
+    }
+    let jsonc = path.with_file_name("floe.jsonc");
+    jsonc.is_file().then(|| {
+        format!(
+            "using {}; ignoring {} as the project configuration",
+            path.display(),
+            jsonc.display()
+        )
+    })
+}
+
 fn discover(dir: &Path, inputs: &mut BTreeSet<PathBuf>) -> Option<PathBuf> {
-    let mut current = absolute(dir);
+    let mut current = absolute(if dir.is_file() {
+        dir.parent().unwrap_or(dir)
+    } else {
+        dir
+    });
     loop {
         let config = current.join("floe.jsonc");
+        let special = current.join("floe.config.fl");
         inputs.insert(config.clone());
+        inputs.insert(special.clone());
         let manifest = current.join("package.json");
         inputs.insert(manifest.clone());
+        if special.is_file() {
+            return Some(special);
+        }
         if config.is_file() {
             return Some(config);
         }
@@ -287,6 +317,108 @@ impl<'de> serde::Deserialize<'de> for UniqueValue {
     }
 }
 
+fn static_config(source: &str) -> Result<Value, String> {
+    use crate::parser::ast::{Arg, ConstBinding, Expr, ExprKind, ItemKind};
+    use std::collections::BTreeMap;
+    // A chain of references can double the expanded tree at each binding.
+    // Charge copies before allocating, including strings and container nodes.
+    fn value(
+        expr: &Expr,
+        locals: &BTreeMap<String, (Value, usize)>,
+        budget: &mut usize,
+    ) -> Result<Value, String> {
+        let charge = match &expr.kind {
+            ExprKind::String(text) => text.len(),
+            ExprKind::Identifier(name) => {
+                locals
+                    .get(name)
+                    .ok_or_else(|| format!("unknown static config constant {name:?}"))?
+                    .1
+            }
+            ExprKind::Object(fields) => fields.iter().map(|(key, _)| key.len()).sum(),
+            _ => 0,
+        };
+        *budget = budget
+            .checked_sub(charge + size_of::<Value>())
+            .ok_or("static configuration expands beyond 4 MiB")?;
+        match &expr.kind {
+            ExprKind::String(text) => Ok(Value::String(text.clone())),
+            ExprKind::Identifier(name) => Ok(locals[name].0.clone()),
+            ExprKind::Array(items) => items.iter().map(|item| value(item, locals, budget)).collect::<Result<Vec<_>, _>>().map(Value::Array),
+            ExprKind::Object(fields) => {
+                let mut object = Map::new();
+                for (key, expr) in fields {
+                    if object.insert(key.clone(), value(expr, locals, budget)?).is_some() {
+                        return Err(format!("duplicate config key {key:?}"));
+                    }
+                }
+                Ok(Value::Object(object))
+            }
+            _ => Err("config values must be static strings, arrays, records, or previously declared local constants".into()),
+        }
+    }
+    let program = crate::parser::Parser::parse(source).map_err(|errors| {
+        errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+    })?;
+    let mut imported = false;
+    let mut budget = 4 * 1024 * 1024;
+    let mut locals = BTreeMap::new();
+    let mut defined = BTreeSet::new();
+    let mut exported = None;
+    for item in program.items {
+        match item.kind {
+            ItemKind::Import(import) if !imported && locals.is_empty() && import.source == "floe/config"
+                && !import.trusted && import.default_import.is_none() && import.for_specifiers.is_empty()
+                && import.specifiers.len() == 1 && import.specifiers[0].name == "defineConfig"
+                && import.specifiers[0].alias.is_none() && !import.specifiers[0].trusted => imported = true,
+            ItemKind::Const(decl) if imported && exported.is_none() && !decl.exported && decl.type_ann.is_none() => {
+                let ConstBinding::Name(name) = decl.binding else { return Err("config constants require simple names".into()); };
+                if name == "defineConfig" || locals.contains_key(&name) { return Err(format!("duplicate config binding {name:?}")); }
+                let before = budget;
+                let result = if let ExprKind::Call { callee, type_args, args } = &decl.value.kind {
+                    if !matches!(&callee.kind, ExprKind::Identifier(name) if name == "defineConfig") || !type_args.is_empty() {
+                        return Err("only defineConfig({...}) calls are allowed in config".into());
+                    }
+                    let [Arg::Positional(argument)] = args.as_slice() else { return Err("defineConfig requires one static record".into()); };
+                    let result = value(argument, &locals, &mut budget)?;
+                    if !result.is_object() { return Err("defineConfig requires a static record".into()); }
+                    defined.insert(name.clone());
+                    result
+                } else { value(&decl.value, &locals, &mut budget)? };
+                locals.insert(name, (result, before - budget));
+            }
+            ItemKind::DefaultExport(export) if exported.is_none() && defined.contains(&export.name) => {
+                exported = locals.remove(&export.name).map(|(value, _)| value);
+            }
+            _ => return Err("config requires import { defineConfig } from \"floe/config\", static local constants, and export default of a defineConfig binding".into()),
+        }
+    }
+    exported.ok_or_else(|| "config requires export default of a defineConfig binding".into())
+}
+
+fn parse_config(path: &Path, source: &str) -> Result<Value, String> {
+    if is_config_file(path) {
+        static_config(source)
+    } else {
+        serde_json::from_str::<UniqueValue>(&crate::resolve::strip_jsonc_comments(source))
+            .map(|value| value.0)
+            .map_err(|error| format!("invalid {}: {error}", path.display()))
+    }
+}
+
+/// Validate editor-provided text, including relative JSONC inheritance.
+pub fn validate_source(path: &Path, source: &str) -> Result<(), String> {
+    let path = absolute(path);
+    let mut inputs = BTreeSet::new();
+    let identity = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+    let object = load_source(&path, source, &mut vec![identity], &mut inputs)?;
+    Config::from_object(path, &object).map(|_| ())
+}
+
 fn load_file(
     path: &Path,
     stack: &mut Vec<PathBuf>,
@@ -310,51 +442,59 @@ fn load_file(
     let result = (|| {
         let text = std::fs::read_to_string(&path)
             .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-        let UniqueValue(value) = serde_json::from_str(&crate::resolve::strip_jsonc_comments(&text))
-            .map_err(|error| format!("invalid {}: {error}", path.display()))?;
-        let Value::Object(mut object) = value else {
-            return Err("environment config must be an object".into());
-        };
-        for key in object.keys() {
-            if ![
-                "$schema",
-                "extends",
-                "runtime",
-                "environments",
-                "types",
-                "conditions",
-            ]
-            .contains(&key.as_str())
-            {
-                return Err(format!("unknown environment config setting {key:?}"));
-            }
-        }
-        let base = path.parent().unwrap();
-        normalize_types(&mut object, base, inputs)?;
-        if let Some(Value::Object(environments)) = object.get_mut("environments") {
-            for env in environments.values_mut() {
-                if let Value::Object(env) = env {
-                    normalize_types(env, base, inputs)?;
-                }
-            }
-        }
-        let mut inherited = Map::new();
-        if let Some(extends) = object.remove("extends") {
-            let extends = extends
-                .as_str()
-                .ok_or("extends must be an explicit relative .jsonc path")?;
-            if !(extends.starts_with("./") || extends.starts_with("../"))
-                || !extends.ends_with(".jsonc")
-            {
-                return Err("extends must be an explicit ./ or ../ .jsonc path".into());
-            }
-            inherited = load_file(&base.join(extends), stack, inputs)?;
-        }
-        merge(&mut inherited, object);
-        Ok(inherited)
+        load_source(&path, &text, stack, inputs)
     })();
     stack.pop();
     result.map_err(|error: String| format!("{}: {error}", path.display()))
+}
+
+fn load_source(
+    path: &Path,
+    text: &str,
+    stack: &mut Vec<PathBuf>,
+    inputs: &mut BTreeSet<PathBuf>,
+) -> Result<Map<String, Value>, String> {
+    let value = parse_config(path, text)?;
+    let Value::Object(mut object) = value else {
+        return Err("environment config must be an object".into());
+    };
+    for key in object.keys() {
+        if ![
+            "$schema",
+            "extends",
+            "runtime",
+            "environments",
+            "types",
+            "conditions",
+        ]
+        .contains(&key.as_str())
+        {
+            return Err(format!("unknown environment config setting {key:?}"));
+        }
+    }
+    let base = path.parent().unwrap();
+    normalize_types(&mut object, base, inputs)?;
+    if let Some(Value::Object(environments)) = object.get_mut("environments") {
+        for env in environments.values_mut() {
+            if let Value::Object(env) = env {
+                normalize_types(env, base, inputs)?;
+            }
+        }
+    }
+    let mut inherited = Map::new();
+    if let Some(extends) = object.remove("extends") {
+        let extends = extends
+            .as_str()
+            .ok_or("extends must be an explicit relative .jsonc path")?;
+        if !(extends.starts_with("./") || extends.starts_with("../"))
+            || !extends.ends_with(".jsonc")
+        {
+            return Err("extends must be an explicit ./ or ../ .jsonc path".into());
+        }
+        inherited = load_file(&base.join(extends), stack, inputs)?;
+    }
+    merge(&mut inherited, object);
+    Ok(inherited)
 }
 
 fn combined(defaults: &[String], additions: Vec<String>) -> Vec<String> {
@@ -379,7 +519,18 @@ impl Config {
         let Some(path) = discover(dir, inputs) else {
             return Ok(None);
         };
-        let object = load_file(&path, &mut Vec::new(), inputs)?;
+        let result = load_file(&path, &mut Vec::new(), inputs)
+            .and_then(|object| Self::from_object(path.clone(), &object));
+        result.map(Some).map_err(|error| {
+            if let Some(warning) = precedence_warning(&path) {
+                format!("warning: {warning}\n{error}")
+            } else {
+                error
+            }
+        })
+    }
+
+    fn from_object(path: PathBuf, object: &Map<String, Value>) -> Result<Self, String> {
         if object.contains_key("runtime") && object.contains_key("environments") {
             return Err(
                 "runtime and environments conflict; choose a single runtime or named environments"
@@ -463,14 +614,15 @@ impl Config {
                 files,
             });
         }
-        Ok(Some(Self {
+        Ok(Self {
             root: path
                 .parent()
                 .ok_or("missing configuration directory")?
                 .to_owned(),
+            path,
             environments,
             matchers,
-        }))
+        })
     }
 
     /// A portable library has no host-specific entry point. A named ES
