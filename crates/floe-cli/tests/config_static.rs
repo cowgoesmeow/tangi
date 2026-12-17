@@ -16,6 +16,36 @@ fn run(root: &Path, args: &[&str], success: bool) -> String {
 }
 
 #[test]
+fn browser_build_accepts_literal_and_narrowed_boolean_conditions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    run(root, &["config", "init", "--runtime", "browser"], true);
+    fs::write(
+        root.join("main.fl"),
+        r#"export let result = if true { 1 } else { 2 }
+export let other = if false { 1 } else { 2 }
+export let choose(flag: boolean) -> number = {
+    if flag { if flag { 3 } else { 4 } } else { 5 }
+}
+"#,
+    )
+    .unwrap();
+    run(root, &["check", "main.fl"], true);
+    run(root, &["build", "main.fl"], true);
+    let output = Command::new("bun")
+        .current_dir(root)
+        .args([
+            "-e",
+            "import { result, other, choose } from './.floe/main.ts';
+             console.log(result, other, choose(true), choose(false))",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "1 2 3 5");
+}
+
+#[test]
 fn init_creates_one_valid_portable_config_and_never_overwrites() {
     for (name, other, args) in [
         ("floe.config.fl", "floe.jsonc", &["config", "init"][..]),
