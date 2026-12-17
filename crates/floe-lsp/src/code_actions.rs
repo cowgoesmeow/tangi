@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use floe_core::checker::Type;
 use floe_core::parser::ast::{ExprKind, ItemKind, TypedExpr};
@@ -9,6 +10,37 @@ use tower_lsp::lsp_types::{
 };
 
 use super::{Document, FloeLsp, offset_to_range, position_to_offset};
+
+fn string_pattern(value: &str) -> String {
+    let mut pattern = String::with_capacity(value.len() + 2);
+    pattern.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' | '\\' | '\n' | '\r' | '\t' => pattern.extend(ch.escape_debug()),
+            // Floe supports Unicode escapes, not JSON's \b and \f.
+            ch if ch.is_control() => pattern.extend(ch.escape_unicode()),
+            _ => pattern.push(ch),
+        }
+    }
+    pattern.push('"');
+    pattern
+}
+
+fn diagnostic_key(diagnostic: &Diagnostic) -> u64 {
+    let mut hash = DefaultHasher::new();
+    let start = diagnostic.range.start;
+    let end = diagnostic.range.end;
+    (start.line, start.character, end.line, end.character).hash(&mut hash);
+    diagnostic.code.hash(&mut hash);
+    diagnostic.message.hash(&mut hash);
+    hash.finish()
+}
+
+pub(super) fn diagnostic_keys(diagnostics: &[Diagnostic]) -> Box<[u64]> {
+    let mut keys: Box<[_]> = diagnostics.iter().map(diagnostic_key).collect();
+    keys.sort_unstable();
+    keys
+}
 
 impl FloeLsp {
     #[allow(clippy::too_many_lines)]
@@ -31,14 +63,17 @@ impl FloeLsp {
         let Some(program) = &doc.typed_program else {
             return Ok(None);
         };
-        if floe_core::parser::Parser::parse(&doc.content).is_err() {
+        if doc.action_diagnostics.is_empty() {
             return Ok(None);
         }
         let mut actions = Vec::new();
-        let mut current_diagnostics = None;
         for diagnostic in &params.context.diagnostics {
             if diagnostic.range.end < params.range.start
                 || diagnostic.range.start > params.range.end
+                || doc
+                    .action_diagnostics
+                    .binary_search(&diagnostic_key(diagnostic))
+                    .is_err()
             {
                 continue;
             }
@@ -147,31 +182,6 @@ impl FloeLsp {
             } else if diagnostic.message.contains("expected")
                 && diagnostic.message.contains("found")
             {
-                // Diagnostic context may outlive edits that leave its range
-                // unchanged. Only a current checker mismatch authorizes an
-                // annotation change; aliases and contextual types matter.
-                let current = current_diagnostics.get_or_insert_with(|| {
-                    let overlays = docs
-                        .iter()
-                        .map(|(uri, doc)| (uri.clone(), doc.content.clone()))
-                        .collect();
-                    Self::analyse_document(
-                        &mut None,
-                        false,
-                        &overlays,
-                        uri,
-                        &doc.content,
-                        doc.version,
-                    )
-                    .1
-                });
-                if !current.iter().any(|current| {
-                    current.range == diagnostic.range
-                        && current.code == diagnostic.code
-                        && current.message == diagnostic.message
-                }) {
-                    continue;
-                }
                 for item in &program.items {
                     let Some((annotation, ty)) =
                         correction_target(item, start, end, &diagnostic.message)
@@ -443,8 +453,7 @@ fn match_actions(
                 if !arms.iter().any(|arm| arm.guard.is_none()
                     && matches!(&arm.pattern.kind, PatternKind::Literal(LiteralPattern::String(covered)) if covered == value))
                 {
-                    // JSON string escaping is valid Floe literal syntax.
-                    patterns.push(serde_json::to_string(value).expect("strings serialize"));
+                    patterns.push(string_pattern(value));
                 }
             }
         }
