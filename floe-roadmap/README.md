@@ -1,18 +1,14 @@
 # Floe roadmap
 
-[Task list](TASKS.md) · [Draft release #61](https://github.com/cowgoesmeow/privfloe/pull/61) · [Previous plans](https://github.com/cowgoesmeow/privfloe/tree/v0.4.0-privfloe.2/floe-roadmap)
+[Task list](TASKS.md) · [Draft release #73](https://github.com/cowgoesmeow/privfloe/pull/73) · [Previous plans](https://github.com/cowgoesmeow/privfloe/tree/v0.4.0-privfloe.3/floe-roadmap)
 
-## 0.4.0-privfloe.3 — trustworthy results
+## 0.5.0-privfloe.1 — faster feedback
 
-A successful command should mean Floe checked everything it promised. Reject malformed interpolations rather than compiling part of them. Run tests in the same module context as application code. Make warnings visible without turning them into errors and distinguish a clean formatting check from a skipped file.
+Keep work proportional to the edit. Recheck changed Floe modules and their importers, share bundler requests and let unrelated editor projects progress independently. Recovery must preserve useful symbols without hiding diagnostics. Test dependency changes through an actual editor and run both playgrounds against the same compiler build.
 
-Remove repeated source scans in lowering. Measure compiler, test runner, editor and bundler performance on [fixed inputs](BASELINE.md) before changing caching or concurrency. Compare like-for-like release binaries on the same host; keep fixture setup outside timings. A faster run that misses an edit or diagnostic is a failure.
+Compare [fixed workloads](BASELINE.md) on the same host. A faster response that misses an edit or publishes a stale diagnostic is a failure.
 
-Use mise for CLI installation. Build Linux x64 locally and Linux ARM64 and Windows x64 through Kiri. The macOS downloads remain on the previous release only.
-
-## 0.5.0 — faster feedback
-
-Use the baseline to decide where to reuse work. Start with watch mode and bundler requests, then reduce editor contention. Preserve correctness under atomic saves, project changes, concurrent edits and failures. Avoid a daemon unless measurements justify its lifecycle cost. Verify the docs playground with the same compiler users download.
+Use mise for CLI installation. Build Linux x64 locally and Linux ARM64 and Windows x64 through Kiri. The one-time macOS archives remain on `0.4.0-privfloe.2`.
 
 ## How a change ships
 

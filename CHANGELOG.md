@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-### Private fork candidate `0.4.0-privfloe.3`
+### Private fork candidate `0.5.0-privfloe.1`
+
+- `floe watch` and `floe check --watch` reuse unaffected modules after source edits. Changes to configuration or resolution can still trigger a full pass.
+- Bundler plugins share concurrent requests and reuse short-lived compiler processes. Upgrade the CLI and plugins together.
+- The language server schedules unrelated projects independently. Hover and completion keep working on incomplete expressions, with the same parse errors as the CLI.
+- Editors with file watching refresh diagnostics for changes to declarations, configuration, package metadata and Bun locks. If registration fails, edit the importing buffer to refresh it.
+- The local and documentation playgrounds use one compiler build. Run `bun run build:playground` to regenerate the browser assets.
+
+### Private fork release `0.4.0-privfloe.3`
 
 - Standalone downloads target Linux x64 and ARM64 (glibc) and Windows x64. The previous release retains the one-time macOS archives.
 - Template interpolations now require one complete expression. Nested errors point to the original source, and escaped text survives emission. Large files avoid repeated source scans when computing positions.
