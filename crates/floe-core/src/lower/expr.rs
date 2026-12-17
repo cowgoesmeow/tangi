@@ -3,7 +3,7 @@ use super::{
     ParamDestructure, Pattern, PatternKind, Span, SyntaxKind, SyntaxNode, TypeExpr,
 };
 
-impl Lowerer<'_, '_> {
+impl Lowerer<'_> {
     #[allow(clippy::cognitive_complexity)]
     #[allow(clippy::too_many_lines)]
     pub(super) fn lower_expr_node(&mut self, node: &SyntaxNode) -> Option<Expr> {

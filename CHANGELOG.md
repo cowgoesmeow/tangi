@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork candidate `0.4.0-privfloe.3`
+
+- Standalone downloads target Linux x64 and ARM64 (glibc) and Windows x64. The previous release retains the one-time macOS archives.
+
 ### Private fork release `0.4.0-privfloe.2`
 
 - Standalone CLI archives for Windows x64, macOS Apple Silicon and Intel, and Linux ARM64 join Linux x64. Windows paths now work across runtime selection, TypeScript queries and output publication.
@@ -57,7 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 **Migration from 0.2:** Keep ABI 1. Upgrade the CLI, core and selected plugins together, including the new Rolldown plugin if used. Existing explicit paths still work. Pathless commands now select package sources; check `floe doctor` before relying on defaults. Reserve the object form of `package.json#floe` for `source`, `outDir` and `emit`; a string still identifies a linked entry. Preview starter edits with `floe add … --dry-run`. Keep the 0.2 application, packs and lockfile until the new build passes. Roll back the built application first, then restore the matching toolchain and lockfile in a fresh directory.
 
-Run `bun run verify:adoption` after a frozen install on Linux x64 glibc. It requires network access for the official generators. See the [adoption gate](floe-roadmap/TASKS.md#40-adoption-and-release-gate) for the browser checks.
+Run `bun run verify:adoption` after a frozen install on Linux x64 glibc. It requires network access for the official generators. See the [adoption gate](https://github.com/cowgoesmeow/privfloe/blob/v0.4.0-privfloe.2/floe-roadmap/TASKS.md#40-adoption-and-release-gate) for the browser checks.
 
 ### Checked TypeScript target
 
