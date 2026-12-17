@@ -13,25 +13,51 @@ use crate::{
     source_project, source_relative_to_cwd, validate_config_file,
 };
 
-pub(super) fn run(project: &Project) -> Result<()> {
+pub(super) fn run(
+    project: &Project,
+    mut inputs: Option<&mut crate::watch::Inputs>,
+    filter: Option<&str>,
+    jobs: usize,
+) -> Result<()> {
     let files = ensure_fl_files_found(&project.source, project.implicit)?;
-    let mut suites = Vec::new();
+    if let Some(inputs) = inputs.as_deref_mut() {
+        inputs.retain(&files);
+    }
     let mut errors = 0;
+    let mut tested = 0;
+    let mut pending = Vec::new();
+    let jobs = jobs.clamp(1, 64);
     for file in files {
+        if inputs
+            .as_deref()
+            .is_some_and(|inputs| inputs.checked(&file))
+        {
+            continue;
+        }
         let source = read_fl_file(&file)?;
         if floe_core::environment::is_config_file(&file) {
             validate_config_file(&file)?;
             continue;
         }
-        match Parser::new(&source).parse_program() {
-            Ok(program) => {
-                if program
+        let program = match Parser::new(&source).parse_program() {
+            Ok(mut program) => {
+                if let Some(filter) = filter {
+                    program.items.retain(|item| match &item.kind {
+                        ItemKind::TestBlock(test) => test.name.contains(filter),
+                        _ => true,
+                    });
+                }
+                if !program
                     .items
                     .iter()
                     .any(|item| matches!(item.kind, ItemKind::TestBlock(_)))
                 {
-                    suites.push((file.canonicalize()?, source, program));
+                    if let Some(inputs) = inputs.as_deref_mut() {
+                        inputs.remember(&file, [], None);
+                    }
+                    continue;
                 }
+                program
             }
             Err(errs) => {
                 report_diagnostics(
@@ -40,18 +66,21 @@ pub(super) fn run(project: &Project) -> Result<()> {
                     &diagnostic::from_parse_errors(&errs),
                 );
                 errors += 1;
+                continue;
             }
+        };
+        let file = file.canonicalize()?;
+        if let Some(inputs) = inputs.as_deref_mut() {
+            inputs.observe(&floe_core::resolve::project_inputs(&source_project(&file)))?;
         }
-    }
-    if suites.is_empty() && errors == 0 {
-        println!("no test blocks found");
-        return Ok(());
-    }
-    let mut tested = 0;
-    for (file, source, program) in suites {
-        let Some(compiled) = compile(&file, source, program) else {
+        let Some(compiled) = compile(&file, source, program, inputs.as_deref_mut())? else {
             errors += 1;
             continue;
+        };
+        let dependencies = if inputs.is_some() {
+            compiled.dependencies.iter().cloned().collect()
+        } else {
+            Vec::new()
         };
         let package_root;
         let root = if file.starts_with(&project.root) {
@@ -68,10 +97,20 @@ pub(super) fn run(project: &Project) -> Result<()> {
                 continue;
             }
         };
-        if !execute(root, &file, artifacts)? {
-            errors += 1;
+        pending.push(Suite {
+            root: root.to_owned(),
+            file,
+            dependencies,
+            artifacts,
+        });
+        if pending.len() == jobs {
+            flush(&mut pending, &mut inputs, &mut tested, &mut errors)?;
         }
-        tested += 1;
+    }
+    flush(&mut pending, &mut inputs, &mut tested, &mut errors)?;
+    if tested == 0 && errors == 0 {
+        println!("no test blocks found");
+        return Ok(());
     }
     println!();
     if errors > 0 {
@@ -81,31 +120,95 @@ pub(super) fn run(project: &Project) -> Result<()> {
     Ok(())
 }
 
-fn compile(file: &Path, source: String, program: Program) -> Option<CompiledFile> {
+struct Suite {
+    root: PathBuf,
+    file: PathBuf,
+    dependencies: Vec<PathBuf>,
+    artifacts: BTreeMap<PathBuf, String>,
+}
+
+fn flush(
+    pending: &mut Vec<Suite>,
+    inputs: &mut Option<&mut crate::watch::Inputs>,
+    tested: &mut usize,
+    errors: &mut usize,
+) -> Result<()> {
+    // Both artifact graphs and buffered runtime output are bounded by jobs.
+    // Join and print in discovery order, regardless of completion order.
+    let results = std::thread::scope(|scope| -> Result<Vec<_>> {
+        let mut handles = Vec::with_capacity(pending.len());
+        for suite in pending.iter() {
+            handles.push(
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        execute(&suite.root, &suite.file, &suite.artifacts)
+                    })
+                    .context("failed to start test worker")?,
+            );
+        }
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("test worker panicked"))?
+            })
+            .collect()
+    })?;
+    for (suite, output) in pending.drain(..).zip(results) {
+        println!("testing {}...", suite.file.display());
+        use std::io::Write;
+        std::io::stdout().write_all(&output.stdout)?;
+        std::io::stderr().write_all(&output.stderr)?;
+        if !output.status.success() {
+            *errors += 1;
+        } else if let Some(inputs) = inputs.as_deref_mut() {
+            inputs.remember(&suite.file, suite.dependencies, None);
+        }
+        *tested += 1;
+    }
+    Ok(())
+}
+
+fn compile(
+    file: &Path,
+    source: String,
+    program: Program,
+    inputs: Option<&mut crate::watch::Inputs>,
+) -> Result<Option<CompiledFile>> {
     let compiler = package_compiler(source_project(file));
     let pass = compiler.analyse_parsed(file, &source, program, |_| None);
+    // Failed analysis must still watch resolved peers: an external type error
+    // can recover without any event inside the source package.
+    if let Some(inputs) = inputs {
+        inputs.observe(&pass.dep_paths)?;
+    }
     let analysed = pass.analysed;
     let filename = file.to_string_lossy();
     if report_diagnostics(&filename, &source, &analysed.diagnostics) {
-        return None;
+        return Ok(None);
     }
     let output = Codegen::with_imports(&analysed.resolved_imports)
         .with_test_mode()
         .generate_mapped(&analysed.program, file, &source);
     if report_diagnostics(&filename, &source, &output.diagnostics) {
-        return None;
+        return Ok(None);
     }
-    Some(CompiledFile {
+    Ok(Some(CompiledFile {
         source_path: file.to_owned(),
         dependencies: pass.dep_paths,
         code: output.code,
         has_jsx: output.has_jsx,
         diagnostics: output.diagnostics,
         source,
-    })
+    }))
 }
 
-fn execute(root: &Path, file: &Path, artifacts: BTreeMap<PathBuf, String>) -> Result<bool> {
+fn execute(
+    root: &Path,
+    file: &Path,
+    artifacts: &BTreeMap<PathBuf, String>,
+) -> Result<std::process::Output> {
     let temp = tempfile::Builder::new()
         .prefix(".floe-tests-")
         .tempdir_in(root)?;
@@ -145,12 +248,10 @@ fn execute(root: &Path, file: &Path, artifacts: BTreeMap<PathBuf, String>) -> Re
         }
     }
     // Root node_modules is already an ancestor of the temporary directory.
-    println!("testing {}...", file.display());
-    let status = std::process::Command::new("bun")
+    std::process::Command::new("bun")
         .arg(temp.path().join(entry))
-        .status()
-        .context("failed to run TypeScript tests with Bun")?;
-    Ok(status.success())
+        .output()
+        .context("failed to run TypeScript tests with Bun")
 }
 
 #[cfg(unix)]
