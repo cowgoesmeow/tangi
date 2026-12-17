@@ -50,6 +50,10 @@ fn inspect(path: &Path) -> Result<()> {
     let mut prefix = PathBuf::new();
     for component in path.components() {
         prefix.push(component.as_os_str());
+        // A Windows drive prefix is not a directory until we append its root.
+        if matches!(component, Component::Prefix(_)) {
+            continue;
+        }
         match fs::symlink_metadata(&prefix) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
                 bail!("refusing symlink output: {}", prefix.display());

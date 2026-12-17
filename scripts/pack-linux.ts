@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { notices } from "./notices";
 import { createHash } from "node:crypto";
 
 const root = resolve(import.meta.dir, "..");
@@ -14,35 +15,6 @@ const run = (cmd: string, args: string[], cwd = root) => execFileSync(cmd, args,
 }).trim();
 const cargo = (...args: string[]) => run("cargo", [...args, "--locked"]);
 const read = (file: string) => readFileSync(file, "utf8");
-
-// Collect the target's actual normal dependencies, not every workspace/dev crate.
-function notices() {
-  const tree = cargo("tree", "-p", "floe", "--target", host, "-e", "normal", "--prefix", "none", "--format", "{p}");
-  const required = new Set(tree.split("\n").map(line => line.split(" ", 2).join(" ")));
-  const { packages } = JSON.parse(cargo("metadata", "--format-version", "1", "--filter-platform", host));
-  const texts = new Map<string, string[]>();
-  for (const pkg of packages) {
-    const id = pkg.name + " v" + pkg.version;
-    if (!required.delete(id) || !pkg.source) continue;
-    const dir = dirname(pkg.manifest_path);
-    const files = readdirSync(dir).sort().filter(f => /^(license|licence|notice|copying|copyright)/i.test(f) && statSync(join(dir, f)).isFile());
-    const paths = files.map(f => join(dir, f));
-    // These MIT crates omit the repository license from their crates.io archives.
-    if (!files.length) {
-      const repo = new URL(pkg.repository).pathname;
-      const name = repo.startsWith("/oxc-project/") ? "oxc" : repo === "/Nugine/simd" ? "simd" : repo === "/ebkalderon/tower-lsp" ? "tower-lsp" : null;
-      assert(name && pkg.license.includes("MIT"), "No license found for " + id);
-      paths.push("scripts/licenses/" + name + "-MIT");
-    }
-    const text = paths.map(read).join("\n");
-    assert(text.trim(), "Empty notice for " + id);
-    const group = texts.get(text) ?? [];
-    group.push(id + " — " + pkg.license);
-    texts.set(text, group);
-  }
-  assert.equal(required.size, 0, "Unaccounted crates: " + [...required]);
-  return [...texts].map(([text, ids]) => ids.sort().join("\n") + "\n\n" + text).sort().join("\n\n");
-}
 
 assert(run("rustc", ["-vV"]).includes("host: " + host), "This package targets Linux x64 glibc only");
 assert.equal("bun@" + Bun.version, JSON.parse(read("package.json")).packageManager);
@@ -65,7 +37,7 @@ try {
   const cli = join(temp, "cli");
   mkdirSync(cli);
   run("install", ["-s", "-m755", binary, join(cli, "floe")]);
-  writeFileSync(join(cli, "THIRD-PARTY-NOTICES"), notices());
+  writeFileSync(join(cli, "THIRD-PARTY-NOTICES"), notices(host));
   pack("cli", { name: "@floeorg/cli", version, private: true, license: "MIT", os: ["linux"], cpu: ["x64"],
     libc: ["glibc"], bin: { floe: "./floe" }, files: ["floe", "THIRD-PARTY-NOTICES"] }, cli);
   for (const name of ["core", "bun-plugin", "vite-plugin", "esbuild-plugin", "rolldown-plugin"]) {
