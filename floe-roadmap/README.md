@@ -1,6 +1,6 @@
 # Floe roadmap
 
-[Task list](TASKS.md) · [Previous plans](https://github.com/cowgoesmeow/privfloe/tree/v0.5.0-privfloe.1/floe-roadmap)
+[Task list](TASKS.md) · [Release PR #83](https://github.com/cowgoesmeow/privfloe/pull/83) · [Previous plans](https://github.com/cowgoesmeow/privfloe/tree/v0.5.0-privfloe.1/floe-roadmap)
 
 ## 0.6.0-privfloe.1 — compiler correctness and production readiness
 
