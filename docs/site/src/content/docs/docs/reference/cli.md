@@ -32,14 +32,10 @@ cross-build output under `target/kiri` and in its image store.
 | Linux x64 (glibc) | `floe-linux-x64.tar.gz` | Native distribution tests |
 | Linux ARM64 (glibc) | `floe-linux-arm64.tar.gz` | QEMU |
 | Windows x64 | `floe-windows-x64.zip` | Wine |
-| macOS 11+ Apple Silicon | `floe-darwin-arm64.tar.gz` | Mach-O and signature load command |
-| macOS 11+ Intel | `floe-darwin-x64.tar.gz` | Mach-O |
 
 Verify the archive against `SHA256SUMS`, extract it, and put `floe`
-(`floe.exe` on Windows) on `PATH`. The macOS binaries are not notarized.
-The pinned cargo-zigbuild image includes the macOS SDK; review its terms
-before use. Test downloaded builds on native machines before relying on
-them, especially for Gatekeeper, filesystem watching and editor integration.
+(`floe.exe` on Windows) on `PATH`. Test filesystem watching and editor
+integration on the target machine before relying on them.
 
 ## Commands
 
