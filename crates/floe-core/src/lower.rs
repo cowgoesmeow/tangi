@@ -282,7 +282,7 @@ impl Lowerer<'_> {
         tokens: Vec<crate::lexer::token::Token>,
     ) -> Option<Expr> {
         use crate::cst::CstParser;
-        let cst_parse = CstParser::new(source, tokens).parse();
+        let cst_parse = CstParser::new(source, tokens).parse_expression();
         let mut errors: Vec<ParseError> = cst_parse
             .errors
             .iter()

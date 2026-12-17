@@ -32,6 +32,9 @@ fn template_interpolation_requires_one_complete_expression() {
     for source in [
         "`${}`",
         "`${1 2}`",
+        "`${1; 2}`",
+        "`${type Other = number}`",
+        "`${opaque Other = number}`",
         "`${let x = 1}`",
         "`${1 +}`",
         "`${1",
@@ -42,6 +45,26 @@ fn template_interpolation_requires_one_complete_expression() {
             !Parser::parse_lossy(source).1.is_empty(),
             "lossy accepted {source}"
         );
+    }
+}
+
+#[test]
+fn template_interpolation_contextual_names_are_expressions() {
+    for name in ["type", "opaque"] {
+        let source = format!("let {name} = 5\n`${{{name}}}`");
+        let program = parse_ok(&source);
+        let ItemKind::Expr(template) = &program.items[1].kind else {
+            panic!("expected template expression");
+        };
+        let ExprKind::TemplateLiteral(parts) = &template.kind else {
+            panic!("expected template");
+        };
+        let TemplatePart::Expr(expr) = &parts[0] else {
+            panic!("expected interpolation expression");
+        };
+        assert!(matches!(&expr.kind, ExprKind::Identifier(value) if value == name));
+        assert_eq!(&source[expr.span.start..expr.span.end], name);
+        assert!(Parser::parse_lossy(&source).1.is_empty());
     }
 }
 

@@ -98,6 +98,30 @@ impl<'src> CstParser<'src> {
             }
         }
 
+        self.finish_parse()
+    }
+
+    /// Parse one expression without applying module-item keyword dispatch.
+    /// Interpolation holes cannot contain declarations or trailing expressions.
+    pub(crate) fn parse_expression(mut self) -> Parse {
+        self.builder.start_node(SyntaxKind::PROGRAM.into());
+        self.eat_trivia();
+        self.builder.start_node(SyntaxKind::EXPR_ITEM.into());
+        self.parse_expr();
+        self.builder.finish_node();
+        self.eat_trivia();
+        if !self.at_end() {
+            self.error("expected end of template interpolation after expression");
+            self.builder.start_node(SyntaxKind::ERROR.into());
+            while !self.at_end() {
+                self.bump();
+            }
+            self.builder.finish_node();
+        }
+        self.finish_parse()
+    }
+
+    fn finish_parse(mut self) -> Parse {
         // Eat any remaining trivia and EOF
         self.eat_trivia();
         if self.at_end() {
