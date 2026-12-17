@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Private fork candidate `0.4.0-privfloe.3`
 
 - Standalone downloads target Linux x64 and ARM64 (glibc) and Windows x64. The previous release retains the one-time macOS archives.
+- Template interpolations now require one complete expression. Nested errors point to the original source, and escaped text survives emission. Large files avoid repeated source scans when computing positions.
+- `floe test` discovers suites regardless of whitespace, resolves their local imports and isolates concurrent runs. Broken suites and failed assertions return a failing exit status.
+- `check`, `doctor`, `build` and `test` show compiler warnings without failing warning-only runs. `fmt --check` now fails when a file cannot be verified.
+- The [mise installation guide](docs/site/src/content/docs/docs/guide/installation.md#install-the-compiler) covers pinning and rollback. The [local performance baseline](floe-roadmap/BASELINE.md) covers CLI, watch, editor and Vite workloads.
 
 ### Private fork release `0.4.0-privfloe.2`
 

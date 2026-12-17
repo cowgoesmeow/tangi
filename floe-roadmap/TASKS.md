@@ -4,13 +4,13 @@
 
 ## 0.4.0-privfloe.3
 
-- [ ] 1. **Template interpolation.** Require one complete expression; report errors at the original location. Exercise nesting, escaped delimiters, backslashes and emitted runtime values.
-- [ ] 2. **Test runner.** Discover valid whitespace, fail on broken suites and failed assertions, preserve local imports and isolate concurrent runs. Check cleanup on failure.
-- [ ] 3. **Source positions.** Index line starts once per lowering context. Preserve byte columns across UTF-8, newlines and interpolation. Compare scaling at multiple sizes.
-- [ ] 4. **CLI diagnostics.** Show warnings consistently for check, doctor, build and test. Preserve successful warning-only exits and nonzero error exits.
-- [ ] 5. **Formatting.** Fail `fmt --check` when files cannot be verified. Report skipped files and reformat counts without writing in check mode.
-- [ ] 6. **Installation.** Verify a pinned fork CLI with mise. Document supported platforms, version checks and rollback without an upstream installer.
-- [ ] 7. **Performance baseline.** Record cold/warm check, build by size, peak memory, multi-file tests, watch edits, LSP diagnostics including p95 and Vite startup/HMR. Document the command, inputs and environment.
+- [x] 1. **Template interpolation** [#66](https://github.com/cowgoesmeow/privfloe/pull/66). Validate one expression and preserve nested diagnostics, escapes and runtime values.
+- [x] 2. **Test runner** [#69](https://github.com/cowgoesmeow/privfloe/pull/69). Discover suites regardless of whitespace, propagate failures and isolate module graphs and concurrent runs.
+- [x] 3. **Source positions** [#63](https://github.com/cowgoesmeow/privfloe/pull/63). Index line starts, preserve UTF-8 byte columns and [measure scaling](BASELINE.md#source-position-scaling).
+- [x] 4. **CLI diagnostics** [#67](https://github.com/cowgoesmeow/privfloe/pull/67). Report warnings without failing warning-only check, doctor, build and test commands.
+- [x] 5. **Formatting** [#65](https://github.com/cowgoesmeow/privfloe/pull/65). Fail incomplete `fmt --check` runs and count skipped and unformatted inputs without rewriting them.
+- [x] 6. **Installation** [#64](https://github.com/cowgoesmeow/privfloe/pull/64). Verify a pinned mise installation and document platforms, version checks and rollback.
+- [x] 7. **Performance baseline** [#68](https://github.com/cowgoesmeow/privfloe/pull/68). Record [measurements and reproduction steps](BASELINE.md) for CLI, memory use, watch, LSP and Vite.
 
 ## 0.5.0
 
