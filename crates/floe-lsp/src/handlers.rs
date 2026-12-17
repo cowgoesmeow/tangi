@@ -67,6 +67,10 @@ impl LanguageServer for FloeLsp {
                         ".".to_string(),
                         "|".to_string(),
                         ">".to_string(),
+                        "\"".to_string(),
+                        "/".to_string(),
+                        "<".to_string(),
+                        " ".to_string(),
                     ]),
                     resolve_provider: Some(false),
                     ..Default::default()

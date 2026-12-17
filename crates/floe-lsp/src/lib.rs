@@ -275,11 +275,19 @@ struct Document {
 
 /// Floe keywords and builtins for completion.
 const KEYWORDS: &[(&str, &str)] = &[
-    ("const", "let ${1:name} = ${0:value}"),
-    (
-        "function",
-        "function ${1:name}(${2:params}): ${3:ReturnType} {\n\t$0\n}",
-    ),
+    ("let", "let ${1:name} = ${0:value}"),
+    ("for", "for ${1:Type} {\n\t$0\n}"),
+    ("async", "async "),
+    ("trusted", "trusted "),
+    ("from", "from "),
+    ("typealias", "typealias ${1:Name} = ${0:Type}"),
+    ("trait", "trait ${1:Name} {\n\t$0\n}"),
+    ("impl", "impl ${1:Trait} for ${2:Type} {\n\t$0\n}"),
+    ("self", "self"),
+    ("assert", "assert ${0:condition}"),
+    ("when", "when "),
+    ("collect", "collect "),
+    ("typeof", "typeof ${0:value}"),
     ("export", "export "),
     ("import", "import { ${1:name} } from \"${0:module}\""),
     (
@@ -292,7 +300,8 @@ const KEYWORDS: &[(&str, &str)] = &[
     ),
     ("else", "else {\n\t$0\n}"),
     ("type", "type ${1:Name} = {\n\t${0:field}: ${2:Type},\n}"),
-    ("return", "return ${0:expr}"),
+    ("todo", "todo"),
+    ("unreachable", "unreachable"),
     ("opaque", "opaque type ${1:Name} = ${0:BaseType}"),
 ];
 
