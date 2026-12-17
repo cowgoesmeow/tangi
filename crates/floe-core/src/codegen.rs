@@ -416,7 +416,9 @@ fn collect_constructors_from_item(item: &TypedItem, names: &mut HashSet<String>)
 
 /// Collect all names used in value positions (expressions, not type annotations).
 /// Used to detect type-only imports for `import type { ... }` codegen.
-pub(crate) fn collect_value_used_names(program: &TypedProgram) -> HashSet<String> {
+pub(crate) fn collect_value_used_names<T>(
+    program: &crate::parser::ast::Program<T>,
+) -> HashSet<String> {
     let mut names = HashSet::new();
     for item in &program.items {
         collect_value_names_from_item(item, &mut names);
@@ -424,7 +426,10 @@ pub(crate) fn collect_value_used_names(program: &TypedProgram) -> HashSet<String
     names
 }
 
-fn collect_value_names_from_expr(expr: &TypedExpr, names: &mut HashSet<String>) {
+fn collect_value_names_from_expr<T>(
+    expr: &crate::parser::ast::Expr<T>,
+    names: &mut HashSet<String>,
+) {
     match &expr.kind {
         ExprKind::Identifier(name) => {
             names.insert(name.clone());
@@ -518,7 +523,10 @@ fn collect_value_names_from_expr(expr: &TypedExpr, names: &mut HashSet<String>) 
     }
 }
 
-fn collect_value_names_from_jsx(jsx: &TypedJsxElement, names: &mut HashSet<String>) {
+fn collect_value_names_from_jsx<T>(
+    jsx: &crate::parser::ast::JsxElement<T>,
+    names: &mut HashSet<String>,
+) {
     match &jsx.kind {
         JsxElementKind::Element {
             name,
@@ -526,8 +534,10 @@ fn collect_value_names_from_jsx(jsx: &TypedJsxElement, names: &mut HashSet<Strin
             children,
             ..
         } => {
-            // Uppercase component names are value references (e.g. <QueryClientProvider>)
-            if name.starts_with(|c: char| c.is_ascii_uppercase()) {
+            // Member tags evaluate their base binding, e.g. <Select.Trigger/>.
+            if let Some((base, _)) = name.split_once('.') {
+                names.insert(base.to_owned());
+            } else if name.starts_with(|c: char| c.is_ascii_uppercase()) {
                 names.insert(name.clone());
             }
             for prop in props {
@@ -562,16 +572,44 @@ fn collect_value_names_from_jsx(jsx: &TypedJsxElement, names: &mut HashSet<Strin
     }
 }
 
-fn collect_value_names_from_item(item: &TypedItem, names: &mut HashSet<String>) {
+fn collect_value_names_from_item<T>(
+    item: &crate::parser::ast::Item<T>,
+    names: &mut HashSet<String>,
+) {
     match &item.kind {
         ItemKind::Const(decl) => collect_value_names_from_expr(&decl.value, names),
-        ItemKind::Function(decl) => collect_value_names_from_expr(&decl.body, names),
+        ItemKind::Function(decl) => {
+            collect_value_names_from_expr(&decl.body, names);
+            for param in &decl.params {
+                if let Some(default) = &param.default {
+                    collect_value_names_from_expr(default, names);
+                }
+            }
+        }
         ItemKind::ForBlock(block) => {
             for func in &block.functions {
                 collect_value_names_from_expr(&func.body, names);
+                for param in &func.params {
+                    if let Some(default) = &param.default {
+                        collect_value_names_from_expr(default, names);
+                    }
+                }
             }
         }
         ItemKind::Expr(expr) => collect_value_names_from_expr(expr, names),
+        ItemKind::TestBlock(test) => {
+            for statement in &test.body {
+                match statement {
+                    crate::parser::ast::TestStatement::Assert(expr, _)
+                    | crate::parser::ast::TestStatement::Expr(expr) => {
+                        collect_value_names_from_expr(expr, names)
+                    }
+                    crate::parser::ast::TestStatement::Let(decl) => {
+                        collect_value_names_from_expr(&decl.value, names)
+                    }
+                }
+            }
+        }
         _ => {}
     }
 }

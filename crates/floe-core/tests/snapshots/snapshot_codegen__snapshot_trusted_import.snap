@@ -4,6 +4,6 @@ expression: output
 ---
 import { capitalize, type slugify } from "string-utils";
 
-import { type trim, type fetchUser } from "some-lib";
+import type { trim, fetchUser } from "some-lib";
 
 const name = capitalize("hello");

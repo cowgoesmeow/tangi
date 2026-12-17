@@ -45,11 +45,55 @@ pub struct Environment {
     pub files: Vec<String>,
 }
 
+impl Environment {
+    pub fn effective_conditions(&self) -> Vec<String> {
+        let defaults: &[&str] = match self.runtime {
+            Runtime::Es => &["import", "default"],
+            Runtime::Browser | Runtime::Worker => &["browser", "import", "default"],
+            Runtime::Node => &["node", "import", "default"],
+            Runtime::Bun => &["bun", "node", "import", "default"],
+        };
+        let mut conditions: Vec<String> = defaults.iter().map(|s| (*s).into()).collect();
+        for condition in &self.conditions {
+            if !conditions.contains(condition) {
+                conditions.push(condition.clone());
+            }
+        }
+        conditions
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub root: PathBuf,
     pub environments: Vec<Environment>,
     matchers: Vec<globset::GlobSet>,
+}
+
+/// The rule that selected the active environments, shared by CLI and editor explanations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SelectionReason<'a> {
+    Suffix(&'a str),
+    Include(Vec<&'a str>),
+    Shared,
+    Single,
+}
+
+impl std::fmt::Display for SelectionReason<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Suffix(name) => write!(f, "suffix .{name}"),
+            Self::Include(patterns) => write!(f, "include glob(s): {}", patterns.join(", ")),
+            Self::Shared => f.write_str("shared (no suffix or include rule)"),
+            Self::Single => f.write_str("single environment (no suffix or include rule)"),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Selection<'a> {
+    pub environments: Vec<&'a Environment>,
+    pub reason: SelectionReason<'a>,
 }
 
 fn absolute(path: &Path) -> PathBuf {
@@ -424,6 +468,10 @@ impl Config {
     }
 
     pub fn select(&self, path: &Path) -> Result<Vec<&Environment>, String> {
+        self.explain(path).map(|selection| selection.environments)
+    }
+
+    pub fn explain(&self, path: &Path) -> Result<Selection<'_>, String> {
         let path = absolute(path);
         let relative = path.strip_prefix(&self.root).map_err(|_| {
             format!(
@@ -432,7 +480,11 @@ impl Config {
                 self.root.display()
             )
         })?;
-        let mut parent = path.parent();
+        let mut parent = if path == self.root {
+            None
+        } else {
+            path.parent()
+        };
         while let Some(dir) = parent {
             if dir == self.root {
                 break;
@@ -477,12 +529,35 @@ impl Config {
                     included[0].name
                 ));
             }
-            return Ok(vec![suffix]);
+            return Ok(Selection {
+                environments: vec![suffix],
+                reason: SelectionReason::Suffix(suffix.name.as_str()),
+            });
         }
         if !included.is_empty() {
-            return Ok(included);
+            let index = self
+                .environments
+                .iter()
+                .position(|env| std::ptr::eq(env, included[0]))
+                .unwrap();
+            let patterns = self.matchers[index]
+                .matches(relative)
+                .into_iter()
+                .map(|index| included[0].files[index].as_str())
+                .collect();
+            return Ok(Selection {
+                environments: included,
+                reason: SelectionReason::Include(patterns),
+            });
         }
-        Ok(self.environments.iter().collect())
+        Ok(Selection {
+            environments: self.environments.iter().collect(),
+            reason: if self.environments.len() == 1 {
+                SelectionReason::Single
+            } else {
+                SelectionReason::Shared
+            },
+        })
     }
 }
 

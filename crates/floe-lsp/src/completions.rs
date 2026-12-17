@@ -170,6 +170,15 @@ impl FloeLsp {
 
         let mut seen: std::collections::HashSet<String> =
             items.iter().map(|item| item.label.clone()).collect();
+        for name in &doc.environment_globals {
+            if name.starts_with(&*prefix) && seen.insert(name.clone()) {
+                items.push(CompletionItem {
+                    label: name.clone(),
+                    detail: Some("Runtime declaration".into()),
+                    ..Default::default()
+                });
+            }
+        }
         for item in workspace::auto_imports(&uri, &prefix, &docs, &self.linked_exports) {
             if seen.insert(item.label.clone()) {
                 items.push(item);

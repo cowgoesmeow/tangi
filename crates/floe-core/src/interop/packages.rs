@@ -31,22 +31,33 @@ use crate::environment::{Environment, Runtime};
 use crate::parser::ast::{ItemKind, Program};
 use crate::resolve::{ResolvedImports, TsconfigPaths};
 
+/// The runtime required by a builtin unavailable in the selected target.
+pub fn unavailable_builtin(specifier: &str, runtime: Runtime) -> Option<&'static str> {
+    if is_node_builtin(specifier) {
+        (!matches!(runtime, Runtime::Node | Runtime::Bun)).then_some("Node")
+    } else if specifier == "bun" || specifier.starts_with("bun:") {
+        (runtime != Runtime::Bun).then_some("Bun")
+    } else {
+        None
+    }
+}
+
 /// Reject runtime-owned modules independently of declaration availability.
 /// Extra declaration packages describe APIs; they do not grant runtime capabilities.
 pub fn runtime_diagnostics(program: &Program, env: &Environment) -> Vec<Diagnostic> {
+    let value_used_names = crate::codegen::collect_value_used_names(program);
     program.items.iter().filter_map(|item| {
         let source = match &item.kind {
-            ItemKind::Import(decl) => decl.source.as_str(),
+            ItemKind::Import(decl) => {
+                if crate::resolve::runtime::import_erased(decl, None, &value_used_names) {
+                    return None;
+                }
+                decl.source.as_str()
+            }
             ItemKind::ReExport(decl) => decl.source.as_str(),
             _ => return None,
         };
-        let owner = if is_node_builtin(source) {
-            (!matches!(env.runtime, Runtime::Node | Runtime::Bun)).then_some("Node")
-        } else if source == "bun" || source.starts_with("bun:") {
-            (env.runtime != Runtime::Bun).then_some("Bun")
-        } else {
-            None
-        }?;
+        let owner = unavailable_builtin(source, env.runtime)?;
         Some(Diagnostic::error(
             format!("module `{source}` requires the {owner} runtime and is unavailable in environment `{}` ({})", env.name, env.runtime.as_str()),
             item.span,
@@ -134,7 +145,7 @@ const NODE_BUILTINS: [&str; 44] = [
 /// - a head that npm cannot publish, such as `..` or `https:`
 /// - a Node subpath import, `#lib/helper`, which `package.json`
 ///   resolves through its own `imports` field
-fn required_package(specifier: &str) -> Option<&str> {
+pub(crate) fn required_package(specifier: &str) -> Option<&str> {
     if is_node_builtin(specifier) {
         return Some(NODE_TYPES_PACKAGE);
     }
@@ -308,7 +319,7 @@ const PLUG_N_PLAY_MARKERS: [&str; 3] = [".pnp.cjs", ".pnp.js", ".pnp.loader.mjs"
 /// Deno projects resolve their own way too and would need the same
 /// treatment, but no fixture proves that path yet, so this names only
 /// what it has tested.
-fn uses_plug_n_play(project_dir: &Path) -> bool {
+pub(crate) fn uses_plug_n_play(project_dir: &Path) -> bool {
     project_dir.ancestors().any(|dir| {
         PLUG_N_PLAY_MARKERS
             .iter()

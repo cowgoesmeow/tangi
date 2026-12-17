@@ -1,0 +1,250 @@
+//! Runtime reachability uses the resolver's parsed Floe graph, then breadth-first
+//! traversal so diagnostics always carry a shortest offending import chain.
+use std::collections::{HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+
+use super::{
+    ImportGraph, ResolveCache, ResolvedImports, TsconfigPaths, import_diagnostic,
+    resolve_single_import, workspace,
+};
+use crate::environment::{Config, Environment};
+use crate::lexer::span::Span;
+use crate::parser::ast::{ImportDecl, Program};
+
+/// Check a configured runtime closure, reusing parsed dependency syntax and overlays.
+pub fn diagnostics<'a>(
+    file: &Path,
+    program: &Program,
+    paths: &TsconfigPaths,
+    config: &Config,
+    environment: &Environment,
+    cache: &mut ResolveCache,
+    overlay: impl Fn(&Path) -> Option<&'a str>,
+) -> Vec<crate::diagnostic::Diagnostic> {
+    super::resolve_imports_inner_with_cache(
+        file,
+        program,
+        paths,
+        Some(cache),
+        overlay,
+        Some((config, environment)),
+    )
+    .2
+}
+
+#[derive(Clone)]
+pub(super) struct Edge {
+    pub source: String,
+    pub path: Option<PathBuf>,
+    pub span: Span,
+    pub erased: bool,
+}
+
+/// Shared with TypeScript emission: only an entirely type-only declaration is erased.
+pub(crate) fn import_erased(
+    decl: &ImportDecl,
+    resolved: Option<&ResolvedImports>,
+    value_names: &HashSet<String>,
+) -> bool {
+    decl.default_import.is_none()
+        && decl.for_specifiers.is_empty()
+        && !decl.specifiers.is_empty()
+        && decl.specifiers.iter().all(|spec| {
+            if let Some(resolved) = resolved {
+                resolved.type_decls.iter().any(|ty| ty.name == spec.name)
+                    && !resolved.function_decls.iter().any(|f| f.name == spec.name)
+                    && !resolved.const_names.contains(&spec.name)
+                    && !resolved.trait_decls.iter().any(|ty| ty.name == spec.name)
+                    && !resolved.for_blocks.iter().any(|block| {
+                        block.trait_name.is_some()
+                            && crate::codegen::for_block_base_type_name(&block.type_name)
+                                == Some(spec.name.as_str())
+                    })
+            } else {
+                !value_names.contains(spec.alias.as_ref().unwrap_or(&spec.name))
+            }
+        })
+}
+
+fn compatible(path: &Path, config: &Config, environment: &Environment) -> Result<(), String> {
+    // Discovery stops at package boundaries. An unconfigured producer is not forbidden.
+    let owned;
+    let owner = if workspace::manifest(path) == workspace::manifest(&config.root.join("__root.fl"))
+        && path.starts_with(&config.root)
+    {
+        config
+    } else {
+        owned = Config::load(path.parent().unwrap_or(Path::new(".")))?;
+        let Some(owner) = owned.as_ref() else {
+            return Ok(());
+        };
+        owner
+    };
+    let selected = owner.select(path)?;
+    if selected.iter().any(|env| {
+        env.runtime == environment.runtime
+            && (owner.root != config.root || env.name == environment.name)
+    }) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} is unavailable in environment {} ({})",
+            path.display(),
+            environment.name,
+            environment.runtime.as_str()
+        ))
+    }
+}
+
+fn foreign_requests<'a>(
+    path: &Path,
+    overlay: &impl Fn(&Path) -> Option<&'a str>,
+) -> Result<Vec<Option<String>>, String> {
+    let disk;
+    let text = if let Some(text) = overlay(path) {
+        text
+    } else {
+        disk = std::fs::read_to_string(path).map_err(|error| {
+            format!(
+                "cannot inspect runtime dependency {}: {error}",
+                path.display()
+            )
+        })?;
+        &disk
+    };
+    super::foreign_edges::requests(path, text)
+}
+
+pub(super) fn check<'a>(
+    root: &Path,
+    config: &Config,
+    environment: &Environment,
+    graph: &mut ImportGraph,
+    cache: &mut Option<&mut ResolveCache>,
+    overlay: &impl Fn(&Path) -> Option<&'a str>,
+) {
+    let mut queue = VecDeque::from([(root.to_owned(), Vec::<String>::new(), None)]);
+    let mut visited = HashSet::new();
+    let mut failures = HashSet::new();
+    while let Some((path, chain, root_span)) = queue.pop_front() {
+        if !visited.insert(path.clone()) {
+            continue;
+        }
+        if path.extension().is_some_and(|ext| ext != "fl") {
+            let span = root_span.expect("foreign dependencies have a root import");
+            let requests = match foreign_requests(&path, overlay) {
+                Ok(requests) => requests,
+                Err(error) => {
+                    report(graph, root, span, &chain, error);
+                    continue;
+                }
+            };
+            let paths = TsconfigPaths::from_project_dir(path.parent().unwrap_or(Path::new(".")));
+            for request in requests {
+                let Some(source) = request else {
+                    opaque(graph, span, &chain, "computed dynamic import");
+                    continue;
+                };
+                resolve_single_import(&source, graph, &paths, cache, overlay, &path, span);
+            }
+        }
+        let Some(edges) = graph.edges.remove(&path) else {
+            continue;
+        };
+        for edge in edges {
+            if edge.erased {
+                continue;
+            }
+            let span = root_span.unwrap_or(edge.span);
+            let mut next_chain = chain.clone();
+            next_chain.push(format!("{} -> {}", path.display(), edge.source));
+            // Root Floe builtin policy is handled by the compiler's direct policy.
+            if path != root
+                && let Some(runtime) =
+                    crate::interop::packages::unavailable_builtin(&edge.source, environment.runtime)
+            {
+                if failures.insert(PathBuf::from(&edge.source)) {
+                    report(
+                        graph,
+                        root,
+                        span,
+                        &next_chain,
+                        format!(
+                            "{runtime} builtin {} is unavailable in {}",
+                            edge.source, environment.name
+                        ),
+                    );
+                }
+                continue;
+            }
+            if let Some(target) = edge.path {
+                if target.to_string_lossy().ends_with(".d.ts") {
+                    opaque(graph, span, &next_chain, &edge.source);
+                    continue;
+                }
+                graph.dependencies.extend(crate::environment::inputs(
+                    target.parent().unwrap_or(Path::new(".")),
+                ));
+                if let Err(error) = compatible(&target, config, environment) {
+                    if failures.insert(target) {
+                        report(graph, root, span, &next_chain, error);
+                    }
+                } else {
+                    queue.push_back((target, next_chain, Some(span)));
+                }
+            } else if !crate::interop::packages::is_node_builtin(&edge.source)
+                && edge.source != "bun"
+                && !edge.source.starts_with("bun:")
+            {
+                let dir = path.parent().unwrap_or(Path::new("."));
+                if edge.source.starts_with('.')
+                    || crate::interop::packages::required_package(&edge.source).is_some_and(
+                        |package| {
+                            !crate::interop::packages::uses_plug_n_play(dir)
+                                && !crate::interop::packages::is_installed(package, dir)
+                        },
+                    )
+                {
+                    report(
+                        graph,
+                        root,
+                        span,
+                        &next_chain,
+                        format!("missing runtime dependency {}", edge.source),
+                    );
+                } else {
+                    opaque(graph, span, &next_chain, &edge.source);
+                }
+            }
+        }
+    }
+}
+
+fn opaque(graph: &mut ImportGraph, span: Span, chain: &[String], source: &str) {
+    graph.diagnostics.push(
+        crate::diagnostic::Diagnostic::warning(
+            format!(
+                "cannot verify runtime dependencies of {source}; import chain: {}",
+                chain.join(" -> ")
+            ),
+            span,
+        )
+        .with_code("W_RUNTIME")
+        .with_help("Check this dependency in the target bundle."),
+    );
+}
+
+fn report(
+    graph: &mut ImportGraph,
+    root: &Path,
+    span: Span,
+    chain: &[String],
+    message: impl std::fmt::Display,
+) {
+    graph.diagnostics.push(import_diagnostic(
+        root,
+        "runtime graph",
+        span,
+        format!("{message}; import chain: {}", chain.join(" -> ")),
+    ));
+}
