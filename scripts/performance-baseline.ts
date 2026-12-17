@@ -1,0 +1,149 @@
+// Local Linux baseline. Setup is excluded; measurements never impose speed thresholds.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { createMessageConnection } from "vscode-jsonrpc/node";
+import { createServer } from "vite";
+
+export function summarize(values: number[]) {
+  assert(values.length > 0 && values.every(n => Number.isFinite(n) && n >= 0), "invalid samples");
+  const sorted = values.toSorted((a, b) => a - b);
+  return { samples: values, median: (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2, p95: sorted[Math.ceil(sorted.length * .95) - 1] };
+}
+const source = (n: number) => `export let step(x: number) -> number = { x + ${n} }\ntest "step" { assert step(1) == ${n + 1} }\n`;
+export function setup(root: string, binary: string) {
+  writeFileSync(join(root, "package.json"), '{"type":"module"}');
+  mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
+  symlinkSync(binary, join(root, "node_modules/.bin/floe"));
+  symlinkSync(resolve(import.meta.dir, "../node_modules/vite"), join(root, "node_modules/vite"));
+  for (const size of [1, 10, 50]) {
+    const dir = join(root, `size-${size}`);
+    mkdirSync(dir);
+    for (let i = 0; i < size; i++) writeFileSync(join(dir, `file-${i}.fl`), source(i));
+  }
+  execFileSync(binary, ["add", "vite"], { cwd: root, stdio: "pipe" });
+  writeFileSync(join(root, "index.html"), '<script type="module" src="/main.ts"></script>');
+  writeFileSync(join(root, "main.ts"), 'import {step} from "./size-1/file-0.fl"; console.log(step(1)); if(import.meta.hot) import.meta.hot.accept();');
+}
+function deadline<T>(promise: Promise<T>): Promise<T> {
+  const timeout = Promise.withResolvers<never>();
+  const timer = setTimeout(() => timeout.reject(new Error("operation exceeded 30s safety timeout")), 30000);
+  return Promise.race([promise, timeout.promise]).finally(() => clearTimeout(timer));
+}
+async function main() {
+  const binary = resolve(Bun.which(process.env.FLOE ?? "floe") ?? process.env.FLOE ?? "floe");
+  const rounds = Number(process.env.FLOE_PERF_ROUNDS ?? 5);
+  assert(Number.isInteger(rounds) && rounds >= 2 && rounds <= 30, "FLOE_PERF_ROUNDS must be 2..30");
+  const root = mkdtempSync(join(tmpdir(), "floe-baseline-"));
+  const samples: Record<string, number[]> = {};
+  const record = (key: string, value: number) => (samples[key] ??= []).push(value);
+  const env = { ...process.env, PATH: join(root, "node_modules/.bin") + ":" + process.env.PATH };
+  const run = (key: string, args: string[]) => {
+    const start = performance.now();
+    const output = execFileSync("/usr/bin/time", ["-f", "%M", "-o", join(root, "rss"), binary, ...args], { cwd: root, env, encoding: "utf8", timeout: 30000 });
+    record(key + "_ms", performance.now() - start);
+    record(key + "_peak_rss_kib", Number(readFileSync(join(root, "rss"), "utf8").trim()));
+    return output;
+  };
+  try {
+    const version = execFileSync(binary, ["--version"], { encoding: "utf8" }).trim();
+    setup(root, binary);
+    for (const size of [1, 10, 50]) {
+      const dir = `size-${size}`;
+      // Cold means first process for this fixture; warm means subsequent processes, not a daemon or dropped OS caches.
+      run(`check_${size}_cold`, ["check", dir]);
+      for (let i = 0; i < rounds; i++) {
+        run(`check_${size}_warm`, ["check", dir]);
+        run(`build_${size}`, ["build", dir, "--out-dir", `out-${size}`]);
+        for (let file = 0; file < size; file++) assert.match(readFileSync(join(root, `out-${size}`, dir, `file-${file}.ts`), "utf8"), /step/);
+        assert.equal(run(`test_${size}`, ["test", dir]).match(/PASS step: 1 passed/g)?.length, size);
+      }
+    }
+    const file = join(root, "size-1/file-0.fl");
+    const watch = spawn(binary, ["watch", "size-1", "--out-dir", "watch-out"], { cwd: root, env, stdio: ["ignore", "pipe", "inherit"] });
+    let buffer = "";
+    let signal: (() => void) | undefined;
+    watch.stdout.on("data", chunk => { buffer += chunk; signal?.(); });
+    const waitFor = (text: string) => {
+      const ready = Promise.withResolvers<void>();
+      signal = () => { if (buffer.includes(text)) { signal = undefined; buffer = ""; ready.resolve(); } };
+      signal();
+      return deadline(ready.promise);
+    };
+    try {
+      await waitFor("watching");
+      for (let i = 0; i < rounds; i++) {
+        const start = performance.now();
+        writeFileSync(file, source(100 + i));
+        await waitFor("watch build complete");
+        assert.match(readFileSync(join(root, "watch-out/size-1/file-0.ts"), "utf8"), new RegExp(`\\+ ${100 + i}`));
+        record("watch_single_edit_ms", performance.now() - start);
+      }
+    } finally {
+      const exited = Promise.withResolvers<void>();
+      watch.once("exit", () => exited.resolve());
+      watch.kill();
+      await deadline(exited.promise);
+    }
+    const child = spawn(binary, ["lsp"], { cwd: root, env, stdio: ["pipe", "pipe", "inherit"] });
+    const rpc = createMessageConnection(child.stdout, child.stdin);
+    rpc.listen();
+    try {
+      await deadline(rpc.sendRequest("initialize", { rootUri: pathToFileURL(root).href, capabilities: {} }));
+      await rpc.sendNotification("initialized", {});
+      const uri = pathToFileURL(file).href;
+      for (let version = 1; version <= rounds * 4; version++) {
+        const invalid = version % 2 === 0;
+        const text = invalid ? 'export let step(x: number) -> number = { "wrong" }\n' : source(version);
+        const ready = Promise.withResolvers<{ severity?: number }[]>();
+        const subscription = rpc.onNotification("textDocument/publishDiagnostics", params => {
+          if (params.uri === uri && params.version === version) { subscription.dispose(); ready.resolve(params.diagnostics); }
+        });
+        const start = performance.now();
+        await rpc.sendNotification(version === 1 ? "textDocument/didOpen" : "textDocument/didChange", version === 1
+          ? { textDocument: { uri, version, languageId: "floe", text } }
+          : { textDocument: { uri, version }, contentChanges: [{ text }] });
+        const diagnostics = await deadline(ready.promise);
+        assert.equal(diagnostics.some(d => d.severity === 1), invalid);
+        record(invalid ? "lsp_error_diagnostics_ms" : "lsp_clear_diagnostics_ms", performance.now() - start);
+      }
+      record("lsp_peak_rss_kib", Number(readFileSync(`/proc/${child.pid}/status`, "utf8").match(/^VmHWM:\s+(\d+)/m)![1]));
+      await deadline(rpc.sendRequest("shutdown"));
+      await rpc.sendNotification("exit");
+    } finally { rpc.dispose(); child.kill(); }
+    writeFileSync(file, source(0));
+    for (let i = 0; i < rounds; i++) {
+      const start = performance.now();
+      const server = await createServer({ root, server: { port: 0 }, logLevel: "error" });
+      let socket: WebSocket | undefined;
+      try {
+        await server.listen();
+        const address = server.httpServer!.address() as { port: number };
+        const url = `http://localhost:${address.port}`;
+        assert.equal((await fetch(url)).status, 200);
+        assert.match((await server.transformRequest("/size-1/file-0.fl"))!.code, /step/);
+        record("vite_startup_ms", performance.now() - start);
+        socket = new WebSocket(url.replace("http:", "ws:"), "vite-hmr");
+        const connected = Promise.withResolvers<void>();
+        socket.onmessage = event => { if (JSON.parse(String(event.data)).type === "connected") connected.resolve(); };
+        socket.onerror = event => connected.reject(event);
+        await deadline(connected.promise);
+        // Subscribe the real module graph, then wait for Vite's websocket invalidation.
+        await server.transformRequest("/main.ts");
+        const update = Promise.withResolvers<void>();
+        socket.onmessage = event => { const data = JSON.parse(String(event.data)); if (data.type === "update") update.resolve(); };
+        const edit = performance.now();
+        writeFileSync(file, source(200 + i));
+        await deadline(update.promise);
+        assert.match((await server.transformRequest("/size-1/file-0.fl"))!.code, new RegExp(`\\+ ${200 + i}`));
+        record("vite_hmr_ms", performance.now() - edit);
+      } finally { socket?.close(); await server.close(); }
+    }
+    record("harness_peak_rss_kib", process.resourceUsage().maxRSS);
+    console.log(JSON.stringify({ version, binary, bun: Bun.version, platform: process.platform, arch: process.arch, rounds, methodology: "Sequential same-host runs; setup excluded; first-process cold (OS caches not flushed); subsequent-process warm; wall time includes process startup; GNU time per-process peak RSS; LSP version-matched real error/clear publications; Vite websocket invalidation plus fresh transformed output; no performance thresholds.", results: Object.fromEntries(Object.entries(samples).map(([key, values]) => [key, summarize(values)])) }, null, 2));
+  } finally { rmSync(root, { recursive: true, force: true }); }
+}
+if (import.meta.main) await main();

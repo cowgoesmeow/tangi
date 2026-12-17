@@ -46,6 +46,30 @@ fn package_formatting_changes_only_the_selected_floe_sources() {
 }
 
 #[test]
+fn formatting_check_fails_for_skipped_files_without_writing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let broken = "export let broken = (\n";
+    let raw = "export let value()->number={1}\n";
+    put(root, "bad.fl", broken);
+    for count in 0..=1 {
+        if count == 1 {
+            put(root, "main.fl", raw);
+        }
+        let output = run(root, &["fmt", "--check", "."]);
+        assert!(!output.status.success());
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(err.contains("bad.fl"), "{err}");
+        assert!(err.contains(&format!(
+            "{count} file(s) would be reformatted, 1 file(s) skipped"
+        )));
+    }
+    assert_eq!(fs::read_to_string(root.join("main.fl")).unwrap(), raw);
+    success(root, &["fmt", "."]);
+    assert_eq!(fs::read_to_string(root.join("bad.fl")).unwrap(), broken);
+}
+
+#[test]
 fn invalid_settings_report_the_key_and_explicit_flags_override_it() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -239,6 +263,41 @@ fn root_dir_then_src_then_package_root_supply_implicit_sources() {
 }
 
 #[test]
+fn warnings_are_visible_without_failing_the_command() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(
+        root,
+        "src/main.fl",
+        "let unused = 42\ntest \"ok\" { assert true }\n",
+    );
+    for command in ["check", "check", "doctor", "build", "test"] {
+        let output = success(root, &[command]);
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            err.matches("unused variable").count(),
+            1,
+            "{command}: {err}"
+        );
+    }
+    put(
+        root,
+        "src/main.fl",
+        "let unused = 42\ntest \"bad\" { assert missing }\n",
+    );
+    for command in ["check", "doctor", "build", "test"] {
+        let output = run(root, &[command]);
+        assert!(!output.status.success(), "{command}");
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            err.contains("missing") && err.contains("unused variable"),
+            "{command}: {err}"
+        );
+    }
+}
+
+#[test]
 fn tsconfig_is_boundary_without_a_package_and_flat_directory_needs_no_config() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -427,6 +486,27 @@ fn explicit_root_is_relative_to_invocation_not_the_nearest_package() {
     );
     assert!(root.join("tools/dist/src/main.js").is_file());
     assert!(!root.join("dist").exists());
+}
+
+#[test]
+fn single_file_js_build_keeps_type_only_declaration_dependencies() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(root, "types.fl", "export type Shape = { width: number }\n");
+    put(
+        root,
+        "main.fl",
+        "import { Shape } from \"./types\"\nexport let identity(value: Shape) -> Shape = { value }\n",
+    );
+    success(
+        root,
+        &["build", "main.fl", "--emit", "js", "--out-dir", "dist"],
+    );
+    let types = fs::read_to_string(root.join("dist/types.d.ts")).unwrap();
+    assert!(types.contains("width"), "{types}");
+    let main = fs::read_to_string(root.join("dist/main.d.ts")).unwrap();
+    assert!(main.contains("./types.js"), "{main}");
 }
 
 #[test]

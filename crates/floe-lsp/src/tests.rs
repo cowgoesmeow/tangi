@@ -29,6 +29,19 @@ fn build_index(source: &str) -> SymbolIndex {
 }
 
 #[test]
+fn template_interpolation_diagnostics_retain_editor_range() {
+    let source = "let text = `😀\n${`nested ${1 +}`}`";
+    let (_, errors) = Parser::parse_lossy(source);
+    assert!(!errors.is_empty());
+    for error in errors {
+        let range = offset_to_range(source, error.span.start, error.span.end);
+        assert_eq!(range.start.line, 1);
+        assert!(range.start.character >= 12, "{range:?}");
+        assert!(range.end.character <= 15, "{range:?}");
+    }
+}
+
+#[test]
 fn relative_ts_result_pattern_diagnostics_preserve_direct_import_semantics() {
     use floe_core::interop::{DtsExport, TsType};
     let source = r#"import { person } from "./person"

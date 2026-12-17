@@ -8,33 +8,29 @@ Floe is pre-1.0 software. The compiler may have bugs, and the language syntax, c
 
 ## Install the Compiler
 
-Floe ships as a single prebuilt binary called `floe`. The install script detects your OS and architecture and drops the binary into `~/.local/bin`:
+Use [mise](https://mise.jdx.dev/getting-started.html) to pin the fork's CLI in your project. Run these commands in the project directory:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/floeorg/floe/main/install.sh | sh
+mise use github:cowgoesmeow/floe-releases@0.4.0-privfloe.2
+mise exec -- floe --version
 ```
 
-Pin a specific version with `FLOE_VERSION`, or pick a different install directory with `INSTALL_DIR`:
+This example uses a published version and prints `floe 0.4.0-privfloe.2`.
+Commit the resulting `mise.toml`. On another machine run `mise install`.
+Activate mise in your shell or prefix commands with `mise exec --`.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/floeorg/floe/main/install.sh \
-  | FLOE_VERSION=v0.5.4 INSTALL_DIR=/usr/local/bin sh
-```
+To upgrade, replace the version in `mise use` with a version from the
+[fork releases](https://github.com/cowgoesmeow/floe-releases/releases), without the leading `v`.
+To roll back, run the same command with the previous version and verify it again.
 
-Supported targets: macOS (arm64 + x86_64) and Linux (x86_64 + aarch64). On Windows, download the zip from the [latest release](https://github.com/floeorg/floe/releases/latest) and add the extracted directory to your `PATH`.
+The supported downloads are Linux x64 and ARM64 (glibc) and Windows x64.
+The macOS archives for `0.4.0-privfloe.2` were a one-time release and are not notarized.
 
 ### From Source
 
-If you already have Rust installed and want to hack on the compiler itself:
-
-```bash
-git clone https://github.com/floeorg/floe
-cd floe
-cargo install --path crates/floe-cli
-
-# Verify
-floe --version
-```
+With access to the private fork, run `cargo install --locked --path crates/floe-cli`
+from its checkout. Use `mise exec -- floe --version` to check the pinned binary
+instead of a separate Cargo installation.
 
 ### Prerequisites
 

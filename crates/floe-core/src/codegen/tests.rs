@@ -240,6 +240,70 @@ fn tagged_template_nested_template_in_interpolation() {
     );
 }
 
+#[test]
+fn template_escaped_literals_execute_as_generated_typescript() {
+    let output = emit(r#"`literal \${missing} \` \\ \0`"#);
+    assert_eq!(output, r#"`literal \${missing} \` \\ \x00`;"#);
+    let script = format!(
+        "console.log(JSON.stringify({}));",
+        output.trim_end_matches(';')
+    );
+    let result = std::process::Command::new("bun")
+        .args(["--eval", &script])
+        .output()
+        .expect("Bun must be available for generated TypeScript regression");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&result.stdout).trim(),
+        r#""literal ${missing} ` \\ \u0000""#
+    );
+}
+
+#[test]
+fn template_nested_delimiters_and_comments() {
+    assert_eq!(
+        emit("`${`inner ${`deep ${1}`} tail`} ${1 /* } */ + 2 }`"),
+        "`${`inner ${`deep ${1}`} tail`} ${1 + 2}`;",
+    );
+}
+
+#[test]
+fn template_raw_and_carriage_return_execute_as_generated_typescript() {
+    let cases = [
+        (
+            r#"String.raw`line\n\u{41}\${literal}\`\\`"#,
+            "line\\n\\u{41}\\${literal}\\`\\\\",
+        ),
+        (r#"`a\rb`"#, "a\rb"),
+        (
+            r#"String.raw`outer ${`inner ${1}`} \u0041`"#,
+            "outer inner 1 \\u0041",
+        ),
+    ];
+    for (source, expected) in cases {
+        let output = emit(source);
+        let script = format!("process.stdout.write({});", output.trim_end_matches(';'));
+        let result = std::process::Command::new("bun")
+            .args(["--eval", &script])
+            .output()
+            .expect("Bun must be available for generated TypeScript regression");
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&result.stdout),
+            expected,
+            "{source}"
+        );
+    }
+}
+
 // ── Declarations ─────────────────────────────────────────────
 
 #[test]

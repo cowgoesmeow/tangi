@@ -3,7 +3,7 @@ use super::{
     ParamDestructure, Pattern, PatternKind, Span, SyntaxKind, SyntaxNode, TypeExpr,
 };
 
-impl Lowerer<'_, '_> {
+impl Lowerer<'_> {
     #[allow(clippy::cognitive_complexity)]
     #[allow(clippy::too_many_lines)]
     pub(super) fn lower_expr_node(&mut self, node: &SyntaxNode) -> Option<Expr> {
@@ -250,7 +250,7 @@ impl Lowerer<'_, '_> {
                     .filter_map(|ct| ct.into_token())
                     .find(|t| t.kind() == SyntaxKind::TEMPLATE_LITERAL)?;
                 let template_start: usize = template.text_range().start().into();
-                let parts = self.lower_template_literal(template.text(), template_start);
+                let parts = self.lower_template_literal(template.text(), template_start, true);
                 Some(self.expr(
                     ExprKind::TaggedTemplate {
                         tag: Box::new(tag),
@@ -749,7 +749,7 @@ impl Lowerer<'_, '_> {
     }
 
     #[allow(clippy::unused_self)]
-    pub(super) fn token_to_expr(&self, token: &rowan::SyntaxToken<FloeLang>) -> Option<Expr> {
+    pub(super) fn token_to_expr(&mut self, token: &rowan::SyntaxToken<FloeLang>) -> Option<Expr> {
         let span = self.token_span(token);
         let text = token.text();
 
@@ -759,7 +759,7 @@ impl Lowerer<'_, '_> {
                 Some(self.expr(ExprKind::String(self.unquote_string(text)), span))
             }
             SyntaxKind::TEMPLATE_LITERAL => {
-                let parts = self.lower_template_literal(text, span.start);
+                let parts = self.lower_template_literal(text, span.start, false);
                 Some(self.expr(ExprKind::TemplateLiteral(parts), span))
             }
             SyntaxKind::BOOL => Some(self.expr(ExprKind::Bool(text == "true"), span)),
