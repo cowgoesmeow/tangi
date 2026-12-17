@@ -31,13 +31,13 @@ archive linux-x64 "$work/native"
 
 # Only the toolchain bootstrap has network access. Don't mount host credentials,
 # the JJ workspace, or the user's Cargo home into the builder.
-kiri build -t floe-cross:local scripts/kiri
-image=$(kiri image inspect floe-cross:local --format '{{.Id}}')
+kiri build -t floe-cross:gnu scripts/kiri
+image=$(kiri image inspect floe-cross:gnu --format '{{.Id}}')
 container=(kiri run --rm --user "$(id -u):$(id -g)" -v "$cache:/cache"
   -e HOME=/cache -e RUSTUP_HOME=/cache/rustup -e CARGO_HOME=/cache/cargo
   -e RUSTUP_TOOLCHAIN="$toolchain" -e CARGO_TARGET_DIR=/cache/build)
-platforms=(windows-x64 linux-arm64 darwin-arm64 darwin-x64)
-targets=(x86_64-pc-windows-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin)
+platforms=(windows-x64 linux-arm64)
+targets=(x86_64-pc-windows-gnu aarch64-unknown-linux-gnu)
 "${container[@]}" "$image" rustup toolchain install "$toolchain" --no-self-update --profile minimal \
   --target "$(IFS=,; echo "${targets[*]}")"
 cp -a Cargo.toml Cargo.lock crates "$work/src/"
@@ -62,5 +62,6 @@ for i in "${!targets[@]}"; do
 done
 (cd "$work/out" && sha256sum floe-* > SHA256SUMS && sha256sum -c SHA256SUMS)
 mkdir -p dist/release
+rm -f dist/release/floe-darwin-{arm64,x64}.tar.gz
 mv "$work/out"/floe-* dist/release/
 mv "$work/out/SHA256SUMS" dist/release/

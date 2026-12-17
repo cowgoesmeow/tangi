@@ -8,33 +8,19 @@ build=(--release --frozen -p floe --target "$target")
 binary=$CARGO_TARGET_DIR/$target/release/floe
 case $target in
   x86_64-pc-windows-gnu)
-    unset SDKROOT
     export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C link-arg=-Wl,--no-insert-timestamp"
-    cargo build "${build[@]}"
     binary+=.exe
     runner=(/usr/lib/wine/wine64)
     WINEPREFIX=$(mktemp -d)
     export WINEPREFIX WINEDEBUG=-all XDG_RUNTIME_DIR="$WINEPREFIX"
     ;;
   aarch64-unknown-linux-gnu)
-    unset SDKROOT
-    cargo zigbuild "${build[@]}"
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
     runner=(qemu-aarch64 -L /usr/aarch64-linux-gnu)
-    ;;
-  aarch64-apple-darwin|x86_64-apple-darwin)
-    export MACOSX_DEPLOYMENT_TARGET=11.0
-    cargo zigbuild "${build[@]}"
-    arch=${target%%-*}
-    llvm-objdump-19 --macho --arch="${arch/aarch64/arm64}" --private-headers "$binary" > /tmp/headers
-    grep -q 'EXECUTE' /tmp/headers
-    if [[ $arch == aarch64 ]]; then grep -q LC_CODE_SIGNATURE /tmp/headers; fi
-    grep -aFq "$version" "$binary"
-    llvm-objdump-19 --macho --dylibs-used "$binary"
-    install -m755 "$binary" /out/floe
-    exit 0
     ;;
   *) echo "Unsupported target: $target" >&2; exit 1 ;;
 esac
+cargo build "${build[@]}"
 
 install -m755 "$binary" /out/
 cd /tmp
