@@ -3,13 +3,19 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "astro dev",
-    "build": "astro build",
+    "dev": "bash ../../playground/build.sh && astro dev",
+    "build": "bash ../../playground/build.sh && astro build",
     "preview": "astro preview"
   },
   "dependencies": {
     "@astrojs/sitemap": "^3.7.3",
     "@astrojs/starlight": "^0.38.5",
+    "@codemirror/commands": "6",
+    "@codemirror/lang-javascript": "6",
+    "@codemirror/language": "6",
+    "@codemirror/state": "6",
+    "@codemirror/view": "6",
+    "@lezer/highlight": "1",
     "astro": "^6.4.8",
     "sharp": "^0.34.5",
     "starlight-llms-txt": "^0.8.1"

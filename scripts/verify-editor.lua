@@ -9,7 +9,9 @@ local function verify()
   vim.fn.mkdir(root, 'p')
   vim.fn.writefile({ '{}' }, root .. '/bun.lock')
   vim.fn.writefile({ '{"name":"editor-smoke"}' }, root .. '/package.json')
-  vim.fn.writefile({ '/** Keep the input type. */', 'export function identity<T>(value: T): T { return value; }' }, root .. '/sdk.ts')
+  local sdk = root .. '/sdk.d.ts'
+  local declaration = { '/** Keep the input type. */', 'export declare function identity<T>(value: T): T;' }
+  vim.fn.writefile(declaration, sdk)
   local import = 'import trusted { identity } from "./sdk"'
   local good = 'export let answer() -> number = { identity(42) }'
   vim.fn.writefile({ import, good }, file)
@@ -17,6 +19,8 @@ local function verify()
   require('floe').setup({
     cmd = { cli, 'lsp' },
     auto_install_parser = false,
+    -- Neovim on Linux leaves recursive watching opt-in.
+    capabilities = { workspace = { didChangeWatchedFiles = { dynamicRegistration = true } } },
     on_attach = function(attached, buf)
       client = attached
       vim.api.nvim_create_autocmd('BufWritePre', {
@@ -40,16 +44,45 @@ local function verify()
   end
   local column = good:find('identity', 1, true) - 1
   local target = query('definition', column)
-  assert(target.uri == vim.uri_from_fname(root .. '/sdk.ts') and target.range.start.line == 1, vim.inspect(target))
+  assert(target.uri == vim.uri_from_fname(sdk) and target.range.start.line == 1, vim.inspect(target))
   assert(vim.inspect(query('hover', column)):find('Keep the input type', 1, true), 'missing TS documentation')
   assert(query('signatureHelp', column + #'identity(').signatures[1].label:find('<T>', 1, true), 'generic signature')
+
+  -- Only disk writes: Neovim must deliver the registered notifications and
+  -- the server must publish a new answer for the unchanged importer.
+  local function errors()
+    return vim.diagnostic.get(buf, { severity = vim.diagnostic.severity.ERROR })
+  end
+  local changed, published
+  vim.api.nvim_create_autocmd('LspNotify', {
+    callback = function(event)
+      if event.data.client_id == client.id and event.data.method == 'workspace/didChangeWatchedFiles' then
+        for _, change in ipairs(event.data.params.changes) do
+          changed = change.uri
+        end
+      end
+    end,
+  })
+  vim.api.nvim_create_autocmd('DiagnosticChanged', {
+    buffer = buf,
+    callback = function() published = changed end,
+  })
+  local function write(path, lines, failing)
+    changed, published = nil, nil
+    vim.fn.writefile(lines, path)
+    assert(vim.wait(10000, function()
+      return published == vim.uri_from_fname(path) and (#errors() > 0) == failing
+    end), path .. ': ' .. vim.inspect({ changed, published, errors() }))
+  end
+  write(sdk, { 'export declare function identity(value: string): string;' }, true)
+  write(sdk, declaration, false)
+  write(root .. '/package.json', { '{"name":"editor-smoke","version":"2.0.0"}' }, false)
+  write(root .. '/bun.lock', { '{"lockfileVersion":1}' }, false)
+  write(root .. '/floe.jsonc', { '{"runtime":"es"}' }, false)
 
   -- A non-BMP character takes two LSP code units but four editor bytes.
   local bad = 'let result = ["𝄞", missing]'
   vim.api.nvim_buf_set_lines(buf, 1, -1, false, { bad })
-  local function errors()
-    return vim.diagnostic.get(buf, { severity = vim.diagnostic.severity.ERROR })
-  end
   assert(vim.wait(10000, function()
     for _, diag in ipairs(errors()) do
       if diag.lnum == 1 and bad:sub(diag.col + 1, diag.end_col) == 'missing' then return true end

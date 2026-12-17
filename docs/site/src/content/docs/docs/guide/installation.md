@@ -11,11 +11,11 @@ Floe is pre-1.0 software. The compiler may have bugs, and the language syntax, c
 Use [mise](https://mise.jdx.dev/getting-started.html) to pin the fork's CLI in your project. Run these commands in the project directory:
 
 ```bash
-mise use github:cowgoesmeow/floe-releases@0.4.0-privfloe.2
+mise use github:cowgoesmeow/floe-releases@0.4.0-privfloe.3
 mise exec -- floe --version
 ```
 
-This example uses a published version and prints `floe 0.4.0-privfloe.2`.
+This example uses a published version and prints `floe 0.4.0-privfloe.3`.
 Commit the resulting `mise.toml`. On another machine run `mise install`.
 Activate mise in your shell or prefix commands with `mise exec --`.
 

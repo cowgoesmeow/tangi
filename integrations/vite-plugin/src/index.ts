@@ -1,4 +1,4 @@
-import { compileModule, findProjectRoot, type FloeOptions } from "@floeorg/core";
+import { createModuleHost, findProjectRoot, type FloeOptions } from "@floeorg/core";
 import { lstatSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { isAbsolute, join, resolve, sep } from "node:path";
@@ -50,6 +50,7 @@ function linked(source: string, importer: string): boolean {
 
 /** Compile Floe modules on demand, using Vite's root rather than process.cwd(). */
 export default function floe(options: ViteFloeOptions = {}): vite.Plugin {
+  const { compileModule, close, invalidate: invalidateHost } = createModuleHost();
   let projectRoot: string;
   let resolveLinked: ReturnType<vite.ResolvedConfig["createResolver"]>;
   const states = new Map<string, EnvironmentState>();
@@ -87,6 +88,8 @@ export default function floe(options: ViteFloeOptions = {}): vite.Plugin {
   };
 
   return {
+    closeBundle: close,
+    watchChange: invalidateHost,
     name: "@floeorg/vite-plugin",
     enforce: "pre",
 
@@ -109,6 +112,7 @@ export default function floe(options: ViteFloeOptions = {}): vite.Plugin {
     },
 
     buildStart() {
+      invalidateHost();
       if (!(this as unknown as EnvironmentContext).environment) {
         states.clear();
         return;
@@ -184,6 +188,7 @@ export default function floe(options: ViteFloeOptions = {}): vite.Plugin {
     },
 
     hotUpdate({ file, modules }) {
+      invalidateHost();
       const current = (this as unknown as EnvironmentContext).environment!;
       const affected = new Set(modules);
       invalidate(stateFor(current.name), file, current.moduleGraph, affected);
@@ -194,6 +199,7 @@ export default function floe(options: ViteFloeOptions = {}): vite.Plugin {
       // Vite 6+ invokes hotUpdate separately for each environment. Its legacy
       // hook is client-only and must not invalidate another environment's graph.
       if (Reflect.has(server, "environments")) return;
+      invalidateHost();
       const affected = new Set(modules);
       // Vite 5 owns one shared graph for client and SSR.
       for (const state of states.values()) invalidate(state, file, server.moduleGraph, affected);

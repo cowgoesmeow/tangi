@@ -10,6 +10,8 @@ Supports Vite 5–8. Vite 8 uses Oxc to lower generated TypeScript and JSX; earl
 
 Install the [local Linux packages](./cli/#local-linux-packages) for the CLI, core and Vite plugin. The plugin prefers the project-local `floe` executable before searching PATH.
 
+Upgrade the plugin, core and CLI together. The plugin reuses a short-lived compiler process for repeated transforms and shares concurrent requests for the same module. It keeps client and server targets separate. Restart Vite after switching compiler versions.
+
 ## Configuration
 
 ```typescript
