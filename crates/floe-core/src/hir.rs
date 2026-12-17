@@ -319,7 +319,7 @@ export let x = choose(c: "last", a: 2)
         assert_eq!(module.name_types["n"], "number");
         assert!(!module.program.resolution.recovery.is_empty());
         let output = Codegen::new().preview_lowering(&module.program);
-        assert!(output.code.is_empty() && output.dts.is_empty());
+        assert!(output.code.is_empty());
         assert!(
             output
                 .diagnostics

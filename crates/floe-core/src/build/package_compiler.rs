@@ -24,7 +24,6 @@ pub struct CompiledFile {
     pub dependencies: std::collections::HashSet<PathBuf>,
     pub code: String,
     pub has_jsx: bool,
-    pub dts: String,
     pub diagnostics: Vec<Diagnostic>,
     pub source: String,
 }
@@ -119,7 +118,6 @@ impl PackageCompiler {
                     dependencies: pass.dep_paths,
                     code: output.code,
                     has_jsx: output.has_jsx,
-                    dts: output.dts,
                     diagnostics,
                     source,
                 }
@@ -129,7 +127,6 @@ impl PackageCompiler {
                 dependencies: Default::default(),
                 code: String::new(),
                 has_jsx: false,
-                dts: String::new(),
                 diagnostics,
                 source,
             },
