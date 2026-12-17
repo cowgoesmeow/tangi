@@ -404,6 +404,9 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
     // Validate the entire input before publishing even the first module.
     let mut pending = Vec::with_capacity(files.len());
     let mut errors = 0;
+    if let Some(inputs) = &mut inputs {
+        inputs.retain(&files);
+    }
 
     for file in &files {
         let canonical = file.canonicalize()?;
@@ -416,13 +419,26 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
             continue;
         }
         source_relative_to_cwd(&canonical, cwd)?;
+        if let Some(output) = inputs.as_ref().and_then(|inputs| inputs.cached(file)) {
+            pending.push(check_output(file, watch::emission_input(output))?);
+            continue;
+        }
         let compiler = package(&mut compilers, &canonical, &mut inputs, false)?;
         let output = compiler.compile_file(file, read_fl_file(file)?);
         if let Some(inputs) = &mut inputs {
             inputs.observe(&output.dependencies)?;
         }
         match check_output(file, output) {
-            Ok(output) => pending.push(output),
+            Ok(output) => {
+                if let Some(inputs) = &mut inputs {
+                    inputs.remember(
+                        file,
+                        output.dependencies.iter().cloned(),
+                        Some(watch::emission_input(&output)),
+                    );
+                }
+                pending.push(output);
+            }
             Err(e) => {
                 eprintln!("  error {}: {e}", file.display());
                 errors += 1;
@@ -446,6 +462,9 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
 
 fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: bool) -> Result<()> {
     let files = ensure_fl_files_found(&project.source, project.implicit)?;
+    if let Some(inputs) = &mut inputs {
+        inputs.retain(&files);
+    }
 
     // One session per package: sibling tsconfig paths must not leak into each other.
     let mut compilers = std::collections::HashMap::new();
@@ -454,6 +473,10 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
     let mut errors = 0;
 
     for file in &files {
+        if inputs.as_ref().is_some_and(|inputs| inputs.checked(file)) {
+            checked += 1;
+            continue;
+        }
         let compiler = package(&mut compilers, file, &mut inputs, cache)?;
         if floe_core::environment::is_config_file(file) {
             compiler.config().map_err(|error| anyhow!("{error}"))?;
@@ -469,6 +492,29 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
             match compiler.analyse_path(file, &source) {
                 Ok(pass) => {
                     inputs.observe(&pass.dep_paths)?;
+                    if !pass
+                        .analysed
+                        .diagnostics
+                        .iter()
+                        .any(|d| d.severity == floe_core::diagnostic::Severity::Error)
+                    {
+                        inputs.remember(
+                            file,
+                            pass.dep_paths.iter().cloned(),
+                            Some(CompiledFile {
+                                source_path: file.to_owned(),
+                                dependencies: Default::default(),
+                                code: String::new(),
+                                has_jsx: false,
+                                diagnostics: pass.analysed.diagnostics.clone(),
+                                source: if pass.analysed.diagnostics.is_empty() {
+                                    String::new()
+                                } else {
+                                    source.clone()
+                                },
+                            }),
+                        );
+                    }
                     pass.analysed.diagnostics
                 }
                 Err(diagnostics) => diagnostics,
