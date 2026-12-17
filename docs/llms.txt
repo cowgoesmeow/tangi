@@ -1129,6 +1129,8 @@ This is not a guarantee of transitive import-chain or bundle safety.
 
 ## CLI Commands
 
+Pin the fork CLI with `mise use github:cowgoesmeow/floe-releases@0.4.0-privfloe.2` (published example). Verify with `mise exec -- floe --version`. Use Linux x64/ARM64 glibc or Windows x64.
+
 ```bash
 floe doctor                  # read-only roots, workspace membership, integration hints and import checks
 # Omit the path for build/check/watch/check --watch/test: nearest package.json > tsconfig directory > cwd.
