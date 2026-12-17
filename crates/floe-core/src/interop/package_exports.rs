@@ -1,31 +1,135 @@
-//! Declaration file resolution for npm packages.
-//!
-//! Reads the `exports` field of a `package.json` the way TypeScript's
-//! `bundler` resolver reads it, then finds the `.d.ts` file that backs the
-//! target it names.
-//!
-//! This module matches `bundler` only. `node16` and `nodenext` read the same
-//! field in two ways that this module does not copy: they apply the `node`
-//! condition, and they honour the order in which the `package.json` declares
-//! its conditions. This module never applies `node`, and it walks a fixed
-//! condition order instead of the declared one.
-//!
-//! Many packages point `exports` at a `.js` file and declare no `types`
-//! condition. TypeScript still finds the declaration file, because it swaps
-//! the JavaScript extension for a declaration extension on the resolved path.
-//! This module does the same.
-//!
-//! A `package.json` inside `node_modules` is untrusted input. Every
-//! filesystem probe therefore runs through `probe_file` or `probe_dir`, which
-//! reject a path that leaves the package directory through `..`, through an
-//! absolute path, or through a symlink.
-//!
-//! The `exports` walk is pure: it reads a `serde_json::Value` and returns a
-//! relative path. The filesystem probes live in separate functions below it.
+//! Declaration lookup delegates to the TypeScript module resolver on native builds.
+//! The filesystem-only implementation is retained for non-native consumers.
 
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Map, Value};
+
+#[cfg(feature = "native")]
+// Keep untrusted manifests and declaration symlinks inside their package,
+// and never read FIFOs or devices as package.json.
+fn safe_file(path: &str) -> bool {
+    let path = Path::new(path);
+    if !path.is_file() {
+        return false;
+    }
+    let Some(node_modules) = path
+        .ancestors()
+        .find(|p| p.file_name().is_some_and(|s| s == "node_modules"))
+    else {
+        return true;
+    };
+    let Ok(relative) = path.strip_prefix(node_modules) else {
+        return false;
+    };
+    let mut parts = relative.components();
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    let mut package = node_modules.join(first);
+    if first.as_os_str().to_string_lossy().starts_with('@') {
+        let Some(name) = parts.next() else {
+            return false;
+        };
+        package.push(name);
+    }
+    match (package.canonicalize(), path.canonicalize()) {
+        (Ok(package), Ok(file)) => file.starts_with(package),
+        _ => false,
+    }
+}
+
+/// Resolve declarations with the project's parsed TypeScript options.
+/// Only an owned path leaves the resolver's allocation scope.
+#[cfg(feature = "native")]
+pub(crate) fn find_package_dts_with_options(
+    project_dir: &Path,
+    specifier: &str,
+    options: &tsrs_core::CompilerOptions,
+) -> Option<PathBuf> {
+    use tsrs_core::{ModuleKind, P};
+    use tsrs_module::{ResolutionHost, ResolverOptions, new_resolver};
+    use tsrs_vfs::{FS, osvfs, wrapvfs};
+
+    struct Host {
+        directory: String,
+        fs: wrapvfs::WrappedFS,
+    }
+    impl ResolutionHost for Host {
+        fn fs(&self) -> &dyn FS {
+            &self.fs
+        }
+        fn get_current_directory(&self) -> &str {
+            &self.directory
+        }
+    }
+    let root = project_dir.canonicalize().ok()?;
+    if let Some(submodule) = specifier.strip_prefix("node:") {
+        return root
+            .ancestors()
+            .find_map(|dir| find_node_builtin_dts(&dir.join("node_modules"), submodule));
+    }
+    let (package, subpath) = split_specifier(specifier);
+    if !is_valid_package_name(package)
+        || subpath
+            .split('/')
+            .any(|part| part == ".." || part == "node_modules")
+        || specifier.contains('\\')
+    {
+        return None;
+    }
+    let host = Host {
+        directory: root.to_str()?.to_owned(),
+        fs: wrapvfs::wrap(
+            osvfs::fs(),
+            wrapvfs::Replacements {
+                file_exists: Some(Box::new(safe_file)),
+                read_file: Some(Box::new(|path| {
+                    safe_file(path)
+                        .then(|| std::fs::read_to_string(path).ok())
+                        .flatten()
+                })),
+                ..Default::default()
+            },
+        ),
+    };
+    let resolver = new_resolver(ResolverOptions::new(&host, P::new(options.clone())));
+    resolver
+        .resolve_module_name(
+            specifier,
+            root.join("__floe_resolution__.ts").to_str()?,
+            ModuleKind::ES_NEXT,
+            None,
+        )
+        .ok()
+        .and_then(|(resolved, _)| {
+            if !resolved.is_resolved() || !is_declaration_path(resolved.resolved_file_name) {
+                return None;
+            }
+            let path = PathBuf::from(resolved.resolved_file_name);
+            if options.paths.is_none()
+                && options.base_url.is_empty()
+                && !root.ancestors().any(|dir| {
+                    package_dir_candidates(&dir.join("node_modules"), package)
+                        .iter()
+                        .filter_map(|package| package.canonicalize().ok())
+                        .any(|package| path.starts_with(package))
+                })
+            {
+                return None;
+            }
+            Some(path)
+        })
+}
+
+#[cfg(feature = "native")]
+pub fn find_package_dts(project_dir: &Path, specifier: &str) -> Option<PathBuf> {
+    crate::resolve::with_compiler_options(project_dir, |options| {
+        find_package_dts_with_options(project_dir, specifier, options)
+    })
+    .ok()
+    .flatten()
+}
 
 /// Declaration file extensions, in the order TypeScript tries them.
 const DTS_EXTENSIONS: [&str; 3] = [".d.ts", ".d.mts", ".d.cts"];
@@ -33,21 +137,26 @@ const DTS_EXTENSIONS: [&str; 3] = [".d.ts", ".d.mts", ".d.cts"];
 /// The declaration extension that TypeScript pairs with each JavaScript
 /// extension. A target of `./index.mjs` names `./index.d.mts`, not
 /// `./index.d.ts`.
+#[cfg(not(feature = "native"))]
 const JS_TO_DTS_EXTENSION: [(&str, &str); 3] =
     [(".mjs", ".d.mts"), (".cjs", ".d.cts"), (".js", ".d.ts")];
 
 /// The condition that names a declaration file.
+#[cfg(any(test, not(feature = "native")))]
 const TYPES_CONDITION: &str = "types";
 
 /// Conditions in the order this resolver prefers them. `types` comes first at
 /// every nesting level, so a declared `.d.ts` always wins over a runtime entry
 /// point.
+#[cfg(any(test, not(feature = "native")))]
 const CONDITION_ORDER: [&str; 4] = [TYPES_CONDITION, "import", "default", "require"];
 
 /// Stops a hand-written `package.json` from nesting conditions without end.
+#[cfg(any(test, not(feature = "native")))]
 const MAX_CONDITION_DEPTH: usize = 16;
 
 /// The path an `exports` map names for one subpath.
+#[cfg(any(test, not(feature = "native")))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportsTarget {
     /// The relative path the map named, such as `./dist/esm/index.js`.
@@ -85,6 +194,7 @@ pub fn types_package_name(package: &str) -> String {
 ///
 /// `subpath` is an `exports` key: `.` for the package root, `./name` for a
 /// subpath import. This function is pure, so it reads no files.
+#[cfg(any(test, not(feature = "native")))]
 pub fn resolve_exports_target(exports: &Value, subpath: &str) -> Option<ExportsTarget> {
     let (entry, substitution) = select_subpath_entry(exports, subpath)?;
     let mut target = pick_conditional_target(entry, 0)?;
@@ -153,6 +263,7 @@ fn strip_pattern<'a>(subpath: &'a str, prefix: &str, suffix: &str) -> Option<&'a
 
 /// Walk a conditional export value and take the first target that a condition
 /// this resolver understands names. Conditions nest, so this recurses.
+#[cfg(any(test, not(feature = "native")))]
 fn pick_conditional_target(value: &Value, depth: usize) -> Option<ExportsTarget> {
     if depth > MAX_CONDITION_DEPTH {
         return None;
@@ -173,6 +284,7 @@ fn pick_conditional_target(value: &Value, depth: usize) -> Option<ExportsTarget>
 }
 
 /// Read one condition out of a conditional export map.
+#[cfg(any(test, not(feature = "native")))]
 fn pick_condition(
     map: &Map<String, Value>,
     condition: &str,
@@ -188,6 +300,7 @@ fn pick_condition(
 ///
 /// Looks in `<project_dir>/node_modules/<package>` first, then in
 /// `<project_dir>/node_modules/@types/<package>`.
+#[cfg(not(feature = "native"))]
 pub fn find_package_dts(project_dir: &Path, specifier: &str) -> Option<PathBuf> {
     let node_modules = project_dir.join("node_modules");
     if let Some(submodule) = specifier.strip_prefix("node:") {
@@ -250,6 +363,7 @@ fn find_node_builtin_dts(node_modules: &Path, submodule: &str) -> Option<PathBuf
 /// Reads the `exports` map first, because that is what `node16`, `nodenext`
 /// and `bundler` read. Falls back to the `types` and `typings` fields and to
 /// the package root index, which is what `node10` reads.
+#[cfg(not(feature = "native"))]
 pub fn find_dts_in_package(pkg_dir: &Path, subpath: &str) -> Option<PathBuf> {
     let manifest = read_manifest(pkg_dir);
 
@@ -280,6 +394,7 @@ pub fn find_dts_in_package(pkg_dir: &Path, subpath: &str) -> Option<PathBuf> {
 /// `package.json` that is not a regular file, so a symlink to `/dev/zero` or
 /// to a FIFO cannot make `read_to_string` run without end, and it refuses a
 /// symlink that points at a file outside the package.
+#[cfg(not(feature = "native"))]
 fn read_manifest(pkg_dir: &Path) -> Option<Value> {
     let manifest = probe_file(pkg_dir, pkg_dir, "package.json")?;
     let content = std::fs::read_to_string(manifest).ok()?;
@@ -288,6 +403,7 @@ fn read_manifest(pkg_dir: &Path) -> Option<Value> {
 }
 
 /// Turn an `exports` target into the declaration file that backs it.
+#[cfg(not(feature = "native"))]
 fn probe_target(pkg_dir: &Path, target: &ExportsTarget) -> Option<PathBuf> {
     // Node rejects any target that does not start with `./`, and so does this
     // resolver. A `package.json` inside `node_modules` is untrusted input, so
@@ -309,15 +425,12 @@ fn probe_target(pkg_dir: &Path, target: &ExportsTarget) -> Option<PathBuf> {
         return Some(found);
     }
 
-    // The map named a directory, so read the index declaration file in it.
-    // tsrs refuses a directory target; issue #1466 owns that difference.
-    let dir = probe_dir(pkg_dir, pkg_dir, relative)?;
-
-    probe_dts_extensions(pkg_dir, &dir, "index", DTS_EXTENSIONS[0])
+    None
 }
 
 /// Resolve a subpath the way `node10` does, for a package that ships no
 /// `exports` map or that omits this subpath from it.
+#[cfg(not(feature = "native"))]
 fn probe_subpath_without_exports(pkg_dir: &Path, subpath: &str) -> Option<PathBuf> {
     let relative = subpath.trim_start_matches("./");
     if let Some(found) = probe_dts_extensions(pkg_dir, pkg_dir, relative, DTS_EXTENSIONS[0]) {
@@ -342,6 +455,7 @@ fn probe_subpath_without_exports(pkg_dir: &Path, subpath: &str) -> Option<PathBu
 /// Read the `types` and `typings` fields of a manifest. `base` is the
 /// directory that holds that manifest: the package root for the package
 /// manifest, or the subpath directory for a subpath manifest.
+#[cfg(not(feature = "native"))]
 fn probe_types_fields(pkg_dir: &Path, base: &Path, manifest: &Value) -> Option<PathBuf> {
     ["types", "typings"].iter().find_map(|field| {
         let declared = manifest[*field].as_str()?;
@@ -356,6 +470,7 @@ fn probe_types_fields(pkg_dir: &Path, base: &Path, manifest: &Value) -> Option<P
 /// of a target onto one declaration extension: `.mjs` names `.d.mts` and
 /// `.cjs` names `.d.cts`. The other extensions follow it, so a package that
 /// ships only `.d.ts` beside an `.mjs` target still resolves.
+#[cfg(not(feature = "native"))]
 fn probe_dts_extensions(
     pkg_dir: &Path,
     base: &Path,
@@ -380,6 +495,7 @@ fn probe_file(pkg_dir: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
 
 /// Resolve `relative` against `base` and keep it when it names a directory
 /// inside `pkg_dir`.
+#[cfg(not(feature = "native"))]
 fn probe_dir(pkg_dir: &Path, base: &Path, relative: &str) -> Option<PathBuf> {
     probe_path(pkg_dir, base, relative, Path::is_dir)
 }
@@ -487,6 +603,7 @@ fn is_declaration_path(path: &str) -> bool {
 
 /// Drop a JavaScript extension from a path, and report the declaration
 /// extension that TypeScript pairs with it.
+#[cfg(not(feature = "native"))]
 fn strip_js_extension(path: &str) -> Option<(&str, &str)> {
     JS_TO_DTS_EXTENSION
         .iter()
@@ -773,13 +890,8 @@ mod tests {
         );
     }
 
-    /// tsrs disagrees with this test. Node and TypeScript both refuse an
-    /// `exports` target that names a directory, and report the specifier as
-    /// unresolved. This resolver accepts it. Issue #1466 owns that decision,
-    /// so read this test as a record of today's behavior, not as a
-    /// specification.
     #[test]
-    fn a_target_that_names_a_directory_resolves_its_index_declaration_file() {
+    fn a_target_that_names_a_directory_stays_unresolved() {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path();
         install(
@@ -789,8 +901,7 @@ mod tests {
             &[("lib/index.d.ts", "export declare const value: number;")],
         );
 
-        let resolved = find_package_dts(root, "dirpkg").expect("should resolve");
-        assert_eq!(tail(&resolved, root), "node_modules/dirpkg/lib/index.d.ts");
+        assert!(find_package_dts(root, "dirpkg").is_none());
     }
 
     /// Regression for packages that do declare `types` conditions, such as
@@ -1081,7 +1192,7 @@ mod tests {
         install(
             root,
             "cjspkg",
-            r#"{ "name": "cjspkg", "exports": { ".": { "require": "./index.cjs" } } }"#,
+            r#"{ "name": "cjspkg", "exports": { ".": { "import": "./index.cjs" } } }"#,
             &[
                 ("index.cjs", ""),
                 ("index.d.cts", "export declare const value: number;"),
@@ -1093,10 +1204,9 @@ mod tests {
         assert_eq!(tail(&resolved, root), "node_modules/cjspkg/index.d.cts");
     }
 
-    /// The mapped extension is a preference, not a requirement. A package
-    /// that ships only `.d.ts` beside an `.mjs` target still resolves.
     #[test]
-    fn an_mjs_target_falls_back_to_the_plain_declaration_file() {
+    #[cfg(feature = "native")]
+    fn an_mjs_target_requires_the_matching_declaration_extension() {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path();
         install(
@@ -1109,8 +1219,7 @@ mod tests {
             ],
         );
 
-        let resolved = find_package_dts(root, "mjsonly").expect("should resolve");
-        assert_eq!(tail(&resolved, root), "node_modules/mjsonly/index.d.ts");
+        assert!(find_package_dts(root, "mjsonly").is_none());
     }
 
     // ── `*` pattern ranking ────────────────────────────────────

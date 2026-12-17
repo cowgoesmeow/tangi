@@ -118,18 +118,16 @@ pub(super) fn plan_probe(
     let mut imported_names: HashMap<String, String> = HashMap::new(); // name -> specifier
 
     for item in &program.items {
-        if let ItemKind::Import(decl) = &item.kind {
-            let is_relative = decl.source.starts_with("./") || decl.source.starts_with("../");
-            let is_ts_import = ts_imports.contains_key(&decl.source);
-            if !is_relative || is_ts_import {
-                external_imports.push((decl, item));
-                if let Some(name) = &decl.default_import {
-                    imported_names.insert(name.clone(), decl.source.clone());
-                }
-                for spec in &decl.specifiers {
-                    let effective_name = spec.alias.as_deref().unwrap_or(&spec.name);
-                    imported_names.insert(effective_name.to_string(), decl.source.clone());
-                }
+        if let ItemKind::Import(decl) = &item.kind
+            && super::external_import(&decl.source, ts_imports, resolved_imports)
+        {
+            external_imports.push((decl, item));
+            if let Some(name) = &decl.default_import {
+                imported_names.insert(name.clone(), decl.source.clone());
+            }
+            for spec in &decl.specifiers {
+                let effective_name = spec.alias.as_deref().unwrap_or(&spec.name);
+                imported_names.insert(effective_name.to_string(), decl.source.clone());
             }
         }
     }

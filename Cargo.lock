@@ -421,7 +421,9 @@ dependencies = [
  "tsrs_ast",
  "tsrs_checker",
  "tsrs_core",
+ "tsrs_module",
  "tsrs_project",
+ "tsrs_tsoptions",
  "tsrs_vfs",
  "xxhash-rust",
 ]

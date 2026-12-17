@@ -141,12 +141,9 @@ let _shifted = toZonedTime("2024-01-01", "Asia/Tokyo")
     assert_eq!(types.get("_shifted").map(String::as_str), Some("string"));
 }
 
-/// tsrs disagrees with this test. Node and TypeScript both refuse an
-/// `exports` target that names a directory and report the specifier as
-/// unresolved. This resolver accepts it. Issue #1466 owns that decision, so
-/// read this test as a record of today's behavior, not as a specification.
+/// Node and TypeScript reject directory-only export targets.
 #[test]
-fn a_target_that_names_a_directory_type_checks_its_calls() {
+fn a_target_that_names_a_directory_stays_unresolved() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     install(
@@ -159,21 +156,45 @@ fn a_target_that_names_a_directory_type_checks_its_calls() {
         )],
     );
 
-    let (diags, types) = check_with_packages(
-        root,
-        &["dirpkg"],
-        r#"
-import trusted { shout } from "dirpkg"
-let _loud = shout("hey")
-"#,
-    );
+    assert!(find_package_dts(root, "dirpkg").is_none());
+    #[cfg(feature = "native")]
+    for expr in ["shout", "shout(\"hey\")"] {
+        let source = format!("import trusted {{ shout }} from \"dirpkg\"\nlet _loud = {expr}");
+        let diagnostics = floe_core::build::PackageCompiler::new(root.into())
+            .check_file(&root.join("main.fl"), &source);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.code.as_deref() == Some("TS2307")),
+            "{diagnostics:?}"
+        );
+        assert!(
+            !diagnostics
+                .iter()
+                .any(|d| d.code.as_deref() == Some("E013")),
+            "{diagnostics:?}"
+        );
+    }
+}
 
-    assert!(
-        !has_code(&diags, ErrorCode::UncheckedForeignArguments),
-        "call should be type-checked, got: {:?}",
-        diags.iter().map(|d| &d.message).collect::<Vec<_>>()
+#[test]
+fn exports_hide_unlisted_and_null_subpaths_even_when_declarations_exist() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    install(
+        dir.path(),
+        "sealed",
+        r#"{
+        "exports": { "./public": { "types": "./public.d.ts" }, "./private": null }
+    }"#,
+        &[
+            ("public.d.ts", "export declare const value: string;"),
+            ("private.d.ts", "export declare const secret: string;"),
+            ("unlisted.d.ts", "export declare const secret: string;"),
+        ],
     );
-    assert_eq!(types.get("_loud").map(String::as_str), Some("string"));
+    assert!(find_package_dts(dir.path(), "sealed/public").is_some());
+    assert!(find_package_dts(dir.path(), "sealed/private").is_none());
+    assert!(find_package_dts(dir.path(), "sealed/unlisted").is_none());
 }
 
 /// Regression for `date-fns@4.1.0`, which declares `types` conditions inside
@@ -243,4 +264,40 @@ fn a_package_without_any_declaration_file_stays_unresolved() {
     );
 
     assert!(find_package_dts(root, "jsonly").is_none());
+}
+
+#[test]
+#[cfg(feature = "native")]
+fn parsed_options_select_custom_conditions_without_changing_default_lookups() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    install(
+        dir.path(),
+        "conditional",
+        r#"{
+        "exports": {
+            "development": { "types": "./development.d.ts" },
+            "types": "./production.d.ts"
+        }
+    }"#,
+        &[
+            ("development.d.ts", "export declare const debug: true;"),
+            ("production.d.ts", "export declare const debug: false;"),
+        ],
+    );
+    let child = dir.path().join("app");
+    std::fs::create_dir(&child).unwrap();
+    std::fs::write(
+        dir.path().join("base.json"),
+        r#"{"compilerOptions":{"moduleResolution":"bundler","customConditions":["development"]}}"#,
+    )
+    .unwrap();
+    std::fs::write(child.join("tsconfig.json"), r#"{"extends":"../base.json"}"#).unwrap();
+    assert_eq!(
+        find_package_dts(&child, "conditional"),
+        Some(dir.path().join("node_modules/conditional/development.d.ts"))
+    );
+    assert_eq!(
+        find_package_dts(dir.path(), "conditional"),
+        Some(dir.path().join("node_modules/conditional/production.d.ts"))
+    );
 }

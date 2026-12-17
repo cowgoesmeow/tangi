@@ -20,6 +20,7 @@ pub(super) fn build_specifier_map(
     program: &Program,
     probe_exports: &[DtsExport],
     ts_imports: &HashMap<String, PathBuf>,
+    resolved: &HashMap<String, crate::resolve::ResolvedImports>,
 ) -> HashMap<String, Vec<DtsExport>> {
     let mut result: HashMap<String, Vec<DtsExport>> = HashMap::new();
     let mut probe_index = 0usize;
@@ -28,18 +29,16 @@ pub(super) fn build_specifier_map(
     let mut imported_names: HashMap<String, String> = HashMap::new();
     let mut defaults = std::collections::HashSet::new();
     for item in &program.items {
-        if let ItemKind::Import(decl) = &item.kind {
-            let is_relative = decl.source.starts_with("./") || decl.source.starts_with("../");
-            let is_ts_import = ts_imports.contains_key(&decl.source);
-            if !is_relative || is_ts_import {
-                if let Some(name) = &decl.default_import {
-                    defaults.insert(name.as_str());
-                    imported_names.insert(name.clone(), decl.source.clone());
-                }
-                for spec in &decl.specifiers {
-                    let effective_name = spec.alias.as_deref().unwrap_or(&spec.name);
-                    imported_names.insert(effective_name.to_string(), decl.source.clone());
-                }
+        if let ItemKind::Import(decl) = &item.kind
+            && super::external_import(&decl.source, ts_imports, resolved)
+        {
+            if let Some(name) = &decl.default_import {
+                defaults.insert(name.as_str());
+                imported_names.insert(name.clone(), decl.source.clone());
+            }
+            for spec in &decl.specifiers {
+                let effective_name = spec.alias.as_deref().unwrap_or(&spec.name);
+                imported_names.insert(effective_name.to_string(), decl.source.clone());
             }
         }
     }

@@ -131,8 +131,9 @@ impl SourceGraph {
                 .into_iter()
                 .find(|p| p.is_file())
         } else {
-            dir.ancestors()
-                .find_map(|dir| crate::interop::package_exports::find_package_dts(dir, module))
+            crate::resolve::with_compiler_options(dir, |options| {
+                crate::interop::package_exports::find_package_dts_with_options(dir, module, options)
+            })?
         };
         if let Some(path) = file.and_then(|file| file.canonicalize().ok())
             && self.seen.insert(path.clone())

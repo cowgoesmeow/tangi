@@ -68,6 +68,23 @@ impl TsrsResolver {
         }
     }
 
+    pub(crate) fn globals(
+        &mut self,
+        source: &str,
+        queried: bool,
+    ) -> Result<super::ambient::AmbientDeclarations, String> {
+        #[cfg(feature = "native")]
+        {
+            super::native::Project::acquire(&mut self.native, &self.project_dir)?
+                .globals(Some(source), queried)
+        }
+        #[cfg(not(feature = "native"))]
+        {
+            let _ = (source, queried);
+            Err("TSRS requires the native compiler".into())
+        }
+    }
+
     /// Select the query shape before analysis; never retry a failed snapshot.
     pub fn resolve_imports(
         &mut self,
@@ -177,11 +194,36 @@ impl TsrsResolver {
                 }
             }
         }
-        let exports = snapshot.exports(&mut result.generic_param_defs)?;
+        let exports = snapshot.exports(&mut result.generic_param_defs, |specifier| {
+            if !result.missing_npm_packages.contains_key(specifier)
+                && let Some(item) = program.items.iter().find(
+                    |item| matches!(&item.kind, ItemKind::Import(decl) if decl.source == specifier),
+                )
+            {
+                result.diagnostics.push(
+                    crate::diagnostic::Diagnostic::error(
+                        format!("Cannot resolve module '{specifier}' or its type declarations"),
+                        item.span,
+                    )
+                    .with_code("TS2307"),
+                );
+            }
+        })?;
         result.dependencies = project.take_dependencies();
-        result.exports = build_specifier_map(program, &exports, ts_imports);
+        result.exports = build_specifier_map(program, &exports, ts_imports, resolved_imports);
         Ok(())
     }
+}
+
+#[cfg(any(feature = "native", test))]
+fn external_import(
+    source: &str,
+    ts_imports: &HashMap<String, PathBuf>,
+    resolved: &HashMap<String, crate::resolve::ResolvedImports>,
+) -> bool {
+    !resolved.contains_key(source)
+        && (ts_imports.contains_key(source)
+            || !(source.starts_with("./") || source.starts_with("../")))
 }
 
 /// Find imports that don't resolve to `.fl` files but do resolve to
@@ -628,7 +670,7 @@ let { data, isLoading } = useQuery("key")"#;
             },
         ];
 
-        let result = build_specifier_map(&program, &probe_exports, &ts_imports);
+        let result = build_specifier_map(&program, &probe_exports, &ts_imports, &HashMap::new());
         let exports = result
             .get("../hooks/use-query")
             .expect("should have specifier");

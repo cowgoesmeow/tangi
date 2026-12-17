@@ -469,7 +469,7 @@ fn cmd_test(project: &Project) -> Result<()> {
 
     for (file, source, filename, program) in &mut test_files {
         let compiler = PackageCompiler::new(source_project(file));
-        let pass = compiler.analyse_parsed(file, program.clone(), |_| None);
+        let pass = compiler.analyse_parsed(file, source, program.clone(), |_| None);
         let analysed = pass.analysed;
         if has_errors(&analysed.diagnostics) {
             report_diagnostics(filename, source, &analysed.diagnostics);
