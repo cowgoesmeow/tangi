@@ -61,6 +61,7 @@ Environment names describe **where** code runs. Runtime profiles describe **what
 - [x] [#50](https://github.com/cowgoesmeow/privfloe/pull/50) Read `floe.config.fl` statically with `defineConfig`. Prefer it over an adjacent `floe.jsonc` and warn when JSONC is ignored. TypeScript configuration remains deferred.
 - [x] [#50](https://github.com/cowgoesmeow/privfloe/pull/50) Validate unsaved config buffers, complete fields and runtime names, and support hover and definition lookup. Keep the special file out of application imports and output.
 - [x] [#49](https://github.com/cowgoesmeow/privfloe/pull/49) Restore keyword, module and attribute completion. Verified the Neovim/Blink menu on incomplete keywords, local paths, dependencies, standard modules and JSX attributes.
+- [x] Create native or JSONC configuration with `floe config init`, validate inheritance with `floe config validate` and inspect resolved environments with `floe config show`.
 
 ## Follow-on tasks — execution inside a module
 

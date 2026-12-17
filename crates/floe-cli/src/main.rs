@@ -156,6 +156,9 @@ enum Command {
     },
     /// Explain package settings and check integrations and imports without writing
     Doctor,
+    /// Create, validate or inspect runtime configuration
+    #[command(subcommand)]
+    Config(env::ConfigCommand),
     /// Explain active runtime environments and the rule selecting them
     Env {
         /// File or directory to explain (defaults to current directory)
@@ -221,6 +224,7 @@ fn main() -> Result<()> {
             }
         }
         Command::Doctor => doctor::run(),
+        Command::Config(command) => command.run(),
         Command::Env { path } => env::run(path.as_deref()),
         Command::Test { path } => cmd_test(&Project::resolve(path, None, None)?),
         Command::Fmt { path, check } => match path {

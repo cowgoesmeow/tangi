@@ -155,6 +155,23 @@ floe watch src/ --emit js --out-dir dist/
 
 TypeScript is the default. Use `--emit js` to refresh ESM, declarations and source maps together. Watch tracks linked sources and project inputs, including inherited local tsconfigs and Bun locks. Unchanged artifacts are not replaced. For the Vite plugin, use `floe check src/ --watch` alongside Vite instead: Vite already compiles the source in memory.
 
+### `floe config`
+
+```bash
+floe config init          # create floe.config.fl
+floe config init --jsonc  # alternative: create floe.jsonc
+floe config validate      # check the active config and its base files
+floe config show          # show all resolved environments
+```
+
+Run one form of `init` in the package directory. Both start with the portable
+`es` runtime and refuse to create a file if either config already exists there.
+
+`validate` and `show` use normal package discovery from the current directory.
+Both exit with an error if no config is found or validation fails. `show`
+lists each runtime, declaration sources, effective export conditions and
+include patterns. Use `floe env src/main.fl` for the selection rule for one file.
+
 ### `floe init` and `floe add`
 
 Create a project in a new or empty directory. **The default is now a standalone Floe app**, not React. Use `--template react` for the previous Vite default. Existing apps need no migration. Each new project includes `integration.md` with its own build, dependency and import examples. Keep `floe` on PATH for development.
