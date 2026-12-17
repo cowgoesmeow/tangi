@@ -279,7 +279,9 @@ impl<'a> Plan<'a> {
             // not the scoped type parameter selected by the original call.
             // Deep mapped types erase private members and widen literals in schema factories.
             let mut needs_present = false;
-            let mut opaque = false;
+            // A bound foreign result has the same wire shape as the inline
+            // call. Remapping it loses private members and overloads.
+            let mut opaque = self.reads.source(arg) != arg.id;
             crate::walk::walk_expr(arg, &mut |e| match e.kind {
                 ExprKind::Identifier(_) => needs_present = true,
                 ExprKind::Call { .. } | ExprKind::Arrow { .. } => opaque = true,
@@ -711,7 +713,7 @@ impl<'a> Plan<'a> {
         // nullable receivers and values that escape must keep their contracts.
         if let Some(members) = self.reads.by_source.get(&id)
             && !self.reads.whole.contains(&id)
-            && receiver.can_select_fields()
+            && receiver.can_select_result_fields().map_err(|e| (span, e))?
         {
             let mut fields = Vec::with_capacity(members.len());
             for member in members {

@@ -1,7 +1,18 @@
 import trusted { type as arkType } from "arktype"
+import trusted { parseISO } from "date-fns/parseISO"
+import trusted { isValid } from "date-fns/isValid"
+import trusted { object, string as textSchema, safeParse } from "valibot"
 import trusted { greet, denied, forbiddenStatus } from "./sdk"
 
 let person = arkType({ name: "string", age: "number >= 0" })
+
+let eventSchema = object({ title: textSchema() })
+
+export let validEvent(title: string, date: string) -> boolean = {
+    let event = safeParse(eventSchema, { title: title })
+
+    event.success && isValid(parseISO(date))
+}
 
 export let label(name: string, age: number) -> string = {
     person.assert({ name: name, age: age }).name

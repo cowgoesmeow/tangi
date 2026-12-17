@@ -278,6 +278,34 @@ export let count() -> number = {
 }
 
 #[test]
+fn schema_builders_preserve_common_fields_without_exposing_opaque_payloads() {
+    let sdk = r#"
+        interface Schema { readonly parse: { (v: string): string; (v: number): number } }
+        export function schema(): Schema { return { parse: <T>(v: T) => v }; }
+        type Outcome = { success: true; output: string } | { success: false; issues: unknown };
+        export function validate(s: Schema): Outcome { return { success: true, output: s.parse("ok") }; }
+    "#;
+    let source = r#"import trusted { schema, validate } from "./sdk"
+let builder = schema()
+export let valid() -> boolean = { validate(builder).success }"#;
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(
+        run_checked(
+            dir.path(),
+            "import {valid} from './main'; console.log(valid());"
+        )
+        .trim(),
+        "true"
+    );
+    for field in ["output", "issues", "missing"] {
+        let invalid = source.replace(".success", &format!(".{field}"));
+        let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
+        rejected(dir.path(), "main.fl", &["E021", "E059"]);
+    }
+}
+
+#[test]
 fn foreign_any_is_not_an_unchecked_success() {
     let dir = fixture(&[
         (
