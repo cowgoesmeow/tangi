@@ -88,17 +88,9 @@ impl TsrsResolver {
     ) -> TsrsResult {
         #[cfg(feature = "native")]
         {
-            if let Some(mut result) = boundary::resolve(
-                &self.project_dir,
-                &mut self.native,
-                program,
-                resolved_imports,
-                source_dir,
-                tsconfig_paths,
-            ) {
-                if let Some(native) = &mut self.native {
-                    result.dependencies = native.take_dependencies();
-                }
+            if let Some(result) =
+                boundary::resolve(self, program, resolved_imports, source_dir, tsconfig_paths)
+            {
                 return result;
             }
         }
@@ -165,14 +157,6 @@ impl TsrsResolver {
             // I extends Input = {}>`).
             let generic_param_defs = self.collect_generic_param_defs(program, resolved_imports);
             TsrsResult {
-                diagnostics: boundary::jsx::check(
-                    &self.project_dir,
-                    &mut self.native,
-                    program,
-                    resolved_imports,
-                    source_dir,
-                    tsconfig_paths,
-                ),
                 exports: result,
                 generic_param_defs,
                 missing_npm_packages,
@@ -469,6 +453,46 @@ mod tests {
 
     // Re-import sub-module functions needed by tests
     use probe_gen::type_decl_to_ts;
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn jsx_checks_local_call_results_in_their_own_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(
+            root.join("sdk.ts"),
+            r#"
+            export function Panel(props: {title: string}) { return null; }
+            export function identity<T>(value: T): T { return value; }
+        "#,
+        )
+        .unwrap();
+        let mut resolver = TsrsResolver::new(root);
+        for value in ["42", "\"valid\"", "42"] {
+            let source = format!(
+                r#"import trusted {{ Panel, identity }} from "./sdk"
+let first() = {{
+    let label = identity("𐐀")
+    <Panel title={{label}} />
+}}
+let second() = {{
+    let label = identity({value})
+    <Panel title={{label}} />
+}}"#
+            );
+            let program = Parser::new(&source).parse_program().unwrap();
+            let result =
+                resolver.resolve_imports(&program, &HashMap::new(), root, &Default::default());
+            if value == "42" {
+                assert_eq!(result.diagnostics.len(), 1, "{:?}", result.diagnostics);
+                let error = &result.diagnostics[0];
+                assert_eq!(error.code.as_deref(), Some("TS2322"));
+                assert_eq!(error.span.start as usize, source.rfind("title").unwrap());
+            } else {
+                assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+            }
+        }
+    }
 
     #[test]
     fn generate_probe_basic_import() {

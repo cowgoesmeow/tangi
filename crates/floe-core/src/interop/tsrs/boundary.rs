@@ -1,7 +1,7 @@
 //! Direct named calls with representable input expressions. Decide eligibility
 //! for the entire file first: mixing partial evidence from two engines can
 //! accidentally give every use of a generic the first call's result.
-pub(super) mod jsx;
+mod jsx;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::ops::Range;
@@ -31,6 +31,7 @@ struct Call<'a> {
 struct Plan<'a> {
     source: String,
     regions: Vec<(Range<usize>, Span)>,
+    jsx: Vec<(Range<usize>, Span)>,
     calls: Vec<Call<'a>>,
     nested: HashMap<ExprId, usize>,
     reads: FieldReads<'a>,
@@ -44,6 +45,13 @@ struct FieldReads<'a> {
 }
 
 impl<'a> FieldReads<'a> {
+    fn enter_scope(&mut self, item: &'a ItemKind) {
+        if let ItemKind::Function(function) = item {
+            self.bindings
+                .extend(function.params.iter().map(|p| (p.name.as_str(), None)));
+        }
+    }
+
     fn source(&self, expr: &Expr) -> ExprId {
         if let ExprKind::Identifier(name) = &expr.kind
             && let Some((_, id)) = self.bindings.iter().rev().find(|(n, _)| *n == name)
@@ -71,8 +79,7 @@ impl<'a> FieldReads<'a> {
 }
 
 pub(super) fn resolve(
-    root: &Path,
-    native: &mut Option<Project>,
+    resolver: &mut super::TsrsResolver,
     program: &Program,
     resolved: &HashMap<String, ResolvedImports>,
     dir: &Path,
@@ -80,7 +87,21 @@ pub(super) fn resolve(
 ) -> Option<TsrsResult> {
     let mut plan = Plan::default();
     let imports = plan.collect_imports(program, resolved, dir, paths)?;
-    plan.collect_calls(program, &imports)?;
+    let direct = plan.collect_calls(program, &imports).is_some();
+    if !plan.jsx.is_empty() {
+        // Components still need declaration exports. Check their props in the
+        // same lexical module as the calls that produced their local values.
+        let mut result = resolver.declaration_imports(program, resolved, dir, paths);
+        if result.diagnostics.is_empty() {
+            plan.check_jsx(resolver, dir, &mut result);
+        }
+        return Some(result);
+    }
+    if !direct {
+        return None;
+    }
+    let root = &resolver.project_dir;
+    let native = &mut resolver.native;
     let mut result = TsrsResult::default();
     for (name, &(module, export)) in &imports {
         if references_type(program, name) {
@@ -108,6 +129,9 @@ pub(super) fn resolve(
     {
         result.missing_npm_packages =
             packages::find_missing_packages(program, resolved, paths, dir, root);
+    }
+    if let Some(project) = native {
+        result.dependencies = project.take_dependencies();
     }
     Some(result)
 }
@@ -327,6 +351,20 @@ impl<'a> Plan<'a> {
         binding(item).into_iter().collect()
     }
 
+    // Unsupported expressions must not leave partial syntax or origins in
+    // the module used to check later components.
+    fn attempt<T>(&mut self, render: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        let start = self.source.len();
+        let regions = self.regions.len();
+        let result = render(self);
+        if result.is_none() {
+            self.source.truncate(start);
+            self.regions.truncate(regions);
+            self.nested.retain(|_, end| *end <= start);
+        }
+        result
+    }
+
     fn render_call(
         &mut self,
         expr: &Expr,
@@ -401,22 +439,24 @@ impl<'a> Plan<'a> {
         let mut unused: HashSet<_> = imports.keys().copied().collect();
         let mut bindings = self.declare_module(program, imports)?;
         let declared = bindings.len();
+        let mut valid = true;
         for (index, item) in program.items.iter().enumerate() {
             let names = Self::binding_names(&item.kind);
             let module_scope = matches!(item.kind, ItemKind::Const(_));
             let inherited = bindings.len();
             let inherited_reads = self.reads.bindings.len();
-            let generic = if let ItemKind::Function(f) = &item.kind {
-                self.reads
-                    .bindings
-                    .extend(f.params.iter().map(|p| (p.name.as_str(), None)));
-                !f.type_params.is_empty()
-            } else {
-                false
-            };
-            let mut valid = true;
+            self.reads.enter_scope(&item.kind);
+            let generic = matches!(&item.kind, ItemKind::Function(f) if !f.type_params.is_empty());
             let mut scope = None;
             walk_item(item, &mut |expr| {
+                if let ExprKind::Jsx(element) = &expr.kind {
+                    if let Some(names) =
+                        self.scope(&mut scope, &item.kind, index, imports, &bindings)
+                    {
+                        self.check_element(element, names, imports);
+                    }
+                    return;
+                }
                 // Early-return effects need the declaration projection of the whole pipeline.
                 if matches!(expr.kind, ExprKind::Unwrap(_)) {
                     valid = false;
@@ -451,18 +491,14 @@ impl<'a> Plan<'a> {
                     unused.remove(root);
                     references.insert(binding.id);
                 }
-                if scope.is_none() {
-                    scope = self.open_scope(&item.kind, index, imports);
-                    if let Some(locals) = &mut scope {
-                        locals.extend_from_slice(&bindings);
-                    }
-                }
-                let Some(scope) = &mut scope else {
+                let Some(scope) = self.scope(&mut scope, &item.kind, index, imports, &bindings)
+                else {
                     valid = false;
                     return;
                 };
                 let name = names.get(&expr.id).copied();
-                let Some(end) = self.render_call(expr, name, scope, generic) else {
+                let Some(end) = self.attempt(|plan| plan.render_call(expr, name, scope, generic))
+                else {
                     valid = false;
                     return;
                 };
@@ -480,9 +516,6 @@ impl<'a> Plan<'a> {
                     end,
                 });
             });
-            if !valid {
-                return None;
-            }
             if !module_scope {
                 bindings.truncate(inherited);
                 self.reads.bindings.truncate(inherited_reads);
@@ -491,10 +524,67 @@ impl<'a> Plan<'a> {
                 self.source.push_str("}\n");
             }
         }
-        (!self.calls.is_empty()
+        (valid
+            && !self.calls.is_empty()
             && unused.iter().all(|name| references_type(program, name))
             && self.calls.iter().filter(|c| c.import.is_some()).count() == references.len())
         .then_some(())
+    }
+
+    fn scope<'s>(
+        &mut self,
+        scope: &'s mut Option<Vec<&'a str>>,
+        item: &'a ItemKind,
+        index: usize,
+        imports: &Imports<'a>,
+        bindings: &[&'a str],
+    ) -> Option<&'s mut Vec<&'a str>> {
+        if scope.is_none() {
+            let start = self.source.len();
+            let Some(mut names) = self.open_scope(item, index, imports) else {
+                self.source.truncate(start);
+                return None;
+            };
+            names.extend_from_slice(bindings);
+            *scope = Some(names);
+        }
+        scope.as_mut()
+    }
+
+    fn check_jsx(&self, resolver: &mut super::TsrsResolver, dir: &Path, result: &mut TsrsResult) {
+        let file = dir.join(".floe-foreign.tsx");
+        let problems = Project::acquire(&mut resolver.native, &resolver.project_dir)
+            .and_then(|project| project.snapshot(&file, &self.source)?.diagnostics());
+        match problems {
+            Err(message) => {
+                let span = self.jsx[0].1;
+                result
+                    .diagnostics
+                    .push(Diagnostic::error(message, span).with_code("E059"));
+            }
+            Ok(problems) => {
+                for problem in problems {
+                    if self
+                        .jsx
+                        .iter()
+                        .any(|(range, _)| range.contains(&problem.start))
+                        && let Some(span) = self.origin(problem.start)
+                    {
+                        result.diagnostics.push(
+                            Diagnostic::error(problem.message, span)
+                                .with_code(format!("TS{}", problem.code)),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn origin(&self, byte: usize) -> Option<Span> {
+        self.regions
+            .iter()
+            .find(|(range, _)| range.contains(&byte))
+            .map(|(_, span)| *span)
     }
 
     fn run(
@@ -511,11 +601,7 @@ impl<'a> Plan<'a> {
             .snapshot(&file, &self.source)
             .map_err(|e| (fallback, e))?;
         for problem in snapshot.diagnostics().map_err(|e| (fallback, e))? {
-            let span = self
-                .regions
-                .iter()
-                .find(|(r, _)| r.contains(&problem.start))
-                .map_or(fallback, |(_, s)| *s);
+            let span = self.origin(problem.start).unwrap_or(fallback);
             let message = if problem.code == 2591 {
                 problem.message.replace("npm i --save-dev", "bun add --dev")
             } else {
