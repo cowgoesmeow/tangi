@@ -46,7 +46,7 @@ fn relative(path: &Path, empty: bool) -> Result<()> {
 }
 
 // Check every component, not only the leaf: a symlinked parent also escapes root.
-fn inspect(path: &Path) -> Result<()> {
+pub(super) fn inspect(path: &Path) -> Result<()> {
     let mut prefix = PathBuf::new();
     for component in path.components() {
         prefix.push(component.as_os_str());
