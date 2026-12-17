@@ -1,10 +1,10 @@
 # Floe roadmap
 
-[Task list](TASKS.md) · [Draft release #73](https://github.com/cowgoesmeow/privfloe/pull/73) · [Previous plans](https://github.com/cowgoesmeow/privfloe/tree/v0.4.0-privfloe.3/floe-roadmap)
+[Task list](TASKS.md) · [Previous plans](https://github.com/cowgoesmeow/privfloe/tree/v0.5.0-privfloe.1/floe-roadmap)
 
-## 0.5.0-privfloe.1 — faster feedback
+## 0.6.0-privfloe.1 — compiler correctness and production readiness
 
-Keep work proportional to the edit. Recheck changed Floe modules and their importers, share bundler requests and let unrelated editor projects progress independently. Recovery must preserve useful symbols without hiding diagnostics. Test dependency changes through an actual editor and run both playgrounds against the same compiler build.
+Check generated TypeScript independently of the Floe checker. Verify real npm consumers and explain incorrect programs at the source. Keep watch writes proportional to the changed graph and reduce editor overhead without trading away diagnostic freshness.
 
 Compare [fixed workloads](BASELINE.md) on the same host. A faster response that misses an edit or publishes a stale diagnostic is a failure.
 

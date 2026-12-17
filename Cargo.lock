@@ -376,7 +376,7 @@ checksum = "37909eebbb50d72f9059c3b6d82c0463f2ff062c9e95845c43a6c9c0355411be"
 
 [[package]]
 name = "floe"
-version = "0.5.0-privfloe.1"
+version = "0.6.0-privfloe.1"
 dependencies = [
  "anyhow",
  "base64-simd",
@@ -400,7 +400,7 @@ dependencies = [
 
 [[package]]
 name = "floe-core"
-version = "0.5.0-privfloe.1"
+version = "0.6.0-privfloe.1"
 dependencies = [
  "ariadne",
  "bincode",
@@ -431,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "floe-doc-check"
-version = "0.5.0-privfloe.1"
+version = "0.6.0-privfloe.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -441,7 +441,7 @@ dependencies = [
 
 [[package]]
 name = "floe-lsp"
-version = "0.5.0-privfloe.1"
+version = "0.6.0-privfloe.1"
 dependencies = [
  "floe-core",
  "insta",
@@ -453,14 +453,14 @@ dependencies = [
 
 [[package]]
 name = "floe-test-helpers"
-version = "0.5.0-privfloe.1"
+version = "0.6.0-privfloe.1"
 dependencies = [
  "floe-core",
 ]
 
 [[package]]
 name = "floe-wasm"
-version = "0.5.0-privfloe.1"
+version = "0.6.0-privfloe.1"
 dependencies = [
  "floe-core",
  "serde",
