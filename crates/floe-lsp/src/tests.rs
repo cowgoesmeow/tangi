@@ -907,50 +907,18 @@ fn lambda_event_completions_not_in_normal_lambda() {
 
 #[test]
 fn an_unresolved_npm_import_is_the_checkers_diagnostic() {
-    use floe_core::interop::packages;
-    use floe_core::parser::Parser;
-    use std::path::Path;
-
-    // The language server used to report E013 here on its own, so
-    // `floe check` and the editor disagreed about the same file
-    // (#1465). `enrich_from_imports` now only adds type information,
-    // and `interop::packages` makes the call for both paths.
-    let source = r#"import { nonexistent } from "fake-package-12345""#;
-    let program = Parser::new(source).parse_program().unwrap();
-    let analysed = analyse::analyse_parsed(program, ModuleInputs::default());
-    let mut index = SymbolIndex::build(
-        &analysed.program,
-        &analysed.name_types,
-        &analysed.name_type_map,
-    );
-    // Use a directory that definitely has no node_modules
-    let project_dir = Path::new("/tmp/no-such-project-dir");
-    let source_dir = project_dir;
-    let tsconfig_paths = floe_core::resolve::TsconfigPaths::default();
-    let (diags, _) = super::resolution::enrich_from_imports(
-        &analysed.program,
-        project_dir,
-        source_dir,
-        &mut index,
-        &tsconfig_paths,
-        &Default::default(),
-    );
-    assert!(
-        diags.is_empty(),
-        "enrichment must not report the package, got: {diags:?}"
-    );
-
-    let missing = packages::find_missing_packages(
-        &Parser::new(source).parse_program().unwrap(),
-        &HashMap::new(),
-        &tsconfig_paths,
-        project_dir,
-        project_dir,
+    let dir = tempfile::tempdir().unwrap();
+    let (errors, _) = enrich(
+        r#"import { nonexistent } from "fake-package-12345""#,
+        dir.path(),
     );
     assert_eq!(
-        missing.get("fake-package-12345").map(String::as_str),
-        Some("fake-package-12345"),
-        "the shared resolver must report the package instead"
+        errors
+            .iter()
+            .filter(|d| d.code.as_deref() == Some("E013"))
+            .count(),
+        1,
+        "{errors:?}"
     );
 }
 
@@ -975,23 +943,27 @@ fn enrich(
     project_dir: &std::path::Path,
 ) -> (Vec<floe_diag::Diagnostic>, SymbolIndex) {
     let program = Parser::new(source).parse_program().unwrap();
-    let analysed = analyse::analyse_parsed(program, ModuleInputs::default());
+    let (pass, foreign) = PackageCompiler::new(project_dir.into()).analyse_editor(
+        &project_dir.join("main.fl"),
+        source,
+        program,
+        |_| None,
+    );
+    let analysed = pass.analysed;
     let mut index = SymbolIndex::build(
         &analysed.program,
         &analysed.name_types,
         &analysed.name_type_map,
     );
-    let tsconfig_paths = floe_core::resolve::TsconfigPaths::default();
-    let (diags, _) = super::resolution::enrich_from_imports(
-        &analysed.program,
-        project_dir,
-        project_dir,
-        &mut index,
-        &tsconfig_paths,
-        &Default::default(),
-    );
-
-    (diags, index)
+    super::resolution::enrich_from_imports(&mut index, &foreign);
+    (
+        analysed
+            .diagnostics
+            .into_iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect(),
+        index,
+    )
 }
 
 /// Issue #1433: `exports` names a `.js` file and declares no `types`
@@ -1013,7 +985,11 @@ fn exports_without_a_types_condition_reports_no_diagnostic() {
         ],
     );
 
-    let (diags, index) = enrich(r#"import trusted { toZonedTime } from "zoned""#, root);
+    let (diags, index) = enrich(
+        r#"import trusted { toZonedTime } from "zoned"
+export let show() -> string = { toZonedTime("today", "UTC") }"#,
+        root,
+    );
 
     assert!(
         diags.is_empty(),
@@ -1048,7 +1024,11 @@ fn a_package_without_any_declaration_file_is_not_e013() {
         &[("dist/index.js", "export const value = 1;\n")],
     );
 
-    let (diags, _) = enrich(r#"import trusted { value } from "jsonly""#, root);
+    let (diags, _) = enrich(
+        r#"import trusted { value } from "jsonly"
+let _copy = value"#,
+        root,
+    );
     assert!(
         diags.is_empty(),
         "an installed package must not report E013, got: {:?}",
@@ -1092,7 +1072,11 @@ fn a_hoisted_node_modules_resolves_from_a_nested_project_directory() {
     let nested = root.join("packages").join("app");
     std::fs::create_dir_all(&nested).expect("create the nested project directory");
 
-    let (diags, index) = enrich(r#"import trusted { shout } from "hoisted""#, &nested);
+    let (diags, index) = enrich(
+        r#"import trusted { shout } from "hoisted"
+export let run() -> string = { shout("hello") }"#,
+        &nested,
+    );
 
     assert!(
         diags.is_empty(),
@@ -1333,8 +1317,7 @@ type User = { name: string, age: number }
 let u = User(name: "a", age: 1)
 "#;
     let (index, type_map) = build_index_and_types(source);
-    let dts = HashMap::new();
-    let items = dot_access_completions("u", "", &type_map, &index, &dts);
+    let items = dot_access_completions("u", "", &type_map, &index, |_| None);
     let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
     assert!(
         labels.contains(&"name"),
@@ -1353,34 +1336,29 @@ fn dot_access_completions_for_imported_generic_type() {
     // should suggest Context's declared fields. Previously typing nothing
     // came back because `Context<...>` isn't a Floe record and none of
     // Strategies 1–3 could enumerate its shape.
-    use floe_core::interop::{DtsExport, ObjectField, TsType};
+    use floe_core::interop::{ObjectField, TsType};
 
     // Simulate an imported `Context` with the Hono-shaped fields.
-    let context_export = DtsExport {
-        name: "Context".to_string(),
-        ts_type: TsType::Object(vec![
-            ObjectField {
-                name: "env".to_string(),
-                ty: TsType::Any,
-                optional: false,
+    let context = TsType::Object(vec![
+        ObjectField {
+            name: "env".to_string(),
+            ty: TsType::Any,
+            optional: false,
+        },
+        ObjectField {
+            name: "req".to_string(),
+            ty: TsType::Any,
+            optional: false,
+        },
+        ObjectField {
+            name: "json".to_string(),
+            ty: TsType::Function {
+                params: vec![],
+                return_type: Box::new(TsType::Any),
             },
-            ObjectField {
-                name: "req".to_string(),
-                ty: TsType::Any,
-                optional: false,
-            },
-            ObjectField {
-                name: "json".to_string(),
-                ty: TsType::Function {
-                    params: vec![],
-                    return_type: Box::new(TsType::Any),
-                },
-                optional: false,
-            },
-        ]),
-    };
-    let mut dts = HashMap::new();
-    dts.insert("hono".to_string(), vec![context_export]);
+            optional: false,
+        },
+    ]);
 
     let mut type_map = HashMap::new();
     type_map.insert(
@@ -1389,7 +1367,9 @@ fn dot_access_completions_for_imported_generic_type() {
     );
     let index = SymbolIndex::default();
 
-    let items = dot_access_completions("c", "", &type_map, &index, &dts);
+    let items = dot_access_completions("c", "", &type_map, &index, |name| {
+        (name == "Context").then_some(&context)
+    });
     let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
     assert!(
         labels.contains(&"env"),

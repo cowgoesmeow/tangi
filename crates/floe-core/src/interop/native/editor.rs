@@ -1,0 +1,260 @@
+//! Owned editor metadata selected from the current checker, never a parallel resolver.
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use tsrs_ast::{Kind, Node, SymbolFlags};
+use tsrs_core::P;
+
+use super::{Project, exports::View};
+use crate::interop::TsType;
+
+#[derive(Clone, Debug)]
+pub struct EditorSymbol {
+    pub path: PathBuf,
+    pub start: usize,
+    pub end: usize,
+    pub start_pos: (u32, u32),
+    pub end_pos: (u32, u32),
+    pub signature: String,
+    pub documentation: String,
+    pub parameters: Vec<String>,
+    pub literal_type: Option<&'static str>,
+    pub ts_type: TsType,
+}
+
+impl Project {
+    /// Resolve (exported, local) names only once per module in this revision.
+    pub(crate) fn editor_symbols(
+        &self,
+        mut requests: HashMap<&str, Vec<(&str, &str)>>,
+    ) -> Result<HashMap<String, EditorSymbol>, String> {
+        let mut result = HashMap::new();
+        let current = self
+            .current
+            .as_ref()
+            .ok_or("TSRS: missing editor revision")?;
+        let data = self
+            .session
+            .snapshot_data(current.id)
+            .map_err(|e| e.to_string())?;
+        let program = data
+            .get_program(tsrs_project::Handle(current.project))
+            .map_err(|e| e.to_string())?;
+        let file = program
+            .get_source_file(current.file.to_str().ok_or("non-UTF8 virtual path")?)
+            .ok_or("TSRS: missing virtual module")?;
+        let mut checker = program.get_type_checker(&Default::default());
+        for &specifier in file.imports() {
+            let module_name = specifier.text();
+            let Some(bindings) = requests.remove(module_name) else {
+                continue;
+            };
+            let Some(module) = checker.get_symbol_at_location_exported(specifier) else {
+                continue;
+            };
+            if checker.is_unknown_symbol(module) {
+                continue;
+            }
+            for (name, local) in bindings {
+                let Some(export) = checker.try_get_member_in_module_exports(name, module) else {
+                    continue;
+                };
+                let symbol = checker.skip_alias(export);
+                if checker.is_unknown_symbol(symbol) {
+                    continue;
+                }
+                let Some(declaration) = symbol
+                    .value_declaration()
+                    .or_else(|| symbol.declarations().first().copied())
+                else {
+                    continue;
+                };
+                let Some(mut info) = declaration_info(declaration) else {
+                    continue;
+                };
+                let ty = if symbol.flags().intersects(SymbolFlags::Value) {
+                    checker.get_type_of_symbol_exported(symbol)
+                } else {
+                    checker.get_declared_type_of_symbol_exported(symbol)
+                };
+                info.ts_type = View::global(&mut checker).project(ty, 0);
+                result.insert(local.to_owned(), info);
+            }
+        }
+        Ok(result)
+    }
+}
+
+fn offset(node: P<Node>, end: bool) -> Option<usize> {
+    if end { node.end() } else { node.pos() }
+        .source_offset()
+        .map(|n| n as usize)
+}
+
+// Positions are TSRS UTF-8 byte offsets. Its cached line map avoids a file scan per symbol.
+fn position(source: &str, lines: &[u32], byte: usize) -> (u32, u32) {
+    let line = lines
+        .partition_point(|&start| start as usize <= byte)
+        .saturating_sub(1);
+    (
+        line as u32,
+        source[lines[line] as usize..byte].encode_utf16().count() as u32,
+    )
+}
+
+fn declaration_info(declaration: P<Node>) -> Option<EditorSymbol> {
+    let file = tsrs_ast::get_source_file_of_node(declaration)?;
+    let source = file.text();
+    let name = tsrs_ast::get_name_of_declaration(declaration)?;
+    if name.kind() != Kind::Identifier {
+        return None;
+    }
+    let end = offset(name, true)?;
+    let start = end.checked_sub(name.text().len())?;
+    let mut header_start = offset(declaration, false)?;
+    let mut header_end = offset(declaration, true)?;
+    let mut documentation = String::new();
+    let mut documented = declaration;
+    // Variable JSDoc belongs to the enclosing variable statement, not its binding.
+    if declaration.kind() == Kind::VariableDeclaration {
+        documented = declaration.parent()?.parent()?;
+    }
+    for &doc in documented.jsdoc(Some(file.get())) {
+        let text = source.get(offset(doc, false)?..offset(doc, true)?)?;
+        let body = text.trim().strip_prefix("/**")?.strip_suffix("*/")?;
+        if !documentation.is_empty() {
+            documentation.push('\n');
+        }
+        documentation.push_str(
+            body.lines()
+                .map(|line| line.trim().trim_start_matches('*').trim_start())
+                .collect::<Vec<_>>()
+                .join("\n")
+                .trim(),
+        );
+        header_start = header_start.max(offset(doc, true)?);
+    }
+    let mut function = declaration;
+    let mut literal_type = None;
+    if declaration.kind() == Kind::VariableDeclaration
+        && let Some(initializer) = declaration.initializer()
+    {
+        if matches!(
+            initializer.kind(),
+            Kind::ArrowFunction | Kind::FunctionExpression
+        ) {
+            function = initializer;
+        } else if declaration.type_node().is_none() {
+            literal_type = match initializer.kind() {
+                Kind::NumericLiteral => Some("number"),
+                Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral => Some("string"),
+                Kind::TrueKeyword | Kind::FalseKeyword => Some("boolean"),
+                _ => None,
+            };
+        }
+    }
+    let mut parameters = Vec::new();
+    if tsrs_ast::is_function_like(function) {
+        for &parameter in function.parameters() {
+            parameters.push(
+                source
+                    .get(offset(parameter, false)?..offset(parameter, true)?)?
+                    .trim()
+                    .to_owned(),
+            );
+        }
+        if let Some(body) = function.body() {
+            header_end = offset(body, false)?;
+        }
+    } else if let Some(body) = declaration.body() {
+        header_end = offset(body, false)?;
+    }
+    Some(EditorSymbol {
+        path: PathBuf::from(file.file_name()),
+        start,
+        end,
+        start_pos: position(source, file.ecma_line_map(), start),
+        end_pos: position(source, file.ecma_line_map(), end),
+        signature: source
+            .get(header_start..header_end)?
+            .trim()
+            .trim_end_matches(';')
+            .trim_end()
+            .to_owned(),
+        documentation,
+        parameters,
+        literal_type,
+        ts_type: TsType::Unknown,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requested_exports_follow_aliases_without_local_shadowing() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = "/** Choose a value.\n * @param value Input.\n */\nexport default function original<T>(value: T): T { return value; }\nexport const count = 42;\n";
+        std::fs::write(dir.path().join("implementation.ts"), source).unwrap();
+        std::fs::write(
+            dir.path().join("barrel.ts"),
+            "export { default as identity, count as total } from './implementation';",
+        )
+        .unwrap();
+        let mut project = Project::open(dir.path()).unwrap();
+        let file = dir.path().join("query.ts");
+        project.snapshot(&file, "import { identity as local, total } from './barrel'; const identity = false; export { local };").unwrap();
+        let selected = project
+            .editor_symbols(HashMap::from([(
+                "./barrel",
+                vec![
+                    ("identity", "local"),
+                    ("total", "total"),
+                    ("local", "bad"),
+                    ("missing", "missing"),
+                ],
+            )]))
+            .unwrap();
+        assert_eq!(selected.len(), 2);
+        let identity = &selected["local"];
+        assert_eq!(&source[identity.start..identity.end], "original");
+        assert_eq!(identity.start_pos, (3, 24));
+        assert_eq!(identity.end_pos, (3, 32));
+        assert!(identity.signature.contains("original<T>(value: T): T"));
+        assert!(!identity.signature.contains("return"));
+        assert_eq!(identity.parameters, ["value: T"]);
+        assert_eq!(
+            identity.documentation,
+            "Choose a value.\n@param value Input."
+        );
+        assert_eq!(selected["total"].literal_type, Some("number"));
+        assert_eq!(selected["total"].signature, "count = 42");
+    }
+
+    #[test]
+    fn exact_identifiers_and_utf16_positions_come_from_declarations() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = "// identity in a comment 😀\nexport function identityExtra() {}\n/** Generic declaration. */\nexport declare function\n  identity<T>(value: T): T;\n";
+        std::fs::write(dir.path().join("foreign.d.ts"), source).unwrap();
+        let mut project = Project::open(dir.path()).unwrap();
+        let file = dir.path().join("query.ts");
+        project
+            .snapshot(
+                &file,
+                "import { identity as identityExtra } from './foreign';",
+            )
+            .unwrap();
+        let symbols = project
+            .editor_symbols(HashMap::from([(
+                "./foreign",
+                vec![("identity", "identityExtra")],
+            )]))
+            .unwrap();
+        let info = &symbols["identityExtra"];
+        assert_eq!(info.start_pos, (4, 2));
+        assert_eq!(info.end_pos, (4, 10));
+        assert_eq!(&source[info.start..info.end], "identity");
+        assert_eq!(info.documentation, "Generic declaration.");
+    }
+}

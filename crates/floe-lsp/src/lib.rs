@@ -1,7 +1,6 @@
 mod code_actions;
 mod completion;
 mod completions;
-mod foreign;
 mod goto_def;
 mod handlers;
 mod hover;
@@ -251,7 +250,7 @@ use floe_core::find_project_dir;
 struct Document {
     content: String,
     version: i32,
-    dts: HashMap<String, Vec<floe_core::interop::DtsExport>>,
+    foreign: HashMap<String, floe_core::interop::native::EditorSymbol>,
     project: Option<PathBuf>,
     index: SymbolIndex,
     /// Type map from the checker: variable/function name -> inferred type display name.
@@ -325,6 +324,7 @@ pub struct FloeLsp {
     documents: Arc<RwLock<HashMap<Url, Document>>>,
     // Serialize the entire edit + dependent publication, not individual cache accesses.
     projects: Mutex<Projects>,
+    linked_exports: std::sync::Mutex<floe_core::interop::native::LinkedExports>,
     /// Project directories we've already logged startup info for
     logged_projects: Arc<RwLock<HashSet<PathBuf>>>,
     /// Reverse-dependency index: canonical file path → open documents
@@ -418,6 +418,7 @@ impl FloeLsp {
             client,
             documents: Arc::new(RwLock::new(HashMap::new())),
             projects: Mutex::default(),
+            linked_exports: Default::default(),
             logged_projects: Arc::new(RwLock::new(HashSet::new())),
             reverse_deps: Arc::new(RwLock::new(HashMap::new())),
         }
@@ -484,7 +485,7 @@ impl FloeLsp {
         };
 
         let mut project = None;
-        let mut context = None;
+        let mut foreign = HashMap::new();
         let (analysed, dep_paths) = if let Ok(path) = uri.to_file_path() {
             let dir = path.parent().unwrap_or(Path::new(".")).to_owned();
             let root = find_project_dir(&dir);
@@ -508,18 +509,16 @@ impl FloeLsp {
             };
             self.log_project_info(&root, compiler.paths()).await;
             project = Some(root.clone());
-            if full_parse_ok {
-                let documents = self.documents.read().await;
-                let pass = compiler.analyse_parsed(&path, &source, program, |path| {
-                    documents
-                        .get(&Url::from_file_path(path).ok()?)
-                        .map(|d| d.content.as_str())
-                });
-                context = Some((root, dir, compiler.paths()));
-                (pass.analysed, pass.dep_paths)
-            } else {
-                (compiler.analyse_partial(&source, program), HashSet::new())
-            }
+            // Recovery trees retain complete imports. Keep semantic answers, but
+            // publish only parser errors until the buffer parses again.
+            let documents = self.documents.read().await;
+            let (pass, symbols) = compiler.analyse_editor(&path, source, program, |path| {
+                documents
+                    .get(&Url::from_file_path(path).ok()?)
+                    .map(|d| d.content.as_str())
+            });
+            foreign = symbols;
+            (pass.analysed, pass.dep_paths)
         } else {
             (
                 analyse::analyse_parsed(program, ModuleInputs::default()),
@@ -536,27 +535,16 @@ impl FloeLsp {
             &analysed.name_type_map,
         );
 
-        let (import_diags, dts) = match context {
-            Some((root, dir, paths)) => enrich_from_imports(
-                &typed_program,
-                &root,
-                &dir,
-                &mut index,
-                paths,
-                &analysed.resolved_imports,
-            ),
-            None => Default::default(),
-        };
+        enrich_from_imports(&mut index, &foreign);
 
         // Add imported for-block functions to the symbol index.
         index.add_imported_for_blocks(&analysed.resolved_imports);
 
-        let mut combined = if full_parse_ok {
+        let combined = if full_parse_ok {
             analysed.diagnostics
         } else {
             parse_diags
         };
-        combined.extend(import_diags);
         let diagnostics = self.convert_diagnostics(source, &combined);
         let type_map = analysed.name_types;
         let references = analysed.references;
@@ -569,7 +557,7 @@ impl FloeLsp {
             Document {
                 content: source.to_string(),
                 version,
-                dts,
+                foreign,
                 project,
                 index,
                 type_map,
@@ -904,7 +892,7 @@ impl FloeLsp {
 
         let target_uri = Url::from_file_path(&resolved_path).ok()?;
         if !resolved_path.extension().is_some_and(|ext| ext == "fl") {
-            return foreign::resolve_definition(documents, &resolved_path, symbol_name);
+            return None;
         }
         let disk;
         let source = if let Some(doc) = documents.get(&target_uri) {

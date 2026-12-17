@@ -46,6 +46,8 @@ pub struct TsrsResult {
     pub missing_npm_packages: HashMap<String, String>,
     /// Canonical TS/TSX sources and manifests required by this query.
     pub dependencies: Vec<PathBuf>,
+    /// Only read editor metadata and augmentations from this pass's revision.
+    pub(crate) queried: bool,
 }
 
 /// Select structured call queries or an in-memory declaration projection per module.
@@ -66,6 +68,36 @@ impl TsrsResolver {
             #[cfg(feature = "native")]
             native: None,
         }
+    }
+
+    #[cfg(feature = "native")]
+    pub(crate) fn editor_symbols(
+        &self,
+        program: &Program,
+    ) -> Result<HashMap<String, super::native::EditorSymbol>, String> {
+        let project = self
+            .native
+            .as_ref()
+            .ok_or("TSRS: missing editor revision")?;
+        let mut requests = HashMap::new();
+        for item in &program.items {
+            let ItemKind::Import(decl) = &item.kind else {
+                continue;
+            };
+            let names = requests
+                .entry(decl.source.as_str())
+                .or_insert_with(Vec::new);
+            if let Some(local) = &decl.default_import {
+                names.push(("default", local.as_str()));
+            }
+            for spec in &decl.specifiers {
+                names.push((
+                    spec.name.as_str(),
+                    spec.alias.as_deref().unwrap_or(&spec.name),
+                ));
+            }
+        }
+        project.editor_symbols(requests)
     }
 
     pub(crate) fn globals(
@@ -119,8 +151,14 @@ impl TsrsResolver {
 
         #[cfg(feature = "native")]
         {
-            let ts_imports =
-                find_relative_ts_imports(program, resolved_imports, source_dir, tsconfig_paths);
+            let mut diagnostics = Vec::new();
+            let ts_imports = find_relative_ts_imports(
+                program,
+                resolved_imports,
+                source_dir,
+                tsconfig_paths,
+                &mut diagnostics,
+            );
 
             // Which npm packages are simply not installed. This reads the
             // filesystem only, so it holds whether or not tsrs runs, and it
@@ -134,6 +172,7 @@ impl TsrsResolver {
             );
 
             let mut result = TsrsResult {
+                diagnostics,
                 missing_npm_packages,
                 ..TsrsResult::default()
             };
@@ -179,6 +218,7 @@ impl TsrsResolver {
             .map_err(|e| e.to_string())?
             .join(".floe-probe.ts");
         let snapshot = project.snapshot(&file, &probe.source)?;
+        result.queried = true;
         if !probe.regions.is_empty() {
             for problem in snapshot.diagnostics()? {
                 if let Some((_, span)) = probe
@@ -234,6 +274,7 @@ fn find_relative_ts_imports(
     resolved_imports: &HashMap<String, crate::resolve::ResolvedImports>,
     source_dir: &Path,
     tsconfig_paths: &crate::resolve::TsconfigPaths,
+    diagnostics: &mut Vec<crate::diagnostic::Diagnostic>,
 ) -> HashMap<String, PathBuf> {
     let mut ts_imports = HashMap::new();
     for item in &program.items {
@@ -247,6 +288,16 @@ fn find_relative_ts_imports(
             if is_relative {
                 if let Some(ts_path) = crate::resolve::resolve_ts_path(source_dir, &decl.source) {
                     ts_imports.insert(decl.source.clone(), ts_path);
+                } else if !source_dir.join(&decl.source).is_file() {
+                    diagnostics.push(
+                        crate::diagnostic::Diagnostic::error(
+                            format!("cannot find module `\"{}\"`", decl.source),
+                            item.span,
+                        )
+                        .with_label("module not found")
+                        .with_help("check the file path and extension")
+                        .with_error_code(crate::checker::ErrorCode::ModuleNotFound),
+                    );
                 }
             } else if let Some(resolved_path) = tsconfig_paths.resolve(&decl.source) {
                 // Tsconfig path alias that resolved to a .ts/.tsx file
