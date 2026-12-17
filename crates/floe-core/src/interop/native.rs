@@ -319,20 +319,6 @@ impl Snapshot<'_> {
             let file = fields.nth(1).ok_or("missing source ID")?;
             Ok(format!("{index}.{file}"))
         }
-        fn find(node: &tsrs_ast::Node, end: usize, session: &Session) -> Option<String> {
-            let mut found = None;
-            node.for_each_child(&mut |child| {
-                if child.kind() == tsrs_ast::Kind::CallExpression
-                    && child.end().source_offset().map(|pos| pos as usize) == Some(end)
-                {
-                    found = session.node_handle_from(child).ok();
-                } else {
-                    found = find(&child, end, session);
-                }
-                found.is_some()
-            });
-            found
-        }
         let data = self
             .session
             .snapshot_data(self.id)
@@ -343,8 +329,22 @@ impl Snapshot<'_> {
         let file = program
             .get_source_file(self.file.to_str().ok_or("non-UTF8 virtual file")?)
             .ok_or("missing virtual source file")?;
-        let location =
-            find(&file.as_node(), end, self.session).ok_or("missing foreign call node")?;
+        // The closing parenthesis belongs to the call, including in a chain.
+        // Descend only through containing nodes, not every preceding subtree.
+        let close = u32::try_from(end)
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .ok_or("invalid foreign call end")?;
+        let node = tsrs_ast::get_node_at_position(file, close, false);
+        if node.kind() != tsrs_ast::Kind::CallExpression
+            || node.end().source_offset() != Some(close + 1)
+        {
+            return Err("missing foreign call node".into());
+        }
+        let location = self
+            .session
+            .node_handle_from(node)
+            .map_err(|e| e.to_string())?;
         let signature = self.query(
             "getResolvedSignature",
             json!({"location":request_handle(&location)?}),
