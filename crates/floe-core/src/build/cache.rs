@@ -70,6 +70,14 @@ impl CacheStore {
     /// Bind the cache to the running compiler (including its linked TSRS),
     /// project location, resolution config and workspace package inputs.
     pub(super) fn for_project(cache_dir: PathBuf, root: &Path) -> Option<Self> {
+        Some(Self {
+            cache_dir,
+            context: Self::project_fingerprint(root)?,
+        })
+    }
+
+    /// Content identity shared by the interface and emission caches.
+    pub fn project_fingerprint(root: &Path) -> Option<u64> {
         use std::hash::{Hash, Hasher};
         use std::io::Read;
         use std::sync::LazyLock;
@@ -103,10 +111,7 @@ impl CacheStore {
                 }
             }
         }
-        Some(Self {
-            cache_dir,
-            context: hash.finish(),
-        })
+        Some(hash.finish())
     }
 
     /// Cache path for a source file. Mirrors the source-relative layout

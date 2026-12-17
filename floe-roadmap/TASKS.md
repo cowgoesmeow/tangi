@@ -1,12 +1,14 @@
 # Release tasks
 
-[Roadmap and merge policy](README.md) · [Previous release](https://github.com/cowgoesmeow/privfloe/tree/v0.5.0-privfloe.1/floe-roadmap/TASKS.md)
+[Roadmap and merge policy](README.md) · [Previous release](https://github.com/cowgoesmeow/privfloe/tree/v0.6.0-privfloe.1/floe-roadmap/TASKS.md)
 
-## [0.6.0-privfloe.1](https://github.com/cowgoesmeow/privfloe/pull/83) — compiler correctness and production readiness
+## 0.7.0-privfloe.1 — scalability and developer experience
 
-- [x] 14. [Strict generated TypeScript](https://github.com/cowgoesmeow/privfloe/pull/85). Check fresh bodies even when project options weaken strictness or exclude generated files.
-- [x] 15. [Incremental watch emission](https://github.com/cowgoesmeow/privfloe/pull/84). Reuse unaffected TS and JS output; compare against clean builds after edits, errors and deletions.
-- [x] 16. [Diagnostic UX](https://github.com/cowgoesmeow/privfloe/pull/87). Highlight the mismatched value and show expected and actual types with contextual help in the CLI and editor.
-- [x] 17. [Editor overhead](https://github.com/cowgoesmeow/privfloe/pull/86). Share document text and convert batches of diagnostic ranges in source order without losing Unicode positions.
-- [x] 18. [npm compatibility](https://github.com/cowgoesmeow/privfloe/pull/88). Check Valibot schemas and date-fns subpaths against real declarations, runtime behavior and invalid calls.
-- [x] 19. [Regression budgets](https://github.com/cowgoesmeow/privfloe/pull/89). Enforce paired compiler and editor comparisons with [tested thresholds](BASELINE.md#release-budgets).
+- [x] 20. [Compiler scaling](https://github.com/cowgoesmeow/privfloe/pull/96). Avoid rescanning source prefixes for token positions. Target: 30% lower large-module compile time.
+- [x] 21. [Persistent build cache](https://github.com/cowgoesmeow/privfloe/pull/93). Reuse verified output for closed Floe graphs across invocations. Target: 50% faster unchanged builds.
+- [x] 22. [Mixed-language invalidation](https://github.com/cowgoesmeow/privfloe/pull/95). Trace local TypeScript, TSX and Floe dependencies and compare incremental output with clean builds.
+- [x] 23. [Language server](https://github.com/cowgoesmeow/privfloe/pull/97). Cancel obsolete work during bursts. Target: 15% lower peak memory and faster diagnostics without losing edits.
+- [x] 24. [Editor actions](https://github.com/cowgoesmeow/privfloe/pull/98). Offer imports, unused import removal, primitive type corrections and missing match branches; guard renames.
+- [x] 25. [Test runner](https://github.com/cowgoesmeow/privfloe/pull/94). Run isolated suites concurrently, filter by name and rerun dependency users. Target: 40% faster multi-file tests.
+
+Checks mark implementation and independent review, not attainment of a timing goal. See [measurements and limitations](BASELINE.md) for the comparison with 0.6.0.

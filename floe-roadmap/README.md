@@ -1,10 +1,10 @@
 # Floe roadmap
 
-[Task list](TASKS.md) · [Release PR #83](https://github.com/cowgoesmeow/privfloe/pull/83) · [Previous plans](https://github.com/cowgoesmeow/privfloe/tree/v0.5.0-privfloe.1/floe-roadmap)
+[Task list](TASKS.md) · [Previous plans](https://github.com/cowgoesmeow/privfloe/tree/v0.6.0-privfloe.1/floe-roadmap)
 
-## 0.6.0-privfloe.1 — compiler correctness and production readiness
+## 0.7.0-privfloe.1 — scalability and developer experience
 
-Check generated TypeScript independently of the Floe checker. Verify real npm consumers and explain incorrect programs at the source. Keep watch writes proportional to the changed graph and reduce editor overhead without trading away diagnostic freshness.
+Scale large modules, reuse unchanged builds across invocations and follow mixed-language dependencies. Reduce editor overhead, add safe editing actions and rerun affected tests.
 
 Compare [fixed workloads](BASELINE.md) on the same host. A faster response that misses an edit or publishes a stale diagnostic is a failure.
 

@@ -9,11 +9,11 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.6.0-privfloe.1.tgz
+bun add -d ./linux-x64/cli-0.7.0-privfloe.1.tgz
 bunx --no-install floe --version
 ```
 
-The fork version in this checkout is `0.6.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The fork version in this checkout is `0.7.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
@@ -122,6 +122,12 @@ The compiler refuses to overwrite untracked or manually edited output. If upgrad
 from an older compiler, choose a fresh output directory or move old generated files
 aside first. Generated expression source maps locate diagnostics in Floe source.
 
+Repeated builds still check the source and report warnings. If every import
+resolves directly to another Floe file in the build, Floe can reuse unchanged
+output after verifying the compiler, inputs and generated files. JSX, configured
+runtimes, ambient type packages and external imports can require fresh emission.
+Deleting `.floe/cache` forces fresh emission without losing output ownership.
+
 ### `floe check`
 
 Type-check files without generating output.
@@ -164,9 +170,20 @@ Run inline test blocks with Bun. Local imports resolve from the original module.
 ```bash
 floe test src/
 floe test src/math.fl
+floe test src/ --filter "checkout" --watch
+floe test src/ --jobs 1
 ```
 
-Discovers all `test` blocks in `.fl` files, compiles them in test mode, and executes the generated TypeScript with [Bun](https://bun.sh/).
+`--filter` selects test blocks by case-sensitive substring. Floe still parses the
+selected source files, so filtering does not conceal syntax errors.
+
+Each suite runs in a separate [Bun](https://bun.sh/) process. By default, Floe
+runs up to eight files concurrently, limited by available CPUs, and prints
+results in file order. Set `--jobs` from 1 to 64. Use `--jobs 1` for suites that
+share a database, port or other external resource.
+
+`--watch` keeps running after failures. Saving a known dependency reruns affected
+suites. An earlier failure or a change to module resolution can rerun all suites.
 
 ### `floe watch`
 
@@ -311,6 +328,11 @@ floe lsp
 Used by editor extensions. You don't typically run this directly.
 
 The server checks independent projects concurrently. While you type an incomplete expression, hover and completion can still use declarations the parser recovered. With file watching enabled, changing a declaration, package manifest, configuration or Bun lockfile refreshes open importers. If your editor rejects watcher registration, edit the importing buffer to refresh it.
+
+Use your editor's quick-fix menu on a diagnostic to add an import from an indexed
+Floe file, remove an unused import, correct a primitive type annotation or generate
+missing match branches. Replace each generated `todo` with the intended result.
+Rename rejects `_` because it discards a binding.
 
 ## Exit Codes
 
