@@ -4,12 +4,13 @@
 //! tree, resolves its declaration file the way the compiler does, and runs the
 //! checker over Floe code that imports from it. No network and no npm.
 
+#[cfg(feature = "native")]
 use std::collections::HashMap;
 use std::path::Path;
 
-use floe_core::checker::{Checker, ErrorCode};
-use floe_core::interop::{DtsExport, find_package_dts, parse_dts_exports};
-use floe_core::parser::Parser;
+#[cfg(feature = "native")]
+use floe_core::checker::ErrorCode;
+use floe_core::interop::find_package_dts;
 
 /// Write a package into a synthetic `node_modules` tree under `root`.
 fn install(root: &Path, name: &str, manifest: &str, files: &[(&str, &str)]) {
@@ -23,38 +24,22 @@ fn install(root: &Path, name: &str, manifest: &str, files: &[(&str, &str)]) {
     }
 }
 
-/// Resolve one specifier the way the compiler does and parse its exports.
-fn dts_exports(root: &Path, specifier: &str) -> Option<Vec<DtsExport>> {
-    let path = find_package_dts(root, specifier)?;
-
-    parse_dts_exports(&path).ok()
-}
-
-/// Check Floe source against the declaration files of the named specifiers.
-/// Returns the diagnostics and the inferred type of every top-level binding.
+#[cfg(feature = "native")]
 fn check_with_packages(
     root: &Path,
-    specifiers: &[&str],
     source: &str,
 ) -> (
     Vec<floe_core::diagnostic::Diagnostic>,
     HashMap<String, String>,
 ) {
-    let mut dts_imports = HashMap::new();
-    for specifier in specifiers {
-        let exports = dts_exports(root, specifier)
-            .unwrap_or_else(|| panic!("specifier `{specifier}` should resolve"));
-        dts_imports.insert((*specifier).to_string(), exports);
-    }
-    let program = Parser::new(source)
-        .parse_program()
-        .expect("fixture should parse");
-    let checker = Checker::with_all_imports(HashMap::new(), dts_imports);
-    let (diags, types, _, _) = checker.check_with_types(&program);
-
-    (diags, types)
+    let result = floe_core::build::PackageCompiler::new(root.into())
+        .analyse_path(&root.join("main.fl"), source)
+        .expect("fixture should parse")
+        .analysed;
+    (result.diagnostics, result.name_types)
 }
 
+#[cfg(feature = "native")]
 fn has_code(diags: &[floe_core::diagnostic::Diagnostic], code: ErrorCode) -> bool {
     diags
         .iter()
@@ -79,6 +64,7 @@ const EXPORTS_WITHOUT_TYPES: &str = r#"{
 const TO_ZONED_TIME: &str =
     "export declare function toZonedTime(date: string, tz: string): string;\n";
 
+#[cfg(feature = "native")]
 #[test]
 fn exports_without_a_types_condition_type_checks_its_calls() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -95,7 +81,6 @@ fn exports_without_a_types_condition_type_checks_its_calls() {
 
     let (diags, types) = check_with_packages(
         root,
-        &["zoned"],
         r#"
 import trusted { toZonedTime } from "zoned"
 let _shifted = toZonedTime("2024-01-01", "Asia/Tokyo")
@@ -110,6 +95,7 @@ let _shifted = toZonedTime("2024-01-01", "Asia/Tokyo")
     assert_eq!(types.get("_shifted").map(String::as_str), Some("string"));
 }
 
+#[cfg(feature = "native")]
 #[test]
 fn a_subpath_import_type_checks_its_calls() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -126,7 +112,6 @@ fn a_subpath_import_type_checks_its_calls() {
 
     let (diags, types) = check_with_packages(
         root,
-        &["zoned/toZonedTime"],
         r#"
 import trusted { toZonedTime } from "zoned/toZonedTime"
 let _shifted = toZonedTime("2024-01-01", "Asia/Tokyo")
@@ -203,6 +188,7 @@ fn exports_hide_unlisted_and_null_subpaths_even_when_declarations_exist() {
 /// The `types` target names a file that the extension swap of its `default`
 /// sibling cannot reach, and a decoy sits where that swap lands. The test
 /// therefore fails if the resolver ignores the `types` condition.
+#[cfg(feature = "native")]
 #[test]
 fn explicit_types_conditions_still_type_check_their_calls() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -235,7 +221,6 @@ fn explicit_types_conditions_still_type_check_their_calls() {
 
     let (diags, types) = check_with_packages(
         root,
-        &["dates"],
         r#"
 import trusted { addDays } from "dates"
 let _later = addDays("2024-01-01", 1)
