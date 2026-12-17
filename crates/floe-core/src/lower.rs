@@ -5,6 +5,7 @@ mod pattern;
 mod types;
 
 use crate::lexer::span::Span;
+use crate::line_numbers::LineNumbers;
 use crate::parser::ParseError;
 use crate::parser::ast::{
     Arg, BinOp, ConstBinding, ConstDecl, DefaultExportDecl, Expr, ExprIdGen, ExprKind, FnTypeParam,
@@ -19,17 +20,11 @@ use crate::syntax::{FloeLang, SyntaxKind, SyntaxNode};
 
 /// Lower a CST `SyntaxNode` (rowan) tree into the existing AST.
 pub fn lower_program(root: &SyntaxNode, source: &str) -> Result<Program, Vec<ParseError>> {
-    let id_gen = ExprIdGen::new();
-    let mut lowerer = Lowerer {
-        source,
-        errors: Vec::new(),
-        id_gen: &id_gen,
-    };
-    let program = lowerer.lower_root(root);
-    if lowerer.errors.is_empty() {
+    let (program, errors) = lower_program_lossy(root, source);
+    if errors.is_empty() {
         Ok(program)
     } else {
-        Err(lowerer.errors)
+        Err(errors)
     }
 }
 
@@ -39,7 +34,7 @@ pub fn lower_program(root: &SyntaxNode, source: &str) -> Result<Program, Vec<Par
 pub fn lower_program_lossy(root: &SyntaxNode, source: &str) -> (Program, Vec<ParseError>) {
     let id_gen = ExprIdGen::new();
     let mut lowerer = Lowerer {
-        source,
+        lines: LineNumbers::new(source),
         errors: Vec::new(),
         id_gen: &id_gen,
     };
@@ -47,8 +42,8 @@ pub fn lower_program_lossy(root: &SyntaxNode, source: &str) -> (Program, Vec<Par
     (program, lowerer.errors)
 }
 
-struct Lowerer<'src, 'id> {
-    source: &'src str,
+struct Lowerer<'id> {
+    lines: LineNumbers,
     errors: Vec<ParseError>,
     /// Borrowed, not owned, so that a nested lowerer draws from the same
     /// counter. A template interpolation lowers through its own `Lowerer`,
@@ -59,7 +54,7 @@ struct Lowerer<'src, 'id> {
     id_gen: &'id ExprIdGen,
 }
 
-impl Lowerer<'_, '_> {
+impl Lowerer<'_> {
     /// Create an untyped `Expr` with a fresh unique ID.
     fn expr(&self, kind: ExprKind, span: Span) -> Expr {
         Expr {
@@ -71,7 +66,7 @@ impl Lowerer<'_, '_> {
     }
 }
 
-impl Lowerer<'_, '_> {
+impl Lowerer<'_> {
     fn lower_root(&mut self, root: &SyntaxNode) -> Program {
         assert_eq!(root.kind(), SyntaxKind::PROGRAM);
         let span = self.node_span(root);
@@ -273,7 +268,7 @@ impl Lowerer<'_, '_> {
         // Draw ids from the outer counter. A fresh counter here restarts
         // at 0 and collides with the file's first expressions (#1530).
         let mut lowerer = Lowerer {
-            source,
+            lines: LineNumbers::new(source),
             errors: Vec::new(),
             id_gen: self.id_gen,
         };
@@ -316,17 +311,8 @@ impl Lowerer<'_, '_> {
     }
 
     fn offset_to_line_col(&self, offset: usize) -> (usize, usize) {
-        let mut line = 1;
-        let mut col = 1;
-        for &b in &self.source.as_bytes()[..offset.min(self.source.len())] {
-            if b == b'\n' {
-                line += 1;
-                col = 1;
-            } else {
-                col += 1;
-            }
-        }
-        (line, col)
+        let (line, column) = self.lines.line_and_column_number(offset as u32);
+        (line as usize, column as usize)
     }
 
     /// Collect ident tokens that appear before the `=` sign.
@@ -759,6 +745,18 @@ mod tests {
                     .join("\n")
             )
         })
+    }
+
+    #[test]
+    fn expression_columns_count_bytes_after_crlf_and_utf8() {
+        let source = "let n = 1\r\nlet text = \"é\" + suffix\n";
+        let mut position = None;
+        crate::walk::walk_program(&lower(source), &mut |expr: &Expr| {
+            if matches!(&expr.kind, ExprKind::Identifier(name) if name == "suffix") {
+                position = Some((expr.span.line, expr.span.column));
+            }
+        });
+        assert_eq!(position, Some((2, "let text = \"é\" + ".len() + 1)));
     }
 
     fn first_item(source: &str) -> ItemKind {
