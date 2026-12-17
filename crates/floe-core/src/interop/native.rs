@@ -648,7 +648,12 @@ impl Snapshot<'_> {
                 n.as_parameter_declaration().question_token().is_some()
                     || n.as_parameter_declaration().initializer().is_some()
             });
-            let mut ty = formal.project_input(arg, &mut optional)?;
+            let mut ty = formal.project_input(arg, &mut optional).map_err(|error| {
+                format!(
+                    "parameter `{}`: {error}",
+                    symbol["name"].as_str().unwrap_or("?")
+                )
+            })?;
             if node.is_some_and(|n| n.as_parameter_declaration().dot_dot_dot_token().is_some())
                 && let crate::interop::TsType::Array(inner) = ty
             {

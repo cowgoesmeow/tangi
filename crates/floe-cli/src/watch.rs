@@ -54,11 +54,13 @@ pub(super) struct Inputs {
 #[derive(Default)]
 struct Revision {
     modules: HashMap<PathBuf, SavedModule>,
+    emission: crate::emit::Cache,
 }
 
 struct SavedModule {
     dependencies: BTreeSet<PathBuf>,
     output: Option<floe_core::build::CompiledFile>,
+    emitted: bool,
 }
 
 impl Revision {
@@ -77,9 +79,42 @@ impl Revision {
             })
         {
             self.modules.clear();
+            self.emission = Default::default();
         } else {
+            // Checking stops at TypeScript peers, so it cannot expose a
+            // peer -> Floe -> peer cycle to this graph. Conservatively invalidate
+            // roots using peers and their complete reverse Floe closure.
+            let mut affected = paths.clone();
+            affected.extend(self.modules.iter().filter_map(|(file, module)| {
+                module
+                    .dependencies
+                    .iter()
+                    .any(|dependency| {
+                        matches!(
+                            dependency
+                                .extension()
+                                .and_then(|extension| extension.to_str()),
+                            Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs")
+                        )
+                    })
+                    .then_some(file.clone())
+            }));
+            loop {
+                let importers: Vec<_> = self
+                    .modules
+                    .iter()
+                    .filter(|(file, module)| {
+                        !affected.contains(*file) && !module.dependencies.is_disjoint(&affected)
+                    })
+                    .map(|(file, _)| file.clone())
+                    .collect();
+                if importers.is_empty() {
+                    break;
+                }
+                affected.extend(importers);
+            }
             self.modules
-                .retain(|_, module| module.dependencies.is_disjoint(paths));
+                .retain(|_, module| module.dependencies.is_disjoint(&affected));
         }
     }
 
@@ -104,12 +139,44 @@ impl Revision {
             SavedModule {
                 dependencies,
                 output,
+                emitted: false,
             },
         );
     }
 }
 
 impl Inputs {
+    pub(super) fn artifacts(
+        &mut self,
+        project: &Project,
+        files: &[PathBuf],
+    ) -> Result<std::collections::BTreeMap<PathBuf, String>> {
+        let mut pending = Vec::new();
+        let mut dirty = BTreeSet::new();
+        for file in files {
+            if let Some(saved) = self.revision.fresh(file)
+                && let Some(output) = &saved.output
+            {
+                if !saved.emitted {
+                    dirty.insert(output.source_path.canonicalize()?);
+                }
+                pending.push(emission_input(output));
+            }
+        }
+        let artifacts = crate::emit::artifacts_incremental(
+            &project.root,
+            pending,
+            project.emit,
+            &project.prefix,
+            Some(&mut self.revision.emission),
+            &dirty,
+        )?;
+        for saved in self.revision.modules.values_mut() {
+            saved.emitted = true;
+        }
+        Ok(artifacts)
+    }
+
     pub(super) fn cached(&self, file: &Path) -> Option<&floe_core::build::CompiledFile> {
         self.revision.fresh(file)?.output.as_ref()
     }
@@ -271,10 +338,20 @@ pub(super) fn run(settings: &Project, mode: Mode) -> Result<()> {
         // Never deduplicate against a disk fingerprint taken after compilation:
         // queued edits may restore earlier bytes after analysis saw an interim
         // revision. Every source event invalidates its saved dependency users.
-        paths.retain(|path| !generated.contains(path));
+        paths.retain(|path| {
+            if generated.contains(path) {
+                // Ignore our own replacements, but restore missing owned files.
+                dirty |= !path.exists();
+                false
+            } else {
+                true
+            }
+        });
         dirty |= !paths.is_empty();
         if dirty {
-            inputs.revision.invalidate(&paths, rescan);
+            if rescan || !paths.is_empty() {
+                inputs.revision.invalidate(&paths, rescan);
+            }
             rebuild(settings, &source, build, &mut inputs, &mut generated)?;
         }
     }
@@ -306,6 +383,7 @@ fn rebuild(
     if let Err(error) = result {
         // Failed resolution can omit missing inputs; recovery needs a new graph.
         inputs.revision.modules.clear();
+        inputs.revision.emission = Default::default();
         eprintln!("  error: {error}");
         println!("watch {action} failed");
     } else {
@@ -398,10 +476,138 @@ mod tests {
     }
 
     #[test]
-    fn incremental_publication_matches_clean_ts_and_js_after_failure_and_delete() {
+    fn peer_inferred_declarations_track_transitive_floe_changes_without_emitting_independent_roots()
+    {
         for emit in [crate::emit::Emit::Ts, crate::emit::Emit::Js] {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path().canonicalize().unwrap();
+            let source = root.join("src");
+            std::fs::create_dir(&source).unwrap();
+            let dep = source.join("dep.fl");
+            std::fs::write(&dep, "export let value = 1\n").unwrap();
+            std::fs::write(
+                source.join("bridge.ts"),
+                "import { value } from './dep.js'; export const copy = value;\n",
+            )
+            .unwrap();
+            std::fs::write(
+                source.join("main.fl"),
+                "import trusted { copy } from \"./bridge\"\nexport let own = copy\n",
+            )
+            .unwrap();
+            std::fs::write(
+                source.join("upper.fl"),
+                "import { own } from \"./main\"\nexport let top = own\n",
+            )
+            .unwrap();
+            std::fs::write(source.join("independent.fl"), "export let other = 1\n").unwrap();
+            let mut project = Project {
+                root: root.clone(),
+                source,
+                output: root.join("out"),
+                emit,
+                manifest: None,
+                tsconfig: None,
+                config: None,
+                implicit: false,
+                prefix: PathBuf::new(),
+            };
+            let mut inputs = Inputs {
+                watcher: notify::recommended_watcher(|_| {}).unwrap(),
+                project: root,
+                peers: BTreeSet::new(),
+                revision: Revision::default(),
+            };
+            cmd_build(&project, Some(&mut inputs)).unwrap();
+            let independent = project.output.join("src/independent").with_extension(
+                if emit == crate::emit::Emit::Js {
+                    "js"
+                } else {
+                    "ts"
+                },
+            );
+            let before = std::fs::metadata(&independent).unwrap();
+            std::fs::write(&dep, "export let value = \"changed\"\n").unwrap();
+            inputs.revision.invalidate(&BTreeSet::from([dep]), false);
+            cmd_build(&project, Some(&mut inputs)).unwrap();
+            for module in ["dep", "main", "upper"] {
+                assert!(
+                    inputs
+                        .revision
+                        .emission
+                        .selected
+                        .contains(&PathBuf::from(format!("src/{module}.ts"))),
+                    "{module}"
+                );
+            }
+            assert!(
+                !inputs
+                    .revision
+                    .emission
+                    .selected
+                    .contains(Path::new("src/independent.ts"))
+            );
+            let extension = if emit == crate::emit::Emit::Js {
+                "d.ts"
+            } else {
+                "d.fl.ts"
+            };
+            for module in ["main", "upper"] {
+                let declaration = std::fs::read_to_string(
+                    project.output.join(format!("src/{module}.{extension}")),
+                )
+                .unwrap();
+                assert!(
+                    declaration.contains("\"changed\"") || declaration.contains(": string"),
+                    "{declaration}"
+                );
+            }
+            let after = std::fs::metadata(&independent).unwrap();
+            assert_eq!(before.modified().unwrap(), after.modified().unwrap());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                assert_eq!(before.ino(), after.ino());
+            }
+            let incremental = project.output.clone();
+            project.output = dir.path().join("clean");
+            cmd_build(&project, None).unwrap();
+            let mut modules = vec!["dep", "main", "upper", "independent"];
+            if emit == crate::emit::Emit::Js {
+                modules.push("bridge");
+            }
+            let extensions: &[&str] = if emit == crate::emit::Emit::Js {
+                &["js", "js.map", "d.ts"]
+            } else {
+                &["ts", "d.fl.ts"]
+            };
+            for module in modules {
+                for extension in extensions {
+                    let path = PathBuf::from(format!("src/{module}.{extension}"));
+                    assert_eq!(
+                        std::fs::read(incremental.join(&path)).unwrap(),
+                        std::fs::read(project.output.join(&path)).unwrap(),
+                        "{}",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn incremental_publication_matches_clean_ts_and_js_after_failure_and_delete() {
+        for (emit, configured) in [
+            (crate::emit::Emit::Ts, false),
+            (crate::emit::Emit::Ts, true),
+            (crate::emit::Emit::Js, false),
+            (crate::emit::Emit::Js, true),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().canonicalize().unwrap();
+            if configured {
+                std::fs::write(root.join("floe.jsonc"), r#"{"runtime":"browser"}"#).unwrap();
+            }
             let source = root.join("src");
             std::fs::create_dir(&source).unwrap();
             let dep = source.join("dep.fl");
@@ -414,6 +620,14 @@ mod tests {
             )
             .unwrap();
             std::fs::write(&unused, "export let other = 1\n").unwrap();
+            let inferred = source.join("inferred.fl");
+            for name in ["inferred.fl", "overlap.fl"] {
+                std::fs::write(
+                    source.join(name),
+                    "import { value } from \"./dep\"\nexport let result = value()\n",
+                )
+                .unwrap();
+            }
             let mut project = Project {
                 root: root.clone(),
                 source: source.clone(),
@@ -432,7 +646,84 @@ mod tests {
                 revision: Revision::default(),
             };
             cmd_build(&project, Some(&mut inputs)).unwrap();
+            assert_eq!(inputs.revision.emission.selected.len(), 5);
+            let declaration = project.output.join("src/inferred").with_extension(
+                if emit == crate::emit::Emit::Ts {
+                    "d.fl.ts"
+                } else {
+                    "d.ts"
+                },
+            );
+            let text = std::fs::read_to_string(declaration).unwrap();
+            assert!(text.contains("result: number"), "{text}");
+            let watch_output = project.output.clone();
+            project.output = dir.path().join("clean-initial");
+            cmd_build(&project, None).unwrap();
+            assert_eq!(files(&watch_output), files(&project.output));
+            project.output = watch_output;
+            std::fs::write(
+                &inferred,
+                "import { value } from \"./dep\"\nexport let result = value() + 1\n",
+            )
+            .unwrap();
+            inputs
+                .revision
+                .invalidate(&BTreeSet::from([inferred]), false);
+            cmd_build(&project, Some(&mut inputs)).unwrap();
+            assert_eq!(
+                inputs.revision.emission.selected,
+                BTreeSet::from([PathBuf::from("src/inferred.ts")])
+            );
             assert!(inputs.cached(&unused).is_some());
+            let unused_output = project.output.join("src/unused").with_extension(
+                if emit == crate::emit::Emit::Ts {
+                    "ts"
+                } else {
+                    "js"
+                },
+            );
+            let metadata = std::fs::metadata(&unused_output).unwrap();
+            std::fs::write(&dep, "export let value() -> number = { 2 }\n").unwrap();
+            inputs
+                .revision
+                .invalidate(&BTreeSet::from([dep.clone()]), false);
+            cmd_build(&project, Some(&mut inputs)).unwrap();
+            assert_eq!(
+                inputs.revision.emission.selected,
+                BTreeSet::from(
+                    [
+                        "src/dep.ts",
+                        "src/main.ts",
+                        "src/inferred.ts",
+                        "src/overlap.ts"
+                    ]
+                    .map(PathBuf::from)
+                )
+            );
+            assert_eq!(
+                metadata.modified().unwrap(),
+                std::fs::metadata(&unused_output)
+                    .unwrap()
+                    .modified()
+                    .unwrap()
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                assert_eq!(
+                    metadata.ino(),
+                    std::fs::metadata(&unused_output).unwrap().ino()
+                );
+            }
+            std::fs::remove_file(&unused_output).unwrap();
+            cmd_build(&project, Some(&mut inputs)).unwrap();
+            assert!(unused_output.is_file());
+            let incremental = files(&project.output);
+            let watch_output = project.output.clone();
+            project.output = dir.path().join("clean-incremental");
+            cmd_build(&project, None).unwrap();
+            assert_eq!(incremental, files(&project.output));
+            project.output = watch_output;
             let before = std::fs::read(project.output.join("src/main").with_extension(
                 if emit == crate::emit::Emit::Ts {
                     "ts"

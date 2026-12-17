@@ -149,6 +149,25 @@ fn checker_errors_do_not_reach_either_stdout_consumer() {
 }
 
 #[test]
+fn type_mismatches_explain_arguments_returns_and_bindings() {
+    let source = "let take(value: number) -> number = { value }\nlet assigned: number = \"bad\"\nlet returned() -> number = { \"wrong\" }\nlet called = take(\"argument\")\n";
+    let output = build_emit_stdout(source);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    for expected in [
+        "binding annotation: expected `number`, found `string`",
+        "function `returned`: expected return type `number`, found `string`",
+        "argument 1 to `take`: expected `number`, found `string`",
+        "change the annotation",
+        "change the return annotation",
+        "parameter's expected type",
+    ] {
+        assert!(stderr.contains(expected), "missing {expected}: {stderr}");
+    }
+    assert!(output.stdout.is_empty(), "{output:?}");
+}
+
+#[test]
 fn build_rejects_an_unknown_backend_before_reading_input() {
     let output = Command::new(env!("CARGO_BIN_EXE_floe"))
         .args(["build", "-", "--backend", "unknown"])

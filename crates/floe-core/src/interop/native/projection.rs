@@ -15,6 +15,15 @@ impl ForeignType<'_> {
         !self.tuple && matches!(self.flags, 1_048_576 | 268_435_456)
     }
 
+    pub(crate) fn can_select_result_fields(&self) -> Result<bool, String> {
+        // Ask TS for common properties of object unions without expanding
+        // unrelated payloads. A nullable union must still become an Option.
+        if self.flags == 134_217_728 {
+            return Ok(self.members()?.iter().all(Self::can_select_fields));
+        }
+        Ok(self.can_select_fields())
+    }
+
     // Only the selected wire representation needs conversion. In particular,
     // a number supplied to `number | Options` never needs Options' callbacks.
     pub(super) fn project_input(
@@ -220,19 +229,38 @@ impl ForeignType<'_> {
         // left by a failed projection, but keep the work charged to the budget.
         let depth = stack.len();
         let record = self.record(fields, stack, remaining);
-        const METHOD: u64 = 1 << 13;
         if record.is_err()
-            && fields.iter().any(|field| {
-                field["flags"]
-                    .as_u64()
-                    .is_some_and(|flags| flags & METHOD != 0)
-            })
+            && self.has_method(fields)?
             && let Some(ty) = self.nominal_type()?
         {
             stack.truncate(depth);
             return Ok(ty);
         }
         record
+    }
+
+    fn has_method(&self, fields: &[serde_json::Value]) -> Result<bool, String> {
+        const METHOD: u64 = 1 << 13;
+        if fields.iter().any(|field| {
+            field["flags"]
+                .as_u64()
+                .is_some_and(|flags| flags & METHOD != 0)
+        }) {
+            return Ok(true);
+        }
+        // Only callable properties require extra TS queries. Bound those,
+        // not the cheap method-flag scan above.
+        for field in fields.iter().take(128) {
+            if self
+                .snapshot
+                .symbol_type(&field["reference"])?
+                .signature_count()?
+                > 0
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn nominal_type(&self) -> Result<Option<TsType>, String> {

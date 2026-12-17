@@ -1421,11 +1421,14 @@ impl Checker {
                         let _ = unify::unify(param_ty, arg_ty);
                         if !self.types_compatible(param_ty, arg_ty) {
                             let (msg, label) = self.type_mismatch_detail(param_ty, arg_ty);
-                            self.emit_error(
+                            self.emit_error_with_help(
                                 format!("argument {} to `{callee_name}`: {}", i + 1, msg),
-                                span,
+                                match &args[i] {
+                                    Arg::Positional(e) | Arg::Named { value: e, .. } => e.span,
+                                },
                                 ErrorCode::TypeMismatch,
                                 label,
+                                "pass a value of the parameter's expected type",
                             );
                         }
                     }
@@ -1515,11 +1518,16 @@ impl Checker {
                         let resolved_param = param_ty.deep_resolved();
                         if !self.types_compatible(&resolved_param, arg_ty) {
                             let (msg, label) = self.type_mismatch_detail(&resolved_param, arg_ty);
-                            self.emit_error(
+                            self.emit_error_with_help(
                                 format!("argument {} to `{callee_name}`: {}", i + 1, msg),
-                                span,
+                                i.checked_sub(param_offset)
+                                    .and_then(|index| args.get(index))
+                                    .map_or(span, |arg| match arg {
+                                        Arg::Positional(e) | Arg::Named { value: e, .. } => e.span,
+                                    }),
                                 ErrorCode::TypeMismatch,
                                 label,
+                                "pass a value of the parameter's expected type",
                             );
                         }
                     }
@@ -3782,7 +3790,13 @@ impl Checker {
 
             if !mismatches.is_empty() {
                 let label = mismatches[0].clone();
-                return Some((format!("field mismatch — {}", mismatches.join(", ")), label));
+                return Some((
+                    format!(
+                        "expected `{expected}`, found `{found}` — field mismatch — {}",
+                        mismatches.join(", ")
+                    ),
+                    label,
+                ));
             }
         }
 

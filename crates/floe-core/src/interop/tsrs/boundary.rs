@@ -36,6 +36,7 @@ struct Plan<'a> {
     jsx: Vec<(Range<usize>, Span)>,
     calls: Vec<Call<'a>>,
     nested: HashMap<ExprId, usize>,
+    bound_arguments: Vec<(usize, usize, usize)>,
     reads: FieldReads<'a>,
 }
 
@@ -271,7 +272,7 @@ impl<'a> Plan<'a> {
 
     fn render_arguments(&mut self, args: &[Arg], scope: &[&str], generic: bool) -> Option<()> {
         self.source.push('(');
-        for arg in args {
+        for (index, arg) in args.iter().enumerate() {
             let Arg::Positional(arg) = arg else {
                 return None;
             };
@@ -288,7 +289,12 @@ impl<'a> Plan<'a> {
             let adapt = !generic && needs_present && !opaque;
             let offset = self.source.len();
             if adapt {
-                self.source.push_str("$out(");
+                if self.reads.source(arg) != arg.id {
+                    self.bound_arguments.push((self.calls.len(), index, offset));
+                    self.source.push_str("    (");
+                } else {
+                    self.source.push_str("$out(");
+                }
             }
             render(
                 &mut self.source,
@@ -391,10 +397,12 @@ impl<'a> Plan<'a> {
     fn attempt<T>(&mut self, render: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
         let start = self.source.len();
         let regions = self.regions.len();
+        let bound = self.bound_arguments.len();
         let result = render(self);
         if result.is_none() {
             self.source.truncate(start);
             self.regions.truncate(regions);
+            self.bound_arguments.truncate(bound);
             self.nested.retain(|_, end| *end <= start);
         }
         result
@@ -647,10 +655,35 @@ impl<'a> Plan<'a> {
     ) -> Result<(), (Span, String)> {
         let fallback = self.calls[0].span;
         let file = dir.join(".floe-foreign.ts");
-        let snapshot = Project::acquire(native, root)
-            .map_err(|e| (fallback, e))?
+        let project = Project::acquire(native, root).map_err(|e| (fallback, e))?;
+        let snapshot = project
             .snapshot(&file, &self.source)
             .map_err(|e| (fallback, e))?;
+        // A structural consumer needs nullable adaptation even for a
+        // recursive producer. Nominal parameters must retain the original
+        // schema's private members and overloads. Keep source offsets stable.
+        let mut adjusted = None;
+        for group in self.bound_arguments.chunk_by(|a, b| a.0 == b.0) {
+            let call = &self.calls[group[0].0];
+            let signature = snapshot.call_signature(call.end, call.args);
+            for &(_, index, offset) in group {
+                if let Ok((params, _)) = &signature
+                    && params
+                        .get(index)
+                        .is_some_and(|p| matches!(p.ty, TsType::Named(_)))
+                {
+                    continue;
+                }
+                let source = adjusted.get_or_insert_with(|| self.source.clone());
+                source.replace_range(offset..offset + "$out".len(), "$out");
+            }
+        }
+        let snapshot = if let Some(source) = &adjusted {
+            project.snapshot(&file, source)
+        } else {
+            Ok(snapshot)
+        }
+        .map_err(|e| (fallback, e))?;
         result.queried = true;
         for problem in snapshot.diagnostics().map_err(|e| (fallback, e))? {
             let span = self.origin(problem.start).unwrap_or(fallback);
@@ -711,7 +744,7 @@ impl<'a> Plan<'a> {
         // nullable receivers and values that escape must keep their contracts.
         if let Some(members) = self.reads.by_source.get(&id)
             && !self.reads.whole.contains(&id)
-            && receiver.can_select_fields()
+            && receiver.can_select_result_fields().map_err(|e| (span, e))?
         {
             let mut fields = Vec::with_capacity(members.len());
             for member in members {

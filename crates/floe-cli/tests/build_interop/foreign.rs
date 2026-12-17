@@ -278,6 +278,98 @@ export let count() -> number = {
 }
 
 #[test]
+fn bound_nullable_results_adapt_to_the_consumers_wire_sentinel() {
+    let sdk = r#"
+        export function read(present: boolean): number | null { return present ? 7 : null; }
+        export function consume(value: number | undefined): number { return value === undefined ? 10 : value; }
+        export function list(): Array<number | null> { return [7, null]; }
+        export function score(values: Array<number | undefined>): number {
+            return values[0] === 7 && values[1] === undefined ? 100 : 0;
+        }
+        export function row(): { value: number | null; get(): number } {
+            return { value: null, get() { return 7; } };
+        }
+        export function check(r: { value: number | undefined; get(): number }): number {
+            return r.value === undefined && r.get() === 7 ? 1000 : 0;
+        }
+        interface Recursive { value: number | null; next(): Recursive }
+        export function recursive(): Recursive { return { value: null, next() { return this; } }; }
+        export function field(r: { value: number | undefined }): number {
+            return r.value === undefined ? 10000 : 0;
+        }
+    "#;
+    let source = r#"import trusted { read, consume, list, score, row, check, recursive, field } from "./sdk"
+let missing = read(false)
+let found = read(true)
+let values = list()
+let record = row()
+let node = recursive()
+export let result() -> number = { consume(missing) + consume(found) + score(values) + check(record) + field(node) }"#;
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(
+        run_checked(
+            dir.path(),
+            "import {result} from './main'; console.log(result());"
+        )
+        .trim(),
+        "11117"
+    );
+}
+
+#[test]
+fn recursive_builders_keep_methods_after_large_property_lists() {
+    let fields = (0..130)
+        .map(|i| format!("p{i}?: string;"))
+        .collect::<String>();
+    let sdk = format!(
+        "interface Reader {{ {fields} next(): Reader; get(): number }}
+         export function reader(): Reader {{ return {{ next() {{ return this }}, get() {{ return 42 }} }} }}"
+    );
+    let source = r#"import trusted { reader } from "./sdk"
+let first = reader()
+export let count() -> number = { first.next().get() }"#;
+    let dir = fixture(&[("sdk.ts", &sdk), ("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(
+        run_checked(
+            dir.path(),
+            "import {count} from './main'; console.log(count());"
+        )
+        .trim(),
+        "42"
+    );
+}
+
+#[test]
+fn schema_builders_preserve_common_fields_without_exposing_opaque_payloads() {
+    let sdk = r#"
+        interface Schema { readonly parse: { (v: string): string; (v: number): number } }
+        export function schema(): Schema { return { parse: <T>(v: T) => v }; }
+        type Outcome = { success: true; output: string } | { success: false; issues: unknown };
+        export function validate(s: Schema): Outcome { return { success: true, output: s.parse("ok") }; }
+    "#;
+    let source = r#"import trusted { schema, validate } from "./sdk"
+let builder = schema()
+export let valid() -> boolean = { validate(builder).success }"#;
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(
+        run_checked(
+            dir.path(),
+            "import {valid} from './main'; console.log(valid());"
+        )
+        .trim(),
+        "true"
+    );
+    for field in ["output", "issues", "missing"] {
+        let invalid = source.replace(".success", &format!(".{field}"));
+        let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
+        rejected(dir.path(), "main.fl", &["E021", "E059"]);
+    }
+}
+
+#[test]
 fn foreign_any_is_not_an_unchecked_success() {
     let dir = fixture(&[
         (
