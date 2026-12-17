@@ -27,6 +27,72 @@ fn first_expr(input: &str) -> ExprKind {
     }
 }
 
+#[test]
+fn template_interpolation_requires_one_complete_expression() {
+    for source in [
+        "`${}`",
+        "`${1 2}`",
+        "`${let x = 1}`",
+        "`${1 +}`",
+        "`${1",
+        "`${`nested ${1 +}`}`",
+    ] {
+        assert!(parse(source).is_err(), "accepted {source}");
+        assert!(
+            !Parser::parse_lossy(source).1.is_empty(),
+            "lossy accepted {source}"
+        );
+    }
+}
+
+#[test]
+fn template_literals_require_closing_delimiters() {
+    for source in [
+        "`",
+        "`text",
+        "`escaped\\`",
+        "`${1}",
+        "tag`text",
+        "`${`nested`",
+    ] {
+        assert!(parse(source).is_err(), "accepted {source}");
+        assert!(
+            !Parser::parse_lossy(source).1.is_empty(),
+            "lossy accepted {source}"
+        );
+    }
+}
+
+#[test]
+fn template_interpolation_spans_use_outer_coordinates() {
+    let source = "let text = `head\n${`nested ${\n  value}`}`";
+    let program = parse_ok(source);
+    let mut found = None;
+    for item in &program.items {
+        if let ItemKind::Const(decl) = &item.kind {
+            crate::walk::walk_expr(&decl.value, &mut |expr| {
+                if matches!(&expr.kind, ExprKind::Identifier(name) if name == "value") {
+                    found = Some(expr.span);
+                }
+            });
+        }
+    }
+    let span = found.expect("nested interpolation identifier");
+    assert_eq!(&source[span.start..span.end], "value");
+    assert_eq!((span.line, span.column), (3, 3));
+}
+
+#[test]
+fn template_interpolation_errors_use_outer_coordinates() {
+    let source = "let text = `head\n${`nested ${1 +}`}`";
+    let errors = parse(source).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .all(|error| error.span.start >= source.find("1 +").unwrap())
+    );
+    assert!(errors.iter().all(|error| error.span.line == 2));
+}
 // ── Literals ─────────────────────────────────────────────────
 
 #[test]

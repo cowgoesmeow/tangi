@@ -22,6 +22,7 @@ export let greet(name: string) -> string = {
     `Hello, ${name}!`
 }
 
+// Each ${...} takes exactly one Floe expression. Use \${name} for literal ${name}.
 // Tagged template literals — pass through to TS unchanged so npm libraries
 // like Drizzle, styled-components, and graphql-tag work out of the box
 let query = sql`select * from users where id = ${id}`
