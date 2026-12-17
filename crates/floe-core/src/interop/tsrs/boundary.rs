@@ -361,7 +361,10 @@ impl<'a> Plan<'a> {
             .push_str("type FloeOption<T> = T | null | undefined;\n");
         self.source.push_str("type $Present<T> = T extends null | undefined ? never : T extends (...args: never[]) => unknown ? T : T extends object ? { [K in keyof T]: $Present<T[K]> } : T;\ndeclare function $out<T>(value: T): $Present<T>;\n");
         self.source.push_str(
-            "type $Bound<T> = T extends object ? Extract<T[keyof T], (...args: never[]) => unknown> extends never ? $Present<T> : T : $Present<T>;\ndeclare function $bound<T>(value: T): $Bound<T>;\n",
+            "type $Bound<T> = T extends readonly unknown[] ? $Present<T>
+                : T extends object ? Extract<T[keyof T], (...args: never[]) => unknown> extends never ? $Present<T> : T
+                : $Present<T>;
+             declare function $bound<T>(value: T): $Bound<T>;\n",
         );
         let mut bindings: Vec<_> = imports.keys().copied().collect();
         self.declare_locals(program, &mut bindings)?;

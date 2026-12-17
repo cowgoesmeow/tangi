@@ -282,11 +282,16 @@ fn bound_nullable_results_adapt_to_the_consumers_wire_sentinel() {
     let sdk = r#"
         export function read(present: boolean): number | null { return present ? 7 : null; }
         export function consume(value: number | undefined): number { return value === undefined ? 10 : value; }
+        export function list(): Array<number | null> { return [7, null]; }
+        export function score(values: Array<number | undefined>): number {
+            return values[0] === 7 && values[1] === undefined ? 100 : 0;
+        }
     "#;
-    let source = r#"import trusted { read, consume } from "./sdk"
+    let source = r#"import trusted { read, consume, list, score } from "./sdk"
 let missing = read(false)
 let found = read(true)
-export let result() -> number = { consume(missing) + consume(found) }"#;
+let values = list()
+export let result() -> number = { consume(missing) + consume(found) + score(values) }"#;
     let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
     compile(dir.path(), "main.fl");
     assert_eq!(
@@ -295,7 +300,7 @@ export let result() -> number = { consume(missing) + consume(found) }"#;
             "import {result} from './main'; console.log(result());"
         )
         .trim(),
-        "17"
+        "117"
     );
 }
 
