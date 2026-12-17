@@ -113,18 +113,66 @@ pub(super) fn artifacts(
     mode: Emit,
     prefix: &Path,
 ) -> Result<Files> {
+    artifacts_incremental(cwd, inputs, mode, prefix, None, &BTreeSet::new())
+}
+
+#[derive(Default)]
+pub(super) struct Cache {
+    sources: Files,
+    outputs: Files,
+    #[cfg(test)]
+    pub(super) selected: BTreeSet<PathBuf>,
+}
+
+pub(super) fn artifacts_incremental(
+    cwd: &Path,
+    inputs: Vec<CompiledFile>,
+    mode: Emit,
+    prefix: &Path,
+    cache: Option<&mut Cache>,
+    dirty: &BTreeSet<PathBuf>,
+) -> Result<Files> {
     if inputs.is_empty() {
         return Ok(Files::new());
     }
     // JS deployment also produces declarations, which need type-only dependencies.
     let traverse = (mode == Emit::Js).then_some(Requests::All);
+    let roots = inputs
+        .iter()
+        .map(|input| input.source_path.canonicalize())
+        .collect::<std::io::Result<BTreeSet<_>>>()?;
     let (sources, originals) = source_graph(cwd, inputs, traverse, prefix)?;
+    let selected = cache.as_ref().map(|cache| {
+        let changed_peer = sources.iter().any(|(path, code)| {
+            !originals
+                .get(path)
+                .is_some_and(|original| roots.contains(original))
+                && cache.sources.get(path) != Some(code)
+        });
+        sources
+            .iter()
+            .filter_map(|(path, code)| {
+                (changed_peer
+                    || cache.sources.get(path) != Some(code)
+                    || originals
+                        .get(path)
+                        .is_some_and(|original| dirty.contains(original)))
+                .then_some(path.clone())
+            })
+            .collect::<BTreeSet<_>>()
+    });
     let project = Project::open(cwd).map_err(anyhow::Error::msg)?;
     let mut emitted = project
-        .emit_configured(&sources, &originals, mode == Emit::Js)
+        .emit_configured_selected(&sources, &originals, mode == Emit::Js, selected.as_ref())
         .map_err(anyhow::Error::msg)?;
     let mut outputs = Files::new();
-    for (path, code) in sources {
+    for (path, code) in &sources {
+        if selected
+            .as_ref()
+            .is_some_and(|selected| !selected.contains(path))
+        {
+            continue;
+        }
         let mut take = |ext: &str| {
             let name = path.with_extension(ext);
             emitted
@@ -132,15 +180,15 @@ pub(super) fn artifacts(
                 .with_context(|| format!("missing emitted file {}", name.display()))
         };
         let declaration = take("d.ts")?;
-        let path = output_path(&path, prefix)?;
+        let path = output_path(path, prefix)?;
         match mode {
             Emit::Ts => {
                 outputs.insert(path.with_extension("d.fl.ts"), declaration);
-                outputs.insert(path.to_owned(), code);
+                outputs.insert(path.to_owned(), code.clone());
             }
             Emit::Js => {
                 let js = path.with_extension("js");
-                let map = compose(&js, &code, take("js.map")?)?;
+                let map = compose(&js, code, take("js.map")?)?;
                 outputs.insert(path.with_extension("js.map"), map);
                 outputs.insert(path.with_extension("d.ts"), declaration);
                 outputs.insert(js, take("js")?);
@@ -152,6 +200,31 @@ pub(super) fn artifacts(
         "unexpected files outside the deployment graph: {:?}",
         emitted.keys()
     );
+    if let Some(cache) = cache {
+        let mut expected = BTreeSet::new();
+        for path in sources.keys() {
+            let path = output_path(path, prefix)?;
+            match mode {
+                Emit::Ts => {
+                    expected.insert(path.to_owned());
+                    expected.insert(path.with_extension("d.fl.ts"));
+                }
+                Emit::Js => {
+                    for extension in ["js", "js.map", "d.ts"] {
+                        expected.insert(path.with_extension(extension));
+                    }
+                }
+            }
+        }
+        cache.outputs.retain(|path, _| expected.contains(path));
+        cache.outputs.extend(outputs);
+        cache.sources = sources;
+        #[cfg(test)]
+        {
+            cache.selected = selected.unwrap();
+        }
+        return Ok(cache.outputs.clone());
+    }
     Ok(outputs)
 }
 

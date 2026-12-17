@@ -1,6 +1,6 @@
 //! Emit in memory. The virtual roots sit beside their original sources so that
 //! package lookup is independent of the destination and previous builds.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -33,6 +33,17 @@ impl Project {
         sources: &BTreeMap<PathBuf, String>,
         originals: &BTreeMap<PathBuf, PathBuf>,
         javascript: bool,
+    ) -> Result<BTreeMap<PathBuf, String>, String> {
+        self.emit_configured_selected(sources, originals, javascript, None)
+    }
+
+    /// Keep every virtual source visible while emitting only affected modules.
+    pub fn emit_configured_selected(
+        self,
+        sources: &BTreeMap<PathBuf, String>,
+        originals: &BTreeMap<PathBuf, PathBuf>,
+        javascript: bool,
+        selected: Option<&BTreeSet<PathBuf>>,
     ) -> Result<BTreeMap<PathBuf, String>, String> {
         let mut groups = BTreeMap::<
             (PathBuf, String),
@@ -69,17 +80,22 @@ impl Project {
         let mut outputs = BTreeMap::<PathBuf, String>::new();
         let mut owners = BTreeMap::<PathBuf, String>::new();
         for ((_, name), (environment, inputs)) in groups {
+            if selected.is_some_and(|selected| inputs.keys().all(|path| !selected.contains(path))) {
+                continue;
+            }
             let project = match environment {
                 Some(environment) => self.for_environment(&environment)?,
                 None => Self::in_session(self.root.clone(), std::sync::Arc::clone(&self.session)),
             };
-            let emitted = project.emit_batch(&inputs, javascript).map_err(|error| {
-                if name.is_empty() {
-                    error
-                } else {
-                    format!("environment '{name}': {error}")
-                }
-            })?;
+            let emitted = project
+                .emit_batch(&inputs, javascript, selected)
+                .map_err(|error| {
+                    if name.is_empty() {
+                        error
+                    } else {
+                        format!("environment '{name}': {error}")
+                    }
+                })?;
             for (path, text) in emitted {
                 if let Some(previous) = outputs.get(&path) {
                     if previous != &text {
@@ -103,6 +119,8 @@ impl Project {
         &self,
         mut files: serde_json::Map<String, Value>,
         config: &Value,
+        selected: Option<&BTreeSet<PathBuf>>,
+        javascript: bool,
     ) -> Result<Value, String> {
         let config_path = self.root.join(".floe-emit.json");
         files.insert(
@@ -121,11 +139,37 @@ impl Project {
             project: number(&opened["projects"][0], "handle")?,
             session: std::sync::Arc::clone(&self.session),
         };
-        request(
-            &self.session,
-            "emitToString",
-            &json!({"snapshot":revision.id,"project":revision.project}),
-        )
+        let params = json!({"snapshot":revision.id,"project":revision.project});
+        let Some(selected) = selected else {
+            return request(&self.session, "emitToString", &params);
+        };
+        // Selected-file emit forces emission in TSRS. Preserve noEmitOnError
+        // before using it, with the complete project overlay still available.
+        if config["compilerOptions"]["noEmitOnError"] == true {
+            for method in ["getSyntacticDiagnostics", "getSemanticDiagnostics"] {
+                check(&request(&self.session, method, &params)?)?;
+            }
+        }
+        let files: Vec<_> = selected
+            .iter()
+            .map(|path| json!(self.root.join(path)))
+            .collect();
+        let mut params = params;
+        params["files"] = json!(files);
+        let mut result = request(&self.session, "getDeclarationEmit", &params)?;
+        check(&result["diagnostics"])?;
+        if javascript {
+            let mut js = request(&self.session, "getJavaScriptEmit", &params)?;
+            check(&js["diagnostics"])?;
+            let outputs = js["outputFiles"]
+                .as_array_mut()
+                .ok_or("TSRS: missing output files")?;
+            result["outputFiles"]
+                .as_array_mut()
+                .ok_or("TSRS: missing output files")?
+                .append(outputs);
+        }
+        Ok(result)
     }
 
     /// Emit one project using its current runtime options.
@@ -134,13 +178,14 @@ impl Project {
         sources: &BTreeMap<PathBuf, String>,
         javascript: bool,
     ) -> Result<BTreeMap<PathBuf, String>, String> {
-        self.emit_batch(sources, javascript)
+        self.emit_batch(sources, javascript, None)
     }
 
     fn emit_batch(
         &self,
         sources: &BTreeMap<PathBuf, impl AsRef<str>>,
         javascript: bool,
+        selected: Option<&BTreeSet<PathBuf>>,
     ) -> Result<BTreeMap<PathBuf, String>, String> {
         let out = self.root.join(".floe-emit");
         let mut files = serde_json::Map::new();
@@ -195,53 +240,69 @@ impl Project {
             config["compilerOptions"]["paths"] = json!(graph.paths);
         }
         files.extend(graph.files);
-        let mut result = self.emit_virtual(files, &config)?;
+        let selected = selected.map(|selected| {
+            selected
+                .iter()
+                .filter(|path| sources.contains_key(*path))
+                .cloned()
+                .collect()
+        });
+        let result = self.emit_virtual(files, &config, selected.as_ref(), javascript)?;
         check(&result["diagnostics"])?;
         if result["emitSkipped"] != false {
             return Err("TSRS skipped emit".into());
         }
-        let mut outputs = BTreeMap::new();
-        for file in result["outputFiles"]
-            .as_array_mut()
-            .ok_or("TSRS: missing output files")?
-        {
-            let name = Path::new(
-                file["fileName"]
-                    .as_str()
-                    .ok_or("TSRS: missing output name")?,
-            );
-            if !name.starts_with(&out) {
-                return Err(format!("output outside build root: {}", name.display()));
-            }
-            let Ok(relative) = name.strip_prefix(&owned) else {
-                continue;
-            };
-            let relative = relative.to_owned();
-            let Value::String(mut text) = file["text"].take() else {
-                return Err("TSRS: missing output text".into());
-            };
-            // Removing the workspace prefix from the emitted path also moves
-            // its map closer to the source. Keep all other map fields intact.
-            if owned != out && relative.extension().is_some_and(|ext| ext == "map") {
-                let mut map: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-                let prefix = "../".repeat(package.components().count());
-                for source in map["sources"]
-                    .as_array_mut()
-                    .ok_or("TSRS: missing map sources")?
-                {
-                    let Value::String(path) = source else {
-                        return Err("TSRS: invalid map source".into());
-                    };
-                    if path.starts_with(&prefix) {
-                        path.drain(..prefix.len());
-                    }
-                }
-                text = map.to_string();
-            }
-            if outputs.insert(relative, text).is_some() {
-                return Err("TSRS: conflicting outputs".into());
-            }
-        }
-        Ok(outputs)
+        collect_outputs(result, &out, &owned, package)
     }
+}
+
+fn collect_outputs(
+    mut result: Value,
+    out: &Path,
+    owned: &Path,
+    package: &Path,
+) -> Result<BTreeMap<PathBuf, String>, String> {
+    let mut outputs = BTreeMap::new();
+    for file in result["outputFiles"]
+        .as_array_mut()
+        .ok_or("TSRS: missing output files")?
+    {
+        let name = Path::new(
+            file["fileName"]
+                .as_str()
+                .ok_or("TSRS: missing output name")?,
+        );
+        if !name.starts_with(out) {
+            return Err(format!("output outside build root: {}", name.display()));
+        }
+        let Ok(relative) = name.strip_prefix(owned) else {
+            continue;
+        };
+        let relative = relative.to_owned();
+        let Value::String(mut text) = file["text"].take() else {
+            return Err("TSRS: missing output text".into());
+        };
+        // Removing the workspace prefix from the emitted path also moves
+        // its map closer to the source. Keep all other map fields intact.
+        if owned != out && relative.extension().is_some_and(|ext| ext == "map") {
+            let mut map: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+            let prefix = "../".repeat(package.components().count());
+            for source in map["sources"]
+                .as_array_mut()
+                .ok_or("TSRS: missing map sources")?
+            {
+                let Value::String(path) = source else {
+                    return Err("TSRS: invalid map source".into());
+                };
+                if path.starts_with(&prefix) {
+                    path.drain(..prefix.len());
+                }
+            }
+            text = map.to_string();
+        }
+        if outputs.insert(relative, text).is_some() {
+            return Err("TSRS: conflicting outputs".into());
+        }
+    }
+    Ok(outputs)
 }
