@@ -1895,12 +1895,26 @@ async fn scheduling_rapid_edits_discard_inflight_and_queued_versions() {
     reached.await.unwrap();
     let second = spawn_edit(3);
     scheduling_accepted(&server, &uri, 3).await;
+    let superseded_source = Arc::downgrade(&server.inputs.lock().await.open[&uri].source);
+    let waiting_reader = {
+        let server = server.clone();
+        let uri = uri.clone();
+        tokio::spawn(async move {
+            server.await_document(&uri).await;
+            server.documents.read().await[&uri].version
+        })
+    };
     let third = spawn_edit(4);
     scheduling_accepted(&server, &uri, 4).await;
+    tokio::time::timeout(std::time::Duration::from_secs(2), second)
+        .await
+        .expect("superseded edits must release their source without waiting for the compiler")
+        .unwrap();
+    assert!(superseded_source.upgrade().is_none());
     resume.send(()).unwrap();
     first.await.unwrap();
-    second.await.unwrap();
     third.await.unwrap();
+    assert_eq!(waiting_reader.await.unwrap(), 4);
     assert_eq!(scheduling_diagnostic(&mut wire).await["version"], 4);
     assert_eq!(
         server.documents.read().await[&uri].content.as_ref(),

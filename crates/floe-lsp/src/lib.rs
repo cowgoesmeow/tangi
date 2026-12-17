@@ -355,6 +355,28 @@ struct Input {
     version: i32,
     project: Arc<Project>,
     root: PathBuf,
+    // Wake every queued analysis as soon as its input is superseded.
+    cancelled: tokio::sync::watch::Sender<bool>,
+}
+
+impl Input {
+    async fn compiler(
+        &self,
+    ) -> Option<tokio::sync::OwnedMutexGuard<Option<(AmbientFingerprint, PackageCompiler)>>> {
+        let mut cancelled = self.cancelled.subscribe();
+        // Coalesce a short burst before entering the non-interruptible compiler.
+        // Requests still await the newest snapshot, not the previous document.
+        tokio::select! {
+            biased;
+            _ = cancelled.wait_for(|cancelled| *cancelled) => return None,
+            () = tokio::time::sleep(std::time::Duration::from_millis(5)) => {}
+        }
+        tokio::select! {
+            biased;
+            _ = cancelled.wait_for(|cancelled| *cancelled) => None,
+            cache = self.project.analysis.clone().lock_owned() => Some(cache),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -564,7 +586,11 @@ impl FloeLsp {
         uri: &Url,
         source: &Arc<str>,
         version: i32,
-    ) -> (Document, Vec<Diagnostic>) {
+        cancelled: impl Fn() -> bool,
+    ) -> Option<(Document, Vec<Diagnostic>)> {
+        if cancelled() {
+            return None;
+        }
         let (program, errors) = Parser::parse_lossy(source);
         let full_parse_ok = errors.is_empty();
         let parse_diags = floe_diag::from_parse_errors(&errors);
@@ -613,6 +639,11 @@ impl FloeLsp {
                 )
             };
 
+        // The compiler is synchronous, but obsolete trees need not be indexed
+        // or converted to protocol diagnostics after it returns.
+        if cancelled() {
+            return None;
+        }
         let mut typed_program = analysed.program;
         floe_core::checker::mark_async_functions(&mut typed_program);
 
@@ -639,7 +670,7 @@ impl FloeLsp {
         let references = analysed.references;
         let typed_program = Some(typed_program);
 
-        (
+        Some((
             Document {
                 content: source.clone(),
                 version,
@@ -654,7 +685,7 @@ impl FloeLsp {
                 dep_paths,
             },
             diagnostics,
-        )
+        ))
     }
 
     /// Update the reverse-dependency index so that `uri` is listed as a
@@ -729,7 +760,9 @@ impl FloeLsp {
             let Some(input) = self.inputs.lock().await.open.get(&uri).cloned() else {
                 return;
             };
-            let cache = input.project.analysis.clone().lock_owned().await;
+            let Some(cache) = input.compiler().await else {
+                return;
+            };
             let watching = self.projects.lock().await.watching;
             let (epoch, analysis, overlays) = {
                 let mut inputs = self.inputs.lock().await;
@@ -753,7 +786,8 @@ impl FloeLsp {
             let source = input.source.clone();
             let version = input.version;
             let input_project = input.project.clone();
-            let (cache, document, diagnostics, overlays) = tokio::task::spawn_blocking(move || {
+            let cancellation = input.cancelled.clone();
+            let (cache, result, overlays) = tokio::task::spawn_blocking(move || {
                 let mut cache = cache;
                 if input_project
                     .invalidate
@@ -761,15 +795,16 @@ impl FloeLsp {
                 {
                     *cache = None;
                 }
-                let (document, diagnostics) = Self::analyse_document(
+                let result = Self::analyse_document(
                     &mut cache,
                     watching,
                     &overlays,
                     &worker_uri,
                     &source,
                     version,
+                    || *cancellation.borrow(),
                 );
-                (cache, document, diagnostics, overlays)
+                (cache, result, overlays)
             })
             .await
             .expect("LSP analysis worker panicked");
@@ -786,6 +821,9 @@ impl FloeLsp {
             if !inputs.current(&uri, &input) {
                 return;
             }
+            let Some((document, diagnostics)) = result else {
+                return;
+            };
             let dependency_changed = inputs.dependencies_changed(&document, &overlays, &changed);
             if dependency_changed || epoch != input.project.epoch() {
                 if dependency_changed {
@@ -937,6 +975,9 @@ impl FloeLsp {
                 .epoch
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             inputs.pending.entry(uri.clone()).or_default();
+            if let Some(previous) = inputs.open.get(&uri) {
+                previous.cancelled.send_replace(true);
+            }
             inputs.open.insert(
                 uri.clone(),
                 Input {
@@ -944,10 +985,21 @@ impl FloeLsp {
                     version,
                     project,
                     root,
+                    cancelled: tokio::sync::watch::channel(false).0,
                 },
             );
         }
         self.update_document(uri.clone()).await;
+        if self
+            .inputs
+            .lock()
+            .await
+            .open
+            .get(&uri)
+            .is_none_or(|input| input.version != version)
+        {
+            return;
+        }
         let dependents = self.dependents_of(&uri).await;
         self.recheck(dependents).await;
     }
@@ -960,6 +1012,7 @@ impl FloeLsp {
             ready.notify_waiters();
         }
         if let Some(input) = inputs.open.remove(uri) {
+            input.cancelled.send_replace(true);
             input
                 .project
                 .epoch

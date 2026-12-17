@@ -1,0 +1,99 @@
+// Linux release LSP edit-burst benchmark. Usage: bun tests/lsp/bench_edits.ts /path/to/floe
+import { mkdtemp, writeFile, rm, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+interface Message {
+  id?: number;
+  method?: string;
+  params?: { version?: number; diagnostics?: { severity?: number }[] };
+}
+function parseMessage(text: string): Message {
+  const value: unknown = JSON.parse(text);
+  if (!value || typeof value !== "object") throw new Error("Invalid JSON-RPC message");
+  const result: Message = {};
+  if ("id" in value && typeof value.id === "number") result.id = value.id;
+  if ("method" in value && typeof value.method === "string") result.method = value.method;
+  if ("params" in value && value.params && typeof value.params === "object") {
+    result.params = {};
+    if ("version" in value.params && typeof value.params.version === "number") result.params.version = value.params.version;
+    if ("diagnostics" in value.params && Array.isArray(value.params.diagnostics)) {
+      result.params.diagnostics = value.params.diagnostics.map((diagnostic: unknown) => {
+        if (!diagnostic || typeof diagnostic !== "object" || !("severity" in diagnostic) || typeof diagnostic.severity !== "number") throw new Error("Invalid diagnostic");
+        return { severity: diagnostic.severity };
+      });
+    }
+  }
+  return result;
+}
+const binary = process.argv[2];
+if (!binary) throw new Error("Pass the release floe binary path");
+const root = await mkdtemp(join(tmpdir(), "floe-lsp-edits-"));
+await writeFile(join(root, "package.json"), "{}");
+const uri = pathToFileURL(join(root, "main.fl")).href;
+const child = Bun.spawn([binary, "lsp"], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+let buffer = Buffer.alloc(0);
+const pending: { accept: (v: Message) => boolean; resolve: (v: Message) => void }[] = [];
+const messages: Message[] = [];
+const reader = (async () => {
+  for await (const chunk of child.stdout) {
+    buffer = Buffer.concat([buffer, Buffer.from(chunk)]);
+    while (true) {
+      const end = buffer.indexOf("\r\n\r\n");
+      if (end < 0) break;
+      const length = Number(/Content-Length: (\d+)/i.exec(buffer.subarray(0, end).toString())![1]);
+      if (buffer.length < end + 4 + length) break;
+      const message = parseMessage(buffer.subarray(end + 4, end + 4 + length).toString());
+      buffer = buffer.subarray(end + 4 + length);
+      const index = pending.findIndex(waiter => waiter.accept(message));
+      if (index >= 0) pending.splice(index, 1)[0].resolve(message);
+      else messages.push(message);
+    }
+  }
+})();
+function receive(accept: (v: Message) => boolean): Promise<Message> {
+  const index = messages.findIndex(accept);
+  if (index >= 0) return Promise.resolve(messages.splice(index, 1)[0]);
+  const { promise, resolve } = Promise.withResolvers<Message>();
+  pending.push({ accept, resolve });
+  return promise;
+}
+function send(method: string, params: unknown, id?: number) {
+  const body = JSON.stringify({ jsonrpc: "2.0", method, params, ...(id === undefined ? {} : { id }) });
+  child.stdin.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+}
+async function flush() { await child.stdin.flush(); }
+const timeout = setTimeout(() => { child.kill(); throw new Error("LSP benchmark timed out"); }, 30_000);
+try {
+  send("initialize", { capabilities: {} }, 1);
+  await flush();
+  await receive(message => message.id === 1);
+  send("initialized", {});
+  const source = Array.from({ length: 1800 }, (_, i) => `export let f${i}(x: number) -> number = { x + ${i} }`).join("\n") + "\n";
+  send("textDocument/didOpen", { textDocument: { uri, languageId: "floe", version: 1, text: source } });
+  await flush();
+  await receive(message => message.method === "textDocument/publishDiagnostics" && message.params?.version === 1);
+  const tails: number[] = [];
+  let version = 1;
+  for (let trial = 0; trial < 5; trial++) {
+    for (let edit = 0; edit < 16; edit++) {
+      version++;
+      send("textDocument/didChange", { textDocument: { uri, version }, contentChanges: [{ text: source + `let newest = ${version}\n` }] });
+      await flush();
+      await Bun.sleep(1);
+    }
+    const start = performance.now();
+    const diagnostic = await receive(message => message.method === "textDocument/publishDiagnostics" && message.params?.version === version);
+    tails.push(performance.now() - start);
+    if (diagnostic.params?.diagnostics?.some(d => d.severity === 1)) throw new Error("Unexpected diagnostics");
+  }
+  const status = await readFile(`/proc/${child.pid}/status`, "utf8");
+  console.log(JSON.stringify({ binary, sourceBytes: Buffer.byteLength(source), edits: 80, tailMs: tails, maxTailMs: Math.max(...tails), rssKiB: Number(/VmRSS:\s+(\d+)/.exec(status)![1]), peakKiB: Number(/VmHWM:\s+(\d+)/.exec(status)![1]) }));
+} finally {
+  clearTimeout(timeout);
+  child.kill();
+  await child.exited;
+  await reader;
+  await rm(root, { recursive: true, force: true });
+}
