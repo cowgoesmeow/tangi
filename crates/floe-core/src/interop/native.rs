@@ -249,23 +249,6 @@ impl Drop for Revision {
     }
 }
 
-fn byte_offset(source: &str, units: u64) -> Result<usize, String> {
-    let mut remaining = units;
-    for (byte, ch) in source.char_indices() {
-        if remaining == 0 {
-            return Ok(byte);
-        }
-        remaining = remaining
-            .checked_sub(ch.len_utf16() as u64)
-            .ok_or("TSRS position splits a surrogate pair")?;
-    }
-    if remaining == 0 {
-        Ok(source.len())
-    } else {
-        Err("TSRS position outside query".into())
-    }
-}
-
 impl Snapshot<'_> {
     fn query(&self, method: &str, mut params: Value) -> Result<Value, String> {
         params["snapshot"] = json!(self.id);
@@ -274,31 +257,41 @@ impl Snapshot<'_> {
     }
 
     pub fn diagnostics(&self) -> Result<Vec<Problem>, String> {
-        let mut problems = Vec::new();
-        for method in ["getSyntacticDiagnostics", "getSemanticDiagnostics"] {
-            let response = self.query(method, json!({"files":[self.file]}))?;
-            if response.is_null() {
-                continue;
-            }
-            for d in response.as_array().ok_or("TSRS: malformed diagnostics")? {
-                if d["fileName"] != json!(self.file) {
+        use tsrs_core::context::{CheckerLifetime, Context, with_checker_lifetime};
+
+        let data = self
+            .session
+            .snapshot_data(self.id)
+            .map_err(|e| e.to_string())?;
+        let program = data
+            .get_program(tsrs_project::Handle(self.project))
+            .map_err(|e| e.to_string())?;
+        let file = program
+            .get_source_file(self.file.to_str().ok_or("non-UTF8 virtual path")?)
+            .ok_or("TSRS: missing virtual module")?;
+        // The virtual source is already UTF-8. Keep diagnostic spans in bytes
+        // instead of serializing source lines and rescanning for UTF-16 offsets.
+        let ctx = with_checker_lifetime(&Context::background(), CheckerLifetime::API);
+        let syntax = program.get_syntactic_diagnostics(&ctx, Some(file));
+        let semantic = program.get_semantic_diagnostics(&ctx, Some(file));
+        syntax
+            .into_iter()
+            .chain(semantic)
+            .map(|d| {
+                if d.file() != Some(file) {
                     return Err(format!(
                         "TSRS diagnostic outside virtual file: {}",
-                        d["text"]
+                        d.localize()
                     ));
                 }
-                problems.push(Problem {
-                    code: u32::try_from(number(d, "code")?).map_err(|e| e.to_string())?,
-                    start: byte_offset(self.source, number(d, "pos")?)?,
-                    end: byte_offset(self.source, number(d, "end")?)?,
-                    message: d["text"]
-                        .as_str()
-                        .ok_or("TSRS: missing diagnostic text")?
-                        .into(),
-                });
-            }
-        }
-        Ok(problems)
+                Ok(Problem {
+                    code: u32::try_from(d.code()).map_err(|e| e.to_string())?,
+                    start: d.pos().ok_or("missing diagnostic start")? as usize,
+                    end: d.end().ok_or("missing diagnostic end")? as usize,
+                    message: d.localize(),
+                })
+            })
+            .collect()
     }
 
     /// Leave the result in this snapshot until the caller selects what crosses the boundary.
