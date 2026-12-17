@@ -20,12 +20,12 @@ pub fn run(path: Option<&Path>) -> Result<()> {
         println!("Config: none");
         println!("Environment: unconfigured");
         println!("Runtime: unconfigured (legacy ambient behavior)");
-        println!("Reason: unconfigured (no package floe.jsonc)");
+        println!("Reason: unconfigured (no package environment config)");
         return Ok(());
     };
     let selection = config.explain(&path).map_err(anyhow::Error::msg)?;
     println!("Root: {}", config.root.display());
-    println!("Config: {}", config.root.join("floe.jsonc").display());
+    println!("Config: {}", config.path.display());
     println!("Reason: {}", selection.reason);
     for environment in selection.environments {
         println!("Environment: {}", environment.name);

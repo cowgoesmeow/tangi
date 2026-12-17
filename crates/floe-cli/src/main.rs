@@ -283,6 +283,10 @@ fn cmd_module(
     platform: Option<emit::Platform>,
     environment: Option<&str>,
 ) -> Result<()> {
+    if floe_core::environment::is_config_file(path) {
+        validate_config_file(path)?;
+        bail!("environment configuration is not an executable module");
+    }
     let root = current_working_dir()?;
     let path = path.canonicalize()?;
     // A module request is read-only. Vite may load sibling sources but not
@@ -333,6 +337,9 @@ fn cmd_module(
 }
 
 fn cmd_build_file_stdout(path: &Path) -> Result<()> {
+    if floe_core::environment::is_config_file(path) {
+        return validate_config_file(path);
+    }
     let compiler = PackageCompiler::new(source_project(path));
     let output = compile_checked(&compiler, path, read_fl_file(path)?)?;
 
@@ -368,6 +375,10 @@ fn cmd_build_stdin() -> Result<()> {
     let file_path = Path::new(&filename);
 
     let compiler = PackageCompiler::new(source_project(file_path));
+    if floe_core::environment::is_config_file(file_path) {
+        return floe_core::environment::validate_source(file_path, &source)
+            .map_err(anyhow::Error::msg);
+    }
     let output = compile_checked(&compiler, file_path, source)?;
     print!("{}", output.code);
 
@@ -394,6 +405,13 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
 
     for file in &files {
         let canonical = file.canonicalize()?;
+        if floe_core::environment::is_config_file(file) {
+            validate_config_file(file)?;
+            if let Some(inputs) = &mut inputs {
+                inputs.observe(&floe_core::environment::inputs(file))?;
+            }
+            continue;
+        }
         source_relative_to_cwd(&canonical, cwd)?;
         let compiler = package(&mut compilers, &canonical, &mut inputs, false)?;
         let output = compiler.compile_file(file, read_fl_file(file)?);
@@ -414,9 +432,10 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
     }
     let source = path.canonicalize()?;
     let scope = source_relative_to_cwd(&source, cwd)?;
+    let compiled = pending.len();
     let artifacts = emit::artifacts(cwd, pending, project.emit, &project.prefix)?;
     publish::publish_excluding(&project.output, scope, artifacts, &skipped, &project.prefix)?;
-    println!("\n{} file(s) compiled successfully", files.len());
+    println!("\n{compiled} file(s) compiled successfully");
     Ok(())
 }
 
@@ -433,6 +452,14 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
 
     for file in &files {
         let compiler = package(&mut compilers, file, &mut inputs, cache)?;
+        if floe_core::environment::is_config_file(file) {
+            validate_config_file(file)?;
+            if let Some(inputs) = &mut inputs {
+                inputs.observe(&floe_core::environment::inputs(file))?;
+            }
+            checked += 1;
+            continue;
+        }
         let source = read_fl_file(file)?;
         let filename = file.to_string_lossy();
         let diagnostics = if let Some(inputs) = &mut inputs {
@@ -472,6 +499,10 @@ fn cmd_test(project: &Project) -> Result<()> {
     let mut test_files = Vec::new();
     for file in &files {
         let source = read_fl_file(file)?;
+        if floe_core::environment::is_config_file(file) {
+            validate_config_file(file)?;
+            continue;
+        }
 
         // Quick check: does the file contain "test " keyword?
         if source.contains("test ") {
@@ -563,6 +594,9 @@ fn cmd_fmt(path: &Path, implicit: bool, check_only: bool) -> Result<()> {
     let mut skipped = 0;
 
     for file in &files {
+        if floe_core::environment::is_config_file(file) {
+            validate_config_file(file)?;
+        }
         let source = read_fl_file(file)?;
 
         let Some(result) = floe_core::formatter::format(&source) else {
@@ -636,6 +670,11 @@ fn package<'a>(
 /// Read a .fl source file with error context.
 fn read_fl_file(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))
+}
+
+fn validate_config_file(path: &Path) -> Result<()> {
+    floe_core::environment::Config::load(path).map_err(anyhow::Error::msg)?;
+    Ok(())
 }
 
 // ── File Discovery ───────────────────────────────────────────────
