@@ -1,3 +1,4 @@
+mod build_cache;
 mod doctor;
 mod emit;
 mod env;
@@ -518,12 +519,23 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
     let source = path.canonicalize()?;
     let scope = source_relative_to_cwd(&source, cwd)?;
     let compiled = files.len();
+    let mut stamp = None;
     let artifacts = if let Some(inputs) = &mut inputs {
         inputs.artifacts(project, &files)?
     } else {
-        emit::artifacts(cwd, pending, project.emit, &project.prefix)?
+        let receipt = build_cache::Receipt::new(project, &pending);
+        if let Some(files) = receipt.as_ref().and_then(|r| r.reuse(&project.output)) {
+            files
+        } else {
+            let files = emit::artifacts(cwd, pending, project.emit, &project.prefix)?;
+            stamp = receipt.map(|r| (r.digest(&files), r));
+            files
+        }
     };
     publish::publish_excluding(&project.output, scope, artifacts, &skipped, &project.prefix)?;
+    if let Some((digest, receipt)) = stamp {
+        let _ = receipt.save(digest);
+    }
     println!("\n{compiled} file(s) compiled successfully");
     Ok(())
 }

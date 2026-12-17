@@ -375,7 +375,7 @@ fn rewrite(
     Ok(())
 }
 
-fn deployment_target(
+pub(super) fn deployment_target(
     file: &Path,
     name: &str,
     pending: &mut BTreeSet<PathBuf>,
