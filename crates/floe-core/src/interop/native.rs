@@ -1,6 +1,7 @@
 //! In-process TSRS. A project has at most one borrowed immutable revision.
 //! No TSRS object ID escapes the snapshot that allocated it.
 mod emit;
+mod exports;
 mod projection;
 mod source_graph;
 
@@ -19,15 +20,8 @@ pub struct Project {
     source_fingerprint: Option<u64>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Purpose {
-    Check,
-    Declarations,
-}
-
 struct Revision {
     file: PathBuf,
-    purpose: Purpose,
     id: u64,
     project: u64,
     session: Arc<Session>,
@@ -117,15 +111,6 @@ impl Project {
         file: &'p Path,
         source: &'p str,
     ) -> Result<Snapshot<'p>, String> {
-        self.revise(file, source, Purpose::Check)
-    }
-
-    fn revise<'p>(
-        &'p mut self,
-        file: &'p Path,
-        source: &'p str,
-        purpose: Purpose,
-    ) -> Result<Snapshot<'p>, String> {
         // Disk-backed source and manifest changes must not reuse an immutable VFS revision.
         let mut graph = source_graph::SourceGraph::collect(file, source)?;
         let fingerprint = graph.fingerprint();
@@ -140,10 +125,7 @@ impl Project {
         let config_path = self.root.join(".floe-query.json");
         // Only a query edit with the same root file and unchanged graph may
         // reuse the program. Disk changes above retire the whole TSRS session.
-        let previous = self
-            .current
-            .as_ref()
-            .filter(|old| old.file == file && old.purpose == purpose);
+        let previous = self.current.as_ref().filter(|old| old.file == file);
         let next = if let Some(old) = previous {
             request(
                 &self.session,
@@ -157,24 +139,15 @@ impl Project {
                 }),
             )?
         } else {
-            let options = match purpose {
-                Purpose::Check => json!({
+            let options = json!({
                     "strict":true,"noEmit":true,"skipLibCheck":true,"noUnusedLocals":false,
                     "noUnusedParameters":false,"composite":false,"incremental":false
-                }),
-                Purpose::Declarations => json!({
-                    "module":"esnext", "moduleResolution":"bundler", "target":"es2022",
-                    "jsx":"react-jsx", "strictNullChecks":true, "noImplicitAny":false,
-                    "declaration":true, "emitDeclarationOnly":true, "noEmit":false,
-                    "composite":false, "incremental":false, "skipLibCheck":true,
-                    "noEmitOnError":false, "rootDir":"/", "outDir":self.root.join(".floe-probe-out")
-                }),
-            };
+            });
             let mut config = json!({"files":[file],"include":[]});
             config["compilerOptions"] = options;
             if self.root.join("tsconfig.json").is_file() {
                 config["extends"] = json!("./tsconfig.json");
-            } else if purpose == Purpose::Check {
+            } else {
                 config["compilerOptions"]["module"] = json!("esnext");
                 config["compilerOptions"]["moduleResolution"] = json!("bundler");
                 config["compilerOptions"]["target"] = json!("es2022");
@@ -205,7 +178,6 @@ impl Project {
         };
         let mut revision = Revision {
             file: file.to_owned(),
-            purpose,
             session: Arc::clone(&self.session),
             id: number(&next, "snapshot")?,
             project: 0,
@@ -527,28 +499,35 @@ mod tests {
     }
 
     #[test]
-    fn revised_declarations_follow_edits_and_retire_old_handles() {
+    fn revised_exports_follow_edits_and_retire_old_handles() {
         let dir = tempfile::tempdir().unwrap();
         let mut project = Project::open(dir.path()).unwrap();
         let sdk = dir.path().join("sdk.ts");
         std::fs::write(&sdk, "export const n: number = 1;").unwrap();
         let probe = "import { n } from './sdk'; export const value = n;";
-        let first = project
-            .probe_declarations(dir.path(), probe, &[], &mut Vec::new())
-            .unwrap();
-        assert!(first.contains("value: number"), "{first}");
+        let query = |project: &mut Project, source: &str| {
+            let file = dir.path().join("probe.ts");
+            let snapshot = project.snapshot(&file, source).unwrap();
+            snapshot
+                .exports(&mut Default::default())
+                .unwrap()
+                .remove(0)
+                .ts_type
+        };
+        let first = query(&mut project, probe);
+        assert_eq!(first, crate::interop::TsType::Primitive("number".into()));
         let old = project.current.as_ref().unwrap().id;
         let edit = "import { n } from './sdk'; export const value = String(n);";
-        let second = project
-            .probe_declarations(dir.path(), edit, &[], &mut Vec::new())
-            .unwrap();
-        assert!(second.contains("value: string"), "{second}");
+        assert_eq!(
+            query(&mut project, edit),
+            crate::interop::TsType::Primitive("string".into())
+        );
         assert!(project.session.snapshot_data(old).is_err());
         std::fs::write(&sdk, "export const n: boolean = true;").unwrap();
-        let third = project
-            .probe_declarations(dir.path(), probe, &[], &mut Vec::new())
-            .unwrap();
-        assert!(third.contains("value: boolean"), "{third}");
+        assert_eq!(
+            query(&mut project, probe),
+            crate::interop::TsType::Primitive("boolean".into())
+        );
     }
 
     #[test]

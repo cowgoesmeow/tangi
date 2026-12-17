@@ -14,10 +14,12 @@ path = "src/lib.rs"
 [features]
 # The native compiler embeds TSRS and the deployment emitter. WASM opts out.
 default = ["native"]
-native = ["dep:tsrs_api", "dep:tsrs_vfs", "dep:tsrs_ast", "dep:tsrs_project"]
+native = ["dep:tsrs_api", "dep:tsrs_vfs", "dep:tsrs_ast", "dep:tsrs_checker", "dep:tsrs_core", "dep:tsrs_project"]
 
 [dependencies]
 tsrs_ast = { version = "=7.1.0-rc.1", optional = true }
+tsrs_checker = { version = "=7.1.0-rc.1", optional = true }
+tsrs_core = { version = "=7.1.0-rc.1", optional = true }
 tsrs_project = { version = "=7.1.0-rc.1", optional = true }
 ariadne.workspace = true
 bincode = { version = "2", features = ["serde"] }
