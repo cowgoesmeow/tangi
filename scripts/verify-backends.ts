@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { strictOutput } from "./strict-output";
 
 const root = resolve(import.meta.dir, "..");
 const compiler = resolve(process.env.FLOE ?? join(process.env.CARGO_TARGET_DIR ?? "target", "x86_64-unknown-linux-gnu/release/floe"));
@@ -38,7 +39,7 @@ for (const app of ["hono-api", "stream-chat", "todo-app", "store"]) {
         const stem = join(target, relative(cwd, source)).slice(0, -3);
         const body = existsSync(`${stem}.tsx`) ? `${stem}.tsx` : `${stem}.ts`;
         const code = readFileSync(body, "utf8");
-        const suppression = code.match(/^\s*\/\/\s*@ts-(?:nocheck|ignore|expect-error)/m);
+        const suppression = code.match(/^\s*\/\/+\s*@ts-(?:nocheck|ignore|expect-error)/im);
         if (!code.trim() || suppression) {
           throw new Error(`Invalid body: ${body} (${suppression?.[0] ?? "empty"})`);
         }
@@ -52,12 +53,7 @@ for (const app of ["hono-api", "stream-chat", "todo-app", "store"]) {
           throw new Error(`Missing declarations: ${stem}`);
         }
       }
-      writeFileSync(join(target, "tsconfig.json"), JSON.stringify({
-        extends: "../../../tsconfig.json",
-        compilerOptions: { rootDirs: ["../../../src", "src"] },
-        include: ["../../../src/**/*.ts", "../../../src/**/*.tsx", "src/**/*.ts", "src/**/*.tsx"],
-      }));
-      run("bun", [tsc, "--pretty", "false", "--noEmit", "--strict", "--noCheck", "false", "-p", join(target, "tsconfig.json")], cwd);
+      run("bun", [tsc, "--pretty", "false", "-p", strictOutput(cwd, target)], cwd);
       return new Map(files(target).filter((path) => /\.(?:ts|tsx|map)$/.test(path)).map((path) => [
         relative(target, path), readFileSync(path, "utf8").replaceAll(target, "<output>"),
       ]));

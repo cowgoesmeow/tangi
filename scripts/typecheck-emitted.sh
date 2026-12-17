@@ -28,19 +28,13 @@ for example in store todo-app hono-api stream-chat; do
     body=${body%.fl}
     if [[ -s $body.tsx ]]; then body+=.tsx; else body+=.ts; fi
     [[ -s $body ]] || fail "missing emitted body for $source"
-    if grep -Eq '^[[:space:]]*//[[:space:]]*@ts-nocheck' "$body"; then
+    if grep -Eiq '^[[:space:]]*//+([[:space:]]*)@ts-(nocheck|ignore|expect-error)' "$body"; then
       fail "suppressed type checking in $body"
     fi
   done < "$work/sources"
   # Resolve handwritten consumers and module augmentations against this build only.
-  cat > "$out/tsconfig.json" <<'JSON'
-{
-  "extends": "../../tsconfig.json",
-  "compilerOptions": { "rootDirs": ["../../src", "src"] },
-  "include": ["../../src/**/*.ts", "../../src/**/*.tsx", "src/**/*.ts", "src/**/*.tsx"]
-}
-JSON
-  "$tsc" --pretty false --noEmit --strict --noCheck false -p "$out/tsconfig.json"
+  bun "$root/scripts/strict-output.ts" "$app" "$out"
+  "$tsc" --pretty false -p "$out/tsconfig.json"
   rm -rf -- "$out"
   out=''
 done
