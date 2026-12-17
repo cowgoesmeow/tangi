@@ -285,6 +285,9 @@ impl Project {
         let root = root
             .canonicalize()
             .map_err(|e| format!("{}: {e}", root.display()))?;
+        // A verbatim Windows prefix would become the host of a file:// URI.
+        #[cfg(windows)]
+        let root = crate::environment::absolute(&root);
         let options = SessionOptions::new(
             root.to_str().ok_or("non-UTF8 project root")?.into(),
             root.ancestors()
@@ -370,6 +373,8 @@ impl Project {
         file: &'p Path,
         source: &'p str,
     ) -> Result<Snapshot<'p>, String> {
+        #[cfg(windows)]
+        let file = &crate::environment::absolute(file);
         let graph =
             source_graph::SourceGraph::collect_configured(file, source, self.environment.as_ref())?;
         self.snapshot_with_graph(file, source, graph)
@@ -426,7 +431,7 @@ impl Project {
 
     fn snapshot_with_graph<'p>(
         &'p mut self,
-        file: &'p Path,
+        file: &Path,
         source: &'p str,
         mut graph: source_graph::SourceGraph,
     ) -> Result<Snapshot<'p>, String> {
@@ -493,7 +498,7 @@ impl Project {
         // its project handle in the successor, unlike a fresh snapshot.
         revision.project = match next["projects"].as_array().and_then(|list| {
             list.iter()
-                .find(|p| p["configFileName"] == json!(config_path))
+                .find(|p| p["configFileName"].as_str().map(Path::new) == Some(&config_path))
         }) {
             Some(project) => number(project, "handle")?,
             None => {
@@ -507,7 +512,7 @@ impl Project {
             session: &self.session,
             id: current.id,
             project: current.project,
-            file,
+            file: &current.file,
             source,
         })
     }

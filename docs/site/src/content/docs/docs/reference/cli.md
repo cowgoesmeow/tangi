@@ -9,13 +9,37 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.4.0-privfloe.1.tgz
+bun add -d ./linux-x64/cli-0.4.0-privfloe.2.tgz
 bunx --no-install floe --version
 ```
 
-The fork version in this checkout is `0.4.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The fork version in this checkout is `0.4.0-privfloe.2`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
+
+## Standalone release archives
+
+On Linux x64, install the pinned Rust and Bun toolchains, Kiri, GNU tar,
+zip and unzip. Start Kiri, run `bun install --frozen-lockfile`, then
+`bun run dist:matrix`. This builds locally without publishing. The first
+run downloads the builder image and Rust targets. Kiri caches them and the
+cross-build output under `target/kiri` and in its image store.
+
+`dist/release/` contains `SHA256SUMS` and these standalone CLI archives:
+
+| Platform | Archive | Local verification |
+|---|---|---|
+| Linux x64 (glibc) | `floe-linux-x64.tar.gz` | Native distribution tests |
+| Linux ARM64 (glibc) | `floe-linux-arm64.tar.gz` | QEMU |
+| Windows x64 | `floe-windows-x64.zip` | Wine |
+| macOS 11+ Apple Silicon | `floe-darwin-arm64.tar.gz` | Mach-O and signature load command |
+| macOS 11+ Intel | `floe-darwin-x64.tar.gz` | Mach-O |
+
+Verify the archive against `SHA256SUMS`, extract it, and put `floe`
+(`floe.exe` on Windows) on `PATH`. The macOS binaries are not notarized.
+The pinned cargo-zigbuild image includes the macOS SDK; review its terms
+before use. Test downloaded builds on native machines before relying on
+them, especially for Gatekeeper, filesystem watching and editor integration.
 
 ## Commands
 

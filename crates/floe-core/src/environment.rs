@@ -97,7 +97,7 @@ pub struct Selection<'a> {
     pub reason: SelectionReason<'a>,
 }
 
-fn absolute(path: &Path) -> PathBuf {
+pub(crate) fn absolute(path: &Path) -> PathBuf {
     let path = if path.is_absolute() {
         path.to_path_buf()
     } else {
@@ -106,6 +106,22 @@ fn absolute(path: &Path) -> PathBuf {
     let mut result = PathBuf::new();
     for component in path.components() {
         match component {
+            // Windows canonicalizes the project root to a verbatim path, but
+            // editor buffers and CLI inputs may use the ordinary drive form.
+            #[cfg(windows)]
+            Component::Prefix(prefix) => match prefix.kind() {
+                std::path::Prefix::VerbatimDisk(drive) => {
+                    result.push(format!("{}:", char::from(drive)));
+                }
+                std::path::Prefix::VerbatimUNC(server, share) => {
+                    let mut unc = std::ffi::OsString::from(r"\\");
+                    unc.push(server);
+                    unc.push(r"\");
+                    unc.push(share);
+                    result.push(unc);
+                }
+                _ => result.push(prefix.as_os_str()),
+            },
             Component::CurDir => {}
             Component::ParentDir => {
                 result.pop();
