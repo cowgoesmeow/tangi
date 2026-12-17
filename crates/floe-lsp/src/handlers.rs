@@ -329,7 +329,7 @@ impl LanguageServer for FloeLsp {
         let Some(mut formatted) = floe_core::formatter::format(&source) else {
             return Ok(None);
         };
-        if formatted == source
+        if formatted == source.as_ref()
             || !same_tokens(&source, &formatted)
             || floe_core::formatter::format(&formatted).as_ref() != Some(&formatted)
         {
@@ -338,7 +338,7 @@ impl LanguageServer for FloeLsp {
         if source.contains("\r\n") {
             formatted = formatted.replace('\n', "\r\n");
         }
-        if formatted == source {
+        if formatted == source.as_ref() {
             return Ok(None);
         }
         Ok(Some(vec![TextEdit::new(

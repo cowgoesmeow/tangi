@@ -29,6 +29,31 @@ fn build_index(source: &str) -> SymbolIndex {
 }
 
 #[test]
+fn diagnostic_batch_preserves_unsorted_unicode_ranges() {
+    let source = "let a = \"😀\";\r\nlet b = \"é\";\n";
+    let spans = [
+        (source.len(), source.len()),
+        (11, 12),
+        (0, 3),
+        (18, 27),
+        (0, 3),
+    ];
+    let diagnostics: Vec<_> = spans
+        .iter()
+        .map(|&(start, end)| {
+            floe_diag::Diagnostic::error(
+                "example",
+                floe_core::lexer::span::Span::new(start, end, 0, 0),
+            )
+        })
+        .collect();
+    let converted = FloeLsp::convert_diagnostics(source, &diagnostics);
+    for (diagnostic, &(start, end)) in converted.iter().zip(&spans) {
+        assert_eq!(diagnostic.range, offset_to_range(source, start, end));
+    }
+}
+
+#[test]
 fn template_interpolation_diagnostics_retain_editor_range() {
     let source = "let text = `😀\n${`nested ${1 +}`}`";
     let (_, errors) = Parser::parse_lossy(source);
@@ -1796,7 +1821,7 @@ async fn scheduling_rapid_edits_discard_inflight_and_queued_versions() {
     third.await.unwrap();
     assert_eq!(scheduling_diagnostic(&mut wire).await["version"], 4);
     assert_eq!(
-        server.documents.read().await[&uri].content,
+        server.documents.read().await[&uri].content.as_ref(),
         "let answer = 4"
     );
     transport.abort();
@@ -1834,7 +1859,7 @@ async fn scheduling_close_and_reopen_do_not_resurrect_old_analysis() {
     reopening.await.unwrap();
     assert_eq!(scheduling_diagnostic(&mut wire).await["version"], 1);
     assert_eq!(
-        server.documents.read().await[&uri].content,
+        server.documents.read().await[&uri].content.as_ref(),
         "let fresh = true"
     );
     transport.abort();
