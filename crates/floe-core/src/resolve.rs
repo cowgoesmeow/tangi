@@ -779,6 +779,15 @@ fn resolve_import_path<'a>(
         }
     };
     let path = dependency_path(&resolved_path);
+    if crate::environment::is_config_file(&path) {
+        graph.diagnostics.push(import_diagnostic(
+            importer,
+            source,
+            span,
+            "floe.config.fl is configuration, not an application module",
+        ));
+        return None;
+    }
     if let Some(edge) = graph
         .edges
         .get_mut(importer)

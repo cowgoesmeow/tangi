@@ -320,7 +320,7 @@ Use `(event) -> event.preventDefault()` for common event operations. For element
 
 ## Globals (browser and runtime APIs)
 
-Use `floe.jsonc` to select the APIs available to your package:
+Use `floe.jsonc` or `floe.config.fl` to select the APIs available to your package:
 
 ```jsonc
 {
@@ -341,7 +341,7 @@ Configured globals come only from the profile plus explicitly listed `types` pac
 
 For multi-target packages, named environments select files by suffix or include patterns; unmatched files are shared, not granted the union of every target's globals.
 
-Without `floe.jsonc`, existing `tsconfig.json` `lib`/`types` behavior remains unchanged. See [Configuration](/docs/reference/configuration/#runtime-environments-floejsonc) for profiles, explicit declarations, file selection and inheritance.
+Without a Floe config, existing `tsconfig.json` `lib`/`types` behavior remains unchanged. See [Configuration](/docs/reference/configuration/#runtime-environments) for profiles, explicit declarations, file selection and inheritance.
 
 ## Output
 

@@ -371,6 +371,8 @@ fn bundler_module_tracks_transitive_edits_without_publishing() {
         "src/math.fl",
         "floe.jsonc",
         "src/floe.jsonc",
+        "floe.config.fl",
+        "src/floe.config.fl",
     ] {
         assert!(
             dependencies.contains(&serde_json::json!(root.join(input))),

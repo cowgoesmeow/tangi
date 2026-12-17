@@ -47,6 +47,11 @@ impl FloeLsp {
 
         let offset = position_to_offset(&doc.content, position);
         let word = word_at_offset(&doc.content, offset);
+        if super::config::is_config(&uri)
+            && let Some(help) = super::config::help(word)
+        {
+            return Ok(Some(markdown_hover(format!("**`{word}`** — {help}"))));
+        }
 
         if word.is_empty() {
             // Check for pipe operator `|>` at cursor
