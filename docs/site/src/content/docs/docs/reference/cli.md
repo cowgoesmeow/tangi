@@ -132,7 +132,7 @@ floe check src/main.fl
 floe check src/ --watch
 ```
 
-`floe check` exits non-zero when any file reported an error, and zero when the files hold only warnings.
+`floe check`, `floe doctor`, `floe build` and `floe test` print compiler warnings to stderr even when there are no errors. Warnings alone do not fail the command.
 
 With `--watch`, the process stays alive after errors and rechecks the whole scope on edits, including linked workspace dependencies. It writes neither build artifacts nor the on-disk check cache.
 

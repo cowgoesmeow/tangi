@@ -270,10 +270,7 @@ fn compile_checked(
 }
 
 fn check_output(path: &Path, output: CompiledFile) -> Result<CompiledFile> {
-    if !output.diagnostics.is_empty() {
-        report_diagnostics(&path.to_string_lossy(), &output.source, &output.diagnostics);
-    }
-    if output.has_errors() {
+    if report_diagnostics(&path.to_string_lossy(), &output.source, &output.diagnostics) {
         bail!("compilation failed for {}", path.display());
     }
     Ok(output)
@@ -479,8 +476,7 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
         } else {
             compiler.check_file(file, &source)
         };
-        if has_errors(&diagnostics) {
-            report_diagnostics(&filename, &source, &diagnostics);
+        if report_diagnostics(&filename, &source, &diagnostics) {
             errors += 1;
         } else {
             checked += 1;
@@ -548,8 +544,7 @@ fn cmd_test(project: &Project) -> Result<()> {
         let compiler = package_compiler(source_project(file));
         let pass = compiler.analyse_parsed(file, source, program.clone(), |_| None);
         let analysed = pass.analysed;
-        if has_errors(&analysed.diagnostics) {
-            report_diagnostics(filename, source, &analysed.diagnostics);
+        if report_diagnostics(filename, source, &analysed.diagnostics) {
             errors += 1;
             continue;
         }
@@ -557,8 +552,7 @@ fn cmd_test(project: &Project) -> Result<()> {
         let output = Codegen::with_imports(&analysed.resolved_imports)
             .with_test_mode()
             .generate_mapped(&analysed.program, file, source);
-        if has_errors(&output.diagnostics) {
-            report_diagnostics(filename, source, &output.diagnostics);
+        if report_diagnostics(filename, source, &output.diagnostics) {
             errors += 1;
             continue;
         }
@@ -706,17 +700,18 @@ fn ensure_fl_files_found(path: &Path, implicit: bool) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-/// Returns `true` if any diagnostic has error severity.
-fn has_errors(diags: &[diagnostic::Diagnostic]) -> bool {
+/// Show all diagnostics; only errors fail the command.
+fn report_diagnostics(filename: &str, source: &str, diags: &[diagnostic::Diagnostic]) -> bool {
+    if diags.is_empty() {
+        return false;
+    }
+    eprint!(
+        "{}",
+        diagnostic::render_diagnostics(filename, source, diags)
+    );
     diags
         .iter()
         .any(|d| d.severity == diagnostic::Severity::Error)
-}
-
-/// Render diagnostics with file context and print them to stderr.
-fn report_diagnostics(filename: &str, source: &str, diags: &[diagnostic::Diagnostic]) {
-    let rendered = diagnostic::render_diagnostics(filename, source, diags);
-    eprint!("{rendered}");
 }
 
 fn discover_fl_files(
