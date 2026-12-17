@@ -73,12 +73,11 @@ pub(super) fn run(
         if let Some(inputs) = inputs.as_deref_mut() {
             inputs.observe(&floe_core::resolve::project_inputs(&source_project(&file)))?;
         }
-        let Some(compiled) = compile(&file, source, program) else {
+        let Some(compiled) = compile(&file, source, program, inputs.as_deref_mut())? else {
             errors += 1;
             continue;
         };
-        let dependencies = if let Some(inputs) = inputs.as_deref_mut() {
-            inputs.observe(&compiled.dependencies)?;
+        let dependencies = if inputs.is_some() {
             compiled.dependencies.iter().cloned().collect()
         } else {
             Vec::new()
@@ -171,28 +170,38 @@ fn flush(
     Ok(())
 }
 
-fn compile(file: &Path, source: String, program: Program) -> Option<CompiledFile> {
+fn compile(
+    file: &Path,
+    source: String,
+    program: Program,
+    inputs: Option<&mut crate::watch::Inputs>,
+) -> Result<Option<CompiledFile>> {
     let compiler = package_compiler(source_project(file));
     let pass = compiler.analyse_parsed(file, &source, program, |_| None);
+    // Failed analysis must still watch resolved peers: an external type error
+    // can recover without any event inside the source package.
+    if let Some(inputs) = inputs {
+        inputs.observe(&pass.dep_paths)?;
+    }
     let analysed = pass.analysed;
     let filename = file.to_string_lossy();
     if report_diagnostics(&filename, &source, &analysed.diagnostics) {
-        return None;
+        return Ok(None);
     }
     let output = Codegen::with_imports(&analysed.resolved_imports)
         .with_test_mode()
         .generate_mapped(&analysed.program, file, &source);
     if report_diagnostics(&filename, &source, &output.diagnostics) {
-        return None;
+        return Ok(None);
     }
-    Some(CompiledFile {
+    Ok(Some(CompiledFile {
         source_path: file.to_owned(),
         dependencies: pass.dep_paths,
         code: output.code,
         has_jsx: output.has_jsx,
         diagnostics: output.diagnostics,
         source,
-    })
+    }))
 }
 
 fn execute(

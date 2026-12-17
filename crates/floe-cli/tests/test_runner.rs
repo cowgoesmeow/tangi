@@ -378,3 +378,87 @@ fn watch_reruns_dependency_users_but_not_unrelated_suites() {
     reader.join().unwrap();
     clean(root.path());
 }
+
+#[test]
+fn watch_recovers_when_an_external_typed_dependency_is_fixed() {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    struct Child(std::process::Child);
+    impl Drop for Child {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let root = fixture(&[
+        ("project/package.json", "{\"type\":\"module\"}"),
+        (
+            "project/tsconfig.json",
+            r#"{"compilerOptions":{"baseUrl":".","paths":{"shared":["../shared/value.ts"]}}}"#,
+        ),
+        (
+            "project/suite.fl",
+            "import trusted { value } from \"shared\"\ntest \"external recovery\" { let result: number = value() assert result == 1 }",
+        ),
+        (
+            "shared/value.ts",
+            "export function value(): string { return 'wrong'; }",
+        ),
+    ]);
+    let project = root.path().join("project");
+    let diagnostics = root.path().join("watch-errors.log");
+    let mut child = Child(
+        command(&project)
+            .arg("--watch")
+            .stdout(Stdio::piped())
+            .stderr(fs::File::create(&diagnostics).unwrap())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = child.0.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            if tx.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    let receive_until = |marker: &str| {
+        let mut lines = String::new();
+        loop {
+            let line = rx
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "{error}: {lines}\n{}",
+                        fs::read_to_string(&diagnostics).unwrap()
+                    );
+                });
+            lines.push_str(&line);
+            lines.push('\n');
+            if line.contains(marker) {
+                return lines;
+            }
+        }
+    };
+    let initial = receive_until("watching ");
+    assert!(initial.contains("watch test failed"), "{initial}");
+    let initial_diagnostics = fs::read_to_string(&diagnostics).unwrap();
+    assert!(
+        initial_diagnostics.contains("expected `number`, found `string`"),
+        "{initial_diagnostics}"
+    );
+    fs::write(
+        root.path().join("shared/value.ts"),
+        "export function value(): number { return 1; }",
+    )
+    .unwrap();
+    let recovered = receive_until("watch test complete");
+    assert!(recovered.contains("PASS external recovery"), "{recovered}");
+    drop(child);
+    reader.join().unwrap();
+    clean(&project);
+}
