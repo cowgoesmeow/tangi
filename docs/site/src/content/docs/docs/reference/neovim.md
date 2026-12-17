@@ -68,6 +68,10 @@ require("floe").setup({
 })
 ```
 
+### Dependency changes
+
+On Linux, Neovim disables recursive file watching by default. To refresh diagnostics after editing a dependency outside the current buffer, add `capabilities = { workspace = { didChangeWatchedFiles = { dynamicRegistration = true } } }` to `setup`. Large workspaces can use many file watches. If watching is unavailable, edit the importing buffer to refresh it.
+
 ### Completion
 
 Check `:checkhealth vim.lsp` for the actual `floe lsp` command. Upgrading the parser does not upgrade the server. Try `le`, `Array.`, `from "./` in an import, or `<div cla`. Use `<C-x><C-o>` in Insert mode to request completion manually. For automatic menus use a completion frontend such as blink.cmp with its `lsp` source, or Neovim's `vim.lsp.completion.enable` with `autotrigger = true`. Blink blocks spaces by default; type the first attribute letter or press `<C-Space>` after a tag.

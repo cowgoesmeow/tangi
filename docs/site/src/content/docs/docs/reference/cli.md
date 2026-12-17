@@ -134,7 +134,7 @@ floe check src/ --watch
 
 `floe check`, `floe doctor`, `floe build` and `floe test` print compiler warnings to stderr even when there are no errors. Warnings alone do not fail the command.
 
-With `--watch`, the process stays alive after errors and rechecks the whole scope on edits, including linked workspace dependencies. It writes neither build artifacts nor the on-disk check cache.
+With `--watch`, the process stays alive after errors. Editing a known Floe source rechecks that module and its importers, including linked workspace dependencies. Changes to configuration, declarations or module resolution can require a full check. Watch writes neither build artifacts nor the on-disk check cache.
 
 ### `floe fmt`
 
@@ -175,6 +175,8 @@ floe watch src/
 floe watch src/ --out-dir dist/
 floe watch src/ --emit js --out-dir dist/
 ```
+
+Watch reuses unaffected modules on source edits. A failed build leaves the last successful output in place. Fix the error and save to retry.
 
 TypeScript is the default. Use `--emit js` to refresh ESM, declarations and source maps together. Watch tracks linked sources and project inputs, including inherited local tsconfigs and Bun locks. Unchanged artifacts are not replaced. For the Vite plugin, use `floe check src/ --watch` alongside Vite instead: Vite already compiles the source in memory.
 
@@ -305,6 +307,8 @@ floe lsp
 ```
 
 Used by editor extensions. You don't typically run this directly.
+
+The server checks independent projects concurrently. While you type an incomplete expression, hover and completion can still use declarations the parser recovered. With file watching enabled, changing a declaration, package manifest, configuration or Bun lockfile refreshes open importers. If your editor rejects watcher registration, edit the importing buffer to refresh it.
 
 ## Exit Codes
 

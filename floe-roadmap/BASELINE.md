@@ -10,6 +10,22 @@ FLOE=/absolute/path/to/candidate/floe bun run bench:local > /tmp/candidate.json
 
 The fixture has 1, 10 or 50 independent files, each exporting a numeric function and testing it once. Setup is outside the timings. Cold check is the first process for each fixture, not a flushed OS cache. Warm check, build and test each start a new process per sample. The harness verifies output and test counts. Five rounds by default; set `FLOE_PERF_ROUNDS=30` for longer comparisons. The JSON includes raw samples and nearest-rank p95. With five samples, p95 is the maximum, not a reliable tail estimate.
 
+## Developer feedback: 0.5.0-privfloe.1 candidate
+
+Linux x64, Bun 1.4.5, five rounds per optimized binary on the same host. Times in milliseconds. Each concurrent pair submits a 300-declaration document in a separate project first, then times the small foreground document until matching versioned diagnostics arrive. Both publications must complete before the next pair.
+
+| Measurement | 0.4.0-privfloe.3 | 0.5.0-privfloe.1 |
+|---|---:|---:|
+| Concurrent foreground edit p95 (20 samples) | 5.94 | 1.98 |
+| Isolated error diagnostics median (10 samples) | 0.26 | 0.94 |
+| Isolated clear diagnostics median (10 samples) | 0.29 | 0.93 |
+| LSP peak RSS (KiB, one process) | 15,284 | 17,168 |
+| Vite startup median | 27.86 | 28.14 |
+| Vite HMR median | 4.23 | 3.04 |
+| Watch edit median | 45.90 | 45.02 |
+
+Foreground diagnostics under contention and warm Vite updates improved in this run. Isolated edits were slower and the server used more memory. The single-file watch case does not measure reuse across modules; watch still emits the full graph. Treat small differences as noise, not release thresholds.
+
 ## Released CLI: 0.4.0-privfloe.2
 
 Linux x64, Intel Core Ultra 9 285H, Bun 1.4.5, five rounds. Times in milliseconds, medians except the single cold observations. RSS is the median of per-run peak values in KiB from GNU `time`, not the sum of concurrent processes.
