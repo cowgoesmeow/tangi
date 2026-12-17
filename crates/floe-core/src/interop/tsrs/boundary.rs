@@ -125,9 +125,8 @@ pub(super) fn resolve(
     let imports = plan.collect_imports(program, resolved, dir, paths)?;
     let direct = plan.collect_calls(program, &imports).is_some();
     if !plan.jsx.is_empty() {
-        // Components still need declaration exports. Check their props in the
-        // same lexical module as the calls that produced their local values.
-        let mut result = resolver.declaration_imports(program, resolved, dir, paths);
+        // Check component props in the same lexical module as their input values.
+        let mut result = resolver.symbol_imports(program, resolved, dir, paths);
         if result.diagnostics.is_empty() {
             plan.check_jsx(resolver, dir, &mut result);
         }

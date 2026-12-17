@@ -27,10 +27,7 @@ use std::path::{Path, PathBuf};
 use crate::checker::Type;
 
 // Re-export public API
-pub use dts::{
-    DtsExport, GenericParamInfo, collect_generic_param_defs_from_source, parse_dts_exports,
-    parse_dts_exports_for_specifier,
-};
+pub use dts::{DtsExport, GenericParamInfo, parse_dts_exports, parse_dts_exports_for_specifier};
 // `find_package_dts` is the whole surface other modules need. The rest of
 // `package_exports` stays reachable through the module path, which is how the
 // tests read it.

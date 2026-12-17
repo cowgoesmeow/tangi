@@ -10,12 +10,8 @@ mod render;
 pub(crate) mod probe_gen;
 #[cfg(any(feature = "native", test))]
 mod specifier_map;
-#[cfg(any(feature = "native", test))]
-mod typeof_resolve;
 
 use std::collections::HashMap;
-#[cfg(any(feature = "native", test))]
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 #[cfg(any(feature = "native", test))]
@@ -24,13 +20,6 @@ use crate::parser::ast::Program;
 
 use super::DtsExport;
 use super::TsType;
-#[cfg(any(feature = "native", test))]
-use super::dts::{
-    collect_function_aliases_from_file, collect_referenced_modules, expand_cross_module_aliases,
-    parse_dts_exports_from_str, parse_dts_exports_with_import_sources, strip_import_sentinels,
-};
-#[cfg(any(feature = "native", test))]
-use super::package_exports::find_package_dts;
 
 #[cfg(test)]
 use probe_gen::generate_probe;
@@ -95,10 +84,10 @@ impl TsrsResolver {
                 return result;
             }
         }
-        self.declaration_imports(program, resolved_imports, source_dir, tsconfig_paths)
+        self.symbol_imports(program, resolved_imports, source_dir, tsconfig_paths)
     }
 
-    fn declaration_imports(
+    fn symbol_imports(
         &mut self,
         program: &Program,
         resolved_imports: &HashMap<String, crate::resolve::ResolvedImports>,
@@ -127,85 +116,28 @@ impl TsrsResolver {
                 &self.project_dir,
             );
 
-            let mut dependencies = Vec::new();
-            let mut diagnostics = Vec::new();
-            let mut result = match self.run_probe(
+            let mut result = TsrsResult {
+                missing_npm_packages,
+                ..TsrsResult::default()
+            };
+            if let Err(message) = self.run_probe(
                 program,
                 resolved_imports,
                 &ts_imports,
                 source_dir,
-                &mut dependencies,
-                &mut diagnostics,
+                &mut result,
             ) {
-                Ok(exports) => exports,
-                Err(message) => {
-                    let span = program
-                        .items
-                        .iter()
-                        .find(|item| matches!(item.kind, ItemKind::Import(_)))
-                        .map_or(program.span, |item| item.span);
-                    return TsrsResult {
-                        diagnostics: vec![
-                            crate::diagnostic::Diagnostic::error(message, span).with_code("E059"),
-                        ],
-                        missing_npm_packages,
-                        ..TsrsResult::default()
-                    };
-                }
-            };
-            self.enhance_import_types(&mut result, program, &ts_imports);
-            // Collect generic type parameter defaults from every resolved
-            // .d.ts source so the checker can pad partial type argument
-            // lists (e.g. Hono's `Context<E = Env, P extends string = any,
-            // I extends Input = {}>`).
-            let generic_param_defs = self.collect_generic_param_defs(program, resolved_imports);
-            TsrsResult {
-                exports: result,
-                diagnostics,
-                generic_param_defs,
-                missing_npm_packages,
-                dependencies,
-                ..TsrsResult::default()
+                let span = program
+                    .items
+                    .iter()
+                    .find(|item| matches!(item.kind, ItemKind::Import(_)))
+                    .map_or(program.span, |item| item.span);
+                result
+                    .diagnostics
+                    .push(crate::diagnostic::Diagnostic::error(message, span).with_code("E059"));
             }
+            result
         }
-    }
-
-    /// Collect generic type parameter defaults (e.g. `E = Env`) from every
-    /// npm package .d.ts referenced by the program. tsrs's probe output
-    /// loses original interface declarations, so we re-read the source
-    /// .d.ts for each specifier and collect defaults directly.
-    #[cfg(feature = "native")]
-    fn collect_generic_param_defs(
-        &self,
-        program: &Program,
-        resolved_imports: &HashMap<String, crate::resolve::ResolvedImports>,
-    ) -> HashMap<String, Vec<super::dts::GenericParamInfo>> {
-        let mut out: HashMap<String, Vec<super::dts::GenericParamInfo>> = HashMap::new();
-        let mut seen: HashSet<String> = HashSet::new();
-        for item in &program.items {
-            let crate::parser::ast::ItemKind::Import(imp) = &item.kind else {
-                continue;
-            };
-            let specifier = imp.source.trim_matches('"');
-            if resolved_imports.contains_key(specifier) {
-                continue;
-            }
-            if !seen.insert(specifier.to_string()) {
-                continue;
-            }
-            let Some(dts_path) = find_package_dts(&self.project_dir, specifier) else {
-                continue;
-            };
-            let Ok(content) = std::fs::read_to_string(&dts_path) else {
-                continue;
-            };
-            if let Ok(defs) = super::dts::collect_generic_param_defs_from_source(&content) {
-                for (k, v) in defs {
-                    out.entry(k).or_insert(v);
-                }
-            }
-        }
-        out
     }
 
     /// Run the probe system for call-site type resolution.
@@ -216,196 +148,39 @@ impl TsrsResolver {
         resolved_imports: &HashMap<String, crate::resolve::ResolvedImports>,
         ts_imports: &HashMap<String, PathBuf>,
         source_dir: &Path,
-        dependencies: &mut Vec<PathBuf>,
-        diagnostics: &mut Vec<crate::diagnostic::Diagnostic>,
-    ) -> Result<HashMap<String, Vec<DtsExport>>, String> {
+        result: &mut TsrsResult,
+    ) -> Result<(), String> {
         let probe = probe_gen::plan_probe(program, resolved_imports, ts_imports);
-        diagnostics.extend(probe.diagnostics);
+        result.diagnostics.extend(probe.diagnostics);
         if probe.source.is_empty() {
-            return Ok(HashMap::new());
+            return Ok(());
         }
 
         let project = super::native::Project::acquire(&mut self.native, &self.project_dir)?;
-        let dts_content =
-            project.probe_declarations(source_dir, &probe.source, &probe.regions, diagnostics)?;
-        *dependencies = project.take_dependencies();
-
-        if std::env::var("FLOE_DEBUG_PROBE").is_ok() {
-            eprintln!("[floe] DTS OUTPUT:\n{dts_content}");
-        }
-
-        let mut exports = parse_dts_exports_with_import_sources(&dts_content)?;
-
-        // tsrs emits cross-module type alias references as
-        // `import("pkg").AliasName<args>`. `parse_dts_exports_from_str`
-        // encodes the source module into the name so we can resolve those
-        // references here by parsing each referenced package's `.d.ts` for
-        // its function-shaped aliases. Without this, aliases like
-        // `Handler<E>` from `@floeorg/hono` reach the checker as opaque
-        // `Foreign` types and the lambda-hint propagation path can't read
-        // the expected callback shape (#1234).
-        self.expand_cross_module_aliases_in(&mut exports);
-
-        let mapped = build_specifier_map(program, &exports, ts_imports);
-        Ok(mapped)
-    }
-
-    /// Resolve cross-module type-alias references (`import("pkg").X<...>`)
-    /// by parsing each referenced package's main `.d.ts`. Strips the
-    /// module-source sentinel from any names that survive unexpanded so the
-    /// boundary wrapper sees clean identifiers.
-    #[cfg(feature = "native")]
-    fn expand_cross_module_aliases_in(&self, exports: &mut [DtsExport]) {
-        let mut referenced = HashSet::new();
-        for export in exports.iter() {
-            collect_referenced_modules(&export.ts_type, &mut referenced);
-        }
-        // Fast path: tsrs output had no `import("pkg").X` references, so
-        // parse_dts_exports_from_str never encoded a sentinel and no
-        // expansion or stripping is needed.
-        if referenced.is_empty() {
-            return;
-        }
-        let mut aliases_by_module: HashMap<String, HashMap<String, _>> = HashMap::new();
-        for module in &referenced {
-            if let Some(dts_path) = find_package_dts(&self.project_dir, module) {
-                let aliases = collect_function_aliases_from_file(&dts_path);
-                if !aliases.is_empty() {
-                    aliases_by_module.insert(module.clone(), aliases);
-                }
-            }
-        }
-        for export in exports.iter_mut() {
-            if !aliases_by_module.is_empty() {
-                expand_cross_module_aliases(&mut export.ts_type, &aliases_by_module, 0);
-            }
-            strip_import_sentinels(&mut export.ts_type);
-        }
-    }
-
-    /// Merge source declarations with inferred exports from the virtual module.
-    #[cfg(feature = "native")]
-    fn enhance_import_types(
-        &mut self,
-        result: &mut HashMap<String, Vec<DtsExport>>,
-        program: &Program,
-        ts_imports: &HashMap<String, PathBuf>,
-    ) {
-        // Parse .ts files for exported + non-exported type definitions
-        for (specifier, ts_path) in ts_imports {
-            let Ok(ts_content) = std::fs::read_to_string(ts_path) else {
-                continue;
-            };
-            // Exported declarations
-            if let Ok(ts_exports) = parse_dts_exports_from_str(&ts_content) {
-                let entry = result.entry(specifier.clone()).or_default();
-                for ts_export in ts_exports {
-                    if let Some(existing) = entry.iter_mut().find(|e| e.name == ts_export.name) {
-                        if matches!(existing.ts_type, TsType::Any)
-                            && !matches!(ts_export.ts_type, TsType::Any | TsType::Unknown)
-                        {
-                            existing.ts_type = ts_export.ts_type;
-                        }
-                    } else {
-                        entry.push(ts_export);
-                    }
-                }
-            }
-            // Non-exported types (interfaces used internally)
-            if let Ok(all_types) = super::dts::parse_all_types_from_str(&ts_content) {
-                let entry = result.entry(specifier.clone()).or_default();
-                for type_def in all_types {
-                    if !entry.iter().any(|e| e.name == type_def.name) {
-                        entry.push(type_def);
-                    }
-                }
-            }
-        }
-
-        // Resolve typeof references and register npm type definitions
-        typeof_resolve::resolve_typeof_types(result, &self.project_dir, program);
-        self.resolve_foreign_type_definitions(result, program, ts_imports);
-    }
-
-    /// Resolve named definitions used by projected fields.
-    #[cfg(feature = "native")]
-    fn resolve_foreign_type_definitions(
-        &mut self,
-        result: &mut HashMap<String, Vec<DtsExport>>,
-        program: &Program,
-        ts_imports: &HashMap<String, PathBuf>,
-    ) {
-        // Collect Named types from probe results that don't have definitions yet
-        let mut types_to_resolve: Vec<(String, String)> = Vec::new(); // (type_name, specifier)
-
-        // Index declaration files by module specifier.
-        let mut import_paths: HashMap<String, PathBuf> = HashMap::new();
-        for item in &program.items {
-            if let crate::parser::ast::ItemKind::Import(decl) = &item.kind {
-                let is_relative = decl.source.starts_with("./") || decl.source.starts_with("../");
-                if !is_relative
-                    && let Some(dts_path) = find_package_dts(&self.project_dir, &decl.source)
+        let file = source_dir
+            .canonicalize()
+            .map_err(|e| e.to_string())?
+            .join(".floe-probe.ts");
+        let snapshot = project.snapshot(&file, &probe.source)?;
+        if !probe.regions.is_empty() {
+            for problem in snapshot.diagnostics()? {
+                if let Some((_, span)) = probe
+                    .regions
+                    .iter()
+                    .filter(|(range, _)| range.contains(&problem.start))
+                    .min_by_key(|(range, _)| range.len())
                 {
-                    import_paths.entry(decl.source.clone()).or_insert(dts_path);
-                }
-                if let Some(ts_path) = ts_imports.get(&decl.source) {
-                    import_paths
-                        .entry(decl.source.clone())
-                        .or_insert_with(|| ts_path.clone());
+                    result.diagnostics.push(
+                        crate::diagnostic::Diagnostic::error(problem.message, *span)
+                            .with_code(format!("TS{}", problem.code)),
+                    );
                 }
             }
         }
-
-        // Pre-collect names that already have Object definitions
-        let defined_names: HashSet<&str> = result
-            .values()
-            .flatten()
-            .filter(|e| matches!(e.ts_type, TsType::Object(_)))
-            .map(|e| e.name.as_str())
-            .collect();
-        let mut seen: HashSet<String> = HashSet::new();
-
-        for (specifier, exports) in result.iter() {
-            for export in exports {
-                if let TsType::Named(name) = &export.ts_type
-                    && !defined_names.contains(name.as_str())
-                    && seen.insert(name.clone())
-                {
-                    types_to_resolve.push((name.clone(), specifier.clone()));
-                }
-            }
-        }
-
-        if types_to_resolve.is_empty() {
-            return;
-        }
-
-        // Parse .d.ts files to find type/interface definitions
-        let mut dts_types: HashMap<String, TsType> = HashMap::new();
-        for source_path in import_paths.values() {
-            let Ok(content) = std::fs::read_to_string(source_path) else {
-                continue;
-            };
-            if let Ok(all_types) = super::dts::parse_all_types_from_str(&content) {
-                for t in all_types {
-                    if matches!(t.ts_type, TsType::Object(_)) {
-                        dts_types.entry(t.name).or_insert(t.ts_type);
-                    }
-                }
-            }
-        }
-
-        for (type_name, specifier) in types_to_resolve {
-            if let Some(ts_type) = dts_types.get(&type_name)
-                && let Some(exports) = result.get_mut(&specifier)
-                && !exports.iter().any(|e| e.name == type_name)
-            {
-                exports.push(DtsExport {
-                    name: type_name,
-                    ts_type: ts_type.clone(),
-                });
-            }
-        }
+        let exports = snapshot.exports(&mut result.generic_param_defs)?;
+        result.dependencies = project.take_dependencies();
+        result.exports = build_specifier_map(program, &exports, ts_imports);
+        Ok(())
     }
 }
 
@@ -535,27 +310,6 @@ let x = 42"#;
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
 
         assert!(probe.is_empty());
-    }
-
-    #[test]
-    fn generate_probe_re_exports_unused_imports() {
-        let source = r#"import { useState, useEffect } from "react"
-let (count, setCount) = useState(0)"#;
-        let program = Parser::new(source).parse_program().unwrap();
-        let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
-
-        // Tuple binding: destructured
-        assert!(probe.contains("_tmp0 = useState(0);"));
-        // useState has a call probe, so it uses plain re-export
-        assert!(
-            probe.contains("= useState;"),
-            "should re-export useState (plain, has call probe), got:\n{probe}"
-        );
-        // useEffect has no call probe, so it uses _expand
-        assert!(
-            probe.contains("_expand(useEffect)"),
-            "should re-export useEffect via _expand, got:\n{probe}"
-        );
     }
 
     #[test]
@@ -817,11 +571,6 @@ let year = newDate()"#;
         let probe = generate_probe(&program, &HashMap::new(), &ts_imports);
 
         assert!(probe.contains("import { newDate } from \"../utils/date\";"));
-        // newDate has a call probe, so it uses plain re-export
-        assert!(
-            probe.contains("= newDate;"),
-            "probe should re-export newDate, got:\n{probe}"
-        );
     }
 
     #[test]
@@ -967,10 +716,6 @@ let page() ={
         assert!(
             probe.contains("__jsx_NavLink_className"),
             "probe should contain jsx callback probe, got:\n{probe}"
-        );
-        assert!(
-            probe.contains("Parameters<typeof NavLink>[0][\"className\"]"),
-            "probe should extract callback param type from component props, got:\n{probe}"
         );
     }
 

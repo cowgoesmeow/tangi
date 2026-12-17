@@ -52,14 +52,6 @@ pub(super) struct ProbeCall {
     pub(super) binding: ConstBinding,
 }
 
-/// Information about a plain re-export from an npm import.
-pub(super) struct ProbeReexport {
-    /// Index for the probe variable name
-    pub(super) index: usize,
-    /// The imported symbol name
-    pub(super) name: String,
-}
-
 /// Collect all const declarations from a program, including those inside function bodies.
 pub(super) fn collect_all_consts(program: &Program) -> Vec<&ConstDecl> {
     let mut consts = Vec::new();
@@ -254,7 +246,6 @@ pub(super) fn plan_probe(
 
     // Track probe calls and re-exports
     let mut probe_calls: Vec<ProbeCall> = Vec::new();
-    let mut probe_reexports: Vec<ProbeReexport> = Vec::new();
 
     // Collect all const declarations from all scopes (top-level + function bodies)
     let all_consts = collect_all_consts(program);
@@ -427,11 +418,8 @@ pub(super) fn plan_probe(
     // Sort keys for deterministic probe/map ordering
     let mut sorted_import_names: Vec<_> = imported_names.keys().cloned().collect();
     sorted_import_names.sort();
-    for name in &sorted_import_names {
-        probe_reexports.push(ProbeReexport {
-            index: probe_index,
-            name: name.clone(),
-        });
+    for name in sorted_import_names {
+        lines.push(format!("export {{ {name} as _r{probe_index} }};"));
         probe_index += 1;
     }
 
@@ -615,47 +603,6 @@ pub(super) fn plan_probe(
                 "export let _r{} = {}{type_args_str}({args_str});",
                 call.index, call.callee,
             ));
-        }
-    }
-
-    // Emit re-exports for non-called imports.
-    // For imports NOT used in call probes, use `_expand()` to force TypeScript
-    // to inline function signatures instead of emitting `typeof X` references.
-    // For imports WITH call probes, keep plain re-export — `_expand` would
-    // collapse overloaded/generic functions (like useState<T>) to their base signature.
-    if !probe_reexports.is_empty() {
-        let called_names: HashSet<&str> = probe_calls
-            .iter()
-            .map(|c| c.callee.split('.').next().unwrap())
-            .collect();
-
-        let needs_expand = probe_reexports
-            .iter()
-            .any(|r| !called_names.contains(r.name.as_str()));
-
-        if needs_expand {
-            lines.push(
-                "declare function _expand<A extends any[], R>(fn: (...args: A) => R): (...args: A) => R;".to_string(),
-            );
-            lines.push("declare function _expand<T>(x: T): T;".to_string());
-        }
-
-        for reexport in &probe_reexports {
-            if called_names.contains(reexport.name.as_str()) {
-                // Already has call probes — keep plain re-export so tsrs
-                // resolves the type naturally (typeof annotation causes tsrs
-                // to emit `typeof X` literally which the DTS parser can't resolve)
-                lines.push(format!(
-                    "export let _r{} = {};",
-                    reexport.index, reexport.name,
-                ));
-            } else {
-                // No call probes — use _expand to inline the type
-                lines.push(format!(
-                    "export let _r{} = _expand({});",
-                    reexport.index, reexport.name,
-                ));
-            }
         }
     }
 
@@ -1016,6 +963,7 @@ pub(super) fn plan_probe(
     // component props using TS conditional types (e.g. NavLink's className).
     let collector = collect_jsx_callback_probes(program, &imported_names);
     if !collector.probes.is_empty() {
+        lines.push("type _Props<C> = C extends abstract new (props: infer P, ...rest: any[]) => any ? P : C extends (props: infer P, ...rest: any[]) => any ? P : never;".to_string());
         lines.push(
             "type _JCB<T> = T extends (arg: infer P, ...rest: any[]) => any ? P : never;"
                 .to_string(),
@@ -1023,7 +971,7 @@ pub(super) fn plan_probe(
         for probe in &collector.probes {
             lines.push(format!(
                 "export declare const __jsx_{}_{}:\
-                 _JCB<NonNullable<Parameters<typeof {}>[0][\"{}\"]>>;",
+                 _JCB<NonNullable<_Props<typeof {}>[\"{}\"]>>;",
                 probe.component, probe.prop, probe.component, probe.prop,
             ));
         }
