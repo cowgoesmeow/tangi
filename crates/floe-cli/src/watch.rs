@@ -59,6 +59,7 @@ struct Revision {
 struct SavedModule {
     dependencies: BTreeSet<PathBuf>,
     output: Option<floe_core::build::CompiledFile>,
+    artifacts: Option<std::collections::BTreeMap<PathBuf, String>>,
 }
 
 impl Revision {
@@ -104,12 +105,56 @@ impl Revision {
             SavedModule {
                 dependencies,
                 output,
+                artifacts: None,
             },
         );
     }
 }
 
 impl Inputs {
+    pub(super) fn artifacts(
+        &mut self,
+        project: &Project,
+        files: &[PathBuf],
+    ) -> Result<std::collections::BTreeMap<PathBuf, String>> {
+        let mut artifacts = std::collections::BTreeMap::new();
+        for file in files {
+            if floe_core::environment::is_config_file(file) {
+                continue;
+            }
+            let file = file.canonicalize()?;
+            let saved = self
+                .revision
+                .modules
+                .get_mut(&file)
+                .context("missing watch module")?;
+            if saved.output.is_none() {
+                continue;
+            }
+            if saved.artifacts.is_none() {
+                let output = emission_input(saved.output.as_ref().unwrap());
+                saved.artifacts = Some(crate::emit::artifacts(
+                    &project.root,
+                    vec![output],
+                    project.emit,
+                    &project.prefix,
+                )?);
+            }
+            for (path, code) in saved.artifacts.as_ref().unwrap() {
+                if let Some(previous) = artifacts.get(path) {
+                    anyhow::ensure!(
+                        previous == code,
+                        "incompatible shared output {}",
+                        path.display()
+                    );
+                } else {
+                    artifacts.insert(path.clone(), code.clone());
+                }
+            }
+        }
+        Ok(artifacts)
+    }
+
     pub(super) fn cached(&self, file: &Path) -> Option<&floe_core::build::CompiledFile> {
         self.revision.fresh(file)?.output.as_ref()
     }
@@ -271,10 +316,20 @@ pub(super) fn run(settings: &Project, mode: Mode) -> Result<()> {
         // Never deduplicate against a disk fingerprint taken after compilation:
         // queued edits may restore earlier bytes after analysis saw an interim
         // revision. Every source event invalidates its saved dependency users.
-        paths.retain(|path| !generated.contains(path));
+        paths.retain(|path| {
+            if generated.contains(path) {
+                // Ignore our own replacements, but restore missing owned files.
+                dirty |= !path.exists();
+                false
+            } else {
+                true
+            }
+        });
         dirty |= !paths.is_empty();
         if dirty {
-            inputs.revision.invalidate(&paths, rescan);
+            if rescan || !paths.is_empty() {
+                inputs.revision.invalidate(&paths, rescan);
+            }
             rebuild(settings, &source, build, &mut inputs, &mut generated)?;
         }
     }
@@ -433,6 +488,68 @@ mod tests {
             };
             cmd_build(&project, Some(&mut inputs)).unwrap();
             assert!(inputs.cached(&unused).is_some());
+            let unused_output = project.output.join("src/unused").with_extension(
+                if emit == crate::emit::Emit::Ts {
+                    "ts"
+                } else {
+                    "js"
+                },
+            );
+            let metadata = std::fs::metadata(&unused_output).unwrap();
+            let cached_body = inputs
+                .revision
+                .fresh(&unused)
+                .unwrap()
+                .artifacts
+                .as_ref()
+                .unwrap()
+                .values()
+                .next()
+                .unwrap()
+                .as_ptr();
+            std::fs::write(&dep, "export let value() -> number = { 2 }\n").unwrap();
+            inputs
+                .revision
+                .invalidate(&BTreeSet::from([dep.clone()]), false);
+            cmd_build(&project, Some(&mut inputs)).unwrap();
+            assert_eq!(
+                cached_body,
+                inputs
+                    .revision
+                    .fresh(&unused)
+                    .unwrap()
+                    .artifacts
+                    .as_ref()
+                    .unwrap()
+                    .values()
+                    .next()
+                    .unwrap()
+                    .as_ptr()
+            );
+            assert_eq!(
+                metadata.modified().unwrap(),
+                std::fs::metadata(&unused_output)
+                    .unwrap()
+                    .modified()
+                    .unwrap()
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                assert_eq!(
+                    metadata.ino(),
+                    std::fs::metadata(&unused_output).unwrap().ino()
+                );
+            }
+            std::fs::remove_file(&unused_output).unwrap();
+            cmd_build(&project, Some(&mut inputs)).unwrap();
+            assert!(unused_output.is_file());
+            let incremental = files(&project.output);
+            let watch_output = project.output.clone();
+            project.output = dir.path().join("clean-incremental");
+            cmd_build(&project, None).unwrap();
+            assert_eq!(incremental, files(&project.output));
+            project.output = watch_output;
             let before = std::fs::read(project.output.join("src/main").with_extension(
                 if emit == crate::emit::Emit::Ts {
                     "ts"

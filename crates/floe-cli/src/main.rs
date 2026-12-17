@@ -482,8 +482,11 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
             continue;
         }
         source_relative_to_cwd(&canonical, cwd)?;
-        if let Some(output) = inputs.as_ref().and_then(|inputs| inputs.cached(file)) {
-            pending.push(check_output(file, watch::emission_input(output))?);
+        if inputs
+            .as_ref()
+            .is_some_and(|inputs| inputs.cached(file).is_some())
+        {
+            inputs.as_ref().unwrap().checked(file);
             continue;
         }
         let compiler = package(&mut compilers, &canonical, &mut inputs, false)?;
@@ -514,8 +517,12 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
     }
     let source = path.canonicalize()?;
     let scope = source_relative_to_cwd(&source, cwd)?;
-    let compiled = pending.len();
-    let artifacts = emit::artifacts(cwd, pending, project.emit, &project.prefix)?;
+    let compiled = files.len();
+    let artifacts = if let Some(inputs) = &mut inputs {
+        inputs.artifacts(project, &files)?
+    } else {
+        emit::artifacts(cwd, pending, project.emit, &project.prefix)?
+    };
     publish::publish_excluding(&project.output, scope, artifacts, &skipped, &project.prefix)?;
     println!("\n{compiled} file(s) compiled successfully");
     Ok(())
