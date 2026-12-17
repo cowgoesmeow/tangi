@@ -5,6 +5,8 @@ use std::time::Instant;
 
 use crate::build::PackageCompiler;
 
+mod environments;
+
 #[derive(Clone, Copy, Debug, Default)]
 struct Counts {
     graph_reads: usize,
