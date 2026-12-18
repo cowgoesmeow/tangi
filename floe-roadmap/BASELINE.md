@@ -10,11 +10,30 @@ FLOE=/absolute/path/to/candidate/floe bun run bench:local > /tmp/candidate.json
 
 The fixture has 1, 10 or 50 independent files, each exporting a numeric function and testing it once. Setup is outside the timings. Cold check is the first process for each fixture, not a flushed OS cache. Warm check, build and test each start a new process per sample. The harness verifies output and test counts. Five rounds by default; set `FLOE_PERF_ROUNDS=30` for longer comparisons. The JSON includes raw samples and nearest-rank p95. With five samples, p95 is the maximum, not a reliable tail estimate.
 
+For 0.8 and later, each round builds into a fresh output directory and then builds into that same directory again. `build_50_first_ms` measures initial publication; `build_50_repeat_ms` measures reuse. Neither includes the fixture setup or the time to verify the generated files.
+
 ## Release budgets
 
 Run `bun run verify:performance /absolute/path/to/previous/floe /absolute/path/to/candidate/floe` on an idle Linux host. Six paired rounds alternate the order of the binaries. The gate checks a cold module build, a 25-file check, emitted runtime, local and TypeScript-backed edits, hover and server peak RSS. Missing or invalid observations fail the run.
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
+
+## Incremental adoption: 0.8.0-privfloe.1 candidate
+
+Linux x64, Bun 1.4.5. Installed 0.7.0-privfloe.1 versus the optimized Linux x64 archive from `f622b030`. All seven paired release budgets passed. None of the four more ambitious [roadmap targets](README.md#performance-targets) were met. The fresh baseline differs from the planning run.
+
+| Workload | 0.7.0 | Candidate | Target |
+|---|---:|---:|---:|
+| First 50-file build, median | 48.65 ms | 49.26 ms | ≤ 40 ms |
+| Repeat 50-file build, median | 21.97 ms | 21.82 ms | ≤ 19 ms |
+| Warm edit p95, 180 observations each | 21.36 ms | 30.23 ms | ≤ 21 ms |
+| Editor burst, median peak RSS | 70.4 MiB | 59.3 MiB | ≤ 58 MiB |
+
+Builds and tests use five rounds. Burst RSS uses three alternating runs per binary of `bun tests/lsp/bench_edits.ts /path/to/floe`. Warm edit median fell from 18.19 to 17.91 ms, but p95 rose 42%, below the 50% regression threshold. TypeScript-backed edit p95 fell from 31.16 to 23.82 ms. The burst fixture is distinct from the paired server memory budget (median 94,054 → 95,604 KiB).
+
+The 50-file test run on the default host took **57.59 → 88.81 ms** (+54%) and median peak RSS increased from **24,120 → 32,704 KiB** (+36%). This cost is visible without enabling additional environments. Test throughput is not one of the seven release budgets.
+
+For one shared `test "shared" { assert 1 + 1 == 2 }` in `shared.test.fl`, configure one environment per runtime and run `floe test --environment <name>` or omit the flag for all four. Median wall times across three fresh processes, including host startup: Bun 90 ms, Node 140 ms, Chromium page 360 ms, dedicated worker 360 ms, all four 600 ms. Browser dependencies were already installed. These are startup measurements, not per-test costs.
 
 ## Scalability: 0.7.0-privfloe.1 candidate
 
