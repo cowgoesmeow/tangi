@@ -282,6 +282,7 @@ pub(super) fn test_artifacts(
     environment: Option<&Environment>,
     direct_typescript: bool,
     directory: &Path,
+    coverage: bool,
 ) -> Result<Files> {
     let mut graph = source_graph(
         cwd,
@@ -290,6 +291,9 @@ pub(super) fn test_artifacts(
         Path::new(""),
         environment,
     )?;
+    if coverage {
+        crate::test_runner::coverage::instrument(cwd, &mut graph.sources, &graph.originals)?;
+    }
     if direct_typescript {
         pin_portable_imports(
             cwd,
