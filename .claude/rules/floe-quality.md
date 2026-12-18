@@ -1,16 +1,16 @@
 ---
 paths:
   - "**/*.fl"
-  - "src/**/*.rs"
+  - "crates/**/*.rs"
+  - "floe-roadmap/**"
+  - "scripts/**"
 ---
 
 # Floe Quality Rules
 
-## Never work around compiler bugs
+For roadmap tasks, reviews, releases or CLI upgrades, read [floe-release](../skills/floe-release/SKILL.md). This fork uses JJ, local checks and a draft release PR, not the generic Git/hosted-CI flow. Never clean another project's workspaces.
 
-When example app code fails due to a compiler limitation, **fix the compiler** — never simplify or restructure the app code to avoid the bug.
-
-The example apps should showcase ideal Floe code. If valid-looking Floe code doesn't compile, the fix goes in `src/`, not in `examples/`.
+Fix compiler limitations in `crates/`; never rewrite valid examples to hide them. Use the candidate binary, not the installed release, for compiler checks.
 
 ## Always write and update tests
 
@@ -29,12 +29,9 @@ Every syntax or language change must also update:
 - **Type checker**: ensure new or changed syntax is fully checked
 - **Formatter**: `floe fmt` handles the new syntax correctly
 
-A feature is not done until highlighting, IntelliSense, and type checking all work.
-
 ## LSP integration tests
 
-`tests/lsp/` is the pytest-based LSP integration test suite. It sends real JSON-RPC messages to `floe lsp` and validates hover, completions, diagnostics, go-to-definition, references, symbols, and code actions.
-
+Build the CLI first (`cargo build --locked -p floe`). Point pytest at that build, adjusting the path for a custom target directory or profile.
 When adding or modifying LSP features, checker behavior, or language syntax:
 - **Add test cases** to the appropriate file in `tests/lsp/` covering the new/changed behavior
 - **Update existing test fixtures** if the change affects them (e.g. new keywords, renamed stdlib functions)
@@ -52,7 +49,7 @@ floe check <file-or-directory>
 floe build <file-or-directory>
 ```
 
-Order: fmt -> check -> build. Fix any errors before proceeding.
+Run builds inside each example so `.floe/` matches its TypeScript `rootDirs`.
 
 ## End-to-end verification
 
