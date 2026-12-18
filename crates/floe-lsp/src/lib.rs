@@ -344,6 +344,8 @@ struct Project {
     epoch: std::sync::atomic::AtomicU64,
     invalidate: std::sync::atomic::AtomicBool,
     #[cfg(test)]
+    analyses: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
     before_commit: Mutex<
         Option<(
             tokio::sync::oneshot::Sender<()>,
@@ -587,7 +589,6 @@ impl FloeLsp {
 
     fn analyse_document(
         compiler_cache: &mut Option<(AmbientFingerprint, PackageCompiler)>,
-        watching: bool,
         overlays: &HashMap<Url, Arc<str>>,
         uri: &Url,
         source: &Arc<str>,
@@ -598,6 +599,9 @@ impl FloeLsp {
             return None;
         }
         let (program, errors) = Parser::parse_lossy(source);
+        if cancelled() {
+            return None;
+        }
         let full_parse_ok = errors.is_empty();
         let parse_diags = floe_diag::from_parse_errors(&errors);
 
@@ -617,12 +621,7 @@ impl FloeLsp {
                 let compiler = match compiler_cache {
                     Some((previous, compiler)) if *previous == stamp => compiler,
                     cache => {
-                        let compiler = PackageCompiler::new(root.clone());
-                        let compiler = if watching {
-                            compiler.in_revision()
-                        } else {
-                            compiler
-                        };
+                        let compiler = PackageCompiler::new(root.clone()).in_revision();
                         &mut cache.insert((stamp, compiler)).1
                     }
                 };
@@ -775,7 +774,6 @@ impl FloeLsp {
             let Some(cache) = input.compiler().await else {
                 return;
             };
-            let watching = self.projects.lock().await.watching;
             let (epoch, analysis, overlays) = {
                 let mut inputs = self.inputs.lock().await;
                 if !inputs.current(&uri, &input) {
@@ -801,6 +799,8 @@ impl FloeLsp {
             let cancellation = input.cancelled.clone();
             let (cache, result, overlays) = tokio::task::spawn_blocking(move || {
                 let mut cache = cache;
+                #[cfg(test)]
+                input_project.analyses.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if input_project
                     .invalidate
                     .swap(false, std::sync::atomic::Ordering::Relaxed)
@@ -809,7 +809,6 @@ impl FloeLsp {
                 }
                 let result = Self::analyse_document(
                     &mut cache,
-                    watching,
                     &overlays,
                     &worker_uri,
                     &source,
@@ -983,9 +982,6 @@ impl FloeLsp {
                 return;
             }
             let project = projects.roots.entry(root.clone()).or_default().clone();
-            project
-                .epoch
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let overlapping = !opening && inputs.pending.contains_key(&uri);
             inputs.pending.entry(uri.clone()).or_default();
             if let Some(previous) = inputs.open.get(&uri) {
@@ -1032,10 +1028,6 @@ impl FloeLsp {
         }
         if let Some(input) = inputs.open.remove(uri) {
             input.cancelled.send_replace(true);
-            input
-                .project
-                .epoch
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let removed = self.documents.write().await.remove(uri);
         if let Some(doc) = removed {

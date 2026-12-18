@@ -84,8 +84,8 @@ impl PackageCompiler {
         }
     }
 
-    /// Keep a TSRS session while the host filesystem is fixed. Start a new
-    /// compiler on disk/config changes. Floe overlays may change freely.
+    /// Reuse TSRS sessions, validating loaded disk inputs before each query.
+    /// Start a new compiler on config/package discovery changes.
     pub fn in_revision(mut self) -> Self {
         self.resolvers = Some(RefCell::default());
         self

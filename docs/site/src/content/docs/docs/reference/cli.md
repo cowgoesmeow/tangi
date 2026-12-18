@@ -440,6 +440,8 @@ Used by editor extensions. You don't typically run this directly.
 
 The server checks independent projects concurrently. While you type an incomplete expression, hover and completion can still use declarations the parser recovered. With file watching enabled, changing a declaration, package manifest, configuration or Bun lockfile refreshes open importers. If your editor rejects watcher registration, edit the importing buffer to refresh it.
 
+Superseded edits stop waiting for analysis immediately; only the latest accepted buffer can publish diagnostics. Unrelated open buffers do not restart an analysis already in progress. Reusable TypeScript sessions validate loaded declarations on each edit even without file watching; changed declarations rebuild the session. Superseded native revisions are released rather than retaining edit history.
+
 Use your editor's quick-fix menu on a diagnostic to add an import from an indexed
 Floe file, remove an unused import, correct a primitive type annotation or generate
 missing match branches. Replace each generated `todo` with the intended result.

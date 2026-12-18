@@ -217,6 +217,7 @@ pub struct Project {
     source_fingerprint: Option<u64>,
     pub(crate) environment: Option<Environment>,
     ambient: Option<Revision>,
+    disk_inputs: Vec<(PathBuf, u64)>,
 }
 
 struct Revision {
@@ -276,7 +277,20 @@ impl Project {
         root: &Path,
     ) -> Result<&'a mut Self, String> {
         match slot {
-            Some(project) => Ok(project),
+            Some(project) => {
+                if project.disk_inputs.iter().any(|(path, previous)| {
+                    std::fs::read(path)
+                        .ok()
+                        .map(|bytes| crate::build::ModuleInterface::fingerprint(&bytes))
+                        != Some(*previous)
+                }) {
+                    *project = match &project.environment {
+                        Some(environment) => Self::configured(root, environment)?,
+                        None => Self::open(root)?,
+                    };
+                }
+                Ok(project)
+            }
             None => Ok(slot.insert(Self::open(root)?)),
         }
     }
@@ -314,6 +328,7 @@ impl Project {
             source_fingerprint: None,
             environment: None,
             ambient: None,
+            disk_inputs: Vec::new(),
         }
     }
 
@@ -507,7 +522,9 @@ impl Project {
                     .project
             }
         };
-        let current = self.current.insert(revision);
+        self.current = Some(revision);
+        self.record_disk_inputs()?;
+        let current = self.current.as_ref().unwrap();
         Ok(Snapshot {
             session: &self.session,
             id: current.id,
@@ -515,6 +532,39 @@ impl Project {
             file: &current.file,
             source,
         })
+    }
+
+    fn record_disk_inputs(&mut self) -> Result<(), String> {
+        let mut paths = std::collections::BTreeSet::new();
+        for revision in self.current.iter().chain(self.ambient.iter()) {
+            let data = self
+                .session
+                .snapshot_data(revision.id)
+                .map_err(|e| e.to_string())?;
+            let program = data
+                .get_program(tsrs_project::Handle(revision.project))
+                .map_err(|e| e.to_string())?;
+            paths.extend(
+                program
+                    .source_files()
+                    .iter()
+                    .map(|file| PathBuf::from(file.file_name())),
+            );
+        }
+        let manifests: Vec<_> = paths
+            .iter()
+            .filter_map(|path| crate::resolve::workspace::manifest(path))
+            .collect();
+        paths.extend(manifests);
+        self.disk_inputs = paths
+            .into_iter()
+            .filter_map(|path| {
+                // Bundled standard libraries and virtual queries have no disk input.
+                let bytes = std::fs::read(&path).ok()?;
+                Some((path, crate::build::ModuleInterface::fingerprint(&bytes)))
+            })
+            .collect();
+        Ok(())
     }
 }
 
@@ -832,6 +882,19 @@ mod tests {
             crate::interop::TsType::Primitive("string".into())
         );
         assert!(project.session.snapshot_data(old).is_err());
+        for i in 0..16 {
+            let old = project.current.as_ref().unwrap().id;
+            let (source, expected) = if i % 2 == 0 {
+                (probe, "number")
+            } else {
+                (edit, "string")
+            };
+            assert_eq!(
+                query(&mut project, source),
+                crate::interop::TsType::Primitive(expected.into())
+            );
+            assert!(project.session.snapshot_data(old).is_err());
+        }
         std::fs::write(&sdk, "export const n: boolean = true;").unwrap();
         assert_eq!(
             query(&mut project, probe),
