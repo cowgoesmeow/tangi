@@ -4,7 +4,9 @@
 
 ## 0.9.0-privfloe.1 — performance and everyday tooling
 
-Measure build, check and test phases first. Use those observations to reduce repeated work without changing language syntax, generated application behavior, diagnostic accuracy or test isolation. Make project migration and common fixes previewable, and expose test selection and results without requiring scripts to parse human output.
+[Draft release #116](https://github.com/cowgoesmeow/privfloe/pull/116) focuses on repeated builds, isolated tests, editor responsiveness, and previewable migration and fixes. The [task list](TASKS.md) links each change and its review.
+
+## Performance targets
 
 | Workload | 0.8 planning baseline | 0.9 target |
 |---|---:|---:|
@@ -15,7 +17,7 @@ Measure build, check and test phases first. Use those observations to reduce rep
 | Warm edit p95 | 30.23 ms | ≤ 20 ms |
 | Editor burst, median peak RSS | 59.3 MiB | ≤ 50 MiB |
 
-Compare optimized binaries against a fresh same-host 0.8 baseline. Report target misses separately from mandatory regression budgets. Add default test duration and memory to the existing release gate. Keep fresh and repeated work separate and verify that the expected tests actually ran.
+The targets above are stretch goals. The [release budgets and results](BASELINE.md) use a fresh, same-host 0.8 comparison. They include default test duration and peak RSS and verify that each of the 50 cases actually ran.
 
 ## How a change ships
 
