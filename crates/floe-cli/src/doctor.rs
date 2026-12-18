@@ -62,6 +62,7 @@ pub(super) fn run() -> Result<()> {
     println!("Project root: {}", project.root.display());
     println!("Source root: {}", project.source.display());
     println!("Output root: {}", project.output.display());
+    crate::helpers::doctor(&project)?;
     println!(
         "Emit: {}",
         match project.emit {

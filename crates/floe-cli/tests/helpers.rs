@@ -1,0 +1,295 @@
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+fn floe(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap()
+}
+fn ok(output: Output) {
+    assert!(
+        output.status.success(),
+        "{}: {}{}",
+        output.status,
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap()
+    );
+}
+fn package() -> tempfile::TempDir {
+    init(tempfile::tempdir().unwrap())
+}
+
+fn init(dir: tempfile::TempDir) -> tempfile::TempDir {
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(dir.path().join("package.json"), r#"{"name":"@acme/users","version":"1.0.0","type":"module","files":["generated"],"floe":{"emit":"js","outDir":"generated"},"exports":{".":{"types":"./generated/index.d.ts","import":"./generated/index.js"}}}"#).unwrap();
+    fs::write(dir.path().join("src/index.fl"), "export let twice(n: number) -> number = { n * 2 }\nexport type State = | Ready { user: string } | Pair(number, boolean) | Empty\nexport let state() -> State = { Ready(user: \"Ada\") }\nexport let load(n: number) -> Result<number, string> = { if n > 0 { Ok(n) } else { Err(\"bad\") } }\nexport let nickname() -> Option<string> = { None }\n").unwrap();
+    dir
+}
+#[test]
+fn generated_helpers_are_owned_cached_and_opt_in() {
+    let dir = package();
+    let root = dir.path();
+    let before = fs::read(root.join("package.json")).unwrap();
+    ok(floe(root, &["config", "helpers", "--dry-run"]));
+    assert_eq!(before, fs::read(root.join("package.json")).unwrap());
+    ok(floe(root, &["config", "helpers"]));
+    ok(floe(root, &["build"]));
+    let path = root.join("generated/floe-helpers.js");
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    ok(floe(root, &["build"]));
+    assert_eq!(modified, fs::metadata(&path).unwrap().modified().unwrap());
+    fs::write(root.join("src/index.fl"), "export let broken = missing\n").unwrap();
+    assert!(!floe(root, &["build"]).status.success());
+    assert!(path.exists());
+    fs::write(
+        root.join("src/index.fl"),
+        "export let twice(n: number) -> number = { n * 2 }\n",
+    )
+    .unwrap();
+    let text = fs::read_to_string(root.join("package.json"))
+        .unwrap()
+        .replace("\"emitHelpers\": true", "\"emitHelpers\": false");
+    fs::write(root.join("package.json"), text).unwrap();
+    ok(floe(root, &["build"]));
+    assert!(!path.exists());
+    assert!(!root.join("generated/floe-helpers.d.ts").exists());
+}
+#[test]
+fn packed_package_resolves_from_isolated_strict_consumer() {
+    // Let the producer find the workspace's locked TypeScript.
+    let dir = init(tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap());
+    let root = dir.path();
+    ok(floe(root, &["config", "helpers"]));
+    ok(floe(root, &["build"]));
+    ok(floe(root, &["doctor", "--package"]));
+    let packed = Command::new("npm")
+        .current_dir(root)
+        .args(["pack", "--ignore-scripts", "--json"])
+        .output()
+        .unwrap();
+    assert!(packed.status.success(), "{packed:?}");
+    let info: serde_json::Value = serde_json::from_slice(&packed.stdout).unwrap();
+    let tarball = root.join(info[0]["filename"].as_str().unwrap());
+    for name in ["floe-helpers.js", "floe-helpers.d.ts"] {
+        assert!(
+            info[0]["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["path"] == format!("generated/{name}"))
+        );
+    }
+    let consumer = tempfile::tempdir().unwrap();
+    let cwd = consumer.path();
+    let target = cwd.join("node_modules/@acme/users");
+    fs::create_dir_all(&target).unwrap();
+    ok(Command::new("tar")
+        .args(["-xzf"])
+        .arg(tarball)
+        .args(["--strip-components=1", "-C"])
+        .arg(&target)
+        .output()
+        .unwrap());
+    fs::write(cwd.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    fs::write(cwd.join("consumer.ts"), r#"
+import { twice, state as getState, load, nickname } from '@acme/users';
+import * as root from '@acme/users';
+import { isOk, isErr, matchResult, isSome, isNone, matchOption, unwrapOr, isTag, matchTag } from '@acme/users/helpers';
+const result: {ok:true,value:number}|{ok:false,error:string} = Math.random() ? {ok:true,value:twice(2)} : {ok:false,error:'bad'};
+const label: string = matchResult(result, {Ok: n => n.toFixed(), Err: e => e.toUpperCase()});
+if (isOk(result)) result.value.toFixed();
+if (isErr(result)) result.error.toUpperCase();
+type State = {__tag:'Ready', user:string}|{__tag:'Pair',_0:number,_1:boolean}|{__tag:'Empty'};
+const state: State = JSON.parse('{"__tag":"Ready","user":"Ada"}');
+const text: string = matchTag(state, {Ready: r => r.user, Pair: p => String(p._0), Empty: () => ''});
+if (isTag(state,'Ready')) state.user.toUpperCase();
+const generated: string = matchResult(load(2), {Ok: n => n.toFixed(), Err: e => e.toUpperCase()});
+const nick: string = unwrapOr(nickname(), 'fallback');
+const generatedTag: string = matchTag(getState(), {Ready: r => r.user, Pair: p => String(p._0), Empty: () => ''});
+if (generated !== '2' || nick !== 'fallback' || generatedTag !== 'Ada') throw Error('generated ABI');
+if (false) {
+  // @ts-expect-error a real generated union requires all handlers
+  matchTag(getState(), {Ready: r => r.user});
+  // @ts-expect-error named variants do not expose positional payloads
+  matchTag(getState(), {Ready: r => r._0, Pair: p => p._0, Empty: () => 0});
+  // @ts-expect-error generated Result error is a string
+  matchResult(load(2), {Ok: n => n, Err: e => e.missing});
+}
+// @ts-expect-error exhaustive handlers required
+matchTag(state, {Ready: r => r.user});
+// @ts-expect-error named variant has no positional field
+matchTag(state, {Ready: r => r._0, Pair: p => p._0, Empty: () => 0});
+for (const value of [false, 0, '']) if (unwrapOr(value, 'fallback') !== value) throw Error('falsy');
+for (const value of [null, undefined]) if (!isNone(value) || isSome(value) || unwrapOr(value, 3) !== 3) throw Error('absence');
+if (matchOption(0, {Some: n => n + 1, None: () => { throw Error('unselected'); }}) !== 1) throw Error('option');
+if (matchResult({ok:true,value:2}, {Ok:n=>n, Err:()=>{throw Error('unselected');}}) !== 2) throw Error('result');
+if ('matchTag' in root) throw Error('root polluted');
+if (text !== 'Ada' || !label) throw Error('consumer');
+"#).unwrap();
+    let tsc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/bin/tsc");
+    ok(Command::new("node")
+        .current_dir(cwd)
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--target",
+            "es2022",
+            "--module",
+            "nodenext",
+            "--outDir",
+            "out",
+            "consumer.ts",
+        ])
+        .output()
+        .unwrap());
+    ok(Command::new("node")
+        .current_dir(cwd)
+        .arg("out/consumer.js")
+        .output()
+        .unwrap());
+    fs::remove_file(target.join("generated/floe-helpers.js")).unwrap();
+    fs::remove_file(target.join("generated/floe-helpers.d.ts")).unwrap();
+    ok(Command::new("node")
+        .current_dir(cwd)
+        .args([
+            "--input-type=module",
+            "-e",
+            "import {twice} from '@acme/users'; if (twice(3) !== 6) throw Error('root');",
+        ])
+        .output()
+        .unwrap());
+}
+#[test]
+fn setup_refuses_conflicts_and_build_preserves_unowned_files() {
+    let dir = package();
+    let root = dir.path();
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("package.json")).unwrap()).unwrap();
+    manifest["exports"]["./helpers"] = serde_json::json!("./mine.js");
+    let before = serde_json::to_string(&manifest).unwrap();
+    fs::write(root.join("package.json"), &before).unwrap();
+    assert!(!floe(root, &["config", "helpers"]).status.success());
+    assert_eq!(
+        before,
+        fs::read_to_string(root.join("package.json")).unwrap()
+    );
+    manifest["exports"]
+        .as_object_mut()
+        .unwrap()
+        .remove("./helpers");
+    fs::write(
+        root.join("package.json"),
+        serde_json::to_string(&manifest).unwrap(),
+    )
+    .unwrap();
+    ok(floe(root, &["config", "helpers"]));
+    fs::create_dir_all(root.join("generated")).unwrap();
+    fs::write(root.join("generated/floe-helpers.js"), "mine").unwrap();
+    assert!(!floe(root, &["build"]).status.success());
+    assert_eq!(
+        fs::read_to_string(root.join("generated/floe-helpers.js")).unwrap(),
+        "mine"
+    );
+    assert!(!root.join("generated/index.js").exists());
+}
+
+#[test]
+fn helper_configuration_diagnostics_and_no_write_isolation() {
+    let dir = package();
+    let root = dir.path();
+    ok(floe(root, &["config", "helpers"]));
+    let before = fs::read(root.join("package.json")).unwrap();
+    ok(floe(root, &["check"]));
+    ok(floe(root, &["build", "--module-json", "src/index.fl"]));
+    assert!(!root.join("generated").exists());
+    ok(floe(root, &["build", "--emit", "ts"]));
+    assert!(!root.join("generated/floe-helpers.js").exists());
+    assert_eq!(before, fs::read(root.join("package.json")).unwrap());
+    let mut manifest: serde_json::Value = serde_json::from_slice(&before).unwrap();
+    manifest["floe"]["outDir"] = serde_json::json!("elsewhere");
+    fs::write(
+        root.join("package.json"),
+        serde_json::to_string(&manifest).unwrap(),
+    )
+    .unwrap();
+    let output = floe(root, &["doctor"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("missing or stale ./helpers"));
+    manifest["floe"]["emitHelpers"] = serde_json::json!(false);
+    fs::write(
+        root.join("package.json"),
+        serde_json::to_string(&manifest).unwrap(),
+    )
+    .unwrap();
+    let output = floe(root, &["doctor"]);
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("stale ./helpers export after disabling")
+    );
+    manifest["floe"]["emitHelpers"] = serde_json::json!("true");
+    fs::write(
+        root.join("package.json"),
+        serde_json::to_string(&manifest).unwrap(),
+    )
+    .unwrap();
+    assert!(!floe(root, &["build"]).status.success());
+}
+
+#[test]
+fn setup_preserves_conditions_and_refuses_legacy_export_shapes() {
+    let dir = package();
+    let root = dir.path();
+    let before = fs::read_to_string(root.join("package.json"))
+        .unwrap()
+        .replace(
+            "\"types\":\"./generated/index.d.ts\"",
+            "\"floe\":\"./src/index.fl\",\"types\":\"./generated/index.d.ts\"",
+        );
+    fs::write(root.join("package.json"), &before).unwrap();
+    ok(floe(root, &["config", "helpers"]));
+    let after = fs::read_to_string(root.join("package.json")).unwrap();
+    assert!(
+        after.find("\"floe\": \"./src").unwrap()
+            < after.find("\"types\": \"./generated/index").unwrap()
+    );
+    for exports in [
+        serde_json::Value::Null,
+        serde_json::json!("./index.js"),
+        serde_json::json!({"import":"./index.js"}),
+    ] {
+        let mut manifest: serde_json::Value = serde_json::from_str(&before).unwrap();
+        if exports.is_null() {
+            manifest.as_object_mut().unwrap().remove("exports");
+        } else {
+            manifest["exports"] = exports;
+        }
+        let text = serde_json::to_string(&manifest).unwrap();
+        fs::write(root.join("package.json"), &text).unwrap();
+        assert!(!floe(root, &["config", "helpers"]).status.success());
+        assert_eq!(text, fs::read_to_string(root.join("package.json")).unwrap());
+    }
+}
+
+#[test]
+fn source_named_like_helper_is_rejected_without_replacing_previous_output() {
+    let dir = package();
+    let root = dir.path();
+    ok(floe(root, &["config", "helpers"]));
+    ok(floe(root, &["build"]));
+    let old = fs::read(root.join("generated/floe-helpers.js")).unwrap();
+    fs::write(
+        root.join("src/floe-helpers.fl"),
+        "export let collision = 1\n",
+    )
+    .unwrap();
+    let output = floe(root, &["build"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("helper output collision"));
+    assert_eq!(
+        old,
+        fs::read(root.join("generated/floe-helpers.js")).unwrap()
+    );
+}

@@ -27,6 +27,77 @@ Package paths must stay inside the package and cannot contain `..`. The configur
 
 Only a directly declared local `rootDir` selects sources. Shared configs still supply type information and aliases. TypeScript’s `outDir` and `noEmit` apply to `tsc` only. Restart watch to change the selected source, output or emit mode. Use `floe doctor` to inspect these choices without writing files.
 
+## Generated interop helpers
+
+Helpers are opt-in compiler output, not an installed runtime package. Set
+`"floe": { "emit": "js", "outDir": "dist", "emitHelpers": true }` to emit
+`dist/floe-helpers.js` and `dist/floe-helpers.d.ts` from build and watch.
+`emitHelpers` defaults to `false` and must be a boolean. TypeScript-only output,
+check and bundler no-write requests do not emit helpers. Builds never edit the
+source manifest. Output ownership protects existing files and preserves the last
+successful build on failure; disabling helpers removes only owned helper files
+on the next successful build. Unchanged helpers retain their timestamps.
+
+For an ESM library with an existing subpath exports map, run:
+
+```sh
+floe config helpers --dry-run
+floe config helpers
+floe build
+```
+
+Setup enables JS helpers and adds only `./helpers`, using the configured output
+directory. It preserves root exports (including condition order and `floe`),
+other subpaths and `files` rules. An occupied subpath, legacy export shape or
+uncertain packaging rule requires a manual edit instead; no restrictive exports
+map is introduced into a legacy package. Include the output directory in `files`
+when using an allowlist, and verify both artifacts with `npm pack --dry-run`.
+For example:
+
+```json
+{
+  "type": "module",
+  "floe": { "emit": "js", "outDir": "dist", "emitHelpers": true },
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./helpers": { "types": "./dist/floe-helpers.d.ts", "import": "./dist/floe-helpers.js" }
+  },
+  "files": ["dist"]
+}
+```
+
+Helpers are never re-exported from the main entry. `floe doctor` warns about
+missing/stale mappings, including after changing `outDir` or disabling helpers.
+Update exports manually when changing output directories. Apps without a package
+API can skip setup and import `./dist/floe-helpers.js` directly.
+
+Replace one TypeScript implementation at a time, keeping its callers typed:
+
+```ts
+import { loadUser } from "@acme/users";
+import { matchResult, unwrapOr, matchTag } from "@acme/users/helpers";
+// Or: import { matchResult, unwrapOr } from "./dist/floe-helpers.js";
+
+const name = matchResult(await loadUser(id), {
+  Ok: user => unwrapOr(user.nickname, user.name),
+  Err: error => describeError(error),
+});
+const label = matchTag(state, {
+  Loading: () => "Loading…",
+  Ready: ready => ready.user.name,
+  Failed: failed => describeError(failed.error),
+});
+```
+
+`isOk`, `isErr` and `matchResult` use Result's `ok` discriminator and infer payloads.
+`isSome`, `isNone`, `matchOption(value, { Some, None })` and `unwrapOr` treat null
+and undefined as absent, preserving `false`, `0` and `""`. Do not use Option
+helpers to interpret `Settable`: use explicit `=== null` and `=== undefined`
+checks to preserve its distinct states. `isTag(value, tag)` narrows tagged unions;
+`matchTag` requires every `__tag` handler and passes the variant itself, including
+named, positional and empty variants. Adding a variant makes missing handlers a
+TypeScript error. These functions consume already-typed values, not arbitrary JSON.
+
 ## Runtime environments
 
 Use `floe.config.fl` or `floe.jsonc` for optional runtime configuration. If both exist in the same directory, Floe uses `floe.config.fl` and warns that it ignored `floe.jsonc`. An invalid native file still fails validation. Run `floe env` to check which file was selected. Floe does not load `floe.json` or `floe.config.ts`.

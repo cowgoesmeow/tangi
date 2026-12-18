@@ -1128,6 +1128,33 @@ fields; named environments merge by name. Switching inherited `runtime`/`environ
 shapes conflicts. Cycles are errors. No config means unchanged legacy behavior.
 This is not a guarantee of transitive import-chain or bundle safety.
 
+## Generated TypeScript interop helpers
+
+Opt in with package.json `"floe":{"emit":"js","outDir":"dist","emitHelpers":true}`.
+Build/watch emit tree-shakeable ESM `dist/floe-helpers.js` and matching `.d.ts`;
+default false, TS-only and no-write modes unchanged. No installed helper package,
+implicit app imports or main-entry helper exports. Ownership/cache protect collisions,
+preserve previous output on failure and remove only owned helpers after opt-out.
+`floe config helpers --dry-run` previews; `floe config helpers` enables JS helpers
+and adds `exports["./helpers"]={"types":"./dist/floe-helpers.d.ts","import":"./dist/floe-helpers.js"}`
+using configured outDir. Existing root/condition order/subpaths/files stay intact.
+Legacy exports, occupied paths and uncertain files rules require a manual edit.
+Build/watch never edit package.json. Include output in files; pack both artifacts.
+Doctor warns about missing/stale mappings after opt-out or outDir changes.
+
+Replace one TS function with Floe, then keep the existing strict TS callers:
+`import { loadUser } from "@acme/users";`
+`import { matchResult, unwrapOr } from "@acme/users/helpers";`
+`const name = matchResult(await loadUser(id), {Ok: u => unwrapOr(u.nickname, u.name), Err: e => describeError(e)});`
+Apps can import `./dist/floe-helpers.js` directly without package exports/setup.
+Result: isOk/isErr narrow; matchResult infers value/error handlers using ok.
+Option: isSome/isNone/matchOption(value,{Some,None})/unwrapOr treat null and undefined
+as absent, preserving false, 0 and "". Settable stays distinct: check null and
+undefined explicitly instead of applying Option helpers.
+Tagged unions: isTag(value,tag); exhaustive matchTag(value,{Variant: v => ...})
+passes the narrowed variant itself, supporting named/positional/empty layouts.
+New variants require new handlers at typecheck time. No arbitrary-JSON validation.
+
 ## CLI Commands
 
 Pin the fork CLI with `mise use github:cowgoesmeow/floe-releases@0.6.0-privfloe.1` (published example). Verify with `mise exec -- floe --version`. Use Linux x64/ARM64 glibc or Windows x64.
