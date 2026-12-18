@@ -28,6 +28,74 @@ fn success(output: &Output) {
 }
 
 #[test]
+fn explicit_candidate_runs_with_the_original_still_present() {
+    let original = "export function value(): number { return 42; }";
+    let root = fixture(original);
+    let dir = root.path();
+    success(&cli(dir, &["migrate", "input.ts"]));
+    // Distinguish the two implementations without touching the original.
+    std::fs::write(
+        dir.join("input.fl"),
+        "export let value() -> number = { 43 }",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.fl"),
+        "import { value } from \"./input.fl\"\nexport let answer = value()",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("consumer.test.fl"),
+        "import { answer } from \"./main\"\ntest \"candidate\" { assert answer == 43 }",
+    )
+    .unwrap();
+    for host in ["node", "bun"] {
+        success(&cli(dir, &["test", "consumer.test.fl", "--host", host]));
+    }
+    let build = || {
+        cli(
+            dir,
+            &["build", "main.fl", "--emit", "js", "--out-dir", "lib"],
+        )
+    };
+    success(&build());
+    success(
+        &Command::new("node")
+            .current_dir(dir)
+            .args([
+                "--input-type=module",
+                "-e",
+                "import {answer} from './lib/main.js'; if (answer !== 43) process.exit(1)",
+            ])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("input.ts")).unwrap(),
+        original
+    );
+    for (imports, reason) in [
+        (
+            "import { value } from \"./input\"",
+            "ambiguous relative module",
+        ),
+        (
+            "import { value } from \"./input.fl\"\nimport \"./input.ts\"",
+            "multiple modules emit",
+        ),
+    ] {
+        std::fs::write(
+            dir.join("main.fl"),
+            format!("{imports}\nexport let answer = value()"),
+        )
+        .unwrap();
+        let out = build();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && error.contains(reason), "{error}");
+    }
+}
+
+#[test]
 fn preview_write_and_runtime_preserve_strings_numbers_and_async() {
     let text = r#"
 export type State = { kind: 'ready'; value: string } | { kind: 'waiting' };

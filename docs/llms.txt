@@ -24,6 +24,7 @@ Pin TypeScript and dependency versions in CI. Only snapshot writes its chosen fi
 Node.js and consumer-installed `typescript` are required; the converter is embedded in the binary.
 The candidate is checked as Floe and its declarations compared with the original in memory before
 any write. Omit `--dry-run` to create a new sibling `.fl`; originals and existing siblings are never replaced.
+While both siblings exist, use `import { lookup } from "./users.fl"` to test or build the candidate. A single JS graph cannot emit both implementations to `users.js`.
 Supported forms include structural aliases/interfaces, explicitly typed functions (including async),
 constants, data objects/arrays, exhaustive returning conditionals and inline discriminated unions.
 Unsupported or lossy constructs fail with source ranges. A single nullable input state
