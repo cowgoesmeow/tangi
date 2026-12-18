@@ -26,7 +26,9 @@ pub(super) struct Options {
 /// Check and test share package discovery; explicit paths remain narrow.
 pub(super) fn discover(project: &Project) -> Result<Vec<PathBuf>> {
     let tests = project.root.join("tests");
-    let include_tests = project.implicit && tests.is_dir()
+    let include_tests = project.implicit
+        && tests.is_dir()
+        && !tests.is_symlink()
         && !tests.join("package.json").is_file();
     let mut files = if project.source.exists() {
         crate::discover_fl_files(&project.source, project.implicit, &mut |_| Ok(()))?
@@ -39,7 +41,11 @@ pub(super) fn discover(project: &Project) -> Result<Vec<PathBuf>> {
     }
     files.sort();
     files.dedup();
-    ensure!(!files.is_empty(), "no .fl files found in {}", project.source.display());
+    ensure!(
+        !files.is_empty(),
+        "no .fl files found in {}",
+        project.source.display()
+    );
     Ok(files)
 }
 
@@ -59,19 +65,34 @@ pub(super) fn run(
     if options.emit_only {
         generated.initialize(&files, options)?;
     }
-    collect_suites(files, inputs.as_deref_mut(), filter, jobs, options, &mut state, &mut generated)?;
+    collect_suites(
+        files,
+        inputs.as_deref_mut(),
+        filter,
+        jobs,
+        options,
+        &mut state,
+        &mut generated,
+    )?;
     flush(&mut state, options)?;
     if let Some(inputs) = inputs {
         for (file, dependencies) in state.dependencies {
             if !state.failed.contains(&file) {
-                inputs.remember(&file, dependencies, None);
+                inputs.remember_test_suite(&file, dependencies);
             }
         }
     }
-    ensure!(state.errors == 0, "{} file(s) tested, {} with failures", state.tested, state.errors);
+    ensure!(
+        state.errors == 0,
+        "{} file(s) tested, {} with failures",
+        state.tested,
+        state.errors
+    );
     if state.selected == 0 {
-        ensure!(options.environment.is_none() && filter.is_none(),
-            "selected suite never ran: no applicable test cases");
+        ensure!(
+            options.environment.is_none() && filter.is_none(),
+            "selected suite never ran: no applicable test cases"
+        );
         if !options.emit_only {
             println!("no test blocks found");
             return Ok(());
@@ -96,12 +117,25 @@ struct Run {
 }
 
 fn collect_suites(
-    files: Vec<PathBuf>, mut inputs: Option<&mut crate::watch::Inputs>,
-    filter: Option<&str>, jobs: usize, options: &Options,
-    state: &mut Run, generated: &mut Generated,
+    files: Vec<PathBuf>,
+    mut inputs: Option<&mut crate::watch::Inputs>,
+    filter: Option<&str>,
+    jobs: usize,
+    options: &Options,
+    state: &mut Run,
+    generated: &mut Generated,
 ) -> Result<()> {
     for file in files {
-        if inputs.as_deref().is_some_and(|inputs| inputs.checked(&file)) {
+        if inputs
+            .as_deref()
+            .is_some_and(|inputs| inputs.checked(&file))
+        {
+            if inputs
+                .as_deref()
+                .is_some_and(|inputs| inputs.selected_test_suite(&file))
+            {
+                state.selected += 1;
+            }
             continue;
         }
         if floe_core::environment::is_config_file(&file) {
@@ -121,7 +155,9 @@ fn collect_suites(
         }
         let file = file.canonicalize()?;
         let config = Config::load(&file).map_err(anyhow::Error::msg)?;
-        let mut targets = selected_targets(config.as_ref(), &file, options)?.into_iter().peekable();
+        let mut targets = selected_targets(config.as_ref(), &file, options)?
+            .into_iter()
+            .peekable();
         let mut original = Some((source, program));
         while let Some(environment) = targets.next() {
             state.selected += 1;
@@ -130,9 +166,20 @@ fn collect_suites(
             let (source, program) = if targets.peek().is_none() {
                 original.take().context("missing final suite input")?
             } else {
-                original.as_ref().context("missing shared suite input")?.clone()
+                original
+                    .as_ref()
+                    .context("missing shared suite input")?
+                    .clone()
             };
-            match prepare_suite(&file, source, program, &cases, environment, options, inputs.as_deref_mut()) {
+            match prepare_suite(
+                &file,
+                source,
+                program,
+                &cases,
+                environment,
+                options,
+                inputs.as_deref_mut(),
+            ) {
                 Ok(Some(suite)) if options.emit_only => generated.insert(suite)?,
                 Ok(Some(suite)) => {
                     state.pending.push(suite);
@@ -161,23 +208,40 @@ fn host(runtime: Runtime, options: &Options) -> Result<&str> {
         Runtime::Browser => "browser",
         Runtime::Worker => "worker",
     };
-    ensure!(options.host.as_deref().is_none_or(|host| host == required),
-        "--host is incompatible with configured runtime {}; required host {required}", runtime.as_str());
+    ensure!(
+        options.host.as_deref().is_none_or(|host| host == required),
+        "--host is incompatible with configured runtime {}; required host {required}",
+        runtime.as_str()
+    );
     Ok(required)
 }
 
 fn selected_targets<'a>(
-    config: Option<&'a Config>, file: &Path, options: &Options,
+    config: Option<&'a Config>,
+    file: &Path,
+    options: &Options,
 ) -> Result<Vec<Option<&'a Environment>>> {
     if let Some(name) = &options.environment {
-        ensure!(config.is_some_and(|config| config.environments.iter().any(|env| env.name == *name)),
-            "unknown configured environment {name:?}");
+        ensure!(
+            config.is_some_and(|config| config.environments.iter().any(|env| env.name == *name)),
+            "unknown configured environment {name:?}"
+        );
     }
     let mut targets: Vec<_> = match config {
-        Some(config) => config.select(file).map_err(anyhow::Error::msg)?.into_iter().map(Some).collect(),
+        Some(config) => config
+            .select(file)
+            .map_err(anyhow::Error::msg)?
+            .into_iter()
+            .map(Some)
+            .collect(),
         None => vec![None],
     };
-    targets.retain(|env| options.environment.as_deref().is_none_or(|name| name == env.map_or("es", |env| env.name.as_str())));
+    targets.retain(|env| {
+        options
+            .environment
+            .as_deref()
+            .is_none_or(|name| name == env.map_or("es", |env| env.name.as_str()))
+    });
     Ok(targets)
 }
 
@@ -185,7 +249,11 @@ fn parse_suite(file: &Path, source: &str, filter: Option<&str>) -> Option<(Progr
     let mut program = match Parser::new(source).parse_program() {
         Ok(program) => program,
         Err(errors) => {
-            report_diagnostics(&file.to_string_lossy(), source, &diagnostic::from_parse_errors(&errors));
+            report_diagnostics(
+                &file.to_string_lossy(),
+                source,
+                &diagnostic::from_parse_errors(&errors),
+            );
             return None;
         }
     };
@@ -202,7 +270,13 @@ fn parse_suite(file: &Path, source: &str, filter: Option<&str>) -> Option<(Progr
                     Some(json!({"byte": span.start, "line": line, "column": column}))
                 } else { None }
             }).collect();
-            Some(json!({"name": test.name, "line": line, "column": column, "assertions": assertions}))
+            let statements: Vec<_> = test.body.iter().filter_map(|statement| {
+                if let floe_core::parser::ast::TestStatement::Expr(expr) = statement {
+                    let (line, column) = source_location(source, expr.span.start);
+                    Some(json!({"byte": expr.span.start, "line": line, "column": column}))
+                } else { None }
+            }).collect();
+            Some(json!({"name": test.name, "line": line, "column": column, "assertions": assertions, "statements": statements}))
         }
         _ => None,
     }).collect();
@@ -210,8 +284,12 @@ fn parse_suite(file: &Path, source: &str, filter: Option<&str>) -> Option<(Progr
 }
 
 fn prepare_suite(
-    file: &Path, source: String, program: Program, cases: &[Value],
-    environment: Option<&Environment>, options: &Options,
+    file: &Path,
+    source: String,
+    program: Program,
+    cases: &[Value],
+    environment: Option<&Environment>,
+    options: &Options,
     mut inputs: Option<&mut crate::watch::Inputs>,
 ) -> Result<Option<Suite>> {
     let root = source_project(file);
@@ -230,25 +308,46 @@ fn prepare_suite(
         inputs.observe(&dependencies)?;
     }
     let direct_typescript = host == "bun" && runtime == Runtime::Es && !options.emit_only;
-    let mut artifacts = emit::test_artifacts(&root, compiled, environment, direct_typescript)?;
     let relative = source_relative_to_cwd(file, &root)?;
+    let directory = if options.emit_only {
+        root.join(".floe/tests")
+            .join(name)
+            .join("suites")
+            .join(relative)
+    } else {
+        root.join(".floe-tests-output")
+    };
+    let mut artifacts =
+        emit::test_artifacts(&root, compiled, environment, direct_typescript, &directory)?;
     let source_name = slash(relative);
     let entry = relative.with_extension("entry.mjs");
     let runner = relative.with_extension("test.mjs");
     let module = if direct_typescript {
         let tsx = relative.with_extension("tsx");
-        if artifacts.contains_key(&tsx) { tsx } else { relative.with_extension("ts") }
+        if artifacts.contains_key(&tsx) {
+            tsx
+        } else {
+            relative.with_extension("ts")
+        }
     } else {
         relative.with_extension("js")
     };
-    let module = module.file_name().context("missing suite filename")?.to_string_lossy();
+    let module = module
+        .file_name()
+        .context("missing suite filename")?
+        .to_string_lossy();
     artifacts.insert(entry.clone(), neutral_entry(&module, &source_name, cases)?);
     if matches!(host, "node" | "bun") {
         artifacts.insert(runner.clone(), native_entry(&entry, host)?);
     }
-    artifacts.insert(PathBuf::from("package.json"), "{\"type\":\"module\"}".into());
+    artifacts.insert(
+        PathBuf::from("package.json"),
+        "{\"type\":\"module\"}".into(),
+    );
     let conditions = environment.map_or_else(
-        || vec!["import".into(), "default".into()], Environment::effective_conditions);
+        || vec!["import".into(), "default".into()],
+        Environment::effective_conditions,
+    );
     let mut descriptor = json!({"id": source_name, "source": source_name, "entry": slash(&entry),
         "cases": cases, "conditions": conditions});
     if matches!(host, "node" | "bun") {
@@ -256,9 +355,20 @@ fn prepare_suite(
     }
     let manifest = json!({"version": 1, "environment": name, "runtime": runtime.as_str(),
         "host": host, "conditions": conditions, "project": root, "suites": [descriptor]});
-    artifacts.insert(PathBuf::from("manifest.json"), serde_json::to_string_pretty(&manifest)?);
-    Ok(Some(Suite { root, file: file.to_owned(), environment: name.into(),
-        host: host.into(), conditions, runner, dependencies: dependencies.into_iter().collect(), artifacts }))
+    artifacts.insert(
+        PathBuf::from("manifest.json"),
+        serde_json::to_string_pretty(&manifest)?,
+    );
+    Ok(Some(Suite {
+        root,
+        file: file.to_owned(),
+        environment: name.into(),
+        host: host.into(),
+        conditions,
+        runner,
+        dependencies: dependencies.into_iter().collect(),
+        artifacts,
+    }))
 }
 
 #[derive(Default)]
@@ -273,16 +383,41 @@ struct GeneratedEnvironment {
 
 impl Generated {
     fn initialize(&mut self, files: &[PathBuf], options: &Options) -> Result<()> {
-        let roots: BTreeSet<_> = files.iter().map(|file| file.canonicalize().map(|file| source_project(&file)))
+        let roots: BTreeSet<_> = files
+            .iter()
+            .map(|file| file.canonicalize().map(|file| source_project(&file)))
             .collect::<std::io::Result<_>>()?;
         for root in roots {
             let config = Config::load(&root).map_err(anyhow::Error::msg)?;
-            for environment in selected_targets(config.as_ref(), &root, options)? {
+            let environments: Vec<_> = match config.as_ref() {
+                Some(config) => config.environments.iter().map(Some).collect(),
+                None => vec![None],
+            };
+            if let Some(name) = options.environment.as_deref() {
+                ensure!(
+                    environments
+                        .iter()
+                        .any(|env| env.is_some_and(|env| env.name == name)),
+                    "unknown configured environment {name:?}"
+                );
+            }
+            for environment in environments.into_iter().filter(|env| {
+                options
+                    .environment
+                    .as_deref()
+                    .is_none_or(|name| env.is_some_and(|env| env.name == name))
+            }) {
                 let runtime = environment.map_or(Runtime::Es, |env| env.runtime);
                 let name = environment.map_or("es", |env| env.name.as_str());
-                self.0.insert((root.clone(), name.into()), GeneratedEnvironment {
-                    runtime, host: host(runtime, options)?.into(), files: BTreeMap::new(), suites: Vec::new(),
-                });
+                self.0.insert(
+                    (root.clone(), name.into()),
+                    GeneratedEnvironment {
+                        runtime,
+                        host: host(runtime, options)?.into(),
+                        files: BTreeMap::new(),
+                        suites: Vec::new(),
+                    },
+                );
             }
         }
         Ok(())
@@ -290,14 +425,24 @@ impl Generated {
 
     fn insert(&mut self, suite: Suite) -> Result<()> {
         let mut manifest: Value = serde_json::from_str(
-            suite.artifacts.get(Path::new("manifest.json")).context("missing generated manifest")?)?;
-        let prefix = PathBuf::from("suites").join(source_relative_to_cwd(&suite.file, &suite.root)?);
-        let output = self.0.get_mut(&(suite.root, suite.environment)).context("missing generated environment")?;
+            suite
+                .artifacts
+                .get(Path::new("manifest.json"))
+                .context("missing generated manifest")?,
+        )?;
+        let prefix =
+            PathBuf::from("suites").join(source_relative_to_cwd(&suite.file, &suite.root)?);
+        let output = self
+            .0
+            .get_mut(&(suite.root, suite.environment))
+            .context("missing generated environment")?;
         for (path, code) in suite.artifacts {
             output.files.insert(prefix.join(path), code);
         }
         let mut descriptor = manifest["suites"][0].take();
-        let entry = descriptor["entry"].as_str().context("missing suite entry")?;
+        let entry = descriptor["entry"]
+            .as_str()
+            .context("missing suite entry")?;
         descriptor["entry"] = json!(slash(&prefix.join(entry)));
         if let Some(runner) = descriptor["runner"].as_str() {
             descriptor["runner"] = json!(slash(&prefix.join(runner)));
@@ -310,11 +455,20 @@ impl Generated {
         for ((root, name), mut output) in self.0 {
             let manifest = json!({"version": 1, "environment": name, "runtime": output.runtime.as_str(),
                 "host": output.host, "project": root, "suites": output.suites});
-            output.files.insert(PathBuf::from("manifest.json"), serde_json::to_string_pretty(&manifest)?);
-            output.files.insert(PathBuf::from("harness.mjs"), include_str!("test_harness.mjs").into());
+            output.files.insert(
+                PathBuf::from("manifest.json"),
+                serde_json::to_string_pretty(&manifest)?,
+            );
+            output.files.insert(
+                PathBuf::from("harness.mjs"),
+                include_str!("test_harness.mjs").into(),
+            );
             let directory = root.join(".floe/tests").join(&name);
             crate::publish::publish(&directory, Path::new(""), output.files)?;
-            println!("generated environment={name}: {} (not executed)", directory.join("manifest.json").display());
+            println!(
+                "generated environment={name}: {} (not executed)",
+                directory.join("manifest.json").display()
+            );
         }
         Ok(())
     }
@@ -357,7 +511,8 @@ export async function register(register) {{
       try {{ await callback(); }}
       catch (error) {{
         const assertion = /assertion failed at byte (\d+)/.exec(error?.message ?? '');
-        const point = assertion && cases[index].assertions.find(point => point.byte === Number(assertion[1]));
+        const point = cases[index].statements.find(point => point.byte === error?.__floe_statement)
+          ?? (assertion && cases[index].assertions.find(point => point.byte === Number(assertion[1])));
         const location = point ? `${{source}}:${{point.line}}:${{point.column}}` : blockLocation;
         throw new Error(`${{location}}: ${{error?.message ?? error}}`, {{ cause: error }});
       }}
@@ -379,7 +534,10 @@ fn native_entry(entry: &Path, host: &str) -> Result<String> {
     } else {
         "bun:test"
     };
-    let name = entry.file_name().context("missing native entry filename")?.to_string_lossy();
+    let name = entry
+        .file_name()
+        .context("missing native entry filename")?
+        .to_string_lossy();
     let prefix = "../".repeat(
         entry
             .parent()
@@ -414,7 +572,8 @@ await register((name, callback, metadata) => test(name, async () => {{
 
 fn flush(state: &mut Run, options: &Options) -> Result<()> {
     let results = std::thread::scope(|scope| {
-        let handles: Vec<_> = state.pending
+        let handles: Vec<_> = state
+            .pending
             .iter()
             .map(|suite| scope.spawn(move || execute(suite, options)))
             .collect();
@@ -428,7 +587,11 @@ fn flush(state: &mut Run, options: &Options) -> Result<()> {
             .collect::<Result<Vec<_>>>()
     })?;
     for (suite, result) in state.pending.drain(..).zip(results) {
-        state.dependencies.entry(suite.file.clone()).or_default().extend(suite.dependencies);
+        state
+            .dependencies
+            .entry(suite.file.clone())
+            .or_default()
+            .extend(suite.dependencies);
         println!(
             "testing {}... environment={} host={}",
             suite.file.display(),
@@ -441,7 +604,9 @@ fn flush(state: &mut Run, options: &Options) -> Result<()> {
                 use std::io::Write;
                 std::io::stdout().write_all(&output.stdout)?;
                 std::io::stderr().write_all(&output.stderr)?;
-                if output.status.success() { continue; }
+                if output.status.success() {
+                    continue;
+                }
             }
             Err(error) => eprintln!("  error: {error:#}"),
         }
@@ -550,7 +715,10 @@ fn execute(suite: &Suite, options: &Options) -> Result<std::process::Output> {
         _ => {
             command = std::process::Command::new("node");
             if options.browser_harness.is_none() {
-                std::fs::write(temp.path().join("harness.mjs"), include_str!("test_harness.mjs"))?;
+                std::fs::write(
+                    temp.path().join("harness.mjs"),
+                    include_str!("test_harness.mjs"),
+                )?;
             }
             let harness = options
                 .browser_harness
@@ -573,22 +741,40 @@ fn execute(suite: &Suite, options: &Options) -> Result<std::process::Output> {
 }
 
 fn validate_results(suite: &Suite, directory: &Path) -> Result<()> {
-    let results: Value = serde_json::from_slice(
-        &std::fs::read(directory.join("results.json"))
-            .context("harness did not report results; selected suite never ran or worker was lost")?,
-    )?;
+    let results: Value =
+        serde_json::from_slice(&std::fs::read(directory.join("results.json")).context(
+            "harness did not report results; selected suite never ran or worker was lost",
+        )?)?;
     let manifest: Value = serde_json::from_str(
-        suite.artifacts.get(Path::new("manifest.json")).context("missing suite manifest")?,
+        suite
+            .artifacts
+            .get(Path::new("manifest.json"))
+            .context("missing suite manifest")?,
     )?;
-    ensure!(results["version"] == 1 && results["environment"] == manifest["environment"],
-        "harness returned results for the wrong environment");
-    let actual = results["results"].as_array().context("missing harness results array")?;
-    let expected = manifest["suites"][0]["cases"].as_array().context("missing suite cases")?;
-    ensure!(actual.len() == expected.len(), "harness omitted selected cases: {}/{}", actual.len(), expected.len());
+    ensure!(
+        results["version"] == 1 && results["environment"] == manifest["environment"],
+        "harness returned results for the wrong environment"
+    );
+    let actual = results["results"]
+        .as_array()
+        .context("missing harness results array")?;
+    let expected = manifest["suites"][0]["cases"]
+        .as_array()
+        .context("missing suite cases")?;
+    ensure!(
+        actual.len() == expected.len(),
+        "harness omitted selected cases: {}/{}",
+        actual.len(),
+        expected.len()
+    );
     for (index, (result, case)) in actual.iter().zip(expected).enumerate() {
-        ensure!(result["id"] == manifest["suites"][0]["id"]
-            && result["index"] == index && result["name"] == case["name"]
-            && result["status"] == "passed", "missing or failed harness result: {result}");
+        ensure!(
+            result["id"] == manifest["suites"][0]["id"]
+                && result["index"] == index
+                && result["name"] == case["name"]
+                && result["status"] == "passed",
+            "missing or failed harness result: {result}"
+        );
     }
     Ok(())
 }

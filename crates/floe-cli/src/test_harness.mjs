@@ -15,9 +15,9 @@ catch {
   try { ({ chromium } = require('@playwright/test')); }
   catch { throw new Error('browser/worker tests require project-provided playwright or @playwright/test; install it in this project, or use --browser-harness'); }
 }
-const workerSource = `onmessage = async ({ data: suites }) => {
-  try { postMessage({ results: await (${runSuites.toString()})(suites) }); }
-  catch (error) { postMessage({ error: error.stack || String(error) }); }
+const workerSource = `onmessage = async ({ data: suites, ports: [report] }) => {
+  try { report.postMessage({ results: await (${runSuites.toString()})(suites) }); }
+  catch (error) { report.postMessage({ error: error.stack || String(error) }); }
 };`;
 const server = createServer(async (request, response) => {
   try {
@@ -38,26 +38,18 @@ try {
   const page = await browser.newPage();
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   const suites = manifest.suites.map(suite => ({ ...suite, entry: '/' + suite.entry.split('/').map(encodeURIComponent).join('/') }));
-  if (manifest.runtime === 'worker') {
-    results = await page.evaluate(async ({ suites }) => {
-      const worker = new Worker('/__floe_worker.mjs', { type: 'module' });
-      try {
-        return await new Promise((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error('worker lost or timed out after 30 seconds')), 30000);
-          worker.onerror = event => { clearTimeout(timer); reject(new Error(event.message)); };
-          worker.onmessage = ({ data }) => {
-            if (!data || (!data.error && !Array.isArray(data.results))) return;
-            clearTimeout(timer);
-            data.error ? reject(new Error(data.error)) : resolve(data.results);
-          };
-          worker.postMessage(suites);
-        });
-      } finally { worker.terminate(); }
-    }, { suites });
-  } else {
-    if (manifest.runtime !== 'browser') throw new Error('browser harness requires browser or worker runtime');
-    results = await page.evaluate(runSuites, suites);
-  }
+  if (!['worker', 'browser'].includes(manifest.runtime)) throw new Error('browser harness requires browser or worker runtime');
+  // Neither page timers nor registration callbacks can interrupt a blocked page.
+  const evaluate = manifest.runtime === 'worker' ? runWorker : runSuites;
+  let deadline;
+  try {
+    results = await Promise.race([
+      page.evaluate(evaluate, suites),
+      new Promise((_, reject) => {
+        deadline = setTimeout(() => reject(new Error(`${manifest.runtime} lost or timed out after 30 seconds`)), 30000);
+      }),
+    ]);
+  } finally { clearTimeout(deadline); }
   let position = 0;
   for (const suite of suites) {
     for (const [index, test] of suite.cases.entries()) {
@@ -77,6 +69,21 @@ try {
   await new Promise(resolve => server.close(resolve));
 }
 
+async function runWorker(suites) {
+  const worker = new Worker('/__floe_worker.mjs', { type: 'module' });
+  const { port1, port2 } = new MessageChannel();
+  try {
+    return await new Promise((resolve, reject) => {
+      worker.onerror = event => reject(new Error(event.message));
+      port1.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data.results);
+      worker.postMessage(suites, [port2]);
+    });
+  } finally {
+    port1.close();
+    worker.terminate();
+  }
+}
+
 async function runSuites(suites) {
   const results = [];
   for (const suite of suites) {
@@ -85,13 +92,12 @@ async function runSuites(suites) {
     await entry.register((name, callback) => callbacks.push({ name, callback }));
     if (callbacks.length !== suite.cases.length) throw new Error(`missing cases for ${suite.id}`);
     for (const [index, { name, callback }] of callbacks.entries()) {
-      let timer;
       try {
-        await Promise.race([callback(), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('test timed out after 30 seconds')), 30000); })]);
+        await callback();
         results.push({ id: suite.id, index, name, status: 'passed' });
       } catch (error) {
         results.push({ id: suite.id, index, name, status: 'failed', error: error.stack || String(error) });
-      } finally { clearTimeout(timer); }
+      }
     }
   }
   return results;

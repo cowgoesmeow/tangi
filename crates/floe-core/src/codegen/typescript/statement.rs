@@ -626,22 +626,23 @@ impl<'a> TypeScriptGenerator<'a> {
                         ExprKind::Binary {
                             left,
                             op:
-                                BinOp::Eq
+                                op @ (BinOp::Eq
                                 | BinOp::NotEq
                                 | BinOp::Lt
                                 | BinOp::Gt
                                 | BinOp::LtEq
-                                | BinOp::GtEq,
+                                | BinOp::GtEq),
                             right,
                         } => {
                             let actual = Self::doc_to_string(&self.emit_expr(left));
                             let expected = Self::doc_to_string(&self.emit_expr(right));
-                            let mut comparison = expr.clone();
-                            if let ExprKind::Binary { left, right, .. } = &mut comparison.kind {
-                                left.kind = ExprKind::Identifier("__floe_actual".into());
-                                right.kind = ExprKind::Identifier("__floe_expected".into());
-                            }
-                            let condition = Self::doc_to_string(&self.emit_expr(&comparison));
+                            let condition = Self::doc_to_string(&self.binary(
+                                *op,
+                                left,
+                                right,
+                                pretty::str("__floe_actual"),
+                                pretty::str("__floe_expected"),
+                            ));
                             format!(
                                 "((__floe_actual, __floe_expected) => {{ if (!({condition})) {{ throw Object.assign(new Error(\"{message}\" + \"; actual=\" + String(__floe_actual) + \"; expected=\" + String(__floe_expected)), {{ actual: __floe_actual, expected: __floe_expected }}); }} }})({actual}, {expected});"
                             )
@@ -659,9 +660,12 @@ impl<'a> TypeScriptGenerator<'a> {
                     inner.push(pretty::line());
                     let expr_doc = self.emit_expr(expr);
                     inner.push(pretty::concat([
-                        pretty::str("await ("),
+                        pretty::str("try { await ("),
                         expr_doc,
-                        pretty::str(");"),
+                        pretty::str(format!(
+                            "); }} catch (cause) {{ throw Object.assign(new Error(String(cause), {{ cause }}), {{ __floe_statement: {} }}); }}",
+                            expr.span.start
+                        )),
                     ]));
                 }
             }

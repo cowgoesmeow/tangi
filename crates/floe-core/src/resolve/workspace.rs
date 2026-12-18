@@ -51,6 +51,64 @@ pub fn resolve_configured(
     })
 }
 
+/// Resolve an opaque runtime export without the native host's extra conditions.
+/// Unlike development lookup, this supports installed packages and never guesses
+/// source files behind a published JavaScript entry.
+pub fn resolve_runtime(
+    base_dir: &Path,
+    specifier: &str,
+    conditions: &[String],
+) -> Result<Option<PathBuf>, String> {
+    if specifier.starts_with(['.', '/', '#'])
+        || specifier.contains([':', '\\'])
+        || specifier
+            .split('/')
+            .any(|part| matches!(part, "" | "." | ".." | "node_modules"))
+    {
+        return Ok(None);
+    }
+    let (name, subpath) = split_specifier(specifier);
+    if !crate::interop::package_exports::is_valid_package_name(name)
+        || crate::interop::packages::is_node_builtin(specifier)
+    {
+        return Ok(None);
+    }
+    let Some(root) = base_dir
+        .ancestors()
+        .map(|dir| dir.join("node_modules").join(name))
+        .find(|path| path.is_dir())
+    else {
+        return Ok(None);
+    };
+    let manifest = crate::interop::package_exports::read_manifest(&root)
+        .ok_or_else(|| format!("{}: unreadable package manifest", root.display()))?;
+    let Some(exports) = manifest.get("exports") else {
+        return Ok(None);
+    };
+    let (entry, capture) = select_subpath_entry(exports, &subpath)
+        .ok_or_else(|| format!("{specifier}: package does not export {subpath}"))?;
+    let target = configured_condition(entry, conditions)
+        .ok_or_else(|| format!("{specifier}: no runtime export matches the checked conditions"))?;
+    let target = capture.map_or_else(
+        || target.to_owned(),
+        |capture| target.replace('*', &capture),
+    );
+    let target = target
+        .strip_prefix("./")
+        .ok_or("expected package-relative runtime export")?;
+    if target.contains('\\')
+        || Path::new(target)
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)) || part.as_os_str() == "node_modules")
+    {
+        return Err(format!("{specifier}: runtime export escapes the package"));
+    }
+    let path = root.join(target);
+    checked_file(&root, &path)?
+        .ok_or_else(|| format!("{specifier}: missing runtime export {target}"))?;
+    Ok(Some(path))
+}
+
 /// Offer concrete public entry points only; wildcards do not identify a file.
 pub fn linked_entries(base_dir: &Path, name: &str) -> Vec<(String, PathBuf)> {
     if !crate::interop::package_exports::is_valid_package_name(name)

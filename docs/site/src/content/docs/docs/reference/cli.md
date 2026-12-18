@@ -293,7 +293,7 @@ A project harness is invoked as `node <harness> <absolute-manifest-path>` from t
 {"version":1,"environment":"client","results":[{"id":"src/math.test.fl","index":0,"name":"addition","status":"passed"}]}
 ```
 
-Use the manifest suite ID and zero-based case index; report every selected case exactly once, in manifest order. Failed cases use `"status":"failed"` and an `"error"` string, and the harness must exit nonzero. A zero exit without complete, matching successful results is also an error. The bundled harness bounds callbacks and worker responses to 30 seconds. Standalone harness execution exits nonzero on failures; emit-only itself does not execute it.
+Use the manifest suite ID and zero-based case index; report every selected case exactly once, in manifest order. Failed cases use `"status":"failed"` and an `"error"` string, and the harness must exit nonzero. A zero exit without complete, matching successful results is also an error. The bundled harness gives registration and execution together 30 seconds per invocation, enforced outside the page. Worker reports use a dedicated message port so application messages cannot complete a test. Standalone harness execution exits nonzero on failures; emit-only itself does not execute it.
 
 ### `floe watch`
 

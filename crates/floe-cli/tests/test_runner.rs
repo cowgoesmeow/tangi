@@ -668,7 +668,7 @@ fn node_async_rejection_preserves_source_and_assertion_values() {
     assert!(!output.status.success(), "{}", text(&output));
     for marker in [
         "async sentinel",
-        "async.test.fl:2:1",
+        "async.test.fl:2:",
         "actual=41",
         "expected=42",
     ] {
@@ -961,15 +961,31 @@ fn early_successful_host_exit_cannot_hide_selected_cases() {
 #[test]
 fn pathless_tests_only_package_does_not_require_a_source_directory() {
     let root = fixture(&[
-        ("package.json", r#"{"type":"module","floe":{"source":"src"}}"#),
-        ("tests/only.test.fl", "test \"tests only\" { assert 42 == 42 }"),
+        (
+            "package.json",
+            r#"{"type":"module","floe":{"source":"src"}}"#,
+        ),
+        (
+            "tests/only.test.fl",
+            "test \"tests only\" { assert 42 == 42 }",
+        ),
     ]);
     let output = Command::new(env!("CARGO_BIN_EXE_floe"))
-        .current_dir(root.path()).arg("test").output().unwrap();
+        .current_dir(root.path())
+        .arg("test")
+        .output()
+        .unwrap();
     assert!(output.status.success(), "{}", text(&output));
-    assert!(text(&output).contains("PASS tests only"), "{}", text(&output));
+    assert!(
+        text(&output).contains("PASS tests only"),
+        "{}",
+        text(&output)
+    );
     let checked = Command::new(env!("CARGO_BIN_EXE_floe"))
-        .current_dir(root.path()).arg("check").output().unwrap();
+        .current_dir(root.path())
+        .arg("check")
+        .output()
+        .unwrap();
     assert!(checked.status.success(), "{}", text(&checked));
 }
 
@@ -978,24 +994,303 @@ fn pathless_discovery_does_not_enter_a_tests_package() {
     let root = fixture(&[
         ("src/main.fl", "test \"package suite\" { assert true }"),
         ("tests/package.json", "{}"),
-        ("tests/foreign.test.fl", "test \"foreign package\" { assert false }"),
+        (
+            "tests/foreign.test.fl",
+            "test \"foreign package\" { assert false }",
+        ),
     ]);
     let output = Command::new(env!("CARGO_BIN_EXE_floe"))
-        .current_dir(root.path()).arg("test").output().unwrap();
+        .current_dir(root.path())
+        .arg("test")
+        .output()
+        .unwrap();
     assert!(output.status.success(), "{}", text(&output));
-    assert!(text(&output).contains("PASS package suite"), "{}", text(&output));
-    assert!(!text(&output).contains("foreign package"), "{}", text(&output));
+    assert!(
+        text(&output).contains("PASS package suite"),
+        "{}",
+        text(&output)
+    );
+    assert!(
+        !text(&output).contains("foreign package"),
+        "{}",
+        text(&output)
+    );
 }
 
 #[test]
 fn host_override_cannot_replace_a_configured_runtime() {
-    for (runtime, host) in [("node", "bun"), ("bun", "node"), ("browser", "node"), ("worker", "bun")] {
+    for (runtime, host) in [
+        ("node", "bun"),
+        ("bun", "node"),
+        ("browser", "node"),
+        ("worker", "bun"),
+    ] {
         let root = fixture(&[
             ("floe.jsonc", &format!(r#"{{"runtime":"{runtime}"}}"#)),
             ("suite.test.fl", "test \"configured host\" { assert true }"),
         ]);
-        let output = command(root.path()).args(["--host", host]).output().unwrap();
+        let output = command(root.path())
+            .args(["--host", host])
+            .output()
+            .unwrap();
         assert!(!output.status.success(), "{}", text(&output));
-        assert!(text(&output).contains("--host is incompatible with configured runtime"), "{}", text(&output));
+        assert!(
+            text(&output).contains("--host is incompatible with configured runtime"),
+            "{}",
+            text(&output)
+        );
     }
+}
+
+#[test]
+fn portable_hosts_use_checked_exports_without_reinterpreting_packages() {
+    let root = fixture(&[
+        (
+            "suite.test.fl",
+            "import trusted { value } from \"./bridge\"\ntest \"portable conditions\" { assert value == 42 }",
+        ),
+        ("bridge.ts", "export { value } from 'conditional-runtime';"),
+        (
+            "node_modules/conditional-runtime/package.json",
+            r#"{"type":"module","exports":{".":{"types":"./index.d.ts","node":"./node.js","bun":"./bun.js","import":"./portable.cjs"}}}"#,
+        ),
+        (
+            "node_modules/conditional-runtime/index.d.ts",
+            "export declare const value: number;",
+        ),
+        (
+            "node_modules/conditional-runtime/node.js",
+            "export const value = 0;",
+        ),
+        (
+            "node_modules/conditional-runtime/bun.js",
+            "export const value = 1;",
+        ),
+        (
+            "node_modules/conditional-runtime/portable.cjs",
+            "exports.value = require('./value.json').value;",
+        ),
+        (
+            "node_modules/conditional-runtime/value.json",
+            "{\"value\":42}",
+        ),
+    ]);
+    for configured in [false, true] {
+        if configured {
+            fs::write(root.path().join("floe.jsonc"), "{\"runtime\":\"es\"}").unwrap();
+        }
+        for host in ["node", "bun"] {
+            let output = command(root.path())
+                .args(["--host", host])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{configured}/{host}: {}",
+                text(&output)
+            );
+            assert!(
+                text(&output).contains("PASS portable conditions"),
+                "{}",
+                text(&output)
+            );
+        }
+    }
+    let output = command(root.path())
+        .args(["--host", "node", "--emit-only"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    let moved = tempfile::tempdir().unwrap();
+    let project = moved.path().join("relocated");
+    fs::rename(root.path(), &project).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(project.join(".floe/tests/es/manifest.json")).unwrap(),
+    )
+    .unwrap();
+    let runner = project
+        .join(".floe/tests/es")
+        .join(manifest["suites"][0]["runner"].as_str().unwrap());
+    let output = Command::new("node")
+        .arg("--test")
+        .arg(runner)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(
+        text(&output).contains("PASS portable conditions"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn emit_initialization_does_not_apply_file_suffix_rules_to_directories() {
+    let root = fixture(&[
+        ("example.client.app/package.json", "{\"type\":\"module\"}"),
+        (
+            "example.client.app/floe.jsonc",
+            r#"{"environments":{"client":"es","server":"es"}}"#,
+        ),
+        (
+            "example.client.app/shared.test.fl",
+            "test \"shared\" { assert true }",
+        ),
+    ]);
+    let project = root.path().join("example.client.app");
+    let output = command(&project).arg("--emit-only").output().unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    for environment in ["client", "server"] {
+        let manifest: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(project.join(format!(".floe/tests/{environment}/manifest.json")))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(manifest["suites"][0]["cases"][0]["name"], "shared");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn implicit_tests_root_does_not_follow_symlinks() {
+    let outside = fixture(&[(
+        "outside.test.fl",
+        "test \"outside package\" { assert false }",
+    )]);
+    fs::remove_file(outside.path().join("package.json")).unwrap();
+    let root = fixture(&[("src/suite.fl", "test \"inside package\" { assert true }")]);
+    std::os::unix::fs::symlink(outside.path(), root.path().join("tests")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root.path())
+        .arg("test")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(
+        text(&output).contains("PASS inside package"),
+        "{}",
+        text(&output)
+    );
+    assert!(
+        !text(&output).contains("outside package"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn explicit_mjs_and_cjs_requests_do_not_select_typescript_siblings() {
+    let root = fixture(&[
+        (
+            "suite.test.fl",
+            "import trusted { value } from \"./bridge\"\ntest \"explicit modules\" { assert value == 42 }",
+        ),
+        (
+            "bridge.ts",
+            "import { value as a } from './value.mjs'; import { value as b } from './other.cjs'; export const value = a + b;",
+        ),
+        ("value.mjs", "export const value = 20;"),
+        ("value.d.mts", "export declare const value: number;"),
+        ("value.ts", "export const value = 0;"),
+        ("other.cjs", "exports.value = 22;"),
+        ("other.d.cts", "export declare const value: number;"),
+        ("other.ts", "export const value = 0;"),
+    ]);
+    for host in ["node", "bun"] {
+        let output = command(root.path())
+            .args(["--host", host])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{host}: {}", text(&output));
+        assert!(
+            text(&output).contains("PASS explicit modules"),
+            "{}",
+            text(&output)
+        );
+    }
+}
+
+#[test]
+fn async_failure_points_to_the_expression_not_the_test_declaration() {
+    let root = fixture(&[
+        (
+            "suite.test.fl",
+            "import trusted { reject } from \"./reject\"\ntest \"statement location\" {\n  assert true\n\n  reject()\n}",
+        ),
+        (
+            "reject.ts",
+            "export async function reject(): Promise<void> { throw new Error('statement sentinel'); }",
+        ),
+    ]);
+    for host in ["node", "bun"] {
+        let output = command(root.path())
+            .args(["--host", host])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{}", text(&output));
+        assert!(
+            text(&output).contains("suite.test.fl:5:3"),
+            "{host}: {}",
+            text(&output)
+        );
+    }
+}
+
+#[test]
+fn filtered_watch_accepts_cached_matches_but_rejects_a_truly_empty_selection() {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc;
+    use std::time::Duration;
+    struct Child(std::process::Child);
+    impl Drop for Child {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let root = fixture(&[
+        ("suite.fl", "test \"selected\" { assert true }"),
+        ("unrelated.fl", "export let value = 1"),
+    ]);
+    let mut child = Child(
+        command(root.path())
+            .args(["--watch", "--filter", "selected"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = child.0.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            if tx.send(line.unwrap()).is_err() {
+                break;
+            }
+        }
+    });
+    let receive_until = |marker: &str| {
+        let mut lines = String::new();
+        loop {
+            let line = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            lines.push_str(&line);
+            lines.push('\n');
+            if line.contains(marker) {
+                return lines;
+            }
+        }
+    };
+    assert!(receive_until("watching ").contains("PASS selected"));
+    fs::write(root.path().join("unrelated.fl"), "export let value = 2").unwrap();
+    let unchanged = receive_until("watch test complete");
+    assert!(!unchanged.contains("watch test failed"), "{unchanged}");
+    assert!(!unchanged.contains("PASS selected"), "{unchanged}");
+    fs::write(
+        root.path().join("suite.fl"),
+        "test \"excluded\" { assert true }",
+    )
+    .unwrap();
+    receive_until("watch test failed");
+    drop(child);
+    reader.join().unwrap();
 }

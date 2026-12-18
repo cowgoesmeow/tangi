@@ -189,6 +189,13 @@ fn source_graph(
                 continue;
             }
             let rel = source_relative_to_cwd(&file, cwd)?;
+            if matches!(requests, Requests::All) {
+                ensure!(
+                    !floe_core::build::package_compiler::is_test_module(&file),
+                    "production module cannot import test-only module {}",
+                    file.display()
+                );
+            }
             output_path(rel, prefix)?;
             let path = if file.extension().is_some_and(|ext| ext == "fl") {
                 let mut path = rel.with_extension("ts");
@@ -261,8 +268,9 @@ pub(super) fn test_artifacts(
     input: CompiledFile,
     environment: Option<&Environment>,
     direct_typescript: bool,
+    directory: &Path,
 ) -> Result<Files> {
-    let graph = source_graph(
+    let mut graph = source_graph(
         cwd,
         vec![input],
         Some(Requests::Runtime),
@@ -270,6 +278,13 @@ pub(super) fn test_artifacts(
         environment,
     )?;
     if direct_typescript {
+        pin_portable_imports(
+            cwd,
+            &mut graph.sources,
+            &graph.originals,
+            environment,
+            directory,
+        )?;
         return Ok(graph.sources);
     }
     let project = match environment {
@@ -307,7 +322,87 @@ pub(super) fn test_artifacts(
             outputs.insert(path, code);
         }
     }
+    pin_portable_imports(cwd, &mut outputs, &graph.originals, environment, directory)?;
     Ok(outputs)
+}
+
+fn pin_portable_imports(
+    cwd: &Path,
+    sources: &mut Files,
+    originals: &BTreeMap<PathBuf, PathBuf>,
+    environment: Option<&Environment>,
+    directory: &Path,
+) -> Result<()> {
+    if environment.is_some_and(|env| env.runtime != Runtime::Es) {
+        return Ok(());
+    }
+    let conditions = environment.map_or_else(
+        || vec!["import".into(), "default".into()],
+        Environment::effective_conditions,
+    );
+    for (path, code) in sources {
+        if !matches!(
+            path.extension().and_then(|ext| ext.to_str()),
+            Some("ts" | "tsx" | "js" | "mjs" | "cjs")
+        ) {
+            continue;
+        }
+        let original = originals
+            .get(path)
+            .or_else(|| originals.get(&path.with_extension("ts")))
+            .or_else(|| originals.get(&path.with_extension("tsx")))
+            .cloned()
+            .unwrap_or_else(|| {
+                ["ts", "tsx"]
+                    .iter()
+                    .map(|ext| cwd.join(path.with_extension(ext)))
+                    .find(|candidate| candidate.is_file())
+                    .unwrap_or_else(|| cwd.join(path))
+            });
+        let base = original
+            .parent()
+            .context("missing original module directory")?;
+        let output = directory.join(path);
+        let from = output
+            .parent()
+            .context("missing generated module directory")?;
+        rewrite(&original, code, Requests::Runtime, |name| {
+            let target = floe_core::resolve::workspace::resolve_runtime(base, name, &conditions)
+                .map_err(anyhow::Error::msg)?;
+            target
+                .map(|target| relative_request(from, &target))
+                .transpose()
+        })?;
+    }
+    Ok(())
+}
+
+fn relative_request(from: &Path, target: &Path) -> Result<String> {
+    let common = from
+        .components()
+        .zip(target.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    ensure!(
+        common > 0,
+        "runtime package and test graph must share a filesystem root"
+    );
+    let mut relative = PathBuf::new();
+    for _ in from.components().skip(common) {
+        relative.push("..");
+    }
+    relative.extend(target.components().skip(common));
+    let path = relative
+        .to_string_lossy()
+        .replace('\\', "/")
+        .replace('%', "%25")
+        .replace('#', "%23")
+        .replace('?', "%3F");
+    Ok(if path.starts_with('.') {
+        path
+    } else {
+        format!("./{path}")
+    })
 }
 
 pub(super) fn artifacts(
@@ -583,6 +678,19 @@ pub(super) fn deployment_target(
     pending: &mut BTreeSet<PathBuf>,
 ) -> Result<Option<String>> {
     if !name.starts_with("./") && !name.starts_with("../") {
+        return Ok(None);
+    }
+    if name.ends_with(".mjs") || name.ends_with(".cjs") {
+        let target = file
+            .parent()
+            .context("missing module directory")?
+            .join(name);
+        ensure!(
+            target.is_file(),
+            "{}: unresolved relative module {name}",
+            file.display()
+        );
+        pending.insert(target.canonicalize()?);
         return Ok(None);
     }
     let stem = [".fl", ".tsx", ".ts", ".js", ".mjs", ".cjs"]

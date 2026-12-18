@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
 
+use floe_core::build::package_compiler::is_test_module;
 use floe_core::build::{CompiledFile, PackageCompiler};
 use floe_core::diagnostic;
 use floe_core::find_project_dir;
@@ -281,9 +282,18 @@ fn main() -> Result<()> {
             emit_only,
             browser_harness,
             host,
-        } => cmd_test(path, filter, watch, usize::from(jobs), test_runner::Options {
-            environment, emit_only, browser_harness, host,
-        }),
+        } => cmd_test(
+            path,
+            filter,
+            watch,
+            usize::from(jobs),
+            test_runner::Options {
+                environment,
+                emit_only,
+                browser_harness,
+                host,
+            },
+        ),
         Command::Fmt { path, check } => match path {
             Some(path) => cmd_fmt(&path, false, check),
             None => cmd_fmt(&Project::load()?.source, true, check),
@@ -412,6 +422,11 @@ fn module_result(
     }
     let root = current_working_dir()?;
     let path = path.canonicalize()?;
+    anyhow::ensure!(
+        !is_test_module(&path),
+        "cannot build test-only module {}",
+        path.display()
+    );
     // A module request is read-only. Vite may load sibling sources but not
     // arbitrary files outside the app or its declared workspace members.
     if !path.starts_with(&root) {
@@ -474,6 +489,11 @@ fn module_result(
 }
 
 fn cmd_build_file_stdout(path: &Path) -> Result<()> {
+    anyhow::ensure!(
+        !is_test_module(path),
+        "cannot build test-only module {}",
+        path.display()
+    );
     if floe_core::environment::is_config_file(path) {
         return validate_config_file(path);
     }
@@ -510,6 +530,11 @@ fn cmd_build_stdin() -> Result<()> {
 
     let filename = std::env::var("FLOE_FILENAME").unwrap_or_else(|_| "<stdin>".to_string());
     let file_path = Path::new(&filename);
+    anyhow::ensure!(
+        !is_test_module(file_path),
+        "cannot build test-only module {}",
+        file_path.display()
+    );
 
     if floe_core::environment::is_config_file(file_path) {
         env::warn_if_shadowed(file_path);
@@ -534,11 +559,7 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
     })?;
     let files: Vec<_> = files
         .into_iter()
-        .filter(|file| {
-            !file
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().contains(".test."))
-        })
+        .filter(|file| !is_test_module(file))
         .collect();
     if project.implicit && files.is_empty() && inputs.is_none() {
         bail!("no .fl files found in {}", path.display());
@@ -908,13 +929,26 @@ fn collect_fl_files(
 }
 
 fn cmd_test(
-    path: Option<PathBuf>, filter: Option<String>, watch: bool, jobs: usize,
+    path: Option<PathBuf>,
+    filter: Option<String>,
+    watch: bool,
+    jobs: usize,
     options: test_runner::Options,
 ) -> Result<()> {
     let project = Project::resolve(path, None, None)?;
     if watch {
-        anyhow::ensure!(!options.emit_only, "--watch cannot be combined with --emit-only");
-        watch::run(&project, &watch::Mode::Test { filter, jobs, options })
+        anyhow::ensure!(
+            !options.emit_only,
+            "--watch cannot be combined with --emit-only"
+        );
+        watch::run(
+            &project,
+            &watch::Mode::Test {
+                filter,
+                jobs,
+                options,
+            },
+        )
     } else {
         test_runner::run(&project, None, filter.as_deref(), jobs, &options)
     }
