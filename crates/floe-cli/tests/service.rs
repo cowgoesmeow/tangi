@@ -101,6 +101,68 @@ fn service_rechecks_changed_inputs_and_falls_back_after_shutdown() {
     assert_eq!(fs::read(root.join(".floe/main.ts")).unwrap(), output);
 }
 
+#[test]
+fn service_rediscovers_nearer_ambient_tsconfig_on_addition_and_removal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ancestor = tmp.path();
+    let root = ancestor.join("package");
+    fs::create_dir_all(root.join("node_modules")).unwrap();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::write(
+        ancestor.join("tsconfig.json"),
+        r#"{"compilerOptions":{"lib":["es2022","dom"],"types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.fl"),
+        "export let title() -> string = { document.title }\n",
+    )
+    .unwrap();
+    let cli = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_floe"));
+        cmd.current_dir(&root).env_remove("FLOE_SERVICE");
+        cmd
+    };
+    let mut server = Server(
+        cli()
+            .arg("serve")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let line = BufReader::new(server.0.stdout.take().unwrap())
+        .lines()
+        .next()
+        .unwrap()
+        .unwrap();
+    let token = line.strip_prefix("FLOE_SERVICE=").unwrap();
+    let run = |endpoint: &str| {
+        cli()
+            .env("FLOE_SERVICE", endpoint)
+            .args(["check", "main.fl"])
+            .output()
+            .unwrap()
+    };
+    for (revision, succeeds) in [(0, true), (1, false), (2, true)] {
+        match revision {
+            1 => fs::write(
+                root.join("tsconfig.json"),
+                r#"{"compilerOptions":{"lib":["es2022"],"types":[]}}"#,
+            )
+            .unwrap(),
+            2 => fs::remove_file(root.join("tsconfig.json")).unwrap(),
+            _ => {}
+        }
+        let warm = run(token);
+        let standalone = run("");
+        assert_eq!(warm.status.success(), succeeds, "{warm:?}");
+        assert_eq!(warm.status.code(), standalone.status.code());
+        assert_eq!(warm.stdout, standalone.stdout);
+        assert_eq!(warm.stderr, standalone.stderr);
+    }
+}
+
 // A different local build may have the same version and know the token.
 fn reject_other_build(root: &std::path::Path, token: &str) {
     use std::io::{Read, Write};
