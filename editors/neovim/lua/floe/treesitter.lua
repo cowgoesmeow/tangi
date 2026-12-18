@@ -48,6 +48,15 @@ end
 function M.update()
   local source = install_info.url
   local target = vim.fn.stdpath("data") .. "/site/parser/floe.so"
+  if vim.fn.has("win32") == 1 then
+    error("Build src/parser.c as a shared library and install parser/floe.dll on your runtime path")
+  end
+  local directory = vim.fn.fnamemodify(target, ":h")
+  if vim.fn.isdirectory(directory) == 0 then
+    vim.fn.mkdir(directory, "p")
+    -- Refresh Neovim's cache of existing runtime directories on first install.
+    vim.o.runtimepath = vim.o.runtimepath
+  end
   local candidates = vim.api.nvim_get_runtime_file("parser/floe.*", true)
   local uv = vim.uv or vim.loop
   local function canonical(path)
@@ -71,10 +80,6 @@ function M.update()
     error("Floe parser destination is not on runtimepath: " .. destination_runtime
       .. ". Add it to runtimepath before retrying :FloeUpdateParser")
   end
-  if vim.fn.has("win32") == 1 then
-    error("Build src/parser.c as a shared library and install parser/floe.dll on your runtime path")
-  end
-  vim.fn.mkdir(vim.fn.fnamemodify(target, ":h"), "p")
   local temporary = target .. ".tmp-" .. vim.fn.getpid()
   local output = vim.fn.system({ "cc", "-shared", "-fPIC", "-I", source .. "/src",
     "-o", temporary, source .. "/src/parser.c" })

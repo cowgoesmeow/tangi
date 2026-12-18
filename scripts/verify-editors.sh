@@ -10,9 +10,10 @@ export XDG_CONFIG_HOME="$fixture/config" XDG_DATA_HOME="$fixture/data" XDG_STATE
 export FLOE_EDITOR_ROOT="$PWD" FLOE_EDITOR_FIXTURE="$fixture"
 export FLOE_EDITOR_BINARY="${1:-$PWD/target/ci/floe}"
 parser="$XDG_DATA_HOME/nvim/site/parser/floe.so"
-mkdir -p "$(dirname "$parser")" "$fixture/editors/tree-sitter-floe" "$XDG_CONFIG_HOME/nvim"
+mkdir -p "$fixture/editors/tree-sitter-floe" "$XDG_CONFIG_HOME/nvim"
 cp -a editors/neovim "$fixture/editors/"
 cp -a editors/tree-sitter-floe/src "$fixture/editors/tree-sitter-floe/"
+nvim --headless -u NONE -i NONE -n -l scripts/verify-editors.lua first
 source="$fixture/editors/tree-sitter-floe/src/parser.c"
 cp "$source" "$fixture/current.c"
 # An older grammar that does not recognize collect, with the current ABI.

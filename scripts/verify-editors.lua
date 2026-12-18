@@ -14,7 +14,12 @@ local function check()
   local result = compat.parser()
   assert(result.status == "compatible", vim.inspect(result))
 end
-if arg[1] == "rejected" then
+if arg[1] == "first" then
+  assert(vim.fn.isdirectory(vim.fn.stdpath("data") .. "/site") == 0)
+  assert(compat.parser().status == "absent")
+  vim.cmd("FloeUpdateParser")
+  check()
+elseif arg[1] == "rejected" then
   local before = bytes(target)
   local ok, err = pcall(vim.cmd, "FloeUpdateParser")
   assert(not ok and tostring(err):find("validation failed", 1, true), tostring(err))
