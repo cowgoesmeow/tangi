@@ -155,6 +155,44 @@ For type mismatches, compare the expected type with the type of the highlighted 
 
 With `--watch`, the process stays alive after errors. Editing a known Floe source rechecks that module and its importers, including linked workspace dependencies. Changes to configuration, declarations or module resolution can require a full check. Watch writes neither build artifacts nor the on-disk check cache.
 
+### `floe api`
+
+Capture a package's public declarations before migrating TypeScript to Floe:
+
+```bash
+floe api snapshot --output public-api.json
+floe api check public-api.json
+# Explicit source entry points override package.json exports:
+floe api snapshot --entry .=src/index.ts --entry ./math=src/math.fl
+```
+
+Use `--package path` to select another package. These explicit opt-in commands
+require Node and TypeScript already installed in that package; they never install
+dependencies or execute application JavaScript. They generate declarations in memory
+under strict TypeScript checking, including exact optional properties, and store
+the public export paths and local declaration graph in the snapshot.
+Package exports select `floe`, then `types`, `import`, `default` or `require`.
+Wildcard exports require explicit `--entry` arguments.
+
+Check exits nonzero for removed exports, newly required function inputs,
+incompatible returns or incompatible public types. Compatible additions and
+formatting changes pass. Diagnostics show the export path, symbol and before/after
+types. Public type-only exports are checked in both directions because callers can
+both provide and consume those types. Value exports use TypeScript replacement
+assignability, including strict function parameter checking. This is a type-level
+compatibility check, not a guarantee of runtime behavior; TypeScript's normal
+assignability rules (including `any` and method variance) still apply.
+Type-only re-exports, generic defaults and required type arguments, and exported
+namespace members are part of the checked contract. Package-local global scripts,
+`declare global` and module augmentations are rejected explicitly: their ambient
+declarations cannot safely share one compatibility-checking program.
+Consumer JSX, library and ambient type settings come from `tsconfig.json`; Floe
+JSX sources are checked as virtual TSX. Output directory settings never cause
+declarations to be written outside the in-memory snapshot.
+Commit the baseline and use the same TypeScript version and external dependency
+versions in CI; external dependency declarations are resolved from the consumer.
+Only `snapshot` writes its selected output; `check` never updates the baseline.
+
 ### `floe fmt`
 
 Format `.fl` files in place. Without a path, use the same package source and nested-package boundaries as `floe check`.

@@ -1,3 +1,4 @@
+mod api;
 mod build_cache;
 mod doctor;
 mod emit;
@@ -168,6 +169,9 @@ enum Command {
         #[arg(short, long, default_value_t = default_test_jobs(), value_parser = clap::value_parser!(u16).range(1..=64))]
         jobs: u16,
     },
+    /// Capture and compare public package declarations (explicit opt-in)
+    #[command(subcommand)]
+    Api(api::ApiCommand),
     /// Explain package settings and check integrations and imports without writing
     Doctor {
         /// Verify the built package as an isolated Node and TypeScript consumer
@@ -235,6 +239,7 @@ fn main() -> Result<()> {
                 cmd_check(&project, None, true)
             }
         }
+        Command::Api(command) => command.run(),
         Command::Doctor { package, editors } => {
             if package {
                 doctor::package()
