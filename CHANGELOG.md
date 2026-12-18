@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.10.0-privfloe.1`
+
+- Start `floe serve` and set `FLOE_SERVICE` in a trusted shell to reuse compiler state across checks and builds. Without a service, the CLI still runs standalone.
+- Watch mode can reuse dependent checks when a function body changes without changing the public interface. Changes that cannot be classified safely trigger broader checks.
+- `floe test` batches result writes without sharing state between suites. Failure frames point back to Floe sources in Bun, Node, Chromium and dedicated workers when a mapping is available.
+- `floe migrate` handles more named imports, generic types, discriminated unions and async functions. It rejects ambiguous dependencies and changes to import evaluation rather than silently switching implementations.
+- The language server can rename symbols across files and re-exports, organize imports and update relative imports when files or directories move.
+- Run `bun run bench:migration` to check a staged TypeScript migration or `bun run bench:local --scale` for 500- and 1,000-file builds and edits.
+
 ### Private fork release `0.9.0-privfloe.1`
 
 - `floe check`, `build` and `test` accept `--timings` or `--timings=json`. Phase measurements go to stderr, leaving stdout available for generated code or test results.

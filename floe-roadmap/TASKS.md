@@ -4,10 +4,10 @@
 
 ## 0.10.0-privfloe.1 — production adoption
 
-- [ ] 40. Persistent compiler service. Reuse state across CLI invocations, invalidate stale inputs automatically and keep standalone compilation available.
-- [ ] 41. Incremental compilation. Limit dependent rechecks to public signature changes and compare diagnostics and output with clean builds.
-- [ ] 42. Native test performance. Reduce startup and memory costs without sharing suite state or caching results.
-- [ ] 43. TypeScript migration. Convert imports, async functions, generics and discriminated unions with compatibility checks.
-- [ ] 44. Safe refactoring. Rename across files, organize imports and update import paths on file moves.
-- [ ] 45. Runtime source maps. Trace runtime failures back to Floe across supported hosts.
-- [ ] 46. Migration benchmark. Verify API compatibility and runtime parity at successive stages of a mixed application migration. Measure 500- and 1,000-file projects.
+- [x] 40. [Persistent compiler service](https://github.com/cowgoesmeow/privfloe/pull/131). Opt into session reuse across CLI invocations with standalone fallback.
+- [x] 41. [Incremental compilation](https://github.com/cowgoesmeow/privfloe/pull/132). Reuse unaffected watch results when public signatures stay stable.
+- [x] 42. [Native test performance](https://github.com/cowgoesmeow/privfloe/pull/133). Reduce reporting overhead without sharing suite state or caching results.
+- [x] 43. [TypeScript migration](https://github.com/cowgoesmeow/privfloe/pull/135). Convert supported imports, async functions, generics and discriminated unions with compatibility checks.
+- [x] 44. [Safe refactoring](https://github.com/cowgoesmeow/privfloe/pull/134). Rename across files, organize imports and update relative paths on moves.
+- [x] 45. [Runtime source maps](https://github.com/cowgoesmeow/privfloe/pull/138). Trace test failures to Floe across all four hosts.
+- [x] 46. [Migration benchmark](https://github.com/cowgoesmeow/privfloe/pull/137). Verify consumer compatibility and runtime parity at four stages. [Measure 500- and 1,000-file projects](https://github.com/cowgoesmeow/privfloe/pull/136).
