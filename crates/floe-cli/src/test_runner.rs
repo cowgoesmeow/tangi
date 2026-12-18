@@ -18,6 +18,7 @@ use crate::{
 mod cache;
 pub(crate) mod coverage;
 mod report;
+mod stack;
 use report::Reporting;
 
 #[derive(Default, clap::Args)]
@@ -469,7 +470,11 @@ fn prepare_suite(
         .file_name()
         .context("missing suite filename")?
         .to_string_lossy();
-    artifacts.insert(entry.clone(), neutral_entry(&module, &source_name, cases)?);
+    let stack_mapper = stack::mapper(&artifacts, &entry, &root)?;
+    artifacts.insert(
+        entry.clone(),
+        neutral_entry(&module, &source_name, cases, &stack_mapper)?,
+    );
     if matches!(host, "node" | "bun") {
         artifacts.insert(runner.clone(), native_entry(&entry, host, name)?);
     }
@@ -653,9 +658,15 @@ fn source_location(source: &str, byte: usize) -> (usize, usize) {
     )
 }
 
-fn neutral_entry(module: &str, source: &str, cases: &[Value]) -> Result<String> {
+fn neutral_entry(
+    module: &str,
+    source: &str,
+    cases: &[Value],
+    stack_mapper: &str,
+) -> Result<String> {
     Ok(format!(
-        r#"export const cases = {cases};
+        r#"{stack_mapper}
+export const cases = {cases};
 export const source = {source};
 export async function register(register) {{
   let count = 0;
@@ -669,13 +680,16 @@ export async function register(register) {{
         const assertion = /assertion failed at byte (\d+)/.exec(error?.message ?? '');
         const point = cases[index].statements.find(point => point.byte === error?.__floe_statement)
           ?? (assertion && cases[index].assertions.find(point => point.byte === Number(assertion[1])));
-        const location = point ? `${{source}}:${{point.line}}:${{point.column}}` : blockLocation;
+        const frames = floeFrames(error).filter(frame => frame !== blockLocation);
+        const location = assertion && point ? `${{source}}:${{point.line}}:${{point.column}}`
+          : frames[0] ?? (point ? `${{source}}:${{point.line}}:${{point.column}}` : blockLocation);
         let diff = '';
         if (error && Object.hasOwn(error, 'expected') && Object.hasOwn(error, 'actual')) {{
           const display = value => {{ try {{ return JSON.stringify(value) ?? String(value); }} catch {{ return String(value); }} }};
           diff = `\n- expected: ${{display(error.expected)}}\n+ actual:   ${{display(error.actual)}}`;
         }}
-        throw new Error(`${{location}}: ${{error?.message ?? error}}${{diff}}`, {{ cause: error }});
+        const trace = frames.length ? '\n' + frames.map(frame => '    at ' + frame).join('\n') : '';
+        throw new Error(`${{location}}: ${{error?.message ?? error}}${{diff}}${{trace}}`, {{ cause: error }});
       }}
     }}, {{ index, source, ...cases[index] }});
   }};

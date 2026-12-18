@@ -202,6 +202,12 @@ The compiler refuses to overwrite untracked or manually edited output. If upgrad
 from an older compiler, choose a fresh output directory or move old generated files
 aside first. Generated expression source maps locate diagnostics in Floe source.
 
+Source maps and host stack rendering are separate. Run published JavaScript with
+`node --enable-source-maps` to display original `.fl` expression locations.
+Browser DevTools can consume the emitted maps when source maps are enabled.
+Standalone Bun execution of prebuilt `.js` may still display generated JavaScript
+frames; emitting a map does not force the host to use it.
+
 Repeated builds still check the source and report warnings. If every import
 resolves directly to another Floe file in the build, Floe can reuse unchanged
 output after verifying the compiler, inputs and generated files. JSX, configured
@@ -362,6 +368,13 @@ selected source files, so filtering does not conceal syntax errors.
 Environment selection uses `floe env` rules before choosing a host. Unconfigured/`es` suites default to Bun (`--host node` is available for portable ES). `node` uses `node --test`; `bun` uses `bun test`. Browser suites execute in a real page, worker suites in a dedicated worker. Shared suites run once in every matching environment. `--environment` selects a configured name, never changes file eligibility. Output identifies environment and host separately; missing hosts and missing registrations fail, with no silent substitution.
 
 Each suite/environment graph is isolated. By default Floe runs up to eight graphs concurrently, limited by available CPUs, and prints results in discovery order. Set `--jobs` from 1 to 64; use 1 for suites sharing external resources. Assertions retain expressions, comparison values and source locations. Async callbacks and rejected expression statements fail their case.
+
+Test failures map available frames from the generated suite and its imported Floe
+modules back to original expressions on Node, Bun, Chromium pages and dedicated
+workers, including UTF-16 columns. Assertion failures keep their assertion
+locations. Without a known mapped frame, the failing statement or test block is
+the fallback. Frames absent from the host stack are not reconstructed, and
+foreign or unrelated stack paths are not used to load additional maps.
 
 Bun and Node write the complete report at suite teardown instead of rewriting it after every case. Let the host exit naturally. Calling `process.exit()` before results are complete fails the suite even if the exit code is zero.
 

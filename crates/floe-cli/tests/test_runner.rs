@@ -1619,3 +1619,108 @@ fn serial_suites_observe_earlier_host_changes_to_typed_inputs() {
     assert!(!text(&output).contains("PASS later"), "{}", text(&output));
     clean(root.path());
 }
+
+#[test]
+fn nested_floe_failure_reports_the_throw_expression_on_native_hosts() {
+    let root = stack_fixture();
+    for host in ["node", "bun"] {
+        let output = command(root.path())
+            .args(["--host", host, "--reporter", "json"])
+            .output()
+            .unwrap();
+        assert_mapped_failure(&output);
+    }
+}
+
+fn stack_fixture() -> tempfile::TempDir {
+    fixture(&[
+        (
+            "nested/(helpers)/crash.fl",
+            "export let crash() -> number = {\n    unreachable\n}\n",
+        ),
+        (
+            "nested/caller.fl",
+            "import { crash } from \"./(helpers)/crash\"\nexport let call() -> number = { crash() }\n",
+        ),
+        (
+            "nested/unicode name.fl",
+            "export let crashUnicode() -> number = { /* 𐐀 */ unreachable }\n",
+        ),
+        (
+            "suite.test.fl",
+            "import { call } from \"./nested/caller\"\nimport { crashUnicode } from \"./nested/unicode name\"\ntest \"boom\" { assert call() == 1 }\ntest \"unicode\" { assert crashUnicode() == 1 }\n",
+        ),
+    ])
+}
+
+fn assert_mapped_failure(output: &Output) {
+    assert!(!output.status.success(), "{}", text(output));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON report");
+    let error = report["cases"][0]["error"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing failure: {}", text(output)));
+    assert!(error.contains("nested/(helpers)/crash.fl:2:5"), "{error}");
+    assert!(!error.contains("crash.js:"), "{error}");
+    let unicode = "export let crashUnicode() -> number = { /* 𐐀 */ ";
+    let column = unicode.encode_utf16().count() + 1;
+    let unicode_error = report["cases"][1]["error"]
+        .as_str()
+        .expect("Unicode failure");
+    assert!(
+        unicode_error.contains(&format!("nested/unicode name.fl:1:{column}")),
+        "{unicode_error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires project Playwright and installed Chromium"]
+fn nested_floe_failure_reports_the_throw_expression_in_page_and_worker() {
+    let project = std::env::var("FLOE_PLAYWRIGHT_PROJECT").expect("set FLOE_PLAYWRIGHT_PROJECT");
+    for runtime in ["browser", "worker"] {
+        let root = stack_fixture();
+        fs::write(
+            root.path().join("floe.jsonc"),
+            format!(r#"{{"runtime":"{runtime}"}}"#),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(
+            Path::new(&project).join("node_modules"),
+            root.path().join("node_modules"),
+        )
+        .unwrap();
+        let output = command(root.path())
+            .args(["--reporter", "json"])
+            .output()
+            .unwrap();
+        assert_mapped_failure(&output);
+    }
+}
+
+#[test]
+fn unknown_stack_paths_fall_back_to_the_real_test_statement() {
+    let root = fixture(&[
+        (
+            "suite.test.fl",
+            "import trusted { fail } from \"./foreign\"\ntest \"unknown stack\" {\n    fail()\n}\n",
+        ),
+        (
+            "foreign.ts",
+            "export function fail(): void { const error = new Error('unknown sentinel'); error.stack = 'Error: unknown sentinel\\n    at fake (file:///outside/nested/crash.js:2:5)'; throw error; }\nexport const marker = '//# sourceMappingURL=data:application/json;base64,not-a-map';\n",
+        ),
+    ]);
+    for host in ["node", "bun"] {
+        let output = command(root.path())
+            .args(["--host", host, "--reporter", "json"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{}", text(&output));
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let error = report["cases"][0]["error"].as_str().expect("failure");
+        assert!(error.contains("suite.test.fl:3:5"), "{error}");
+        assert!(
+            !error.contains("crash.fl") && !error.contains("outside"),
+            "{error}"
+        );
+    }
+}
