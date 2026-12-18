@@ -20,10 +20,11 @@ if (process.argv[2] === '--dependencies') {
     const config = ts.readConfigFile(configPath, ts.sys.readFile);
     report(config.error ? [config.error] : []);
     const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, path.dirname(configPath));
-    report(parsed.errors);
+    // Migration supplies explicit roots, independently of the project's include globs.
+    report(parsed.errors.filter(diagnostic => diagnostic.code !== 18003));
     options = parsed.options;
   }
-  const program = ts.createProgram([file], options);
+  const program = ts.createProgram([file], options, ts.createCompilerHost(options, true));
   const source = program.getSourceFile(file);
   const dependencies = new Set();
   const add = literal => {
