@@ -1202,6 +1202,8 @@ New variants require new handlers at typecheck time. No arbitrary-JSON validatio
 Pin the fork CLI with `mise use github:cowgoesmeow/floe-releases@0.8.0-privfloe.1` (published example). Verify with `mise exec -- floe --version`. Use Linux x64/ARM64 glibc or Windows x64.
 
 Upgrade bundler plugins and CLI together. Plugins reuse short-lived compiler processes. Restart the dev server and LSP after upgrading. If editor file watching is unavailable, edit the importer to refresh changed declarations or project inputs.
+
+The LSP cancels queued superseded edits and publishes diagnostics only for the latest accepted buffer. Unrelated buffer edits do not restart in-progress semantic analysis. Reusable TypeScript sessions validate consulted filesystem inputs on each edit even without file watching, including missing declarations, directory discovery and package manifests; changes rebuild the session. Superseded native revisions are released instead of retaining edit history.
 Editor quick fixes can import indexed names, remove unused imports, correct primitive annotations and generate missing match branches. Replace generated `todo` expressions before shipping.
 
 ```bash

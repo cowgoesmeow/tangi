@@ -6,6 +6,7 @@ pub use editor::EditorSymbol;
 mod exports;
 pub use exports::LinkedExports;
 mod globals;
+mod inputs;
 mod projection;
 mod source_graph;
 
@@ -14,7 +15,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use tsrs_api::{Handler, Response, Session, SessionOptions};
-use tsrs_vfs::{bundled, osvfs};
+use tsrs_vfs::{FS, bundled, osvfs};
 
 use crate::environment::{Environment, Runtime};
 
@@ -199,7 +200,7 @@ mod environment_tests {
 
 // TSRS requires an explicit close. Projects and their snapshots can outlive
 // one another, so only the last owner may shut down the underlying session.
-struct SharedSession(Arc<Session>);
+struct SharedSession(Arc<Session>, Arc<inputs::Inputs>);
 
 impl std::ops::Deref for SharedSession {
     type Target = Session;
@@ -276,7 +277,15 @@ impl Project {
         root: &Path,
     ) -> Result<&'a mut Self, String> {
         match slot {
-            Some(project) => Ok(project),
+            Some(project) => {
+                if !project.session.1.unchanged() {
+                    *project = match &project.environment {
+                        Some(environment) => Self::configured(root, environment)?,
+                        None => Self::open(root)?,
+                    };
+                }
+                Ok(project)
+            }
             None => Ok(slot.insert(Self::open(root)?)),
         }
     }
@@ -288,20 +297,21 @@ impl Project {
         // A verbatim Windows prefix would become the host of a file:// URI.
         #[cfg(windows)]
         let root = crate::environment::absolute(&root);
+        let inputs = Arc::new(inputs::Inputs::new(osvfs::fs()));
         let options = SessionOptions::new(
             root.to_str().ok_or("non-UTF8 project root")?.into(),
             root.ancestors()
                 .map(|dir| dir.join("node_modules/typescript/lib"))
                 // TypeScript 7 also ships a launcher-only lib/ directory.
-                .find(|dir| dir.join("lib.es5.d.ts").is_file())
+                .find(|dir| inputs.file_exists(&dir.join("lib.es5.d.ts").to_string_lossy()))
                 .and_then(|dir| dir.into_os_string().into_string().ok())
                 .unwrap_or_else(bundled::lib_path),
-            Arc::new(bundled::wrap_fs(osvfs::fs())),
+            Arc::new(bundled::wrap_fs(inputs.clone())),
             false,
         );
         Ok(Self::in_session(
             root,
-            Arc::new(SharedSession(Session::new(options))),
+            Arc::new(SharedSession(Session::new(options), inputs)),
         ))
     }
 
@@ -507,7 +517,8 @@ impl Project {
                     .project
             }
         };
-        let current = self.current.insert(revision);
+        self.current = Some(revision);
+        let current = self.current.as_ref().unwrap();
         Ok(Snapshot {
             session: &self.session,
             id: current.id,
@@ -832,6 +843,19 @@ mod tests {
             crate::interop::TsType::Primitive("string".into())
         );
         assert!(project.session.snapshot_data(old).is_err());
+        for i in 0..16 {
+            let old = project.current.as_ref().unwrap().id;
+            let (source, expected) = if i % 2 == 0 {
+                (probe, "number")
+            } else {
+                (edit, "string")
+            };
+            assert_eq!(
+                query(&mut project, source),
+                crate::interop::TsType::Primitive(expected.into())
+            );
+            assert!(project.session.snapshot_data(old).is_err());
+        }
         std::fs::write(&sdk, "export const n: boolean = true;").unwrap();
         assert_eq!(
             query(&mut project, probe),

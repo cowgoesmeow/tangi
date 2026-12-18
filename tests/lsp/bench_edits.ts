@@ -31,6 +31,13 @@ const binary = process.argv[2];
 if (!binary) throw new Error("Pass the release floe binary path");
 const root = await mkdtemp(join(tmpdir(), "floe-lsp-edits-"));
 await writeFile(join(root, "package.json"), "{}");
+if (process.env.FLOE_LSP_AMBIENT === "1") {
+  await writeFile(join(root, "tsconfig.json"), JSON.stringify({
+    compilerOptions: { strict: true, target: "es2022", types: [], noEmit: true },
+    files: ["identity.ts"],
+  }));
+  await writeFile(join(root, "identity.ts"), "export function identity(x: number): number { return x; }\n");
+}
 const uri = pathToFileURL(join(root, "main.fl")).href;
 const child = Bun.spawn([binary, "lsp"], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
 let buffer = Buffer.alloc(0);
@@ -72,14 +79,15 @@ try {
   send("initialized", {});
   const functions = Number(process.env.FLOE_LSP_FUNCTIONS ?? 1800);
   const burst = Number(process.env.FLOE_LSP_BURST ?? 16);
-  if (!Number.isSafeInteger(functions) || functions < 1 || !Number.isSafeInteger(burst) || burst < 1) throw new Error("Expected positive function and burst counts");
+  const trials = Number(process.env.FLOE_LSP_TRIALS ?? 5);
+  if (![functions, burst, trials].every(value => Number.isSafeInteger(value) && value >= 1)) throw new Error("Expected positive function, burst and trial counts");
   const source = Array.from({ length: functions }, (_, i) => `export let f${i}(x: number) -> number = { x + ${i} }`).join("\n") + "\n";
   send("textDocument/didOpen", { textDocument: { uri, languageId: "floe", version: 1, text: source } });
   await flush();
   await receive(message => message.method === "textDocument/publishDiagnostics" && message.params?.version === 1);
   const tails: number[] = [];
   let version = 1;
-  for (let trial = 0; trial < 5; trial++) {
+  for (let trial = 0; trial < trials; trial++) {
     let start = performance.now();
     for (let edit = 0; edit < burst; edit++) {
       version++;
@@ -93,7 +101,7 @@ try {
     if (diagnostic.params?.diagnostics?.some(d => d.severity === 1)) throw new Error("Unexpected diagnostics");
   }
   const status = await readFile(`/proc/${child.pid}/status`, "utf8");
-  console.log(JSON.stringify({ binary, sourceBytes: Buffer.byteLength(source), edits: burst * 5, tailMs: tails, maxTailMs: Math.max(...tails), rssKiB: Number(/VmRSS:\s+(\d+)/.exec(status)![1]), peakKiB: Number(/VmHWM:\s+(\d+)/.exec(status)![1]) }));
+  console.log(JSON.stringify({ binary, sourceBytes: Buffer.byteLength(source), edits: burst * trials, tailMs: tails, maxTailMs: Math.max(...tails), rssKiB: Number(/VmRSS:\s+(\d+)/.exec(status)![1]), peakKiB: Number(/VmHWM:\s+(\d+)/.exec(status)![1]) }));
 } finally {
   clearTimeout(timeout);
   child.kill();
