@@ -355,9 +355,7 @@ fn validated_actions(
 ) -> Vec<CodeActionOrCommand> {
     let mut compiler = None;
     let Some((_, baseline)) =
-        FloeLsp::analyse_document(&mut compiler, false, overlays, uri, source, version, || {
-            false
-        })
+        FloeLsp::analyse_document(&mut compiler, overlays, uri, source, version, || false)
     else {
         return Vec::new();
     };
@@ -376,7 +374,6 @@ fn validated_actions(
         };
         FloeLsp::analyse_document(
             &mut compiler,
-            false,
             overlays,
             uri,
             &std::sync::Arc::from(proposed.as_str()),

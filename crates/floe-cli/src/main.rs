@@ -180,21 +180,11 @@ enum Command {
         /// Run only test blocks whose names contain this text
         #[arg(short, long)]
         filter: Option<String>,
+        #[command(flatten)]
+        options: test_runner::Options,
         /// Rerun affected suites when their dependencies change
         #[arg(long)]
         watch: bool,
-        /// Select a configured environment name (does not change file eligibility)
-        #[arg(long)]
-        environment: Option<String>,
-        /// Generate inspectable entries and manifests without running tests
-        #[arg(long)]
-        emit_only: bool,
-        /// Project Node harness receiving a manifest path for browser/worker suites
-        #[arg(long)]
-        browser_harness: Option<PathBuf>,
-        /// Host for portable ES suites (bun or node); never widens checked APIs
-        #[arg(long, value_parser = ["bun", "node"])]
-        host: Option<String>,
         /// Maximum concurrent isolated host processes
         #[arg(short, long, default_value_t = default_test_jobs(), value_parser = clap::value_parser!(u16).range(1..=64))]
         jobs: u16,
@@ -341,24 +331,10 @@ fn run(command: Command) -> Result<()> {
             timings: _,
             path,
             filter,
+            options,
             watch,
             jobs,
-            environment,
-            emit_only,
-            browser_harness,
-            host,
-        } => cmd_test(
-            path,
-            filter,
-            watch,
-            usize::from(jobs),
-            test_runner::Options {
-                environment,
-                emit_only,
-                browser_harness,
-                host,
-            },
-        ),
+        } => cmd_test(path, filter, watch, usize::from(jobs), options),
         Command::Fmt { path, check } => match path {
             Some(path) => cmd_fmt(&path, false, check),
             None => cmd_fmt(&Project::load()?.source, true, check),
@@ -1000,7 +976,11 @@ fn cmd_test(
     jobs: usize,
     options: test_runner::Options,
 ) -> Result<()> {
-    let project = Project::resolve(path, None, None)?;
+    let project = Project::resolve(path, None, None).inspect_err(|error| {
+        if options.reporting.json() {
+            println!("{}", serde_json::json!({"version":1,"success":false,"cases":[],"passed":0,"failed":0,"environment_ms":{},"errors":[],"error":error.to_string()}));
+        }
+    })?;
     if watch {
         anyhow::ensure!(
             !options.emit_only,

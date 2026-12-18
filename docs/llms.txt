@@ -1202,6 +1202,8 @@ New variants require new handlers at typecheck time. No arbitrary-JSON validatio
 Pin the fork CLI with `mise use github:cowgoesmeow/floe-releases@0.8.0-privfloe.1` (published example). Verify with `mise exec -- floe --version`. Use Linux x64/ARM64 glibc or Windows x64.
 
 Upgrade bundler plugins and CLI together. Plugins reuse short-lived compiler processes. Restart the dev server and LSP after upgrading. If editor file watching is unavailable, edit the importer to refresh changed declarations or project inputs.
+
+The LSP cancels queued superseded edits and publishes diagnostics only for the latest accepted buffer. Unrelated buffer edits do not restart in-progress semantic analysis. Reusable TypeScript sessions validate consulted filesystem inputs on each edit even without file watching, including missing declarations, directory discovery and package manifests; changes rebuild the session. Superseded native revisions are released instead of retaining edit history.
 Editor quick fixes can import indexed names, remove unused imports, correct primitive annotations and generate missing match branches. Replace generated `todo` expressions before shipping.
 
 ```bash
@@ -1216,6 +1218,8 @@ floe doctor --editors        # clean Neovim compatibility probe; no project/conf
 floe build src/              # compilation errors exit nonzero without replacing previous output
 # Repeated builds recheck sources but can reuse verified output for self-contained Floe modules.
 # .floe/cache is disposable. Keep .floe-manifest.json in the output directory to preserve ownership.
+# Repeated builds recheck Floe and resolve dependencies; closed local JS graphs also reuse unchanged TS-peer declarations/maps.
+# tsconfig.json, ambient types and environment configurations use native emission, not persistent output reuse.
 floe build src/ --out-dir dist/  # specify output directory
 floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/; include reachable local TS
 # build/watch --root-dir overrides the stripped directory (JS: input directory or file parent; TS: project root). Use --root-dir . for the old JS layout or sibling imports.
@@ -1235,6 +1239,9 @@ floe fmt src/                # preserves comments; editor formatting requires st
 floe fmt --check src/        # no writes; fails on unformatted or skipped files
 floe test                    # inline/private and .test.fl suites in sources + tests/, package-scoped
 floe test src/ --filter checkout --watch  # case-sensitive name substring; rerun affected suites
+floe test --list --reporter json  # discovery only, no hosts; filter by environment/name
+floe test --failed                # rerun recorded failures by file/environment/name/occurrence
+floe test --coverage --reporter json # calls to named top-level Floe functions in loaded modules
 floe test src/ --jobs 1      # serialize suites that share resources; default up to 8, range 1..64
 floe test --environment server  # configured name; same eligibility/API checks as floe env
 floe test --host node        # portable ES only; default ES host Bun; no extra Node APIs
@@ -1245,6 +1252,8 @@ floe test --environment client --emit-only  # .floe/tests/client/manifest.json +
 # External src/math.test.fl and tests/math.test.fl use normal imports; inline tests retain private visibility.
 # check/editor include test files; production JS/declarations/maps exclude test files/blocks; production imports of test-only modules fail.
 # --watch reruns dependency users; --jobs bounds isolated processes (1..64); --emit-only and --watch conflict.
+# Suite hosts start while later graphs compile; reporting stays in discovery order and each graph keeps a separate process.
+# Linux reuses unchanged closed portable Bun artifacts in a private OS cache, never project-generated code. Source, selection, compiler and project changes invalidate reuse; imports/ambient packages/configured environments compile fresh. Delete /tmp/floe-native-cache-<uid> to clear it.
 # Browser/worker default: project playwright or @playwright/test + installed Chromium, no global helper required.
 # bun add -d @playwright/test && bunx playwright install chromium
 # floe test --environment client --browser-harness scripts/browser-tests.mjs

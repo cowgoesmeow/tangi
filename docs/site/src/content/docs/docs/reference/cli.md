@@ -142,6 +142,14 @@ Generated bodies do not use `@ts-nocheck`.
 
 `floe build` checks all input files before writing TypeScript or declarations. If compilation fails, it exits non-zero and leaves any previous build untouched. Check the exit status before using existing output.
 
+Repeated builds still check Floe sources and resolve imports before publishing.
+For closed local graphs, including reachable TypeScript implementation peers in
+JavaScript builds, unchanged declarations, JavaScript and source maps can be reused.
+Changes to transitive peers, module resolution or owned output invalidate reuse.
+Projects with `tsconfig.json`, ambient types or environment configurations use
+native emission instead. `.floe/cache` is disposable; do not delete the output
+ownership manifest to clear the cache.
+
 `--emit-stdout` and `floe build -` print no TypeScript on failure. Bun, Vite and esbuild use `floe build --module-json <file>` for one checked module with an inline source map and its Floe dependencies. This mode writes no build files. Run `floe build` separately for declarations.
 
 #### Checked Oxc target
@@ -314,14 +322,25 @@ floe test src/ --jobs 1
 floe test --environment server
 floe test --environment client --emit-only
 floe test --host node         # portable ES only; does not grant Node APIs
+floe test --list --filter checkout
+floe test --failed --environment server
+floe test --coverage --reporter json
 ```
 
 `--filter` selects test blocks by case-sensitive substring. Floe still parses the
 selected source files, so filtering does not conceal syntax errors.
 
+`--list` shows matching test locations and environments without checking or executing modules. `--failed` selects previous failures by file, environment, name and occurrence, and fails if nothing matches. Running a subset updates only those cases in `.floe/failed-tests.json` under the invocation root. Delete that file to reset history. Host startup failures are not case results.
+
+`--reporter json` writes one versioned object to stdout, even on test failure. Inspect `success`, `cases` (including locations, environment, host and failure details), `passed`, `failed`, `errors` and `environment_ms` (summed host durations, not wall time). Compiler diagnostics stay on stderr. These reporting and selection options are for one-shot runs, not `--watch` or `--emit-only`.
+
+`--coverage` reports calls to named top-level Floe functions in loaded test modules and dependencies, summed across environments. It includes uncalled functions, not branches, derived bindings, methods, foreign code or modules never loaded. Use the built-in hosts, not a custom harness. JSON adds `coverage.covered`, `coverage.total` and `coverage.functions`.
+
 Environment selection uses `floe env` rules before choosing a host. Unconfigured/`es` suites default to Bun (`--host node` is available for portable ES). `node` uses `node --test`; `bun` uses `bun test`. Browser suites execute in a real page, worker suites in a dedicated worker. Shared suites run once in every matching environment. `--environment` selects a configured name, never changes file eligibility. Output identifies environment and host separately; missing hosts and missing registrations fail, with no silent substitution.
 
 Each suite/environment graph is isolated. By default Floe runs up to eight graphs concurrently, limited by available CPUs, and prints results in discovery order. Set `--jobs` from 1 to 64; use 1 for suites sharing external resources. Assertions retain expressions, comparison values and source locations. Async callbacks and rejected expression statements fail their case.
+
+Hosts start as soon as their graph is ready while later suites compile; each graph still runs in a separate process. On Linux, unchanged, self-contained portable Bun suites can reuse generated artifacts from a private OS cache, never from project-generated files. Reuse checks source, selected cases, compiler and project identity. Imports, ambient packages and configured environments use fresh generation. Corrupt or unsafe cache entries are ignored. Remove `/tmp/floe-native-cache-<uid>` to clear this cache.
 
 `--watch` keeps running after failures and reruns dependency users. Resolution/configuration changes or previous failures can rerun every suite. Generated directories are not watch inputs. `--emit-only` cannot be combined with watch.
 
@@ -497,6 +516,8 @@ floe lsp
 Used by editor extensions. You don't typically run this directly.
 
 The server checks independent projects concurrently. While you type an incomplete expression, hover and completion can still use declarations the parser recovered. With file watching enabled, changing a declaration, package manifest, configuration or Bun lockfile refreshes open importers. If your editor rejects watcher registration, edit the importing buffer to refresh it.
+
+Superseded edits stop waiting for analysis immediately; only the latest accepted buffer can publish diagnostics. Unrelated open buffers do not restart an analysis already in progress. Reusable TypeScript sessions validate consulted filesystem inputs on each edit even without file watching, including missing declarations, directory discovery and package manifests; changes rebuild the session. Superseded native revisions are released rather than retaining edit history.
 
 Use your editor's quick-fix menu on a diagnostic to add an import from an indexed
 Floe file, remove an unused import, correct a primitive type annotation or generate
