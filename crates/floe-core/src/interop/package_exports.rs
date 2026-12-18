@@ -412,8 +412,7 @@ pub fn find_dts_in_package(pkg_dir: &Path, subpath: &str) -> Option<PathBuf> {
 /// `package.json` that is not a regular file, so a symlink to `/dev/zero` or
 /// to a FIFO cannot make `read_to_string` run without end, and it refuses a
 /// symlink that points at a file outside the package.
-#[cfg(not(feature = "native"))]
-fn read_manifest(pkg_dir: &Path) -> Option<Value> {
+pub(crate) fn read_manifest(pkg_dir: &Path) -> Option<Value> {
     let manifest = probe_file(pkg_dir, pkg_dir, "package.json")?;
     let content = std::fs::read_to_string(manifest).ok()?;
 

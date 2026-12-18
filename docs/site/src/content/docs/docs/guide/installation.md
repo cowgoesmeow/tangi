@@ -34,7 +34,7 @@ instead of a separate Cargo installation.
 
 ### Prerequisites
 
-- [Bun](https://bun.sh/) for package management and `floe test` (the workspace pins 1.4.5)
+- [Bun](https://bun.sh/) for workspace package management and Bun/portable-default tests (the workspace pins 1.4.5). Node-profile tests require Node, not Bun; browser/worker tests use the project's Playwright harness.
 - [Node.js](https://nodejs.org/) 22+ for the Node toolchain
 - [Rust](https://rustup.rs/) 1.100.1 (pinned for source builds)
 
