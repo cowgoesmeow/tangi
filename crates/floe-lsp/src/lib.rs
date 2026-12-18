@@ -1291,9 +1291,10 @@ impl FloeLsp {
                     )
                     .ok()?
                     .or_else(|| {
-                        specifier.starts_with('.').then(|| {
-                            resolution::resolve_relative_import(specifier, source_dir)
-                        }).flatten()
+                        specifier
+                            .starts_with('.')
+                            .then(|| resolution::resolve_relative_import(specifier, source_dir))
+                            .flatten()
                     })?;
                     let path = path.canonicalize().unwrap_or(path);
                     if resolved.as_ref().is_some_and(|previous| previous != &path) {
