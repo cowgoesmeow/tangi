@@ -1188,7 +1188,7 @@ New variants require new handlers at typecheck time. No arbitrary-JSON validatio
 
 ## CLI Commands
 
-Pin the fork CLI with `mise use github:cowgoesmeow/floe-releases@0.6.0-privfloe.1` (published example). Verify with `mise exec -- floe --version`. Use Linux x64/ARM64 glibc or Windows x64.
+Pin the fork CLI with `mise use github:cowgoesmeow/floe-releases@0.7.0-privfloe.1` (published example). Verify with `mise exec -- floe --version`. Use Linux x64/ARM64 glibc or Windows x64.
 
 Upgrade bundler plugins and CLI together. Plugins reuse short-lived compiler processes. Restart the dev server and LSP after upgrading. If editor file watching is unavailable, edit the importer to refresh changed declarations or project inputs.
 Editor quick fixes can import indexed names, remove unused imports, correct primitive annotations and generate missing match branches. Replace generated `todo` expressions before shipping.

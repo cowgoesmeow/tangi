@@ -4,7 +4,7 @@
 
 ## 0.8.0-privfloe.1 — incremental TypeScript adoption
 
-Migrate one module without breaking its callers. Capture the TypeScript API first, preview the conversion, then check the generated declarations and run the same consumer tests against the packed library. Ship interop helpers only when requested, through a separate package export. All new commands below and in the task list are proposals.
+Migrate one module at a time. Capture the TypeScript API first, preview the conversion, then check the new declarations and run consumer tests against the replacement. Verify the packed library separately. Ship interop helpers only when requested, through a separate package export.
 
 ### Generated tests across environments
 
@@ -37,7 +37,7 @@ The second command generates files, **not** a passing test result. Write inspect
 
 ### Performance targets
 
-Compare optimized binaries on the same host against a fresh 0.7 run using the [recorded workloads](BASELINE.md). These are targets, not measured 0.8 results. Report misses separately from release budget failures.
+The table records the planning baseline and targets. The [same-host candidate comparison](BASELINE.md#incremental-adoption-080-privfloe1-candidate) uses a fresh 0.7 run. All seven release budgets passed, but the four targets below remain unmet.
 
 | Workload | Recorded 0.7 | 0.8 target |
 |---|---:|---:|
