@@ -124,7 +124,7 @@ impl FloeLsp {
             return Ok(None);
         }
 
-        self.refactor_edit(&snapshot, changes).await
+        self.refactor_edit(snapshot, changes).await
     }
 }
 

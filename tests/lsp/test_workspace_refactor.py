@@ -91,4 +91,18 @@ def test_directory_move_preserves_internal_relative_import(lsp, tmp_path):
     main.write_text(source)
     open_and_diagnose(lsp, main.as_uri(), source)
     response = lsp.wait_response(lsp.send("workspace/willRenameFiles", {"files": [{"oldUri": folder.as_uri(), "newUri": (tmp_path / "new").as_uri()}]}))
-    assert apply_edits(source, edits_for(response, main.as_uri())) == source
+    assert response["result"] is None
+
+
+def test_move_preserves_dotted_stem_and_declaration_import(lsp, tmp_path):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "math.shared.fl").write_text("export let value = 2\n")
+    (tmp_path / "foreign.d.ts").write_text("export declare const amount: number;\n")
+    main = tmp_path / "main.fl"
+    source = 'import { value } from "./math.shared"\nimport { amount } from "./foreign"\nlet total = value + amount\n'
+    main.write_text(source)
+    open_and_diagnose(lsp, main.as_uri(), source)
+    response = lsp.wait_response(lsp.send("workspace/willRenameFiles", {"files": [
+        {"oldUri": main.as_uri(), "newUri": (tmp_path / "sub" / "main.fl").as_uri()}
+    ]}))
+    assert apply_edits(source, edits_for(response, main.as_uri())) == source.replace('"./', '"../')

@@ -116,12 +116,34 @@ impl FloeLsp {
 
     pub(super) async fn refactor_edit(
         &self,
-        snapshot: &Snapshot,
+        snapshot: Snapshot,
         changes: HashMap<Url, Vec<TextEdit>>,
     ) -> Result<Option<WorkspaceEdit>> {
+        if changes.is_empty() {
+            return Ok(None);
+        }
+        let open = tokio::task::spawn_blocking(move || {
+            for (uri, doc) in snapshot.docs {
+                if !snapshot.open.contains_key(&uri)
+                    && uri
+                        .to_file_path()
+                        .ok()
+                        .and_then(|path| std::fs::read_to_string(path).ok())
+                        .as_deref()
+                        != Some(doc.content.as_ref())
+                {
+                    return Err(Error::invalid_params(
+                        "Sources changed during refactoring; retry",
+                    ));
+                }
+            }
+            Ok(snapshot.open)
+        })
+        .await
+        .map_err(|_| Error::internal_error())??;
         let inputs = self.inputs.lock().await;
-        if inputs.open.len() != snapshot.open.len()
-            || snapshot.open.iter().any(|(uri, (source, version))| {
+        if inputs.open.len() != open.len()
+            || open.iter().any(|(uri, (source, version))| {
                 inputs
                     .open
                     .get(uri)
@@ -131,23 +153,6 @@ impl FloeLsp {
             return Err(Error::invalid_params(
                 "Sources changed during refactoring; retry",
             ));
-        }
-        for (uri, doc) in &snapshot.docs {
-            if !snapshot.open.contains_key(uri)
-                && uri
-                    .to_file_path()
-                    .ok()
-                    .and_then(|path| std::fs::read_to_string(path).ok())
-                    .as_deref()
-                    != Some(doc.content.as_ref())
-            {
-                return Err(Error::invalid_params(
-                    "Sources changed during refactoring; retry",
-                ));
-            }
-        }
-        if changes.is_empty() {
-            return Ok(None);
         }
         if self
             .code_action_support
@@ -160,7 +165,7 @@ impl FloeLsp {
                         .into_iter()
                         .map(|(uri, edits)| TextDocumentEdit {
                             text_document: OptionalVersionedTextDocumentIdentifier {
-                                version: snapshot.open.get(&uri).map(|(_, version)| *version),
+                                version: open.get(&uri).map(|(_, version)| *version),
                                 uri,
                             },
                             edits: edits.into_iter().map(OneOf::Left).collect(),
@@ -214,22 +219,21 @@ impl FloeLsp {
         if edits.is_empty() {
             return Ok(None);
         }
-        let edit = WorkspaceEdit {
-            document_changes: Some(DocumentChanges::Edits(vec![TextDocumentEdit {
-                text_document: OptionalVersionedTextDocumentIdentifier {
-                    uri: uri.clone(),
-                    version: Some(doc.version),
-                },
-                edits: edits.iter().cloned().map(OneOf::Left).collect(),
-            }])),
-            ..Default::default()
-        };
         let edit = if self
             .code_action_support
             .get()
             .is_some_and(|support| support.document_changes)
         {
-            edit
+            WorkspaceEdit {
+                document_changes: Some(DocumentChanges::Edits(vec![TextDocumentEdit {
+                    text_document: OptionalVersionedTextDocumentIdentifier {
+                        uri: uri.clone(),
+                        version: Some(doc.version),
+                    },
+                    edits: edits.into_iter().map(OneOf::Left).collect(),
+                }])),
+                ..Default::default()
+            }
         } else {
             WorkspaceEdit {
                 changes: Some(HashMap::from([(uri.clone(), edits)])),
@@ -297,14 +301,25 @@ impl FloeLsp {
                     continue;
                 }
                 let mut target_spelling = new_target;
-                if Path::new(&import.source).extension().is_none() {
+                let suffix = [".d.ts", ".fl", ".ts", ".tsx"]
+                    .into_iter()
+                    .find(|suffix| target.to_string_lossy().ends_with(suffix));
+                if let Some(suffix) = suffix
+                    && !import.source.ends_with(suffix)
+                {
                     target_spelling.set_extension("");
+                    if suffix == ".d.ts" {
+                        target_spelling.set_extension("");
+                    }
                 }
                 let Some(spelling) =
                     floe_core::suggestions::relative_import_path(parent, &target_spelling)
                 else {
                     continue;
                 };
+                if spelling == import.source {
+                    continue;
+                }
                 let text = &doc.content[item.span.start..item.span.end];
                 let mut lexer = floe_core::lexer::Lexer::new(text);
                 loop {
@@ -330,7 +345,7 @@ impl FloeLsp {
                 }
             }
         }
-        self.refactor_edit(&snapshot, changes).await
+        self.refactor_edit(snapshot, changes).await
     }
 }
 
