@@ -63,6 +63,24 @@ fn service_rechecks_changed_inputs_and_falls_back_after_shutdown() {
     assert!(built.status.success(), "{built:?}");
     let output = fs::read(root.join(".floe/main.ts")).unwrap();
     let (port, _) = token.split_once(':').unwrap();
+    #[cfg(unix)]
+    {
+        fs::create_dir(root.join("nested")).unwrap();
+        fs::write(root.join("nested/floe.jsonc"), r#"{"runtime":"node"}"#).unwrap();
+        fs::write(root.join("nested/real.fl"), "export let value = 1").unwrap();
+        std::os::unix::fs::symlink("nested/real.fl", root.join("alias.fl")).unwrap();
+        let alias = |endpoint| {
+            cli()
+                .env("FLOE_SERVICE", endpoint)
+                .args(["build", "alias.fl"])
+                .output()
+                .unwrap()
+        };
+        let standalone = alias("");
+        assert!(!standalone.status.success());
+        assert_eq!(alias(token).stderr, standalone.stderr);
+    }
+    reject_other_build(root, token);
     assert!(
         run("check", &format!("{port}:{}", "0".repeat(64)))
             .status
@@ -81,4 +99,22 @@ fn service_rechecks_changed_inputs_and_falls_back_after_shutdown() {
     );
     assert!(run("build", token).status.success());
     assert_eq!(fs::read(root.join(".floe/main.ts")).unwrap(), output);
+}
+
+// A different local build may have the same version and know the token.
+fn reject_other_build(root: &std::path::Path, token: &str) {
+    use std::io::{Read, Write};
+    let (port, secret) = token.split_once(':').unwrap();
+    let mut socket = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+    socket.write_all(&secret.as_bytes()[..32]).unwrap();
+    let mut proof = [0; 32];
+    socket.read_exact(&mut proof).unwrap();
+    let hello = serde_json::json!([0, root.canonicalize().unwrap()]);
+    socket
+        .write_all(format!("{hello}\n[\"main.fl\",false]\n").as_bytes())
+        .unwrap();
+    let _ = socket.shutdown(std::net::Shutdown::Write);
+    let mut response = Vec::new();
+    let _ = socket.read_to_end(&mut response);
+    assert!(response.is_empty());
 }

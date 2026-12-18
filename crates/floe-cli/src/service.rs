@@ -6,11 +6,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use floe_core::build::{CompiledFile, PackageCompiler};
+use floe_core::build::{CacheStore, CompiledFile, PackageCompiler};
 
 use crate::{current_working_dir, read_fl_file, source_project};
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
 const HANDSHAKE: Duration = Duration::from_millis(300);
 const REQUEST: Duration = Duration::from_secs(30);
 
@@ -50,7 +49,11 @@ impl Client {
         let (token, proof) = secret.as_bytes().split_at(32);
         stream.get_mut().write_all(token).ok()?;
         authenticate(&mut stream, proof).ok()?;
-        let mut hello = serde_json::to_vec(&(VERSION, current_working_dir().ok()?)).ok()?;
+        let mut hello = serde_json::to_vec(&(
+            CacheStore::compiler_fingerprint()?,
+            current_working_dir().ok()?,
+        ))
+        .ok()?;
         hello.push(b'\n');
         stream.get_mut().write_all(&hello).ok()?;
         Some(Self(stream))
@@ -92,9 +95,11 @@ impl Worker {
         stream.get_mut().write_all(proof)?;
         let mut line = String::new();
         stream.read_line(&mut line)?;
-        let (version, root): (&str, PathBuf) = serde_json::from_str(&line)?;
+        let (identity, root): (u64, PathBuf) = serde_json::from_str(&line)?;
         ensure!(
-            version == VERSION && root == cwd && current_working_dir()? == root,
+            Some(identity) == CacheStore::compiler_fingerprint()
+                && root == cwd
+                && current_working_dir()? == root,
             "different project or compiler"
         );
         let mut files = 0;
@@ -106,13 +111,14 @@ impl Worker {
                 return Ok(());
             }
             let (path, build): (PathBuf, bool) = serde_json::from_str(&line)?;
+            let canonical = path.canonicalize()?;
             ensure!(
                 path.extension().is_some_and(|ext| ext == "fl")
-                    && path.canonicalize()?.starts_with(cwd)
+                    && canonical.starts_with(cwd)
                     && path.is_file(),
                 "outside project"
             );
-            let package = source_project(&path);
+            let package = source_project(if build { &canonical } else { &path });
             if self
                 .package
                 .as_ref()
@@ -149,6 +155,8 @@ impl Worker {
 
 pub(super) fn serve() -> Result<()> {
     let cwd = current_working_dir()?;
+    // Capture before publishing the endpoint: an upgrade can replace this path.
+    CacheStore::compiler_fingerprint().context("cannot identify compiler executable")?;
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).map_err(|error| anyhow::anyhow!("session key: {error}"))?;

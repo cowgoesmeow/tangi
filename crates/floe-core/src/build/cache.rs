@@ -76,9 +76,8 @@ impl CacheStore {
         })
     }
 
-    /// Content identity shared by the interface and emission caches.
-    pub fn project_fingerprint(root: &Path) -> Option<u64> {
-        use std::hash::{Hash, Hasher};
+    /// Identity of the running compiler, including local builds with the same version.
+    pub fn compiler_fingerprint() -> Option<u64> {
         use std::io::Read;
         use std::sync::LazyLock;
         use xxhash_rust::xxh3::Xxh3;
@@ -95,7 +94,15 @@ impl CacheStore {
                 hash.update(&buf[..size]);
             }
         });
-        let compiler = (*COMPILER)?;
+        *COMPILER
+    }
+
+    /// Content identity shared by the interface and emission caches.
+    pub fn project_fingerprint(root: &Path) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        use xxhash_rust::xxh3::Xxh3;
+
+        let compiler = Self::compiler_fingerprint()?;
         let mut hash = Xxh3::with_seed(compiler);
         root.hash(&mut hash);
         for dir in root.ancestors() {
