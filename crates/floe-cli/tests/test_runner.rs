@@ -100,6 +100,51 @@ fn coverage_separates_packages_and_does_not_capture_function_parameters() {
 }
 
 #[test]
+fn warmed_native_artifacts_never_hide_or_leak_coverage() {
+    let root = fixture(&[(
+        "local.fl",
+        "let helper() -> number = { 7 }\ntest \"isolated\" { assert helper() == 7 }",
+    )]);
+    for instrument in [false, true, false] {
+        let mut cli = command(root.path());
+        if instrument {
+            cli.arg("--coverage");
+        }
+        let output = cli.args(["--reporter", "json"]).output().unwrap();
+        assert!(output.status.success(), "{}", text(&output));
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["passed"], 1);
+        if instrument {
+            assert_eq!(report["coverage"]["covered"], 1, "{report}");
+        } else {
+            assert!(report.get("coverage").is_none());
+        }
+    }
+}
+
+#[test]
+fn preparation_errors_follow_already_started_hosts_in_discovery_order() {
+    let root = fixture(&[
+        ("a.fl", "test \"a\" { assert true }"),
+        ("b.fl", "test \"b\" { assert true }"),
+        ("c.fl", "test \"c\" { assert }"),
+    ]);
+    let output = command(root.path())
+        .env("PATH", "")
+        .args(["--jobs", "2", "--reporter", "json"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    for (index, file) in ["a.fl", "b.fl", "c.fl"].iter().enumerate() {
+        assert!(
+            report["errors"][index].as_str().unwrap().contains(file),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn completed_failures_survive_later_read_errors() {
     let root = fixture(&[("a.fl", "test \"early\" { assert false }")]);
     fs::write(root.path().join("z.fl"), [0xff]).unwrap();
@@ -1468,4 +1513,65 @@ fn filtered_watch_accepts_cached_matches_but_rejects_a_truly_empty_selection() {
     receive_until("watch test failed");
     drop(child);
     reader.join().unwrap();
+}
+
+#[test]
+fn repeated_closed_suites_invalidate_source_and_selected_cases() {
+    let root = fixture(&[(
+        "suite.fl",
+        "test \"passing\" { assert true }\ntest \"failing\" { assert false }",
+    )]);
+    for _ in 0..2 {
+        let output = command(root.path())
+            .args(["--filter", "passing"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output));
+        assert!(text(&output).contains("PASS passing"), "{}", text(&output));
+    }
+    let output = command(root.path()).output().unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("FAIL failing"), "{}", text(&output));
+    fs::write(
+        root.path().join("suite.fl"),
+        "test \"passing\" { assert false }",
+    )
+    .unwrap();
+    let output = command(root.path())
+        .args(["--filter", "passing"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("FAIL passing"), "{}", text(&output));
+    clean(root.path());
+}
+
+#[test]
+fn serial_suites_observe_earlier_host_changes_to_typed_inputs() {
+    let root = fixture(&[
+        (
+            "a.fl",
+            "import trusted { mutate } from \"./writer\"\ntest \"mutate\" { mutate() assert true }",
+        ),
+        (
+            "b.fl",
+            "import trusted { value } from \"./value\"\nlet actual: number = value()\ntest \"later\" { assert actual == 1 }",
+        ),
+        ("value.ts", "export function value(): number { return 1; }"),
+        (
+            "writer.ts",
+            "import { writeFileSync } from 'node:fs';\nexport function mutate(): void { writeFileSync('value.ts', 'export function value(): string { return \"changed\"; }'); }",
+        ),
+    ]);
+    runtime_dependencies(root.path());
+    let output = command(root.path()).args(["--jobs", "1"]).output().unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("PASS mutate"), "{}", text(&output));
+    assert!(
+        text(&output).contains("expected `number`, found `string`"),
+        "{}",
+        text(&output)
+    );
+    assert!(!text(&output).contains("PASS later"), "{}", text(&output));
+    clean(root.path());
 }

@@ -36,11 +36,18 @@ fn directory_analysis_uses_typescript_resolution_for_ordering_and_cycles() {
             dir.join("tsconfig.json"),
             r#"{"compilerOptions":{"strict":true,"module":"CommonJS","moduleResolution":"Node","baseUrl":".","paths":{"@local/*":["z.*"]},"types":[]}}"#,
         ).unwrap();
-        std::fs::write(dir.join("z.service.ts"), "export const value: number = 1;\nexport type Value = number;").unwrap();
+        std::fs::write(
+            dir.join("z.service.ts"),
+            "export const value: number = 1;\nexport type Value = number;",
+        )
+        .unwrap();
         // A filename-extension replacement would incorrectly select this unrelated file.
         std::fs::write(dir.join("z.ts"), "export const unrelated: number = 2;").unwrap();
         let output = cli(dir, &["migrate", ".", "--analyze"]);
-        assert!(!output.status.success(), "unsupported import must not be declared ready");
+        assert!(
+            !output.status.success(),
+            "unsupported import must not be declared ready"
+        );
         let text = String::from_utf8(output.stdout).unwrap();
         let order = text.split("NOT READY").next().unwrap();
         let dependency = order.find("z.service.ts").unwrap();
@@ -50,12 +57,22 @@ fn directory_analysis_uses_typescript_resolution_for_ordering_and_cycles() {
         assert!(!dir.join("input.fl").exists());
         assert!(!dir.join("z.service.fl").exists());
 
-        std::fs::write(dir.join("z.service.ts"), "export type Value = import('./input').Value;").unwrap();
+        std::fs::write(
+            dir.join("z.service.ts"),
+            "export type Value = import('./input').Value;",
+        )
+        .unwrap();
         let output = cli(dir, &["migrate", ".", "--analyze"]);
         assert!(!output.status.success());
         let text = String::from_utf8(output.stdout).unwrap();
-        let cycle = text.lines().find(|line| line.starts_with("Cycle:")).unwrap();
-        assert!(cycle.contains("input.ts") && cycle.contains("z.service.ts"), "{declaration}\n{text}");
+        let cycle = text
+            .lines()
+            .find(|line| line.starts_with("Cycle:"))
+            .unwrap();
+        assert!(
+            cycle.contains("input.ts") && cycle.contains("z.service.ts"),
+            "{declaration}\n{text}"
+        );
         assert!(!cycle.contains("/z.ts"), "{text}");
         assert!(!dir.join("input.fl").exists());
         assert!(!dir.join("z.service.fl").exists());
@@ -80,7 +97,10 @@ fn explicit_migration_ignores_empty_project_globs_but_rejects_invalid_config() {
     assert!(!dir.join("input.fl").exists());
 
     for (config, expected) in [
-        (r#"{"compilerOptions":{"target":"not-a-target"},"include":["missing/**/*.ts"]}"#, "TS6046"),
+        (
+            r#"{"compilerOptions":{"target":"not-a-target"},"include":["missing/**/*.ts"]}"#,
+            "TS6046",
+        ),
         (r#"{"compilerOptions": "#, "tsconfig.json"),
     ] {
         std::fs::write(dir.join("tsconfig.json"), config).unwrap();

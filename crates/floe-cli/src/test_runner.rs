@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use floe_core::build::CompiledFile;
+use floe_core::build::{CompiledFile, PackageCompiler};
 use floe_core::codegen::Codegen;
 use floe_core::environment::{Config, Environment, Runtime};
 use floe_core::parser::Parser;
@@ -15,6 +15,7 @@ use crate::{
     validate_config_file,
 };
 
+mod cache;
 pub(crate) mod coverage;
 mod report;
 use report::Reporting;
@@ -96,7 +97,7 @@ fn run_inner(
     if options.emit_only {
         generated.initialize(&files, options)?;
     }
-    collect_suites(
+    let collected = collect_suites(
         files,
         inputs.as_deref_mut(),
         filter,
@@ -104,8 +105,9 @@ fn run_inner(
         options,
         state,
         &mut generated,
-    )?;
+    );
     flush(state, options)?;
+    collected?;
     if let Some(inputs) = inputs {
         for (file, dependencies) in std::mem::take(&mut state.dependencies) {
             if !state.failed.contains(&file) {
@@ -139,15 +141,54 @@ fn run_inner(
     Ok(())
 }
 
+type Execution = Result<(std::process::Output, Result<Value>, f64)>;
+
 #[derive(Default)]
 struct Run {
     report: report::Report,
-    pending: Vec<Suite>,
+    pending: VecDeque<std::thread::JoinHandle<(Suite, Execution)>>,
     tested: usize,
     errors: usize,
     selected: usize,
     failed: BTreeSet<PathBuf>,
     dependencies: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+    // Revision-local only: disk/config changes start a new Run, including watch.
+    compilers: BTreeMap<PathBuf, PackageCompiler>,
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        // A preparation/reporting error must not leave host processes running
+        // after the command returns (especially before the next watch revision).
+        for handle in self.pending.drain(..) {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn schedule(state: &mut Run, suite: Suite, jobs: usize, options: &Options) -> Result<()> {
+    let harness = options.browser_harness.clone();
+    state.pending.push_back(std::thread::spawn(move || {
+        let result = execute(&suite, harness.as_deref());
+        (suite, result)
+    }));
+    if state.pending.len() == jobs.clamp(1, 64) {
+        flush_one(state, options)?;
+    }
+    Ok(())
+}
+
+impl Run {
+    fn compiler(&mut self, root: &Path, environment: Option<&Environment>) -> PackageCompiler {
+        let compiler = self
+            .compilers
+            .remove(root)
+            .unwrap_or_else(|| crate::package_compiler(root.to_owned()));
+        match environment {
+            Some(env) => compiler.with_emit_target(env.name.clone()),
+            None => compiler,
+        }
+    }
 }
 
 fn collect_suites(
@@ -178,6 +219,7 @@ fn collect_suites(
         }
         let source = read_fl_file(&file)?;
         let Some((program, cases)) = parse_suite(&file, &source, filter) else {
+            flush(state, options)?;
             state.errors += 1;
             state.report.error(&file, "cannot parse suite");
             continue;
@@ -190,6 +232,12 @@ fn collect_suites(
         }
         let file = file.canonicalize()?;
         let config = Config::load(&file).map_err(anyhow::Error::msg)?;
+        // Config/ambient state may be changed by earlier suites. Only closed
+        // projects retain a compiler across files; configured environments
+        // still share the fingerprinted Floe syntax cache for this one file.
+        if config.is_some() || !cache::closed_project(&source_project(&file)) {
+            state.compilers.clear();
+        }
         let mut targets = selected_targets(config.as_ref(), &file, options)?
             .into_iter()
             .peekable();
@@ -223,23 +271,23 @@ fn collect_suites(
             if options.reporting.list {
                 continue;
             }
-            match prepare_suite(
+            let root = source_project(&file);
+            let compiler = state.compiler(&root, environment);
+            let result = prepare_suite(
                 &file,
-                source,
-                program,
+                (source, program),
                 cases,
                 environment,
                 options,
                 inputs.as_deref_mut(),
-            ) {
+                &compiler,
+            );
+            state.compilers.insert(root, compiler);
+            match result {
                 Ok(Some(suite)) if options.emit_only => generated.insert(suite)?,
-                Ok(Some(suite)) => {
-                    state.pending.push(suite);
-                    if state.pending.len() == jobs.clamp(1, 64) {
-                        flush(state, options)?;
-                    }
-                }
+                Ok(Some(suite)) => schedule(state, suite, jobs, options)?,
                 result => {
+                    flush(state, options)?;
                     let reason = result.err().map_or_else(
                         || "suite did not compile".to_owned(),
                         |error| error.to_string(),
@@ -337,14 +385,30 @@ fn parse_suite(file: &Path, source: &str, filter: Option<&str>) -> Option<(Progr
     Some((program, cases))
 }
 
+fn suite_module(
+    relative: &Path,
+    direct_typescript: bool,
+    artifacts: &BTreeMap<PathBuf, String>,
+) -> PathBuf {
+    if !direct_typescript {
+        return relative.with_extension("js");
+    }
+    let tsx = relative.with_extension("tsx");
+    if artifacts.contains_key(&tsx) {
+        tsx
+    } else {
+        relative.with_extension("ts")
+    }
+}
+
 fn prepare_suite(
     file: &Path,
-    source: String,
-    program: Program,
+    parsed: (String, Program),
     cases: &[Value],
     environment: Option<&Environment>,
     options: &Options,
     mut inputs: Option<&mut crate::watch::Inputs>,
+    compiler: &PackageCompiler,
 ) -> Result<Option<Suite>> {
     let root = source_project(file);
     let runtime = environment.map_or(Runtime::Es, |env| env.runtime);
@@ -353,16 +417,34 @@ fn prepare_suite(
     if let Some(inputs) = inputs.as_deref_mut() {
         inputs.observe(&floe_core::resolve::project_inputs(&root))?;
     }
-    let Some(compiled) = compile(file, source, program, environment, inputs.as_deref_mut())? else {
+    let relative = source_relative_to_cwd(file, &root)?;
+    let cache = if environment.is_none()
+        && host == "bun"
+        && !options.emit_only
+        && !options.reporting.coverage
+        && cache::closed_program(&parsed.1)
+    {
+        cache::Cache::new(&root, file, &parsed.0, cases)
+    } else {
+        None
+    };
+    if let Some(artifacts) = cache.as_ref().and_then(cache::Cache::load) {
+        return Ok(Some(Suite::cached(root, file, relative, artifacts)));
+    }
+    let Some(compiled) = compile(file, parsed.0, parsed.1, compiler, inputs.as_deref_mut())? else {
         return Ok(None);
     };
+    let cacheable = compiled.diagnostics.is_empty()
+        && compiled
+            .dependencies
+            .iter()
+            .all(|dependency| dependency == file);
     let mut dependencies: BTreeSet<_> = compiled.dependencies.iter().cloned().collect();
     if let Some(inputs) = inputs {
         let _ = emit::watch_dependencies(&mut dependencies);
         inputs.observe(&dependencies)?;
     }
     let direct_typescript = host == "bun" && runtime == Runtime::Es && !options.emit_only;
-    let relative = source_relative_to_cwd(file, &root)?;
     let directory = if options.emit_only {
         root.join(".floe/tests")
             .join(name)
@@ -382,16 +464,7 @@ fn prepare_suite(
     let source_name = slash(relative);
     let entry = relative.with_extension("entry.mjs");
     let runner = relative.with_extension("test.mjs");
-    let module = if direct_typescript {
-        let tsx = relative.with_extension("tsx");
-        if artifacts.contains_key(&tsx) {
-            tsx
-        } else {
-            relative.with_extension("ts")
-        }
-    } else {
-        relative.with_extension("js")
-    };
+    let module = suite_module(relative, direct_typescript, &artifacts);
     let module = module
         .file_name()
         .context("missing suite filename")?
@@ -419,6 +492,9 @@ fn prepare_suite(
         PathBuf::from("manifest.json"),
         serde_json::to_string_pretty(&manifest)?,
     );
+    if cacheable && let Some(cache) = cache {
+        let _ = cache.save(&artifacts);
+    }
     Ok(Some(Suite {
         root,
         file: file.to_owned(),
@@ -545,6 +621,26 @@ struct Suite {
     artifacts: BTreeMap<PathBuf, String>,
 }
 
+impl Suite {
+    fn cached(
+        root: PathBuf,
+        file: &Path,
+        relative: &Path,
+        artifacts: BTreeMap<PathBuf, String>,
+    ) -> Self {
+        Self {
+            root,
+            file: file.to_owned(),
+            environment: "es".into(),
+            host: "bun".into(),
+            conditions: vec!["import".into(), "default".into()],
+            runner: relative.with_extension("test.mjs"),
+            dependencies: Vec::new(),
+            artifacts,
+        }
+    }
+}
+
 fn slash(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
@@ -635,23 +731,22 @@ await register((name, callback, metadata) => test(name, async () => {{
     ))
 }
 
+// A synchronous preparation failure must not overtake earlier host reports.
 fn flush(state: &mut Run, options: &Options) -> Result<()> {
-    let results = std::thread::scope(|scope| {
-        let handles: Vec<_> = state
-            .pending
-            .iter()
-            .map(|suite| scope.spawn(move || execute(suite, options)))
-            .collect();
-        handles
-            .into_iter()
-            .map(|handle| {
-                handle
-                    .join()
-                    .map_err(|_| anyhow::anyhow!("test worker panicked"))
-            })
-            .collect::<Result<Vec<_>>>()
-    })?;
-    for (suite, result) in state.pending.drain(..).zip(results) {
+    while !state.pending.is_empty() {
+        flush_one(state, options)?;
+    }
+    Ok(())
+}
+
+fn flush_one(state: &mut Run, options: &Options) -> Result<()> {
+    if let Some(handle) = state.pending.pop_front() {
+        let (suite, result) = handle
+            .join()
+            .map_err(|_| anyhow::anyhow!("test worker panicked"))?;
+        // A completed host may have edited resolution inputs. Do not retain
+        // compiler snapshots across that observable execution boundary.
+        state.compilers.clear();
         if !options.reporting.json() {
             println!(
                 "testing {}... environment={} host={}",
@@ -681,7 +776,7 @@ fn flush(state: &mut Run, options: &Options) -> Result<()> {
                                 .entry(suite.file)
                                 .or_default()
                                 .extend(suite.dependencies);
-                            continue;
+                            return Ok(());
                         }
                         if passed {
                             state
@@ -707,13 +802,9 @@ fn compile(
     file: &Path,
     source: String,
     program: Program,
-    environment: Option<&Environment>,
+    compiler: &PackageCompiler,
     inputs: Option<&mut crate::watch::Inputs>,
 ) -> Result<Option<CompiledFile>> {
-    let mut compiler = crate::package_compiler(source_project(file));
-    if let Some(environment) = environment {
-        compiler = compiler.with_emit_target(environment.name.clone());
-    }
     let pass = compiler.analyse_parsed(file, &source, program, |_| None);
     if let Some(inputs) = inputs {
         inputs.observe(&pass.dep_paths)?;
@@ -733,12 +824,16 @@ fn compile(
         dependencies: pass.dep_paths,
         code: output.code,
         has_jsx: output.has_jsx,
-        diagnostics: output.diagnostics,
+        diagnostics: analysed
+            .diagnostics
+            .into_iter()
+            .chain(output.diagnostics)
+            .collect(),
         source,
     }))
 }
 
-fn execute(suite: &Suite, options: &Options) -> Result<(std::process::Output, Result<Value>, f64)> {
+fn execute(suite: &Suite, browser_harness: Option<&Path>) -> Execution {
     let start = std::time::Instant::now();
     let _host = floe_core::timings::HOST.start();
     let temp = tempfile::Builder::new()
@@ -803,15 +898,13 @@ fn execute(suite: &Suite, options: &Options) -> Result<(std::process::Output, Re
         }
         _ => {
             command = std::process::Command::new("node");
-            if options.browser_harness.is_none() {
+            if browser_harness.is_none() {
                 std::fs::write(
                     temp.path().join("harness.mjs"),
                     include_str!("test_harness.mjs"),
                 )?;
             }
-            let harness = options
-                .browser_harness
-                .as_ref()
+            let harness = browser_harness
                 .map(|path| suite.root.join(path))
                 .unwrap_or_else(|| temp.path().join("harness.mjs"));
             command.arg(harness).arg(temp.path().join("manifest.json"));

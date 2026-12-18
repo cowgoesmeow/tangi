@@ -310,7 +310,12 @@ fn run(command: Command) -> Result<()> {
             }
         }
         Command::Api(command) => command.run(),
-        Command::Migrate { path, dry_run, analyze, interactive } => migrate::run(&path, dry_run, analyze, interactive),
+        Command::Migrate {
+            path,
+            dry_run,
+            analyze,
+            interactive,
+        } => migrate::run(&path, dry_run, analyze, interactive),
         Command::Doctor { package, editors } => {
             if package {
                 doctor::package()
