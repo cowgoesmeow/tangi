@@ -43,6 +43,8 @@ impl SourceGraph {
             }
         }
         graph.conditions.hash(&mut graph.fingerprint);
+        // A different query root must not retain an old root's resolution cache.
+        file.hash(&mut graph.fingerprint);
         graph.visit(file, source, true)?;
         graph.paths.hash(&mut graph.fingerprint);
         graph.dependencies.sort();
@@ -226,6 +228,13 @@ impl SourceGraph {
         Ok(candidate)
     }
 
+    fn track_specifier(&mut self, module: &str) -> bool {
+        // Failed resolutions have no declaration bytes to fingerprint.
+        // Retire their cached lookups when the import graph changes too.
+        module.hash(&mut self.fingerprint);
+        module.starts_with("./") || module.starts_with("../")
+    }
+
     fn visit(&mut self, file: &Path, source: &str, query: bool) -> Result<(), String> {
         let dir = file
             .parent()
@@ -253,7 +262,7 @@ impl SourceGraph {
             };
             let Some(literal) = module else { continue };
             let module = literal.value.as_str();
-            let relative = module.starts_with("./") || module.starts_with("../");
+            let relative = self.track_specifier(module);
             if query && self.deployment && relative {
                 continue;
             }

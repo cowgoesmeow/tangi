@@ -1968,14 +1968,19 @@ fn scheduling_superseded_parse_skips_semantic_work() {
         },
     );
     assert!(result.is_none());
-    assert!(cache.is_none(), "cancelled parsing must not construct a compiler");
+    assert!(
+        cache.is_none(),
+        "cancelled parsing must not construct a compiler"
+    );
 }
 
 #[tokio::test]
 async fn scheduling_unrelated_overlay_does_not_repeat_semantic_analysis() {
     let (server, mut wire, transport) = scheduling_server().await;
     let (dir, uri) = scheduling_project();
-    server.edit_document(uri.clone(), "let answer = 1", 1, true).await;
+    server
+        .edit_document(uri.clone(), "let answer = 1", 1, true)
+        .await;
     scheduling_diagnostic(&mut wire).await;
     let project = server.inputs.lock().await.open[&uri].project.clone();
     let (reached, resume) = scheduling_pause(&project).await;
@@ -1992,7 +1997,9 @@ async fn scheduling_unrelated_overlay_does_not_repeat_semantic_analysis() {
         let server = server.clone();
         let other = other.clone();
         tokio::spawn(async move {
-            server.edit_document(other, "let independent = true", 1, true).await;
+            server
+                .edit_document(other, "let independent = true", 1, true)
+                .await;
         })
     };
     scheduling_accepted(&server, &other, 1).await;
@@ -2004,7 +2011,10 @@ async fn scheduling_unrelated_overlay_does_not_repeat_semantic_analysis() {
     assert_eq!(first["uri"], uri.as_str());
     assert_eq!(first["version"], 2);
     assert_eq!(second["uri"], other.as_str());
-    assert_eq!(project.analyses.load(std::sync::atomic::Ordering::Relaxed), 3);
+    assert_eq!(
+        project.analyses.load(std::sync::atomic::Ordering::Relaxed),
+        3
+    );
     transport.abort();
 }
 

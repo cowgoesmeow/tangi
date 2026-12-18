@@ -6,6 +6,7 @@ pub use editor::EditorSymbol;
 mod exports;
 pub use exports::LinkedExports;
 mod globals;
+mod inputs;
 mod projection;
 mod source_graph;
 
@@ -14,7 +15,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use tsrs_api::{Handler, Response, Session, SessionOptions};
-use tsrs_vfs::{bundled, osvfs};
+use tsrs_vfs::{FS, bundled, osvfs};
 
 use crate::environment::{Environment, Runtime};
 
@@ -199,7 +200,7 @@ mod environment_tests {
 
 // TSRS requires an explicit close. Projects and their snapshots can outlive
 // one another, so only the last owner may shut down the underlying session.
-struct SharedSession(Arc<Session>);
+struct SharedSession(Arc<Session>, Arc<inputs::Inputs>);
 
 impl std::ops::Deref for SharedSession {
     type Target = Session;
@@ -217,7 +218,6 @@ pub struct Project {
     source_fingerprint: Option<u64>,
     pub(crate) environment: Option<Environment>,
     ambient: Option<Revision>,
-    disk_inputs: Vec<(PathBuf, u64)>,
 }
 
 struct Revision {
@@ -278,12 +278,7 @@ impl Project {
     ) -> Result<&'a mut Self, String> {
         match slot {
             Some(project) => {
-                if project.disk_inputs.iter().any(|(path, previous)| {
-                    std::fs::read(path)
-                        .ok()
-                        .map(|bytes| crate::build::ModuleInterface::fingerprint(&bytes))
-                        != Some(*previous)
-                }) {
+                if !project.session.1.unchanged() {
                     *project = match &project.environment {
                         Some(environment) => Self::configured(root, environment)?,
                         None => Self::open(root)?,
@@ -302,20 +297,21 @@ impl Project {
         // A verbatim Windows prefix would become the host of a file:// URI.
         #[cfg(windows)]
         let root = crate::environment::absolute(&root);
+        let inputs = Arc::new(inputs::Inputs::new(osvfs::fs()));
         let options = SessionOptions::new(
             root.to_str().ok_or("non-UTF8 project root")?.into(),
             root.ancestors()
                 .map(|dir| dir.join("node_modules/typescript/lib"))
                 // TypeScript 7 also ships a launcher-only lib/ directory.
-                .find(|dir| dir.join("lib.es5.d.ts").is_file())
+                .find(|dir| inputs.file_exists(&dir.join("lib.es5.d.ts").to_string_lossy()))
                 .and_then(|dir| dir.into_os_string().into_string().ok())
                 .unwrap_or_else(bundled::lib_path),
-            Arc::new(bundled::wrap_fs(osvfs::fs())),
+            Arc::new(bundled::wrap_fs(inputs.clone())),
             false,
         );
         Ok(Self::in_session(
             root,
-            Arc::new(SharedSession(Session::new(options))),
+            Arc::new(SharedSession(Session::new(options), inputs)),
         ))
     }
 
@@ -328,7 +324,6 @@ impl Project {
             source_fingerprint: None,
             environment: None,
             ambient: None,
-            disk_inputs: Vec::new(),
         }
     }
 
@@ -523,7 +518,6 @@ impl Project {
             }
         };
         self.current = Some(revision);
-        self.record_disk_inputs()?;
         let current = self.current.as_ref().unwrap();
         Ok(Snapshot {
             session: &self.session,
@@ -532,39 +526,6 @@ impl Project {
             file: &current.file,
             source,
         })
-    }
-
-    fn record_disk_inputs(&mut self) -> Result<(), String> {
-        let mut paths = std::collections::BTreeSet::new();
-        for revision in self.current.iter().chain(self.ambient.iter()) {
-            let data = self
-                .session
-                .snapshot_data(revision.id)
-                .map_err(|e| e.to_string())?;
-            let program = data
-                .get_program(tsrs_project::Handle(revision.project))
-                .map_err(|e| e.to_string())?;
-            paths.extend(
-                program
-                    .source_files()
-                    .iter()
-                    .map(|file| PathBuf::from(file.file_name())),
-            );
-        }
-        let manifests: Vec<_> = paths
-            .iter()
-            .filter_map(|path| crate::resolve::workspace::manifest(path))
-            .collect();
-        paths.extend(manifests);
-        self.disk_inputs = paths
-            .into_iter()
-            .filter_map(|path| {
-                // Bundled standard libraries and virtual queries have no disk input.
-                let bytes = std::fs::read(&path).ok()?;
-                Some((path, crate::build::ModuleInterface::fingerprint(&bytes)))
-            })
-            .collect();
-        Ok(())
     }
 }
 

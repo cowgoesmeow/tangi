@@ -398,6 +398,13 @@ struct Inputs {
 }
 
 impl Inputs {
+    fn overlays(&self) -> HashMap<Url, Arc<str>> {
+        self.open
+            .iter()
+            .map(|(uri, input)| (uri.clone(), input.source.clone()))
+            .collect()
+    }
+
     fn current(&self, uri: &Url, input: &Input) -> bool {
         self.open
             .get(uri)
@@ -782,15 +789,7 @@ impl FloeLsp {
                 let analysis = inputs.next_analysis;
                 inputs.next_analysis += 1;
                 inputs.in_flight.insert(analysis, HashSet::new());
-                (
-                    input.project.epoch(),
-                    analysis,
-                    inputs
-                        .open
-                        .iter()
-                        .map(|(uri, input)| (uri.clone(), input.source.clone()))
-                        .collect::<HashMap<_, _>>(),
-                )
+                (input.project.epoch(), analysis, inputs.overlays())
             };
             let worker_uri = uri.clone();
             let source = input.source.clone();
@@ -800,7 +799,9 @@ impl FloeLsp {
             let (cache, result, overlays) = tokio::task::spawn_blocking(move || {
                 let mut cache = cache;
                 #[cfg(test)]
-                input_project.analyses.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                input_project
+                    .analyses
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if input_project
                     .invalidate
                     .swap(false, std::sync::atomic::Ordering::Relaxed)
