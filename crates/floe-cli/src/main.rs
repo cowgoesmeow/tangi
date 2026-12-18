@@ -645,6 +645,7 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
                         output.dependencies.iter().cloned(),
                         Some(watch::emission_input(&output)),
                     );
+                    inputs.remember_source(file, &output.source);
                 }
                 pending.push(output);
             }
@@ -738,6 +739,7 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
                                 },
                             }),
                         );
+                        inputs.remember_source(file, &source);
                     }
                     pass.analysed.diagnostics
                 }

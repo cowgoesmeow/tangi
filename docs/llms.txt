@@ -1295,6 +1295,14 @@ bun floe/bun-build.ts src/index.fl   # or bun floe/esbuild-build.ts src/index.fl
 floe lsp                     # editor server: linked imports, TS definitions/docs/signatures, UTF-16 ranges
 ```
 
+## Incremental watch compilation
+Check and build watch reuse unaffected modules. Editing a fully annotated top-level
+function body rechecks/rebuilds its module without rechecking Floe-only importers.
+Signature changes propagate through dependent modules. Inferred declarations,
+foreign graphs, external leaves, configuration changes and uncertain resolution
+use conservative invalidation. Test watch still reruns runtime dependency users.
+
+
 Watch reuses independent Floe output on source edits. Mixed TypeScript dependencies and their importers can refresh together. Resolution or config changes may force a full rebuild.
 For type mismatches, inspect the highlighted value and the expected and actual types. Compiler help also appears in editor diagnostics.
 
