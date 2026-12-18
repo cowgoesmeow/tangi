@@ -146,8 +146,9 @@ Repeated builds still check Floe sources and resolve imports before publishing.
 For closed local graphs, including reachable TypeScript implementation peers in
 JavaScript builds, unchanged declarations, JavaScript and source maps can be reused.
 Changes to transitive peers, module resolution or owned output invalidate reuse.
-Projects with `tsconfig.json`, ambient types or environment configurations use
-native emission instead. `.floe/cache` is disposable; do not delete the output
+Projects with `tsconfig.json`, installed TypeScript standard libraries, ambient
+types or environment configurations use fresh emission instead.
+`.floe/cache` is disposable; do not delete the output
 ownership manifest to clear the cache.
 
 `--emit-stdout` and `floe build -` print no TypeScript on failure. Bun, Vite and esbuild use `floe build --module-json <file>` for one checked module with an inline source map and its Floe dependencies. This mode writes no build files. Run `floe build` separately for declarations.
@@ -340,7 +341,7 @@ Environment selection uses `floe env` rules before choosing a host. Unconfigured
 
 Each suite/environment graph is isolated. By default Floe runs up to eight graphs concurrently, limited by available CPUs, and prints results in discovery order. Set `--jobs` from 1 to 64; use 1 for suites sharing external resources. Assertions retain expressions, comparison values and source locations. Async callbacks and rejected expression statements fail their case.
 
-Hosts start as soon as their graph is ready while later suites compile; each graph still runs in a separate process. On Linux, unchanged, self-contained portable Bun suites can reuse generated artifacts from a private OS cache, never from project-generated files. Reuse checks source, selected cases, compiler and project identity. Imports, ambient packages and configured environments use fresh generation. Corrupt or unsafe cache entries are ignored. Remove `/tmp/floe-native-cache-<uid>` to clear this cache.
+Hosts start as soon as their graph is ready while later suites compile; each graph still runs in a separate process. On Linux, unchanged, self-contained portable Bun suites can reuse generated artifacts from a private OS cache, never from project-generated files. Reuse checks source, selected cases, compiler and project identity. Imports, re-exports, ambient packages, configured environments and coverage runs use fresh generation. Corrupt or unsafe cache entries are ignored. Remove `/tmp/floe-native-cache-<uid>` to clear this cache.
 
 `--watch` keeps running after failures and reruns dependency users. Resolution/configuration changes or previous failures can rerun every suite. Generated directories are not watch inputs. `--emit-only` cannot be combined with watch.
 
