@@ -11,6 +11,13 @@ pub(super) fn package() -> Result<()> {
         .manifest
         .context("doctor --package needs a package.json")?;
     let temp = tempfile::Builder::new().prefix("floe-package-").tempdir()?;
+    let consumer = temp.path().canonicalize()?;
+    for parent in consumer.ancestors().skip(1) {
+        ensure!(
+            parent != project.root && !parent.join("node_modules").try_exists()?,
+            "set the temporary directory outside the project and any node_modules search path"
+        );
+    }
     let archive = temp.path().join("library.tgz");
     let status = Command::new("bun")
         .current_dir(&project.root)
@@ -34,7 +41,11 @@ pub(super) fn package() -> Result<()> {
     )?;
     let status = Command::new("node")
         .current_dir(temp.path())
-        .args(["--experimental-import-meta-resolve", "verify.mjs"])
+        .args([
+            "--no-global-search-paths",
+            "--experimental-import-meta-resolve",
+            "verify.mjs",
+        ])
         .arg(project.root)
         .arg(project.output)
         .status()

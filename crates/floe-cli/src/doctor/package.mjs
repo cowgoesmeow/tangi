@@ -2,7 +2,7 @@
 import * as fs from 'node:fs';
 import { createRequire, isBuiltin } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const [, , root, output] = process.argv;
 const producer = createRequire(join(root, 'package.json'));
@@ -47,15 +47,23 @@ function publicEntries(library) {
     // Expand against the archive, not the workspace. Node resolves the final
     // condition and any more specific exclusions for each concrete specifier.
     files ??= fs.readdirSync(library, { recursive: true }).map(f => './' + f.split(sep).join('/'));
-    const target = typeof map[key] === 'string' ? map[key] : map[key].import ?? map[key].default;
-    if (typeof target !== 'string' || target.split('*').length !== 2) {
-      throw new Error(`Cannot enumerate export pattern ${key}; use a single * in the ESM target`);
+    const targets = typeof map[key] === 'string' ? [map[key]]
+      : [map[key].import ?? map[key].default, map[key].types].filter(Boolean);
+    const candidates = new Set();
+    for (const target of targets) {
+      if (typeof target !== 'string' || target.split('*').length !== 2) {
+        throw new Error(`Cannot enumerate export pattern ${key}; use a single * per target`);
+      }
+      const [prefix, suffix] = target.split('*');
+      for (const file of files) {
+        if (file.startsWith(prefix) && file.endsWith(suffix)) {
+          candidates.add(file.slice(prefix.length, file.length - suffix.length));
+        }
+      }
     }
-    const [prefix, suffix] = target.split('*');
     let matched = false;
-    for (const file of files) {
-      if (!file.startsWith(prefix) || !file.endsWith(suffix)) continue;
-      const specifier = pkg.name + key.slice(1).replace('*', file.slice(prefix.length, file.length - suffix.length));
+    for (const part of candidates) {
+      const specifier = pkg.name + key.slice(1).replace('*', () => part);
       try {
         import.meta.resolve(specifier);
       } catch (error) {
@@ -73,9 +81,10 @@ function publicEntries(library) {
 
 function checkRuntime(ts, library, entries) {
   const seen = new Set();
-  function visit(specifier, parent) {
+  function visit(specifier, parent, commonjs = false) {
     if (isBuiltin(specifier)) return;
-    const url = import.meta.resolve(specifier, parent);
+    const url = commonjs ? pathToFileURL(createRequire(parent).resolve(specifier)).href
+      : import.meta.resolve(specifier, parent);
     const file = fileURLToPath(url);
     if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
       throw new Error(`Missing packed file for ${specifier}: ${file}`);
@@ -88,9 +97,12 @@ function checkRuntime(ts, library, entries) {
     function walk(node) {
       if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
         if (node.moduleSpecifier) visit(node.moduleSpecifier.text, url);
-      } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
-          && node.arguments.length && ts.isStringLiteralLike(node.arguments[0])) {
-        visit(node.arguments[0].text, url);
+      } else if (ts.isCallExpression(node) && node.arguments.length
+          && ts.isStringLiteralLike(node.arguments[0])) {
+        if (node.expression.kind === ts.SyntaxKind.ImportKeyword) visit(node.arguments[0].text, url);
+        if (ts.isIdentifier(node.expression) && node.expression.text === 'require') {
+          visit(node.arguments[0].text, url, true);
+        }
       }
       ts.forEachChild(node, walk);
     }
@@ -120,7 +132,7 @@ try {
     if (helpers?.import !== `${stem}.js` || helpers?.types !== `${stem}.d.ts`) {
       throw new Error(`Expected ./helpers exports for ${stem}.js and ${stem}.d.ts`);
     }
-  } else if (helpers?.import?.endsWith('/floe-helpers.js')) {
+  } else if (helpers && import.meta.resolve(`${pkg.name}/helpers`).endsWith('/floe-helpers.js')) {
     throw new Error('Stale ./helpers export: floe.emitHelpers is disabled');
   }
   const entries = publicEntries(library);

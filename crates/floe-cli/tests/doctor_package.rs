@@ -5,7 +5,8 @@ use std::process::Command;
 use serde_json::json;
 
 fn library() -> tempfile::TempDir {
-    let tmp = tempfile::tempdir().unwrap();
+    // Producer sees the workspace's locked TypeScript and dev-only dequal.
+    let tmp = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
     let root = tmp.path();
     fs::create_dir(root.join("lib")).unwrap();
     fs::write(root.join("lib/index.js"), "export { n } from './n.js';").unwrap();
@@ -33,11 +34,9 @@ fn library() -> tempfile::TempDir {
 }
 
 fn verify(root: &Path, success: bool, expected: &str) {
-    // Load the repo's locked TypeScript from the producer, never inside the consumer.
-    let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules");
+    let before = fs::read_dir(root).unwrap().count();
     let result = Command::new(env!("CARGO_BIN_EXE_floe"))
         .current_dir(root.join("lib"))
-        .env("NODE_PATH", modules)
         .args(["doctor", "--package"])
         .output()
         .unwrap();
@@ -48,7 +47,7 @@ fn verify(root: &Path, success: bool, expected: &str) {
     );
     assert_eq!(result.status.success(), success, "{text}");
     assert!(text.contains(expected), "{text}");
-    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+    assert_eq!(fs::read_dir(root).unwrap().count(), before);
 }
 
 #[test]
@@ -84,7 +83,33 @@ fn catches_dev_only_imports_and_stale_helper_exports() {
     verify(root, false, "dequal");
     let path = root.join("package.json");
     let mut pkg: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    pkg["exports"]["./helpers"] = json!({"import":"./lib/floe-helpers.js"});
+    pkg["exports"]["./helpers"] = json!("./lib/floe-helpers.js");
     fs::write(path, pkg.to_string()).unwrap();
     verify(root, false, "Stale ./helpers");
+}
+
+#[test]
+fn omitted_wildcard_runtime_and_commonjs_leak_fail() {
+    let tmp = library();
+    let root = tmp.path();
+    fs::write(root.join("lib/other.d.ts"), "export {};").unwrap();
+    verify(root, false, "example/parts/other");
+    fs::write(root.join("lib/other.js"), "import './dep.cjs';").unwrap();
+    fs::write(root.join("lib/dep.cjs"), "require('dequal');").unwrap();
+    verify(root, false, "dequal");
+}
+
+#[test]
+fn rejects_temporary_consumers_inside_the_producer() {
+    let tmp = library();
+    let result = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(tmp.path())
+        .env("TMPDIR", tmp.path())
+        .env("TEMP", tmp.path())
+        .env("TMP", tmp.path())
+        .args(["doctor", "--package"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("outside the project"));
 }
