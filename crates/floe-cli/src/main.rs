@@ -224,20 +224,7 @@ fn main() -> Result<()> {
                     environment.as_deref(),
                 );
             }
-            let stdin = path.as_deref() == Some(Path::new("-"));
-            if stdin && root_dir.is_some() {
-                bail!("--root-dir requires a filesystem input");
-            }
-            if emit == Some(Emit::Js) && (emit_stdout || stdin) {
-                bail!("--emit js requires a filesystem input and output directory");
-            }
-            if stdin {
-                cmd_build_stdin()
-            } else if emit_stdout {
-                cmd_build_file_stdout(path.as_deref().context("--emit-stdout requires a file")?)
-            } else {
-                cmd_build(&Project::build(path, out_dir, emit, root_dir)?, None)
-            }
+            build_output(path, out_dir, root_dir, emit, emit_stdout)
         }
         Command::Check { path, watch } => {
             let project = Project::resolve(path, None, None)?;
@@ -301,6 +288,29 @@ fn main() -> Result<()> {
             tokio::runtime::Runtime::new()?.block_on(floe_lsp::run_lsp());
             Ok(())
         }
+    }
+}
+
+fn build_output(
+    path: Option<PathBuf>,
+    out_dir: Option<PathBuf>,
+    root_dir: Option<PathBuf>,
+    emit: Option<Emit>,
+    emit_stdout: bool,
+) -> Result<()> {
+    let stdin = path.as_deref() == Some(Path::new("-"));
+    if stdin && root_dir.is_some() {
+        bail!("--root-dir requires a filesystem input");
+    }
+    if emit == Some(Emit::Js) && (emit_stdout || stdin) {
+        bail!("--emit js requires a filesystem input and output directory");
+    }
+    if stdin {
+        cmd_build_stdin()
+    } else if emit_stdout {
+        cmd_build_file_stdout(path.as_deref().context("--emit-stdout requires a file")?)
+    } else {
+        cmd_build(&Project::build(path, out_dir, emit, root_dir)?, None)
     }
 }
 
@@ -501,7 +511,7 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
         bail!("no .fl files found in {}", path.display());
     }
     let cwd = &project.root;
-    let mut compilers = std::collections::HashMap::new();
+    let mut compilers = Compilers::default();
     // Validate the entire input before publishing even the first module.
     let mut pending = Vec::with_capacity(files.len());
     let mut errors = 0;
@@ -586,7 +596,7 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
     }
 
     // One session per package: sibling tsconfig paths must not leak into each other.
-    let mut compilers = std::collections::HashMap::new();
+    let mut compilers = Compilers::default();
 
     let mut checked = 0;
     let mut errors = 0;
@@ -718,28 +728,42 @@ fn cmd_fmt(path: &Path, implicit: bool, check_only: bool) -> Result<()> {
     Ok(())
 }
 
-// Share each package's compiler only within one filesystem revision.
+// Both caches live for one filesystem revision. Discovery groups siblings,
+// so the last directory is enough to avoid probing its ancestors per file.
+#[derive(Default)]
+struct Compilers {
+    last: Option<(PathBuf, PathBuf)>,
+    packages: std::collections::HashMap<PathBuf, PackageCompiler>,
+}
+
 fn package<'a>(
-    compilers: &'a mut std::collections::HashMap<PathBuf, PackageCompiler>,
+    compilers: &'a mut Compilers,
     file: &Path,
     inputs: &mut Option<&mut watch::Inputs>,
     cache: bool,
 ) -> Result<&'a PackageCompiler> {
-    use std::collections::hash_map::Entry;
-    match compilers.entry(source_project(file)) {
-        Entry::Occupied(entry) => Ok(entry.into_mut()),
-        Entry::Vacant(entry) => {
-            let root = entry.key();
+    let directory = file.parent().context("missing source directory")?;
+    if let Some((previous, root)) = &compilers.last
+        && previous == directory
+    {
+        return Ok(&compilers.packages[root]);
+    }
+    let root = source_project(file);
+    let compiler = match compilers.packages.entry(root.clone()) {
+        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+        std::collections::hash_map::Entry::Vacant(entry) => {
             if let Some(inputs) = inputs {
-                inputs.observe(&floe_core::resolve::project_inputs(root))?;
+                inputs.observe(&floe_core::resolve::project_inputs(&root))?;
             }
             let mut compiler = package_compiler(root.clone()).in_revision();
             if cache {
                 compiler = compiler.with_cache(root.join(".floe/cache"));
             }
-            Ok(entry.insert(compiler))
+            entry.insert(compiler)
         }
-    }
+    };
+    compilers.last = Some((directory.to_owned(), root));
+    Ok(compiler)
 }
 
 // ── File I/O Helpers ─────────────────────────────────────────────

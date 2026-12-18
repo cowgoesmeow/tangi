@@ -259,18 +259,6 @@ fn npm_package_imports<'a>(
     source_dir: &Path,
     project_dir: &Path,
 ) -> Vec<(&'a str, &'a str)> {
-    // Yarn Plug'n'Play resolves every package out of a zip index and
-    // keeps no `node_modules` at all, so the walk below would call every
-    // single import absent. Say nothing instead: an empty answer is the
-    // honest one when this module cannot see how the project resolves.
-    //
-    // A project that simply has not been installed yet still reports,
-    // because "the package is not there" is exactly true and `npm
-    // install` is exactly the fix.
-    if uses_plug_n_play(project_dir) {
-        return Vec::new();
-    }
-
     let mut found = Vec::new();
     let mut seen = std::collections::HashSet::new();
     // Read only if some specifier gets this far, and only once.
@@ -293,6 +281,11 @@ fn npm_package_imports<'a>(
         let Some(package) = required_package(specifier) else {
             continue;
         };
+        // Yarn PnP resolves packages outside node_modules. Probe ancestors
+        // only when there is actually a package to diagnose, once per file.
+        if source_tsconfig.is_none() && uses_plug_n_play(project_dir) {
+            return Vec::new();
+        }
         let source_tsconfig =
             source_tsconfig.get_or_insert_with(|| TsconfigPaths::from_project_dir(source_dir));
         if source_tsconfig.claims(specifier) {
