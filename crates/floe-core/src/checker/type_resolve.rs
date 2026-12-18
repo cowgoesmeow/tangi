@@ -272,16 +272,22 @@ impl Checker {
                             )
                         }
                     }
-                } else if let Some(info) = self.env.lookup_type(name).cloned()
+                } else if let Some(info) = self.env.lookup_type(name)
                     && !info.type_params.is_empty()
                     && !info.opaque
                     && !self.registering_types
+                    && !self.expanding_types.iter().any(|active| active == name)
                 {
+                    let info = info.clone();
                     self.check_type_arg_arity(name, info.type_params.len(), type_args.len(), span);
                     let args: Vec<_> = type_args.iter().map(|arg| self.resolve_type(arg)).collect();
-                    let previous = self.active_type_params.clone();
-                    self.active_type_params
-                        .extend(info.type_params.into_iter().zip(args));
+                    // Resolve arguments in caller scope before entering the declaration.
+                    // Box<Box<T>> is finite; Node<T> in Node's own fields is a back-edge.
+                    self.expanding_types.push(name.to_owned());
+                    let previous = std::mem::replace(
+                        &mut self.active_type_params,
+                        info.type_params.into_iter().zip(args).collect(),
+                    );
                     let resolved = match &info.def {
                         super::TypeDef::Record(entries)
                             if entries
@@ -308,6 +314,7 @@ impl Checker {
                         _ => Type::Named(name.to_string()),
                     };
                     self.active_type_params = previous;
+                    self.expanding_types.pop();
                     resolved
                 } else if self.registering_types || self.env.lookup_type(name).is_some() {
                     Type::Named(name.to_string())

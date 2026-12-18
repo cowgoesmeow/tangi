@@ -37,6 +37,26 @@ mod recursive_alias_tests {
     }
 
     #[test]
+    fn recursive_generic_fields_preserve_the_outer_payload_type() {
+        let ast = program(
+            "type Node<T> = { value: T, children: Array<Node<T>> }\n\
+             export let read(node: Node<string>) -> string = { node.value }\n\
+             export let wrong(node: Node<number>) -> string = { node.value }",
+        );
+        let diagnostics = Checker::new().check(&ast);
+        let errors: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "{diagnostics:?}");
+        assert!(
+            errors[0].span.start >= ast.items[2].span.start,
+            "{errors:?}"
+        );
+        assert!(errors[0].message.contains("number"), "{errors:?}");
+    }
+
+    #[test]
     fn recursive_aliases_are_rejected_before_identity_inference() {
         for source in [
             "typealias Tree = Array<Tree>\nlet identity(x: Tree) -> Tree = { x }",
