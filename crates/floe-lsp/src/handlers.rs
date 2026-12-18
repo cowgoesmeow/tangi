@@ -18,6 +18,24 @@ use super::{FloeLsp, offset_to_range, position_to_offset, word_at_offset};
 #[tower_lsp::async_trait]
 impl LanguageServer for FloeLsp {
     async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
+        let _ = self
+            .code_action_support
+            .set(super::code_actions::ClientSupport {
+                document_changes: params
+                    .capabilities
+                    .workspace
+                    .as_ref()
+                    .and_then(|workspace| workspace.workspace_edit.as_ref())
+                    .and_then(|edit| edit.document_changes)
+                    == Some(true),
+                disabled: params
+                    .capabilities
+                    .text_document
+                    .as_ref()
+                    .and_then(|document| document.code_action.as_ref())
+                    .and_then(|action| action.disabled_support)
+                    == Some(true),
+            });
         let watch = params
             .capabilities
             .workspace

@@ -1,5 +1,6 @@
-use std::io::Write;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
@@ -61,21 +62,270 @@ fn compare(path: &Path, candidate: &CompiledFile) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn run(path: &Path, dry_run: bool) -> Result<()> {
-    let destination = path.with_extension("fl");
-    if destination.symlink_metadata().is_ok() {
-        bail!("refusing to replace existing {}", destination.display());
+pub(crate) fn run(path: &Path, dry_run: bool, analyze: bool, interactive: bool) -> Result<()> {
+    let mut input = std::io::stdin().lock();
+    let mut output = std::io::stdout().lock();
+    run_with_io(path, dry_run, analyze, interactive, &mut input, &mut output)
+}
+
+fn discover(path: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    let metadata = path.symlink_metadata()?;
+    if metadata.file_type().is_symlink() {
+        return Ok(());
     }
-    let candidate = candidate(path)?;
-    compare(path, &candidate)?;
-    if dry_run {
-        print!("{}", candidate.source);
+    if metadata.is_dir() {
+        let mut entries = std::fs::read_dir(path)?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<std::io::Result<Vec<_>>>()?;
+        entries.sort();
+        for entry in entries {
+            let name = entry.file_name().unwrap().to_string_lossy();
+            if name.starts_with('.')
+                || matches!(
+                    name.as_ref(),
+                    "node_modules"
+                        | "target"
+                        | "dist"
+                        | "build"
+                        | "coverage"
+                        | "vendor"
+                        | "generated"
+                        | "__generated__"
+                )
+            {
+                continue;
+            }
+            discover(&entry, files)?;
+        }
+    } else if metadata.is_file()
+        && path.extension().is_some_and(|ext| ext == "ts")
+        && !path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .ends_with(".d.ts")
+        && !path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .ends_with(".generated.ts")
+    {
+        files.push(path.to_path_buf());
+    }
+    Ok(())
+}
+
+fn dependencies(path: &Path, files: &BTreeSet<PathBuf>) -> Result<Vec<PathBuf>> {
+    let output = Command::new("node")
+        .args(["-e", include_str!("migrate.cjs")])
+        .arg(path)
+        .arg("--dependencies")
+        .output()
+        .context("dependency analysis requires Node.js and consumer-installed TypeScript")?;
+    if !output.status.success() {
+        bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    let dependencies: Vec<PathBuf> = serde_json::from_slice(&output.stdout)?;
+    let mut resolved = BTreeSet::new();
+    for dependency in dependencies {
+        if let Ok(target) = dependency.canonicalize()
+            && files.contains(&target)
+        {
+            resolved.insert(target);
+        }
+    }
+    Ok(resolved.into_iter().collect())
+}
+
+fn visit(
+    path: &Path,
+    graph: &BTreeMap<PathBuf, Vec<PathBuf>>,
+    active: &mut Vec<PathBuf>,
+    done: &mut BTreeSet<PathBuf>,
+    order: &mut Vec<PathBuf>,
+    cycles: &mut BTreeSet<Vec<PathBuf>>,
+) {
+    if let Some(start) = active.iter().position(|item| item == path) {
+        let mut cycle = active[start..].to_vec();
+        cycle.push(path.to_path_buf());
+        cycles.insert(cycle);
+        return;
+    }
+    if done.contains(path) {
+        return;
+    }
+    active.push(path.to_path_buf());
+    for dependency in &graph[path] {
+        visit(dependency, graph, active, done, order, cycles);
+    }
+    active.pop();
+    done.insert(path.to_path_buf());
+    order.push(path.to_path_buf());
+}
+
+fn approved(input: &mut impl BufRead, output: &mut impl Write, path: &Path) -> Result<bool> {
+    write!(
+        output,
+        "Create {}? [y/N] ",
+        path.with_extension("fl").display()
+    )?;
+    output.flush()?;
+    let mut answer = String::new();
+    input.read_line(&mut answer)?;
+    Ok(matches!(
+        answer.trim().to_ascii_lowercase().as_str(),
+        "y" | "yes"
+    ))
+}
+
+struct Plan {
+    order: Vec<PathBuf>,
+    cycles: BTreeSet<Vec<PathBuf>>,
+    failures: BTreeMap<PathBuf, String>,
+}
+
+fn plan(path: &Path) -> Result<Plan> {
+    let directory = path.is_dir();
+    if path.symlink_metadata()?.file_type().is_symlink() {
+        bail!("migration does not follow symlinks");
+    }
+    let mut files = Vec::new();
+    if directory {
+        discover(path, &mut files)?;
     } else {
-        publish(&destination, candidate.source.as_bytes())?;
-        println!(
-            "Created {} (original TypeScript retained)",
-            destination.display()
+        files.push(path.to_path_buf());
+    }
+    let files: BTreeSet<_> = files
+        .into_iter()
+        .map(|file| file.canonicalize())
+        .collect::<std::io::Result<_>>()?;
+    let mut graph = BTreeMap::new();
+    let mut failures = BTreeMap::new();
+    for file in &files {
+        match dependencies(file, &files) {
+            Ok(deps) => {
+                graph.insert(file.clone(), deps);
+            }
+            Err(error) => {
+                failures.insert(file.clone(), error.to_string());
+                graph.insert(file.clone(), Vec::new());
+            }
+        }
+    }
+    let mut order = Vec::new();
+    let mut cycles = BTreeSet::new();
+    let mut done = BTreeSet::new();
+    for file in &files {
+        visit(
+            file,
+            &graph,
+            &mut Vec::new(),
+            &mut done,
+            &mut order,
+            &mut cycles,
         );
+    }
+    Ok(Plan {
+        order,
+        cycles,
+        failures,
+    })
+}
+
+fn run_with_io(
+    path: &Path,
+    dry_run: bool,
+    analyze: bool,
+    interactive: bool,
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+) -> Result<()> {
+    let directory = path.is_dir();
+    let Plan {
+        order,
+        cycles,
+        failures,
+    } = plan(path)?;
+    if directory || analyze {
+        writeln!(
+            output,
+            "Dependency order (dependencies first; cycles require manual migration):"
+        )?;
+        for file in &order {
+            writeln!(output, "  {}", file.display())?;
+        }
+        for cycle in &cycles {
+            writeln!(
+                output,
+                "Cycle: {}",
+                cycle
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(" -> ")
+            )?;
+        }
+    }
+    let mut ready = 0;
+    for file in &order {
+        let destination = file.with_extension("fl");
+        let proposal = (|| {
+            if destination.symlink_metadata().is_ok() {
+                bail!("refusing to replace existing {}", destination.display());
+            }
+            if let Some(error) = failures.get(file) {
+                bail!("{error}");
+            }
+            let proposal = candidate(file)?;
+            compare(file, &proposal)?;
+            Ok(proposal)
+        })();
+        let proposal = match proposal {
+            Ok(proposal) => proposal,
+            Err(error) => {
+                if !directory && !analyze {
+                    return Err(error);
+                }
+                writeln!(
+                    output,
+                    "{}: NOT READY (compatibility not established): {error:#}. Resolve the reported construct/range and rerun.",
+                    file.display()
+                )?;
+                continue;
+            }
+        };
+        ready += 1;
+        if directory || analyze {
+            writeln!(
+                output,
+                "{}: READY — converter, Floe check and declaration compatibility passed",
+                file.display()
+            )?;
+        }
+        if dry_run {
+            if directory {
+                writeln!(output, "--- {} ---", destination.display())?;
+            }
+            write!(output, "{}", proposal.source)?;
+        } else if !analyze && (!interactive || approved(input, output, file)?) {
+            publish(&destination, proposal.source.as_bytes())?;
+            writeln!(
+                output,
+                "Created {} (original TypeScript retained)",
+                destination.display()
+            )?;
+        }
+    }
+    if directory || analyze {
+        writeln!(
+            output,
+            "Readiness: {ready}/{} files validated; {} dependency cycles",
+            order.len(),
+            cycles.len()
+        )?;
+    }
+    if ready != order.len() || !cycles.is_empty() {
+        bail!("migration requires manual work; see per-file diagnostics and dependency cycles");
     }
     Ok(())
 }
@@ -97,6 +347,105 @@ fn publish(destination: &Path, source: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_preview_and_approval_require_consent() {
+        let (dir, path) = fixture("project", "export const value: number = 1;");
+        for (dry, analyze, answer) in [
+            (true, false, "yes\n"),
+            (false, true, "yes\n"),
+            (false, false, ""),
+            (false, false, "no\n"),
+        ] {
+            run_with_io(
+                dir.path(),
+                dry,
+                analyze,
+                true,
+                &mut answer.as_bytes(),
+                &mut Vec::new(),
+            )
+            .unwrap();
+            assert!(!path.with_extension("fl").exists());
+        }
+        run_with_io(
+            dir.path(),
+            false,
+            false,
+            true,
+            &mut "yes\n".as_bytes(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert!(path.with_extension("fl").exists());
+    }
+
+    #[test]
+    fn discovery_skips_dependencies_generated_and_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["node_modules", "dist", "generated", ".cache"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
+            std::fs::write(dir.path().join(name).join("hidden.ts"), "").unwrap();
+        }
+        for name in ["b.ts", "a.ts", "types.d.ts", "skip.generated.ts"] {
+            std::fs::write(dir.path().join(name), "").unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path().join("a.ts"), dir.path().join("link.ts")).unwrap();
+        let mut files = Vec::new();
+        discover(dir.path(), &mut files).unwrap();
+        assert_eq!(
+            files,
+            vec![dir.path().join("a.ts"), dir.path().join("b.ts")]
+        );
+    }
+
+    #[test]
+    fn project_reports_cycles_ranges_and_incompatible_files() {
+        let (dir, path) = fixture(
+            "cycle",
+            "import { other } from './other';\nexport const value = other;",
+        );
+        std::fs::write(
+            dir.path().join("other.ts"),
+            "import { value } from './input';\nexport const other = value;",
+        )
+        .unwrap();
+        let mut output = Vec::new();
+        assert!(
+            run_with_io(
+                dir.path(),
+                false,
+                true,
+                false,
+                &mut "".as_bytes(),
+                &mut output
+            )
+            .is_err()
+        );
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.contains("Cycle:"));
+        assert!(output.contains("input.ts:1:"));
+        assert!(output.contains("NOT READY"));
+        assert!(!path.with_extension("fl").exists());
+    }
+
+    #[test]
+    fn dependencies_are_ordered_before_dependents() {
+        let a = PathBuf::from("a.ts");
+        let b = PathBuf::from("b.ts");
+        let graph = BTreeMap::from([(a.clone(), vec![b.clone()]), (b.clone(), vec![])]);
+        let mut order = Vec::new();
+        visit(
+            &a,
+            &graph,
+            &mut Vec::new(),
+            &mut BTreeSet::new(),
+            &mut order,
+            &mut BTreeSet::new(),
+        );
+        assert_eq!(order, vec![b, a]);
+    }
 
     #[test]
     fn publication_keeps_existing_destination_and_cleans_temporary_files() {
@@ -182,7 +531,7 @@ mod tests {
         std::fs::write(&ts, "export const value = 1;").unwrap();
         std::fs::write(&fl, "keep me").unwrap();
         assert!(
-            run(&ts, false)
+            run(&ts, false, false, false)
                 .unwrap_err()
                 .to_string()
                 .contains("refusing to replace")

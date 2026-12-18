@@ -6,6 +6,45 @@ const file = path.resolve(process.argv[1]);
 let ts;
 try { ts = createRequire(file)('typescript'); }
 catch { throw Error('Migration requires Node.js and consumer-installed typescript (install typescript in this package).'); }
+if (process.argv[2] === '--dependencies') {
+  const configPath = ts.findConfigFile(path.dirname(file), ts.sys.fileExists);
+  let options = {};
+  const report = diagnostics => {
+    if (diagnostics.length) throw Error(ts.formatDiagnosticsWithColorAndContext(diagnostics, {
+      getCurrentDirectory: ts.sys.getCurrentDirectory,
+      getCanonicalFileName: name => name,
+      getNewLine: () => '\n',
+    }));
+  };
+  if (configPath) {
+    const config = ts.readConfigFile(configPath, ts.sys.readFile);
+    report(config.error ? [config.error] : []);
+    const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, path.dirname(configPath));
+    // Migration supplies explicit roots, independently of the project's include globs.
+    report(parsed.errors.filter(diagnostic => diagnostic.code !== 18003));
+    options = parsed.options;
+  }
+  const program = ts.createProgram([file], options, ts.createCompilerHost(options, true));
+  const source = program.getSourceFile(file);
+  const dependencies = new Set();
+  const add = literal => {
+    if (!literal || !ts.isStringLiteralLike(literal)) return;
+    const mode = ts.getModeForUsageLocation(source, literal, options);
+    const resolved = ts.resolveModuleName(literal.text, file, options, ts.sys, undefined, undefined, mode).resolvedModule;
+    if (resolved) dependencies.add(resolved.resolvedFileName);
+  };
+  const visit = n => {
+    if (ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) add(n.moduleSpecifier);
+    if (ts.isImportEqualsDeclaration(n) && ts.isExternalModuleReference(n.moduleReference)) add(n.moduleReference.expression);
+    if (ts.isImportTypeNode(n) && ts.isLiteralTypeNode(n.argument)) add(n.argument.literal);
+    if (ts.isCallExpression(n) && n.arguments.length &&
+        (n.expression.kind === ts.SyntaxKind.ImportKeyword || n.expression.getText(source) === 'require')) add(n.arguments[0]);
+    ts.forEachChild(n, visit);
+  };
+  visit(source);
+  process.stdout.write(JSON.stringify([...dependencies].sort()));
+  process.exit(0);
+}
 const program = ts.createProgram([file], { strict: true, noEmit: true, target: ts.ScriptTarget.Latest });
 const checker = program.getTypeChecker();
 const source = program.getSourceFile(file);

@@ -1,0 +1,72 @@
+use std::process::Command;
+
+#[test]
+fn measurements_follow_actual_work_without_polluting_artifacts() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("main.fl");
+    std::fs::write(&file, "export let n = 1\ntest \"one\" { assert n == 1 }").unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let profile = |args: &[&str], success| {
+        let out = run(args);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.success(), success, "{err}");
+        let json = err
+            .lines()
+            .find_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .unwrap_or_else(|| panic!("{err}"));
+        assert_eq!(json["command"], args[0]);
+        assert_eq!(json["success"], success);
+        assert!(json["total_ms"].as_f64().unwrap() > 0.0);
+        (out.stdout, json["phases_ms"].clone())
+    };
+    let (_, check) = profile(&["check", "--timings=json", "main.fl"], true);
+    for phase in ["parse", "resolve", "check"] {
+        assert!(check[phase].as_f64().unwrap() > 0.0);
+    }
+    assert_eq!(check["codegen"], 0.0);
+    let (body, build) = profile(
+        &["build", "main.fl", "--emit-stdout", "--timings=json"],
+        true,
+    );
+    assert_eq!(body, run(&["build", "main.fl", "--emit-stdout"]).stdout);
+    for phase in ["codegen", "emit"] {
+        assert!(build[phase].as_f64().unwrap() > 0.0);
+    }
+    let (_, test) = profile(&["test", "main.fl", "--timings=json"], true);
+    assert!(test["host"].as_f64().unwrap() > 0.0);
+    let human = run(&["check", "--timings", "main.fl"]);
+    assert!(String::from_utf8_lossy(&human.stderr).contains("Timings: check"));
+    std::fs::write(file, "let n = ").unwrap();
+    let (_, invalid) = profile(&["build", "main.fl", "--timings=json"], false);
+    assert!(invalid["parse"].as_f64().unwrap() > 0.0);
+    assert_eq!(invalid["emit"], 0.0);
+
+    std::fs::write(root.path().join("main.fl"), "test \"host\" { assert true }").unwrap();
+    let config = root.path().join("floe.jsonc");
+    std::fs::write(&config, r#"{"environments":{"a":{"runtime":"node","include":["main.fl"]},"b":{"runtime":"bun","include":["main.fl"]}}}"#).unwrap();
+    let (_, ambiguous) = profile(&["check", "main.fl", "--timings=json"], false);
+    assert!(ambiguous["check"].as_f64().unwrap() > 0.0);
+    std::fs::write(config, r#"{"runtime":"worker"}"#).unwrap();
+    std::fs::write(
+        root.path().join("host.mjs"),
+        "process.stderr.write('unterminated'); process.exitCode = 1;",
+    )
+    .unwrap();
+    let (_, rejected) = profile(
+        &[
+            "test",
+            "main.fl",
+            "--browser-harness",
+            "host.mjs",
+            "--timings=json",
+        ],
+        false,
+    );
+    assert!(rejected["host"].as_f64().unwrap() > 0.0);
+}

@@ -250,3 +250,98 @@ def test_ambient_types_drop_after_node_modules_removed(lsp, tmp_path):
     assert any("AmbientProbe" in d["message"] for d in diags), (
         f"the lib files are gone, so the type must be unknown again, got: {diags}"
     )
+
+
+def test_ambient_declaration_edit_refreshes_cached_session(lsp, tmp_path):
+    """Unwatched declaration edits invalidate a reused native session."""
+    (tmp_path / "package.json").write_text("{}")
+    install_ts_lib(tmp_path)
+    (tmp_path / "tsconfig.json").write_text(TSCONFIG)
+    uri = (tmp_path / "main.fl").as_uri()
+    opened = open_doc(lsp, uri, CLEAN_SOURCE, timeout=5.0)
+    assert not opened.errors
+    declaration = tmp_path / "node_modules/typescript/lib/lib.es2022.d.ts"
+    # Same-size replacement: neither install markers nor file size change.
+    declaration.write_text(LIB_STUB.replace("AmbientProbe", "RemovedProbe"))
+    notifications = change_doc(lsp, uri, EDITED_SOURCE)
+    assert notifications, "latest document must receive diagnostics"
+    assert notifications[-1]["params"]["version"] == 2
+    assert any("AmbientProbe" in d["message"] for d in diag_all(notifications))
+
+
+def test_edit_burst_publishes_latest_buffer_diagnostics(lsp, tmp_path):
+    (tmp_path / "package.json").write_text("{}")
+    uri = (tmp_path / "main.fl").as_uri()
+    assert not open_doc(lsp, uri, "export let value = 1", timeout=5.0).errors
+    for version in range(2, 10):
+        lsp.send(
+            "textDocument/didChange",
+            {
+                "textDocument": {"uri": uri, "version": version},
+                "contentChanges": [{"text": "export let value: number = true"}],
+            },
+            notification=True,
+        )
+    lsp.send(
+        "textDocument/didChange",
+        {
+            "textDocument": {"uri": uri, "version": 10},
+            "contentChanges": [{"text": "export let value: number = 42"}],
+        },
+        notification=True,
+    )
+    deadline = time.monotonic() + 5.0
+    received = []
+    while time.monotonic() < deadline:
+        received.extend(lsp.collect_notifications("textDocument/publishDiagnostics", timeout=0.1))
+        latest = [n for n in received if n["params"].get("version") == 10]
+        if latest:
+            assert latest[-1]["params"]["diagnostics"] == []
+            break
+    else:
+        pytest.fail("latest edit did not publish diagnostics")
+    received.extend(lsp.collect_notifications("textDocument/publishDiagnostics", timeout=0.1))
+    versions = [n["params"]["version"] for n in received if n["params"]["uri"] == uri]
+    assert versions == sorted(versions), "obsolete work must not overwrite newer diagnostics"
+
+
+def test_missing_ambient_declaration_appears_without_install_marker_change(lsp, tmp_path):
+    (tmp_path / "package.json").write_text("{}")
+    install_ts_lib(tmp_path)
+    (tmp_path / "tsconfig.json").write_text(TSCONFIG)
+    package = tmp_path / "node_modules/@types/late"
+    package.mkdir(parents=True)
+    (package / "package.json").write_text('{"types":"index.d.ts"}')
+    uri = (tmp_path / "main.fl").as_uri()
+    source = "export type Holder = { late: LateProbe }"
+    opened = open_doc(lsp, uri, source, timeout=5.0)
+    assert any("LateProbe" in diagnostic["message"] for diagnostic in opened.errors)
+    (package / "index.d.ts").write_text(TYPES_STUB)
+    notifications = change_doc(lsp, uri, source + "\n")
+    assert notifications
+    assert not any(
+        diagnostic.get("severity") == 1 for diagnostic in diag_all(notifications)
+    ), diag_all(notifications)
+
+
+def test_ambient_resolution_tracks_outer_manifest_despite_nested_manifest(lsp, tmp_path):
+    (tmp_path / "package.json").write_text("{}")
+    install_ts_lib(tmp_path)
+    (tmp_path / "tsconfig.json").write_text(
+        '{"compilerOptions":{"lib":["es2022"],"types":["late"]}}'
+    )
+    package = tmp_path / "node_modules/@types/late"
+    distribution = package / "dist"
+    distribution.mkdir(parents=True)
+    manifest = package / "package.json"
+    manifest.write_text('{"types":"dist/a.d.ts"}')
+    (distribution / "package.json").write_text("{}")
+    (distribution / "a.d.ts").write_text(TYPES_STUB)
+    (distribution / "b.d.ts").write_text(TYPES_STUB.replace("LateProbe", "GoneProbe"))
+    uri = (tmp_path / "main.fl").as_uri()
+    source = "export type Holder = { late: LateProbe }"
+    assert not open_doc(lsp, uri, source, timeout=5.0).errors
+    manifest.write_text('{"types":"dist/b.d.ts"}')
+    notifications = change_doc(lsp, uri, source + "\n")
+    assert notifications
+    assert any("LateProbe" in diagnostic["message"] for diagnostic in diag_all(notifications))

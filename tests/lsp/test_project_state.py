@@ -414,7 +414,9 @@ def test_unicode_diagnostics_agree_with_cli_and_recover_on_unsaved_edits(lsp, tm
     output = re.sub(r"\x1b\[[0-9;]*m", "", result.stderr)
     diagnostics = open_and_diagnose(lsp, uri, bad).errors
     error = next(d for d in diagnostics if "missing" in d["message"])
-    assert error["message"] in output
+    headline, help_text = error["message"].split("\nhelp: ", 1)
+    assert headline in output
+    assert help_text in output
     assert f"unicode.fl:1:{bad.index('missing') + 1}" in output
     start = len(bad.split("missing")[0].encode("utf-16-le")) // 2
     assert error["range"]["start"] == {"line": 0, "character": start}

@@ -3,6 +3,7 @@ mod build_cache;
 mod doctor;
 mod emit;
 mod env;
+mod fixes;
 mod helpers;
 mod migrate;
 mod project;
@@ -80,6 +81,9 @@ struct Cli {
 enum Command {
     /// Compile .fl files to TypeScript or deployable ESM
     Build {
+        /// Report phase times on stderr (use --timings=json for tooling)
+        #[arg(long, value_enum, num_args=0..=1, require_equals=true, default_missing_value="text", conflicts_with="module_session")]
+        timings: Option<TimingFormat>,
         /// File or directory to compile (default: package sources; "-" for stdin)
         path: Option<PathBuf>,
         /// Override the package output directory (default: .floe/)
@@ -115,11 +119,20 @@ enum Command {
     },
     /// Type-check .fl files without emitting output
     Check {
+        /// Report phase times on stderr (use --timings=json for tooling)
+        #[arg(long, value_enum, num_args=0..=1, require_equals=true, default_missing_value="text", conflicts_with="watch")]
+        timings: Option<TimingFormat>,
         /// File or directory to check (default: package sources)
         path: Option<PathBuf>,
         /// Recheck changes without writing build artifacts or a disk cache
         #[arg(long)]
         watch: bool,
+        /// Apply only unambiguous, rechecked source corrections
+        #[arg(long, conflicts_with = "watch")]
+        fix: bool,
+        /// Preview safe corrections without writing source files
+        #[arg(long, requires = "fix")]
+        dry_run: bool,
     },
     /// Watch .fl files and recompile on change
     Watch {
@@ -159,26 +172,19 @@ enum Command {
     },
     /// Run generated suites on their configured runtime hosts
     Test {
+        /// Report phase times on stderr (use --timings=json for tooling)
+        #[arg(long, value_enum, num_args=0..=1, require_equals=true, default_missing_value="text", conflicts_with="watch")]
+        timings: Option<TimingFormat>,
         /// File or directory to test (default: package sources)
         path: Option<PathBuf>,
         /// Run only test blocks whose names contain this text
         #[arg(short, long)]
         filter: Option<String>,
+        #[command(flatten)]
+        options: test_runner::Options,
         /// Rerun affected suites when their dependencies change
         #[arg(long)]
         watch: bool,
-        /// Select a configured environment name (does not change file eligibility)
-        #[arg(long)]
-        environment: Option<String>,
-        /// Generate inspectable entries and manifests without running tests
-        #[arg(long)]
-        emit_only: bool,
-        /// Project Node harness receiving a manifest path for browser/worker suites
-        #[arg(long)]
-        browser_harness: Option<PathBuf>,
-        /// Host for portable ES suites (bun or node); never widens checked APIs
-        #[arg(long, value_parser = ["bun", "node"])]
-        host: Option<String>,
         /// Maximum concurrent isolated host processes
         #[arg(short, long, default_value_t = default_test_jobs(), value_parser = clap::value_parser!(u16).range(1..=64))]
         jobs: u16,
@@ -192,6 +198,12 @@ enum Command {
         /// Preview the validated conversion without writing files
         #[arg(long)]
         dry_run: bool,
+        /// Report per-file readiness and dependency order without writing
+        #[arg(long)]
+        analyze: bool,
+        /// Ask before creating each validated candidate (EOF denies)
+        #[arg(long)]
+        interactive: bool,
     },
     /// Explain package settings and check integrations and imports without writing
     Doctor {
@@ -222,10 +234,54 @@ enum Command {
     Lsp,
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum TimingFormat {
+    Text,
+    Json,
+}
+
+impl TimingFormat {
+    fn report(self, command: &str, success: bool, elapsed: std::time::Duration) {
+        let total_ms = elapsed.as_secs_f64() * 1000.0;
+        let phases = floe_core::timings::PHASES.map(|p| (p.name, p.milliseconds()));
+        match self {
+            Self::Text => {
+                eprintln!("Timings: {command} {total_ms:.3} ms total");
+                for (name, ms) in phases {
+                    eprintln!("  {name}: {ms:.3} ms");
+                }
+            }
+            Self::Json => {
+                let phases_ms: std::collections::BTreeMap<_, _> = phases.into_iter().collect();
+                eprintln!(
+                    "\n{}",
+                    serde_json::json!({ "command": command, "success": success, "total_ms": total_ms, "phases_ms": phases_ms })
+                );
+            }
+        }
+    }
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    let (name, format) = match &cli.command {
+        Command::Build { timings, .. } => ("build", *timings),
+        Command::Check { timings, .. } => ("check", *timings),
+        Command::Test { timings, .. } => ("test", *timings),
+        _ => return run(cli.command),
+    };
+    let Some(format) = format else {
+        return run(cli.command);
+    };
+    floe_core::timings::enable();
+    let start = std::time::Instant::now();
+    let result = run(cli.command);
+    format.report(name, result.is_ok(), start.elapsed());
+    result
+}
 
-    match cli.command {
+fn run(command: Command) -> Result<()> {
+    match command {
         Command::Build {
             path,
             out_dir,
@@ -237,7 +293,7 @@ fn main() -> Result<()> {
             platform,
             environment,
             emit,
-            backend: _,
+            ..
         } => {
             if module_json {
                 if module_session {
@@ -252,48 +308,33 @@ fn main() -> Result<()> {
             }
             build_output(path, out_dir, root_dir, emit, emit_stdout)
         }
-        Command::Check { path, watch } => {
-            let project = Project::resolve(path, None, None)?;
-            if watch {
-                watch::run(&project, &watch::Mode::Check)
-            } else {
-                cmd_check(&project, None, true)
-            }
-        }
+        Command::Check {
+            path,
+            watch,
+            fix,
+            dry_run,
+            ..
+        } => fixes::check(path, watch, fix, dry_run),
         Command::Api(command) => command.run(),
-        Command::Migrate { path, dry_run } => migrate::run(&path, dry_run),
-        Command::Doctor { package, editors } => {
-            if package {
-                doctor::package()
-            } else if editors {
-                doctor::editors()
-            } else {
-                doctor::run()
-            }
-        }
+        Command::Migrate {
+            path,
+            dry_run,
+            analyze,
+            interactive,
+        } => migrate::run(&path, dry_run, analyze, interactive),
+        Command::Doctor { package: true, .. } => doctor::package(),
+        Command::Doctor { editors: true, .. } => doctor::editors(),
+        Command::Doctor { .. } => doctor::run(),
         Command::Config(command) => command.run(),
         Command::Env { path } => env::run(path.as_deref()),
         Command::Test {
+            timings: _,
             path,
             filter,
+            options,
             watch,
             jobs,
-            environment,
-            emit_only,
-            browser_harness,
-            host,
-        } => cmd_test(
-            path,
-            filter,
-            watch,
-            usize::from(jobs),
-            test_runner::Options {
-                environment,
-                emit_only,
-                browser_harness,
-                host,
-            },
-        ),
+        } => cmd_test(path, filter, watch, usize::from(jobs), options),
         Command::Fmt { path, check } => match path {
             Some(path) => cmd_fmt(&path, false, check),
             None => cmd_fmt(&Project::load()?.source, true, check),
@@ -935,7 +976,11 @@ fn cmd_test(
     jobs: usize,
     options: test_runner::Options,
 ) -> Result<()> {
-    let project = Project::resolve(path, None, None)?;
+    let project = Project::resolve(path, None, None).inspect_err(|error| {
+        if options.reporting.json() {
+            println!("{}", serde_json::json!({"version":1,"success":false,"cases":[],"passed":0,"failed":0,"environment_ms":{},"errors":[],"error":error.to_string()}));
+        }
+    })?;
     if watch {
         anyhow::ensure!(
             !options.emit_only,

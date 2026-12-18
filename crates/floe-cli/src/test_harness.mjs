@@ -32,7 +32,7 @@ const server = createServer(async (request, response) => {
 });
 await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
 let browser;
-let results;
+let report;
 try {
   browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
@@ -43,13 +43,14 @@ try {
   const evaluate = manifest.runtime === 'worker' ? runWorker : runSuites;
   let deadline;
   try {
-    results = await Promise.race([
+    report = await Promise.race([
       page.evaluate(evaluate, suites),
       new Promise((_, reject) => {
         deadline = setTimeout(() => reject(new Error(`${manifest.runtime} lost or timed out after 30 seconds`)), 30000);
       }),
     ]);
   } finally { clearTimeout(deadline); }
+  const { results, coverage } = report;
   let position = 0;
   for (const suite of suites) {
     for (const [index, test] of suite.cases.entries()) {
@@ -61,7 +62,7 @@ try {
     }
   }
   if (position === 0 || position !== results.length) throw new Error('unexpected harness result count');
-  await writeFile(resolve(root, 'results.json'), JSON.stringify({ version: 1, environment: manifest.environment, results }, null, 2));
+  await writeFile(resolve(root, 'results.json'), JSON.stringify({ version: 1, environment: manifest.environment, results, coverage }, null, 2));
   for (const result of results) console.log(`${result.status === 'passed' ? 'PASS' : 'FAIL'} ${result.name} [${manifest.environment}/${manifest.runtime}]${result.error ? '\n' + result.error : ''}`);
   if (results.some(result => result.status !== 'passed')) process.exitCode = 1;
 } finally {
@@ -100,5 +101,5 @@ async function runSuites(suites) {
       }
     }
   }
-  return results;
+  return { results, coverage: globalThis[Symbol.for('floe.coverage')] ?? {} };
 }

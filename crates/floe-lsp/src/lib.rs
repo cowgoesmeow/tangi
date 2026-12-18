@@ -254,6 +254,7 @@ struct Document {
     /// Validate client diagnostic context without retaining message strings
     /// or running a second compiler under the documents read lock.
     action_diagnostics: Box<[u64]>,
+    value_exports: Vec<String>,
     foreign: HashMap<String, floe_core::interop::native::EditorSymbol>,
     project: Option<PathBuf>,
     pub(crate) environment_globals: Vec<String>,
@@ -344,6 +345,8 @@ struct Project {
     epoch: std::sync::atomic::AtomicU64,
     invalidate: std::sync::atomic::AtomicBool,
     #[cfg(test)]
+    analyses: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
     before_commit: Mutex<
         Option<(
             tokio::sync::oneshot::Sender<()>,
@@ -396,6 +399,13 @@ struct Inputs {
 }
 
 impl Inputs {
+    fn overlays(&self) -> HashMap<Url, Arc<str>> {
+        self.open
+            .iter()
+            .map(|(uri, input)| (uri.clone(), input.source.clone()))
+            .collect()
+    }
+
     fn current(&self, uri: &Url, input: &Input) -> bool {
         self.open
             .get(uri)
@@ -439,6 +449,7 @@ pub struct FloeLsp {
     // Input acceptance and publication share a short gate, never analysis.
     inputs: Mutex<Inputs>,
     linked_exports: std::sync::Mutex<floe_core::interop::native::LinkedExports>,
+    code_action_support: std::sync::OnceLock<code_actions::ClientSupport>,
     /// Project directories we've already logged startup info for
     logged_projects: Arc<RwLock<HashSet<PathBuf>>>,
     /// Reverse-dependency index: canonical file path → open documents
@@ -530,6 +541,7 @@ impl FloeLsp {
     fn new(client: Client) -> Self {
         Self {
             client,
+            code_action_support: std::sync::OnceLock::new(),
             documents: Arc::new(RwLock::new(HashMap::new())),
             projects: Mutex::default(),
             inputs: Mutex::default(),
@@ -587,7 +599,6 @@ impl FloeLsp {
 
     fn analyse_document(
         compiler_cache: &mut Option<(AmbientFingerprint, PackageCompiler)>,
-        watching: bool,
         overlays: &HashMap<Url, Arc<str>>,
         uri: &Url,
         source: &Arc<str>,
@@ -598,6 +609,9 @@ impl FloeLsp {
             return None;
         }
         let (program, errors) = Parser::parse_lossy(source);
+        if cancelled() {
+            return None;
+        }
         let full_parse_ok = errors.is_empty();
         let parse_diags = floe_diag::from_parse_errors(&errors);
 
@@ -617,12 +631,7 @@ impl FloeLsp {
                 let compiler = match compiler_cache {
                     Some((previous, compiler)) if *previous == stamp => compiler,
                     cache => {
-                        let compiler = PackageCompiler::new(root.clone());
-                        let compiler = if watching {
-                            compiler.in_revision()
-                        } else {
-                            compiler
-                        };
+                        let compiler = PackageCompiler::new(root.clone()).in_revision();
                         &mut cache.insert((stamp, compiler)).1
                     }
                 };
@@ -650,6 +659,8 @@ impl FloeLsp {
         if cancelled() {
             return None;
         }
+        let value_exports =
+            floe_core::suggestions::value_exports(&analysed.program, &analysed.resolved_imports);
         let mut typed_program = analysed.program;
         floe_core::checker::mark_async_functions(&mut typed_program);
 
@@ -686,6 +697,7 @@ impl FloeLsp {
                 content: source.clone(),
                 version,
                 action_diagnostics,
+                value_exports,
                 foreign,
                 project,
                 environment_globals,
@@ -775,7 +787,6 @@ impl FloeLsp {
             let Some(cache) = input.compiler().await else {
                 return;
             };
-            let watching = self.projects.lock().await.watching;
             let (epoch, analysis, overlays) = {
                 let mut inputs = self.inputs.lock().await;
                 if !inputs.current(&uri, &input) {
@@ -784,15 +795,7 @@ impl FloeLsp {
                 let analysis = inputs.next_analysis;
                 inputs.next_analysis += 1;
                 inputs.in_flight.insert(analysis, HashSet::new());
-                (
-                    input.project.epoch(),
-                    analysis,
-                    inputs
-                        .open
-                        .iter()
-                        .map(|(uri, input)| (uri.clone(), input.source.clone()))
-                        .collect::<HashMap<_, _>>(),
-                )
+                (input.project.epoch(), analysis, inputs.overlays())
             };
             let worker_uri = uri.clone();
             let source = input.source.clone();
@@ -801,6 +804,10 @@ impl FloeLsp {
             let cancellation = input.cancelled.clone();
             let (cache, result, overlays) = tokio::task::spawn_blocking(move || {
                 let mut cache = cache;
+                #[cfg(test)]
+                input_project
+                    .analyses
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if input_project
                     .invalidate
                     .swap(false, std::sync::atomic::Ordering::Relaxed)
@@ -809,7 +816,6 @@ impl FloeLsp {
                 }
                 let result = Self::analyse_document(
                     &mut cache,
-                    watching,
                     &overlays,
                     &worker_uri,
                     &source,
@@ -983,9 +989,6 @@ impl FloeLsp {
                 return;
             }
             let project = projects.roots.entry(root.clone()).or_default().clone();
-            project
-                .epoch
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let overlapping = !opening && inputs.pending.contains_key(&uri);
             inputs.pending.entry(uri.clone()).or_default();
             if let Some(previous) = inputs.open.get(&uri) {
@@ -1032,10 +1035,6 @@ impl FloeLsp {
         }
         if let Some(input) = inputs.open.remove(uri) {
             input.cancelled.send_replace(true);
-            input
-                .project
-                .epoch
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let removed = self.documents.write().await.remove(uri);
         if let Some(doc) = removed {
