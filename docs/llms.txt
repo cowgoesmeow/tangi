@@ -1295,6 +1295,13 @@ bun floe/bun-build.ts src/index.fl   # or bun floe/esbuild-build.ts src/index.fl
 floe lsp                     # editor server: linked imports, TS definitions/docs/signatures, UTF-16 ranges
 ```
 
+### Runtime failure locations
+
+Generated test entries map available suite/dependency frames to original `.fl` expressions on Node, Bun, Chromium pages and dedicated workers, with UTF-16 columns. Assertion locations remain authoritative; unknown or absent frames fall back to the failing statement or test block. Only maps from the generated graph are used; missing frames are not invented and arbitrary stack paths are never read.
+
+Published JavaScript maps do not force host stack rendering: use `node --enable-source-maps`; browsers expose maps through DevTools. Standalone Bun running prebuilt `.js` may show generated frames even when maps exist. The generated test runner maps known frames itself.
+
+
 Watch reuses independent Floe output on source edits. Mixed TypeScript dependencies and their importers can refresh together. Resolution or config changes may force a full rebuild.
 For type mismatches, inspect the highlighted value and the expected and actual types. Compiler help also appears in editor diagnostics.
 
