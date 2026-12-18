@@ -107,7 +107,13 @@ impl<'a> TypeScriptGenerator<'a> {
             } => {
                 let mut docs = vec![pretty::str("(")];
                 for branch in branches {
-                    docs.push(self.emit_expr(&branch.condition));
+                    let condition = self.emit_expr(&branch.condition);
+                    // A match may itself emit a bare ternary, which associates right.
+                    if matches!(branch.condition.kind, ExprKind::Match { .. }) {
+                        docs.extend([pretty::str("("), condition, pretty::str(")")]);
+                    } else {
+                        docs.push(condition);
+                    }
                     docs.push(pretty::str(" ? "));
                     docs.push(self.emit_if_body(&branch.body));
                     docs.push(pretty::str(" : "));

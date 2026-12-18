@@ -17,6 +17,9 @@ export let equivalent(test: (number) -> boolean, branch: (number) -> number) = {
         false -> match test(2) { true -> branch(20), false -> branch(30) },
     }
 }
+export let inverted(flag: boolean) = {
+    if match flag { true -> false, _ -> true } { 1 } else { 2 }
+}
 export let scoped(flag: boolean) = {
     2 * (if flag { let value = 3
 value + 1 } else { let value = 5
@@ -54,6 +57,7 @@ export let narrowed = if fixed { 1 } else if fixed { 2 } else { 3 }
     assert!(emitted.diagnostics.is_empty(), "{:?}", emitted.diagnostics);
     let driver = r#"
 const results = [];
+if (inverted(true) !== 2 || inverted(false) !== 1) throw Error("match condition precedence");
 for (const selected of [1, 2, 0]) {
   for (const chooseFn of [choose, equivalent]) {
     const calls = [];
