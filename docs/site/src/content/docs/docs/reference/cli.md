@@ -113,6 +113,8 @@ created exclusively; the original and any existing sibling (including symlinks) 
 Directories are discovered deterministically, skipping symlinks, hidden directories, `node_modules`,
 `vendor`, `generated`, `__generated__`, `dist`, `build`, `target`, `coverage`, declarations and
 `*.generated.ts`. Analysis reports dependency-first ordering, cycles and per-file readiness.
+Directory previews assume each ready dependency will be converted. If a new `.fl` sibling
+could redirect an import, pin the original `.ts` path where supported or convert in a separate source tree.
 TypeScript module resolution, including the nearest `tsconfig.json`, resolves imports, re-exports,
 dynamic imports, literal `require`, import-equals and import-type references for ordering.
 Readiness requires the actual converter, Floe check and declaration compatibility check to pass.

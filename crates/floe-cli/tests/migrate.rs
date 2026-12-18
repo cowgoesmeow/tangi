@@ -81,6 +81,69 @@ fn directory_analysis_uses_typescript_resolution_for_ordering_and_cycles() {
 }
 
 #[test]
+fn directory_preview_accounts_for_siblings_created_before_importers() {
+    let root = fixture(
+        "import { value } from './dep'; export function read(): number { return value(); }",
+    );
+    let dir = root.path();
+    std::fs::write(
+        dir.join("dep.ts"),
+        "export function value(): number { return 1; }",
+    )
+    .unwrap();
+    for flag in [Some("--analyze"), Some("--dry-run"), None] {
+        let mut args = vec!["migrate", "."];
+        args.extend(flag);
+        let output = cli(dir, &args);
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(!output.status.success(), "{text}");
+        assert!(text.contains("dep.ts: READY"), "{text}");
+        assert!(
+            text.contains("input.ts: NOT READY") && text.contains("Ambiguous import"),
+            "{text}"
+        );
+        assert_eq!(dir.join("dep.fl").exists(), flag.is_none());
+        assert!(!dir.join("input.fl").exists());
+    }
+}
+
+#[test]
+fn preview_and_publication_agree_on_pinned_aliases_and_js_index_shadowing() {
+    for (specifier, mapping) in [
+        ("./dep.js", None),
+        ("@local/dep", Some("./dep.ts")),
+        ("@local/dep", Some("./src/../dep")),
+    ] {
+        let pinned = mapping == Some("./dep.ts");
+        let root = fixture(&format!(
+            "import {{ value }} from '{specifier}'; export function read(): number {{ return value; }}"
+        ));
+        let dir = root.path();
+        let target = if let Some(mapping) = mapping {
+            std::fs::create_dir(dir.join("src")).unwrap();
+            std::fs::write(dir.join("tsconfig.json"), serde_json::json!({"compilerOptions":{"strict":true,"target":"ESNext","moduleResolution":"bundler","module":"ESNext","paths":{"@local/dep":[mapping]},"types":[]}}).to_string()).unwrap();
+            "dep.ts"
+        } else {
+            std::fs::create_dir(dir.join("dep")).unwrap();
+            std::fs::write(dir.join("dep.js"), "export const value = 1;").unwrap();
+            std::fs::write(dir.join("dep.d.ts"), "export declare const value: number;").unwrap();
+            "dep/index.ts"
+        };
+        std::fs::write(dir.join(target), "export const value: number = 2;").unwrap();
+        for args in [&["migrate", ".", "--dry-run"][..], &["migrate", "."][..]] {
+            let output = cli(dir, args);
+            let text = String::from_utf8_lossy(&output.stdout);
+            assert_eq!(output.status.success(), pinned, "{text}");
+            assert_eq!(text.contains("input.ts: READY"), pinned, "{text}");
+            if !pinned && args.len() == 3 {
+                assert!(text.contains("Ambiguous import"), "{text}");
+            }
+        }
+        assert_eq!(dir.join("input.fl").exists(), pinned);
+    }
+}
+
+#[test]
 fn explicit_migration_ignores_empty_project_globs_but_rejects_invalid_config() {
     let root = fixture("export const value: number = 1;");
     let dir = root.path();

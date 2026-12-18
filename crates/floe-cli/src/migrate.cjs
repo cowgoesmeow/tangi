@@ -28,6 +28,8 @@ function compilerOptions() {
 }
 const options = compilerOptions();
 if (process.argv[2] === '--dependencies') {
+  const siblings = new Set();
+  const aliases = new Set();
   const program = ts.createProgram([file], options, ts.createCompilerHost(options, true));
   const source = program.getSourceFile(file);
   const dependencies = new Set();
@@ -36,6 +38,11 @@ if (process.argv[2] === '--dependencies') {
     const mode = ts.getModeForUsageLocation(source, literal, options);
     const resolved = ts.resolveModuleName(literal.text, file, options, ts.sys, undefined, undefined, mode).resolvedModule;
     if (resolved) dependencies.add(resolved.resolvedFileName);
+    if (literal.text.startsWith('.')) {
+      for (const candidate of siblingCandidates(literal.text)) siblings.add(candidate);
+    } else {
+      aliases.add(literal.text);
+    }
   };
   const visit = n => {
     if (ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) add(n.moduleSpecifier);
@@ -46,7 +53,7 @@ if (process.argv[2] === '--dependencies') {
     ts.forEachChild(n, visit);
   };
   visit(source);
-  process.stdout.write(JSON.stringify([...dependencies].sort()));
+  require('node:fs').writeFileSync(1, JSON.stringify([[...dependencies], [...siblings], [...aliases]]));
   process.exit(0);
 }
 function runtimeImports(text, verbatimModuleSyntax = options.verbatimModuleSyntax) {
@@ -257,19 +264,19 @@ function imports(n) {
   if (n.attributes || !clause || clause.name || !clause.namedBindings || !ts.isNamedImports(clause.namedBindings) || !clause.namedBindings.elements.length) fail(n, 'Only named imports are supported; side-effect, default and namespace imports require manual migration');
   if (!ts.isStringLiteral(n.moduleSpecifier)) fail(n, 'Import requires a literal module name');
   if (verbatimImportsDiffer) fail(n, 'import runtime semantics would change under verbatimModuleSyntax; use a reviewed adapter');
-  const specifier = n.moduleSpecifier.text;
-  if (specifier.startsWith('.')) {
-    // JS deployment looks for source implementations before copying plain JS.
-    const stem = specifier.endsWith('.js') ? specifier.slice(0, -3) : specifier;
-    const base = path.resolve(path.dirname(file), stem);
-    if (!['.ts', '.tsx', '.mjs', '.cjs'].includes(path.extname(specifier)) &&
-        [base + '.fl', path.join(base, 'index.fl')].some(ts.sys.fileExists)) fail(n, 'Ambiguous import could select a Floe sibling instead of the original TypeScript module; use an explicit TypeScript extension or separate the source trees');
-  }
+  if (siblingCandidates(n.moduleSpecifier.text).some(ts.sys.fileExists)) fail(n, 'Ambiguous import could select a Floe sibling instead of the original TypeScript module; use an explicit TypeScript extension or separate the source trees');
   return `import { ${clause.namedBindings.elements.map(p => {
     const local = id(p.name);
     if (p.propertyName && !ts.isIdentifier(p.propertyName)) fail(p, 'String-named imports require manual migration');
     return p.propertyName ? `${p.propertyName.text} as ${local}` : local;
   }).join(', ')} } from ${string(n.moduleSpecifier)}`;
+}
+function siblingCandidates(specifier) {
+  if (!specifier.startsWith('.') || ['.ts', '.tsx', '.mjs', '.cjs'].includes(path.extname(specifier))) return [];
+  // JS deployment looks for source implementations before copying plain JS.
+  const stem = specifier.endsWith('.js') ? specifier.slice(0, -3) : specifier;
+  const base = path.resolve(path.dirname(file), stem);
+  return [base + '.fl', path.join(base, 'index.fl')];
 }
 function statement(n) {
   if (ts.isImportDeclaration(n)) return imports(n);
