@@ -108,6 +108,22 @@ impl PackageCompiler {
         &self.tsconfig_paths
     }
 
+    /// Interfaces actually consumed by the latest analysis, not a later disk
+    /// snapshot. Missing entries require conservative watch invalidation.
+    pub fn dependency_signatures<'a>(
+        &self,
+        paths: impl IntoIterator<Item = &'a PathBuf>,
+    ) -> HashMap<PathBuf, String> {
+        let syntax = self.syntax.borrow();
+        paths
+            .into_iter()
+            .filter_map(|path| {
+                let (_, program) = syntax.get(path)?;
+                Some((path.clone(), super::watch_program_signature(program)?))
+            })
+            .collect()
+    }
+
     /// Enable the on-disk cache rooted at `cache_dir`. Call sites that
     /// want incremental `floe check` turn this on before any check
     /// runs; builders that always want fresh codegen leave it off.

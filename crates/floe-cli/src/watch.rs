@@ -94,6 +94,7 @@ struct Revision {
 struct SavedModule {
     dependencies: BTreeSet<PathBuf>,
     signature: Option<String>,
+    dependency_signatures: HashMap<PathBuf, String>,
     output: Option<floe_core::build::CompiledFile>,
     emitted: bool,
     complete: bool,
@@ -112,6 +113,12 @@ impl Revision {
                     && self.fresh(path).is_some_and(|saved| {
                         saved.complete
                             && saved.signature.is_some()
+                            && self.modules.iter().all(|(file, importer)| {
+                                !importer.dependencies.contains(*path)
+                                    || file == *path
+                                    || importer.dependency_signatures.get(*path)
+                                        == saved.signature.as_ref()
+                            })
                             && std::fs::read_to_string(path)
                                 .ok()
                                 .and_then(|source| floe_core::build::watch_signature(&source))
@@ -220,6 +227,8 @@ impl Revision {
             SavedModule {
                 dependencies,
                 signature: None,
+                // Filled from consumed compiler snapshots, never from disk.
+                dependency_signatures: HashMap::new(),
                 output,
                 emitted: false,
                 complete,
@@ -234,6 +243,17 @@ impl Inputs {
         let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
         if let Some(saved) = self.revision.modules.get_mut(&file) {
             saved.signature = floe_core::build::watch_signature(source);
+        }
+    }
+
+    pub(super) fn remember_dependencies(
+        &mut self,
+        file: &Path,
+        signatures: HashMap<PathBuf, String>,
+    ) {
+        let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
+        if let Some(saved) = self.revision.modules.get_mut(&file) {
+            saved.dependency_signatures = signatures;
         }
     }
 
@@ -535,6 +555,81 @@ fn rebuild(
 mod tests {
     use super::*;
     use floe_core::build::PackageCompiler;
+
+    #[test]
+    fn queued_signature_edit_uses_each_importers_consumed_revision() {
+        for build in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let importer = root.join("a.fl");
+            let leaf = root.join("z.fl");
+            let source = "import { value } from \"./z\"\nexport let result: number = value()\n";
+            let before = "export let value() -> number = { 1 }\n";
+            let after = "export let value() -> string = { \"changed\" }\n";
+            std::fs::write(&importer, source).unwrap();
+            std::fs::write(&leaf, before).unwrap();
+            let compiler = PackageCompiler::new(root.to_owned());
+            let mut inputs = Inputs {
+                watcher: notify::recommended_watcher(|_| {}).unwrap(),
+                project: root.to_owned(),
+                peers: BTreeSet::new(),
+                revision: Revision::default(),
+            };
+            // Deterministically interleave a save with the initial traversal:
+            // a.fl consumes number, then z.fl is checked as string.
+            for (file, source) in [(&importer, source), (&leaf, after)] {
+                if file == &leaf {
+                    std::fs::write(&leaf, after).unwrap();
+                }
+                let dependencies = if build {
+                    let output = compiler.compile_file(file, source.to_owned());
+                    assert!(!output.has_errors());
+                    output.dependencies
+                } else {
+                    let pass = compiler.analyse_path(file, source).unwrap();
+                    assert!(!pass.analysed.diagnostics.iter().any(|diagnostic| {
+                        diagnostic.severity == floe_core::diagnostic::Severity::Error
+                    }));
+                    pass.dep_paths
+                };
+                let signatures = compiler.dependency_signatures(&dependencies);
+                inputs.remember(file, dependencies, None);
+                inputs.remember_source(file, source);
+                inputs.remember_dependencies(file, signatures);
+            }
+            assert_ne!(
+                inputs
+                    .revision
+                    .fresh(&importer)
+                    .unwrap()
+                    .dependency_signatures
+                    .get(&leaf),
+                inputs.revision.fresh(&leaf).unwrap().signature.as_ref()
+            );
+            inputs
+                .revision
+                .invalidate_compilation(&BTreeSet::from([leaf]), false);
+            assert!(inputs.revision.fresh(&importer).is_none());
+            let project = Project {
+                root: root.to_owned(),
+                source: root.to_owned(),
+                output: root.join("out"),
+                emit: crate::emit::Emit::Ts,
+                manifest: None,
+                tsconfig: None,
+                config: None,
+                implicit: false,
+                prefix: PathBuf::new(),
+            };
+            if build {
+                assert!(cmd_build(&project, Some(&mut inputs)).is_err());
+                assert!(cmd_build(&project, None).is_err());
+            } else {
+                assert!(cmd_check(&project, Some(&mut inputs), false).is_err());
+                assert!(cmd_check(&project, None, false).is_err());
+            }
+        }
+    }
 
     #[test]
     fn compilation_invalidation_falls_back_for_uncertain_and_foreign_graphs() {

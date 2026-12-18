@@ -262,6 +262,9 @@ retaining its Floe-only importers. Signature changes invalidate dependent module
 transitively. Inferred declarations, foreign graphs, dependencies outside the
 selected roots, and uncertain resolution are handled conservatively. Test watch
 continues to rerun suites affected by runtime changes.
+Reuse compares each importer's consumed dependency interfaces, so an edit queued
+during compilation cannot preserve an earlier successful check. Unknown snapshots
+force dependent rechecks.
 
 
 ### `floe api`
