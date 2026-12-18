@@ -2031,6 +2031,10 @@ fn conditional_types_match_boolean_match() {
 let choice = if true { 1 } else if false { 2 } else { 3 }
 let equivalent = match true { true -> 1, false -> match false { true -> 2, false -> 3 } }
 let inferred(flag) = { if flag { 1 } else { 2 } }
+let three(a, b) = { if true { a } else if false { b } else { 3 } }
+let nested(a, b) = { match true { true -> a, false -> match false { true -> b, false -> 3 } } }
+let threeValue = three(1, 2)
+let nestedValue = nested(1, 2)
 "#;
     let program = Parser::new(source)
         .parse_program()
@@ -2039,10 +2043,26 @@ let inferred(flag) = { if flag { 1 } else { 2 } }
     assert!(error_messages(&diagnostics).is_empty(), "{diagnostics:?}");
     assert_eq!(types.get("choice").map(String::as_str), Some("number"));
     assert_eq!(types.get("choice"), types.get("equivalent"));
+    assert_eq!(types.get("threeValue").map(String::as_str), Some("number"));
+    assert_eq!(types.get("threeValue"), types.get("nestedValue"));
     assert!(has_error_containing(
         &check("let inferred(flag) = { if flag { 1 } else { 2 } }\nlet _bad = inferred(1)"),
         "number"
     ));
+}
+
+#[test]
+fn conditional_later_conditions_are_boolean_and_branches_are_checked() {
+    let source = "let result = if true { 1 } else if 42 { 2 } else if false { 3 } else { 4 }";
+    let diagnostics = check(source);
+    let diagnostic = diagnostics
+        .iter()
+        .find(|d| d.message.contains("if condition"))
+        .expect("condition error");
+    assert_eq!(&source[diagnostic.span.start..diagnostic.span.end], "42");
+    let diagnostics = check("let result = if true { 1 } else if false { \"bad\" } else { 2 }");
+    assert!(has_error_containing(&diagnostics, "if branches"));
+    assert!(!has_error_containing(&diagnostics, "match arms"));
 }
 
 #[test]
@@ -2073,6 +2093,10 @@ fn conditional_incompatible_results_point_at_else_body() {
         .iter()
         .find(|d| d.message.contains("incompatible types"))
         .expect("incompatible branches should fail");
+    assert!(
+        diagnostic.message.starts_with("if branches"),
+        "{diagnostic:?}"
+    );
     assert_eq!(
         &source[diagnostic.span.start..diagnostic.span.end],
         "{ \"no\" }"

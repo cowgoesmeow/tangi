@@ -9,11 +9,11 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.7.0-privfloe.1.tgz
+bun add -d ./linux-x64/cli-0.8.0-privfloe.1.tgz
 bunx --no-install floe --version
 ```
 
-The fork version in this checkout is `0.7.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The fork version in this checkout is `0.8.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
@@ -52,9 +52,52 @@ floe test
 
 Omit the path to use [package defaults](/docs/reference/configuration/#package-defaults). These commands work from a nested directory. Supply a path to select a file or directory relative to the working directory instead.
 
+### `floe migrate`
+
+```bash
+floe migrate src/users.ts --dry-run
+floe migrate src/users.ts
+```
+
+Requires Node.js on `PATH` and TypeScript installed in the consuming package.
+The standalone binary embeds the converter; no Floe helper files or global npm installs are needed.
+Migration parses a real TypeScript AST without executing the module. It supports a conservative
+subset: structural aliases and required-field interfaces, explicitly typed functions and async
+functions, constants, data objects, arrays, exhaustive returning conditionals, and inline
+string-discriminated unions. Function bodies may contain local constants followed by a return.
+
+The proposed Floe module is type-checked without writing it, then declaration compatibility is
+checked against the original using an in-memory replacement. Both checks must succeed, even for
+`--dry-run`, which prints the proposal without writing files. Otherwise a new sibling `.fl` is
+created exclusively; the original and any existing sibling (including symlinks) are never replaced.
+
+Unsupported syntax and lossy conversions fail with source ranges, not partial output. Mutation,
+casts, optional/default/rest parameters and identity equality on objects require manual migration.
+An input parameter `T | null` or `T | undefined` can widen to Option when its only reads
+are inside explicit `===`/`!==` absence-check branches, translated to Floe match:
+`return s === null ? "unknown" : s` preserves null and present strings, including `""`.
+The original API must not distinguish null and undefined; unions containing both are rejected.
+Nullable returns cannot silently widen and must pass declaration comparison. Calls in module
+initializers and forward function references are rejected to preserve TypeScript hoisting.
+Bindings that collide with Floe builtins also require manual migration.
+Review the preview and run the same consumer tests before switching callers to the migrated module.
+While both files exist, use an explicit import such as `import { lookup } from "./users.fl"` in the consumer. An extensionless import is ambiguous for deployment. Test the original and the replacement separately: a single JavaScript build cannot emit both to `users.js`.
+
+
 ### `floe doctor`
 
 Print the CLI version, selected roots and output format, TypeScript config, and Bun workspace membership. Check the same sources and imports as `floe check` without writing a disk cache, building, installing packages or modifying configuration. Invalid settings and failed checks return a nonzero exit status. Missing optional build integrations are advisory.
+
+Run `floe doctor --package` **after building** a typed ESM library. This separate check packs the nearest package with `bun pm pack --ignore-scripts`, extracts it with `tar` outside the workspace and checks the published root and subpaths. It requires Node 22+ and TypeScript installed in the project. It does not publish, install dependencies, run lifecycle hooks or execute the library.
+
+The temporary consumer uses Node's ESM resolver and a strict NodeNext TypeScript check. Only installed runtime, optional and peer dependencies are linked, not development dependencies. Missing files, unresolved declaration references, broken literal imports and stale helper mappings fail the check. It checks the files already on disk, not whether they match your latest source. Computed imports and runtime behavior still need consumer tests.
+
+### `floe config helpers`
+
+`floe config helpers --dry-run` previews opt-in JS helper setup; omit `--dry-run`
+to enable `floe.emitHelpers` and add a separate `./helpers` export to an existing
+ESM package API. See [generated interop helpers](/docs/reference/configuration/#generated-interop-helpers).
+Doctor warns about stale helper mappings; build and watch never edit package.json.
 
 ### `floe build`
 
@@ -144,6 +187,44 @@ For type mismatches, compare the expected type with the type of the highlighted 
 
 With `--watch`, the process stays alive after errors. Editing a known Floe source rechecks that module and its importers, including linked workspace dependencies. Changes to configuration, declarations or module resolution can require a full check. Watch writes neither build artifacts nor the on-disk check cache.
 
+### `floe api`
+
+Capture a package's public declarations before migrating TypeScript to Floe:
+
+```bash
+floe api snapshot --output public-api.json
+floe api check public-api.json
+# Explicit source entry points override package.json exports:
+floe api snapshot --entry .=src/index.ts --entry ./math=src/math.fl
+```
+
+Use `--package path` to select another package. These explicit opt-in commands
+require Node and TypeScript already installed in that package; they never install
+dependencies or execute application JavaScript. They generate declarations in memory
+under strict TypeScript checking, including exact optional properties, and store
+the public export paths and local declaration graph in the snapshot.
+Package exports select `floe`, then `types`, `import`, `default` or `require`.
+Wildcard exports require explicit `--entry` arguments.
+
+Check exits nonzero for removed exports, newly required function inputs,
+incompatible returns or incompatible public types. Compatible additions and
+formatting changes pass. Diagnostics show the export path, symbol and before/after
+types. Public type-only exports are checked in both directions because callers can
+both provide and consume those types. Value exports use TypeScript replacement
+assignability, including strict function parameter checking. This is a type-level
+compatibility check, not a guarantee of runtime behavior; TypeScript's normal
+assignability rules (including `any` and method variance) still apply.
+Type-only re-exports, generic defaults and required type arguments, and exported
+namespace members are part of the checked contract. Package-local global scripts,
+`declare global` and module augmentations are rejected explicitly: their ambient
+declarations cannot safely share one compatibility-checking program.
+Consumer JSX, library and ambient type settings come from `tsconfig.json`; Floe
+JSX sources are checked as virtual TSX. Output directory settings never cause
+declarations to be written outside the in-memory snapshot.
+Commit the baseline and use the same TypeScript version and external dependency
+versions in CI; external dependency declarations are resolved from the consumer.
+Only `snapshot` writes its selected output; `check` never updates the baseline.
+
 ### `floe fmt`
 
 Format `.fl` files in place. Without a path, use the same package source and nested-package boundaries as `floe check`.
@@ -165,25 +246,55 @@ The formatter enforces a canonical style. Notable conventions:
 
 ### `floe test`
 
-Run inline test blocks with Bun. Local imports resolve from the original module. A parse error in the selected sources, a compilation error or a failed assertion makes the command exit nonzero, even when other tests pass.
+Run inline `test` blocks and external `.test.fl` modules. Inline callbacks keep access to private bindings; external suites use normal imports and cannot access private bindings. Pathless `floe test` discovers package sources and `tests/` once, skipping nested packages. Explicit paths narrow discovery. `floe check` and the editor check test files. Production builds omit `.test.fl` files and inline blocks; production imports of test-only modules are errors.
 
 ```bash
 floe test src/
 floe test src/math.fl
 floe test src/ --filter "checkout" --watch
 floe test src/ --jobs 1
+floe test --environment server
+floe test --environment client --emit-only
+floe test --host node         # portable ES only; does not grant Node APIs
 ```
 
 `--filter` selects test blocks by case-sensitive substring. Floe still parses the
 selected source files, so filtering does not conceal syntax errors.
 
-Each suite runs in a separate [Bun](https://bun.sh/) process. By default, Floe
-runs up to eight files concurrently, limited by available CPUs, and prints
-results in file order. Set `--jobs` from 1 to 64. Use `--jobs 1` for suites that
-share a database, port or other external resource.
+Environment selection uses `floe env` rules before choosing a host. Unconfigured/`es` suites default to Bun (`--host node` is available for portable ES). `node` uses `node --test`; `bun` uses `bun test`. Browser suites execute in a real page, worker suites in a dedicated worker. Shared suites run once in every matching environment. `--environment` selects a configured name, never changes file eligibility. Output identifies environment and host separately; missing hosts and missing registrations fail, with no silent substitution.
 
-`--watch` keeps running after failures. Saving a known dependency reruns affected
-suites. An earlier failure or a change to module resolution can rerun all suites.
+Each suite/environment graph is isolated. By default Floe runs up to eight graphs concurrently, limited by available CPUs, and prints results in discovery order. Set `--jobs` from 1 to 64; use 1 for suites sharing external resources. Assertions retain expressions, comparison values and source locations. Async callbacks and rejected expression statements fail their case.
+
+`--watch` keeps running after failures and reruns dependency users. Resolution/configuration changes or previous failures can rerun every suite. Generated directories are not watch inputs. `--emit-only` cannot be combined with watch.
+
+#### Browser and worker harnesses
+
+The CLI embeds a working Playwright harness; no adjacent runtime files or global installs are needed. It resolves `playwright` or `@playwright/test` from the project and requires that project's Chromium installation:
+
+```bash
+bun add --dev @playwright/test
+bunx playwright install chromium
+floe test --environment client
+floe test --environment background
+```
+
+Configure `client: {runtime: "browser"}` and `background: {runtime: "worker"}` under `environments` in `floe.jsonc` (or equivalent native config). The bundled harness serves generated relative ESM graphs on loopback; projects needing bundling, bare browser package imports, custom launch options or fixtures should provide their own harness:
+
+```bash
+floe test --environment client --browser-harness scripts/browser-tests.mjs
+floe test --environment background --emit-only
+node .floe/tests/background/harness.mjs .floe/tests/background/manifest.json
+```
+
+Normal runs use temporary output. Emit-only writes owned files under `.floe/tests/<environment>/` only after successful generation; it reports **not executed**, never a passing test result. Unowned files are preserved. `manifest.json` lists suite IDs, source-relative sources, ESM entries and selected cases (name, line, column). Every suite has an isolated `suites/<source>/` graph; entries export `cases`, `source` and `async register(registerCase)`. Call `await entry.register((name, callback, metadata) => ...)`, await every callback, and fail on missing registrations/results. The emitted `harness.mjs` is a complete page/worker example.
+
+A project harness is invoked as `node <harness> <absolute-manifest-path>` from the package root. It must execute `browser` suites in a real page and `worker` suites in a dedicated worker, reject worker crashes/timeouts, and write `results.json` beside the manifest:
+
+```json
+{"version":1,"environment":"client","results":[{"id":"src/math.test.fl","index":0,"name":"addition","status":"passed"}]}
+```
+
+Use the manifest suite ID and zero-based case index; report every selected case exactly once, in manifest order. Failed cases use `"status":"failed"` and an `"error"` string, and the harness must exit nonzero. A zero exit without complete, matching successful results is also an error. The bundled harness gives registration and execution together 30 seconds per invocation, enforced outside the page. Worker reports use a dedicated message port so application messages cannot complete a test. Standalone harness execution exits nonzero on failures; emit-only itself does not execute it.
 
 ### `floe watch`
 

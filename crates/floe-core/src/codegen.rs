@@ -131,7 +131,27 @@ impl Codegen {
     ) -> CodegenOutput {
         let ctx = TypeContext::from_program(program, &self.resolved_imports, self.test_mode);
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        TypeScriptGenerator::new(&ctx).generate(program, Some((&name, source)))
+        // Keep production maps useful without publishing inline test source.
+        // Preserve byte positions and newlines so the remaining mappings agree.
+        let mut redacted = None;
+        if !self.test_mode {
+            for item in &program.items {
+                if let crate::parser::ast::ItemKind::TestBlock(test) = &item.kind {
+                    let bytes = redacted.get_or_insert_with(|| source.as_bytes().to_vec());
+                    for byte in &mut bytes[test.span.start..test.span.end] {
+                        if !matches!(*byte, b'\n' | b'\r') {
+                            *byte = b' ';
+                        }
+                    }
+                }
+            }
+        }
+        let redacted =
+            redacted.map(|bytes| String::from_utf8(bytes).expect("redacted UTF-8 source"));
+        TypeScriptGenerator::new(&ctx).generate(
+            program,
+            Some((&name, redacted.as_deref().unwrap_or(source))),
+        )
     }
 }
 
@@ -347,6 +367,16 @@ fn collect_constructors_from_expr(expr: &TypedExpr, names: &mut HashSet<String>)
             collect_constructors_from_expr(left, names);
             collect_constructors_from_expr(right, names);
         }
+        ExprKind::If {
+            branches,
+            otherwise,
+        } => {
+            for branch in branches {
+                collect_constructors_from_expr(&branch.condition, names);
+                collect_constructors_from_expr(&branch.body, names);
+            }
+            collect_constructors_from_expr(otherwise, names);
+        }
         ExprKind::Match { subject, arms } => {
             collect_constructors_from_expr(subject, names);
             for arm in arms {
@@ -426,6 +456,18 @@ pub(crate) fn collect_value_used_names<T>(
     names
 }
 
+fn collect_value_names_from_if<T>(
+    branches: &[crate::parser::ast::IfBranch<T>],
+    otherwise: &crate::parser::ast::Expr<T>,
+    names: &mut HashSet<String>,
+) {
+    for branch in branches {
+        collect_value_names_from_expr(&branch.condition, names);
+        collect_value_names_from_expr(&branch.body, names);
+    }
+    collect_value_names_from_expr(otherwise, names);
+}
+
 fn collect_value_names_from_expr<T>(
     expr: &crate::parser::ast::Expr<T>,
     names: &mut HashSet<String>,
@@ -477,6 +519,10 @@ fn collect_value_names_from_expr<T>(
         ExprKind::Unwrap(e) | ExprKind::Value(e) => {
             collect_value_names_from_expr(e, names);
         }
+        ExprKind::If {
+            branches,
+            otherwise,
+        } => collect_value_names_from_if(branches, otherwise, names),
         ExprKind::Match { subject, arms } => {
             collect_value_names_from_expr(subject, names);
             for arm in arms {

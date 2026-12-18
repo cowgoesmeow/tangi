@@ -20,7 +20,7 @@ let label = if age < 13 {
 
 `if` is an expression: each branch returns its last expression. Every condition must be `boolean`, every branch must be braced, and a final `else` is required. Branch results must be compatible, using the same rules as `match`.
 
-The condition is evaluated once, and only the selected branch runs. Bindings inside a branch stay local to that branch. You can nest `if` expressions, pass them as arguments, or use them in JSX.
+Conditions run once in source order, stopping at the first true condition. Only that branch runs; later conditions and unselected branches do not start async work either. Bindings inside a branch stay local to that branch, including a nested `if` inside an `else { ... }` block. Incompatible results are reported as `if branches` at the conflicting branch. You can nest `if` expressions, pass them as arguments, or use them in JSX.
 
 ## Basic Match
 

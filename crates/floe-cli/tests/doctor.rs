@@ -176,3 +176,42 @@ fn jsonc_conflicts_and_generated_adapters_are_reported_correctly() {
     assert!(text.contains("overrides tsconfig rootDir"), "{text}");
     assert!(!text.contains("missing Floe"), "{text}");
 }
+
+#[test]
+fn editor_probe_needs_no_project_or_editor_and_writes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("package.json"), "{invalid").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(tmp.path())
+        .env("PATH", tmp.path())
+        .args(["doctor", "--editors"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}");
+    assert!(
+        text.contains(concat!(
+            "CLI: compatible (version ",
+            env!("CARGO_PKG_VERSION"),
+            ")"
+        )),
+        "{text}"
+    );
+    assert!(text.contains("Neovim: absent (version unknown)"), "{text}");
+    assert!(text.contains("Running editor LSP: unknown"), "{text}");
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn editor_and_package_probes_are_explicit_alternatives() {
+    let tmp = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(tmp.path())
+        .args(["doctor", "--editors", "--package"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("cannot be used with"), "{error}");
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+}

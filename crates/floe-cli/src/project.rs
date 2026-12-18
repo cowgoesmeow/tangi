@@ -93,6 +93,7 @@ impl Project {
             .try_exists()?
             .then(|| read_object(&package, false))
             .transpose()?;
+        crate::helpers::enabled(manifest.as_ref())?;
         // A string-valued `floe` is a linked package entry point, not settings.
         let settings = manifest
             .as_ref()

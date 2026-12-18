@@ -21,6 +21,14 @@ use super::cache::{CacheStore, ModuleInterface};
 
 mod shared;
 
+/// External suites may also carry an environment suffix (`math.test.web.fl`).
+pub fn is_test_module(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "fl")
+        && path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().contains(".test."))
+}
+
 /// One compiled file's outputs.
 pub struct CompiledFile {
     pub source_path: PathBuf,
@@ -477,6 +485,20 @@ impl PackageCompiler {
             Err(message) => return AnalysePass::invalid(program, message),
         };
         dep_paths.extend(tsrs_result.dependencies);
+        let mut graph_diagnostics = graph_diagnostics;
+        if !is_test_module(path)
+            && let Some(test) = dep_paths
+                .iter()
+                .find(|dependency| is_test_module(dependency))
+        {
+            graph_diagnostics.push(Diagnostic::error(
+                format!(
+                    "production module cannot import test-only module {}",
+                    test.display()
+                ),
+                program.span,
+            ));
+        }
         let mut analysed = analyse::analyse_parsed(
             program,
             ModuleInputs {

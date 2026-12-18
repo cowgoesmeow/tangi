@@ -1,0 +1,216 @@
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn cli(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap()
+}
+fn fixture(text: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    std::fs::write(dir.path().join("package.json"), "{\"type\":\"module\"}").unwrap();
+    std::fs::write(
+        dir.path().join("tsconfig.json"),
+        "{\"compilerOptions\":{\"strict\":true,\"target\":\"ESNext\",\"types\":[]}}",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("input.ts"), text).unwrap();
+    dir
+}
+fn success(output: &Output) {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn explicit_candidate_runs_with_the_original_still_present() {
+    let original = "export function value(): number { return 42; }";
+    let root = fixture(original);
+    let dir = root.path();
+    success(&cli(dir, &["migrate", "input.ts"]));
+    // Distinguish the two implementations without touching the original.
+    std::fs::write(
+        dir.join("input.fl"),
+        "export let value() -> number = { 43 }",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.fl"),
+        "import { value } from \"./input.fl\"\nexport let answer = value()",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("consumer.test.fl"),
+        "import { answer } from \"./main\"\ntest \"candidate\" { assert answer == 43 }",
+    )
+    .unwrap();
+    for host in ["node", "bun"] {
+        success(&cli(dir, &["test", "consumer.test.fl", "--host", host]));
+    }
+    let build = || {
+        cli(
+            dir,
+            &["build", "main.fl", "--emit", "js", "--out-dir", "lib"],
+        )
+    };
+    success(&build());
+    success(
+        &Command::new("node")
+            .current_dir(dir)
+            .args([
+                "--input-type=module",
+                "-e",
+                "import {answer} from './lib/main.js'; if (answer !== 43) process.exit(1)",
+            ])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("input.ts")).unwrap(),
+        original
+    );
+    for (imports, reason) in [
+        (
+            "import { value } from \"./input\"",
+            "ambiguous relative module",
+        ),
+        (
+            "import { value } from \"./input.fl\"\nimport \"./input.ts\"",
+            "multiple modules emit",
+        ),
+    ] {
+        std::fs::write(
+            dir.join("main.fl"),
+            format!("{imports}\nexport let answer = value()"),
+        )
+        .unwrap();
+        let out = build();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && error.contains(reason), "{error}");
+    }
+}
+
+#[test]
+fn preview_write_and_runtime_preserve_strings_numbers_and_async() {
+    let text = r#"
+export type State = { kind: 'ready'; value: string } | { kind: 'waiting' };
+export const message: string = '${literal}\\b\b\f\n😀';
+export function divide(a: number, b: number, c: number): number { return a / (b / c); }
+export function echo(value: string): string { return value; }
+export async function later(value: Promise<string>): Promise<string> { return await value; }
+export function display(s: string | null): string { return s === null ? 'unknown' : s; }
+export function displayUndefined(s: string | undefined): string { if (s !== undefined) { return s; } else { return 'unknown'; } }
+"#;
+    let dir = fixture(text);
+    let preview = cli(dir.path(), &["migrate", "input.ts", "--dry-run"]);
+    success(&preview);
+    assert!(!dir.path().join("input.fl").exists());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("input.ts")).unwrap(),
+        text
+    );
+    let write = cli(dir.path(), &["migrate", "input.ts"]);
+    success(&write);
+    assert_eq!(
+        std::fs::read(dir.path().join("input.fl")).unwrap(),
+        preview.stdout
+    );
+    let again = cli(dir.path(), &["migrate", "input.ts"]);
+    assert!(!again.status.success());
+    let built = cli(dir.path(), &["build", "input.fl", "--emit-stdout"]);
+    success(&built);
+    let mut code = String::from_utf8(built.stdout).unwrap();
+    code.push_str(r#"
+if (message !== '${literal}\\b\b\f\n😀') throw Error('string changed');
+if (divide(8, 4, 2) !== 4 || divide(1, 2, 1) !== 0.5) throw Error('numeric order changed');
+if (await later(Promise.resolve('done')) !== 'done') throw Error('async changed');
+if (display(null) !== 'unknown' || display('') !== '' || display('hello') !== 'hello') throw Error('nullable input changed');
+if (displayUndefined(undefined) !== 'unknown' || displayUndefined('') !== '') throw Error('undefined input changed');
+"#);
+    let runtime = Command::new("node")
+        .args(["--input-type=module-typescript", "-e", &code])
+        .output()
+        .unwrap();
+    success(&runtime);
+}
+
+#[test]
+fn api_and_lossy_nullable_rejections_leave_no_candidate() {
+    for text in [
+        "export function absent(): string | undefined { return undefined; }",
+        "export type Absence = string | null | undefined;",
+        "export function shadow(undefined: number): number { return undefined; }",
+        "export const early = later(); export function later(): number { return 1; }",
+        "export function Array(n: number): number { return n; }",
+    ] {
+        let dir = fixture(text);
+        let output = cli(dir.path(), &["migrate", "input.ts", "--dry-run"]);
+        assert!(!output.status.success(), "unexpected success: {text}");
+        assert!(!dir.path().join("input.fl").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("input.ts")).unwrap(),
+            text
+        );
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("public API") || error.contains("input.ts:"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn rejects_hidden_absence_suspension_and_prototype_changes_before_publication() {
+    for (text, diagnostic) in [
+        (
+            "export function isNull(x: void | null): boolean { return x === null ? true : false; }",
+            "distinct null/undefined",
+        ),
+        (
+            "type Missing = void; export function isNull(x: Missing | null): boolean { return x === null ? true : false; }",
+            "distinct null/undefined",
+        ),
+        (
+            "type Maybe = string | undefined; export function isNull(x: Maybe | null): boolean { return x === null ? true : false; }",
+            "distinct null/undefined",
+        ),
+        (
+            "export function isNull(x: (string | undefined) | null): boolean { return x === null ? true : false; }",
+            "distinct null/undefined",
+        ),
+        (
+            "type Item = { name: string }; export async function f(x: string | null, p: Promise<string>, o: Item): Promise<string> { return (x === null ? await p : x) + o.name; }",
+            "suspension timing",
+        ),
+        (
+            "type Item = { name: string }; export async function f(x: string | null, p: Promise<string>, o: Item): Promise<string> { if (x === null) { return await p; } else { return x + o.name; } }",
+            "suspension timing",
+        ),
+        (
+            "type Wrapped = { __proto__: number }; export function wrap(__proto__: number): Wrapped { return { __proto__ }; }",
+            "prototype setter",
+        ),
+    ] {
+        let dir = fixture(text);
+        for args in [
+            &["migrate", "input.ts", "--dry-run"][..],
+            &["migrate", "input.ts"][..],
+        ] {
+            let output = cli(dir.path(), args);
+            assert!(!output.status.success(), "unexpected success: {text}");
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains(diagnostic), "{error}");
+            assert!(error.contains("input.ts:"), "{error}");
+            assert!(!dir.path().join("input.fl").exists());
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("input.ts")).unwrap(),
+                text
+            );
+        }
+    }
+}

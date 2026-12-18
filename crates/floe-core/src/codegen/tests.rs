@@ -693,7 +693,7 @@ fn conditional_tests_the_boolean_once_without_literal_comparisons() {
         emit_typed("let choose(flag: boolean) = { if flag { 1 } else if false { 2 } else { 3 } }");
     insta::assert_snapshot!(conditional, @r"
     function choose(flag: boolean) {
-      return (flag ? (() => { return 1;  })() : (false ? (() => { return 2;  })() : (() => { return 3;  })()));
+      return (flag ? 1 : false ? 2 : 3);
     }
     ");
 }
@@ -1887,14 +1887,10 @@ test "math" {
 }
 "#,
     );
-    // In test mode, test blocks should be emitted
-    assert!(
-        result.contains("__testName"),
-        "test block should emit test runner code"
-    );
-    assert!(result.contains("math"), "test name should appear in output");
-    assert!(result.contains("PASS"), "should have pass reporting");
-    assert!(result.contains("FAIL"), "should have fail reporting");
+    assert!(result.contains("__floe_register"));
+    assert!(result.contains("math"));
+    assert!(result.contains("async () =>"));
+    assert!(result.contains("assertion failed"));
 }
 
 // ── Contextual keyword shadowing ────────────────────────────

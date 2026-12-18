@@ -260,6 +260,8 @@ test "validation" {
 ```bash
 floe test src/          # all tests in a directory
 floe test src/math.fl   # tests in a specific file
+floe test              # sources and tests/, every applicable environment
+floe test --environment server
 ```
 
 | Command | Test blocks |
@@ -267,6 +269,13 @@ floe test src/math.fl   # tests in a specific file
 | `floe test` | Compiled and executed |
 | `floe check` | Type-checked, not executed |
 | `floe build` | Stripped from output |
+
+Keep inline blocks for private functions. External `src/math.test.fl` or
+`tests/math.test.fl` suites use ordinary imports and only see public exports.
+Configured Node/Bun suites use their native runners; browser and worker suites
+use a real page or dedicated worker. Shared suites run in every matching
+environment. See the [CLI reference](/docs/reference/cli/#floe-test) for
+emit-only manifests, filters, watch and browser harness setup.
 
 ### Test Rules
 

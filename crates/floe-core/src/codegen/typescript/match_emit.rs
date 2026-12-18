@@ -16,6 +16,26 @@ use super::generator::{THROW_NON_EXHAUSTIVE, TypeScriptGenerator};
 impl<'a> TypeScriptGenerator<'a> {
     // ── Match Lowering ───────────────────────────────────────────
 
+    pub(super) fn emit_if_body(&mut self, body: &TypedExpr) -> Document {
+        let ExprKind::Block(items) = &body.kind else {
+            return self.emit_expr(body);
+        };
+        if let [item] = items.as_slice()
+            && let ItemKind::Expr(expr) = &item.kind
+        {
+            return self.emit_if_body(expr);
+        }
+        let prefix = if expr_contains_await(body) {
+            "await (async () => { "
+        } else {
+            "(() => { "
+        };
+        let mut out = String::from(prefix);
+        self.append_match_body(body, &mut out);
+        out.push_str(" })()");
+        pretty::str(out)
+    }
+
     pub(super) fn emit_match(&mut self, subject: &TypedExpr, arms: &[TypedMatchArm]) -> Document {
         let plan = self.ctx.lowering.matches.plan(subject.id);
         let lowered_subject = plan.and_then(|plan| plan.subject.as_ref());
@@ -24,23 +44,7 @@ impl<'a> TypeScriptGenerator<'a> {
         if scoped_arms {
             return self.emit_scoped_match(subject, reference, arms, lowered_subject.is_some());
         }
-        // `if` is exhaustive. Comparing a narrowed boolean to the opposite
-        // literal would make TypeScript reject the generated code (TS2367).
-        let body = if let [yes, no] = arms
-            && yes.conditional
-        {
-            pretty::concat([
-                pretty::str("("),
-                self.emit_expr(reference),
-                pretty::str(" ? "),
-                self.emit_match_body(reference, &yes.pattern, &yes.body),
-                pretty::str(" : "),
-                self.emit_match_body(reference, &no.pattern, &no.body),
-                pretty::str(")"),
-            ])
-        } else {
-            self.emit_match_arms(reference, arms, 0)
-        };
+        let body = self.emit_match_arms(reference, arms, 0);
         if lowered_subject.is_none() {
             return body;
         }
@@ -389,7 +393,8 @@ impl<'a> TypeScriptGenerator<'a> {
                 if is_last && matches!(item.kind, ItemKind::Expr(_)) {
                     if let ItemKind::Expr(expr) = &item.kind {
                         out.push_str("return ");
-                        out.push_str(&self.emit_expr_string(expr));
+                        let value = self.emit_if_body(expr);
+                        out.push_str(&Self::doc_to_string(&value));
                         out.push_str("; ");
                     }
                 } else {
