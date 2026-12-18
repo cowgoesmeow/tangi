@@ -15,6 +15,9 @@ Wildcard exports require explicit entries. Node and consumer-installed TypeScrip
 are required; nothing is installed and application JavaScript is never executed.
 Checks use strict TypeScript assignability with exact optional properties; public
 type-only exports are checked in both directions. Runtime behavior is not checked.
+Checks include type-only aliases, generic defaults/arity and namespace members.
+Package-local global scripts and global/module augmentations are unsupported and
+rejected explicitly, rather than merging baseline and candidate global types.
 Pin TypeScript and dependency versions in CI. Only snapshot writes its chosen file.
 
 ## Core Syntax

@@ -40,42 +40,71 @@ pub(crate) fn invoke(request: &Value) -> Result<Value> {
         .stderr(Stdio::piped())
         .spawn()
         .context("API comparison requires Node and consumer-installed TypeScript; nothing is installed automatically")?;
-    child.stdin.take().context("missing checker stdin")?.write_all(&serde_json::to_vec(request)?)?;
+    child
+        .stdin
+        .take()
+        .context("missing checker stdin")?
+        .write_all(&serde_json::to_vec(request)?)?;
     let output = child.wait_with_output()?;
     if !output.status.success() {
-        bail!("API checker failed (requires consumer-installed TypeScript):\n{}", String::from_utf8_lossy(&output.stderr));
+        bail!(
+            "API checker failed (requires consumer-installed TypeScript):\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
     serde_json::from_slice(&output.stdout).context("invalid API checker response")
 }
 
-fn overlays(compiler: &floe_core::build::PackageCompiler, dir: &Path, result: &mut BTreeMap<String, String>) -> Result<()> {
+fn overlays(
+    compiler: &floe_core::build::PackageCompiler,
+    dir: &Path,
+    result: &mut BTreeMap<String, String>,
+) -> Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
-        if entry.file_type()?.is_symlink() { continue; }
+        if entry.file_type()?.is_symlink() {
+            continue;
+        }
         if path.is_dir() {
             let name = entry.file_name();
-            if ["node_modules", ".git", ".jj", ".floe", "dist", "target"].iter().any(|skip| name == *skip)
-                || path.join("package.json").exists() { continue; }
+            if ["node_modules", ".git", ".jj", ".floe", "dist", "target"]
+                .iter()
+                .any(|skip| name == *skip)
+                || path.join("package.json").exists()
+            {
+                continue;
+            }
             overlays(compiler, &path, result)?;
-        } else if path.extension().is_some_and(|ext| ext == "fl") && !floe_core::environment::is_config_file(&path) {
+        } else if path.extension().is_some_and(|ext| ext == "fl")
+            && !floe_core::environment::is_config_file(&path)
+        {
             let mut module = crate::compile_checked(compiler, &path, crate::read_fl_file(&path)?)?;
             crate::emit::bundler_imports(&path, &mut module.code, compiler, &[], false)?;
-            result.insert(format!("{}.ts", path.display()), module.code);
+            let extension = if module.has_jsx { "tsx" } else { "ts" };
+            result.insert(format!("{}.{extension}", path.display()), module.code);
         }
     }
     Ok(())
 }
 
 fn snapshot(package: &Path, entries: &[String]) -> Result<Value> {
-    let root = package.canonicalize().context("invalid API package directory")?;
+    let root = package
+        .canonicalize()
+        .context("invalid API package directory")?;
     let mut request = json!({"action":"snapshot", "root":root});
     if !entries.is_empty() {
         let mut map = BTreeMap::new();
         for entry in entries {
-            let (key, file) = entry.split_once('=').context("--entry requires export-path=file")?;
-            if key != "." && !key.starts_with("./") { bail!("export paths must be . or ./subpath"); }
-            if map.insert(key, file).is_some() { bail!("duplicate API export path: {key}"); }
+            let (key, file) = entry
+                .split_once('=')
+                .context("--entry requires export-path=file")?;
+            if key != "." && !key.starts_with("./") {
+                bail!("export paths must be . or ./subpath");
+            }
+            if map.insert(key, file).is_some() {
+                bail!("duplicate API export path: {key}");
+            }
         }
         request["entries"] = json!(map);
     }
@@ -89,10 +118,17 @@ fn snapshot(package: &Path, entries: &[String]) -> Result<Value> {
 impl ApiCommand {
     pub(crate) fn run(self) -> Result<()> {
         match self {
-            Self::Snapshot { package, output, entry } => {
+            Self::Snapshot {
+                package,
+                output,
+                entry,
+            } => {
                 let value = snapshot(&package, &entry)?;
                 // Snapshot replacement is explicitly opt-in; failed generation never truncates it.
-                let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+                let parent = output
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."));
                 let mut staged = tempfile::NamedTempFile::new_in(parent)?;
                 serde_json::to_writer_pretty(&mut staged, &value)?;
                 staged.write_all(b"\n")?;
@@ -100,13 +136,32 @@ impl ApiCommand {
                 println!("API snapshot: {}", output.display());
                 Ok(())
             }
-            Self::Check { baseline, package, entry } => {
+            Self::Check {
+                baseline,
+                package,
+                entry,
+            } => {
                 let old: Value = serde_json::from_slice(&std::fs::read(&baseline)?)?;
                 let candidate = snapshot(&package, &entry)?;
-                let result = invoke(&json!({"action":"check", "root":package.canonicalize()?, "baseline":old,"candidate":candidate}))?;
-                if result["compatible"] == true { println!("Public API is compatible"); return Ok(()); }
-                for change in result["changes"].as_array().context("missing API changes")? {
-                    eprintln!("{} :: {}: {}\n  before: {}\n  after:  {}", change["path"].as_str().unwrap_or(""), change["export"].as_str().unwrap_or(""), change["reason"].as_str().unwrap_or(""), change["before"].as_str().unwrap_or(""), change["after"].as_str().unwrap_or(""));
+                let result = invoke(
+                    &json!({"action":"check", "root":package.canonicalize()?, "baseline":old,"candidate":candidate}),
+                )?;
+                if result["compatible"] == true {
+                    println!("Public API is compatible");
+                    return Ok(());
+                }
+                for change in result["changes"]
+                    .as_array()
+                    .context("missing API changes")?
+                {
+                    eprintln!(
+                        "{} :: {}: {}\n  before: {}\n  after:  {}",
+                        change["path"].as_str().unwrap_or(""),
+                        change["export"].as_str().unwrap_or(""),
+                        change["reason"].as_str().unwrap_or(""),
+                        change["before"].as_str().unwrap_or(""),
+                        change["after"].as_str().unwrap_or("")
+                    );
                 }
                 bail!("public API is incompatible")
             }

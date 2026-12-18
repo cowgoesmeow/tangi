@@ -171,6 +171,13 @@ both provide and consume those types. Value exports use TypeScript replacement
 assignability, including strict function parameter checking. This is a type-level
 compatibility check, not a guarantee of runtime behavior; TypeScript's normal
 assignability rules (including `any` and method variance) still apply.
+Type-only re-exports, generic defaults and required type arguments, and exported
+namespace members are part of the checked contract. Package-local global scripts,
+`declare global` and module augmentations are rejected explicitly: their ambient
+declarations cannot safely share one compatibility-checking program.
+Consumer JSX, library and ambient type settings come from `tsconfig.json`; Floe
+JSX sources are checked as virtual TSX. Output directory settings never cause
+declarations to be written outside the in-memory snapshot.
 Commit the baseline and use the same TypeScript version and external dependency
 versions in CI; external dependency declarations are resolved from the consumer.
 Only `snapshot` writes its selected output; `check` never updates the baseline.
