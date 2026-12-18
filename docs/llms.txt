@@ -1224,6 +1224,11 @@ floe build --module-json src/main.fl  # checked TS/TSX + inline map and dependen
 floe build --module-json --platform ssr --environment server src/main.fl
 floe check src/              # no output files; warnings go to stderr, only errors fail
 floe check src/ --watch      # recheck edited modules and importers; no artifacts or disk cache
+floe check src/ --fix --dry-run  # preview unique spelling/import/redundant-? edits; no writes or cache
+floe check src/ --fix        # recheck each proposed file before source edits; unresolved errors fail
+# Fix never guesses branch results, return annotations, or Option/Result error handling.
+# Imports search value exports in selected Floe files; ambiguous candidates stay manual.
+# Editor quick fixes share suggestions, reject stale diagnostics, and use versioned edits.
 floe fmt                     # same package boundaries as pathless check
 floe fmt src/                # preserves comments; editor formatting requires stable, token-preserving output
 floe fmt --check src/        # no writes; fails on unformatted or skipped files

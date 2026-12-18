@@ -3,6 +3,7 @@ mod build_cache;
 mod doctor;
 mod emit;
 mod env;
+mod fixes;
 mod helpers;
 mod migrate;
 mod project;
@@ -126,6 +127,12 @@ enum Command {
         /// Recheck changes without writing build artifacts or a disk cache
         #[arg(long)]
         watch: bool,
+        /// Apply only unambiguous, rechecked source corrections
+        #[arg(long, conflicts_with = "watch")]
+        fix: bool,
+        /// Preview safe corrections without writing source files
+        #[arg(long, requires = "fix")]
+        dry_run: bool,
     },
     /// Watch .fl files and recompile on change
     Watch {
@@ -311,25 +318,23 @@ fn run(command: Command) -> Result<()> {
             }
             build_output(path, out_dir, root_dir, emit, emit_stdout)
         }
-        Command::Check { path, watch, .. } => {
-            let project = Project::resolve(path, None, None)?;
-            if watch {
-                watch::run(&project, &watch::Mode::Check)
-            } else {
-                cmd_check(&project, None, true)
-            }
-        }
+        Command::Check {
+            path,
+            watch,
+            fix,
+            dry_run,
+            ..
+        } => fixes::check(path, watch, fix, dry_run),
         Command::Api(command) => command.run(),
-        Command::Migrate { path, dry_run, analyze, interactive } => migrate::run(&path, dry_run, analyze, interactive),
-        Command::Doctor { package, editors } => {
-            if package {
-                doctor::package()
-            } else if editors {
-                doctor::editors()
-            } else {
-                doctor::run()
-            }
-        }
+        Command::Migrate {
+            path,
+            dry_run,
+            analyze,
+            interactive,
+        } => migrate::run(&path, dry_run, analyze, interactive),
+        Command::Doctor { package: true, .. } => doctor::package(),
+        Command::Doctor { editors: true, .. } => doctor::editors(),
+        Command::Doctor { .. } => doctor::run(),
         Command::Config(command) => command.run(),
         Command::Env { path } => env::run(path.as_deref()),
         Command::Test {

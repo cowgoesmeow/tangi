@@ -207,6 +207,36 @@ floe check src/ --watch
 
 For type mismatches, compare the expected type with the type of the highlighted value. Check the argument, binding annotation or return type named in the message. Editors also display the compiler's help when a fix is available.
 
+#### Preview and apply safe corrections
+
+```bash
+floe check src/ --fix --dry-run
+floe check src/ --fix
+```
+
+Both commands show the exact replacements. Dry run writes neither source nor a
+check cache. Fix applies unique one-character spelling corrections, imports with
+exactly one matching value export among the selected Floe files, and redundant
+`?` on plain values. Select the containing directory to discover missing imports.
+Ambiguous names require an explicit choice. Every proposed file is rechecked;
+if any errors remain, that file is left unchanged. Comments and unrelated text
+are preserved. Changed snapshots, nonregular files and multiply linked files
+are refused. Fix cannot be combined with watch; unresolved errors still fail.
+
+Missing match diagnostics list the uncovered cases: supply a result for each
+branch. Return mismatches show actual and expected types: fix the returned
+expression, or deliberately change the declared API. For `Option`, handle
+`Some(value)` and `None`; for `Result`, handle `Ok(value)` and `Err(error)`.
+Do not discard absence or errors merely to satisfy the checker. These semantic
+choices are never automated by `--fix`.
+
+Editor quick fixes share the same spelling/import/`?` suggestions. Edits carry
+the current document version and are rechecked before being offered; stale
+diagnostic requests are ignored. Existing explicit actions to change a type
+annotation or scaffold missing match branches remain opt-in editor choices.
+Review generated branches and replace their `todo` bodies with real handling.
+Incompatible Option/Result propagation offers guidance rather than a guessed edit.
+
 With `--watch`, the process stays alive after errors. Editing a known Floe source rechecks that module and its importers, including linked workspace dependencies. Changes to configuration, declarations or module resolution can require a full check. Watch writes neither build artifacts nor the on-disk check cache.
 
 ### `floe api`
