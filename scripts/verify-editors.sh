@@ -24,6 +24,7 @@ nvim --headless -u NONE -i NONE -n -l scripts/verify-editors.lua rejected
 cp "$fixture/current.c" "$source"
 nvim --headless -u NONE -i NONE -n -l scripts/verify-editors.lua shadow
 nvim --headless -u NONE -i NONE -n -l scripts/verify-editors.lua stale
+nvim --headless -u NONE -i NONE -n -l scripts/verify-editors.lua lower-priority
 nvim --headless -u NONE -i NONE -n -l scripts/verify-editors.lua current
 # Installed parser, but plugin queries only configured in a skipped user config:
 # this is unverified, not evidence that the grammar is stale.

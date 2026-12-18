@@ -50,9 +50,26 @@ function M.update()
   local target = vim.fn.stdpath("data") .. "/site/parser/floe.so"
   local candidates = vim.api.nvim_get_runtime_file("parser/floe.*", true)
   local uv = vim.uv or vim.loop
-  if candidates[1] and (uv.fs_realpath(candidates[1]) or candidates[1]) ~= (uv.fs_realpath(target) or target) then
-    error("Floe parser update blocked by shadowing runtime file: " .. candidates[1]
-      .. ". Remove that parser or reorder runtimepath so " .. target .. " is first, then retry :FloeUpdateParser")
+  local function canonical(path)
+    return uv.fs_realpath(path) or vim.fn.fnamemodify(path, ":p"):gsub("/$", "")
+  end
+  local destination_runtime = canonical(vim.fn.fnamemodify(target, ":h:h"))
+  local candidate_runtime = candidates[1] and canonical(vim.fn.fnamemodify(candidates[1], ":h:h"))
+  local destination_visible = false
+  for _, runtime in ipairs(vim.api.nvim_list_runtime_paths()) do
+    local directory = canonical(runtime)
+    if directory == destination_runtime then
+      destination_visible = true
+      break
+    end
+    if directory == candidate_runtime then
+      error("Floe parser update blocked by shadowing runtime file: " .. candidates[1]
+        .. ". Remove that parser or reorder runtimepath so " .. target .. " is first, then retry :FloeUpdateParser")
+    end
+  end
+  if not destination_visible then
+    error("Floe parser destination is not on runtimepath: " .. destination_runtime
+      .. ". Add it to runtimepath before retrying :FloeUpdateParser")
   end
   if vim.fn.has("win32") == 1 then
     error("Build src/parser.c as a shared library and install parser/floe.dll on your runtime path")

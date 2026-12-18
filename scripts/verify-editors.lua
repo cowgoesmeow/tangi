@@ -37,6 +37,19 @@ elseif arg[1] == "stale" then
   -- A process that already loaded a grammar must restart, not claim the new
   -- on-disk library has replaced its loaded language.
   assert(compat.parser().status == "stale")
+elseif arg[1] == "lower-priority" then
+  local lower = fixture .. "/lower/parser/floe.so"
+  vim.fn.mkdir(vim.fn.fnamemodify(lower, ":h"), "p")
+  vim.fn.writefile(vim.fn.readfile(target, "b"), lower, "b")
+  local previous = bytes(lower)
+  assert(vim.fn.delete(target) == 0)
+  vim.opt.runtimepath:append(fixture .. "/lower")
+  assert(vim.api.nvim_get_runtime_file("parser/floe.*", true)[1] == lower)
+  vim.cmd("FloeUpdateParser")
+  assert(vim.api.nvim_get_runtime_file("parser/floe.*", true)[1] == target,
+    "new parser did not take precedence over the lower-priority installation")
+  assert(bytes(lower) == previous, "update modified the lower-priority installation")
+  check()
 else
   check()
   local client = assert(vim.lsp.start({ name = "custom-floe-alias", cmd = { vim.env.FLOE_EDITOR_BINARY, "lsp" }, root_dir = fixture }))
