@@ -341,6 +341,8 @@ Environment selection uses `floe env` rules before choosing a host. Unconfigured
 
 Each suite/environment graph is isolated. By default Floe runs up to eight graphs concurrently, limited by available CPUs, and prints results in discovery order. Set `--jobs` from 1 to 64; use 1 for suites sharing external resources. Assertions retain expressions, comparison values and source locations. Async callbacks and rejected expression statements fail their case.
 
+Bun and Node write the complete report at suite teardown instead of rewriting it after every case. Let the host exit naturally. Calling `process.exit()` before results are complete fails the suite even if the exit code is zero.
+
 Hosts start as soon as their graph is ready while later suites compile; each graph still runs in a separate process. On Linux, unchanged, self-contained portable Bun suites can reuse generated artifacts from a private OS cache, never from project-generated files. Reuse checks source, selected cases, compiler and project identity. Imports, re-exports, ambient packages, configured environments and coverage runs use fresh generation. Corrupt or unsafe cache entries are ignored. Remove `/tmp/floe-native-cache-<uid>` to clear this cache.
 
 `--watch` keeps running after failures and reruns dependency users. Resolution/configuration changes or previous failures can rerun every suite. Generated directories are not watch inputs. `--emit-only` cannot be combined with watch.
