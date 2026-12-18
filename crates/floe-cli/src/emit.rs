@@ -749,9 +749,14 @@ pub(super) fn deployment_target(
     Ok((name != target).then_some(target))
 }
 
-fn compose(js: &Path, code: &str, outer: String) -> Result<String> {
-    let Some((_, data)) = code.rsplit_once("//# sourceMappingURL=data:application/json;") else {
-        return Ok(outer);
+pub(super) fn inline_map(code: &str) -> Result<Option<SourceMap>> {
+    let Some(data) = code
+        .trim_end()
+        .lines()
+        .next_back()
+        .and_then(|line| line.strip_prefix("//# sourceMappingURL=data:application/json;"))
+    else {
+        return Ok(None);
     };
     let encoded = data
         .split_once("base64,")
@@ -761,7 +766,15 @@ fn compose(js: &Path, code: &str, outer: String) -> Result<String> {
     let bytes = base64_simd::STANDARD
         .decode_to_vec(encoded)
         .map_err(|_| anyhow!("invalid base64 source map"))?;
-    let inner = SourceMap::from_json_string(std::str::from_utf8(&bytes)?)?;
+    Ok(Some(SourceMap::from_json_string(std::str::from_utf8(
+        &bytes,
+    )?)?))
+}
+
+fn compose(js: &Path, code: &str, outer: String) -> Result<String> {
+    let Some(inner) = inline_map(code)? else {
+        return Ok(outer);
+    };
     let outer = SourceMap::from_json_string(&outer)?;
     let table = inner.generate_lookup_table();
     let mut map = SourceMapBuilder::default();

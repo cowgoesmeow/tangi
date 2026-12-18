@@ -1197,6 +1197,8 @@ New variants require new handlers at typecheck time. No arbitrary-JSON validatio
 
 ## CLI Commands
 
+`floe serve` prints a private `FLOE_SERVICE` assignment. Export it only in trusted clients in the same working directory to reuse compiler state for file-based check/build. Stop with Ctrl-C; disconnected clients compile locally. Never commit the token.
+
 `floe build`, `check` and `test` accept `--timings` or `--timings=json` for one run. Read the JSON line from stderr (`command`, `success`, `total_ms`, `phases_ms`); inclusive phase times can overlap.
 
 Pin the fork CLI with `mise use github:cowgoesmeow/floe-releases@0.8.0-privfloe.1` (published example). Verify with `mise exec -- floe --version`. Use Linux x64/ARM64 glibc or Windows x64.
@@ -1253,6 +1255,7 @@ floe test --environment client --emit-only  # .floe/tests/client/manifest.json +
 # check/editor include test files; production JS/declarations/maps exclude test files/blocks; production imports of test-only modules fail.
 # --watch reruns dependency users; --jobs bounds isolated processes (1..64); --emit-only and --watch conflict.
 # Suite hosts start while later graphs compile; reporting stays in discovery order and each graph keeps a separate process.
+# Native hosts finalize all results together at suite teardown. An early process exit fails the suite, even with exit code zero.
 # Linux reuses unchanged closed portable Bun artifacts in a private OS cache, never project-generated code. Source, selection, compiler and project changes invalidate reuse; imports, re-exports, ambient packages, configured environments and coverage runs compile fresh. Delete /tmp/floe-native-cache-<uid> to clear it.
 # Browser/worker default: project playwright or @playwright/test + installed Chromium, no global helper required.
 # bun add -d @playwright/test && bunx playwright install chromium
@@ -1297,10 +1300,20 @@ floe lsp                     # editor server: linked imports, TS definitions/doc
 
 ### Runtime failure locations
 
-Generated test entries map available suite/dependency frames to original `.fl` expressions on Node, Bun, Chromium pages and dedicated workers, with UTF-16 columns. Assertion locations remain authoritative; unknown or absent frames fall back to the failing statement or test block. Only maps from the generated graph are used; missing frames are not invented and arbitrary stack paths are never read.
+Generated test entries map available suite and dependency frames to original `.fl` expressions on Node, Bun, Chromium pages and dedicated workers. Columns count UTF-16 code units. Assertion locations take precedence; unknown frames fall back to the statement or test block.
 
-Published JavaScript maps do not force host stack rendering: use `node --enable-source-maps`; browsers expose maps through DevTools. Standalone Bun running prebuilt `.js` may show generated frames even when maps exist. The generated test runner maps known frames itself.
+Published JavaScript maps do not force host stack rendering. Use `node --enable-source-maps` or browser DevTools. Standalone Bun may show generated frames even when maps exist.
 
+## Incremental watch compilation
+Check and build watch reuse unaffected modules. Editing a fully annotated top-level
+function body rechecks/rebuilds its module without rechecking Floe-only importers.
+Signature changes propagate through dependent modules. Inferred declarations,
+foreign graphs, external leaves, configuration changes and uncertain resolution
+use conservative invalidation. Test watch still reruns runtime dependency users.
+Reuse compares the dependency interfaces actually consumed by each importer;
+queued edits with mismatched or unknown snapshots force dependent rechecks.
+Each dependency keeps one syntax snapshot throughout a resolution graph.
+Configured multi-environment graphs conservatively recheck dependency users.
 
 Watch reuses independent Floe output on source edits. Mixed TypeScript dependencies and their importers can refresh together. Resolution or config changes may force a full rebuild.
 For type mismatches, inspect the highlighted value and the expected and actual types. Compiler help also appears in editor diagnostics.

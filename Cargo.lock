@@ -383,6 +383,7 @@ dependencies = [
  "clap",
  "floe-core",
  "floe-lsp",
+ "getrandom",
  "globset",
  "notify",
  "oxc_allocator",

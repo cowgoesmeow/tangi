@@ -476,7 +476,7 @@ fn prepare_suite(
         neutral_entry(&module, &source_name, cases, &stack_mapper)?,
     );
     if matches!(host, "node" | "bun") {
-        artifacts.insert(runner.clone(), native_entry(&entry, host)?);
+        artifacts.insert(runner.clone(), native_entry(&entry, host, name)?);
     }
     artifacts.insert(
         PathBuf::from("package.json"),
@@ -703,11 +703,11 @@ export async function register(register) {{
     ))
 }
 
-fn native_entry(entry: &Path, host: &str) -> Result<String> {
-    let runner = if host == "node" {
-        "node:test"
+fn native_entry(entry: &Path, host: &str, environment: &str) -> Result<String> {
+    let imports = if host == "node" {
+        "import { test, after as finish } from 'node:test';\nimport { writeFileSync as write } from 'node:fs';"
     } else {
-        "bun:test"
+        "import { test, afterAll as finish } from 'bun:test';\nconst write = Bun.write;"
     };
     let name = entry
         .file_name()
@@ -719,13 +719,14 @@ fn native_entry(entry: &Path, host: &str) -> Result<String> {
             .map_or(0, |parent| parent.components().count()),
     );
     Ok(format!(
-        r#"import {{ test }} from {runner};
-import {{ readFileSync, writeFileSync }} from 'node:fs';
+        r#"{imports}
 import {{ register, source }} from {entry};
-const manifest = JSON.parse(readFileSync(new URL({manifest}, import.meta.url), 'utf8'));
+const destination = new URL({results}, import.meta.url);
 const results = [];
-const report = () => writeFileSync(new URL({results}, import.meta.url), JSON.stringify({{ version: 1, environment: manifest.environment, results, coverage: globalThis[Symbol.for('floe.coverage')] ?? {{}} }}));
-report();
+const report = () => write(destination, JSON.stringify({{ version: 1, environment: {environment}, results, coverage: globalThis[Symbol.for('floe.coverage')] ?? {{}} }}));
+// A host exiting before teardown must never leave a previous success behind.
+await report();
+finish(report);
 await register((name, callback, metadata) => test(name, async () => {{
   try {{
     await callback();
@@ -735,12 +736,11 @@ await register((name, callback, metadata) => test(name, async () => {{
     results[metadata.index] = {{ id: source, index: metadata.index, name, status: 'failed', error: String(error) }};
     console.error('FAIL ' + name);
     throw error;
-  }} finally {{ report(); }}
+  }}
 }}));
 "#,
-        runner = json!(runner),
         entry = json!(format!("./{name}")),
-        manifest = json!(format!("{prefix}manifest.json")),
+        environment = json!(environment),
         results = json!(format!("{prefix}results.json"))
     ))
 }

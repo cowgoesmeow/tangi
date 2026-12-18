@@ -1133,6 +1133,26 @@ fn node_graph_includes_javascript_and_prefers_typescript_source_over_stale_js() 
 }
 
 #[test]
+fn native_teardown_reports_all_cases_including_failures() {
+    let root = fixture(&[(
+        "nested/suite.test.fl",
+        "test \"first\" { assert true }\ntest \"second\" { assert false }\ntest \"last\" { assert true }",
+    )]);
+    for host in ["bun", "node"] {
+        let output = command(root.path())
+            .args(["--host", host, "--reporter", "json"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["passed"], 2, "{host}: {report}");
+        assert_eq!(report["failed"], 1, "{host}: {report}");
+        assert_eq!(report["cases"][1]["status"], "failed");
+        assert_eq!(report["cases"][2]["name"], "last");
+    }
+}
+
+#[test]
 fn early_successful_host_exit_cannot_hide_selected_cases() {
     let root = fixture(&[
         (
@@ -1686,7 +1706,7 @@ fn unknown_stack_paths_fall_back_to_the_real_test_statement() {
         ),
         (
             "foreign.ts",
-            "export function fail(): void { const error = new Error('unknown sentinel'); error.stack = 'Error: unknown sentinel\\n    at fake (file:///outside/nested/crash.js:2:5)'; throw error; }\n",
+            "export function fail(): void { const error = new Error('unknown sentinel'); error.stack = 'Error: unknown sentinel\\n    at fake (file:///outside/nested/crash.js:2:5)'; throw error; }\nexport const marker = '//# sourceMappingURL=data:application/json;base64,not-a-map';\n",
         ),
     ]);
     for host in ["node", "bun"] {

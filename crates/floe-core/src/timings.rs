@@ -8,6 +8,10 @@ pub fn enable() {
     ENABLED.store(true, Relaxed);
 }
 
+pub fn enabled() -> bool {
+    ENABLED.load(Relaxed)
+}
+
 pub struct Phase {
     pub name: &'static str,
     nanos: AtomicU64,
@@ -23,7 +27,7 @@ impl Phase {
 
     #[must_use]
     pub fn start(&self) -> Option<Span<'_>> {
-        ENABLED.load(Relaxed).then(|| Span(self, Instant::now()))
+        enabled().then(|| Span(self, Instant::now()))
     }
 
     pub fn milliseconds(&self) -> f64 {

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use oxc_sourcemap::SourceMap;
 use serde_json::json;
 
@@ -19,26 +19,10 @@ pub(super) fn mapper(
     for (path, code) in artifacts {
         let (generated, map) = if path.extension().is_some_and(|ext| ext == "map") {
             (path.with_extension(""), SourceMap::from_json_string(code)?)
-        } else if let Some((_, data)) =
-            code.rsplit_once("//# sourceMappingURL=data:application/json;")
+        } else if !artifacts.contains_key(&path.with_extension("js.map"))
+            && let Some(map) = crate::emit::inline_map(code)?
         {
-            if artifacts.contains_key(&path.with_extension("js.map")) {
-                continue;
-            }
-            let encoded = data
-                .split_once("base64,")
-                .context("invalid test source map")?
-                .1
-                .split_whitespace()
-                .next()
-                .context("missing test source map")?;
-            let bytes = base64_simd::STANDARD
-                .decode_to_vec(encoded)
-                .map_err(|_| anyhow::anyhow!("invalid test source map encoding"))?;
-            (
-                path.clone(),
-                SourceMap::from_json_string(std::str::from_utf8(&bytes)?)?,
-            )
+            (path.clone(), map)
         } else {
             continue;
         };
@@ -64,21 +48,22 @@ pub(super) fn mapper(
         maps.push(json!({"generated": format!("{prefix}{}", super::slash(&generated)), "source": super::slash(&original), "original": format!("{prefix}{}", super::slash(&original)), "absolute": super::slash(&root.join(original)), "tokens": tokens}));
     }
     Ok(format!(
-        r#"const floeMaps = {maps};
+        r#"function floeFrames(error) {{
+  const frames = [];
+  if (typeof error?.stack !== 'string') return frames;
+const floeMaps = {maps};
 const floeLocations = new Map();
 const floeOriginals = new Map();
 const stackKey = value => {{
   try {{ const url = new URL(value); return url.protocol === 'file:' ? decodeURIComponent(url.pathname) : url.href; }}
   catch {{ return value; }}
 }};
+const relativeURL = path => new URL(path.split('/').map(encodeURIComponent).join('/'), import.meta.url).href;
 for (const map of floeMaps) {{
-  floeLocations.set(stackKey(new URL(map.generated, import.meta.url).href), map);
-  floeOriginals.set(stackKey(new URL(map.original, import.meta.url).href), map.source);
+  floeLocations.set(stackKey(relativeURL(map.generated)), map);
+  floeOriginals.set(stackKey(relativeURL(map.original)), map.source);
   floeOriginals.set(map.absolute, map.source);
 }}
-function floeFrames(error) {{
-  const frames = [];
-  if (typeof error?.stack !== 'string') return frames;
   for (const line of error.stack.split('\n').slice(1)) {{
     // V8/Bun `at name (url:line:column)` and browser `name@url:line:column`.
     const match = /(?:\(|@|\bat\s+(?:async\s+)?)([^()]+):(\d+):(\d+)\)?\s*$/.exec(line);

@@ -52,6 +52,12 @@ floe test
 
 Omit the path to use [package defaults](/docs/reference/configuration/#package-defaults). These commands work from a nested directory. Supply a path to select a file or directory relative to the working directory instead.
 
+### Reusing a compiler
+
+Start `floe serve` in your project and leave it running. In another terminal in the same directory, type `export ` followed by the printed `FLOE_SERVICE=…` assignment. Run `floe check src` or `floe build src` normally. Treat the assignment like a password: share it only with trusted local clients, not in project files or logs.
+
+The service listens on loopback and keeps one package warm. Each invocation rediscovers configuration and checks disk inputs before reusing parsed imports and TypeScript sessions. The CLI still publishes build output. Timings, watch, standard input and bundler sessions stay local. Stop with Ctrl-C or unset `FLOE_SERVICE` to use standalone compilation. A missing, busy or incompatible service falls back to local compilation.
+
 ### Phase timings
 
 Use `floe build --timings`, `floe check --timings` or `floe test --timings` for a single run. `--timings=json` writes a JSON line on stderr alongside any diagnostics, leaving stdout and the exit status unchanged. It includes `command`, `success`, `total_ms` (wall time) and `phases_ms`.
@@ -260,6 +266,22 @@ Incompatible Option/Result propagation offers guidance rather than a guessed edi
 
 With `--watch`, the process stays alive after errors. Editing a known Floe source rechecks that module and its importers, including linked workspace dependencies. Changes to configuration, declarations or module resolution can require a full check. Watch writes neither build artifacts nor the on-disk check cache.
 
+### Incremental watch compilation
+
+Check and build watch reuse unaffected modules. A body-only edit to a top-level
+function with annotated parameters and return type recompiles that module while
+retaining its Floe-only importers. Signature changes invalidate dependent modules
+transitively. Inferred declarations, foreign graphs, dependencies outside the
+selected roots, and uncertain resolution are handled conservatively. Test watch
+continues to rerun suites affected by runtime changes.
+Reuse compares each importer's consumed dependency interfaces, so an edit queued
+during compilation cannot preserve an earlier successful check. Unknown snapshots
+force dependent rechecks.
+Each dependency uses one syntax snapshot throughout a resolution graph, including
+diamond imports. Configured multi-environment graphs conservatively recheck
+dependency users instead of assuming their snapshots agree.
+
+
 ### `floe api`
 
 Capture a package's public declarations before migrating TypeScript to Floe:
@@ -353,6 +375,8 @@ workers, including UTF-16 columns. Assertion failures keep their assertion
 locations. Without a known mapped frame, the failing statement or test block is
 the fallback. Frames absent from the host stack are not reconstructed, and
 foreign or unrelated stack paths are not used to load additional maps.
+
+Bun and Node write the complete report at suite teardown instead of rewriting it after every case. Let the host exit naturally. Calling `process.exit()` before results are complete fails the suite even if the exit code is zero.
 
 Hosts start as soon as their graph is ready while later suites compile; each graph still runs in a separate process. On Linux, unchanged, self-contained portable Bun suites can reuse generated artifacts from a private OS cache, never from project-generated files. Reuse checks source, selected cases, compiler and project identity. Imports, re-exports, ambient packages, configured environments and coverage runs use fresh generation. Corrupt or unsafe cache entries are ignored. Remove `/tmp/floe-native-cache-<uid>` to clear this cache.
 
