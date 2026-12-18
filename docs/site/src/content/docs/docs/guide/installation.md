@@ -68,6 +68,15 @@ floe lsp
 
 Any editor with LSP support can connect to it.
 
+### Safe refactoring
+
+Rename follows resolved Floe bindings across open buffers and closed project files, preserving explicit local aliases. It rejects names already present in affected files rather than risking capture. Foreign exports cannot be renamed; their explicit local aliases can.
+
+Request `source.organizeImports` to sort adjacent imports by module path. Comments between imports remain boundaries; imports and their specifiers are not deleted.
+
+Editors supporting `workspace/willRenameFiles` can update relative imports when files or directories move, including imports inside moved files. Floe returns edits without moving or writing files. Workspace folders and projects containing open buffers define the search scope; dependency, build and hidden version-control directories are excluded. Fix syntax errors before workspace refactoring. Version-aware clients receive buffer-version guards; changed inputs detected during a request require a retry.
+
+
 ## Next Steps
 
 - [Write your first program](/docs/guide/first-program)

@@ -1,0 +1,396 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use floe_core::parser::{Parser, ast::ItemKind};
+use tower_lsp::jsonrpc::{Error, Result};
+use tower_lsp::lsp_types::{
+    CodeAction, CodeActionKind, CodeActionOrCommand, CodeActionParams, CodeActionResponse,
+    DocumentChanges, OneOf, OptionalVersionedTextDocumentIdentifier, RenameFilesParams,
+    TextDocumentEdit, TextEdit, Url, WorkspaceEdit,
+};
+
+use super::{Document, FloeLsp, offset_to_range};
+
+pub(super) struct Snapshot {
+    pub docs: HashMap<Url, Document>,
+    open: HashMap<Url, (Arc<str>, i32)>,
+}
+
+fn collect_sources(root: &Path, sources: &mut HashMap<Url, Arc<str>>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let path = entry.path();
+        if kind.is_dir() {
+            if !matches!(
+                entry.file_name().to_str(),
+                Some("node_modules" | "target" | ".git" | ".jj" | "dist" | "build")
+            ) {
+                collect_sources(&path, sources)?;
+            }
+        } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "fl") {
+            let uri = Url::from_file_path(&path)
+                .map_err(|()| std::io::Error::other("invalid source path"))?;
+            if let std::collections::hash_map::Entry::Vacant(entry) = sources.entry(uri) {
+                entry.insert(Arc::from(std::fs::read_to_string(path)?));
+            }
+        }
+    }
+    Ok(())
+}
+
+impl FloeLsp {
+    pub(super) async fn refactor_snapshot(&self) -> Result<Snapshot> {
+        let inputs = self.inputs.lock().await;
+        let open: HashMap<_, _> = inputs
+            .open
+            .iter()
+            .map(|(uri, input)| (uri.clone(), (input.source.clone(), input.version)))
+            .collect();
+        // A loose unsaved buffer does not establish a filesystem project.
+        let mut roots: Vec<_> = inputs
+            .open
+            .iter()
+            .filter(|(uri, input)| {
+                uri.to_file_path().is_ok_and(|path| path.is_file())
+                    || [
+                        "package.json",
+                        "floe.jsonc",
+                        "floe.config.fl",
+                        "tsconfig.json",
+                    ]
+                    .iter()
+                    .any(|name| input.root.join(name).is_file())
+            })
+            .map(|(_, input)| input.root.clone())
+            .collect();
+        roots.extend(self.refactor_roots.get().into_iter().flatten().cloned());
+        roots.sort();
+        roots.dedup();
+        drop(inputs);
+        tokio::task::spawn_blocking(move || {
+            let mut sources: HashMap<_, _> = open
+                .iter()
+                .map(|(uri, (source, _))| (uri.clone(), source.clone()))
+                .collect();
+            for root in roots {
+                // Linked Bun packages can live outside the open package.
+                let root = root
+                    .ancestors()
+                    .find(|ancestor| {
+                        std::fs::read(ancestor.join("package.json"))
+                            .ok()
+                            .and_then(|bytes| {
+                                serde_json::from_slice::<serde_json::Value>(&bytes).ok()
+                            })
+                            .is_some_and(|manifest| manifest.get("workspaces").is_some())
+                    })
+                    .unwrap_or(&root);
+                if root.is_dir() {
+                    collect_sources(root, &mut sources).map_err(|error| {
+                        Error::invalid_params(format!("Cannot read refactor sources: {error}"))
+                    })?;
+                }
+            }
+            let mut cache = None;
+            let mut docs = HashMap::new();
+            for (uri, source) in &sources {
+                if !Parser::parse_lossy(source).1.is_empty() {
+                    return Err(Error::invalid_params(
+                        "Fix syntax errors before workspace refactoring",
+                    ));
+                }
+                let version = open.get(uri).map_or(0, |(_, version)| *version);
+                if let Some((doc, _)) =
+                    Self::analyse_document(&mut cache, &sources, uri, source, version, || false)
+                {
+                    docs.insert(uri.clone(), doc);
+                }
+            }
+            Ok(Snapshot { docs, open })
+        })
+        .await
+        .map_err(|_| Error::internal_error())?
+    }
+
+    pub(super) async fn refactor_edit(
+        &self,
+        snapshot: &Snapshot,
+        changes: HashMap<Url, Vec<TextEdit>>,
+    ) -> Result<Option<WorkspaceEdit>> {
+        let inputs = self.inputs.lock().await;
+        if inputs.open.len() != snapshot.open.len()
+            || snapshot.open.iter().any(|(uri, (source, version))| {
+                inputs
+                    .open
+                    .get(uri)
+                    .is_none_or(|input| input.version != *version || input.source != *source)
+            })
+        {
+            return Err(Error::invalid_params(
+                "Sources changed during refactoring; retry",
+            ));
+        }
+        for (uri, doc) in &snapshot.docs {
+            if !snapshot.open.contains_key(uri)
+                && uri
+                    .to_file_path()
+                    .ok()
+                    .and_then(|path| std::fs::read_to_string(path).ok())
+                    .as_deref()
+                    != Some(doc.content.as_ref())
+            {
+                return Err(Error::invalid_params(
+                    "Sources changed during refactoring; retry",
+                ));
+            }
+        }
+        if changes.is_empty() {
+            return Ok(None);
+        }
+        if self
+            .code_action_support
+            .get()
+            .is_some_and(|support| support.document_changes)
+        {
+            return Ok(Some(WorkspaceEdit {
+                document_changes: Some(DocumentChanges::Edits(
+                    changes
+                        .into_iter()
+                        .map(|(uri, edits)| TextDocumentEdit {
+                            text_document: OptionalVersionedTextDocumentIdentifier {
+                                version: snapshot.open.get(&uri).map(|(_, version)| *version),
+                                uri,
+                            },
+                            edits: edits.into_iter().map(OneOf::Left).collect(),
+                        })
+                        .collect(),
+                )),
+                ..Default::default()
+            }));
+        }
+        Ok(Some(WorkspaceEdit {
+            changes: Some(changes),
+            ..Default::default()
+        }))
+    }
+
+    pub(super) async fn organize_imports(
+        &self,
+        params: &CodeActionParams,
+    ) -> Result<Option<CodeActionResponse>> {
+        let docs = self.documents.read().await;
+        let uri = &params.text_document.uri;
+        let Some(doc) = docs.get(uri) else {
+            return Ok(None);
+        };
+        let (program, errors) = Parser::parse_lossy(&doc.content);
+        if !errors.is_empty() {
+            return Ok(None);
+        }
+        let mut edits = Vec::new();
+        let mut group = Vec::new();
+        for item in &program.items {
+            if matches!(item.kind, ItemKind::Import(_)) {
+                if group
+                    .last()
+                    .is_some_and(|previous: &&floe_core::parser::ast::Item| {
+                        !doc.content[previous.span.end..item.span.start]
+                            .chars()
+                            .all(char::is_whitespace)
+                    })
+                {
+                    sort_import_group(&doc.content, &group, &mut edits);
+                    group.clear();
+                }
+                group.push(item);
+            } else {
+                sort_import_group(&doc.content, &group, &mut edits);
+                group.clear();
+            }
+        }
+        sort_import_group(&doc.content, &group, &mut edits);
+        if edits.is_empty() {
+            return Ok(None);
+        }
+        let edit = WorkspaceEdit {
+            document_changes: Some(DocumentChanges::Edits(vec![TextDocumentEdit {
+                text_document: OptionalVersionedTextDocumentIdentifier {
+                    uri: uri.clone(),
+                    version: Some(doc.version),
+                },
+                edits: edits.iter().cloned().map(OneOf::Left).collect(),
+            }])),
+            ..Default::default()
+        };
+        let edit = if self
+            .code_action_support
+            .get()
+            .is_some_and(|support| support.document_changes)
+        {
+            edit
+        } else {
+            WorkspaceEdit {
+                changes: Some(HashMap::from([(uri.clone(), edits)])),
+                ..Default::default()
+            }
+        };
+        Ok(Some(vec![CodeActionOrCommand::CodeAction(CodeAction {
+            title: "Organize imports".into(),
+            kind: Some(CodeActionKind::SOURCE_ORGANIZE_IMPORTS),
+            edit: Some(edit),
+            ..Default::default()
+        })]))
+    }
+
+    pub(super) async fn rename_files(
+        &self,
+        params: RenameFilesParams,
+    ) -> Result<Option<WorkspaceEdit>> {
+        let moves: Vec<(PathBuf, PathBuf)> = params
+            .files
+            .iter()
+            .map(|file| {
+                let old = Url::parse(&file.old_uri)
+                    .ok()
+                    .and_then(|uri| uri.to_file_path().ok());
+                let new = Url::parse(&file.new_uri)
+                    .ok()
+                    .and_then(|uri| uri.to_file_path().ok());
+                old.zip(new)
+                    .ok_or_else(|| Error::invalid_params("File moves require file URIs"))
+            })
+            .collect::<Result<_>>()?;
+        let moved = |path: &Path| {
+            moves
+                .iter()
+                .find_map(|(old, new)| path.strip_prefix(old).ok().map(|tail| new.join(tail)))
+                .unwrap_or_else(|| path.to_owned())
+        };
+        let snapshot = self.refactor_snapshot().await?;
+        let mut changes = HashMap::new();
+        for (uri, doc) in &snapshot.docs {
+            let Ok(path) = uri.to_file_path() else {
+                continue;
+            };
+            let new_path = moved(&path);
+            let Some(parent) = new_path.parent() else {
+                continue;
+            };
+            let Some(program) = &doc.typed_program else {
+                continue;
+            };
+            for item in &program.items {
+                let ItemKind::Import(import) = &item.kind else {
+                    continue;
+                };
+                if !import.source.starts_with('.') {
+                    continue;
+                }
+                let Some(target) = Self::resolve_editor_import(&snapshot.docs, uri, &import.source)
+                else {
+                    continue;
+                };
+                let new_target = moved(&target);
+                if path == new_path && target == new_target {
+                    continue;
+                }
+                let mut target_spelling = new_target;
+                if Path::new(&import.source).extension().is_none() {
+                    target_spelling.set_extension("");
+                }
+                let Some(spelling) =
+                    floe_core::suggestions::relative_import_path(parent, &target_spelling)
+                else {
+                    continue;
+                };
+                let text = &doc.content[item.span.start..item.span.end];
+                let mut lexer = floe_core::lexer::Lexer::new(text);
+                loop {
+                    let token = lexer.next_token();
+                    if token.kind == floe_core::lexer::token::TokenKind::Eof {
+                        break;
+                    }
+                    if matches!(token.kind, floe_core::lexer::token::TokenKind::String(_)) {
+                        changes
+                            .entry(uri.clone())
+                            .or_insert_with(Vec::new)
+                            .push(TextEdit::new(
+                                offset_to_range(
+                                    &doc.content,
+                                    item.span.start + token.span.start,
+                                    item.span.start + token.span.end,
+                                ),
+                                serde_json::to_string(&spelling)
+                                    .map_err(|_| Error::internal_error())?,
+                            ));
+                        break;
+                    }
+                }
+            }
+        }
+        self.refactor_edit(&snapshot, changes).await
+    }
+}
+
+fn sort_import_group(
+    source: &str,
+    group: &[&floe_core::parser::ast::Item],
+    edits: &mut Vec<TextEdit>,
+) {
+    if group.len() < 2 {
+        return;
+    }
+    let mut sorted = group.to_vec();
+    sorted.sort_by_key(|item| match &item.kind {
+        ItemKind::Import(import) => import.source.as_str(),
+        _ => "",
+    });
+    for (before, after) in group.iter().zip(sorted) {
+        let original = &source[before.span.start..before.span.end];
+        let replacement = &source[after.span.start..after.span.end];
+        if original != replacement {
+            edits.push(TextEdit::new(
+                offset_to_range(source, before.span.start, before.span.end),
+                replacement.to_owned(),
+            ));
+        }
+    }
+}
+
+pub(super) fn workspace_capabilities() -> tower_lsp::lsp_types::WorkspaceServerCapabilities {
+    use tower_lsp::lsp_types::{
+        FileOperationFilter, FileOperationPattern, FileOperationRegistrationOptions,
+        WorkspaceFileOperationsServerCapabilities, WorkspaceServerCapabilities,
+    };
+    WorkspaceServerCapabilities {
+        file_operations: Some(WorkspaceFileOperationsServerCapabilities {
+            will_rename: Some(FileOperationRegistrationOptions {
+                filters: vec![FileOperationFilter {
+                    scheme: Some("file".into()),
+                    pattern: FileOperationPattern {
+                        glob: "**/*".into(),
+                        matches: None,
+                        options: None,
+                    },
+                }],
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+impl FloeLsp {
+    pub(super) fn initialize_refactors(&self, params: &tower_lsp::lsp_types::InitializeParams) {
+        let _ = self.refactor_roots.set(
+            params
+                .workspace_folders
+                .iter()
+                .flatten()
+                .filter_map(|folder| folder.uri.to_file_path().ok())
+                .collect(),
+        );
+    }
+}

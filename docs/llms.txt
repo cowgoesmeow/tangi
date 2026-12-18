@@ -1206,6 +1206,13 @@ Upgrade bundler plugins and CLI together. Plugins reuse short-lived compiler pro
 The LSP cancels queued superseded edits and publishes diagnostics only for the latest accepted buffer. Unrelated buffer edits do not restart in-progress semantic analysis. Reusable TypeScript sessions validate consulted filesystem inputs on each edit even without file watching, including missing declarations, directory discovery and package manifests; changes rebuild the session. Superseded native revisions are released instead of retaining edit history.
 Editor quick fixes can import indexed names, remove unused imports, correct primitive annotations and generate missing match branches. Replace generated `todo` expressions before shipping.
 
+### Editor refactoring
+
+Rename resolves Floe bindings across open and closed project files, preserves explicit aliases and rejects capture conservatively when the destination name occurs in an affected file. Foreign exports are not renameable.
+`source.organizeImports` sorts adjacent imports by module path without removing imports or specifiers; intervening comments are boundaries.
+`workspace/willRenameFiles` updates relative imports into and inside moved files/directories. The editor applies returned edits and performs the move; the server does not write files. Search scope is workspace folders plus projects containing open buffers, excluding dependency/build/version-control directories. Syntax errors block workspace refactoring. Version-aware clients receive guarded buffer edits; retry if inputs change during a request.
+
+
 ```bash
 floe doctor                  # read-only roots, workspace membership, integration hints and import checks
 floe doctor --package        # after JS build: pack without hooks, verify ESM exports and strict TS declarations in isolation (Bun, tar, Node 22+, local TypeScript)

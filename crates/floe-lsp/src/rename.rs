@@ -55,7 +55,8 @@ impl FloeLsp {
         let uri = params.text_document_position.text_document.uri;
         let position = params.text_document_position.position;
 
-        let docs = self.documents.read().await;
+        let snapshot = self.refactor_snapshot().await?;
+        let docs = &snapshot.docs;
         let Some(doc) = docs.get(&uri) else {
             return Ok(None);
         };
@@ -69,7 +70,7 @@ impl FloeLsp {
         let Some(def_span) = resolve_def_span(doc, offset, word) else {
             return Ok(None);
         };
-        if !is_safe_rename_origin(&docs, &uri, doc, offset, word) {
+        if !is_safe_rename_origin(docs, &uri, doc, offset, word) {
             return Ok(None);
         }
         // Never reinterpret an unresolved imported name as its local alias.
@@ -77,7 +78,7 @@ impl FloeLsp {
         if let Some(sym) = import_at(doc, def_span)
             && sym.name != word
         {
-            let Some(target) = import_target(&docs, &uri, sym) else {
+            let Some(target) = import_target(docs, &uri, sym) else {
                 return Ok(None);
             };
             origin = target;
@@ -85,7 +86,7 @@ impl FloeLsp {
 
         let mut changes: HashMap<Url, Vec<TextEdit>> = HashMap::new();
         for_each_symbol_site(
-            &docs,
+            docs,
             origin.0,
             origin.1,
             true,
@@ -123,10 +124,7 @@ impl FloeLsp {
             return Ok(None);
         }
 
-        Ok(Some(WorkspaceEdit {
-            changes: Some(changes),
-            ..Default::default()
-        }))
+        self.refactor_edit(&snapshot, changes).await
     }
 }
 
