@@ -383,3 +383,62 @@ def test_client_code_action_capabilities(request, capabilities, versioned, disab
         assert any(action["title"] == "Generate missing match branches" for action in actions)
     finally:
         client.shutdown()
+
+
+@pytest.mark.parametrize("params", ["count: number", "count: number, coin: number"])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("call", ["", "()"])
+def test_import_cannot_choose_for_another_occurrence(lsp, tmp_path, params, reverse, call):
+    helper = tmp_path / "helper.fl"
+    helper.write_text("export let coun() -> number = { 2 }\n" if call else "export let coun = 2\n")
+    open_doc(lsp, helper.as_uri(), helper.read_text())
+    first = f"let first({params}) -> number = {{ coun{call} }}\n"
+    second = f"let second() -> number = {{ coun{call} }}\n"
+    source = second + first if reverse else first + second
+    uri = (tmp_path / "main.fl").as_uri()
+    diagnostics = open_doc(lsp, uri, source).errors
+    second_line = 0 if reverse else 1
+    diagnostic = next(d for d in diagnostics if "`coun` is not defined" in d["message"]
+                      and d["range"]["start"]["line"] == second_line)
+    assert not any(a["title"].startswith("Import `coun`")
+                   for a in actions_for(lsp, uri, diagnostic))
+    if call:
+        # A checked, explicit choice at this occurrence need not choose for another.
+        first_diagnostic = next(d for d in diagnostics if "`coun` is not defined" in d["message"]
+                               and d["range"]["start"]["line"] != second_line)
+        action = next(a for a in actions_for(lsp, uri, first_diagnostic)
+                      if a["title"] == "Import `coun` from `./helper.fl`")
+        assert not open_doc(lsp, uri, apply_action(source, uri, action)).errors
+
+
+def test_stale_plain_try_action_does_not_remove_new_valid_propagation(lsp, tmp_path):
+    dependency = tmp_path / "dependency.fl"
+    dependency.write_text("export let value() -> number = { 1 }\n")
+    uri = (tmp_path / "main.fl").as_uri()
+    source = 'import { value } from "./dependency.fl"\nlet run() -> Option<number> = { let x = value()?\nSome(1) }\n'
+    diagnostic = next(d for d in open_doc(lsp, uri, source).errors
+                      if "can only be used on" in d["message"])
+    assert any(a["title"] == "Remove `?` from a plain value"
+               for a in actions_for(lsp, uri, diagnostic))
+    # No watcher notification and no dependency overlay: only fresh reanalysis sees this.
+    dependency.write_text("export let value() -> Option<number> = { None }\n")
+    assert actions_for(lsp, uri, diagnostic) == []
+    assert not open_doc(lsp, uri, source).errors
+
+
+@pytest.mark.parametrize("source,needle,title", [
+    ("let count = 1\nlet answer = coun\n", "is not defined", "Replace with `count`"),
+    ("let answer = useful()\n", "is not defined", "Import `useful` from `./helper.fl`"),
+    ("let wrapped() -> Option<number> = { Some(1?) }\n", "can only be used on", "Remove `?` from a plain value"),
+])
+def test_environment_prefixed_correction_actions(lsp, tmp_path, source, needle, title):
+    (tmp_path / "floe.jsonc").write_text('{"environments":{"server":"es","client":"es"}}')
+    helper = tmp_path / "helper.fl"
+    helper.write_text("export let useful() -> number = { 2 }\n")
+    open_doc(lsp, helper.as_uri(), helper.read_text())
+    uri = (tmp_path / "main.server.fl").as_uri()
+    diagnostic = next(d for d in open_doc(lsp, uri, source).errors if needle in d["message"])
+    assert diagnostic["message"].startswith("[server] ")
+    action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"] == title)
+    fixed = apply_action(source, uri, action)
+    assert not open_doc(lsp, uri, fixed).errors

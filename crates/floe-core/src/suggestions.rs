@@ -108,12 +108,41 @@ pub fn value_exports<T>(
     names
 }
 
+/// Environment selection decorates the message, not the underlying diagnostic.
+/// Preserve the original message for display and identity; normalize only routing.
+pub fn diagnostic_message(message: &str) -> &str {
+    message
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once("] "))
+        .map_or(message, |(_, message)| message)
+}
+
+pub fn undefined_name<'a>(source: &'a str, span: Span, message: &str) -> Option<&'a str> {
+    let name = source.get(span.start..span.end)?;
+    let reported = diagnostic_message(message)
+        .lines()
+        .next()?
+        .strip_prefix('`')?
+        .strip_suffix("` is not defined")?;
+    (reported == name).then_some(name)
+}
+
+/// A spelling alternative makes a module-wide import an explicit semantic choice.
+pub fn has_spelling_choice(message: &str) -> bool {
+    diagnostic_message(message).lines().any(|line| {
+        let help = line.strip_prefix("help: ").unwrap_or(line);
+        help.starts_with("did you mean `")
+            || help == "multiple similarly spelled bindings are in scope; choose the intended value or import explicitly"
+    })
+}
+
 /// Diagnostic text includes compiler help in the editor. Import candidates must
 /// already be resolved to explicit, relative Floe module specifiers.
 pub fn suggest(source: &str, span: Span, message: &str, imports: &[String]) -> Option<Suggestion> {
+    let message = diagnostic_message(message);
     let headline = message.lines().next()?;
     let highlighted = source.get(span.start..span.end)?;
-    let correction = if headline == format!("`{highlighted}` is not defined") {
+    let correction = if undefined_name(source, span, message).is_some() {
         let typo = message.lines().find_map(|line| {
             line.strip_prefix("help: did you mean `")?
                 .strip_suffix("`?")
