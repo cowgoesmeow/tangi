@@ -63,6 +63,9 @@ Use `floe build --timings`, `floe check --timings` or `floe test --timings` for 
 ```bash
 floe migrate src/users.ts --dry-run
 floe migrate src/users.ts
+floe migrate src --analyze
+floe migrate src --dry-run
+floe migrate src --interactive
 ```
 
 Requires Node.js on `PATH` and TypeScript installed in the consuming package.
@@ -76,6 +79,19 @@ The proposed Floe module is type-checked without writing it, then declaration co
 checked against the original using an in-memory replacement. Both checks must succeed, even for
 `--dry-run`, which prints the proposal without writing files. Otherwise a new sibling `.fl` is
 created exclusively; the original and any existing sibling (including symlinks) are never replaced.
+
+Directories are discovered deterministically, skipping symlinks, hidden directories, `node_modules`,
+`vendor`, `generated`, `__generated__`, `dist`, `build`, `target`, `coverage`, declarations and
+`*.generated.ts`. Analysis reports dependency-first ordering, cycles and per-file readiness.
+TypeScript module resolution, including the nearest `tsconfig.json`, resolves imports, re-exports,
+dynamic imports, literal `require`, import-equals and import-type references for ordering;
+imports themselves still require manual conversion when rejected by the converter.
+Readiness requires the actual converter, Floe check and declaration compatibility check to pass.
+`--analyze` never writes; `--dry-run` prints validated candidates without writing or prompting,
+even with `--interactive`. Interactive mode asks separately for each validated file; only `y` or
+`yes` approves and EOF denies. Unsupported files do not prevent reporting other candidates.
+Any failed candidate or cycle produces an unsuccessful exit; successful candidates may already
+be created. Resolve reported constructs/ranges and rerun. Originals are always retained.
 
 Unsupported syntax and lossy conversions fail with source ranges, not partial output. Mutation,
 casts, optional/default/rest parameters and identity equality on objects require manual migration.
@@ -125,6 +141,14 @@ Oxc target, with an inline source map back to `.fl` and `.d.fl.ts` declarations.
 Generated bodies do not use `@ts-nocheck`.
 
 `floe build` checks all input files before writing TypeScript or declarations. If compilation fails, it exits non-zero and leaves any previous build untouched. Check the exit status before using existing output.
+
+Repeated builds still check Floe sources and resolve imports before publishing.
+For closed local graphs, including reachable TypeScript implementation peers in
+JavaScript builds, unchanged declarations, JavaScript and source maps can be reused.
+Changes to transitive peers, module resolution or owned output invalidate reuse.
+Projects with `tsconfig.json`, ambient types or environment configurations use
+native emission instead. `.floe/cache` is disposable; do not delete the output
+ownership manifest to clear the cache.
 
 `--emit-stdout` and `floe build -` print no TypeScript on failure. Bun, Vite and esbuild use `floe build --module-json <file>` for one checked module with an inline source map and its Floe dependencies. This mode writes no build files. Run `floe build` separately for declarations.
 
@@ -262,10 +286,19 @@ floe test src/ --jobs 1
 floe test --environment server
 floe test --environment client --emit-only
 floe test --host node         # portable ES only; does not grant Node APIs
+floe test --list --filter checkout
+floe test --failed --environment server
+floe test --coverage --reporter json
 ```
 
 `--filter` selects test blocks by case-sensitive substring. Floe still parses the
 selected source files, so filtering does not conceal syntax errors.
+
+`--list` shows matching test locations and environments without checking or executing modules. `--failed` selects previous failures by file, environment, name and occurrence, and fails if nothing matches. Running a subset updates only those cases in `.floe/failed-tests.json` under the invocation root. Delete that file to reset history. Host startup failures are not case results.
+
+`--reporter json` writes one versioned object to stdout, even on test failure. Inspect `success`, `cases` (including locations, environment, host and failure details), `passed`, `failed`, `errors` and `environment_ms` (summed host durations, not wall time). Compiler diagnostics stay on stderr. These reporting and selection options are for one-shot runs, not `--watch` or `--emit-only`.
+
+`--coverage` reports calls to named top-level Floe functions in loaded test modules and dependencies, summed across environments. It includes uncalled functions, not branches, derived bindings, methods, foreign code or modules never loaded. Use the built-in hosts, not a custom harness. JSON adds `coverage.covered`, `coverage.total` and `coverage.functions`.
 
 Environment selection uses `floe env` rules before choosing a host. Unconfigured/`es` suites default to Bun (`--host node` is available for portable ES). `node` uses `node --test`; `bun` uses `bun test`. Browser suites execute in a real page, worker suites in a dedicated worker. Shared suites run once in every matching environment. `--environment` selects a configured name, never changes file eligibility. Output identifies environment and host separately; missing hosts and missing registrations fail, with no silent substitution.
 

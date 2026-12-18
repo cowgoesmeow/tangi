@@ -27,6 +27,146 @@ fn text(output: &Output) -> String {
     )
 }
 
+#[test]
+fn list_and_failed_preserve_duplicate_identity_and_unrelated_failures() {
+    let root = fixture(&[(
+        "suite.fl",
+        "test \"same\" { assert true }\ntest \"same\" { assert 1 == 2 }\ntest \"other\" { assert false }",
+    )]);
+    let run = |args: &[&str], success| {
+        let output = command(root.path())
+            .args(["--reporter", "json"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), success, "{}", text(&output));
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["success"], success);
+        report
+    };
+    let listed = command(root.path())
+        .env("PATH", "")
+        .args(["--list", "--filter", "same"])
+        .output()
+        .unwrap();
+    assert!(listed.status.success(), "{}", text(&listed));
+    assert_eq!(text(&listed).matches("[es] same").count(), 2);
+    let first = run(&[], false);
+    assert_eq!(first["failed"], 2);
+    let message = first["cases"][1]["error"].as_str().unwrap();
+    assert!(
+        message.contains("suite.fl:2:") && message.contains("- expected: 2\n+ actual:   1"),
+        "{message}"
+    );
+    fs::write(root.path().join("suite.fl"), "test \"same\" { assert false }\ntest \"same\" { assert true }\ntest \"other\" { assert true }").unwrap();
+    let rerun = run(&["--failed", "--filter", "same"], true);
+    assert_eq!(rerun["cases"][0]["ordinal"], 1);
+    assert_eq!(rerun["passed"], 1);
+    let remaining = run(&["--failed", "--list"], true);
+    assert_eq!(remaining["cases"][0]["name"], "other");
+    assert_eq!(run(&["--failed"], true)["passed"], 1);
+    assert_eq!(run(&["--failed"], false)["passed"], 0);
+    fs::write(root.path().join("suite.fl"), "test \"broken\" { assert }").unwrap();
+    assert!(
+        run(&[], false)["errors"][0]
+            .as_str()
+            .unwrap()
+            .contains("suite.fl")
+    );
+}
+
+#[test]
+fn coverage_separates_packages_and_does_not_capture_function_parameters() {
+    let root = fixture(&[
+        ("a/package.json", "{}"),
+        ("b/package.json", "{}"),
+        (
+            "a/src/math.fl",
+            "let value(globalThis: number) -> number = { globalThis }\ntest \"called\" { assert value(3) == 3 }",
+        ),
+        (
+            "b/src/math.fl",
+            "let value(globalThis: number) -> number = { globalThis }\ntest \"uncalled\" { assert true }",
+        ),
+    ]);
+    let output = command(root.path())
+        .args(["--coverage", "--reporter", "json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["coverage"]["total"], 2, "{report}");
+    assert_eq!(report["coverage"]["covered"], 1);
+}
+
+#[test]
+fn warmed_native_artifacts_never_hide_or_leak_coverage() {
+    let root = fixture(&[(
+        "local.fl",
+        "let helper() -> number = { 7 }\ntest \"isolated\" { assert helper() == 7 }",
+    )]);
+    for instrument in [false, true, false] {
+        let mut cli = command(root.path());
+        if instrument {
+            cli.arg("--coverage");
+        }
+        let output = cli.args(["--reporter", "json"]).output().unwrap();
+        assert!(output.status.success(), "{}", text(&output));
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["passed"], 1);
+        if instrument {
+            assert_eq!(report["coverage"]["covered"], 1, "{report}");
+        } else {
+            assert!(report.get("coverage").is_none());
+        }
+    }
+}
+
+#[test]
+fn completed_failures_survive_later_read_errors() {
+    let root = fixture(&[("a.fl", "test \"early\" { assert false }")]);
+    fs::write(root.path().join("z.fl"), [0xff]).unwrap();
+    let output = command(root.path()).args(["--jobs", "1"]).output().unwrap();
+    assert!(!output.status.success());
+    fs::remove_file(root.path().join("z.fl")).unwrap();
+    let rerun = command(root.path())
+        .args(["--failed", "--list"])
+        .output()
+        .unwrap();
+    assert!(
+        rerun.status.success() && text(&rerun).contains("[es] early"),
+        "{}",
+        text(&rerun)
+    );
+}
+
+#[test]
+fn coverage_counts_calls_in_imports_and_uncalled_functions() {
+    let root = fixture(&[
+        (
+            "math.fl",
+            "export let twice(x: number) -> number = { x * 2 }\nexport let unused() -> number = { 0 }",
+        ),
+        (
+            "suite.fl",
+            "import { twice } from \"./math.fl\"\ntest \"coverage\" { assert twice(twice(2)) == 8 }",
+        ),
+    ]);
+    for host in ["bun", "node"] {
+        let output = command(root.path())
+            .args(["--host", host, "--coverage", "--reporter", "json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", text(&output));
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["coverage"]["covered"], 1, "{report}");
+        assert_eq!(report["coverage"]["total"], 2);
+        assert_eq!(report["coverage"]["functions"][0]["hits"], 2);
+        assert_eq!(report["coverage"]["functions"][1]["hits"], 0);
+        assert!(report["environment_ms"]["es"].as_f64().unwrap() > 0.0);
+    }
+}
+
 fn clean(root: &Path) {
     assert!(!fs::read_dir(root).unwrap().any(|entry| {
         entry
@@ -793,6 +933,20 @@ fn portable_suite_executes_on_all_four_real_hosts() {
     );
     assert!(stdout.contains("PASS real page"), "{stdout}");
     assert!(stdout.contains("PASS real worker"), "{stdout}");
+    let coverage = command(root.path())
+        .args([
+            "--filter",
+            "portable shared",
+            "--reporter",
+            "json",
+            "--coverage",
+        ])
+        .output()
+        .unwrap();
+    assert!(coverage.status.success(), "{}", text(&coverage));
+    let report: serde_json::Value = serde_json::from_slice(&coverage.stdout).unwrap();
+    assert_eq!(report["coverage"]["functions"][0]["hits"], 4, "{report}");
+    assert_eq!(report["environment_ms"].as_object().unwrap().len(), 4);
     fs::write(root.path().join("async.ts"), "export function reject(): Promise<void> { return Promise.reject(new Error('all-host async sentinel')); }").unwrap();
     fs::write(
         root.path().join("portable.test.fl"),

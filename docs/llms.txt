@@ -25,6 +25,15 @@ Node.js and consumer-installed `typescript` are required; the converter is embed
 The candidate is checked as Floe and its declarations compared with the original in memory before
 any write. Omit `--dry-run` to create a new sibling `.fl`; originals and existing siblings are never replaced.
 While both siblings exist, use `import { lookup } from "./users.fl"` to test or build the candidate. A single JS graph cannot emit both implementations to `users.js`.
+Directories are supported: `floe migrate src --analyze` reports actual converter/check/API readiness,
+dependency-first ordering and cycles without writes; `--dry-run` previews validated candidates.
+Dependency discovery uses TypeScript resolution with the nearest tsconfig, including dotted module
+names, path aliases, import-equals and import-type references, restricted to discovered candidate files.
+`--interactive` requires y/yes per validated candidate (EOF denies); preview/analysis never prompt or write.
+Discovery is deterministic and skips symlinks, hidden/dependency/generated/build trees, `.d.ts` and
+`*.generated.ts`. Imports still require manual conversion if rejected by the converter.
+Failures report per-file incompatibility and actionable source ranges; other candidates are still checked.
+Any failed candidate or cycle produces an unsuccessful exit; successful candidates may already be created.
 Supported forms include structural aliases/interfaces, explicitly typed functions (including async),
 constants, data objects/arrays, exhaustive returning conditionals and inline discriminated unions.
 Unsupported or lossy constructs fail with source ranges. A single nullable input state
@@ -1207,6 +1216,8 @@ floe doctor --editors        # clean Neovim compatibility probe; no project/conf
 floe build src/              # compilation errors exit nonzero without replacing previous output
 # Repeated builds recheck sources but can reuse verified output for self-contained Floe modules.
 # .floe/cache is disposable. Keep .floe-manifest.json in the output directory to preserve ownership.
+# Repeated builds recheck Floe and resolve dependencies; closed local JS graphs also reuse unchanged TS-peer declarations/maps.
+# tsconfig.json, ambient types and environment configurations use native emission, not persistent output reuse.
 floe build src/ --out-dir dist/  # specify output directory
 floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/; include reachable local TS
 # build/watch --root-dir overrides the stripped directory (JS: input directory or file parent; TS: project root). Use --root-dir . for the old JS layout or sibling imports.
@@ -1220,6 +1231,9 @@ floe fmt src/                # preserves comments; editor formatting requires st
 floe fmt --check src/        # no writes; fails on unformatted or skipped files
 floe test                    # inline/private and .test.fl suites in sources + tests/, package-scoped
 floe test src/ --filter checkout --watch  # case-sensitive name substring; rerun affected suites
+floe test --list --reporter json  # discovery only, no hosts; filter by environment/name
+floe test --failed                # rerun recorded failures by file/environment/name/occurrence
+floe test --coverage --reporter json # calls to named top-level Floe functions in loaded modules
 floe test src/ --jobs 1      # serialize suites that share resources; default up to 8, range 1..64
 floe test --environment server  # configured name; same eligibility/API checks as floe env
 floe test --host node        # portable ES only; default ES host Bun; no extra Node APIs

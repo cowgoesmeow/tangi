@@ -19,6 +19,100 @@ fn fixture(text: &str) -> tempfile::TempDir {
     std::fs::write(dir.path().join("input.ts"), text).unwrap();
     dir
 }
+
+#[test]
+fn directory_analysis_uses_typescript_resolution_for_ordering_and_cycles() {
+    for declaration in [
+        "import { value } from './z.service';",
+        "import dependency = require('./z.service');",
+        "type Dependency = import('./z.service').Value;",
+        "import { value } from '@local/service';",
+        "const dependency = require('./z.service');",
+        "const dependency = require('@local/service');",
+    ] {
+        let root = fixture(declaration);
+        let dir = root.path();
+        std::fs::write(
+            dir.join("tsconfig.json"),
+            r#"{"compilerOptions":{"strict":true,"module":"CommonJS","moduleResolution":"Node","baseUrl":".","paths":{"@local/*":["z.*"]},"types":[]}}"#,
+        ).unwrap();
+        std::fs::write(
+            dir.join("z.service.ts"),
+            "export const value: number = 1;\nexport type Value = number;",
+        )
+        .unwrap();
+        // A filename-extension replacement would incorrectly select this unrelated file.
+        std::fs::write(dir.join("z.ts"), "export const unrelated: number = 2;").unwrap();
+        let output = cli(dir, &["migrate", ".", "--analyze"]);
+        assert!(
+            !output.status.success(),
+            "unsupported import must not be declared ready"
+        );
+        let text = String::from_utf8(output.stdout).unwrap();
+        let order = text.split("NOT READY").next().unwrap();
+        let dependency = order.find("z.service.ts").unwrap();
+        let dependent = order.find("input.ts").unwrap();
+        assert!(dependency < dependent, "{declaration}\n{text}");
+        assert!(!text.contains("Cycle:"), "{text}");
+        assert!(!dir.join("input.fl").exists());
+        assert!(!dir.join("z.service.fl").exists());
+
+        std::fs::write(
+            dir.join("z.service.ts"),
+            "export type Value = import('./input').Value;",
+        )
+        .unwrap();
+        let output = cli(dir, &["migrate", ".", "--analyze"]);
+        assert!(!output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        let cycle = text
+            .lines()
+            .find(|line| line.starts_with("Cycle:"))
+            .unwrap();
+        assert!(
+            cycle.contains("input.ts") && cycle.contains("z.service.ts"),
+            "{declaration}\n{text}"
+        );
+        assert!(!cycle.contains("/z.ts"), "{text}");
+        assert!(!dir.join("input.fl").exists());
+        assert!(!dir.join("z.service.fl").exists());
+    }
+}
+
+#[test]
+fn explicit_migration_ignores_empty_project_globs_but_rejects_invalid_config() {
+    let root = fixture("export const value: number = 1;");
+    let dir = root.path();
+    std::fs::write(
+        dir.join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"target":"ESNext","types":[]},"include":["missing/**/*.ts"]}"#,
+    ).unwrap();
+    let output = cli(dir, &["migrate", "input.ts", "--dry-run"]);
+    success(&output);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("export let value"));
+    assert!(!dir.join("input.fl").exists());
+    let output = cli(dir, &["migrate", ".", "--analyze"]);
+    success(&output);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1/1 files validated"));
+    assert!(!dir.join("input.fl").exists());
+
+    for (config, expected) in [
+        (
+            r#"{"compilerOptions":{"target":"not-a-target"},"include":["missing/**/*.ts"]}"#,
+            "TS6046",
+        ),
+        (r#"{"compilerOptions": "#, "tsconfig.json"),
+    ] {
+        std::fs::write(dir.join("tsconfig.json"), config).unwrap();
+        let output = cli(dir, &["migrate", "input.ts", "--dry-run"]);
+        assert!(!output.status.success());
+        let diagnostics = String::from_utf8_lossy(&output.stderr);
+        assert!(diagnostics.contains(expected), "{diagnostics}");
+        assert!(diagnostics.contains("error"), "{diagnostics}");
+        assert!(output.stdout.is_empty());
+        assert!(!dir.join("input.fl").exists());
+    }
+}
 fn success(output: &Output) {
     assert!(
         output.status.success(),

@@ -6,6 +6,7 @@ function samples(): Samples {
   return {
     cold_build_ms: values(30), check_25_ms: values(24), runtime_250k_ms: values(36),
     warm_edit_ms: values(180), foreign_edit_ms: values(30), hover_ms: values(210), peak_rss_kib: values(6),
+    test_50_ms: values(6), test_50_peak_rss_kib: values(6),
   };
 }
 
@@ -14,6 +15,16 @@ test("median regressions fail above but not at 20%, including memory", () => {
   after.check_25_ms!.fill(12);
   after.peak_rss_kib!.fill(12.1);
   expect(compare(samples(), after, 6).filter(r => r.failures.length).map(r => r.key)).toEqual(["peak_rss_kib"]);
+});
+
+test("default test time and peak memory are mandatory independent budgets", () => {
+  const after = samples();
+  after.test_50_ms!.fill(12.1);
+  after.test_50_peak_rss_kib!.fill(13);
+  expect(compare(samples(), after, 6).filter(r => r.failures.length).map(r => r.key))
+    .toEqual(["test_50_ms", "test_50_peak_rss_kib"]);
+  delete after.test_50_peak_rss_kib;
+  expect(() => compare(samples(), after, 6)).toThrow("test_50_peak_rss_kib");
 });
 
 test("p95 catches repeated spikes with a stable median, not a single outlier or sub-ms noise", () => {
