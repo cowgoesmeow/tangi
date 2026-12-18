@@ -29,6 +29,44 @@ fn build_index(source: &str) -> SymbolIndex {
 }
 
 #[test]
+fn branching_generic_expansion_reports_an_editor_diagnostic() {
+    let mut nested = "number".to_string();
+    for _ in 0..25 {
+        nested = format!("Pair<{nested}>");
+    }
+    let source = format!(
+        "typealias Pair<T> = {{ left: T, right: T }}\nlet identity(value: {nested}) -> {nested} = {{ value }}"
+    );
+    let analysed = analyse::analyse_module(&source, ModuleInputs::default());
+    let diagnostics = FloeLsp::convert_diagnostics(&source, &analysed.diagnostics);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("structural complexity budget") && d.range.start.line == 1),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn generic_record_diagnostics_reject_bad_payload_without_unbound_parameter() {
+    let source = "typealias Box<T> = { value: T }\nlet good: Box<string> = { value: \"ok\" }\nlet bad: Box<number> = { value: \"wrong\" }";
+    let analysed = analyse::analyse_module(source, ModuleInputs::default());
+    let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.message.contains("unknown type")),
+        "{diagnostics:?}"
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("number") && d.message.contains("string")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
 fn diagnostic_batch_preserves_unsorted_unicode_ranges() {
     let source = "let a = \"😀\";\r\nlet b = \"é\";\n";
     let spans = [
@@ -146,6 +184,37 @@ fn template_interpolation_diagnostics_retain_editor_range() {
         assert!(range.start.character >= 12, "{range:?}");
         assert!(range.end.character <= 15, "{range:?}");
     }
+}
+
+#[test]
+fn imported_union_alias_diagnostics_keep_payload_checks() {
+    use floe_core::interop::{DtsExport, TsType};
+    let source = "import { Status as State } from \"sdk\"\nlet identity(value: State) -> State = { value }\nlet bad = identity(true)";
+    let mut inputs = ModuleInputs::default();
+    inputs.externs.dts_imports.insert(
+        "sdk".into(),
+        vec![DtsExport {
+            name: "Status".into(),
+            ts_type: TsType::Union(vec![
+                TsType::Primitive("string".into()),
+                TsType::Primitive("number".into()),
+            ]),
+        }],
+    );
+    let analysed = analyse::analyse_module(source, inputs);
+    let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.message.contains("is a value, not a type")),
+        "{diagnostics:?}"
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("boolean") && d.range.start.line == 2),
+        "{diagnostics:?}"
+    );
 }
 
 #[test]

@@ -309,3 +309,221 @@ fn rejects_hidden_absence_suspension_and_prototype_changes_before_publication() 
         }
     }
 }
+
+#[test]
+fn named_imports_generics_await_and_named_variants_preserve_runtime() {
+    let root = fixture(
+        r#"
+import { identity as local } from './dependency';
+import type { Box as Container } from './dependency';
+export type Ready<T> = { kind: 'ready'; value: T };
+export interface Waiting { kind: 'waiting' }
+export type State<T> = Ready<T> | Waiting;
+export function state(value: State<string>): State<string> { return value; }
+export function identity<T>(value: T): T { return value; }
+export function boxed(value: Container<string>): Container<string> { return value; }
+export async function later(value: Promise<string>): Promise<string> {
+  const first: string = await value;
+  return local<string>(identity<string>(first));
+}
+export async function drain(value: Promise<string>): Promise<void> { await value; return; }
+"#,
+    );
+    let dir = root.path();
+    std::fs::write(dir.join("dependency.ts"), "export type Box<T> = { value: T }; export function identity<T>(value: T): T { return value; }").unwrap();
+    success(&cli(dir, &["migrate", "input.ts", "--dry-run"]));
+    assert!(!dir.join("input.fl").exists());
+    success(&cli(dir, &["migrate", "input.ts"]));
+    success(&cli(
+        dir,
+        &["build", "input.fl", "--emit", "js", "--out-dir", "lib"],
+    ));
+    success(&Command::new("node").current_dir(dir).args(["--input-type=module", "-e", r#"
+import { later, drain, identity, boxed, state } from './lib/input.js';
+if (await later(Promise.resolve('ready')) !== 'ready') throw Error('await/generic alias');
+const box = { value: 'payload' };
+if (boxed(box) !== box || identity(box) !== box) throw Error('identity');
+for (const value of [{ kind: 'ready', value: 'payload' }, { kind: 'waiting' }]) {
+  if (state(value) !== value) throw Error('union tag or payload changed');
+}
+if (await drain(Promise.resolve('done')) !== undefined) throw Error('void');
+const failure = Error('rejection');
+try { await later(Promise.reject(failure)); throw Error('lost rejection'); } catch (e) { if (e !== failure) throw e; }
+"#]).output().unwrap());
+}
+
+#[test]
+fn unsupported_imports_generics_and_ambiguous_tags_fail_closed() {
+    for text in [
+        "import './dependency.ts'; export const value: number = 1;",
+        "import * as dependency from './dependency.ts'; export const value: number = 1;",
+        "export function identity<T extends string>(value: T): T { return value; }",
+        "export type Box<T = string> = { value: T };",
+        "type A = { kind: 'same'; a: string }; type B = { kind: 'same'; b: number }; export type State = A | B;",
+    ] {
+        let root = fixture(text);
+        std::fs::write(root.path().join("dependency.ts"), "export const value = 1;").unwrap();
+        let output = cli(root.path(), &["migrate", "input.ts"]);
+        assert!(!output.status.success(), "{text}");
+        assert!(!root.path().join("input.fl").exists());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("input.ts:"));
+    }
+}
+
+#[test]
+fn imported_generic_discriminated_union_alias_migrates() {
+    let root = fixture(
+        "import { preserve as keep } from './state.js'; import type { State as Status } from './state.js'; export function state(value: Status<string>): Status<string> { return keep(value); }",
+    );
+    std::fs::write(root.path().join("state.ts"), "export type Ready<T> = { kind: 'ready'; value: T }; export interface Waiting { kind: 'waiting' } export type State<T> = Ready<T> | Waiting; export function preserve(value: State<string>): State<string> { return value; }").unwrap();
+    success(&cli(root.path(), &["migrate", "input.ts"]));
+    success(&cli(
+        root.path(),
+        &["build", "input.fl", "--emit", "js", "--out-dir", "lib"],
+    ));
+    success(&Command::new("node").current_dir(root.path()).args(["--input-type=module", "-e", "import { state } from './lib/input.js'; for (const value of [{kind:'ready',value:'payload'}, {kind:'waiting'}]) if (state(value) !== value) throw Error('identity');"]).output().unwrap());
+}
+
+#[test]
+fn migration_rejects_file_and_directory_sibling_rebinding() {
+    for directory in [false, true] {
+        let root = fixture(
+            "import { value } from './dep'; export function read(): number { return value(); }",
+        );
+        let dependency = if directory {
+            std::fs::create_dir(root.path().join("dep")).unwrap();
+            root.path().join("dep/index")
+        } else {
+            root.path().join("dep")
+        };
+        std::fs::write(
+            dependency.with_extension("ts"),
+            "export function value(): number { return 1; }",
+        )
+        .unwrap();
+        std::fs::write(
+            dependency.with_extension("fl"),
+            "export let value() -> number = { 2 }",
+        )
+        .unwrap();
+        for args in [
+            &["migrate", "input.ts", "--dry-run"][..],
+            &["migrate", "input.ts"][..],
+        ] {
+            let output = cli(root.path(), args);
+            assert!(!output.status.success());
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("Ambiguous import"),
+                "{output:?}"
+            );
+            assert!(!root.path().join("input.fl").exists());
+        }
+        std::fs::write(root.path().join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"target":"ESNext","allowImportingTsExtensions":true,"types":[]}}"#).unwrap();
+        let explicit = if directory {
+            "./dep/index.ts"
+        } else {
+            "./dep.ts"
+        };
+        std::fs::write(root.path().join("input.ts"), format!("import {{ value }} from '{explicit}'; export function read(): number {{ return value(); }}")).unwrap();
+        success(&cli(root.path(), &["migrate", "input.ts"]));
+        success(&cli(
+            root.path(),
+            &["build", "input.fl", "--emit", "js", "--out-dir", "lib"],
+        ));
+        success(&Command::new("node").current_dir(root.path()).args(["--input-type=module", "-e", "import { read } from './lib/input.js'; if(read() !== 1) throw Error('rebound to Floe');"]).output().unwrap());
+    }
+}
+
+#[test]
+fn migration_rejects_javascript_imports_shadowed_at_deployment() {
+    for implementation in ["dep.ts", "dep.js"] {
+        let root = fixture(
+            "import { value } from './dep.js'; export function read(): number { return value(); }",
+        );
+        std::fs::write(
+            root.path().join(implementation),
+            "export function value() { return 1; }",
+        )
+        .unwrap();
+        if implementation == "dep.js" {
+            std::fs::write(
+                root.path().join("dep.d.ts"),
+                "export declare function value(): number;",
+            )
+            .unwrap();
+        }
+        std::fs::write(
+            root.path().join("dep.fl"),
+            "export let value() -> number = { 2 }",
+        )
+        .unwrap();
+        let output = cli(root.path(), &["migrate", "input.ts"]);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("Ambiguous import"),
+            "{output:?}"
+        );
+        assert!(!root.path().join("input.fl").exists());
+    }
+}
+
+#[test]
+fn migration_rejects_changed_verbatim_import_evaluation() {
+    for imports in [
+        "import { type Config } from './register.js';",
+        "import { Config } from './register.js';",
+        "import { type Config, marker } from './register.js';",
+    ] {
+        let root = fixture(&format!(
+            "{imports} export function read(value: Config): Config {{ return value; }}"
+        ));
+        std::fs::write(root.path().join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"target":"ESNext","module":"ESNext","verbatimModuleSyntax":true,"types":[]}}"#).unwrap();
+        std::fs::write(root.path().join("register.ts"), "export interface Config { value: string } export const marker: number = 1; globalThis.console.log('registered');").unwrap();
+        let output = cli(root.path(), &["migrate", "input.ts"]);
+        assert!(!output.status.success(), "{imports}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("import runtime semantics"),
+            "{output:?}"
+        );
+        assert!(!root.path().join("input.fl").exists());
+    }
+}
+
+#[test]
+fn migration_preserves_mixed_value_and_type_imports() {
+    let root = fixture(
+        "import { type Config, marker as readMarker } from './register.js'; export function read(value: Config): number { return readMarker(value); }",
+    );
+    std::fs::write(root.path().join("register.ts"), "export interface Config { value: number } export function marker(value: Config): number { return value.value; }").unwrap();
+    success(&cli(root.path(), &["migrate", "input.ts"]));
+    success(&cli(
+        root.path(),
+        &["build", "input.fl", "--emit", "js", "--out-dir", "lib"],
+    ));
+    success(&Command::new("node").current_dir(root.path()).args(["--input-type=module", "-e", "import { read } from './lib/input.js'; if(read({value:42}) !== 42) throw Error('value import changed');"]).output().unwrap());
+}
+
+#[test]
+fn migration_rejects_path_alias_rebinding_to_a_floe_sibling() {
+    let root = fixture(
+        "import { value } from '@local/dep'; export function read(): number { return value(); }",
+    );
+    std::fs::write(root.path().join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"target":"ESNext","moduleResolution":"bundler","module":"ESNext","paths":{"@local/dep":["./dep"]},"types":[]}}"#).unwrap();
+    std::fs::write(
+        root.path().join("dep.ts"),
+        "export function value(): number { return 1; }",
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("dep.fl"),
+        "export let value() -> number = { 2 }",
+    )
+    .unwrap();
+    let output = cli(root.path(), &["migrate", "input.ts"]);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Floe dependency"),
+        "{output:?}"
+    );
+    assert!(!root.path().join("input.fl").exists());
+}

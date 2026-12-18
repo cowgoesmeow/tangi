@@ -31,11 +31,30 @@ Dependency discovery uses TypeScript resolution with the nearest tsconfig, inclu
 names, path aliases, import-equals and import-type references, restricted to discovered candidate files.
 `--interactive` requires y/yes per validated candidate (EOF denies); preview/analysis never prompt or write.
 Discovery is deterministic and skips symlinks, hidden/dependency/generated/build trees, `.d.ts` and
-`*.generated.ts`. Imports still require manual conversion if rejected by the converter.
+`*.generated.ts`.
 Failures report per-file incompatibility and actionable source ranges; other candidates are still checked.
 Any failed candidate or cycle produces an unsuccessful exit; successful candidates may already be created.
 Supported forms include structural aliases/interfaces, explicitly typed functions (including async),
-constants, data objects/arrays, exhaustive returning conditionals and inline discriminated unions.
+constants, data objects/arrays and exhaustive returning conditionals.
+
+Migration imports: named value/type imports retain their module specifier and local `as` aliases;
+dependencies stay TypeScript until explicitly migrated. Default, namespace, side-effect and attributed
+imports require manual review.
+Ambiguous imports that could select a sibling/index Floe module are rejected; use an explicit
+TypeScript extension. Runtime imports are compared with TypeScript emission using the nearest
+tsconfig, including verbatimModuleSyntax; changed module evaluation or value/type bindings fail closed.
+
+Migration async: `await` works in returned expressions, local constants and standalone statements
+before a final return, including `Promise<void>` functions ending in `return;`. Rejections propagate;
+nullable matches containing await remain unsupported to preserve suspension timing.
+
+Migration generics: unconstrained function, structural alias and interface parameters and explicit
+call type arguments are supported. Constraints, defaults and variance require manual review.
+Structural expansion has a bounded node/depth budget; pathological nested or branching generic
+applications report a complexity diagnostic rather than weakening checks or expanding without limit.
+
+Migration discriminated unions: inline or named variants (including generic applications) require
+a common required string-literal tag with a different value in every arm; payloads are preserved.
 Unsupported or lossy constructs fail with source ranges. A single nullable input state
 (`T | null` or `T | undefined`) can widen to Option when read only through explicit
 `===`/`!==` absence-check branches, translated to match. Distinct null/undefined states

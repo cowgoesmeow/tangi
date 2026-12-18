@@ -341,6 +341,12 @@ pub struct Checker {
     /// variables minted for them. Populated at the top of each fn decl
     /// (see `hydrator::Hydrator`) and cleared when the fn scope pops.
     active_type_params: HashMap<String, Type>,
+    /// Stop at nominal back-edges while expanding generic record fields.
+    expanding_types: Vec<String>,
+    /// Shared by a root annotation and all of its generic substitutions.
+    type_resolution_depth: usize,
+    type_resolution_budget: Option<usize>,
+    type_resolution_span: Span,
     /// Tracks `(definition_span, reference_span)` pairs across the whole
     /// program. LSP features (go-to-definition, find-references, rename)
     /// query this side-table instead of re-walking the AST.
@@ -591,6 +597,10 @@ impl Checker {
             imported_root_names: HashSet::new(),
             missing_npm_packages: HashMap::new(),
             active_type_params: HashMap::new(),
+            expanding_types: Vec::new(),
+            type_resolution_depth: 0,
+            type_resolution_budget: Some(4096),
+            type_resolution_span: Span::new(0, 0, 0, 0),
             references: crate::reference::ReferenceTracker::new(),
             local_type_names: HashSet::new(),
             local_trait_names: HashSet::new(),

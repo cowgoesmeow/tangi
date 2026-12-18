@@ -28,6 +28,7 @@ pub(super) fn build_specifier_map(
     // Collect external imports (npm + relative TS)
     let mut imported_names: HashMap<String, String> = HashMap::new();
     let mut defaults = std::collections::HashSet::new();
+    let mut exported_names = HashMap::new();
     for item in &program.items {
         if let ItemKind::Import(decl) = &item.kind
             && super::external_import(&decl.source, ts_imports, resolved)
@@ -38,6 +39,7 @@ pub(super) fn build_specifier_map(
             }
             for spec in &decl.specifiers {
                 let effective_name = spec.alias.as_deref().unwrap_or(&spec.name);
+                exported_names.insert(effective_name.to_string(), spec.name.clone());
                 imported_names.insert(effective_name.to_string(), decl.source.clone());
             }
         }
@@ -170,7 +172,10 @@ pub(super) fn build_specifier_map(
                     name: if defaults.contains(name.as_str()) {
                         "default".into()
                     } else {
-                        name.clone()
+                        exported_names
+                            .get(name)
+                            .cloned()
+                            .unwrap_or_else(|| name.clone())
                     },
                     ts_type: export.ts_type.clone(),
                 });
