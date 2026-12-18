@@ -71,6 +71,94 @@ fn repeated_builds_validate_inputs_and_owned_outputs() {
 }
 
 #[test]
+fn repeated_mixed_builds_follow_transitive_peers_and_resolution_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(
+        root,
+        "src/main.fl",
+        "import { value } from \"./peer\"\nexport let answer() -> number = { value() }\n",
+    );
+    put(root, "src/peer.ts", "export { value } from './leaf.js';\n");
+    put(
+        root,
+        "src/leaf.ts",
+        "export function value(): number { return 1; }\n",
+    );
+    let args = ["build", "src", "--emit", "js", "--out-dir", "dist"];
+    success(root, &args);
+    let stamps: Vec<_> = fs::read_dir(root.join(".floe/cache"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(stamps.len(), 1);
+    let stamp = &stamps[0];
+    let held = fs::File::open(stamp).unwrap();
+    held.set_modified(std::time::SystemTime::UNIX_EPOCH)
+        .unwrap();
+    let modified = held.metadata().unwrap().modified().unwrap();
+    drop(held);
+    success(root, &args);
+    assert_eq!(fs::metadata(stamp).unwrap().modified().unwrap(), modified);
+    put(
+        root,
+        "src/leaf.ts",
+        "export function value(): number { return 42; }\n",
+    );
+    success(root, &args);
+    let intact = fs::read(stamp).unwrap();
+    fs::write(stamp, [intact.as_slice(), b"trailing"].concat()).unwrap();
+    success(root, &args);
+    assert_eq!(fs::read(stamp).unwrap(), intact);
+    let artifacts: Vec<_> = ["main", "peer", "leaf"]
+        .into_iter()
+        .flat_map(|stem| ["js", "js.map", "d.ts"].map(|ext| format!("{stem}.{ext}")))
+        .collect();
+    let snapshot = || {
+        artifacts
+            .iter()
+            .map(|name| fs::read(root.join("dist").join(name)).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let incremental = snapshot();
+    assert!(
+        fs::read_to_string(root.join("dist/leaf.js"))
+            .unwrap()
+            .contains("42")
+    );
+    fs::remove_dir_all(root.join(".floe/cache")).unwrap();
+    success(root, &args);
+    assert_eq!(snapshot(), incremental);
+    fs::remove_file(root.join("dist/peer.js.map")).unwrap();
+    success(root, &args);
+    assert!(root.join("dist/peer.js.map").is_file());
+    put(root, "src/leaf.fl", SOURCE);
+    assert!(!run(root, &args).status.success());
+    fs::remove_file(root.join("src/leaf.fl")).unwrap();
+    fs::remove_file(root.join("src/leaf.ts")).unwrap();
+    assert!(!run(root, &args).status.success());
+    put(
+        root,
+        "src/leaf.ts",
+        "export function value(): string { return 'bad'; }\n",
+    );
+    assert!(!run(root, &args).status.success());
+    assert_eq!(snapshot(), incremental);
+    put(
+        root,
+        "src/leaf.ts",
+        "export function value(): number { return 'bad'; }\n",
+    );
+    put(
+        root,
+        "tsconfig.json",
+        r#"{"compilerOptions":{"strict":true,"noEmitOnError":true}}"#,
+    );
+    assert!(!run(root, &args).status.success());
+    assert_eq!(snapshot(), incremental);
+}
+
+#[test]
 fn package_formatting_changes_only_the_selected_floe_sources() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

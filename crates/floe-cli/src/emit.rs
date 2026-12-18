@@ -468,10 +468,16 @@ pub(super) fn artifacts_incremental(
             );
         }
     }
-    let project = Project::open(cwd).map_err(anyhow::Error::msg)?;
-    let mut emitted = project
-        .emit_configured_selected(&sources, &originals, mode == Emit::Js, selected.as_ref())
-        .map_err(anyhow::Error::msg)?;
+    let mut emitted = if selected.as_ref().is_some_and(BTreeSet::is_empty) {
+        // The in-memory cache already validated this complete source graph.
+        // No selected outputs means there is no native work to initialize.
+        Files::new()
+    } else {
+        Project::open(cwd)
+            .map_err(anyhow::Error::msg)?
+            .emit_configured_selected(&sources, &originals, mode == Emit::Js, selected.as_ref())
+            .map_err(anyhow::Error::msg)?
+    };
     let mut outputs = Files::new();
     for (path, code) in &sources {
         if selected

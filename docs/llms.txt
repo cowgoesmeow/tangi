@@ -1207,6 +1207,8 @@ floe doctor --editors        # clean Neovim compatibility probe; no project/conf
 floe build src/              # compilation errors exit nonzero without replacing previous output
 # Repeated builds recheck sources but can reuse verified output for self-contained Floe modules.
 # .floe/cache is disposable. Keep .floe-manifest.json in the output directory to preserve ownership.
+# Repeated builds recheck Floe and resolve dependencies; closed local JS graphs also reuse unchanged TS-peer declarations/maps.
+# tsconfig.json, ambient types and environment configurations use native emission, not persistent output reuse.
 floe build src/ --out-dir dist/  # specify output directory
 floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/; include reachable local TS
 # build/watch --root-dir overrides the stripped directory (JS: input directory or file parent; TS: project root). Use --root-dir . for the old JS layout or sibling imports.
