@@ -19,15 +19,20 @@ pub(crate) fn instrument(
     while sources.contains_key(Path::new(&helper)) {
         helper.insert(0, '_');
     }
-    for (path, code) in &mut *sources {
-        let Some(file) = originals
-            .get(path)
-            .or_else(|| originals.get(&path.with_extension("ts")))
-            .or_else(|| originals.get(&path.with_extension("tsx")))
-            .filter(|p| p.extension().is_some_and(|e| e == "fl"))
-        else {
+    for (path, file) in originals {
+        if file.extension().is_none_or(|e| e != "fl") {
             continue;
+        }
+        let js;
+        let path = if sources.contains_key(path) {
+            path
+        } else {
+            js = path.with_extension("js");
+            &js
         };
+        let code = sources
+            .get_mut(path)
+            .context("missing emitted Floe module")?;
         let source = crate::read_fl_file(file)?;
         let program = Parser::new(&source)
             .parse_program()
@@ -104,5 +109,26 @@ pub(crate) fn instrument(
         "export const counters = globalThis[Symbol.for('floe.coverage')] ??= Object.create(null);"
             .into(),
     );
+    Ok(())
+}
+
+#[test]
+fn foreign_siblings_do_not_contribute_to_function_coverage() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let file = root.path().join("math.fl");
+    std::fs::write(&file, "export let twice(x: number) -> number = { x * 2 }")?;
+    let foreign = "export function twice(x) { return x * 2; }";
+    let originals = BTreeMap::from([(PathBuf::from("math.ts"), file)]);
+    let mut sources = BTreeMap::from([
+        (PathBuf::from("math.js"), foreign.to_owned()),
+        (PathBuf::from("math.mjs"), foreign.to_owned()),
+        (
+            PathBuf::from("math.cjs"),
+            "module.exports = function twice(x) { return x * 2; }".to_owned(),
+        ),
+    ]);
+    instrument(&mut sources, &originals)?;
+    assert_eq!(sources[Path::new("math.mjs")], foreign);
+    assert!(sources[Path::new("math.cjs")].starts_with("module.exports"));
     Ok(())
 }
