@@ -9,6 +9,7 @@ mod migrate;
 mod project;
 mod publish;
 mod scaffold;
+mod service;
 mod test_runner;
 mod watch;
 
@@ -79,6 +80,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Keep a local compiler session available for check and build
+    Serve,
     /// Compile .fl files to TypeScript or deployable ESM
     Build {
         /// Report phase times on stderr (use --timings=json for tooling)
@@ -282,6 +285,7 @@ fn main() -> Result<()> {
 
 fn run(command: Command) -> Result<()> {
     match command {
+        Command::Serve => service::serve(),
         Command::Build {
             path,
             out_dir,
@@ -607,6 +611,7 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
     }
     let cwd = &project.root;
     let mut compilers = Compilers::default();
+    let mut service = service::Client::connect(inputs.is_none());
     // Validate the entire input before publishing even the first module.
     let mut pending = Vec::with_capacity(files.len());
     let mut errors = 0;
@@ -633,7 +638,10 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
             continue;
         }
         let compiler = package(&mut compilers, &canonical, &mut inputs, false)?;
-        let output = compiler.compile_file(file, read_fl_file(file)?);
+        let output = match service::request(&mut service, file, true) {
+            Some(output) => output,
+            None => compiler.compile_file(file, read_fl_file(file)?),
+        };
         if let Some(inputs) = &mut inputs {
             inputs.observe(&output.dependencies)?;
         }
@@ -692,6 +700,7 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
 
     // One session per package: sibling tsconfig paths must not leak into each other.
     let mut compilers = Compilers::default();
+    let mut service = service::Client::connect(inputs.is_none());
 
     let mut checked = 0;
     let mut errors = 0;
@@ -708,6 +717,14 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
                 inputs.observe(&floe_core::environment::inputs(file))?;
             }
             checked += 1;
+            continue;
+        }
+        if let Some(output) = service::request(&mut service, file, false) {
+            if report_diagnostics(&file.to_string_lossy(), &output.source, &output.diagnostics) {
+                errors += 1;
+            } else {
+                checked += 1;
+            }
             continue;
         }
         let source = read_fl_file(file)?;

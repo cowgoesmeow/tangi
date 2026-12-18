@@ -20,6 +20,7 @@ floe-core = { path = "../floe-core" }
 floe-lsp = { path = "../floe-lsp" }
 anyhow.workspace = true
 clap.workspace = true
+getrandom = "0.4"
 globset = "0.4"
 notify.workspace = true
 tokio.workspace = true

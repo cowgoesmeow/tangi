@@ -30,6 +30,7 @@ pub fn is_test_module(path: &Path) -> bool {
 }
 
 /// One compiled file's outputs.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CompiledFile {
     pub source_path: PathBuf,
     pub dependencies: std::collections::HashSet<PathBuf>,
@@ -89,6 +90,18 @@ impl PackageCompiler {
     pub fn in_revision(mut self) -> Self {
         self.resolvers = Some(RefCell::default());
         self
+    }
+    /// Rediscover configuration before reusing content-validated import syntax
+    /// and native sessions. Configured targets may change under the same name.
+    pub fn next_revision(self) -> Self {
+        let mut next = Self::new(self.project_dir).in_revision();
+        if self.syntax.borrow().len() <= 4096 {
+            next.syntax = self.syntax;
+        }
+        if matches!(self.config, Ok(None)) && matches!(next.config, Ok(None)) {
+            next.resolvers = self.resolvers;
+        }
+        next
     }
 
     pub fn config(&self) -> Result<Option<&Config>, &str> {

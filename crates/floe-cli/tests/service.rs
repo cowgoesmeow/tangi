@@ -1,0 +1,120 @@
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
+
+struct Server(Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn service_rechecks_changed_inputs_and_falls_back_after_shutdown() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::write(
+        root.join("main.fl"),
+        "import { value } from \"./peer\"\nexport let get() -> number = { value() }\n",
+    )
+    .unwrap();
+    let peer = root.join("peer.ts");
+    let valid = "export function value(): number { return 1; }";
+    fs::write(&peer, valid).unwrap();
+    let cli = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_floe"));
+        cmd.current_dir(root).env_remove("FLOE_SERVICE");
+        cmd
+    };
+    let mut server = Server(
+        cli()
+            .arg("serve")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let line = BufReader::new(server.0.stdout.take().unwrap())
+        .lines()
+        .next()
+        .unwrap()
+        .unwrap();
+    let token = line.strip_prefix("FLOE_SERVICE=").unwrap();
+    let run = |op: &str, endpoint: &str| {
+        cli()
+            .env("FLOE_SERVICE", endpoint)
+            .args([op, "main.fl"])
+            .output()
+            .unwrap()
+    };
+    let first = run("check", token);
+    assert!(first.status.success(), "{first:?}");
+    fs::write(&peer, "export function value(): string { return 'bad'; }").unwrap();
+    let failed = run("check", token);
+    assert!(!failed.status.success());
+    assert_eq!(failed.stderr, run("check", "").stderr);
+    assert!(!run("build", token).status.success());
+    assert!(!root.join(".floe/main.ts").exists());
+    fs::write(peer, valid).unwrap();
+    let built = run("build", token);
+    assert!(built.status.success(), "{built:?}");
+    let output = fs::read(root.join(".floe/main.ts")).unwrap();
+    let (port, _) = token.split_once(':').unwrap();
+    #[cfg(unix)]
+    {
+        fs::create_dir(root.join("nested")).unwrap();
+        fs::write(root.join("nested/floe.jsonc"), r#"{"runtime":"node"}"#).unwrap();
+        fs::write(root.join("nested/real.fl"), "export let value = 1").unwrap();
+        std::os::unix::fs::symlink("nested/real.fl", root.join("alias.fl")).unwrap();
+        let alias = |endpoint| {
+            cli()
+                .env("FLOE_SERVICE", endpoint)
+                .args(["build", "alias.fl"])
+                .output()
+                .unwrap()
+        };
+        let standalone = alias("");
+        assert!(!standalone.status.success());
+        assert_eq!(alias(token).stderr, standalone.stderr);
+    }
+    reject_other_build(root, token);
+    assert!(
+        run("check", &format!("{port}:{}", "0".repeat(64)))
+            .status
+            .success()
+    );
+    let log = BufReader::new(server.0.stderr.take().unwrap()).lines();
+    drop(server);
+    let entries: Vec<_> = log.map(Result::unwrap).collect();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|s| s.contains("resumed package: true"))
+            .count(),
+        3,
+        "{entries:?}"
+    );
+    assert!(run("build", token).status.success());
+    assert_eq!(fs::read(root.join(".floe/main.ts")).unwrap(), output);
+}
+
+// A different local build may have the same version and know the token.
+fn reject_other_build(root: &std::path::Path, token: &str) {
+    use std::io::{Read, Write};
+    let (port, secret) = token.split_once(':').unwrap();
+    let mut socket = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+    socket.write_all(&secret.as_bytes()[..32]).unwrap();
+    let mut proof = [0; 32];
+    socket.read_exact(&mut proof).unwrap();
+    let hello = serde_json::json!([0, root.canonicalize().unwrap()]);
+    socket
+        .write_all(format!("{hello}\n[\"main.fl\",false]\n").as_bytes())
+        .unwrap();
+    let _ = socket.shutdown(std::net::Shutdown::Write);
+    let mut response = Vec::new();
+    let _ = socket.read_to_end(&mut response);
+    assert!(response.is_empty());
+}
