@@ -104,7 +104,11 @@ pub fn resolve_runtime(
         return Err(format!("{specifier}: runtime export escapes the package"));
     }
     let path = root.join(target);
-    checked_file(&root, &path)?
+    // Validate real paths, but return the installed path so the graph can move.
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", root.display()))?;
+    checked_file(&canonical_root, &path)?
         .ok_or_else(|| format!("{specifier}: missing runtime export {target}"))?;
     Ok(Some(path))
 }

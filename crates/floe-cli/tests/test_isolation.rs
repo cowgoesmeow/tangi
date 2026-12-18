@@ -37,6 +37,7 @@ fn production_cannot_reach_an_external_suite_through_typescript() {
         fs::write(root.path().join(name), body).unwrap();
     }
     for args in [
+        &["check", "main.fl"][..],
         &["build", "--emit", "js", "--out-dir", "dist", "."][..],
         &["build", "--module-json", "secret.test.fl"],
         &["build", "--emit-stdout", "secret.test.fl"],

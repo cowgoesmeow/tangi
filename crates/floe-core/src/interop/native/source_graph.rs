@@ -264,15 +264,18 @@ impl SourceGraph {
                 }
                 continue;
             };
-            let floe = self.deployment && target.extension().is_some_and(|ext| ext == "fl");
-            if !floe
-                && !matches!(
-                    target.extension().and_then(|e| e.to_str()),
-                    Some("ts" | "tsx")
-                )
-            {
-                continue;
-            }
+            let floe = match target.extension().and_then(|ext| ext.to_str()) {
+                Some("fl") if self.deployment => true,
+                Some("fl") => {
+                    // Track the edge for diagnostics without projecting it as TypeScript.
+                    if self.seen.insert(target.clone()) {
+                        self.track(target, None)?;
+                    }
+                    continue;
+                }
+                Some("ts" | "tsx") => false,
+                _ => continue,
+            };
             let target = target
                 .canonicalize()
                 .map_err(|e| format!("{}: {e}", target.display()))?;

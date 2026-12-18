@@ -1043,6 +1043,50 @@ fn host_override_cannot_replace_a_configured_runtime() {
 }
 
 #[test]
+#[cfg(unix)]
+fn portable_export_keeps_the_installed_link_and_rejects_an_escaping_entry() {
+    let root = fixture(&[
+        (
+            "suite.test.fl",
+            "import trusted { value } from \"./bridge\"\ntest \"linked export\" { assert value == 42 }",
+        ),
+        ("bridge.ts", "export { value } from 'linked-pkg';"),
+        (
+            "sibling/package.json",
+            r#"{"type":"module","exports":{".":{"types":"./index.d.ts","import":"./index.js"}}}"#,
+        ),
+        ("sibling/index.d.ts", "export declare const value: number;"),
+        ("sibling/index.js", "export const value = 42;"),
+    ]);
+    fs::create_dir(root.path().join("node_modules")).unwrap();
+    std::os::unix::fs::symlink("../sibling", root.path().join("node_modules/linked-pkg")).unwrap();
+    let run = || {
+        command(root.path())
+            .args(["--host", "node"])
+            .output()
+            .unwrap()
+    };
+    let out = run();
+    assert!(
+        out.status.success() && text(&out).contains("PASS linked export"),
+        "{}",
+        text(&out)
+    );
+    fs::rename(
+        root.path().join("sibling/index.js"),
+        root.path().join("outside.js"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("../outside.js", root.path().join("sibling/index.js")).unwrap();
+    let out = run();
+    assert!(
+        !out.status.success() && text(&out).contains("escapes the package"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
 fn portable_hosts_use_checked_exports_without_reinterpreting_packages() {
     let root = fixture(&[
         (
