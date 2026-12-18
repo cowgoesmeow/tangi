@@ -45,12 +45,24 @@ const labels = variants.map(value => value.kind === 'ready' ? value.value : 'wai
 if (boxed(box) !== box || identity<Box<string>>(box) !== box) throw Error('object identity');
 for (const value of variants) if (state(value) !== value) throw Error('tag/payload identity');
 const order: string[] = [];
-const pending = load(Promise.resolve('ready')).then(value => { order.push(value); return value; });
-order.push('sync');
+let release!: (value: string) => void;
+const input = new Promise<string>(resolve => { release = resolve; });
+const pending = load(input).then(value => { order.push(value); return value; });
+const drained = drain(input).then(value => { order.push('drained'); return value; });
+await Promise.resolve();
+if (order.length) throw Error('settled before input');
+release('ready');
+order.push('released');
+await Promise.resolve();
+order.push('resumed');
+await Promise.resolve();
+order.push('checkpoint');
 const loaded = await pending;
-if (await drain(Promise.resolve('done')) !== undefined) throw Error('void return');
+if (await drained !== undefined) throw Error('void return');
 const failure = Error('rejection');
 try { await load(Promise.reject(failure)); throw Error('rejection lost'); }
+catch (error) { if (error !== failure) throw error; }
+try { await drain(Promise.reject(failure)); throw Error('drain rejection lost'); }
 catch (error) { if (error !== failure) throw error; }
 console.log(JSON.stringify({ loaded, labels, order, result: calculate(20), payload: box.value }));
 `;
@@ -122,7 +134,7 @@ try {
       const output = run("node", ["lib/consumer.js"]).trim();
       if (!count) {
         baseline = output;
-        assert.deepEqual(JSON.parse(output), { loaded: "ready", labels: ["Ada", "waiting"], order: ["sync", "ready"], result: 41, payload: "payload" });
+        assert.deepEqual(JSON.parse(output), { loaded: "ready", labels: ["Ada", "waiting"], order: ["released", "resumed", "ready", "drained", "checkpoint"], result: 41, payload: "payload" });
       } else assert.equal(output, baseline, "runtime changed during migration");
     });
     stage.total_ms = performance.now() - start;
