@@ -28,7 +28,7 @@ if (process.argv[2] === '--dependencies') {
   const source = program.getSourceFile(file);
   const dependencies = new Set();
   const add = literal => {
-    if (!literal || !ts.isStringLiteral(literal)) return;
+    if (!literal || !ts.isStringLiteralLike(literal)) return;
     const mode = ts.getModeForUsageLocation(source, literal, options);
     const resolved = ts.resolveModuleName(literal.text, file, options, ts.sys, undefined, undefined, mode).resolvedModule;
     if (resolved) dependencies.add(resolved.resolvedFileName);

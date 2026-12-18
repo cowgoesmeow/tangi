@@ -17,11 +17,15 @@ use crate::{Emit, Project, publish};
 type Files = BTreeMap<PathBuf, String>;
 
 fn fingerprint_directory(root: &Path, dir: &Path, key: &mut DefaultHasher) -> Option<()> {
-    // Extended configs can select ambient files or dependencies outside this
-    // closed graph. Let native emission validate them.
+    // Ambient declarations and installed TS libraries can affect inferred
+    // declarations without changing any source in the closed graph.
     for parent in dir.ancestors() {
         if parent.join("tsconfig.json").try_exists().ok()?
             || parent.join("node_modules/@types").is_dir()
+            || parent
+                .join("node_modules/typescript/lib/lib.es5.d.ts")
+                .try_exists()
+                .ok()?
         {
             return None;
         }
