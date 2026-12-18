@@ -1,0 +1,224 @@
+'use strict';
+// Embedded in the binary; resolve the compiler from the consumer, not Floe.
+const { createRequire } = require('node:module');
+const path = require('node:path');
+const file = path.resolve(process.argv[1]);
+let ts;
+try { ts = createRequire(file)('typescript'); }
+catch { throw Error('Migration requires Node.js and consumer-installed typescript (install typescript in this package).'); }
+const program = ts.createProgram([file], { strict: true, noEmit: true, target: ts.ScriptTarget.Latest });
+const checker = program.getTypeChecker();
+const source = program.getSourceFile(file);
+const nullableParameters = new Map();
+const narrowed = new Set();
+const builtinNames = new Set(['Array', 'String', 'Number', 'Boolean', 'Option', 'Result', 'Promise', 'Console', 'JSON', 'Math', 'Settable', 'Some', 'None', 'Ok', 'Err', 'Value', 'Clear', 'Unchanged']);
+function fail(n, message) {
+  const a = source.getLineAndCharacterOfPosition(n.getStart(source));
+  const b = source.getLineAndCharacterOfPosition(n.end);
+  throw Error(`${file}:${a.line + 1}:${a.character + 1}-${b.line + 1}:${b.character + 1}: ${message}`);
+}
+function id(n) {
+  if (!n || !ts.isIdentifier(n) || ['undefined','None','Some','Ok','Err','await','match','typealias','use'].includes(n.text)) fail(n || source, 'Unsupported or reserved identifier');
+  if (builtinNames.has(n.text) && checker.getSymbolAtLocation(n)?.declarations?.some(d => !d.getSourceFile().isDeclarationFile)) fail(n, 'Binding collides with a Floe builtin');
+  return n.text;
+}
+function modifiers(n, allowed = []) {
+  for (const m of n.modifiers || []) if (!allowed.includes(m.kind)) fail(m, 'Unsupported modifier');
+  return (n.modifiers || []).some(m => m.kind === ts.SyntaxKind.ExportKeyword) ? 'export ' : '';
+}
+function string(n) {
+  if (!n.text.isWellFormed()) fail(n, 'Unpaired UTF-16 surrogates require manual migration');
+  // Use only escapes understood by Floe; dollar stays literal in every string context.
+  return '"' + Array.from(n.text, c => {
+    if (c === '\\') return '\\\\';
+    if (c === '"') return '\\"';
+    if (c === '$' || c.charCodeAt(0) < 32) return '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0');
+    return c;
+  }).join('') + '"';
+}
+function absenceKinds(n) {
+  const type = checker.getTypeFromTypeNode(n);
+  const types = type.isUnion() ? type.types : [type];
+  const nullish = new Set();
+  for (const type of types) {
+    if (type.flags & ts.TypeFlags.Null) nullish.add('null');
+    if (type.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Void)) nullish.add('undefined');
+  }
+  if (nullish.size > 1) fail(n, 'Nullable conversion would erase distinct null/undefined states, including through aliases or parentheses');
+  return nullish;
+}
+function containsAwait(n) {
+  return ts.isAwaitExpression(n) || !!ts.forEachChild(n, containsAwait);
+}
+function typ(n, nullableInput = false) {
+  if (!n) fail(source, 'Explicit parameter and return types are required');
+  absenceKinds(n);
+  switch (n.kind) {
+    case ts.SyntaxKind.NumberKeyword: return 'number';
+    case ts.SyntaxKind.StringKeyword: return 'string';
+    case ts.SyntaxKind.BooleanKeyword: return 'boolean';
+    case ts.SyntaxKind.VoidKeyword: return '()';
+  }
+  if (ts.isParenthesizedTypeNode(n)) return typ(n.type);
+  if (ts.isLiteralTypeNode(n) && ts.isStringLiteral(n.literal)) return string(n.literal);
+  if (ts.isArrayTypeNode(n)) return `Array<${typ(n.elementType)}>`;
+  if (ts.isTypeReferenceNode(n) && ts.isIdentifier(n.typeName)) return id(n.typeName) + (n.typeArguments ? `<${n.typeArguments.map(typ).join(', ')}>` : '');
+  if (ts.isTypeLiteralNode(n)) return `{ ${n.members.map(member).join(', ')} }`;
+  if (ts.isUnionTypeNode(n)) {
+    const nullish = n.types.filter(t => t.kind === ts.SyntaxKind.UndefinedKeyword || (ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword));
+    if (nullish.length) {
+      // Option erases both states and canonicalizes None to undefined.
+      if (nullish.length !== 1 || (nullableInput !== true && nullish[0].kind !== ts.SyntaxKind.UndefinedKeyword)) fail(n, 'Nullable conversion would erase or change null/undefined states; use an explicit reviewed adapter');
+      const rest = n.types.filter(t => !nullish.includes(t));
+      if (rest.length !== 1) fail(n, 'Unsupported nullable union');
+      return `Option<${typ(rest[0])}>`;
+    }
+    if (n.types.every(t => ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal))) return n.types.map(typ).join(' | ');
+    // Structural discriminated unions retain their original tag and payload.
+    if (!n.types.every(t => ts.isTypeLiteralNode(t))) fail(n, 'Only string or inline discriminated unions are supported');
+    const tags = n.types.map(t => t.members.filter(m => ts.isPropertySignature(m) && m.type && ts.isLiteralTypeNode(m.type) && ts.isStringLiteral(m.type.literal)).map(m => m.name.getText(source)));
+    if (!tags[0].some(k => tags.every(t => t.includes(k)))) fail(n, 'Union requires a common string-literal discriminant');
+    return `OneOf<${n.types.map(typ).join(', ')}>`;
+  }
+  fail(n, 'Unsupported TypeScript type; conversion refused');
+}
+function member(n) {
+  if (!ts.isPropertySignature(n) || n.questionToken || n.initializer) fail(n, 'Only required data properties are supported');
+  modifiers(n);
+  return `${id(n.name)}: ${typ(n.type)}`;
+}
+function expr(n) {
+  if (ts.isIdentifier(n)) {
+    const symbol = checker.getSymbolAtLocation(n);
+    if (nullableParameters.has(symbol) && !narrowed.has(symbol)) fail(n, 'Nullable inputs may only be read inside a supported null-check branch');
+    if (n.text === 'undefined') {
+      const symbol = checker.getSymbolAtLocation(n);
+      if (symbol?.declarations?.some(d => !d.getSourceFile().isDeclarationFile)) fail(n, 'Shadowed undefined requires manual migration');
+      return 'None';
+    }
+    if (symbol?.declarations?.some(d => d.getSourceFile().isDeclarationFile)) fail(n, 'Global runtime APIs require a reviewed interop adapter');
+    return id(n);
+  }
+  if (ts.isStringLiteral(n)) return string(n);
+  if (ts.isNumericLiteral(n)) return String(Number(n.text));
+  if (n.kind === ts.SyntaxKind.TrueKeyword) return 'true';
+  if (n.kind === ts.SyntaxKind.FalseKeyword) return 'false';
+  if (n.kind === ts.SyntaxKind.NullKeyword) fail(n, 'null cannot be preserved by canonical None; use an explicit adapter');
+  if (ts.isParenthesizedExpression(n)) return `(${expr(n.expression)})`;
+  if (ts.isArrayLiteralExpression(n)) return `[${n.elements.map(expr).join(', ')}]`;
+  if (ts.isObjectLiteralExpression(n)) return `{ ${n.properties.map(p => {
+    if (ts.isPropertyAssignment(p)) return `${id(p.name)}: ${expr(p.initializer)}`;
+    if (ts.isShorthandPropertyAssignment(p) && !p.objectAssignmentInitializer) {
+      if (p.name.text === '__proto__') fail(p, 'Shorthand __proto__ would change an own data property into a prototype setter');
+      return id(p.name);
+    }
+    fail(p, 'Only data object properties are supported');
+  }).join(', ')} }`;
+  if (ts.isPropertyAccessExpression(n) && !n.questionDotToken) return `${expr(n.expression)}.${id(n.name)}`;
+  if (ts.isCallExpression(n) && !n.questionDotToken && !n.typeArguments) return `${expr(n.expression)}(${n.arguments.map(expr).join(', ')})`;
+  if (ts.isAwaitExpression(n)) return `(${expr(n.expression)} |> await)`;
+  if (ts.isConditionalExpression(n)) return choose(n.condition, () => expr(n.whenTrue), () => expr(n.whenFalse), [n.whenTrue, n.whenFalse]);
+  if (ts.isPrefixUnaryExpression(n) && [ts.SyntaxKind.MinusToken, ts.SyntaxKind.PlusToken, ts.SyntaxKind.ExclamationToken].includes(n.operator)) return `${ts.tokenToString(n.operator)}(${expr(n.operand)})`;
+  if (ts.isBinaryExpression(n)) {
+    const op = n.operatorToken.kind;
+    const allowed = [ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.SlashToken, ts.SyntaxKind.PercentToken, ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken, ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken];
+    // Floe equality is structural; TS equality is identity for objects. Do not silently rewrite it.
+    const equality = [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(op);
+    if (equality) {
+      const primitive = t => (t.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0;
+      if (!primitive(checker.getTypeAtLocation(n.left)) || !primitive(checker.getTypeAtLocation(n.right))) fail(n, 'Equality on nullable or object values requires manual migration');
+      return `(${expr(n.left)} ${op === ts.SyntaxKind.EqualsEqualsEqualsToken ? '==' : '!='} ${expr(n.right)})`;
+    }
+    if (!allowed.includes(op)) fail(n, 'Unsupported operator; conversion refused');
+    return `(${expr(n.left)} ${ts.tokenToString(op)} ${expr(n.right)})`;
+  }
+  fail(n, 'Unsupported expression; conversion refused');
+}
+function variables(n) {
+  const prefix = modifiers(n, [ts.SyntaxKind.ExportKeyword]);
+  if (!(n.declarationList.flags & ts.NodeFlags.Const)) fail(n, 'Mutable bindings are not supported');
+  return n.declarationList.declarations.map(d => {
+    if (!d.initializer || d.exclamationToken) fail(d, 'Constant requires an initializer');
+    return `${prefix}let ${id(d.name)}${d.type ? ': ' + typ(d.type) : ''} = ${expr(d.initializer)}`;
+  }).join('\n');
+}
+function branch(n) {
+  if (ts.isBlock(n)) return block(n);
+  if (ts.isReturnStatement(n) && n.expression) return expr(n.expression);
+  if (ts.isIfStatement(n) && n.elseStatement) return conditional(n);
+  fail(n, 'Each conditional branch must return a value');
+}
+function choose(condition, yes, no, branches) {
+  if (ts.isBinaryExpression(condition) && [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(condition.operatorToken.kind)) {
+    let value = condition.left, absence = condition.right;
+    if (!ts.isIdentifier(value)) [value, absence] = [absence, value];
+    const symbol = ts.isIdentifier(value) ? checker.getSymbolAtLocation(value) : undefined;
+    const kind = nullableParameters.get(symbol);
+    const matches = kind === 'null' ? absence.kind === ts.SyntaxKind.NullKeyword : kind === 'undefined' && ts.isIdentifier(absence) && absence.text === 'undefined';
+    if (kind && matches) {
+      if (branches.some(containsAwait)) fail(condition, 'Nullable matches with awaiting branches require manual migration to preserve suspension timing');
+      const equal = condition.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken;
+      const absent = (equal ? yes : no)();
+      narrowed.add(symbol);
+      let present;
+      try { present = (equal ? no : yes)(); } finally { narrowed.delete(symbol); }
+      return `match ${value.text} { None -> ${absent}, Some(${value.text}) -> ${present} }`;
+    }
+  }
+  return `if ${expr(condition)} { ${yes()} } else { ${no()} }`;
+}
+function conditional(n) { return choose(n.expression, () => branch(n.thenStatement), () => branch(n.elseStatement), [n.thenStatement, n.elseStatement]); }
+function block(n) {
+  if (!n.statements.length) fail(n, 'Empty function body is unsupported');
+  return n.statements.map((s, i) => {
+    if (ts.isVariableStatement(s) && i < n.statements.length - 1) return variables(s);
+    if (i === n.statements.length - 1 && ts.isReturnStatement(s) && s.expression) return expr(s.expression);
+    if (i === n.statements.length - 1 && ts.isIfStatement(s) && s.elseStatement) return conditional(s);
+    fail(s, 'Only local constants followed by a final return or exhaustive conditional are supported');
+  }).join('\n');
+}
+function statement(n) {
+  if (ts.isVariableStatement(n)) return variables(n);
+  const prefix = modifiers(n, [ts.SyntaxKind.ExportKeyword, ts.SyntaxKind.AsyncKeyword]);
+  if (ts.isTypeAliasDeclaration(n)) {
+    if (n.typeParameters) fail(n, 'Generic aliases are not yet supported');
+    return `${prefix}typealias ${id(n.name)} = ${typ(n.type)}`;
+  }
+  if (ts.isInterfaceDeclaration(n)) {
+    if (n.typeParameters || n.heritageClauses) fail(n, 'Interface inheritance and generics require manual migration');
+    return `${prefix}typealias ${id(n.name)} = { ${n.members.map(member).join(', ')} }`;
+  }
+  if (ts.isFunctionDeclaration(n) && n.body && !n.asteriskToken && !n.typeParameters) {
+    const params = n.parameters.map(p => {
+      if (p.questionToken || p.dotDotDotToken || p.initializer || p.modifiers) fail(p, 'Optional, rest and default parameters require manual migration');
+      if (p.type) {
+        const nullish = absenceKinds(p.type);
+        if (nullish.size === 1) nullableParameters.set(checker.getSymbolAtLocation(p.name), nullish.values().next().value);
+      }
+      return `${id(p.name)}: ${typ(p.type, true)}`;
+    });
+    const async = (n.modifiers || []).some(m => m.kind === ts.SyntaxKind.AsyncKeyword);
+    if (async && (!n.type || !ts.isTypeReferenceNode(n.type) || n.type.typeName.getText(source) !== 'Promise' || n.type.typeArguments?.length !== 1)) fail(n, 'Async functions require an explicit Promise<T> return');
+    return `${prefix}${async ? 'async ' : ''}let ${id(n.name)}(${params.join(', ')}) -> ${typ(async ? n.type.typeArguments[0] : n.type)} = {\n${block(n.body)}\n}`;
+  }
+  fail(n, 'Unsupported declaration; conversion refused');
+}
+try {
+  if (source.parseDiagnostics.length) {
+    const d = source.parseDiagnostics[0];
+    fail({ getStart: () => d.start, end: d.start + d.length }, ts.flattenDiagnosticMessageText(d.messageText, '\n'));
+  }
+  for (const statement of source.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    const visit = n => {
+      if (ts.isCallExpression(n) || ts.isAwaitExpression(n)) fail(n, 'Module initializers invoking functions require manual migration to preserve hoisting');
+      if (ts.isIdentifier(n)) {
+        const declarations = checker.getSymbolAtLocation(n)?.declarations || [];
+        if (declarations.some(d => ts.isFunctionDeclaration(d) && d.pos > statement.pos)) fail(n, 'Forward function reference would lose TypeScript hoisting');
+      }
+      ts.forEachChild(n, visit);
+    };
+    for (const declaration of statement.declarationList.declarations) if (declaration.initializer) visit(declaration.initializer);
+  }
+  process.stdout.write(source.statements.map(statement).join('\n\n') + '\n');
+} catch (e) { console.error(e.message); process.exitCode = 1; }

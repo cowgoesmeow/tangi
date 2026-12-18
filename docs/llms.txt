@@ -20,6 +20,18 @@ Package-local global scripts and global/module augmentations are unsupported and
 rejected explicitly, rather than merging baseline and candidate global types.
 Pin TypeScript and dependency versions in CI. Only snapshot writes its chosen file.
 
+`floe migrate src/users.ts --dry-run` previews a conservative TypeScript AST conversion.
+Node.js and consumer-installed `typescript` are required; the converter is embedded in the binary.
+The candidate is checked as Floe and its declarations compared with the original in memory before
+any write. Omit `--dry-run` to create a new sibling `.fl`; originals and existing siblings are never replaced.
+Supported forms include structural aliases/interfaces, explicitly typed functions (including async),
+constants, data objects/arrays, exhaustive returning conditionals and inline discriminated unions.
+Unsupported or lossy constructs fail with source ranges. A single nullable input state
+(`T | null` or `T | undefined`) can widen to Option when read only through explicit
+`===`/`!==` absence-check branches, translated to match. Distinct null/undefined states
+are rejected; nullable returns still require declaration compatibility and cannot silently widen.
+Preview is not a consumer-test substitute: run the same consumer tests before replacing TypeScript.
+
 ## Core Syntax
 
 ```floe

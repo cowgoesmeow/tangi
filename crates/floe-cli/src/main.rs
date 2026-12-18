@@ -4,6 +4,7 @@ mod doctor;
 mod emit;
 mod env;
 mod helpers;
+mod migrate;
 mod project;
 mod publish;
 mod scaffold;
@@ -172,6 +173,13 @@ enum Command {
     /// Capture and compare public package declarations (explicit opt-in)
     #[command(subcommand)]
     Api(api::ApiCommand),
+    /// Convert a conservative TypeScript subset to a validated sibling .fl module
+    Migrate {
+        path: PathBuf,
+        /// Preview the validated conversion without writing files
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Explain package settings and check integrations and imports without writing
     Doctor {
         /// Verify the built package as an isolated Node and TypeScript consumer
@@ -240,6 +248,7 @@ fn main() -> Result<()> {
             }
         }
         Command::Api(command) => command.run(),
+        Command::Migrate { path, dry_run } => migrate::run(&path, dry_run),
         Command::Doctor { package, editors } => {
             if package {
                 doctor::package()

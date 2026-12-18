@@ -52,6 +52,37 @@ floe test
 
 Omit the path to use [package defaults](/docs/reference/configuration/#package-defaults). These commands work from a nested directory. Supply a path to select a file or directory relative to the working directory instead.
 
+### `floe migrate`
+
+```bash
+floe migrate src/users.ts --dry-run
+floe migrate src/users.ts
+```
+
+Requires Node.js on `PATH` and TypeScript installed in the consuming package.
+The standalone binary embeds the converter; no Floe helper files or global npm installs are needed.
+Migration parses a real TypeScript AST without executing the module. It supports a conservative
+subset: structural aliases and required-field interfaces, explicitly typed functions and async
+functions, constants, data objects, arrays, exhaustive returning conditionals, and inline
+string-discriminated unions. Function bodies may contain local constants followed by a return.
+
+The proposed Floe module is type-checked without writing it, then declaration compatibility is
+checked against the original using an in-memory replacement. Both checks must succeed, even for
+`--dry-run`, which prints the proposal without writing files. Otherwise a new sibling `.fl` is
+created exclusively; the original and any existing sibling (including symlinks) are never replaced.
+
+Unsupported syntax and lossy conversions fail with source ranges, not partial output. Mutation,
+casts, optional/default/rest parameters and identity equality on objects require manual migration.
+An input parameter `T | null` or `T | undefined` can widen to Option when its only reads
+are inside explicit `===`/`!==` absence-check branches, translated to Floe match:
+`return s === null ? "unknown" : s` preserves null and present strings, including `""`.
+The original API must not distinguish null and undefined; unions containing both are rejected.
+Nullable returns cannot silently widen and must pass declaration comparison. Calls in module
+initializers and forward function references are rejected to preserve TypeScript hoisting.
+Bindings that collide with Floe builtins also require manual migration.
+Review the preview and run the same consumer tests before switching callers to the migrated module.
+
+
 ### `floe doctor`
 
 Print the CLI version, selected roots and output format, TypeScript config, and Bun workspace membership. Check the same sources and imports as `floe check` without writing a disk cache, building, installing packages or modifying configuration. Invalid settings and failed checks return a nonzero exit status. Missing optional build integrations are advisory.
