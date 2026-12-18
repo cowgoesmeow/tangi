@@ -18,6 +18,7 @@ use crate::{
 mod cache;
 pub(crate) mod coverage;
 mod report;
+mod stack;
 use report::Reporting;
 
 #[derive(Default, clap::Args)]
@@ -453,7 +454,7 @@ fn prepare_suite(
     } else {
         root.join(".floe-tests-output")
     };
-    let mut artifacts = emit::test_artifacts(
+    let (mut artifacts, originals) = emit::test_artifacts(
         &root,
         compiled,
         environment,
@@ -469,9 +470,13 @@ fn prepare_suite(
         .file_name()
         .context("missing suite filename")?
         .to_string_lossy();
-    artifacts.insert(entry.clone(), neutral_entry(&module, &source_name, cases)?);
+    let stack_mapper = stack::mapper(&artifacts, &originals, &entry, &root)?;
+    artifacts.insert(
+        entry.clone(),
+        neutral_entry(&module, &source_name, cases, &stack_mapper)?,
+    );
     if matches!(host, "node" | "bun") {
-        artifacts.insert(runner.clone(), native_entry(&entry, host)?);
+        artifacts.insert(runner.clone(), native_entry(&entry, host, name)?);
     }
     artifacts.insert(
         PathBuf::from("package.json"),
@@ -653,9 +658,15 @@ fn source_location(source: &str, byte: usize) -> (usize, usize) {
     )
 }
 
-fn neutral_entry(module: &str, source: &str, cases: &[Value]) -> Result<String> {
+fn neutral_entry(
+    module: &str,
+    source: &str,
+    cases: &[Value],
+    stack_mapper: &str,
+) -> Result<String> {
     Ok(format!(
-        r#"export const cases = {cases};
+        r#"{stack_mapper}
+export const cases = {cases};
 export const source = {source};
 export async function register(register) {{
   let count = 0;
@@ -669,13 +680,17 @@ export async function register(register) {{
         const assertion = /assertion failed at byte (\d+)/.exec(error?.message ?? '');
         const point = cases[index].statements.find(point => point.byte === error?.__floe_statement)
           ?? (assertion && cases[index].assertions.find(point => point.byte === Number(assertion[1])));
-        const location = point ? `${{source}}:${{point.line}}:${{point.column}}` : blockLocation;
+        const cause = error?.__floe_statement !== undefined ? error.cause : error;
+        const frames = floeFrames(cause).filter(frame => frame !== blockLocation);
+        const location = assertion && point ? `${{source}}:${{point.line}}:${{point.column}}`
+          : frames[0] ?? (point ? `${{source}}:${{point.line}}:${{point.column}}` : blockLocation);
         let diff = '';
         if (error && Object.hasOwn(error, 'expected') && Object.hasOwn(error, 'actual')) {{
           const display = value => {{ try {{ return JSON.stringify(value) ?? String(value); }} catch {{ return String(value); }} }};
           diff = `\n- expected: ${{display(error.expected)}}\n+ actual:   ${{display(error.actual)}}`;
         }}
-        throw new Error(`${{location}}: ${{error?.message ?? error}}${{diff}}`, {{ cause: error }});
+        const trace = frames.length ? '\n' + frames.map(frame => '    at ' + frame).join('\n') : '';
+        throw new Error(`${{location}}: ${{error?.message ?? error}}${{diff}}${{trace}}`, {{ cause: error }});
       }}
     }}, {{ index, source, ...cases[index] }});
   }};
@@ -689,11 +704,11 @@ export async function register(register) {{
     ))
 }
 
-fn native_entry(entry: &Path, host: &str) -> Result<String> {
-    let runner = if host == "node" {
-        "node:test"
+fn native_entry(entry: &Path, host: &str, environment: &str) -> Result<String> {
+    let imports = if host == "node" {
+        "import { test, after as finish } from 'node:test';\nimport { writeFileSync as write } from 'node:fs';"
     } else {
-        "bun:test"
+        "import { test, afterAll as finish } from 'bun:test';\nconst write = Bun.write;"
     };
     let name = entry
         .file_name()
@@ -705,13 +720,14 @@ fn native_entry(entry: &Path, host: &str) -> Result<String> {
             .map_or(0, |parent| parent.components().count()),
     );
     Ok(format!(
-        r#"import {{ test }} from {runner};
-import {{ readFileSync, writeFileSync }} from 'node:fs';
+        r#"{imports}
 import {{ register, source }} from {entry};
-const manifest = JSON.parse(readFileSync(new URL({manifest}, import.meta.url), 'utf8'));
+const destination = new URL({results}, import.meta.url);
 const results = [];
-const report = () => writeFileSync(new URL({results}, import.meta.url), JSON.stringify({{ version: 1, environment: manifest.environment, results, coverage: globalThis[Symbol.for('floe.coverage')] ?? {{}} }}));
-report();
+const report = () => write(destination, JSON.stringify({{ version: 1, environment: {environment}, results, coverage: globalThis[Symbol.for('floe.coverage')] ?? {{}} }}));
+// A host exiting before teardown must never leave a previous success behind.
+await report();
+finish(report);
 await register((name, callback, metadata) => test(name, async () => {{
   try {{
     await callback();
@@ -721,12 +737,11 @@ await register((name, callback, metadata) => test(name, async () => {{
     results[metadata.index] = {{ id: source, index: metadata.index, name, status: 'failed', error: String(error) }};
     console.error('FAIL ' + name);
     throw error;
-  }} finally {{ report(); }}
+  }}
 }}));
 "#,
-        runner = json!(runner),
         entry = json!(format!("./{name}")),
-        manifest = json!(format!("{prefix}manifest.json")),
+        environment = json!(environment),
         results = json!(format!("{prefix}results.json"))
     ))
 }

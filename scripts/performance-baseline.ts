@@ -13,7 +13,8 @@ export function summarize(values: number[]) {
   const sorted = values.toSorted((a, b) => a - b);
   return { samples: values, median: (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2, p95: sorted[Math.ceil(sorted.length * .95) - 1] };
 }
-const source = (n: number) => `export let step(x: number) -> number = { x + ${n} }\ntest "step" { assert step(1) == ${n + 1} }\n`;
+const step = (n: number) => `export let step(x: number) -> number = { x + ${n} }\n`;
+const source = (n: number) => `${step(n)}test "step" { assert step(1) == ${n + 1} }\n`;
 export function setup(root: string, binary: string) {
   writeFileSync(join(root, "package.json"), '{"type":"module"}');
   mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
@@ -33,6 +34,37 @@ function deadline<T>(promise: Promise<T>): Promise<T> {
   const timer = setTimeout(() => timeout.reject(new Error("operation exceeded 30s safety timeout")), 30000);
   return Promise.race([promise, timeout.promise]).finally(() => clearTimeout(timer));
 }
+async function watchEdits(binary: string, root: string, env: NodeJS.ProcessEnv, dir: string, rounds: number, generate: typeof step, record: (ms: number) => void) {
+  const watch = spawn(binary, ["watch", dir, "--out-dir", "watch-out"], { cwd: root, env, stdio: ["ignore", "pipe", "inherit"] });
+  let buffer = "";
+  let signal: (() => void) | undefined;
+  watch.stdout.on("data", chunk => { buffer += chunk; signal?.(); });
+  const waitFor = (text: string) => {
+    const ready = Promise.withResolvers<void>();
+    signal = () => { if (buffer.includes(text)) { signal = undefined; buffer = ""; ready.resolve(); } };
+    signal();
+    return deadline(ready.promise);
+  };
+  try {
+    await waitFor("watching");
+    for (let i = 0; i < rounds; i++) {
+      const start = performance.now();
+      writeFileSync(join(root, dir, "file-0.fl"), generate(100 + i));
+      await waitFor("watch build complete");
+      const elapsed = performance.now() - start;
+      assert.match(readFileSync(join(root, "watch-out", dir, "file-0.ts"), "utf8"), new RegExp(`\\+ ${100 + i}`));
+      record(elapsed);
+    }
+  } finally {
+    if (watch.exitCode === null && watch.signalCode === null) {
+      const exited = Promise.withResolvers<void>();
+      watch.once("exit", () => exited.resolve());
+      watch.kill();
+      await deadline(exited.promise);
+    }
+  }
+}
+
 async function main() {
   const binary = resolve(Bun.which(process.env.FLOE ?? "floe") ?? process.env.FLOE ?? "floe");
   const rounds = Number(process.env.FLOE_PERF_ROUNDS ?? 5);
@@ -51,6 +83,30 @@ async function main() {
   try {
     const version = execFileSync(binary, ["--version"], { encoding: "utf8" }).trim();
     setup(root, binary);
+    if (process.argv.includes("--scale")) {
+      for (const size of [500, 1000]) {
+        const dir = `size-${size}`;
+        mkdirSync(join(root, dir));
+        writeFileSync(join(root, dir, "file-0.fl"), step(0));
+        for (let n = 1; n < size; n++) {
+          writeFileSync(join(root, dir, `file-${n}.fl`),
+            `import { step } from "./file-0"\nexport let use${n}(x: number) -> number = { step(x) + ${n} }\n`);
+        }
+        for (let i = 0; i < rounds; i++) {
+          run(`check_${size}`, ["check", dir]);
+          const out = `out-${size}-${i}`;
+          for (const phase of ["first", "repeat"]) {
+            run(`build_${size}_${phase}`, ["build", dir, "--out-dir", out]);
+            for (let n = 1; n < size; n++) {
+              assert(readFileSync(join(root, out, dir, `file-${n}.ts`), "utf8").includes(`use${n}(`));
+            }
+          }
+        }
+        await watchEdits(binary, root, env, dir, rounds, step, ms => record(`watch_${size}_shared_body_ms`, ms));
+      }
+      report(version);
+      return;
+    }
     for (const size of [1, 10, 50]) {
       const dir = `size-${size}`;
       // Cold means first process for this fixture; warm means subsequent processes, not a daemon or dropped OS caches.
@@ -70,31 +126,7 @@ async function main() {
       }
     }
     const file = join(root, "size-1/file-0.fl");
-    const watch = spawn(binary, ["watch", "size-1", "--out-dir", "watch-out"], { cwd: root, env, stdio: ["ignore", "pipe", "inherit"] });
-    let buffer = "";
-    let signal: (() => void) | undefined;
-    watch.stdout.on("data", chunk => { buffer += chunk; signal?.(); });
-    const waitFor = (text: string) => {
-      const ready = Promise.withResolvers<void>();
-      signal = () => { if (buffer.includes(text)) { signal = undefined; buffer = ""; ready.resolve(); } };
-      signal();
-      return deadline(ready.promise);
-    };
-    try {
-      await waitFor("watching");
-      for (let i = 0; i < rounds; i++) {
-        const start = performance.now();
-        writeFileSync(file, source(100 + i));
-        await waitFor("watch build complete");
-        assert.match(readFileSync(join(root, "watch-out/size-1/file-0.ts"), "utf8"), new RegExp(`\\+ ${100 + i}`));
-        record("watch_single_edit_ms", performance.now() - start);
-      }
-    } finally {
-      const exited = Promise.withResolvers<void>();
-      watch.once("exit", () => exited.resolve());
-      watch.kill();
-      await deadline(exited.promise);
-    }
+    await watchEdits(binary, root, env, "size-1", rounds, source, ms => record("watch_single_edit_ms", ms));
     const child = spawn(binary, ["lsp"], { cwd: root, env, stdio: ["pipe", "pipe", "inherit"] });
     const rpc = createMessageConnection(child.stdout, child.stdin);
     rpc.listen();
@@ -172,8 +204,11 @@ async function main() {
         record("vite_hmr_ms", performance.now() - edit);
       } finally { socket?.close(); await server.close(); }
     }
+    report(version);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+  function report(version: string) {
     record("harness_peak_rss_kib", process.resourceUsage().maxRSS);
     console.log(JSON.stringify({ version, binary, bun: Bun.version, platform: process.platform, arch: process.arch, rounds, methodology: "Sequential same-host runs; setup excluded; first-process cold (OS caches not flushed); subsequent-process warm; wall time includes process startup; GNU time per-process peak RSS; LSP version-matched real error/clear publications; Vite websocket invalidation plus fresh transformed output; no performance thresholds.", results: Object.fromEntries(Object.entries(samples).map(([key, values]) => [key, summarize(values)])) }, null, 2));
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  }
 }
 if (import.meta.main) await main();

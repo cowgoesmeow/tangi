@@ -1,15 +1,16 @@
 use tower_lsp::LanguageServer;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::{
-    CodeActionParams, CodeActionProviderCapability, CodeActionResponse, CompletionOptions,
-    CompletionParams, CompletionResponse, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DocumentFormattingParams, DocumentSymbolParams,
-    DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverParams,
-    HoverProviderCapability, InitializeParams, InitializeResult, InitializedParams, Location,
-    MessageType, OneOf, PrepareRenameResponse, ReferenceParams, RenameOptions, RenameParams,
-    ServerCapabilities, ServerInfo, SignatureHelp, SignatureHelpOptions, SignatureHelpParams,
-    SymbolInformation, TextDocumentPositionParams, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TextEdit, WorkDoneProgressOptions, WorkspaceEdit,
+    CodeActionKind, CodeActionParams, CodeActionProviderCapability, CodeActionResponse,
+    CompletionOptions, CompletionParams, CompletionResponse, DidChangeTextDocumentParams,
+    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentFormattingParams,
+    DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams, GotoDefinitionResponse,
+    Hover, HoverParams, HoverProviderCapability, InitializeParams, InitializeResult,
+    InitializedParams, Location, MessageType, OneOf, PrepareRenameResponse, ReferenceParams,
+    RenameOptions, RenameParams, ServerCapabilities, ServerInfo, SignatureHelp,
+    SignatureHelpOptions, SignatureHelpParams, SymbolInformation, TextDocumentPositionParams,
+    TextDocumentSyncCapability, TextDocumentSyncKind, TextEdit, WorkDoneProgressOptions,
+    WorkspaceEdit,
 };
 
 use super::rename::{for_each_symbol_site, resolve_def_span};
@@ -18,6 +19,7 @@ use super::{FloeLsp, offset_to_range, position_to_offset, word_at_offset};
 #[tower_lsp::async_trait]
 impl LanguageServer for FloeLsp {
     async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
+        self.initialize_refactors(&params);
         let _ = self
             .code_action_support
             .set(super::code_actions::ClientSupport {
@@ -105,6 +107,7 @@ impl LanguageServer for FloeLsp {
                     prepare_provider: Some(true),
                     work_done_progress_options: WorkDoneProgressOptions::default(),
                 })),
+                workspace: Some(super::refactor::workspace_capabilities()),
                 ..Default::default()
             },
             server_info: Some(ServerInfo {
@@ -284,6 +287,13 @@ impl LanguageServer for FloeLsp {
         self.handle_rename(params).await
     }
 
+    async fn will_rename_files(
+        &self,
+        params: tower_lsp::lsp_types::RenameFilesParams,
+    ) -> Result<Option<WorkspaceEdit>> {
+        self.rename_files(params).await
+    }
+
     // ── Document Symbols ────────────────────────────────────────
 
     async fn document_symbol(
@@ -327,6 +337,15 @@ impl LanguageServer for FloeLsp {
 
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
         self.await_document(&params.text_document.uri).await;
+        if params.context.only.as_ref().is_some_and(|kinds| {
+            kinds.iter().any(|kind| {
+                CodeActionKind::SOURCE_ORGANIZE_IMPORTS
+                    .as_str()
+                    .starts_with(kind.as_str())
+            })
+        }) {
+            return self.organize_imports(&params).await;
+        }
         self.handle_code_action(params).await
     }
 

@@ -1,4 +1,4 @@
-local M = { version = "0.9.0-privfloe.1", compatibility = "floe-0.9" }
+local M = { version = "0.10.0-privfloe.1", compatibility = "floe-0.10" }
 
 -- Exercise the loaded language, not a sidecar beside a possibly shadowed parser.
 M.samples = {

@@ -1,23 +1,23 @@
 # Floe roadmap
 
-[Task list](TASKS.md) · [Measurements](BASELINE.md) · [Previous release](https://github.com/cowgoesmeow/privfloe/tree/v0.8.0-privfloe.1/floe-roadmap)
+[Task list](TASKS.md) · [Measurements](BASELINE.md) · [Previous release](https://github.com/cowgoesmeow/privfloe/tree/v0.9.0-privfloe.1/floe-roadmap)
 
-## 0.9.0-privfloe.1 — performance and everyday tooling
+## 0.10.0-privfloe.1 — production adoption
 
-[Draft release #116](https://github.com/cowgoesmeow/privfloe/pull/116) focuses on repeated builds, isolated tests, editor responsiveness, and previewable migration and fixes. The [task list](TASKS.md) links each change and its review.
+All seven tasks are in the [draft release](https://github.com/cowgoesmeow/privfloe/pull/130). All nine release budgets passed. Shared function-body edits reached rebuilt output 54% sooner at 500 files and 64% sooner at 1,000 files. Standalone 50-file builds and editor burst memory regressed. Only warm edit latency met its stretch goal.
 
 ## Performance targets
 
-| Workload | 0.8 planning baseline | 0.9 target |
+| Workload | 0.9 planning baseline | 0.10 target |
 |---|---:|---:|
-| First 50-file build, median | 49.26 ms | ≤ 40 ms |
-| Repeat 50-file build, median | 21.82 ms | ≤ 15 ms |
-| Default 50-file tests, median | 88.81 ms | ≤ 55 ms |
-| Default 50-file tests, median peak RSS | 31.9 MiB | ≤ 25 MiB |
-| Warm edit p95 | 30.23 ms | ≤ 20 ms |
-| Editor burst, median peak RSS | 59.3 MiB | ≤ 50 MiB |
+| First 50-file build, median | 47.61 ms | ≤ 40 ms |
+| Repeat 50-file build, median | 21.84 ms | ≤ 15 ms |
+| Default 50-file tests, median | 67.47 ms | ≤ 55 ms |
+| Default 50-file tests, median peak RSS | 32.11 MiB | ≤ 25 MiB |
+| Warm edit p95 | 1.43 ms | ≤ 2 ms |
+| Editor burst, median peak RSS | 68.47 MiB | ≤ 50 MiB |
 
-The targets above are stretch goals. The [release budgets and results](BASELINE.md) use a fresh, same-host 0.8 comparison. They include default test duration and peak RSS and verify that each of the 50 cases actually ran.
+See the [same-host comparison](BASELINE.md#production-adoption-0100-privfloe1-candidate) for fresh measurements, service memory costs and migration results. The planning baseline is historical, not the control used for this run.
 
 ## How a change ships
 

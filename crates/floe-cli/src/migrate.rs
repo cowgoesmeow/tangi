@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 use floe_core::build::{CompiledFile, PackageCompiler};
@@ -27,14 +27,47 @@ pub(crate) fn candidate(path: &Path) -> Result<CompiledFile> {
         bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
     }
     let source = String::from_utf8(output.stdout).context("invalid converter output")?;
-    // A source-only compilation cannot resolve sibling Floe modules or write caches.
+    let has_imports = source.lines().any(|line| line.starts_with("import "));
+    // Keep TypeScript imports intact: dependencies remain the original modules.
     let proposed = path.with_extension("fl");
     let compiler = PackageCompiler::new(
         path.parent()
             .context("migration source has no parent")?
             .to_path_buf(),
     );
-    super::compile_checked(&compiler, &proposed, source)
+    let candidate = super::compile_checked(&compiler, &proposed, source)?;
+    if let Some(dependency) = candidate.dependencies.iter().find(|dependency| {
+        *dependency != &proposed
+            && dependency.extension().is_some_and(|ext| ext == "fl")
+            && dependency.is_file()
+    }) {
+        bail!(
+            "migration import resolves to Floe dependency {} instead of the original TypeScript module; use explicit TypeScript imports",
+            dependency.display()
+        );
+    }
+    if !has_imports {
+        return Ok(candidate);
+    }
+    let mut validator = Command::new("node")
+        .args(["-e", include_str!("migrate.cjs")])
+        .arg(&path)
+        .arg("--validate-imports")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("cannot validate migration import semantics")?;
+    validator
+        .stdin
+        .take()
+        .context("missing import validator input")?
+        .write_all(candidate.code.as_bytes())?;
+    let validation = validator.wait_with_output()?;
+    if !validation.status.success() {
+        bail!("{}", String::from_utf8_lossy(&validation.stderr).trim());
+    }
+    Ok(candidate)
 }
 
 /// Compare declarations using a virtual replacement, never a sibling filesystem write.
@@ -115,7 +148,55 @@ fn discover(path: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-fn dependencies(path: &Path, files: &BTreeSet<PathBuf>) -> Result<Vec<PathBuf>> {
+struct ImportProbes {
+    siblings: Vec<PathBuf>,
+    aliases: Vec<String>,
+}
+
+impl ImportProbes {
+    fn check(&self, file: &Path, planned: &BTreeSet<PathBuf>) -> Result<()> {
+        if planned.is_empty() {
+            return Ok(());
+        }
+        // The destination does not exist yet, but its source directory does.
+        let is_planned = |path: &Path| {
+            planned.contains(path)
+                || path
+                    .parent()
+                    .zip(path.file_name())
+                    .is_some_and(|(dir, name)| {
+                        dir.canonicalize()
+                            .is_ok_and(|base| planned.contains(&base.join(name)))
+                    })
+        };
+        if let Some(target) = self.siblings.iter().find(|p| is_planned(p)) {
+            bail!(
+                "Ambiguous import: {} would shadow the original dependency. Use an explicit TypeScript extension or separate the source trees",
+                target.display()
+            );
+        }
+        if !self.aliases.is_empty() {
+            let dir = file.parent().context("missing migration parent")?;
+            let paths = floe_core::resolve::TsconfigPaths::from_project_dir(dir);
+            for alias in &self.aliases {
+                if let Ok(Some(target)) =
+                    floe_core::resolve::classify_source(dir, alias, &paths, |p| {
+                        p.is_file() || is_planned(p)
+                    })
+                    && is_planned(&target)
+                {
+                    bail!(
+                        "Ambiguous import: {alias} would resolve to {}",
+                        target.display()
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn dependencies(path: &Path, files: &BTreeSet<PathBuf>) -> Result<(Vec<PathBuf>, ImportProbes)> {
     let output = Command::new("node")
         .args(["-e", include_str!("migrate.cjs")])
         .arg(path)
@@ -125,7 +206,8 @@ fn dependencies(path: &Path, files: &BTreeSet<PathBuf>) -> Result<Vec<PathBuf>> 
     if !output.status.success() {
         bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
     }
-    let dependencies: Vec<PathBuf> = serde_json::from_slice(&output.stdout)?;
+    let (dependencies, siblings, aliases): (Vec<PathBuf>, Vec<PathBuf>, Vec<String>) =
+        serde_json::from_slice(&output.stdout)?;
     let mut resolved = BTreeSet::new();
     for dependency in dependencies {
         if let Ok(target) = dependency.canonicalize()
@@ -134,7 +216,10 @@ fn dependencies(path: &Path, files: &BTreeSet<PathBuf>) -> Result<Vec<PathBuf>> 
             resolved.insert(target);
         }
     }
-    Ok(resolved.into_iter().collect())
+    Ok((
+        resolved.into_iter().collect(),
+        ImportProbes { siblings, aliases },
+    ))
 }
 
 fn visit(
@@ -182,6 +267,7 @@ struct Plan {
     order: Vec<PathBuf>,
     cycles: BTreeSet<Vec<PathBuf>>,
     failures: BTreeMap<PathBuf, String>,
+    unpinned: BTreeMap<PathBuf, ImportProbes>,
 }
 
 fn plan(path: &Path) -> Result<Plan> {
@@ -201,10 +287,14 @@ fn plan(path: &Path) -> Result<Plan> {
         .collect::<std::io::Result<_>>()?;
     let mut graph = BTreeMap::new();
     let mut failures = BTreeMap::new();
+    let mut unpinned = BTreeMap::new();
     for file in &files {
         match dependencies(file, &files) {
-            Ok(deps) => {
+            Ok((deps, imports)) => {
                 graph.insert(file.clone(), deps);
+                if !imports.siblings.is_empty() || !imports.aliases.is_empty() {
+                    unpinned.insert(file.clone(), imports);
+                }
             }
             Err(error) => {
                 failures.insert(file.clone(), error.to_string());
@@ -229,7 +319,30 @@ fn plan(path: &Path) -> Result<Plan> {
         order,
         cycles,
         failures,
+        unpinned,
     })
+}
+
+fn report_order(
+    output: &mut impl Write,
+    order: &[PathBuf],
+    cycles: &BTreeSet<Vec<PathBuf>>,
+) -> Result<()> {
+    writeln!(
+        output,
+        "Dependency order (dependencies first; cycles require manual migration):"
+    )?;
+    for file in order {
+        writeln!(output, "  {}", file.display())?;
+    }
+    for cycle in cycles {
+        let paths = cycle
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>();
+        writeln!(output, "Cycle: {}", paths.join(" -> "))?;
+    }
+    Ok(())
 }
 
 fn run_with_io(
@@ -245,28 +358,13 @@ fn run_with_io(
         order,
         cycles,
         failures,
+        unpinned,
     } = plan(path)?;
     if directory || analyze {
-        writeln!(
-            output,
-            "Dependency order (dependencies first; cycles require manual migration):"
-        )?;
-        for file in &order {
-            writeln!(output, "  {}", file.display())?;
-        }
-        for cycle in &cycles {
-            writeln!(
-                output,
-                "Cycle: {}",
-                cycle
-                    .iter()
-                    .map(|p| p.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(" -> ")
-            )?;
-        }
+        report_order(output, &order, &cycles)?;
     }
     let mut ready = 0;
+    let mut planned = BTreeSet::new();
     for file in &order {
         let destination = file.with_extension("fl");
         let proposal = (|| {
@@ -275,6 +373,9 @@ fn run_with_io(
             }
             if let Some(error) = failures.get(file) {
                 bail!("{error}");
+            }
+            if let Some(probes) = unpinned.get(file) {
+                probes.check(file, &planned)?;
             }
             let proposal = candidate(file)?;
             compare(file, &proposal)?;
@@ -295,6 +396,9 @@ fn run_with_io(
             }
         };
         ready += 1;
+        if dry_run || analyze {
+            planned.insert(destination.clone());
+        }
         if directory || analyze {
             writeln!(
                 output,
@@ -411,6 +515,9 @@ mod tests {
             "import { value } from './input';\nexport const other = value;",
         )
         .unwrap();
+        // Named imports are supported. Exercise source ranges independently
+        // of the cycle, with an import that requires manual migration.
+        std::fs::write(dir.path().join("side-effect.ts"), "import 'registration';").unwrap();
         let mut output = Vec::new();
         assert!(
             run_with_io(
@@ -425,8 +532,8 @@ mod tests {
         );
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains("Cycle:"));
-        assert!(output.contains("input.ts:1:"));
-        assert!(output.contains("NOT READY"));
+        assert!(output.contains("side-effect.ts:1:1"), "{output}");
+        assert!(output.contains("side-effect.ts: NOT READY"), "{output}");
         assert!(!path.with_extension("fl").exists());
     }
 

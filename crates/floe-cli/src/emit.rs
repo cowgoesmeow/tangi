@@ -283,7 +283,7 @@ pub(super) fn test_artifacts(
     direct_typescript: bool,
     directory: &Path,
     coverage: bool,
-) -> Result<Files> {
+) -> Result<(Files, BTreeMap<PathBuf, PathBuf>)> {
     let mut graph = source_graph(
         cwd,
         vec![input],
@@ -302,7 +302,7 @@ pub(super) fn test_artifacts(
         if coverage {
             crate::test_runner::coverage::instrument(&mut graph.sources, &graph.originals)?;
         }
-        return Ok(graph.sources);
+        return Ok((graph.sources, graph.originals));
     }
     let project = match environment {
         Some(environment) => Project::configured(cwd, environment),
@@ -332,7 +332,16 @@ pub(super) fn test_artifacts(
             let js = path.with_extension("js");
             let javascript = emitted.remove(&js).context("missing test JavaScript")?;
             if let Some(map) = emitted.remove(&path.with_extension("js.map")) {
-                outputs.insert(path.with_extension("js.map"), compose(&js, &code, map)?);
+                let map = if graph
+                    .originals
+                    .get(&path)
+                    .is_some_and(|p| p.extension().is_some_and(|e| e == "fl"))
+                {
+                    compose(&js, &code, map)?
+                } else {
+                    map
+                };
+                outputs.insert(path.with_extension("js.map"), map);
             }
             outputs.insert(js, javascript);
         } else {
@@ -343,7 +352,7 @@ pub(super) fn test_artifacts(
     if coverage {
         crate::test_runner::coverage::instrument(&mut outputs, &graph.originals)?;
     }
-    Ok(outputs)
+    Ok((outputs, graph.originals))
 }
 
 fn pin_portable_imports(
@@ -749,9 +758,14 @@ pub(super) fn deployment_target(
     Ok((name != target).then_some(target))
 }
 
-fn compose(js: &Path, code: &str, outer: String) -> Result<String> {
-    let Some((_, data)) = code.rsplit_once("//# sourceMappingURL=data:application/json;") else {
-        return Ok(outer);
+pub(super) fn inline_map(code: &str) -> Result<Option<SourceMap>> {
+    let Some(data) = code
+        .trim_end()
+        .lines()
+        .next_back()
+        .and_then(|line| line.strip_prefix("//# sourceMappingURL=data:application/json;"))
+    else {
+        return Ok(None);
     };
     let encoded = data
         .split_once("base64,")
@@ -761,7 +775,15 @@ fn compose(js: &Path, code: &str, outer: String) -> Result<String> {
     let bytes = base64_simd::STANDARD
         .decode_to_vec(encoded)
         .map_err(|_| anyhow!("invalid base64 source map"))?;
-    let inner = SourceMap::from_json_string(std::str::from_utf8(&bytes)?)?;
+    Ok(Some(SourceMap::from_json_string(std::str::from_utf8(
+        &bytes,
+    )?)?))
+}
+
+fn compose(js: &Path, code: &str, outer: String) -> Result<String> {
+    let Some(inner) = inline_map(code)? else {
+        return Ok(outer);
+    };
     let outer = SourceMap::from_json_string(&outer)?;
     let table = inner.generate_lookup_table();
     let mut map = SourceMapBuilder::default();

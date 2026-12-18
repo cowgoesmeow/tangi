@@ -30,6 +30,7 @@ pub fn is_test_module(path: &Path) -> bool {
 }
 
 /// One compiled file's outputs.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CompiledFile {
     pub source_path: PathBuf,
     pub dependencies: std::collections::HashSet<PathBuf>,
@@ -53,6 +54,7 @@ impl CompiledFile {
 pub struct PackageCompiler {
     project_dir: PathBuf,
     tsconfig_paths: TsconfigPaths,
+    tsconfig: Option<PathBuf>,
     ambient: bool,
     cache: Option<CacheStore>,
     syntax: RefCell<resolve::ResolveCache>,
@@ -66,8 +68,9 @@ impl PackageCompiler {
     /// `node_modules` / `package.json`.
     pub fn new(project_dir: PathBuf) -> Self {
         let tsconfig_paths = TsconfigPaths::from_project_dir(&project_dir);
+        let tsconfig = resolve::find_tsconfig_from(&project_dir);
         let ambient = cfg!(feature = "native")
-            && (resolve::find_tsconfig_from(&project_dir).is_some()
+            && (tsconfig.is_some()
                 || project_dir.ancestors().any(|dir| {
                     dir.join("node_modules/@types").is_dir()
                         || dir.join("node_modules/typescript/lib").is_dir()
@@ -77,6 +80,7 @@ impl PackageCompiler {
             emit_target: None,
             project_dir,
             tsconfig_paths,
+            tsconfig,
             ambient,
             cache: None,
             syntax: RefCell::default(),
@@ -89,6 +93,21 @@ impl PackageCompiler {
     pub fn in_revision(mut self) -> Self {
         self.resolvers = Some(RefCell::default());
         self
+    }
+    /// Rediscover configuration before reusing content-validated import syntax
+    /// and native sessions. Configured targets may change under the same name.
+    pub fn next_revision(self) -> Self {
+        let mut next = Self::new(self.project_dir).in_revision();
+        if self.syntax.borrow().len() <= 4096 {
+            next.syntax = self.syntax;
+        }
+        if matches!(self.config, Ok(None))
+            && matches!(next.config, Ok(None))
+            && self.tsconfig == next.tsconfig
+        {
+            next.resolvers = self.resolvers;
+        }
+        next
     }
 
     pub fn config(&self) -> Result<Option<&Config>, &str> {
@@ -106,6 +125,28 @@ impl PackageCompiler {
 
     pub fn paths(&self) -> &TsconfigPaths {
         &self.tsconfig_paths
+    }
+
+    /// Interfaces actually consumed by the latest analysis, not a later disk
+    /// snapshot. Missing entries require conservative watch invalidation.
+    pub fn dependency_signatures<'a>(
+        &self,
+        paths: impl IntoIterator<Item = &'a PathBuf>,
+    ) -> HashMap<PathBuf, String> {
+        // Configured analysis can traverse several environment graphs. Until
+        // their snapshots are reconciled, no single cache entry proves what
+        // every target consumed.
+        if !matches!(self.config, Ok(None)) {
+            return HashMap::new();
+        }
+        let syntax = self.syntax.borrow();
+        paths
+            .into_iter()
+            .filter_map(|path| {
+                let (_, program) = syntax.get(path)?;
+                Some((path.clone(), super::watch_program_signature(program)?))
+            })
+            .collect()
     }
 
     /// Enable the on-disk cache rooted at `cache_dir`. Call sites that

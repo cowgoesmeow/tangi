@@ -189,7 +189,7 @@ class LspClient:
     # ── High-level helpers ────────────────────────────────
 
     def initialize(self, capabilities=None):
-        msg_id = self.send("initialize", {"capabilities": capabilities or {}, "rootUri": "file:///tmp"})
+        msg_id = self.send("initialize", {"capabilities": capabilities or {}, "rootUri": None})
         resp = self.wait_response(msg_id)
         self.send("initialized", {}, notification=True)
         return resp

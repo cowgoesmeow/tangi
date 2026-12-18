@@ -13,6 +13,92 @@ mod recursive_alias_tests {
     }
 
     #[test]
+    fn generic_branching_expansion_has_a_structural_budget() {
+        for (fields, depth) in [("left: T, right: T", 25), ("a: T, b: T, c: T, d: T", 10)] {
+            let mut nested = "number".to_string();
+            for _ in 0..depth {
+                nested = format!("Branch<{nested}>");
+            }
+            let ast = program(&format!(
+                "typealias Branch<T> = {{ {fields} }}\nlet identity(value: {nested}) -> {nested} = {{ value }}\nlet bad: number = \"wrong\""
+            ));
+            let diagnostics = Checker::new().check(&ast);
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("structural complexity budget")),
+                "{diagnostics:?}"
+            );
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("number") && d.message.contains("string")),
+                "{diagnostics:?}"
+            );
+        }
+        let ast = program(
+            "typealias Pair<T> = { left: T, right: T }\nlet identity(value: Pair<Pair<Pair<number>>>) -> Pair<Pair<Pair<number>>> = { value }\nlet bad: Pair<number> = { left: \"wrong\", right: 1 }",
+        );
+        let diagnostics = Checker::new().check(&ast);
+        assert!(
+            !diagnostics
+                .iter()
+                .any(|d| d.message.contains("complexity budget")),
+            "{diagnostics:?}"
+        );
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("number") && d.message.contains("string")),
+            "{diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn generic_record_parameters_are_scoped_and_instantiated() {
+        let ast = program(
+            "typealias Box<T> = { value: T }\nlet good: Box<string> = { value: \"ok\" }\nlet bad: Box<number> = { value: \"wrong\" }\nlet leaked: T = 1",
+        );
+        let diagnostics = Checker::new().check(&ast);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("unknown type `T`"))
+        );
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("number") && d.message.contains("string"))
+        );
+        assert!(
+            !diagnostics
+                .iter()
+                .any(|d| d.span.start < 36 && d.severity == Severity::Error),
+            "{diagnostics:?}"
+        );
+    }
+
+    #[test]
+    fn recursive_generic_fields_preserve_the_outer_payload_type() {
+        let ast = program(
+            "type Node<T> = { value: T, children: Array<Node<T>> }\n\
+             export let read(node: Node<string>) -> string = { node.value }\n\
+             export let wrong(node: Node<number>) -> string = { node.value }",
+        );
+        let diagnostics = Checker::new().check(&ast);
+        let errors: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "{diagnostics:?}");
+        assert!(
+            errors[0].span.start >= ast.items[2].span.start,
+            "{errors:?}"
+        );
+        assert!(errors[0].message.contains("number"), "{errors:?}");
+    }
+
+    #[test]
     fn recursive_aliases_are_rejected_before_identity_inference() {
         for source in [
             "typealias Tree = Array<Tree>\nlet identity(x: Tree) -> Tree = { x }",
@@ -269,6 +355,11 @@ impl Checker {
             }
         }
 
+        let previous_type_params = std::mem::take(&mut self.active_type_params);
+        for name in &decl.type_params {
+            self.active_type_params
+                .insert(name.clone(), Type::Named(name.clone()));
+        }
         // Flatten record spreads into a flat record definition
         let flattened_def = self.flatten_record_spreads(&decl.def, &decl.name);
 
@@ -353,6 +444,7 @@ impl Checker {
                 self.env.define(&decl.name, ty);
             }
         }
+        self.active_type_params = previous_type_params;
     }
 
     /// Search dts_imports for a tsrs type probe matching the given type alias name.
@@ -528,6 +620,11 @@ impl Checker {
     /// Second-pass validation of type annotations within type declarations.
     /// The first pass (register_type_decl) skips unknown type errors for forward references.
     pub(crate) fn validate_type_decl_annotations(&mut self, decl: &TypeDecl) {
+        let previous_type_params = std::mem::take(&mut self.active_type_params);
+        for name in &decl.type_params {
+            self.active_type_params
+                .insert(name.clone(), Type::Named(name.clone()));
+        }
         match &decl.def {
             TypeDef::Record(entries) => {
                 let mut seen_default = false;
@@ -582,5 +679,6 @@ impl Checker {
                 }
             }
         }
+        self.active_type_params = previous_type_params;
     }
 }
