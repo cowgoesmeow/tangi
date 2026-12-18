@@ -20,6 +20,15 @@ Package-local global scripts and global/module augmentations are unsupported and
 rejected explicitly, rather than merging baseline and candidate global types.
 Pin TypeScript and dependency versions in CI. Only snapshot writes its chosen file.
 
+Mixed-app migration benchmark: after installing checkout dependencies, run
+`FLOE=/absolute/path/to/floe bun run bench:migration`. The local script measures a strict TS
+baseline, two partial migrations and final Floe modules consumed by TS, using actual migration
+and compilation. Every stage checks declarations/API bidirectionally with strict TS and runs
+Node parity checks for payload identity, async order and rejection. JSON reports operation/total
+wall times, not speed thresholds. Named import aliases, generics and discriminated unions are
+included. No network installs; successful fixtures are removed unless `FLOE_MIGRATION_KEEP=1`.
+Failures retain their printed fixture directory. Requires Bun, Node and a compatible Floe binary.
+
 `floe migrate src/users.ts --dry-run` previews a conservative TypeScript AST conversion.
 Node.js and consumer-installed `typescript` are required; the converter is embedded in the binary.
 The candidate is checked as Floe and its declarations compared with the original in memory before

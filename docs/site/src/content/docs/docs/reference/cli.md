@@ -64,6 +64,31 @@ Use `floe build --timings`, `floe check --timings` or `floe test --timings` for 
 
 `parse` includes lowering, `resolve` includes dependency analysis and foreign queries, `check` measures semantic checking, `codegen` generates TypeScript, `emit` measures native declaration and JavaScript emission together, and `host` measures test execution. Skipped phases show zero. Nested work and parallel hosts overlap; the phases do not add up to wall time. Watch mode and persistent module sessions do not support timings.
 
+### Mixed-app migration benchmark
+
+From a checkout with `bun install --frozen-lockfile` completed, run:
+
+```bash
+FLOE=/absolute/path/to/floe bun run bench:migration
+```
+
+`scripts/migration-benchmark.ts` creates a disposable local application without installing
+packages or using the network. It measures a TypeScript baseline, two partial migrations,
+and three Floe modules consumed by a strict TypeScript application. Each successive stage
+uses the real `floe migrate` and compiler. Named import aliases, generic functions and
+types, named discriminated unions, await and void-returning async functions are exercised.
+
+Every stage checks declarations and the public API in both directions against the baseline,
+runs strict TypeScript checks, and compares real Node runtime output, object identity,
+promise rejection and suspension order. JSON output reports migration, Floe build,
+TypeScript, declaration/API, runtime and total wall times in milliseconds; these are local
+observations, not performance thresholds. Setup and baseline snapshot creation contribute
+to total time but not individual operation timings. The baseline uses no Floe compilation.
+
+Use `FLOE_MIGRATION_KEEP=1` to retain the application directory printed in the JSON report.
+Failures always retain it for inspection. Requirements are Bun, Node.js, the checkout's
+installed dependencies, and a compiler supporting the exercised migration forms.
+
 ### `floe migrate`
 
 ```bash
