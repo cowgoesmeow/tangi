@@ -1231,6 +1231,9 @@ floe fmt src/                # preserves comments; editor formatting requires st
 floe fmt --check src/        # no writes; fails on unformatted or skipped files
 floe test                    # inline/private and .test.fl suites in sources + tests/, package-scoped
 floe test src/ --filter checkout --watch  # case-sensitive name substring; rerun affected suites
+floe test --list --reporter json  # discovery only, no hosts; filter by environment/name
+floe test --failed                # rerun recorded failures by file/environment/name/occurrence
+floe test --coverage --reporter json # calls to named top-level Floe functions in loaded modules
 floe test src/ --jobs 1      # serialize suites that share resources; default up to 8, range 1..64
 floe test --environment server  # configured name; same eligibility/API checks as floe env
 floe test --host node        # portable ES only; default ES host Bun; no extra Node APIs

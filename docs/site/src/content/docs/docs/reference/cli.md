@@ -286,10 +286,19 @@ floe test src/ --jobs 1
 floe test --environment server
 floe test --environment client --emit-only
 floe test --host node         # portable ES only; does not grant Node APIs
+floe test --list --filter checkout
+floe test --failed --environment server
+floe test --coverage --reporter json
 ```
 
 `--filter` selects test blocks by case-sensitive substring. Floe still parses the
 selected source files, so filtering does not conceal syntax errors.
+
+`--list` shows matching test locations and environments without checking or executing modules. `--failed` selects previous failures by file, environment, name and occurrence, and fails if nothing matches. Running a subset updates only those cases in `.floe/failed-tests.json` under the invocation root. Delete that file to reset history. Host startup failures are not case results.
+
+`--reporter json` writes one versioned object to stdout, even on test failure. Inspect `success`, `cases` (including locations, environment, host and failure details), `passed`, `failed`, `errors` and `environment_ms` (summed host durations, not wall time). Compiler diagnostics stay on stderr. These reporting and selection options are for one-shot runs, not `--watch` or `--emit-only`.
+
+`--coverage` reports calls to named top-level Floe functions in loaded test modules and dependencies, summed across environments. It includes uncalled functions, not branches, derived bindings, methods, foreign code or modules never loaded. Use the built-in hosts, not a custom harness. JSON adds `coverage.covered`, `coverage.total` and `coverage.functions`.
 
 Environment selection uses `floe env` rules before choosing a host. Unconfigured/`es` suites default to Bun (`--host node` is available for portable ES). `node` uses `node --test`; `bun` uses `bun test`. Browser suites execute in a real page, worker suites in a dedicated worker. Shared suites run once in every matching environment. `--environment` selects a configured name, never changes file eligibility. Output identifies environment and host separately; missing hosts and missing registrations fail, with no silent substitution.
 
