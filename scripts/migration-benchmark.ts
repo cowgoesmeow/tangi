@@ -15,16 +15,16 @@ const sources = {
 export function identity<T>(value: T): T { return value; }
 export function double(value: number): number { return value * 2; }
 `,
-  state: `import type { Box as Container } from './identity';
+  state: `import type { Box as Container } from './identity.js';
 export type Ready<T> = { kind: 'ready'; value: T };
 export interface Waiting { kind: 'waiting' }
 export type State<T> = Ready<T> | Waiting;
 export function preserve(value: State<string>): State<string> { return value; }
 export function boxed(value: Container<string>): Container<string> { return value; }
 `,
-  service: `import { identity as local, double as twice } from './identity';
-import { preserve as preserveState } from './state';
-import type { State as Status } from './state';
+  service: `import { identity as local, double as twice } from './identity.js';
+import { preserve as preserveState } from './state.js';
+import type { State as Status } from './state.js';
 export async function load(value: Promise<string>): Promise<string> {
   const first: string = await value;
   return local<string>(first);
@@ -65,8 +65,7 @@ const tsc = (...files: string[]) => run(process.execPath, [typescript, "--ignore
 const entries = (dir: string) => modules.flatMap(name => ["--entry", `${name === "service" ? "." : "./" + name}=${dir}/${name}.d.ts`]);
 const rewrite = (source: string, migrated: readonly string[]) => {
   for (const name of migrated) {
-    source = source.replaceAll(`'./${name}'`, `'../lib/${name}.js'`)
-      .replaceAll(`'./${name}.js'`, `'../lib/${name}.js'`);
+    source = source.replaceAll(`'./${name}.js'`, `'../lib/${name}.js'`);
   }
   return source;
 };
@@ -77,8 +76,6 @@ try {
   write("package.json", '{"private":true,"type":"module"}');
   write("tsconfig.json", JSON.stringify({ compilerOptions: { strict: true, target: "ES2022", module: "NodeNext", moduleResolution: "NodeNext", types: [] } }));
   mkdirSync(join(root, "src"));
-  // NodeNext needs explicit suffixes; migration also exercises real local aliases.
-  for (const name of modules) sources[name] = sources[name].replaceAll("'./identity'", "'./identity.js'").replaceAll("'./state'", "'./state.js'");
   let baseline = "";
   for (let count = 0; count <= modules.length; count++) {
     const migrated = modules.slice(0, count);
@@ -95,6 +92,8 @@ try {
     });
     // Redirect only after conversion/API validation against each untouched TS original.
     for (const name of migrated) {
+      // Neither compiler may fall back to the original implementation.
+      rmSync(join(root, `src/${name}.ts`));
       const file = `src/${name}.fl`;
       let text = readFileSync(join(root, file), "utf8");
       for (const dependency of migrated) text = text.replaceAll(`"./${dependency}.js"`, `"./${dependency}.fl"`);
