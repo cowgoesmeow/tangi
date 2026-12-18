@@ -54,6 +54,7 @@ impl CompiledFile {
 pub struct PackageCompiler {
     project_dir: PathBuf,
     tsconfig_paths: TsconfigPaths,
+    tsconfig: Option<PathBuf>,
     ambient: bool,
     cache: Option<CacheStore>,
     syntax: RefCell<resolve::ResolveCache>,
@@ -67,8 +68,9 @@ impl PackageCompiler {
     /// `node_modules` / `package.json`.
     pub fn new(project_dir: PathBuf) -> Self {
         let tsconfig_paths = TsconfigPaths::from_project_dir(&project_dir);
+        let tsconfig = resolve::find_tsconfig_from(&project_dir);
         let ambient = cfg!(feature = "native")
-            && (resolve::find_tsconfig_from(&project_dir).is_some()
+            && (tsconfig.is_some()
                 || project_dir.ancestors().any(|dir| {
                     dir.join("node_modules/@types").is_dir()
                         || dir.join("node_modules/typescript/lib").is_dir()
@@ -78,6 +80,7 @@ impl PackageCompiler {
             emit_target: None,
             project_dir,
             tsconfig_paths,
+            tsconfig,
             ambient,
             cache: None,
             syntax: RefCell::default(),
@@ -98,7 +101,10 @@ impl PackageCompiler {
         if self.syntax.borrow().len() <= 4096 {
             next.syntax = self.syntax;
         }
-        if matches!(self.config, Ok(None)) && matches!(next.config, Ok(None)) {
+        if matches!(self.config, Ok(None))
+            && matches!(next.config, Ok(None))
+            && self.tsconfig == next.tsconfig
+        {
             next.resolvers = self.resolvers;
         }
         next
