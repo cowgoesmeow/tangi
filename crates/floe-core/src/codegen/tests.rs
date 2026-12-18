@@ -1887,14 +1887,10 @@ test "math" {
 }
 "#,
     );
-    // In test mode, test blocks should be emitted
-    assert!(
-        result.contains("__testName"),
-        "test block should emit test runner code"
-    );
-    assert!(result.contains("math"), "test name should appear in output");
-    assert!(result.contains("PASS"), "should have pass reporting");
-    assert!(result.contains("FAIL"), "should have fail reporting");
+    assert!(result.contains("__floe_register"));
+    assert!(result.contains("math"));
+    assert!(result.contains("async () =>"));
+    assert!(result.contains("assertion failed"));
 }
 
 // ── Contextual keyword shadowing ────────────────────────────

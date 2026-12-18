@@ -156,7 +156,7 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Run inline test blocks
+    /// Run generated suites on their configured runtime hosts
     Test {
         /// File or directory to test (default: package sources)
         path: Option<PathBuf>,
@@ -166,7 +166,19 @@ enum Command {
         /// Rerun affected suites when their dependencies change
         #[arg(long)]
         watch: bool,
-        /// Maximum concurrent isolated Bun processes
+        /// Select a configured environment name (does not change file eligibility)
+        #[arg(long)]
+        environment: Option<String>,
+        /// Generate inspectable entries and manifests without running tests
+        #[arg(long)]
+        emit_only: bool,
+        /// Project Node harness receiving a manifest path for browser/worker suites
+        #[arg(long)]
+        browser_harness: Option<PathBuf>,
+        /// Host for portable ES suites (bun or node); never widens checked APIs
+        #[arg(long, value_parser = ["bun", "node"])]
+        host: Option<String>,
+        /// Maximum concurrent isolated host processes
         #[arg(short, long, default_value_t = default_test_jobs(), value_parser = clap::value_parser!(u16).range(1..=64))]
         jobs: u16,
     },
@@ -265,15 +277,13 @@ fn main() -> Result<()> {
             filter,
             watch,
             jobs,
-        } => {
-            let project = Project::resolve(path, None, None)?;
-            let jobs = usize::from(jobs);
-            if watch {
-                watch::run(&project, &watch::Mode::Test { filter, jobs })
-            } else {
-                test_runner::run(&project, None, filter.as_deref(), jobs)
-            }
-        }
+            environment,
+            emit_only,
+            browser_harness,
+            host,
+        } => cmd_test(path, filter, watch, usize::from(jobs), test_runner::Options {
+            environment, emit_only, browser_harness, host,
+        }),
         Command::Fmt { path, check } => match path {
             Some(path) => cmd_fmt(&path, false, check),
             None => cmd_fmt(&Project::load()?.source, true, check),
@@ -522,6 +532,14 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
         skipped.push(dir.strip_prefix(&project.root)?.to_owned());
         Ok(())
     })?;
+    let files: Vec<_> = files
+        .into_iter()
+        .filter(|file| {
+            !file
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().contains(".test."))
+        })
+        .collect();
     if project.implicit && files.is_empty() && inputs.is_none() {
         bail!("no .fl files found in {}", path.display());
     }
@@ -605,7 +623,7 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
 // ── Check ────────────────────────────────────────────────────────
 
 fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: bool) -> Result<()> {
-    let files = ensure_fl_files_found(&project.source, project.implicit)?;
+    let files = test_runner::discover(project)?;
     if let Some(inputs) = &mut inputs {
         inputs.retain(&files);
     }
@@ -862,6 +880,14 @@ fn collect_fl_files(
         let entry = entry?;
         let path = entry.path();
         let kind = entry.file_type()?;
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with('.') || name == "node_modules" || name == "target")
+            && path.is_dir()
+        {
+            continue;
+        }
         if implicit && kind.is_symlink() {
             continue;
         }
@@ -869,12 +895,6 @@ fn collect_fl_files(
             bail!("cannot traverse symlinked directory {}", path.display());
         }
         if path.is_dir() {
-            // Skip node_modules and hidden dirs
-            if let Some(name) = path.file_name().and_then(|n| n.to_str())
-                && (name.starts_with('.') || name == "node_modules" || name == "target")
-            {
-                continue;
-            }
             if implicit && path.join("package.json").is_file() {
                 skip_package(&path)?;
                 continue;
@@ -885,4 +905,17 @@ fn collect_fl_files(
         }
     }
     Ok(())
+}
+
+fn cmd_test(
+    path: Option<PathBuf>, filter: Option<String>, watch: bool, jobs: usize,
+    options: test_runner::Options,
+) -> Result<()> {
+    let project = Project::resolve(path, None, None)?;
+    if watch {
+        anyhow::ensure!(!options.emit_only, "--watch cannot be combined with --emit-only");
+        watch::run(&project, &watch::Mode::Test { filter, jobs, options })
+    } else {
+        test_runner::run(&project, None, filter.as_deref(), jobs, &options)
+    }
 }

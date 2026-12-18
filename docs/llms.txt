@@ -1215,9 +1215,28 @@ floe check src/ --watch      # recheck edited modules and importers; no artifact
 floe fmt                     # same package boundaries as pathless check
 floe fmt src/                # preserves comments; editor formatting requires stable, token-preserving output
 floe fmt --check src/        # no writes; fails on unformatted or skipped files
-floe test src/               # Bun; local imports; parse, compilation and assertion failures exit nonzero
+floe test                    # inline/private and .test.fl suites in sources + tests/, package-scoped
 floe test src/ --filter checkout --watch  # case-sensitive name substring; rerun affected suites
 floe test src/ --jobs 1      # serialize suites that share resources; default up to 8, range 1..64
+floe test --environment server  # configured name; same eligibility/API checks as floe env
+floe test --host node        # portable ES only; default ES host Bun; no extra Node APIs
+floe test --environment client --emit-only  # .floe/tests/client/manifest.json + isolated ESM entries; NOT executed
+# node -> node --test; bun -> bun test; browser -> real page; worker -> dedicated worker.
+# Shared suites run once per matching environment. Missing hosts/cases/results fail; no silent Bun fallback.
+# Normal runs use temporary graphs; emit-only replaces owned output only after successful compilation.
+# External src/math.test.fl and tests/math.test.fl use normal imports; inline tests retain private visibility.
+# check/editor include test files; production JS/declarations/maps exclude test files/blocks; production imports of test-only modules fail.
+# --watch reruns dependency users; --jobs bounds isolated processes (1..64); --emit-only and --watch conflict.
+# Browser/worker default: project playwright or @playwright/test + installed Chromium, no global helper required.
+# bun add -d @playwright/test && bunx playwright install chromium
+# floe test --environment client --browser-harness scripts/browser-tests.mjs
+# Project harness: node <harness> <manifest>; manifest has version/environment/runtime/project/suites.
+# Suite: id/source/entry/cases[{name,line,column}]; import entry, await register((name, callback, metadata) => ...), await every callback.
+# Execute worker entries in a dedicated Worker, detect crashes/timeouts, never execute them on the page/Node.
+# Write results.json beside manifest: {version:1,environment:\"client\",results:[{id:\"src/math.test.fl\",index:0,name:\"addition\",status:\"passed\"}]}.
+# Every selected result must match id/index/name and order; failures use status:\"failed\", error:string and nonzero exit.
+# Emitted harness.mjs is a complete Playwright page/worker example; relative ESM only, use a custom harness for browser bundling/bare imports.
+# node .floe/tests/client/harness.mjs .floe/tests/client/manifest.json
 floe watch src/              # reuse unaffected modules; config, declaration or Bun lock changes can rebuild all
 floe watch src/ --emit js --out-dir dist/  # ESM, .d.ts and maps; preserve last good build on errors
 floe init [path]             # standalone app; bun install, bun run test, bun run start

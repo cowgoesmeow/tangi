@@ -245,25 +245,55 @@ The formatter enforces a canonical style. Notable conventions:
 
 ### `floe test`
 
-Run inline test blocks with Bun. Local imports resolve from the original module. A parse error in the selected sources, a compilation error or a failed assertion makes the command exit nonzero, even when other tests pass.
+Run inline `test` blocks and external `.test.fl` modules. Inline callbacks keep access to private bindings; external suites use normal imports and cannot access private bindings. Pathless `floe test` discovers package sources and `tests/` once, skipping nested packages. Explicit paths narrow discovery. `floe check` and the editor check test files. Production builds omit `.test.fl` files and inline blocks; production imports of test-only modules are errors.
 
 ```bash
 floe test src/
 floe test src/math.fl
 floe test src/ --filter "checkout" --watch
 floe test src/ --jobs 1
+floe test --environment server
+floe test --environment client --emit-only
+floe test --host node         # portable ES only; does not grant Node APIs
 ```
 
 `--filter` selects test blocks by case-sensitive substring. Floe still parses the
 selected source files, so filtering does not conceal syntax errors.
 
-Each suite runs in a separate [Bun](https://bun.sh/) process. By default, Floe
-runs up to eight files concurrently, limited by available CPUs, and prints
-results in file order. Set `--jobs` from 1 to 64. Use `--jobs 1` for suites that
-share a database, port or other external resource.
+Environment selection uses `floe env` rules before choosing a host. Unconfigured/`es` suites default to Bun (`--host node` is available for portable ES). `node` uses `node --test`; `bun` uses `bun test`. Browser suites execute in a real page, worker suites in a dedicated worker. Shared suites run once in every matching environment. `--environment` selects a configured name, never changes file eligibility. Output identifies environment and host separately; missing hosts and missing registrations fail, with no silent substitution.
 
-`--watch` keeps running after failures. Saving a known dependency reruns affected
-suites. An earlier failure or a change to module resolution can rerun all suites.
+Each suite/environment graph is isolated. By default Floe runs up to eight graphs concurrently, limited by available CPUs, and prints results in discovery order. Set `--jobs` from 1 to 64; use 1 for suites sharing external resources. Assertions retain expressions, comparison values and source locations. Async callbacks and rejected expression statements fail their case.
+
+`--watch` keeps running after failures and reruns dependency users. Resolution/configuration changes or previous failures can rerun every suite. Generated directories are not watch inputs. `--emit-only` cannot be combined with watch.
+
+#### Browser and worker harnesses
+
+The CLI embeds a working Playwright harness; no adjacent runtime files or global installs are needed. It resolves `playwright` or `@playwright/test` from the project and requires that project's Chromium installation:
+
+```bash
+bun add --dev @playwright/test
+bunx playwright install chromium
+floe test --environment client
+floe test --environment background
+```
+
+Configure `client: {runtime: "browser"}` and `background: {runtime: "worker"}` under `environments` in `floe.jsonc` (or equivalent native config). The bundled harness serves generated relative ESM graphs on loopback; projects needing bundling, bare browser package imports, custom launch options or fixtures should provide their own harness:
+
+```bash
+floe test --environment client --browser-harness scripts/browser-tests.mjs
+floe test --environment background --emit-only
+node .floe/tests/background/harness.mjs .floe/tests/background/manifest.json
+```
+
+Normal runs use temporary output. Emit-only writes owned files under `.floe/tests/<environment>/` only after successful generation; it reports **not executed**, never a passing test result. Unowned files are preserved. `manifest.json` lists suite IDs, source-relative sources, ESM entries and selected cases (name, line, column). Every suite has an isolated `suites/<source>/` graph; entries export `cases`, `source` and `async register(registerCase)`. Call `await entry.register((name, callback, metadata) => ...)`, await every callback, and fail on missing registrations/results. The emitted `harness.mjs` is a complete page/worker example.
+
+A project harness is invoked as `node <harness> <absolute-manifest-path>` from the package root. It must execute `browser` suites in a real page and `worker` suites in a dedicated worker, reject worker crashes/timeouts, and write `results.json` beside the manifest:
+
+```json
+{"version":1,"environment":"client","results":[{"id":"src/math.test.fl","index":0,"name":"addition","status":"passed"}]}
+```
+
+Use the manifest suite ID and zero-based case index; report every selected case exactly once, in manifest order. Failed cases use `"status":"failed"` and an `"error"` string, and the harness must exit nonzero. A zero exit without complete, matching successful results is also an error. The bundled harness bounds callbacks and worker responses to 30 seconds. Standalone harness execution exits nonzero on failures; emit-only itself does not execute it.
 
 ### `floe watch`
 

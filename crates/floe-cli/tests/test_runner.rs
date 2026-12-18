@@ -37,6 +37,36 @@ fn clean(root: &Path) {
     }));
 }
 
+fn runtime_dependencies(root: &Path) {
+    let modules = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules")
+        .canonicalize()
+        .expect("run bun install --frozen-lockfile first");
+    fs::create_dir_all(root.join("node_modules")).unwrap();
+    for package in ["@types", "bun-types", "undici-types"] {
+        let target = modules.join(package);
+        if !target.exists() {
+            continue;
+        }
+        let link = root.join("node_modules").join(package);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        assert!(
+            Command::new("node")
+                .args([
+                    "--eval",
+                    "require('node:fs').symlinkSync(process.argv[1], process.argv[2], 'junction')"
+                ])
+                .arg(target)
+                .arg(link)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+}
+
 #[test]
 fn discovers_whitespace_and_propagates_parse_failures_in_mixed_suites() {
     let root = fixture(&[
@@ -121,11 +151,7 @@ fn assertion_messages_do_not_evaluate_template_interpolation() {
     )]);
     let output = command(root.path()).output().unwrap();
     assert!(!output.status.success(), "{}", text(&output));
-    assert!(
-        text(&output).contains("FAIL escaped: 0 passed, 1 failed"),
-        "{}",
-        text(&output)
-    );
+    assert!(text(&output).contains("FAIL escaped"), "{}", text(&output));
     assert!(
         !text(&output).contains("ReferenceError"),
         "{}",
@@ -181,7 +207,7 @@ fn missing_bun_fails_and_cleanup() {
         .unwrap();
     assert!(!output.status.success(), "{}", text(&output));
     assert!(
-        text(&output).contains("failed to run TypeScript tests with Bun"),
+        text(&output).contains("required host bun unavailable"),
         "{}",
         text(&output)
     );
@@ -461,4 +487,515 @@ fn watch_recovers_when_an_external_typed_dependency_is_fixed() {
     drop(child);
     reader.join().unwrap();
     clean(&project);
+}
+
+#[test]
+fn shared_suites_use_native_node_and_bun_and_external_tests_are_discovered_once() {
+    let root = fixture(&[
+        (
+            "floe.jsonc",
+            r#"{"environments":{"server":{"runtime":"node"},"native":{"runtime":"bun"}}}"#,
+        ),
+        (
+            "src/math.fl",
+            "let hidden() -> number = { 42 }\nexport let value = 42\ntest \"private\" { assert hidden() == 42 }",
+        ),
+        (
+            "src/math.test.fl",
+            "import { value } from \"./math\"\ntest \"colocated\" { assert value == 42 }",
+        ),
+        (
+            "tests/integration.test.fl",
+            "import { value } from \"../src/math\"\ntest \"integration\" { assert value == 42 }",
+        ),
+        ("tests/nested/package.json", "{}"),
+        (
+            "tests/nested/ignored.test.fl",
+            "test \"nested excluded\" { assert false }",
+        ),
+    ]);
+    runtime_dependencies(root.path());
+    let output = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root.path())
+        .arg("test")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for name in ["private", "colocated", "integration"] {
+        assert_eq!(
+            stdout.matches(&format!("PASS {name}")).count(),
+            2,
+            "{stdout}"
+        );
+    }
+    assert!(stdout.contains("environment=server host=node"), "{stdout}");
+    assert!(stdout.contains("environment=native host=bun"), "{stdout}");
+    assert!(!stdout.contains("nested excluded"), "{stdout}");
+}
+
+#[test]
+fn emit_only_is_inspectable_filtered_and_preserves_owned_output_on_failure() {
+    let root = fixture(&[
+        (
+            "floe.jsonc",
+            r#"{"environments":{"client":{"runtime":"browser"},"background":{"runtime":"worker"}}}"#,
+        ),
+        (
+            "src/shared.test.fl",
+            "test \"selected\" { assert 42 == 42 }\ntest \"other\" { assert false }",
+        ),
+        (
+            "src/only.test.background.fl",
+            "test \"background only\" { assert true }",
+        ),
+    ]);
+    let output = command(root.path())
+        .args([
+            "--emit-only",
+            "--environment",
+            "client",
+            "--filter",
+            "selected",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("not executed"), "{}", text(&output));
+    assert!(!text(&output).contains("all passed"));
+    let output_dir = root.path().join(".floe/tests/client");
+    let manifest = fs::read_to_string(output_dir.join("manifest.json")).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(value["runtime"], "browser");
+    assert_eq!(value["suites"].as_array().unwrap().len(), 1);
+    assert_eq!(value["suites"][0]["source"], "src/shared.test.fl");
+    assert_eq!(value["suites"][0]["cases"].as_array().unwrap().len(), 1);
+    assert_eq!(value["suites"][0]["cases"][0]["name"], "selected");
+    let entry = output_dir.join(value["suites"][0]["entry"].as_str().unwrap());
+    assert!(entry.is_file());
+    fs::write(output_dir.join("user.txt"), "keep").unwrap();
+    fs::write(
+        root.path().join("src/shared.test.fl"),
+        "test \"broken\" { assert }",
+    )
+    .unwrap();
+    let failed = command(root.path())
+        .args(["--emit-only", "--environment", "client"])
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    assert_eq!(
+        fs::read_to_string(output_dir.join("manifest.json")).unwrap(),
+        manifest
+    );
+    assert_eq!(
+        fs::read_to_string(output_dir.join("user.txt")).unwrap(),
+        "keep"
+    );
+    assert!(entry.is_file());
+    fs::write(
+        root.path().join("src/shared.test.fl"),
+        "export let noCases = 42",
+    )
+    .unwrap();
+    let regenerated = command(root.path()).arg("--emit-only").output().unwrap();
+    assert!(regenerated.status.success(), "{}", text(&regenerated));
+    assert!(!entry.exists(), "stale suite entry must be pruned");
+    let empty: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(output_dir.join("manifest.json")).unwrap())
+            .unwrap();
+    assert_eq!(empty["suites"], serde_json::json!([]));
+    assert_eq!(
+        fs::read_to_string(output_dir.join("user.txt")).unwrap(),
+        "keep"
+    );
+}
+
+#[test]
+fn environment_selection_cannot_force_ineligible_suites_or_grant_apis() {
+    let root = fixture(&[
+        (
+            "floe.jsonc",
+            r#"{"environments":{"server":{"runtime":"node"},"client":{"runtime":"browser"}}}"#,
+        ),
+        ("only.test.client.fl", "test \"client\" { assert true }"),
+    ]);
+    let output = command(root.path())
+        .args(["--environment", "server"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(
+        text(&output).contains("selected suite never ran"),
+        "{}",
+        text(&output)
+    );
+    let unknown = command(root.path())
+        .args(["--environment", "typo"])
+        .output()
+        .unwrap();
+    assert!(!unknown.status.success());
+    assert!(text(&unknown).contains("unknown configured environment"));
+    fs::write(root.path().join("floe.jsonc"), r#"{"runtime":"es"}"#).unwrap();
+    fs::write(
+        root.path().join("only.test.client.fl"),
+        "test \"portable\" { console.log(process.pid) }",
+    )
+    .unwrap();
+    let output = command(root.path())
+        .args(["--host", "node"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(!text(&output).contains("PASS portable"));
+}
+
+#[test]
+fn node_async_rejection_preserves_source_and_assertion_values() {
+    let root = fixture(&[
+        ("floe.jsonc", r#"{"runtime":"node"}"#),
+        (
+            "async.test.fl",
+            "import trusted { reject } from \"./reject\"\ntest \"async rejected\" { reject() }\ntest \"values\" { assert 41 == 42 }",
+        ),
+        (
+            "reject.ts",
+            "export function reject(): Promise<void> { return Promise.reject(new Error('async sentinel')); }",
+        ),
+    ]);
+    runtime_dependencies(root.path());
+    let output = command(root.path()).output().unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    for marker in [
+        "async sentinel",
+        "async.test.fl:2:1",
+        "actual=41",
+        "expected=42",
+    ] {
+        assert!(
+            text(&output).contains(marker),
+            "{marker}: {}",
+            text(&output)
+        );
+    }
+}
+
+#[test]
+fn production_excludes_test_modules_and_rejects_production_imports() {
+    let root = fixture(&[
+        (
+            "src/math.fl",
+            "export let value = 42\ntest \"inline private\" { assert value == 42 }",
+        ),
+        ("src/math.test.fl", "test \"external only\" { assert true }"),
+        (
+            "tests/integration.test.fl",
+            "test \"integration\" { assert true }",
+        ),
+    ]);
+    let output = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root.path())
+        .args(["build", "--emit", "js", "--out-dir", "dist"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(root.path().join("dist/math.js").is_file());
+    assert!(!root.path().join("dist/math.test.js").exists());
+    assert!(!root.path().join("dist/math.test.d.ts").exists());
+    let map = fs::read_to_string(root.path().join("dist/math.js.map")).unwrap();
+    assert!(!map.contains("inline private"), "{map}");
+    let js = fs::read_to_string(root.path().join("dist/math.js")).unwrap();
+    assert!(!js.contains("__floe_register"));
+    fs::write(
+        root.path().join("src/math.fl"),
+        "import { testValue } from \"./math.test\"\nexport let value = testValue",
+    )
+    .unwrap();
+    fs::write(
+        root.path().join("src/math.test.fl"),
+        "export let testValue = 42\ntest \"external only\" { assert true }",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root.path())
+        .arg("check")
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(
+        text(&output).contains("production module cannot import test-only module"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn browser_harness_cannot_claim_success_without_results() {
+    let root = fixture(&[
+        ("floe.jsonc", r#"{"runtime":"worker"}"#),
+        ("suite.test.fl", "test \"worker must run\" { assert true }"),
+        ("empty-harness.mjs", "// Intentionally reports no results."),
+    ]);
+    let output = command(root.path())
+        .args(["--browser-harness", "empty-harness.mjs"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(
+        text(&output).contains("harness did not report results"),
+        "{}",
+        text(&output)
+    );
+}
+
+/// Run explicitly with FLOE_PLAYWRIGHT_PROJECT pointing to a project that has
+/// Playwright and its Chromium installed. No substitute browser or mock runner.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires project Playwright and installed Chromium"]
+fn portable_suite_executes_on_all_four_real_hosts() {
+    let project = std::env::var("FLOE_PLAYWRIGHT_PROJECT").expect("set FLOE_PLAYWRIGHT_PROJECT");
+    let root = fixture(&[
+        (
+            "floe.jsonc",
+            r#"{"environments":{"server":{"runtime":"node"},"native":{"runtime":"bun"},"client":{"runtime":"browser"},"background":{"runtime":"worker"}}}"#,
+        ),
+        (
+            "portable.test.fl",
+            "let hidden() -> number = { 21 }\ntest \"portable shared\" { assert hidden() * 2 == 42 }",
+        ),
+        (
+            "realm.js",
+            "export function realm() { return typeof window !== 'undefined' ? 'page' : typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope ? 'worker' : 'server'; }",
+        ),
+        ("realm.d.ts", "export function realm(): string;"),
+        (
+            "realm.test.client.fl",
+            "import trusted { realm } from \"./realm.js\"\ntest \"real page\" { assert realm() == \"page\" }",
+        ),
+        (
+            "realm.test.background.fl",
+            "import trusted { realm } from \"./realm.js\"\ntest \"real worker\" { assert realm() == \"worker\" }",
+        ),
+    ]);
+    std::os::unix::fs::symlink(
+        Path::new(&project).join("node_modules"),
+        root.path().join("node_modules"),
+    )
+    .unwrap();
+    let output = command(root.path()).args(["--jobs", "1"]).output().unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        stdout.matches("PASS portable shared").count(),
+        4,
+        "{stdout}"
+    );
+    assert!(stdout.contains("PASS real page"), "{stdout}");
+    assert!(stdout.contains("PASS real worker"), "{stdout}");
+    fs::write(root.path().join("async.ts"), "export function reject(): Promise<void> { return Promise.reject(new Error('all-host async sentinel')); }").unwrap();
+    fs::write(
+        root.path().join("portable.test.fl"),
+        "import trusted { reject } from \"./async\"\ntest \"async failure\" { reject() }",
+    )
+    .unwrap();
+    let failed = command(root.path())
+        .args(["--jobs", "1", "--filter", "async failure"])
+        .output()
+        .unwrap();
+    assert!(!failed.status.success(), "{}", text(&failed));
+    assert!(
+        text(&failed).contains("4 file(s) tested, 4 with failures"),
+        "{}",
+        text(&failed)
+    );
+    assert!(
+        text(&failed).contains("all-host async sentinel"),
+        "{}",
+        text(&failed)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn configured_node_executes_without_bun_on_path() {
+    let root = fixture(&[
+        ("floe.jsonc", r#"{"runtime":"node"}"#),
+        ("suite.test.fl", "test \"node only\" { assert 42 == 42 }"),
+    ]);
+    runtime_dependencies(root.path());
+    let node = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|path| path.join("node"))
+        .find(|path| path.is_file())
+        .expect("Node is required for this acceptance test")
+        .canonicalize()
+        .unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(node, bin.path().join("node")).unwrap();
+    let output = command(root.path())
+        .env("PATH", bin.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(
+        text(&output).contains("PASS node only"),
+        "{}",
+        text(&output)
+    );
+    assert!(
+        text(&output).contains("environment=node host=node"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn external_suites_do_not_gain_private_visibility() {
+    let root = fixture(&[
+        ("src/math.fl", "let hidden = 42"),
+        (
+            "tests/math.test.fl",
+            "import { hidden } from \"../src/math\"\ntest \"not public\" { assert hidden == 42 }",
+        ),
+    ]);
+    let output = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root.path())
+        .arg("check")
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(!text(&output).contains("all passed"));
+}
+
+#[test]
+fn configured_conditions_reach_the_native_runner() {
+    let root = fixture(&[
+        (
+            "floe.jsonc",
+            r#"{"runtime":"node","conditions":["development"]}"#,
+        ),
+        (
+            "suite.test.fl",
+            "import trusted { value } from \"conditional-fixture\"\ntest \"checked condition\" { assert value == 42 }",
+        ),
+        (
+            "node_modules/conditional-fixture/package.json",
+            r#"{"type":"module","exports":{".":{"development":{"types":"./dev.d.ts","import":"./dev.js"},"types":"./prod.d.ts","import":"./prod.js"}}}"#,
+        ),
+        (
+            "node_modules/conditional-fixture/dev.d.ts",
+            "export declare const value: number;",
+        ),
+        (
+            "node_modules/conditional-fixture/prod.d.ts",
+            "export declare const value: number;",
+        ),
+        (
+            "node_modules/conditional-fixture/dev.js",
+            "export const value = 42;",
+        ),
+        (
+            "node_modules/conditional-fixture/prod.js",
+            "export const value = 0;",
+        ),
+    ]);
+    runtime_dependencies(root.path());
+    let output = command(root.path()).output().unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(
+        text(&output).contains("PASS checked condition"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn node_graph_includes_javascript_and_prefers_typescript_source_over_stale_js() {
+    let root = fixture(&[
+        ("floe.jsonc", r#"{"runtime":"node"}"#),
+        (
+            "suite.test.fl",
+            "import trusted { jsValue } from \"./value.js\"\nimport trusted { tsValue } from \"./source.js\"\ntest \"mixed graph\" { assert jsValue == 21 assert tsValue == 42 }",
+        ),
+        ("value.js", "export const jsValue = 21;"),
+        ("value.d.ts", "export declare const jsValue: number;"),
+        ("source.ts", "export const tsValue: number = 42;"),
+        ("source.js", "export const tsValue = 0;"),
+    ]);
+    runtime_dependencies(root.path());
+    let output = command(root.path()).output().unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(
+        text(&output).contains("PASS mixed graph"),
+        "{}",
+        text(&output)
+    );
+}
+
+#[test]
+fn early_successful_host_exit_cannot_hide_selected_cases() {
+    let root = fixture(&[
+        (
+            "suite.test.fl",
+            "import trusted { stop } from \"./stop\"\ntest \"must execute\" { stop() }",
+        ),
+        (
+            "stop.ts",
+            "export function stop(): void { (globalThis as any).process.exit(0); }",
+        ),
+    ]);
+    for host in ["node", "bun"] {
+        let output = command(root.path())
+            .args(["--host", host])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{host}: {}", text(&output));
+        assert!(
+            text(&output).contains("omitted selected cases"),
+            "{host}: {}",
+            text(&output)
+        );
+    }
+}
+
+#[test]
+fn pathless_tests_only_package_does_not_require_a_source_directory() {
+    let root = fixture(&[
+        ("package.json", r#"{"type":"module","floe":{"source":"src"}}"#),
+        ("tests/only.test.fl", "test \"tests only\" { assert 42 == 42 }"),
+    ]);
+    let output = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root.path()).arg("test").output().unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("PASS tests only"), "{}", text(&output));
+    let checked = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root.path()).arg("check").output().unwrap();
+    assert!(checked.status.success(), "{}", text(&checked));
+}
+
+#[test]
+fn pathless_discovery_does_not_enter_a_tests_package() {
+    let root = fixture(&[
+        ("src/main.fl", "test \"package suite\" { assert true }"),
+        ("tests/package.json", "{}"),
+        ("tests/foreign.test.fl", "test \"foreign package\" { assert false }"),
+    ]);
+    let output = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root.path()).arg("test").output().unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("PASS package suite"), "{}", text(&output));
+    assert!(!text(&output).contains("foreign package"), "{}", text(&output));
+}
+
+#[test]
+fn host_override_cannot_replace_a_configured_runtime() {
+    for (runtime, host) in [("node", "bun"), ("bun", "node"), ("browser", "node"), ("worker", "bun")] {
+        let root = fixture(&[
+            ("floe.jsonc", &format!(r#"{{"runtime":"{runtime}"}}"#)),
+            ("suite.test.fl", "test \"configured host\" { assert true }"),
+        ]);
+        let output = command(root.path()).args(["--host", host]).output().unwrap();
+        assert!(!output.status.success(), "{}", text(&output));
+        assert!(text(&output).contains("--host is incompatible with configured runtime"), "{}", text(&output));
+    }
 }

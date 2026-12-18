@@ -65,7 +65,8 @@ async function main() {
             assert.match(readFileSync(join(root, out, dir, `file-${file}.ts`), "utf8"), /step/);
           }
         }
-        assert.equal(run(`test_${size}`, ["test", dir]).match(/PASS step: 1 passed/g)?.length, size);
+        // Legacy summaries include the assertion count; native hosts report each case.
+        assert.equal(run(`test_${size}`, ["test", dir]).match(/PASS step(?:: 1 passed)?$/gm)?.length, size);
       }
     }
     const file = join(root, "size-1/file-0.fl");
