@@ -51,22 +51,24 @@ pub(super) fn mapper(
         r#"function floeFrames(error) {{
   const frames = [];
   if (typeof error?.stack !== 'string') return frames;
-const floeMaps = {maps};
-const floeLocations = new Map();
-const floeOriginals = new Map();
-const stackKey = value => {{
-  try {{ const url = new URL(value); return url.protocol === 'file:' ? decodeURIComponent(url.pathname) : url.href; }}
-  catch {{ return value; }}
-}};
-const relativeURL = path => new URL(path.split('/').map(encodeURIComponent).join('/'), import.meta.url).href;
-for (const map of floeMaps) {{
-  floeLocations.set(stackKey(relativeURL(map.generated)), map);
-  floeOriginals.set(stackKey(relativeURL(map.original)), map.source);
-  floeOriginals.set(map.absolute, map.source);
-}}
+  const floeLocations = new Map();
+  const floeOriginals = new Map();
+  const stackKey = value => {{
+    if (/^[A-Za-z]:[\\/]/.test(value)) return value.replaceAll('\\', '/');
+    try {{
+      const url = new URL(value);
+      return url.protocol === 'file:' ? decodeURIComponent(url.pathname).replace(/^\/([A-Za-z]:\/)/, '$1') : url.href;
+    }} catch {{ return value; }}
+  }};
+  const relativeURL = path => new URL(path.split('/').map(encodeURIComponent).join('/'), import.meta.url).href;
+  for (const map of {maps}) {{
+    floeLocations.set(stackKey(relativeURL(map.generated)), map);
+    floeOriginals.set(stackKey(relativeURL(map.original)), map.source);
+    floeOriginals.set(map.absolute, map.source);
+  }}
   for (const line of error.stack.split('\n').slice(1)) {{
     // V8/Bun `at name (url:line:column)` and browser `name@url:line:column`.
-    const match = /(?:\(|@|\bat\s+(?:async\s+)?)([^()]+):(\d+):(\d+)\)?\s*$/.exec(line);
+    const match = /(?:\(|@|\bat\s+(?:async\s+)?)((?:file:|https?:|\/|[A-Za-z]:[\\/]).*):(\d+):(\d+)\)?\s*$/.exec(line);
     if (!match) continue;
     const key = stackKey(match[1]);
     const row = Number(match[2]) - 1, column = Number(match[3]) - 1;

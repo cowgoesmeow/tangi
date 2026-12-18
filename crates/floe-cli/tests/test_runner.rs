@@ -1635,12 +1635,12 @@ fn nested_floe_failure_reports_the_throw_expression_on_native_hosts() {
 fn stack_fixture() -> tempfile::TempDir {
     fixture(&[
         (
-            "nested/crash.fl",
+            "nested/(helpers)/crash.fl",
             "export let crash() -> number = {\n    unreachable\n}\n",
         ),
         (
             "nested/caller.fl",
-            "import { crash } from \"./crash\"\nexport let call() -> number = { crash() }\n",
+            "import { crash } from \"./(helpers)/crash\"\nexport let call() -> number = { crash() }\n",
         ),
         (
             "nested/unicode name.fl",
@@ -1659,7 +1659,7 @@ fn assert_mapped_failure(output: &Output) {
     let error = report["cases"][0]["error"]
         .as_str()
         .unwrap_or_else(|| panic!("missing failure: {}", text(output)));
-    assert!(error.contains("nested/crash.fl:2:5"), "{error}");
+    assert!(error.contains("nested/(helpers)/crash.fl:2:5"), "{error}");
     assert!(!error.contains("crash.js:"), "{error}");
     let unicode = "export let crashUnicode() -> number = { /* 𐐀 */ ";
     let column = unicode.encode_utf16().count() + 1;
