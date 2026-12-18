@@ -251,7 +251,7 @@ impl TimingFormat {
             Self::Json => {
                 let phases_ms: std::collections::BTreeMap<_, _> = phases.into_iter().collect();
                 eprintln!(
-                    "{}",
+                    "\n{}",
                     serde_json::json!({ "command": command, "success": success, "total_ms": total_ms, "phases_ms": phases_ms })
                 );
             }

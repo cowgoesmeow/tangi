@@ -46,4 +46,27 @@ fn measurements_follow_actual_work_without_polluting_artifacts() {
     let (_, invalid) = profile(&["build", "main.fl", "--timings=json"], false);
     assert!(invalid["parse"].as_f64().unwrap() > 0.0);
     assert_eq!(invalid["emit"], 0.0);
+
+    std::fs::write(root.path().join("main.fl"), "test \"host\" { assert true }").unwrap();
+    let config = root.path().join("floe.jsonc");
+    std::fs::write(&config, r#"{"environments":{"a":{"runtime":"node","include":["main.fl"]},"b":{"runtime":"bun","include":["main.fl"]}}}"#).unwrap();
+    let (_, ambiguous) = profile(&["check", "main.fl", "--timings=json"], false);
+    assert!(ambiguous["check"].as_f64().unwrap() > 0.0);
+    std::fs::write(config, r#"{"runtime":"worker"}"#).unwrap();
+    std::fs::write(
+        root.path().join("host.mjs"),
+        "process.stderr.write('unterminated'); process.exitCode = 1;",
+    )
+    .unwrap();
+    let (_, rejected) = profile(
+        &[
+            "test",
+            "main.fl",
+            "--browser-harness",
+            "host.mjs",
+            "--timings=json",
+        ],
+        false,
+    );
+    assert!(rejected["host"].as_f64().unwrap() > 0.0);
 }

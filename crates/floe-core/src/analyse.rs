@@ -89,6 +89,7 @@ pub fn analyse_parsed(
     program: crate::parser::ast::Program,
     inputs: ModuleInputs,
 ) -> AnalysedModule {
+    let _check = crate::timings::CHECK.start();
     let mut checker = Checker::from_context(
         inputs.resolved_imports.clone(),
         inputs.externs.dts_imports,

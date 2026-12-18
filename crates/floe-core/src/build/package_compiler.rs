@@ -501,7 +501,6 @@ impl PackageCompiler {
             ));
         }
         drop(resolve);
-        let _check = crate::timings::CHECK.start();
         let mut analysed = analyse::analyse_parsed(
             program,
             ModuleInputs {
