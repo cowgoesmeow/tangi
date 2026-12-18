@@ -60,6 +60,13 @@ Run `floe doctor --package` **after building** a typed ESM library. This separat
 
 The temporary consumer uses Node's ESM resolver and a strict NodeNext TypeScript check. Only installed runtime, optional and peer dependencies are linked, not development dependencies. Missing files, unresolved declaration references, broken literal imports and stale helper mappings fail the check. It checks the files already on disk, not whether they match your latest source. Computed imports and runtime behavior still need consumer tests.
 
+### `floe config helpers`
+
+`floe config helpers --dry-run` previews opt-in JS helper setup; omit `--dry-run`
+to enable `floe.emitHelpers` and add a separate `./helpers` export to an existing
+ESM package API. See [generated interop helpers](/docs/reference/configuration/#generated-interop-helpers).
+Doctor warns about stale helper mappings; build and watch never edit package.json.
+
 ### `floe build`
 
 Compile `.fl` files to TypeScript.

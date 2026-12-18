@@ -21,12 +21,19 @@ pub(super) enum ConfigCommand {
     Validate,
     /// Show all resolved runtime environments
     Show,
+    /// Enable generated interop helpers and their separate package export
+    Helpers {
+        /// Preview the manifest edit without writing
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 impl ConfigCommand {
     pub(super) fn run(self) -> Result<()> {
         match self {
             Self::Init { jsonc, runtime } => init(jsonc, &runtime),
+            Self::Helpers { dry_run } => crate::helpers::setup(dry_run),
             Self::Validate => {
                 let config = active_config()?;
                 println!("Valid configuration: {}", config.path.display());

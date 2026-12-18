@@ -2,6 +2,7 @@ mod build_cache;
 mod doctor;
 mod emit;
 mod env;
+mod helpers;
 mod project;
 mod publish;
 mod scaffold;
