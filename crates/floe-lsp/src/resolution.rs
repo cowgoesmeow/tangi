@@ -38,9 +38,12 @@ pub(super) fn resolve_relative_import_with(
     }
     let base = source_dir.join(specifier);
     let substitutions: &[&str] = match base.extension().and_then(|extension| extension.to_str()) {
-        Some("js" | "jsx") => &["ts", "tsx", "d.ts"],
-        Some("mjs") => &["mts", "d.mts"],
-        Some("cjs") => &["cts", "d.cts"],
+        // A runtime specifier may target TypeScript, but a declaration
+        // beside an actual implementation must not redirect a file move.
+        Some("js") => &["ts", "tsx", "js", "d.ts"],
+        Some("jsx") => &["ts", "tsx", "jsx", "d.ts"],
+        Some("mjs") => &["mts", "mjs", "d.mts"],
+        Some("cjs") => &["cts", "cjs", "d.cts"],
         _ => &[],
     };
     for extension in substitutions {
@@ -49,10 +52,13 @@ pub(super) fn resolve_relative_import_with(
             return Some(candidate);
         }
     }
+    if !substitutions.is_empty() {
+        return None;
+    }
     if base.extension().is_some_and(|extension| {
         matches!(
             extension.to_str(),
-            Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" | "json")
+            Some("ts" | "tsx" | "mts" | "cts" | "json")
         )
     }) {
         return exists(&base).then_some(base);
@@ -60,9 +66,11 @@ pub(super) fn resolve_relative_import_with(
     for suffix in [
         ".ts",
         ".tsx",
-        ".d.ts",
         "/index.ts",
         "/index.tsx",
+        ".js",
+        "/index.js",
+        ".d.ts",
         "/index.d.ts",
     ] {
         let path = PathBuf::from(format!("{}{suffix}", base.display()));

@@ -246,3 +246,21 @@ def test_directory_move_protects_stationary_foreign_target_from_floe_shadowing(
     ]}))
     assert apply_edits(source, edits_for(response, main.as_uri())) == source.replace('"./dep"', '"./dep.ts"')
     assert main.read_text() == source
+
+
+@pytest.mark.parametrize("moved_name", ["value.js", "value.d.ts"])
+def test_move_tracks_runtime_module_not_adjacent_declaration(lsp, tmp_path, moved_name):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "value.js").write_text("export const value = 42;\n")
+    (tmp_path / "value.d.ts").write_text("export declare const value: number;\n")
+    main = tmp_path / "main.fl"
+    source = 'import trusted { value } from "./value.js"\nlet result: number = value\n'
+    main.write_text(source)
+    open_and_diagnose(lsp, main.as_uri(), source)
+    response = lsp.wait_response(lsp.send("workspace/willRenameFiles", {"files": [
+        {"oldUri": (tmp_path / moved_name).as_uri(), "newUri": (tmp_path / "sub" / moved_name).as_uri()}
+    ]}))
+    if moved_name == "value.d.ts":
+        assert response["result"] is None
+    else:
+        assert apply_edits(source, edits_for(response, main.as_uri())) == source.replace("./value.js", "./sub/value.js")
