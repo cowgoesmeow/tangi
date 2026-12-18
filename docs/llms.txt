@@ -4,6 +4,19 @@
 
 Floe is a programming language that compiles to TypeScript. It targets TypeScript/React developers who want stronger guarantees. The syntax is familiar but stricter: no null, no any, no classes, no exceptions. Output is clean, readable .ts/.tsx files with zero runtime dependencies.
 
+## Public API migration checks
+
+`floe api snapshot --output public-api.json` captures TypeScript or Floe package
+exports as generated declarations. After migration, `floe api check public-api.json`
+fails on removed exports, newly required inputs and incompatible returns; compatible
+additions and formatting changes pass. Diagnostics show paths and before/after types.
+Use `--package dir` or explicit `--entry .=src/index.ts --entry ./sub=src/sub.fl`.
+Wildcard exports require explicit entries. Node and consumer-installed TypeScript
+are required; nothing is installed and application JavaScript is never executed.
+Checks use strict TypeScript assignability with exact optional properties; public
+type-only exports are checked in both directions. Runtime behavior is not checked.
+Pin TypeScript and dependency versions in CI. Only snapshot writes its chosen file.
+
 ## Core Syntax
 
 ```floe
