@@ -1,7 +1,7 @@
 // Local staged adoption benchmark: real conversion, declarations and runtime; no speed thresholds.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -88,6 +88,8 @@ try {
   write("package.json", '{"private":true,"type":"module"}');
   write("tsconfig.json", JSON.stringify({ compilerOptions: { strict: true, target: "ES2022", module: "NodeNext", moduleResolution: "NodeNext", types: [] } }));
   mkdirSync(join(root, "src"));
+  mkdirSync(join(root, "original"));
+  for (const name of modules) write(`original/${name}.ts`, sources[name]);
   let baseline = "";
   for (let count = 0; count <= modules.length; count++) {
     const migrated = modules.slice(0, count);
@@ -95,17 +97,16 @@ try {
     const start = performance.now();
     const measure = (key: string, action: () => void) => { const before = performance.now(); action(); stage[key + "_ms"] = performance.now() - before; };
     rmSync(join(root, "lib"), { recursive: true, force: true });
-    for (const name of modules) {
-      // Earlier Floe modules survive while original TS sources remain available for API checks.
-      write(`src/${name}.ts`, sources[name]);
-    }
+    // Keep conversion inputs unambiguous. Only the active implementations live under src/.
     measure("migration", () => {
-      if (count) floe("migrate", `src/${modules[count - 1]}.ts`);
+      if (!count) return;
+      const name = modules[count - 1];
+      floe("migrate", `original/${name}.ts`);
+      renameSync(join(root, `original/${name}.fl`), join(root, `src/${name}.fl`));
+      rmSync(join(root, `src/${name}.ts`));
     });
     // Redirect only after conversion/API validation against each untouched TS original.
     for (const name of migrated) {
-      // Neither compiler may fall back to the original implementation.
-      rmSync(join(root, `src/${name}.ts`));
       const file = `src/${name}.fl`;
       let text = readFileSync(join(root, file), "utf8");
       for (const dependency of migrated) text = text.replaceAll(`"./${dependency}.js"`, `"./${dependency}.fl"`);
