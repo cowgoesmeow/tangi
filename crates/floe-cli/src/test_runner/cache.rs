@@ -21,7 +21,7 @@ pub(super) fn closed_program(program: &Program) -> bool {
     !program
         .items
         .iter()
-        .any(|item| matches!(item.kind, ItemKind::Import(_)))
+        .any(|item| matches!(item.kind, ItemKind::Import(_) | ItemKind::ReExport(_)))
 }
 
 pub(super) struct Cache {
