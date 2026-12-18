@@ -170,8 +170,11 @@ enum Command {
     /// Explain package settings and check integrations and imports without writing
     Doctor {
         /// Verify the built package as an isolated Node and TypeScript consumer
-        #[arg(long)]
+        #[arg(long, conflicts_with = "editors")]
         package: bool,
+        /// Inspect editor compatibility without changing configuration
+        #[arg(long)]
+        editors: bool,
     },
     /// Create, validate or inspect runtime configuration
     #[command(subcommand)]
@@ -244,8 +247,15 @@ fn main() -> Result<()> {
                 cmd_check(&project, None, true)
             }
         }
-        Command::Doctor { package: true } => doctor::package(),
-        Command::Doctor { package: false } => doctor::run(),
+        Command::Doctor { package, editors } => {
+            if package {
+                doctor::package()
+            } else if editors {
+                doctor::editors()
+            } else {
+                doctor::run()
+            }
+        }
         Command::Config(command) => command.run(),
         Command::Env { path } => env::run(path.as_deref()),
         Command::Test {

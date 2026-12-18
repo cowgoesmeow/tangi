@@ -158,3 +158,52 @@ fn integrations(root: &Path, manifest: &Value) {
         }
     }
 }
+
+/// Probe a clean Neovim process. The live editor's LSP state is deliberately
+/// reported as unknown rather than confused with this process's empty clients.
+pub(super) fn editors() -> Result<()> {
+    println!("CLI: compatible (version {})", env!("CARGO_PKG_VERSION"));
+    let script = format!(
+        "local ok, err = pcall(function() local c = (function()\n{}\nend)(); for _, line in ipairs(c.report('{}', true)) do print(line) end end); if not ok then print(err); vim.cmd('cquit 1') end",
+        include_str!("../../../editors/neovim/lua/floe/compat.lua"),
+        env!("CARGO_PKG_VERSION")
+    );
+    let output = std::process::Command::new("nvim")
+        .args(["--headless", "-u", "NONE", "-i", "NONE", "-n", "-c"])
+        .arg(format!("lua {script}"))
+        .args(["-c", "qa!"])
+        .output();
+    match output {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            println!("Neovim: absent (version unknown)");
+            println!("Neovim plugin: unknown (version unknown)");
+            println!("Loaded parser: unknown (version unknown)");
+        }
+        Err(error) => return Err(error).context("cannot inspect Neovim"),
+        Ok(output) => {
+            let version = std::process::Command::new("nvim")
+                .arg("--version")
+                .output()?;
+            println!(
+                "Neovim: {}",
+                String::from_utf8_lossy(&version.stdout)
+                    .lines()
+                    .next()
+                    .unwrap_or("unknown")
+            );
+            print!("{}", String::from_utf8_lossy(&output.stdout));
+            print!("{}", String::from_utf8_lossy(&output.stderr));
+            anyhow::ensure!(output.status.success(), "Neovim editor probe failed");
+        }
+    }
+    println!(
+        "Running editor LSP: unknown (version unknown); use :checkhealth floe in the running session"
+    );
+    println!(
+        "Clean runtime probe only; config-managed plugins may not be visible. No configuration loaded or changed."
+    );
+    println!(
+        "Update explicitly with :FloeUpdateParser, then restart Neovim and run :checkhealth floe."
+    );
+    Ok(())
+}
