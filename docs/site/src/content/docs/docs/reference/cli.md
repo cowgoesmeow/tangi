@@ -81,6 +81,7 @@ Nullable returns cannot silently widen and must pass declaration comparison. Cal
 initializers and forward function references are rejected to preserve TypeScript hoisting.
 Bindings that collide with Floe builtins also require manual migration.
 Review the preview and run the same consumer tests before switching callers to the migrated module.
+While both files exist, use an explicit import such as `import { lookup } from "./users.fl"` in the consumer. An extensionless import is ambiguous for deployment. Test the original and the replacement separately: a single JavaScript build cannot emit both to `users.js`.
 
 
 ### `floe doctor`

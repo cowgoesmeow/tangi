@@ -156,6 +156,22 @@ impl SourceGraph {
     }
 }
 
+// A retained migration original is harmless until both implementations
+// are selected for the same output in a single graph.
+fn reserve_output(outputs: &mut BTreeSet<PathBuf>, rel: &Path) -> Result<()> {
+    if matches!(
+        rel.extension().and_then(|ext| ext.to_str()),
+        Some("fl" | "ts" | "tsx" | "js")
+    ) {
+        ensure!(
+            outputs.insert(rel.with_extension("js")),
+            "multiple modules emit {}",
+            rel.with_extension("js").display()
+        );
+    }
+    Ok(())
+}
+
 fn source_graph(
     cwd: &Path,
     inputs: Vec<CompiledFile>,
@@ -184,6 +200,7 @@ fn source_graph(
         pending.insert(source);
     }
     if let Some(requests) = traverse {
+        let mut outputs = BTreeSet::new();
         while let Some(file) = pending.pop_first() {
             if !visited.insert(file.clone()) {
                 continue;
@@ -197,13 +214,9 @@ fn source_graph(
                 );
             }
             output_path(rel, prefix)?;
+            reserve_output(&mut outputs, rel)?;
             let path = if file.extension().is_some_and(|ext| ext == "fl") {
                 let mut path = rel.with_extension("ts");
-                ensure!(
-                    !cwd.join(&path).exists() && !file.with_extension("tsx").exists(),
-                    "ambiguous Floe/TS module {}",
-                    file.display()
-                );
                 if sources.contains_key(&rel.with_extension("tsx")) {
                     path.set_extension("tsx");
                 }
@@ -680,24 +693,21 @@ pub(super) fn deployment_target(
     if !name.starts_with("./") && !name.starts_with("../") {
         return Ok(None);
     }
-    if name.ends_with(".mjs") || name.ends_with(".cjs") {
-        let target = file
-            .parent()
-            .context("missing module directory")?
-            .join(name);
+    let base = file.parent().context("missing module directory")?;
+    let explicit = [".fl", ".ts", ".tsx"]
+        .iter()
+        .find_map(|ext| name.strip_suffix(ext));
+    if explicit.is_some() || name.ends_with(".mjs") || name.ends_with(".cjs") {
+        let target = base.join(name);
         ensure!(
             target.is_file(),
             "{}: unresolved relative module {name}",
             file.display()
         );
         pending.insert(target.canonicalize()?);
-        return Ok(None);
+        return Ok(explicit.map(|stem| format!("{stem}.js")));
     }
-    let stem = [".fl", ".tsx", ".ts", ".js", ".mjs", ".cjs"]
-        .iter()
-        .find_map(|ext| name.strip_suffix(ext))
-        .unwrap_or(name);
-    let base = file.parent().context("missing module directory")?;
+    let stem = name.strip_suffix(".js").unwrap_or(name);
     let mut found = None;
     for suffix in ["", "/index"] {
         for ext in ["fl", "ts", "tsx"] {
