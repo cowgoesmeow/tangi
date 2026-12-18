@@ -149,6 +149,43 @@ fn repeated_js_build_rechecks_compact_reference_directives() {
 }
 
 #[test]
+fn repeated_mixed_build_observes_installed_library_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(
+        root,
+        "src/main.fl",
+        "import { value } from \"./peer\"\nexport let answer() -> number = { value() }\n",
+    );
+    put(
+        root,
+        "src/peer.ts",
+        "export function value(): number { return 1; }\nexport const extra = flavour();\n",
+    );
+    let lib = root.join("node_modules/typescript/lib");
+    fs::create_dir_all(&lib).unwrap();
+    let installed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/lib");
+    for entry in fs::read_dir(installed).unwrap() {
+        let file = entry.unwrap();
+        if file.file_name().to_string_lossy().ends_with(".d.ts") {
+            fs::copy(file.path(), lib.join(file.file_name())).unwrap();
+        }
+    }
+    let es5 = lib.join("lib.es5.d.ts");
+    let original = fs::read_to_string(&es5).unwrap();
+    for ty in ["number", "string"] {
+        fs::write(
+            &es5,
+            format!("{original}\ndeclare function flavour(): {ty};\n"),
+        )
+        .unwrap();
+        success(root, &["build", "src", "--emit", "js", "--out-dir", "dist"]);
+        let output = fs::read_to_string(root.join("dist/peer.d.ts")).unwrap();
+        assert!(output.contains(&format!("extra: {ty}")), "{output}");
+    }
+}
+
+#[test]
 fn repeated_mixed_builds_follow_transitive_peers_and_resolution_changes() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

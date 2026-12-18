@@ -29,6 +29,7 @@ fn directory_analysis_uses_typescript_resolution_for_ordering_and_cycles() {
         "import { value } from '@local/service';",
         "const dependency = require('./z.service');",
         "const dependency = require('@local/service');",
+        "const load = () => import(`./z.service`);",
     ] {
         let root = fixture(declaration);
         let dir = root.path();
