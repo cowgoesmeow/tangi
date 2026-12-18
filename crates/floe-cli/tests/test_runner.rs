@@ -100,6 +100,30 @@ fn coverage_separates_packages_and_does_not_capture_function_parameters() {
 }
 
 #[test]
+fn warmed_suite_loads_changed_javascript_reexports() {
+    let root = fixture(&[
+        ("peer.js", "export const value = 1;"),
+        (
+            "suite.fl",
+            "export { value } from \"./peer.js\"\ntest \"runs\" { assert true }",
+        ),
+    ]);
+    let first = command(root.path()).output().unwrap();
+    assert!(first.status.success(), "{}", text(&first));
+    assert!(text(&first).contains("PASS runs"));
+    fs::write(
+        root.path().join("peer.js"),
+        "export const value = 2; throw new Error('changed peer');",
+    )
+    .unwrap();
+    for args in [vec![], vec!["--coverage"]] {
+        let output = command(root.path()).args(args).output().unwrap();
+        assert!(!output.status.success(), "{}", text(&output));
+        assert!(text(&output).contains("changed peer"), "{}", text(&output));
+    }
+}
+
+#[test]
 fn warmed_native_artifacts_never_hide_or_leak_coverage() {
     let root = fixture(&[(
         "local.fl",
