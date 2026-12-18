@@ -4,8 +4,16 @@ from __future__ import annotations
 
 import pytest
 
-from .conftest import URI, at, open_doc
+from .conftest import LspClient, URI, at, open_doc
 from . import fixtures as F
+
+
+@pytest.fixture
+def lsp(request):
+    client = LspClient(request.config.getoption("--floe-bin"))
+    client.initialize()
+    yield client
+    client.shutdown()
 
 
 @pytest.fixture(autouse=True)

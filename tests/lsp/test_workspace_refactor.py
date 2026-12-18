@@ -1,15 +1,7 @@
 """Workspace refactors preserve unopened files and import semantics."""
 import pytest
 from .conftest import LspClient, at, open_and_diagnose
-from .test_rename import apply_edits, edits_for
-
-
-@pytest.fixture
-def lsp(request):
-    client = LspClient(request.config.getoption("--floe-bin"))
-    client.initialize()
-    yield client
-    client.shutdown()
+from .test_rename import apply_edits, edits_for, lsp
 
 
 def test_rename_updates_closed_importer_and_rejects_capture(lsp, tmp_path):
