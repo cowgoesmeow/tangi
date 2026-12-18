@@ -13,6 +13,27 @@ use super::generator::{THROW_NOT_IMPLEMENTED, THROW_UNREACHABLE, TypeScriptGener
 impl<'a> TypeScriptGenerator<'a> {
     // ── Expressions ──────────────────────────────────────────────
 
+    pub(super) fn binary(
+        &mut self,
+        op: BinOp,
+        left: &TypedExpr,
+        right: &TypedExpr,
+        a: Document,
+        b: Document,
+    ) -> Document {
+        match op {
+            BinOp::Eq | BinOp::NotEq => {
+                let ty = if right.ty.is_option() {
+                    &right.ty
+                } else {
+                    &left.ty
+                };
+                self.equality(op, a, b, ty)
+            }
+            _ => pretty::concat([a, pretty::str(format!(" {} ", binop_str(op))), b]),
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::cognitive_complexity)]
     pub(super) fn emit_expr(&mut self, expr: &TypedExpr) -> Document {
@@ -25,23 +46,11 @@ impl<'a> TypeScriptGenerator<'a> {
             ExprKind::Identifier(name) => self.emit_identifier(name, &expr.ty, expr.id),
             ExprKind::Placeholder => pretty::str("_"),
 
-            ExprKind::Binary { left, op, right } => match op {
-                BinOp::Eq | BinOp::NotEq => {
-                    let ty = if right.ty.is_option() {
-                        &right.ty
-                    } else {
-                        &left.ty
-                    };
-                    let a = self.emit_expr(left);
-                    let b = self.emit_expr(right);
-                    self.equality(*op, a, b, ty)
-                }
-                _ => pretty::concat([
-                    self.emit_expr(left),
-                    pretty::str(format!(" {} ", binop_str(*op))),
-                    self.emit_expr(right),
-                ]),
-            },
+            ExprKind::Binary { left, op, right } => {
+                let a = self.emit_expr(left);
+                let b = self.emit_expr(right);
+                self.binary(*op, left, right, a, b)
+            }
 
             ExprKind::Unary { op, operand } => {
                 pretty::concat([pretty::str(unaryop_str(*op)), self.emit_expr(operand)])
@@ -101,6 +110,27 @@ impl<'a> TypeScriptGenerator<'a> {
                 pretty::concat(docs)
             }
 
+            ExprKind::If {
+                branches,
+                otherwise,
+            } => {
+                let mut docs = vec![pretty::str("(")];
+                for branch in branches {
+                    let condition = self.emit_expr(&branch.condition);
+                    // A match may itself emit a bare ternary, which associates right.
+                    if matches!(branch.condition.kind, ExprKind::Match { .. }) {
+                        docs.extend([pretty::str("("), condition, pretty::str(")")]);
+                    } else {
+                        docs.push(condition);
+                    }
+                    docs.push(pretty::str(" ? "));
+                    docs.push(self.emit_if_body(&branch.body));
+                    docs.push(pretty::str(" : "));
+                }
+                docs.push(self.emit_if_body(otherwise));
+                docs.push(pretty::str(")"));
+                pretty::concat(docs)
+            }
             ExprKind::Match { subject, arms } => self.emit_match(subject, arms),
 
             ExprKind::Parse { type_arg, value } => self.emit_parse(type_arg, value, expr.id),

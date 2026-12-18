@@ -13,6 +13,10 @@ verify() {
     return 2
   fi
   node_modules/.bin/tsc --version
+  if [[ -z "${FLOE_PLAYWRIGHT_PROJECT:-}" ]]; then
+    echo "Set FLOE_PLAYWRIGHT_PROJECT to an absolute project path with @playwright/test and Chromium installed (bunx playwright install chromium)." >&2
+    return 2
+  fi
 
   # Select each required suite independently: an empty suite cannot be hidden
   # by a successful test from another binary.
@@ -29,6 +33,7 @@ verify() {
   echo 'Checking generated example bodies with strict TypeScript.'
   cargo build --locked --profile ci -p floe
   scripts/typecheck-emitted.sh "$CARGO_TARGET_DIR/ci/floe"
+  bash scripts/verify-editors.sh "$CARGO_TARGET_DIR/ci/floe"
   for app in hono-api stream-chat; do
     (cd "examples/$app" && PATH="$CARGO_TARGET_DIR/ci:$PATH" bun run test)
   done

@@ -71,7 +71,11 @@ fn global_input(path: &Path) -> bool {
 pub(super) enum Mode {
     Check,
     Build,
-    Test { filter: Option<String>, jobs: usize },
+    Test {
+        filter: Option<String>,
+        jobs: usize,
+        options: crate::test_runner::Options,
+    },
 }
 
 pub(super) struct Inputs {
@@ -92,6 +96,7 @@ struct SavedModule {
     output: Option<floe_core::build::CompiledFile>,
     emitted: bool,
     complete: bool,
+    selected_test: bool,
 }
 
 impl Revision {
@@ -156,6 +161,7 @@ impl Revision {
                 output,
                 emitted: false,
                 complete,
+                selected_test: false,
             },
         );
     }
@@ -216,6 +222,24 @@ impl Inputs {
         self.revision.save(file, dependencies, output);
     }
 
+    pub(super) fn selected_test_suite(&self, file: &Path) -> bool {
+        self.revision
+            .fresh(file)
+            .is_some_and(|saved| saved.selected_test)
+    }
+
+    pub(super) fn remember_test_suite(
+        &mut self,
+        file: &Path,
+        dependencies: impl IntoIterator<Item = PathBuf>,
+    ) {
+        self.revision.save(file, dependencies, None);
+        let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
+        if let Some(saved) = self.revision.modules.get_mut(&file) {
+            saved.selected_test = true;
+        }
+    }
+
     pub(super) fn retain(&mut self, files: &[PathBuf]) {
         let files: BTreeSet<_> = files
             .iter()
@@ -270,11 +294,21 @@ impl Inputs {
     }
 }
 
+fn watch_source(settings: &Project, mode: &Mode) -> Result<PathBuf> {
+    if settings.implicit
+        && !settings.source.exists()
+        && matches!(mode, Mode::Test { .. } | Mode::Check)
+    {
+        Ok(settings.root.canonicalize()?)
+    } else {
+        settings
+            .source
+            .canonicalize()
+            .with_context(|| settings.source.display().to_string())
+    }
+}
 pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
-    let source = settings
-        .source
-        .canonicalize()
-        .with_context(|| settings.source.display().to_string())?;
+    let source = watch_source(settings, mode)?;
     let project = if settings.implicit {
         settings.root.clone()
     } else if source.starts_with(&settings.root) {
@@ -398,10 +432,15 @@ fn rebuild(
             generated.extend(publish::generated_paths(output)?);
         }
         ("build", result)
-    } else if let Mode::Test { filter, jobs } = mode {
+    } else if let Mode::Test {
+        filter,
+        jobs,
+        options,
+    } = mode
+    {
         (
             "test",
-            crate::test_runner::run(settings, Some(inputs), filter.as_deref(), *jobs),
+            crate::test_runner::run(settings, Some(inputs), filter.as_deref(), *jobs, options),
         )
     } else {
         ("check", cmd_check(settings, Some(inputs), false))

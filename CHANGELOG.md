@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-### Private fork candidate `0.7.0-privfloe.1`
+### Private fork candidate `0.8.0-privfloe.1`
+
+- Use `floe api snapshot` before replacing a TypeScript module and `floe api check` after building its replacement. `floe migrate src/users.ts --dry-run` previews supported conversions. Writing a candidate leaves the original intact and refuses to overwrite an existing `.fl` file.
+- `floe config helpers` sets up optional Result, Option and tagged-union helpers at the package's `./helpers` export. They stay out of the main entry. `floe doctor --package` checks the packed artifact from isolated TypeScript and Node consumers.
+- `floe test` discovers separate `.test.fl` modules as well as inline tests. Run shared suites on configured Bun, Node, browser and worker hosts. Use `--environment` to narrow execution or `--emit-only` to generate entries for a project harness without running them.
+- `if … else if … else` chains now check each branch directly, with diagnostics at the offending branch. Conditions still run in order and stop at the first match.
+- `floe doctor --editors` and Neovim health checks identify incompatible parser and tooling versions. Use `:FloeUpdateParser` to explicitly update supported installations.
+
+### Private fork release `0.7.0-privfloe.1`
 
 - Large modules compile faster. Repeated builds of self-contained Floe modules can reuse verified output while still checking the source and reporting warnings.
 - Watch follows local TypeScript, TSX and Floe imports to refresh affected modules without re-emitting independent ones.

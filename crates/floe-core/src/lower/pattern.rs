@@ -34,7 +34,6 @@ impl Lowerer<'_> {
         }
 
         Some(MatchArm {
-            conditional: false,
             pattern: pattern?,
             guard,
             body: body?,

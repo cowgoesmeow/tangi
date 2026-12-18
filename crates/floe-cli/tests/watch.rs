@@ -619,3 +619,33 @@ fn cached_build_and_check_modules_repeat_their_warnings() {
         assert!(repeated[initial.len()..].contains(&initial), "{repeated}");
     }
 }
+
+#[test]
+fn opt_in_helpers_survive_watch_edits_and_clean_up_after_opt_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(root.join("src/index.fl"), SOURCE).unwrap();
+    let manifest =
+        r#"{"type":"module","floe":{"emit":"js","outDir":"generated","emitHelpers":true}}"#;
+    std::fs::write(root.join("package.json"), manifest).unwrap();
+    let watch = Watch::with_args(root, &["watch"]);
+    let helper = root.join("generated/floe-helpers.js");
+    let declaration = root.join("generated/floe-helpers.d.ts");
+    assert!(helper.exists() && declaration.exists());
+    let modified = std::fs::metadata(&helper).unwrap().modified().unwrap();
+    std::fs::write(root.join("src/index.fl"), EDITED).unwrap();
+    watch.rebuilt();
+    assert_eq!(
+        modified,
+        std::fs::metadata(&helper).unwrap().modified().unwrap()
+    );
+    std::fs::write(
+        root.join("package.json"),
+        manifest.replace("\"emitHelpers\":true", "\"emitHelpers\":false"),
+    )
+    .unwrap();
+    watch.rebuilt();
+    assert!(!helper.exists() && !declaration.exists());
+    assert!(root.join("generated/index.js").exists());
+}

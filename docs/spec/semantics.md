@@ -64,6 +64,18 @@ Pin the compiler and dependencies, rebuild producers and consumers together, and
 
 ## Executable evidence
 
+The full gate runs the portable suite in Bun, Node, Chromium and a dedicated worker. Set `FLOE_PLAYWRIGHT_PROJECT` to the absolute path of a project with Playwright, Chromium and the Node and Bun types installed. For a disposable project:
+
+```sh
+export FLOE_PLAYWRIGHT_PROJECT="$(mktemp -d)"
+(
+  cd "$FLOE_PLAYWRIGHT_PROJECT" || exit 1
+  echo '{"private":true}' > package.json
+  bun add --dev @playwright/test @types/node @types/bun
+  PLAYWRIGHT_SKIP_BROWSER_GC=1 bunx playwright install chromium --only-shell
+)
+```
+
 Run `bun install --frozen-lockfile` and `bun run verify`. The [CLI contracts](../../crates/floe-cli/tests/build_interop.rs) use temporary projects, strict official TypeScript and Node. [Values](../../crates/floe-cli/tests/build_interop/values.rs), [effects](../../crates/floe-cli/tests/build_interop/effects.rs) and [semantics](../../crates/floe-cli/tests/build_interop/semantics.rs) enforce the contract on every run. [E4](../../experiments/tsrs-interop/src/corpus.rs) pairs inference, shadowing, partial application, trait ambiguity, nullable calls and pattern cases. [E3](../../experiments/tsrs-interop/fixtures/foreign/probe.ts) demonstrates TS escape hatches, not permission to use them.
 
 Run just the interop contracts with `cargo nextest run --locked --cargo-profile ci -p floe --test build_interop`. A mismatch fails the gate. The [strict generated-body check](../../scripts/typecheck-emitted.sh) also requires zero TypeScript diagnostics in all three examples.

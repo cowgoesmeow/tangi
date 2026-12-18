@@ -11,11 +11,11 @@ Floe is pre-1.0 software. The compiler may have bugs, and the language syntax, c
 Use [mise](https://mise.jdx.dev/getting-started.html) to pin the fork's CLI in your project. Run these commands in the project directory:
 
 ```bash
-mise use github:cowgoesmeow/floe-releases@0.6.0-privfloe.1
+mise use github:cowgoesmeow/floe-releases@0.7.0-privfloe.1
 mise exec -- floe --version
 ```
 
-This example uses a published version and prints `floe 0.6.0-privfloe.1`.
+This example uses a published version and prints `floe 0.7.0-privfloe.1`.
 Commit the resulting `mise.toml`. On another machine run `mise install`.
 Activate mise in your shell or prefix commands with `mise exec --`.
 
@@ -34,7 +34,7 @@ instead of a separate Cargo installation.
 
 ### Prerequisites
 
-- [Bun](https://bun.sh/) for package management and `floe test` (the workspace pins 1.4.5)
+- [Bun](https://bun.sh/) for workspace package management and Bun/portable-default tests (the workspace pins 1.4.5). Node-profile tests require Node, not Bun; browser/worker tests use the project's Playwright harness.
 - [Node.js](https://nodejs.org/) 22+ for the Node toolchain
 - [Rust](https://rustup.rs/) 1.100.1 (pinned for source builds)
 

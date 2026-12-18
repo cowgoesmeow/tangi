@@ -181,7 +181,7 @@ impl Project {
         self.emit_batch(sources, javascript, None)
     }
 
-    fn emit_batch(
+    pub fn emit_batch(
         &self,
         sources: &BTreeMap<PathBuf, impl AsRef<str>>,
         javascript: bool,

@@ -18,6 +18,14 @@ def _project(lsp, tmp_path, declaration, expression='identity<string>("a", "b")'
     return uri, source, target
 
 
+def test_production_import_cannot_reach_a_suite_through_typescript(lsp, tmp_path):
+    (tmp_path / "secret.test.fl").write_text("export let secret = 42\n")
+    (tmp_path / "bridge.ts").write_text("import './secret.test'; export const value = 42;\n")
+    source = 'import trusted { value } from "./bridge"\nexport let answer = value\n'
+    errors = open_doc(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    assert any("test-only module" in error["message"] for error in errors), errors
+
+
 def test_definition_selects_exact_identifier_not_prefix_or_comment(lsp, tmp_path):
     declaration = ('// export function identity() {}\n'
                    'export function identityExtra() {}\n'

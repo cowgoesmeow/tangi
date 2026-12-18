@@ -1,0 +1,120 @@
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::json;
+
+fn library() -> tempfile::TempDir {
+    // Producer sees the workspace's locked TypeScript and dev-only dequal.
+    let tmp = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("lib")).unwrap();
+    fs::write(root.join("lib/index.js"), "export { n } from './n.js';").unwrap();
+    fs::write(root.join("lib/index.d.ts"), "export { n } from './n.js';").unwrap();
+    fs::write(root.join("lib/n.js"), "export const n = 1;").unwrap();
+    fs::write(root.join("lib/n.d.ts"), "export declare const n: number;").unwrap();
+    fs::write(
+        root.join("lib/help.js"),
+        "throw Error('must not evaluate');",
+    )
+    .unwrap();
+    fs::write(root.join("lib/help.d.ts"), "export {};").unwrap();
+    let package = json!({
+        "name":"@fixture/example", "type":"module", "version":"1.0.0", "files":["lib"],
+        "exports": {
+            ".":{"types":"./lib/index.d.ts","import":"./lib/index.js"},
+            "./support":{"types":"./lib/help.d.ts","import":"./lib/help.js"},
+            "./parts/*":{"types":"./lib/*.d.ts","import":"./lib/*.js"}
+        },
+        "scripts":{"prepack":"exit 1"},
+        "devDependencies":{"dequal":"2.0.3"}
+    });
+    fs::write(root.join("package.json"), package.to_string()).unwrap();
+    tmp
+}
+
+fn verify(root: &Path, success: bool, expected: &str) {
+    let before = fs::read_dir(root).unwrap().count();
+    let result = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root.join("lib"))
+        .args(["doctor", "--package"])
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(result.status.success(), success, "{text}");
+    assert!(text.contains(expected), "{text}");
+    assert_eq!(fs::read_dir(root).unwrap().count(), before);
+}
+
+#[test]
+fn resolves_scoped_exports_without_executing_hooks_or_library_code() {
+    let tmp = library();
+    verify(tmp.path(), true, "@fixture/example/parts/n");
+}
+
+#[test]
+fn missing_subpath_and_private_declaration_import_fail_outside_workspace() {
+    let tmp = library();
+    let root = tmp.path();
+    let path = root.join("package.json");
+    let mut pkg: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    pkg["files"] = json!(["lib/index.*", "lib/n.*"]);
+    fs::write(&path, pkg.to_string()).unwrap();
+    verify(root, false, "@fixture/example/support");
+    pkg["files"] = json!(["lib"]);
+    fs::write(&path, pkg.to_string()).unwrap();
+    fs::write(root.join("lib/help.d.ts"), "export * from './private.js';").unwrap();
+    verify(root, false, "./private.js");
+}
+
+#[test]
+fn catches_dev_only_imports_and_stale_helper_exports() {
+    let tmp = library();
+    let root = tmp.path();
+    fs::write(
+        root.join("lib/n.js"),
+        "export const n = () => import('dequal');",
+    )
+    .unwrap();
+    verify(root, false, "dequal");
+    let path = root.join("package.json");
+    let mut pkg: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    pkg["exports"]["./helpers"] = json!("./lib/floe-helpers.js");
+    fs::write(path, pkg.to_string()).unwrap();
+    verify(root, false, "Stale ./helpers");
+}
+
+#[test]
+fn omitted_wildcard_runtime_and_commonjs_leak_fail() {
+    let tmp = library();
+    let root = tmp.path();
+    fs::write(root.join("lib/other.d.ts"), "export {};").unwrap();
+    verify(root, false, "example/parts/other");
+    let path = root.join("package.json");
+    let mut pkg: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    pkg["exports"]["./parts/*"] = json!("./lib/*.js");
+    fs::write(path, pkg.to_string()).unwrap();
+    verify(root, false, "example/parts/other");
+    fs::write(root.join("lib/other.js"), "import './dep.cjs';").unwrap();
+    fs::write(root.join("lib/dep.cjs"), "require('dequal');").unwrap();
+    verify(root, false, "dequal");
+}
+
+#[test]
+fn rejects_temporary_consumers_inside_the_producer() {
+    let tmp = library();
+    let result = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(tmp.path())
+        .env("TMPDIR", tmp.path())
+        .env("TEMP", tmp.path())
+        .env("TMP", tmp.path())
+        .args(["doctor", "--package"])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("outside the project"));
+}

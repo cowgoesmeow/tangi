@@ -20,7 +20,7 @@ local function register_with_legacy_nvim_treesitter()
 end
 
 local function parser_available()
-  return #vim.api.nvim_get_runtime_file("parser/floe.so", true) > 0
+  return #vim.api.nvim_get_runtime_file("parser/floe.*", true) > 0
 end
 
 local function start_highlighting(bufnr)
@@ -31,8 +31,8 @@ local function start_highlighting(bufnr)
   pcall(vim.treesitter.start, bufnr, "floe")
 end
 
-function M.setup(config)
-  local on_legacy = register_with_legacy_nvim_treesitter()
+function M.setup()
+  register_with_legacy_nvim_treesitter()
 
   vim.api.nvim_create_autocmd("FileType", {
     group = vim.api.nvim_create_augroup("FloeTreesitter", { clear = true }),
@@ -42,20 +42,73 @@ function M.setup(config)
     end,
   })
 
-  if not on_legacy or not config.auto_install_parser or parser_available() then
-    return
-  end
+end
 
-  vim.api.nvim_create_autocmd("FileType", {
-    group = vim.api.nvim_create_augroup("FloeTreesitterInstall", { clear = true }),
-    pattern = "floe",
-    once = true,
-    callback = function()
-      vim.schedule(function()
-        pcall(vim.cmd, "TSInstall floe")
-      end)
-    end,
-  })
+-- Only an explicit user command writes a parser. Never change editor config.
+function M.update()
+  local source = install_info.url
+  local target = vim.fn.stdpath("data") .. "/site/parser/floe.so"
+  if vim.fn.has("win32") == 1 then
+    error("Build src/parser.c as a shared library and install parser/floe.dll on your runtime path")
+  end
+  local directory = vim.fn.fnamemodify(target, ":h")
+  if vim.fn.isdirectory(directory) == 0 then
+    vim.fn.mkdir(directory, "p")
+    -- Refresh Neovim's cache of existing runtime directories on first install.
+    vim.o.runtimepath = vim.o.runtimepath
+  end
+  local candidates = vim.api.nvim_get_runtime_file("parser/floe.*", true)
+  local uv = vim.uv or vim.loop
+  local function canonical(path)
+    return uv.fs_realpath(path) or vim.fn.fnamemodify(path, ":p"):gsub("/$", "")
+  end
+  local destination_runtime = canonical(vim.fn.fnamemodify(target, ":h:h"))
+  local candidate_runtime = candidates[1] and canonical(vim.fn.fnamemodify(candidates[1], ":h:h"))
+  local destination_visible = false
+  for _, runtime in ipairs(vim.api.nvim_list_runtime_paths()) do
+    local directory = canonical(runtime)
+    if directory == destination_runtime then
+      destination_visible = true
+      break
+    end
+    if directory == candidate_runtime then
+      error("Floe parser update blocked by shadowing runtime file: " .. candidates[1]
+        .. ". Remove that parser or reorder runtimepath so " .. target .. " is first, then retry :FloeUpdateParser")
+    end
+  end
+  if not destination_visible then
+    error("Floe parser destination is not on runtimepath: " .. destination_runtime
+      .. ". Add it to runtimepath before retrying :FloeUpdateParser")
+  end
+  local temporary = target .. ".tmp-" .. vim.fn.getpid()
+  local output = vim.fn.system({ "cc", "-shared", "-fPIC", "-I", source .. "/src",
+    "-o", temporary, source .. "/src/parser.c" })
+  if vim.v.shell_error ~= 0 then
+    vim.fn.delete(temporary)
+    error("Floe parser build failed: " .. output)
+  end
+  -- Validate in a fresh process: this editor may already have loaded an old
+  -- grammar. Compilation alone does not establish Neovim ABI compatibility.
+  local validate = string.format(
+    "local ok, err = pcall(function() vim.opt.runtimepath:prepend(%q); "
+      .. "vim.treesitter.language.add('floe', { path = %q }); "
+      .. "local result = require('floe.compat').parser(); "
+      .. "assert(result.status == 'compatible', result.detail) end); "
+      .. "if not ok then print(err); vim.cmd('cquit 1') end",
+    editors .. "/neovim", temporary)
+  local validation = vim.fn.system({ vim.v.progpath, "--headless", "-u", "NONE",
+    "-i", "NONE", "-n", "-c", "lua " .. validate, "-c", "qa!" })
+  if vim.v.shell_error ~= 0 then
+    vim.fn.delete(temporary)
+    error("Floe parser validation failed; existing parser unchanged: " .. validation)
+  end
+  local ok, err = (vim.uv or vim.loop).fs_rename(temporary, target)
+  if not ok then
+    vim.fn.delete(temporary)
+    error("Cannot install Floe parser: " .. tostring(err))
+  end
+  vim.notify("Floe parser updated at " .. target .. "; restart Neovim, then :checkhealth floe")
+  return target
 end
 
 return M

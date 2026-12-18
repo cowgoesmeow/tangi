@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use crate::parser::ast::{
-    ConstBinding, ExprKind, ImportDecl, ImportSpecifier, ItemKind, ObjectDestructureField,
+    BinOp, ConstBinding, ExprKind, ImportDecl, ImportSpecifier, ItemKind, ObjectDestructureField,
     ParamDestructure, ReExportDecl, TestStatement, TypeDef, TypeExprKind, TypeParam,
     TypedConstDecl, TypedForBlock, TypedFunctionDecl, TypedItem, TypedParam, TypedRecordEntry,
     TypedRecordField, TypedRecordSpread, TypedTestBlock, TypedTypeDecl, TypedTypeExpr,
@@ -615,26 +615,42 @@ impl<'a> TypeScriptGenerator<'a> {
         }
 
         let mut inner = Vec::new();
-        inner.push(pretty::line());
-        inner.push(pretty::str(format!(
-            "const __testName = \"{}\";",
-            escape_string(&block.name)
-        )));
-        inner.push(pretty::line());
-        inner.push(pretty::str("let __passed = 0;"));
-        inner.push(pretty::line());
-        inner.push(pretty::str("let __failed = 0;"));
-
         for stmt in &block.body {
             match stmt {
-                TestStatement::Assert(expr, _) => {
+                TestStatement::Assert(expr, span) => {
                     let expr_doc = self.emit_expr(expr);
                     let expr_str = Self::doc_to_string(&expr_doc);
                     let escaped = escape_string(&expr_str);
+                    let message = format!("assertion failed at byte {}: {escaped}", span.start);
+                    let comparison = match &expr.kind {
+                        ExprKind::Binary {
+                            left,
+                            op:
+                                op @ (BinOp::Eq
+                                | BinOp::NotEq
+                                | BinOp::Lt
+                                | BinOp::Gt
+                                | BinOp::LtEq
+                                | BinOp::GtEq),
+                            right,
+                        } => {
+                            let actual = Self::doc_to_string(&self.emit_expr(left));
+                            let expected = Self::doc_to_string(&self.emit_expr(right));
+                            let condition = Self::doc_to_string(&self.binary(
+                                *op,
+                                left,
+                                right,
+                                pretty::str("__floe_actual"),
+                                pretty::str("__floe_expected"),
+                            ));
+                            format!(
+                                "((__floe_actual, __floe_expected) => {{ if (!({condition})) {{ throw Object.assign(new Error(\"{message}\" + \"; actual=\" + String(__floe_actual) + \"; expected=\" + String(__floe_expected)), {{ actual: __floe_actual, expected: __floe_expected }}); }} }})({actual}, {expected});"
+                            )
+                        }
+                        _ => format!("if (!({expr_str})) {{ throw new Error(\"{message}\"); }}"),
+                    };
                     inner.push(pretty::line());
-                    inner.push(pretty::str(format!(
-                        "try {{ if (!({expr_str})) {{ __failed++; console.error(\"  FAIL: {escaped}\"); }} else {{ __passed++; }} }} catch (e) {{ __failed++; console.error(\"  FAIL: {escaped}\", e); }}"
-                    )));
+                    inner.push(pretty::str(comparison));
                 }
                 TestStatement::Let(decl) => {
                     inner.push(pretty::line());
@@ -643,25 +659,26 @@ impl<'a> TypeScriptGenerator<'a> {
                 TestStatement::Expr(expr) => {
                     inner.push(pretty::line());
                     let expr_doc = self.emit_expr(expr);
-                    inner.push(pretty::concat([expr_doc, pretty::str(";")]));
+                    inner.push(pretty::concat([
+                        pretty::str("try { await ("),
+                        expr_doc,
+                        pretty::str(format!(
+                            "); }} catch (cause) {{ throw Object.assign(new Error(String(cause), {{ cause }}), {{ __floe_statement: {} }}); }}",
+                            expr.span.start
+                        )),
+                    ]));
                 }
             }
         }
 
-        inner.push(pretty::line());
-        inner.push(pretty::str("if (__failed > 0) { console.error(`FAIL ${__testName}: ${__passed} passed, ${__failed} failed`); (globalThis as unknown as { process: { exitCode: number } }).process.exitCode = 1; }"));
-        inner.push(pretty::line());
-        inner.push(pretty::str(
-            "else { console.log(`PASS ${__testName}: ${__passed} passed`); }",
-        ));
-
         pretty::concat([
-            pretty::str(format!("// test: {}", escape_string(&block.name))),
-            pretty::str("\n"),
-            pretty::str("(function() {"),
+            pretty::str(format!(
+                "(globalThis as unknown as {{ __floe_register: (name: string, callback: () => Promise<void>) => void }}).__floe_register(\"{}\", async () => {{",
+                escape_string(&block.name)
+            )),
             pretty::nest(2, pretty::concat(inner)),
             pretty::line(),
-            pretty::str("})();"),
+            pretty::str("});"),
         ])
     }
 
@@ -908,6 +925,57 @@ impl<'a> TypeScriptGenerator<'a> {
 
 impl TypeScriptGenerator<'_> {
     /// Emit structured control flow in the enclosing function, never an IIFE.
+    fn emit_fallible_if(
+        &mut self,
+        name: &str,
+        branches: &[(
+            crate::lowering::returns::Plan,
+            crate::lowering::returns::Plan,
+        )],
+        otherwise: &crate::lowering::returns::Plan,
+    ) -> Document {
+        let label = format!("{name}$if");
+        let mut statements = Vec::new();
+        // A selected branch exits the labeled block. Keep the chain flat in
+        // both the return plan and document tree, including condition plans.
+        for (condition, body) in branches {
+            statements.extend([
+                pretty::line(),
+                self.emit_return_plan(condition),
+                pretty::str("if ("),
+                self.emit_if_body(&condition.value),
+                pretty::str(") {"),
+                pretty::nest(
+                    2,
+                    pretty::concat([
+                        pretty::line(),
+                        self.emit_return_plan(body),
+                        pretty::str(format!("{name} = ")),
+                        self.emit_if_body(&body.value),
+                        pretty::str(format!("; break {label};")),
+                    ]),
+                ),
+                pretty::line(),
+                pretty::str("}"),
+            ]);
+        }
+        statements.extend([
+            pretty::line(),
+            self.emit_return_plan(otherwise),
+            pretty::str(format!("{name} = ")),
+            self.emit_if_body(&otherwise.value),
+            pretty::str(";"),
+        ]);
+        pretty::concat([
+            pretty::str(format!("let {name};")),
+            pretty::line(),
+            pretty::str(format!("{label}: {{")),
+            pretty::nest(2, pretty::concat(statements)),
+            pretty::line(),
+            pretty::str("}"),
+        ])
+    }
+
     pub(super) fn emit_return_plan(&mut self, plan: &crate::lowering::returns::Plan) -> Document {
         use crate::lowering::returns::Step;
         let mut docs = Vec::new();
@@ -988,6 +1056,13 @@ impl TypeScriptGenerator<'_> {
                         pretty::line(),
                         pretty::str("}"),
                     ]));
+                }
+                Step::If {
+                    name,
+                    branches,
+                    otherwise,
+                } => {
+                    docs.push(self.emit_fallible_if(name, branches, otherwise));
                 }
                 Step::Match {
                     name,
