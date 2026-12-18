@@ -16,6 +16,7 @@
     "verify:backends": "bun run scripts/verify-backends.ts",
     "verify:performance": "timeout 60s bun run scripts/verify-performance.ts",
     "bench:local": "bun run scripts/performance-baseline.ts",
+    "bench:migration": "bun run scripts/migration-benchmark.ts",
     "build:playground": "bash playground/build.sh",
     "verify:packages": "bun run experiments/tsrs-interop/fixtures/verify.ts",
     "verify:tools": "bun run scripts/verify-tools.ts",

@@ -341,6 +341,12 @@ pub struct Checker {
     /// variables minted for them. Populated at the top of each fn decl
     /// (see `hydrator::Hydrator`) and cleared when the fn scope pops.
     active_type_params: HashMap<String, Type>,
+    /// Stop at nominal back-edges while expanding generic record fields.
+    expanding_types: Vec<String>,
+    /// Shared by a root annotation and all of its generic substitutions.
+    type_resolution_depth: usize,
+    type_resolution_budget: Option<usize>,
+    type_resolution_span: Span,
     /// Tracks `(definition_span, reference_span)` pairs across the whole
     /// program. LSP features (go-to-definition, find-references, rename)
     /// query this side-table instead of re-walking the AST.
@@ -591,6 +597,10 @@ impl Checker {
             imported_root_names: HashSet::new(),
             missing_npm_packages: HashMap::new(),
             active_type_params: HashMap::new(),
+            expanding_types: Vec::new(),
+            type_resolution_depth: 0,
+            type_resolution_budget: Some(4096),
+            type_resolution_span: Span::new(0, 0, 0, 0),
             references: crate::reference::ReferenceTracker::new(),
             local_type_names: HashSet::new(),
             local_trait_names: HashSet::new(),
@@ -863,20 +873,9 @@ impl Checker {
             }
         }
 
-        // Pre-register types, traits, and functions from resolved imports
+        // Pre-register traits from resolved imports.
         self.registering_types = true;
-        // Register foreign (npm) type names first so they're in scope when
-        // resolving fields of imported type declarations
-        for resolved in self.resolved_imports.values() {
-            for name in &resolved.foreign_type_names {
-                self.env.define(name, Type::foreign(name.clone()));
-            }
-        }
         for resolved in self.resolved_imports.values().cloned().collect::<Vec<_>>() {
-            for decl in &resolved.type_decls {
-                // Skip naming checks for imported types (already validated in source)
-                self.register_type_decl(decl, Span::new(0, 0, 0, 0));
-            }
             for decl in &resolved.trait_decls {
                 self.register_trait_decl(decl);
             }
@@ -890,7 +889,32 @@ impl Checker {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect::<Vec<_>>()
         {
+            // Hydrate each signature against its producer's declarations, not
+            // whichever identically named private type another import registered.
+            self.registering_types = true;
+            for name in &resolved.foreign_type_names {
+                self.env.define(name, Type::foreign(name.clone()));
+            }
+            for decl in &resolved.type_decls {
+                self.register_type_decl(decl, Span::new(0, 0, 0, 0));
+            }
+            self.registering_types = false;
+            let mut active_scope = None;
             for func in &resolved.function_decls {
+                if let Some(origin) = resolved.function_type_scopes.get(&func.name)
+                    && active_scope != Some(origin)
+                    && let Some(scope) = resolved.type_scopes.get(origin)
+                {
+                    self.registering_types = true;
+                    for name in &scope.foreign_type_names {
+                        self.env.define(name, Type::foreign(name.clone()));
+                    }
+                    for decl in &scope.type_decls {
+                        self.register_type_decl(decl, Span::new(0, 0, 0, 0));
+                    }
+                    self.registering_types = false;
+                    active_scope = Some(origin);
+                }
                 let previous = std::mem::take(&mut self.active_type_params);
                 let mut hydrator = hydrator::Hydrator::new();
                 let type_params = func

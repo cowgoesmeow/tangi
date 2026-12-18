@@ -93,6 +93,8 @@ struct Revision {
 
 struct SavedModule {
     dependencies: BTreeSet<PathBuf>,
+    signature: Option<String>,
+    dependency_signatures: HashMap<PathBuf, String>,
     output: Option<floe_core::build::CompiledFile>,
     emitted: bool,
     complete: bool,
@@ -100,6 +102,72 @@ struct SavedModule {
 }
 
 impl Revision {
+    fn invalidate_compilation(&mut self, paths: &BTreeSet<PathBuf>, rescan: bool) {
+        // Only roots are independently checked. An external leaf's body may
+        // contain errors, so its importers must still be checked.
+        let unchanged: BTreeSet<_> = paths
+            .iter()
+            .filter(|path| {
+                !global_input(path)
+                    && path.extension().is_some_and(|ext| ext == "fl")
+                    && self.fresh(path).is_some_and(|saved| {
+                        saved.complete
+                            && saved.signature.is_some()
+                            && self.modules.iter().all(|(file, importer)| {
+                                !importer.dependencies.contains(*path)
+                                    || file == *path
+                                    || importer.dependency_signatures.get(*path)
+                                        == saved.signature.as_ref()
+                            })
+                            && std::fs::read_to_string(path)
+                                .ok()
+                                .and_then(|source| floe_core::build::watch_signature(&source))
+                                == saved.signature
+                    })
+            })
+            .cloned()
+            .collect();
+        if rescan
+            || paths.is_empty()
+            || self.modules.values().any(|module| !module.complete)
+            || paths.iter().any(|path| {
+                global_input(path)
+                    || !self
+                        .modules
+                        .values()
+                        .any(|module| module.dependencies.contains(path))
+            })
+        {
+            self.invalidate(paths, rescan);
+            return;
+        }
+        let mut affected: BTreeSet<_> = paths.difference(&unchanged).cloned().collect();
+        loop {
+            let importers: Vec<_> = self
+                .modules
+                .iter()
+                .filter(|(file, module)| {
+                    !affected.contains(*file) && !module.dependencies.is_disjoint(&affected)
+                })
+                .map(|(file, _)| file.clone())
+                .collect();
+            if importers.is_empty() {
+                break;
+            }
+            affected.extend(importers);
+        }
+        self.modules.retain(|file, module| {
+            !paths.contains(file)
+                && module.dependencies.is_disjoint(&affected)
+                // Foreign graphs may expose implementation-sensitive types.
+                && (module.dependencies.is_disjoint(paths)
+                    || !module.dependencies.iter().any(|dependency| {
+                        matches!(dependency.extension().and_then(|ext| ext.to_str()),
+                            Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs"))
+                    }))
+        });
+    }
+
     fn invalidate(&mut self, paths: &BTreeSet<PathBuf>, rescan: bool) {
         // A newly created module may shadow an earlier resolution candidate.
         // Known paths include external transitive dependencies as well as roots.
@@ -155,9 +223,12 @@ impl Revision {
             .collect();
         let complete = crate::emit::watch_dependencies(&mut dependencies).is_ok();
         self.modules.insert(
-            file,
+            file.clone(),
             SavedModule {
                 dependencies,
+                signature: None,
+                // Filled from consumed compiler snapshots, never from disk.
+                dependency_signatures: HashMap::new(),
                 output,
                 emitted: false,
                 complete,
@@ -168,6 +239,24 @@ impl Revision {
 }
 
 impl Inputs {
+    pub(super) fn remember_source(&mut self, file: &Path, source: &str) {
+        let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
+        if let Some(saved) = self.revision.modules.get_mut(&file) {
+            saved.signature = floe_core::build::watch_signature(source);
+        }
+    }
+
+    pub(super) fn remember_dependencies(
+        &mut self,
+        file: &Path,
+        signatures: HashMap<PathBuf, String>,
+    ) {
+        let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
+        if let Some(saved) = self.revision.modules.get_mut(&file) {
+            saved.dependency_signatures = signatures;
+        }
+    }
+
     pub(super) fn artifacts(
         &mut self,
         project: &Project,
@@ -404,7 +493,11 @@ pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
         dirty |= !paths.is_empty();
         if dirty {
             if rescan || !paths.is_empty() {
-                inputs.revision.invalidate(&paths, rescan);
+                if matches!(mode, Mode::Test { .. }) {
+                    inputs.revision.invalidate(&paths, rescan);
+                } else {
+                    inputs.revision.invalidate_compilation(&paths, rescan);
+                }
             }
             rebuild(settings, &source, build, &mut inputs, &mut generated, mode)?;
         }
@@ -462,6 +555,340 @@ fn rebuild(
 mod tests {
     use super::*;
     use floe_core::build::PackageCompiler;
+
+    #[test]
+    fn queued_signature_edit_uses_each_importers_consumed_revision() {
+        for build in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let importer = root.join("a.fl");
+            let leaf = root.join("z.fl");
+            let source = "import { value } from \"./z\"\nexport let result: number = value()\n";
+            let before = "export let value() -> number = { 1 }\n";
+            let after = "export let value() -> string = { \"changed\" }\n";
+            std::fs::write(&importer, source).unwrap();
+            std::fs::write(&leaf, before).unwrap();
+            let compiler = PackageCompiler::new(root.to_owned());
+            let mut inputs = Inputs {
+                watcher: notify::recommended_watcher(|_| {}).unwrap(),
+                project: root.to_owned(),
+                peers: BTreeSet::new(),
+                revision: Revision::default(),
+            };
+            // Deterministically interleave a save with the initial traversal:
+            // a.fl consumes number, then z.fl is checked as string.
+            for (file, source) in [(&importer, source), (&leaf, after)] {
+                if file == &leaf {
+                    std::fs::write(&leaf, after).unwrap();
+                }
+                let dependencies = if build {
+                    let output = compiler.compile_file(file, source.to_owned());
+                    assert!(!output.has_errors());
+                    output.dependencies
+                } else {
+                    let pass = compiler.analyse_path(file, source).unwrap();
+                    assert!(!pass.analysed.diagnostics.iter().any(|diagnostic| {
+                        diagnostic.severity == floe_core::diagnostic::Severity::Error
+                    }));
+                    pass.dep_paths
+                };
+                let signatures = compiler.dependency_signatures(&dependencies);
+                inputs.remember(file, dependencies, None);
+                inputs.remember_source(file, source);
+                inputs.remember_dependencies(file, signatures);
+            }
+            assert_ne!(
+                inputs
+                    .revision
+                    .fresh(&importer)
+                    .unwrap()
+                    .dependency_signatures
+                    .get(&leaf),
+                inputs.revision.fresh(&leaf).unwrap().signature.as_ref()
+            );
+            inputs
+                .revision
+                .invalidate_compilation(&BTreeSet::from([leaf]), false);
+            assert!(inputs.revision.fresh(&importer).is_none());
+            let project = Project {
+                root: root.to_owned(),
+                source: root.to_owned(),
+                output: root.join("out"),
+                emit: crate::emit::Emit::Ts,
+                manifest: None,
+                tsconfig: None,
+                config: None,
+                implicit: false,
+                prefix: PathBuf::new(),
+            };
+            if build {
+                assert!(cmd_build(&project, Some(&mut inputs)).is_err());
+                assert!(cmd_build(&project, None).is_err());
+            } else {
+                assert!(cmd_check(&project, Some(&mut inputs), false).is_err());
+                assert!(cmd_check(&project, None, false).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn diamond_reads_pin_the_consumed_revision_before_queued_invalidation() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let importer = root.join("a.fl");
+        let bridge = root.join("b.fl");
+        let leaf = root.join("z.fl");
+        let source = "import { value } from \"./z\"\nimport { other } from \"./b\"\nexport let result: number = value()\nexport let second: number = other()\n";
+        let before = "export let value() -> number = { 1 }\n";
+        let after = "export let value() -> string = { \"changed\" }\n";
+        std::fs::write(&importer, source).unwrap();
+        std::fs::write(
+            &bridge,
+            "import { value } from \"./z\"\nexport let other() -> number = { value() }\n",
+        )
+        .unwrap();
+        std::fs::write(&leaf, before).unwrap();
+        let compiler = PackageCompiler::new(root.to_owned());
+        let changed = std::cell::Cell::new(false);
+        let pass = compiler.analyse_parsed(
+            &importer,
+            source,
+            floe_core::parser::Parser::parse(source).unwrap(),
+            |path| {
+                if path == bridge && !changed.replace(true) {
+                    std::fs::write(&leaf, after).unwrap();
+                }
+                None
+            },
+        );
+        assert!(changed.get());
+        assert!(
+            !pass.analysed.diagnostics.iter().any(|diagnostic| {
+                diagnostic.severity == floe_core::diagnostic::Severity::Error
+            })
+        );
+        let consumed = compiler.dependency_signatures(&pass.dep_paths);
+        assert_eq!(
+            consumed.get(&leaf),
+            floe_core::build::watch_signature(before).as_ref()
+        );
+        let mut revision = Revision::default();
+        revision.save(&importer, pass.dep_paths, None);
+        let saved = revision.modules.get_mut(&importer).unwrap();
+        saved.signature = floe_core::build::watch_signature(source);
+        saved.dependency_signatures = consumed;
+        // Later roots see the new disk revision, but cannot overwrite what
+        // the diamond's direct import actually consumed.
+        let pass = compiler.analyse_path(&leaf, after).unwrap();
+        revision.save(&leaf, pass.dep_paths, None);
+        revision.modules.get_mut(&leaf).unwrap().signature =
+            floe_core::build::watch_signature(after);
+        revision.invalidate_compilation(&BTreeSet::from([leaf]), false);
+        assert!(revision.fresh(&importer).is_none());
+        let clean = compiler.analyse_path(&importer, source).unwrap();
+        assert!(
+            clean.analysed.diagnostics.iter().any(|diagnostic| {
+                diagnostic.severity == floe_core::diagnostic::Severity::Error
+            })
+        );
+    }
+
+    #[test]
+    fn compilation_invalidation_falls_back_for_uncertain_and_foreign_graphs() {
+        let dir = tempfile::tempdir().unwrap();
+        let leaf = dir.path().join("leaf.fl");
+        let importer = dir.path().join("importer.fl");
+        let peer = dir.path().join("peer.ts");
+        std::fs::write(&importer, "export let result = 1\n").unwrap();
+        std::fs::write(&peer, "export const foreign = 1;\n").unwrap();
+        for (before, after, foreign, root) in [
+            (
+                "export let value = 1\n",
+                "export let value = \"text\"\n",
+                false,
+                true,
+            ),
+            (
+                "export let value() -> number = { 1 }\n",
+                "export let value() -> number = { 2 }\n",
+                true,
+                true,
+            ),
+            (
+                "export let value() -> number = { 1 }\n",
+                "export let value() -> number = { 2 }\n",
+                false,
+                false,
+            ),
+            (
+                "export let value() -> number = { 1 }\n",
+                "export let value(",
+                false,
+                true,
+            ),
+        ] {
+            std::fs::write(&leaf, before).unwrap();
+            let mut revision = Revision::default();
+            if root {
+                revision.save(&leaf, [], None);
+                revision.modules.get_mut(&leaf).unwrap().signature =
+                    floe_core::build::watch_signature(before);
+            }
+            let mut dependencies = vec![leaf.clone()];
+            if foreign {
+                dependencies.push(peer.clone());
+            }
+            revision.save(&importer, dependencies, None);
+            std::fs::write(&leaf, after).unwrap();
+            revision.invalidate_compilation(&BTreeSet::from([leaf.clone()]), false);
+            assert!(revision.fresh(&importer).is_none());
+        }
+    }
+
+    #[test]
+    fn compilation_body_edits_reuse_importers_but_signature_edits_propagate() {
+        for build in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let leaf = root.join("leaf.fl");
+            let middle = root.join("middle.fl");
+            let consumer = root.join("consumer.fl");
+            std::fs::write(&leaf, "export let value() -> number = { 1 }\n").unwrap();
+            std::fs::write(&middle, "import { value } from \"./leaf\"\nexport let forwarded() -> number = { value() }\n").unwrap();
+            std::fs::write(
+                &consumer,
+                "import { forwarded } from \"./middle\"\nexport let result: number = forwarded()\n",
+            )
+            .unwrap();
+            let project = Project {
+                root: root.to_owned(),
+                source: root.to_owned(),
+                output: root.join("out"),
+                emit: crate::emit::Emit::Ts,
+                manifest: None,
+                tsconfig: None,
+                config: None,
+                implicit: false,
+                prefix: PathBuf::new(),
+            };
+            let mut inputs = Inputs {
+                watcher: notify::recommended_watcher(|_| {}).unwrap(),
+                project: root.to_owned(),
+                peers: BTreeSet::new(),
+                revision: Revision::default(),
+            };
+            let run = |inputs: Option<&mut Inputs>| {
+                if build {
+                    cmd_build(&project, inputs)
+                } else {
+                    cmd_check(&project, inputs, false)
+                }
+            };
+            run(Some(&mut inputs)).unwrap();
+            std::fs::write(&leaf, "export let value() -> number = { 200 }\n").unwrap();
+            inputs
+                .revision
+                .invalidate_compilation(&BTreeSet::from([leaf.clone()]), false);
+            assert!(inputs.revision.fresh(&leaf).is_none());
+            assert!(inputs.revision.fresh(&middle).is_some());
+            assert!(inputs.revision.fresh(&consumer).is_some());
+            // Exactly one of three roots requires analysis/codegen.
+            assert_eq!(inputs.revision.modules.len(), 2);
+            run(Some(&mut inputs)).unwrap();
+            let incremental = build.then(|| std::fs::read(project.output.join("leaf.ts")).unwrap());
+            run(None).unwrap();
+            if let Some(incremental) = incremental {
+                assert_eq!(
+                    incremental,
+                    std::fs::read(project.output.join("leaf.ts")).unwrap()
+                );
+                assert!(String::from_utf8(incremental).unwrap().contains("200"));
+            }
+            std::fs::write(&leaf, "export let value() -> string = { \"changed\" }\n").unwrap();
+            inputs
+                .revision
+                .invalidate_compilation(&BTreeSet::from([leaf.clone()]), false);
+            assert!(inputs.revision.fresh(&middle).is_none());
+            assert!(inputs.revision.fresh(&consumer).is_none());
+            assert!(run(Some(&mut inputs)).is_err());
+            assert!(run(None).is_err());
+            // The real watch failure boundary must discard all successful
+            // snapshots, including roots visited before a failing module.
+            rebuild(
+                &project,
+                root,
+                build.then_some(Path::new("")),
+                &mut inputs,
+                &mut BTreeSet::new(),
+                &if build { Mode::Build } else { Mode::Check },
+            )
+            .unwrap();
+            assert!(inputs.revision.modules.is_empty());
+
+            check_private_and_reexport_revisions(&project, &mut inputs, build);
+        }
+    }
+
+    fn check_private_and_reexport_revisions(project: &Project, inputs: &mut Inputs, build: bool) {
+        let leaf = project.root.join("leaf.fl");
+        let middle = project.root.join("middle.fl");
+        let consumer = project.root.join("consumer.fl");
+        let run = |inputs: Option<&mut Inputs>| {
+            if build {
+                cmd_build(project, inputs)
+            } else {
+                cmd_check(project, inputs, false)
+            }
+        };
+        std::fs::write(
+            &leaf,
+            "let hidden() -> number = { 1 }\nexport let value() -> number = { hidden() }\n",
+        )
+        .unwrap();
+        std::fs::write(&middle, "export { value } from \"./leaf\"\n").unwrap();
+        std::fs::write(
+            &consumer,
+            "import { value } from \"./middle\"\nexport let result: number = value()\n",
+        )
+        .unwrap();
+        run(Some(inputs)).unwrap();
+        std::fs::write(
+            &leaf,
+            "let hidden() -> number = { 2 }\nexport let value() -> number = { hidden() }\n",
+        )
+        .unwrap();
+        inputs
+            .revision
+            .invalidate_compilation(&BTreeSet::from([leaf.clone()]), false);
+        assert!(inputs.revision.fresh(&middle).is_some());
+        assert!(inputs.revision.fresh(&consumer).is_some());
+        run(Some(inputs)).unwrap();
+        run(None).unwrap();
+        // Removing an annotation must expose the same unknown-result
+        // diagnostic through re-exports as a clean compilation.
+        std::fs::write(
+            &leaf,
+            "let hidden() -> number = { 2 }\nexport let value() = { hidden() }\n",
+        )
+        .unwrap();
+        inputs
+            .revision
+            .invalidate_compilation(&BTreeSet::from([leaf.clone()]), false);
+        assert!(inputs.revision.fresh(&middle).is_none());
+        assert!(inputs.revision.fresh(&consumer).is_none());
+        assert!(run(Some(inputs)).is_err());
+        assert!(run(None).is_err());
+        // Removing an exported signature must not retain a successful
+        // re-export or its transitive consumer.
+        std::fs::write(&leaf, "let hidden() -> number = { 2 }\n").unwrap();
+        inputs
+            .revision
+            .invalidate_compilation(&BTreeSet::from([leaf]), false);
+        assert!(inputs.revision.fresh(&middle).is_none());
+        assert!(inputs.revision.fresh(&consumer).is_none());
+        assert!(run(Some(inputs)).is_err());
+        assert!(run(None).is_err());
+    }
 
     #[test]
     fn ambient_inputs_never_reuse_success_when_clean_check_fails() {

@@ -301,3 +301,47 @@ fn transitive_foreign_dependency_cannot_escape_the_js_output_root() {
     assert!(root.join("wide/shared/factor.js").is_file());
     assert!(root.join("wide/shared/factor.d.ts").is_file());
 }
+
+#[test]
+fn nested_deployed_stack_maps_floe_expression_after_utf16_text() {
+    let source = "export let crash() -> number = { /* 𐐀 */ unreachable }\n";
+    let column = source[..source.find("unreachable").unwrap()]
+        .encode_utf16()
+        .count()
+        + 1;
+    for backend in ["default", "oxc"] {
+        let dir = fixture(&[
+            ("package.json", r#"{"type":"module"}"#),
+            ("src/nested/crash.fl", source),
+            (
+                "src/main.fl",
+                "import { crash } from \"./nested/crash\"\nexport let call() -> number = { crash() }\n",
+            ),
+        ]);
+        let root = dir.path();
+        let mut build = Command::new(env!("CARGO_BIN_EXE_floe"));
+        build
+            .current_dir(root)
+            .args(["build", "src", "--emit", "js", "--out-dir", "dist"]);
+        if backend == "oxc" {
+            build.args(["--backend", "oxc"]);
+        }
+        success(build.output().unwrap());
+        fs::remove_dir_all(root.join("src")).unwrap();
+        let output = Command::new("node")
+            .current_dir(root)
+            .args([
+                "--enable-source-maps",
+                "--input-type=module",
+                "-e",
+                "import { call } from './dist/main.js'; call()",
+            ])
+            .output()
+            .unwrap();
+        let trace = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && trace.contains(&format!("crash.fl:1:{column}")),
+            "{backend}: {trace}"
+        );
+    }
+}

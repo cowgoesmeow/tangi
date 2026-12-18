@@ -1,0 +1,177 @@
+//! One opt-in, read-only compiler worker. Discovery, diagnostic rendering and
+//! publication stay local, so a dropped connection can retry safely.
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result, ensure};
+use floe_core::build::{CacheStore, CompiledFile, PackageCompiler};
+
+use crate::{current_working_dir, read_fl_file, source_project};
+
+const HANDSHAKE: Duration = Duration::from_millis(300);
+const REQUEST: Duration = Duration::from_secs(30);
+
+type Channel = BufReader<TcpStream>;
+
+fn channel(stream: TcpStream) -> Result<Channel> {
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(HANDSHAKE))?;
+    stream.set_write_timeout(Some(REQUEST))?;
+    Ok(BufReader::new(stream))
+}
+
+// Neither side discloses the other's proof. In particular a process that
+// later binds a recycled port cannot supply generated code to a stale client.
+fn authenticate(stream: &mut Channel, expected: &[u8]) -> Result<()> {
+    let mut proof = [0; 32];
+    stream.read_exact(&mut proof)?;
+    ensure!(proof == expected, "compiler session mismatch");
+    stream.get_mut().set_read_timeout(Some(REQUEST))?;
+    Ok(())
+}
+
+pub(super) struct Client(Channel);
+
+impl Client {
+    pub fn connect(one_shot: bool) -> Option<Self> {
+        if !one_shot || floe_core::timings::enabled() {
+            return None;
+        }
+        let address = std::env::var("FLOE_SERVICE").ok()?;
+        let (port, secret) = address.split_once(':')?;
+        if secret.len() != 64 || !secret.is_ascii() {
+            return None;
+        }
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port.parse::<u16>().ok()?));
+        let mut stream = channel(TcpStream::connect_timeout(&addr, HANDSHAKE).ok()?).ok()?;
+        let (token, proof) = secret.as_bytes().split_at(32);
+        stream.get_mut().write_all(token).ok()?;
+        authenticate(&mut stream, proof).ok()?;
+        let mut hello = serde_json::to_vec(&(
+            CacheStore::compiler_fingerprint()?,
+            current_working_dir().ok()?,
+        ))
+        .ok()?;
+        hello.push(b'\n');
+        stream.get_mut().write_all(&hello).ok()?;
+        Some(Self(stream))
+    }
+
+    fn compile(&mut self, file: &Path, build: bool) -> Result<CompiledFile> {
+        let mut message = serde_json::to_vec(&(file, build))?;
+        message.push(b'\n');
+        self.0.get_mut().write_all(&message)?;
+        message.clear();
+        self.0.read_until(b'\n', &mut message)?;
+        Ok(serde_json::from_slice(&message)?)
+    }
+}
+
+pub(super) fn request(
+    client: &mut Option<Client>,
+    file: &Path,
+    build: bool,
+) -> Option<CompiledFile> {
+    if let Ok(output) = client.as_mut()?.compile(file, build) {
+        Some(output)
+    } else {
+        *client = None;
+        None
+    }
+}
+
+#[derive(Default)]
+struct Worker {
+    package: Option<(PathBuf, PackageCompiler)>,
+}
+
+impl Worker {
+    fn handle(&mut self, stream: TcpStream, secret: &str, cwd: &Path) -> Result<()> {
+        let mut stream = channel(stream)?;
+        let (token, proof) = secret.as_bytes().split_at(32);
+        authenticate(&mut stream, token)?;
+        stream.get_mut().write_all(proof)?;
+        let mut line = String::new();
+        stream.read_line(&mut line)?;
+        let (identity, root): (u64, PathBuf) = serde_json::from_str(&line)?;
+        ensure!(
+            Some(identity) == CacheStore::compiler_fingerprint()
+                && root == cwd
+                && current_working_dir()? == root,
+            "different project or compiler"
+        );
+        let mut files = 0;
+        let mut resumed = false;
+        loop {
+            line.clear();
+            if stream.read_line(&mut line)? == 0 {
+                eprintln!("Served {files} module(s), resumed package: {resumed}");
+                return Ok(());
+            }
+            let (path, build): (PathBuf, bool) = serde_json::from_str(&line)?;
+            let canonical = path.canonicalize()?;
+            ensure!(
+                path.extension().is_some_and(|ext| ext == "fl")
+                    && canonical.starts_with(cwd)
+                    && path.is_file(),
+                "outside project"
+            );
+            let package = source_project(if build { &canonical } else { &path });
+            if self
+                .package
+                .as_ref()
+                .is_none_or(|(root, _)| *root != package)
+            {
+                self.package = Some((package.clone(), PackageCompiler::new(package).in_revision()));
+            } else if files == 0
+                && let Some((root, previous)) = self.package.take()
+            {
+                resumed = true;
+                self.package = Some((root, previous.next_revision()));
+            }
+            files += 1;
+            let (_, compiler) = self.package.as_ref().context("missing compiler")?;
+            let source = read_fl_file(&path)?;
+            let result = if build {
+                compiler.compile_file(&path, source)
+            } else {
+                CompiledFile {
+                    diagnostics: compiler.check_file(&path, &source),
+                    source_path: path,
+                    source,
+                    dependencies: Default::default(),
+                    code: String::new(),
+                    has_jsx: false,
+                }
+            };
+            let mut response = serde_json::to_vec(&result)?;
+            response.push(b'\n');
+            stream.get_mut().write_all(&response)?;
+        }
+    }
+}
+
+pub(super) fn serve() -> Result<()> {
+    let cwd = current_working_dir()?;
+    // Capture before publishing the endpoint: an upgrade can replace this path.
+    CacheStore::compiler_fingerprint().context("cannot identify compiler executable")?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).map_err(|error| anyhow::anyhow!("session key: {error}"))?;
+    let key = bytes
+        .iter()
+        .fold(String::with_capacity(64), |mut text, byte| {
+            use std::fmt::Write;
+            let _ = write!(text, "{byte:02x}");
+            text
+        });
+    println!("FLOE_SERVICE={}:{key}", listener.local_addr()?.port());
+    let mut worker = Worker::default();
+    for incoming in listener.incoming() {
+        // Bad handshakes and cancelled requests belong to one client only.
+        let _ = worker.handle(incoming?, &key, &cwd);
+    }
+    Ok(())
+}

@@ -9,11 +9,11 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.9.0-privfloe.1.tgz
+bun add -d ./linux-x64/cli-0.10.0-privfloe.1.tgz
 bunx --no-install floe --version
 ```
 
-The fork version in this checkout is `0.9.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The fork version in this checkout is `0.10.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
@@ -52,11 +52,42 @@ floe test
 
 Omit the path to use [package defaults](/docs/reference/configuration/#package-defaults). These commands work from a nested directory. Supply a path to select a file or directory relative to the working directory instead.
 
+### Reusing a compiler
+
+Start `floe serve` in your project and leave it running. In another terminal in the same directory, type `export ` followed by the printed `FLOE_SERVICE=…` assignment. Run `floe check src` or `floe build src` normally. Treat the assignment like a password: share it only with trusted local clients, not in project files or logs.
+
+The service listens on loopback and keeps one package warm. Each invocation rediscovers configuration and checks disk inputs before reusing parsed imports and TypeScript sessions. The CLI still publishes build output. Timings, watch, standard input and bundler sessions stay local. Stop with Ctrl-C or unset `FLOE_SERVICE` to use standalone compilation. A missing, busy or incompatible service falls back to local compilation.
+
 ### Phase timings
 
 Use `floe build --timings`, `floe check --timings` or `floe test --timings` for a single run. `--timings=json` writes a JSON line on stderr alongside any diagnostics, leaving stdout and the exit status unchanged. It includes `command`, `success`, `total_ms` (wall time) and `phases_ms`.
 
 `parse` includes lowering, `resolve` includes dependency analysis and foreign queries, `check` measures semantic checking, `codegen` generates TypeScript, `emit` measures native declaration and JavaScript emission together, and `host` measures test execution. Skipped phases show zero. Nested work and parallel hosts overlap; the phases do not add up to wall time. Watch mode and persistent module sessions do not support timings.
+
+### Mixed-app migration benchmark
+
+From a checkout with `bun install --frozen-lockfile` completed, run:
+
+```bash
+FLOE=/absolute/path/to/floe bun run bench:migration
+```
+
+`scripts/migration-benchmark.ts` creates a disposable local application without installing
+packages or using the network. It measures a TypeScript baseline, two partial migrations,
+and three Floe modules consumed by a strict TypeScript application. Each successive stage
+uses the real `floe migrate` and compiler. Named import aliases, generic functions and
+types, named discriminated unions, await and void-returning async functions are exercised.
+
+Every stage checks declarations and the public API in both directions against the baseline,
+runs strict TypeScript checks, and compares real Node runtime output, object identity,
+promise rejection and suspension order. JSON output reports migration, Floe build,
+TypeScript, declaration/API, runtime and total wall times in milliseconds; these are local
+observations, not performance thresholds. Setup and baseline snapshot creation contribute
+to total time but not individual operation timings. The baseline uses no Floe compilation.
+
+Use `FLOE_MIGRATION_KEEP=1` to retain the application directory printed in the JSON report.
+Failures always retain it for inspection. Requirements are Bun, Node.js, the checkout's
+installed dependencies, and a compiler supporting the exercised migration forms.
 
 ### `floe migrate`
 
@@ -72,8 +103,7 @@ Requires Node.js on `PATH` and TypeScript installed in the consuming package.
 The standalone binary embeds the converter; no Floe helper files or global npm installs are needed.
 Migration parses a real TypeScript AST without executing the module. It supports a conservative
 subset: structural aliases and required-field interfaces, explicitly typed functions and async
-functions, constants, data objects, arrays, exhaustive returning conditionals, and inline
-string-discriminated unions. Function bodies may contain local constants followed by a return.
+functions, constants, data objects, arrays and exhaustive returning conditionals.
 
 The proposed Floe module is type-checked without writing it, then declaration compatibility is
 checked against the original using an in-memory replacement. Both checks must succeed, even for
@@ -83,15 +113,50 @@ created exclusively; the original and any existing sibling (including symlinks) 
 Directories are discovered deterministically, skipping symlinks, hidden directories, `node_modules`,
 `vendor`, `generated`, `__generated__`, `dist`, `build`, `target`, `coverage`, declarations and
 `*.generated.ts`. Analysis reports dependency-first ordering, cycles and per-file readiness.
+Directory previews assume each ready dependency will be converted. If a new `.fl` sibling
+could redirect an import, pin the original `.ts` path where supported or convert in a separate source tree.
 TypeScript module resolution, including the nearest `tsconfig.json`, resolves imports, re-exports,
-dynamic imports, literal `require`, import-equals and import-type references for ordering;
-imports themselves still require manual conversion when rejected by the converter.
+dynamic imports, literal `require`, import-equals and import-type references for ordering.
 Readiness requires the actual converter, Floe check and declaration compatibility check to pass.
 `--analyze` never writes; `--dry-run` prints validated candidates without writing or prompting,
 even with `--interactive`. Interactive mode asks separately for each validated file; only `y` or
 `yes` approves and EOF denies. Unsupported files do not prevent reporting other candidates.
 Any failed candidate or cycle produces an unsuccessful exit; successful candidates may already
 be created. Resolve reported constructs/ranges and rerun. Originals are always retained.
+
+#### Imports
+
+Named imports, including `import { read as load } from "./service"` and named type imports,
+retain their specifier and local alias. Dependencies remain the original TypeScript modules;
+migrating a dependency does not silently redirect its consumers. Default, namespace, side-effect
+and attributed imports require manual review.
+An import that could resolve to an existing Floe sibling or directory index is rejected rather
+than silently changing implementations; use an explicit TypeScript extension. Migration compares
+runtime import emission under the nearest `tsconfig.json`, including `verbatimModuleSyntax`.
+Conversions that would change module evaluation or runtime value/type bindings are rejected,
+including an inline type-only import that TypeScript retains as an empty side-effect import.
+
+#### Async functions
+
+Explicit `Promise<T>` returns support await in expressions, local constants and standalone
+statements before the final return. `Promise<void>` functions can end in `return;`.
+Promise rejection propagates unchanged. Nullable matches with awaiting branches remain unsupported
+because rewriting them could change suspension timing.
+
+#### Generic functions and types
+
+Unconstrained parameters on functions, aliases and interfaces and explicit call arguments are
+supported: `function identity<T>(value: T): T { return value; }` and `identity<string>(value)`.
+Constraints, default type arguments and variance modifiers require manual review.
+Normal nested applications are supported. A structural node/depth budget rejects pathological
+nested or branching expansion with a complexity diagnostic; it never replaces checking with an
+unknown type or silently accepts an unchecked payload.
+
+#### Discriminated unions
+
+Inline records and named variants, including generic applications such as `Ready<T> | Waiting`,
+are supported when every arm has a common required string-literal property with a distinct value.
+The original tag names and payload shapes are retained; ambiguous tags are rejected.
 
 Unsupported syntax and lossy conversions fail with source ranges, not partial output. Mutation,
 casts, optional/default/rest parameters and identity equality on objects require manual migration.
@@ -196,6 +261,12 @@ The compiler refuses to overwrite untracked or manually edited output. If upgrad
 from an older compiler, choose a fresh output directory or move old generated files
 aside first. Generated expression source maps locate diagnostics in Floe source.
 
+Source maps and host stack rendering are separate. Run published JavaScript with
+`node --enable-source-maps` to display original `.fl` expression locations.
+Browser DevTools can consume the emitted maps when source maps are enabled.
+Standalone Bun execution of prebuilt `.js` may still display generated JavaScript
+frames; emitting a map does not force the host to use it.
+
 Repeated builds still check the source and report warnings. If every import
 resolves directly to another Floe file in the build, Floe can reuse unchanged
 output after verifying the compiler, inputs and generated files. JSX, configured
@@ -253,6 +324,22 @@ Review generated branches and replace their `todo` bodies with real handling.
 Incompatible Option/Result propagation offers guidance rather than a guessed edit.
 
 With `--watch`, the process stays alive after errors. Editing a known Floe source rechecks that module and its importers, including linked workspace dependencies. Changes to configuration, declarations or module resolution can require a full check. Watch writes neither build artifacts nor the on-disk check cache.
+
+### Incremental watch compilation
+
+Check and build watch reuse unaffected modules. A body-only edit to a top-level
+function with annotated parameters and return type recompiles that module while
+retaining its Floe-only importers. Signature changes invalidate dependent modules
+transitively. Inferred declarations, foreign graphs, dependencies outside the
+selected roots, and uncertain resolution are handled conservatively. Test watch
+continues to rerun suites affected by runtime changes.
+Reuse compares each importer's consumed dependency interfaces, so an edit queued
+during compilation cannot preserve an earlier successful check. Unknown snapshots
+force dependent rechecks.
+Each dependency uses one syntax snapshot throughout a resolution graph, including
+diamond imports. Configured multi-environment graphs conservatively recheck
+dependency users instead of assuming their snapshots agree.
+
 
 ### `floe api`
 
@@ -340,6 +427,15 @@ selected source files, so filtering does not conceal syntax errors.
 Environment selection uses `floe env` rules before choosing a host. Unconfigured/`es` suites default to Bun (`--host node` is available for portable ES). `node` uses `node --test`; `bun` uses `bun test`. Browser suites execute in a real page, worker suites in a dedicated worker. Shared suites run once in every matching environment. `--environment` selects a configured name, never changes file eligibility. Output identifies environment and host separately; missing hosts and missing registrations fail, with no silent substitution.
 
 Each suite/environment graph is isolated. By default Floe runs up to eight graphs concurrently, limited by available CPUs, and prints results in discovery order. Set `--jobs` from 1 to 64; use 1 for suites sharing external resources. Assertions retain expressions, comparison values and source locations. Async callbacks and rejected expression statements fail their case.
+
+Test failures map available frames from the generated suite and its imported Floe
+modules back to original expressions on Node, Bun, Chromium pages and dedicated
+workers, including UTF-16 columns. Assertion failures keep their assertion
+locations. Without a known mapped frame, the failing statement or test block is
+the fallback. Frames absent from the host stack are not reconstructed, and
+foreign or unrelated stack paths are not used to load additional maps.
+
+Bun and Node write the complete report at suite teardown instead of rewriting it after every case. Let the host exit naturally. Calling `process.exit()` before results are complete fails the suite even if the exit code is zero.
 
 Hosts start as soon as their graph is ready while later suites compile; each graph still runs in a separate process. On Linux, unchanged, self-contained portable Bun suites can reuse generated artifacts from a private OS cache, never from project-generated files. Reuse checks source, selected cases, compiler and project identity. Imports, re-exports, ambient packages, configured environments and coverage runs use fresh generation. Corrupt or unsafe cache entries are ignored. Remove `/tmp/floe-native-cache-<uid>` to clear this cache.
 

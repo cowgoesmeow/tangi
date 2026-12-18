@@ -6,6 +6,7 @@ mod goto_def;
 mod handlers;
 mod hover;
 mod index;
+mod refactor;
 mod rename;
 mod resolution;
 mod stdlib_hover;
@@ -450,6 +451,7 @@ pub struct FloeLsp {
     inputs: Mutex<Inputs>,
     linked_exports: std::sync::Mutex<floe_core::interop::native::LinkedExports>,
     code_action_support: std::sync::OnceLock<code_actions::ClientSupport>,
+    refactor_roots: std::sync::OnceLock<Vec<PathBuf>>,
     /// Project directories we've already logged startup info for
     logged_projects: Arc<RwLock<HashSet<PathBuf>>>,
     /// Reverse-dependency index: canonical file path → open documents
@@ -542,6 +544,7 @@ impl FloeLsp {
         Self {
             client,
             code_action_support: std::sync::OnceLock::new(),
+            refactor_roots: std::sync::OnceLock::new(),
             documents: Arc::new(RwLock::new(HashMap::new())),
             projects: Mutex::default(),
             inputs: Mutex::default(),
@@ -1286,7 +1289,13 @@ impl FloeLsp {
                                     .is_ok_and(|uri| documents.contains_key(&uri))
                         },
                     )
-                    .ok()??;
+                    .ok()?
+                    .or_else(|| {
+                        specifier
+                            .starts_with('.')
+                            .then(|| resolution::resolve_relative_import(specifier, source_dir))
+                            .flatten()
+                    })?;
                     let path = path.canonicalize().unwrap_or(path);
                     if resolved.as_ref().is_some_and(|previous| previous != &path) {
                         return None;

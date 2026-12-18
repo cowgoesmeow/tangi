@@ -37,7 +37,8 @@ impl Cache {
             return None;
         }
         let identity = CacheStore::project_fingerprint(root)?;
-        let context = serde_json::to_string(&(identity, root, file, source, cases)).ok()?;
+        let context =
+            serde_json::to_string(&("mapped-stacks", identity, root, file, source, cases)).ok()?;
         // One slot per source path: edits and filter changes replace the old
         // revision instead of growing an unbounded history of executable code.
         let slot = serde_json::to_vec(&(root, file)).ok()?;

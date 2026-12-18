@@ -2,6 +2,32 @@ use super::*;
 use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
+#[test]
+fn imported_union_alias_is_a_type_and_preserves_argument_checks() {
+    let program = Parser::new("import { Status as State } from \"sdk\"\nlet identity(value: State) -> State = { value }\nlet bad = identity(true)")
+        .parse_program().unwrap();
+    let imports = std::collections::HashMap::from([(
+        "sdk".to_string(),
+        vec![crate::interop::DtsExport {
+            name: "Status".to_string(),
+            ts_type: crate::interop::TsType::Union(vec![
+                crate::interop::TsType::Primitive("string".to_string()),
+                crate::interop::TsType::Primitive("number".to_string()),
+            ]),
+        }],
+    )]);
+    let checker = Checker::with_all_imports(std::collections::HashMap::new(), imports);
+    let (diagnostics, _, _, _) = checker.check_with_types(&program);
+    assert!(
+        !has_error_containing(&diagnostics, "is a value, not a type"),
+        "{diagnostics:?}"
+    );
+    assert!(
+        has_error_containing(&diagnostics, "boolean"),
+        "{diagnostics:?}"
+    );
+}
+
 fn check(source: &str) -> Vec<Diagnostic> {
     let program = Parser::new(source)
         .parse_program()

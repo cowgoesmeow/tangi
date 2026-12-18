@@ -68,6 +68,19 @@ floe lsp
 
 Any editor with LSP support can connect to it.
 
+### Safe refactoring
+
+Rename follows resolved Floe bindings across open buffers and closed project files, preserving explicit local aliases. It rejects names already present in affected files rather than risking capture. Foreign exports cannot be renamed; their explicit local aliases can.
+Renames follow unaliased re-export chains through barrels. Explicit re-export aliases keep their public spelling; rename the original declaration rather than a downstream import of that alias. Ambiguous or cyclic export bindings are refused.
+
+Request `source.organizeImports` to sort adjacent bound imports by module path. Comments and bare side-effect imports are order barriers; imports and their specifiers are not deleted.
+
+Editors supporting `workspace/willRenameFiles` can update relative imports when files or directories move, including imports inside moved files. Floe returns edits without moving or writing files. Workspace folders and projects containing open buffers define the search scope; dependency, build and hidden version-control directories are excluded. Fix syntax errors before workspace refactoring. Version-aware clients receive buffer-version guards; changed inputs detected during a request require a retry.
+Moves that cannot preserve deployment runtime module identity are rejected, including new Floe modules shadowing existing JavaScript imports.
+Relative re-exports and configured foreign relative imports are included. File extensions remain explicit when shortening the path would resolve to another module.
+Runtime `.js` specifiers remain `.js` when they resolve to TypeScript source, even alongside stale JavaScript output. Moving another module into a conflicting path can make an otherwise unchanged import explicit to preserve its original target.
+
+
 ## Next Steps
 
 - [Write your first program](/docs/guide/first-program)
