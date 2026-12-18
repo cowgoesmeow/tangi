@@ -52,6 +52,12 @@ floe test
 
 Omit the path to use [package defaults](/docs/reference/configuration/#package-defaults). These commands work from a nested directory. Supply a path to select a file or directory relative to the working directory instead.
 
+### Reusing a compiler
+
+Start `floe serve` in your project and leave it running. In another terminal in the same directory, type `export ` followed by the printed `FLOE_SERVICE=…` assignment. Run `floe check src` or `floe build src` normally. Treat the assignment like a password: share it only with trusted local clients, not in project files or logs.
+
+The service listens on loopback and keeps one package warm. Each invocation rediscovers configuration and checks disk inputs before reusing parsed imports and TypeScript sessions. The CLI still publishes build output. Timings, watch, standard input and bundler sessions stay local. Stop with Ctrl-C or unset `FLOE_SERVICE` to use standalone compilation. A missing, busy or incompatible service falls back to local compilation.
+
 ### Phase timings
 
 Use `floe build --timings`, `floe check --timings` or `floe test --timings` for a single run. `--timings=json` writes a JSON line on stderr alongside any diagnostics, leaving stdout and the exit status unchanged. It includes `command`, `success`, `total_ms` (wall time) and `phases_ms`.
