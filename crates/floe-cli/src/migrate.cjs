@@ -9,6 +9,18 @@ catch { throw Error('Migration requires Node.js and consumer-installed typescrip
 const program = ts.createProgram([file], { strict: true, noEmit: true, target: ts.ScriptTarget.Latest });
 const checker = program.getTypeChecker();
 const source = program.getSourceFile(file);
+if (process.argv[2] === '--dependencies') {
+  const dependencies = [];
+  const visit = n => {
+    if ((ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) && n.moduleSpecifier && ts.isStringLiteral(n.moduleSpecifier)) dependencies.push(n.moduleSpecifier.text);
+    if (ts.isCallExpression(n) && n.arguments.length && ts.isStringLiteral(n.arguments[0]) &&
+        (n.expression.kind === ts.SyntaxKind.ImportKeyword || n.expression.getText(source) === 'require')) dependencies.push(n.arguments[0].text);
+    ts.forEachChild(n, visit);
+  };
+  visit(source);
+  process.stdout.write(JSON.stringify(dependencies));
+  process.exit(0);
+}
 const nullableParameters = new Map();
 const narrowed = new Set();
 const builtinNames = new Set(['Array', 'String', 'Number', 'Boolean', 'Option', 'Result', 'Promise', 'Console', 'JSON', 'Math', 'Settable', 'Some', 'None', 'Ok', 'Err', 'Value', 'Clear', 'Unchanged']);
