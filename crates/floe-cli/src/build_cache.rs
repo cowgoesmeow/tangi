@@ -40,12 +40,6 @@ fn fingerprint_directory(root: &Path, dir: &Path, key: &mut DefaultHasher) -> Op
     Some(())
 }
 
-fn has_references(code: &str) -> bool {
-    code.lines()
-        .filter_map(|line| line.trim_start().strip_prefix("///"))
-        .any(|directive| directive.trim_start().starts_with("<reference"))
-}
-
 fn root_outputs(
     project: &Project,
     inputs: &[CompiledFile],
@@ -138,7 +132,9 @@ impl Receipt {
             let parsed = Parser::new(&arena, &code, SourceType::ts()).parse();
             if !parsed.errors.is_empty()
                 || !parsed.module_record.dynamic_imports.is_empty()
-                || has_references(&code)
+                // Reference directives have JS whitespace/BOM rules, not Rust's.
+                // False positives only disable reuse; leave parsing to native TS.
+                || code.contains("<reference")
             {
                 return None;
             }

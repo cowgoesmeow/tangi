@@ -105,7 +105,7 @@ fn repeated_ts_build_rechecks_directory_declaration_shadowing() {
 
 #[test]
 fn repeated_js_build_rechecks_compact_reference_directives() {
-    for whitespace in ["", "\t"] {
+    for prefix in ["  ///", "  ///\t", "\u{feff}/// "] {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         put(
@@ -117,7 +117,7 @@ fn repeated_js_build_rechecks_compact_reference_directives() {
             root,
             "src/peer.ts",
             &format!(
-                "  ///{whitespace}<reference path=\"./ambient.d.ts\" />\nexport function value(): number {{ return ambient; }}\n"
+                "{prefix}<reference path=\"./ambient.d.ts\" />\nexport function value(): number {{ return ambient; }}\n"
             ),
         );
         put(root, "src/ambient.d.ts", "declare const ambient: number;\n");
