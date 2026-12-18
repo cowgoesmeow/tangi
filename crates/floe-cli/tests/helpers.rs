@@ -341,6 +341,30 @@ fn partial_build_cannot_replace_source_owned_helpers_from_another_scope() {
     }
 }
 
+#[test]
+fn full_build_reclaims_obsolete_source_outputs_after_renaming() {
+    let dir = package();
+    let root = dir.path();
+    fs::write(
+        root.join("src/floe-helpers.fl"),
+        "export let original = 7\n",
+    )
+    .unwrap();
+    ok(floe(root, &["build"]));
+    fs::rename(root.join("src/floe-helpers.fl"), root.join("src/util.fl")).unwrap();
+    ok(floe(root, &["config", "helpers"]));
+    ok(floe(root, &["build"]));
+    assert!(root.join("generated/floe-helpers.js").exists());
+    assert!(root.join("generated/floe-helpers.d.ts").exists());
+    assert!(!root.join("generated/floe-helpers.js.map").exists());
+    ok(Command::new("node")
+        .current_dir(root)
+        .args(["--input-type=module", "-e", "import {original} from './generated/util.js'; import {unwrapOr} from './generated/floe-helpers.js'; if (unwrapOr(null, original) !== 7) throw Error('reclaimed outputs');"])
+        .output()
+        .unwrap());
+    ok(floe(root, &["build"]));
+}
+
 fn write_consumer(cwd: &Path) {
     fs::write(cwd.join("consumer.ts"), r#"
 import { twice, state as getState, load, nickname } from '@acme/users';

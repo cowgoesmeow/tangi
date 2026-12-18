@@ -197,35 +197,6 @@ fn prepare_manifest(
         && artifacts
             .get(Path::new(crate::helpers::NAMES[1]))
             .is_some_and(|code| code == include_str!("helpers.d.ts"));
-    for path in artifacts.keys() {
-        relative(path, false)?;
-        let target = root.join(path);
-        inspect(&target)?;
-        if target.exists() && !old.contains_key(path) {
-            bail!(
-                "output would overwrite a non-owned file: {}",
-                path.display()
-            );
-        }
-        if helpers
-            && crate::helpers::NAMES
-                .iter()
-                .any(|name| path == Path::new(name))
-            && old.get(path).is_some_and(|entry| !entry.helper)
-        {
-            bail!(
-                "helper output collision with source-owned output: {}",
-                path.display()
-            );
-        }
-        if path
-            .ancestors()
-            .skip(1)
-            .any(|parent| artifacts.contains_key(parent))
-        {
-            bail!("conflicting output paths: {}", path.display());
-        }
-    }
     let mut next = old.clone();
     // An earlier explicit build may own a whole tree, including packages
     // that the current implicit build deliberately did not visit.
@@ -242,6 +213,35 @@ fn prepare_manifest(
                 .iter()
                 .any(|dir| path.starts_with(dir) || entry.scope.starts_with(dir))
     });
+    for path in artifacts.keys() {
+        relative(path, false)?;
+        let target = root.join(path);
+        inspect(&target)?;
+        if target.exists() && !old.contains_key(path) {
+            bail!(
+                "output would overwrite a non-owned file: {}",
+                path.display()
+            );
+        }
+        if helpers
+            && crate::helpers::NAMES
+                .iter()
+                .any(|name| path == Path::new(name))
+            && next.get(path).is_some_and(|entry| !entry.helper)
+        {
+            bail!(
+                "helper output collision with source-owned output: {}",
+                path.display()
+            );
+        }
+        if path
+            .ancestors()
+            .skip(1)
+            .any(|parent| artifacts.contains_key(parent))
+        {
+            bail!("conflicting output paths: {}", path.display());
+        }
+    }
     for (path, content) in artifacts.iter() {
         next.insert(
             path.clone(),
