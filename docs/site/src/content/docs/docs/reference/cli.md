@@ -56,6 +56,10 @@ Omit the path to use [package defaults](/docs/reference/configuration/#package-d
 
 Print the CLI version, selected roots and output format, TypeScript config, and Bun workspace membership. Check the same sources and imports as `floe check` without writing a disk cache, building, installing packages or modifying configuration. Invalid settings and failed checks return a nonzero exit status. Missing optional build integrations are advisory.
 
+Run `floe doctor --package` **after building** a typed ESM library. This separate check packs the nearest package with `bun pm pack --ignore-scripts`, extracts it with `tar` outside the workspace and checks the published root and subpaths. It requires Node 22+ and TypeScript installed in the project. It does not publish, install dependencies, run lifecycle hooks or execute the library.
+
+The temporary consumer uses Node's ESM resolver and a strict NodeNext TypeScript check. Only installed runtime, optional and peer dependencies are linked, not development dependencies. Missing files, unresolved declaration references, broken literal imports and stale helper mappings fail the check. It checks the files already on disk, not whether they match your latest source. Computed imports and runtime behavior still need consumer tests.
+
 ### `floe build`
 
 Compile `.fl` files to TypeScript.

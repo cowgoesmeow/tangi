@@ -1137,6 +1137,7 @@ Editor quick fixes can import indexed names, remove unused imports, correct prim
 
 ```bash
 floe doctor                  # read-only roots, workspace membership, integration hints and import checks
+floe doctor --package        # after JS build: pack without hooks, verify ESM exports and strict TS declarations in isolation (Bun, tar, Node 22+, local TypeScript)
 # Omit the path for build/check/watch/check --watch/test: nearest package.json > tsconfig directory > cwd.
 # package.json: "floe": {"source":"lib","outDir":"generated","emit":"js"}; all optional.
 # Source: explicit path > floe.source > local tsconfig rootDir > src > package root. Skip nested packages by default.

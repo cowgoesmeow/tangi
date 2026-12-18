@@ -168,7 +168,11 @@ enum Command {
         jobs: u16,
     },
     /// Explain package settings and check integrations and imports without writing
-    Doctor,
+    Doctor {
+        /// Verify the built package as an isolated Node and TypeScript consumer
+        #[arg(long)]
+        package: bool,
+    },
     /// Create, validate or inspect runtime configuration
     #[command(subcommand)]
     Config(env::ConfigCommand),
@@ -240,7 +244,8 @@ fn main() -> Result<()> {
                 cmd_check(&project, None, true)
             }
         }
-        Command::Doctor => doctor::run(),
+        Command::Doctor { package: true } => doctor::package(),
+        Command::Doctor { package: false } => doctor::run(),
         Command::Config(command) => command.run(),
         Command::Env { path } => env::run(path.as_deref()),
         Command::Test {

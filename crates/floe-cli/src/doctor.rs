@@ -1,7 +1,58 @@
 use std::path::Path;
+use std::process::Command;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
+
+/// Check the actual archive, not workspace resolution or the producer's tsconfig.
+pub(super) fn package() -> Result<()> {
+    let project = crate::project::Project::load()?;
+    project
+        .manifest
+        .context("doctor --package needs a package.json")?;
+    let temp = tempfile::Builder::new().prefix("floe-package-").tempdir()?;
+    let consumer = temp.path().canonicalize()?;
+    for parent in consumer.ancestors().skip(1) {
+        ensure!(
+            parent != project.root && !parent.join("node_modules").try_exists()?,
+            "set the temporary directory outside the project and any node_modules search path"
+        );
+    }
+    let archive = temp.path().join("library.tgz");
+    let status = Command::new("bun")
+        .current_dir(&project.root)
+        .args(["pm", "pack", "--ignore-scripts", "--quiet", "--filename"])
+        .arg(&archive)
+        .status()
+        .context("doctor --package requires Bun to pack the library")?;
+    ensure!(status.success(), "bun pm pack failed");
+    let status = Command::new("tar")
+        .current_dir(temp.path())
+        .args(["-xzf", "library.tgz"])
+        .status()
+        .context("doctor --package requires tar to unpack the library")?;
+    ensure!(status.success(), "cannot extract the packed library");
+
+    // Resolve from a real module outside the workspace. Node's second resolve
+    // argument lets us follow ESM imports without evaluating package code.
+    std::fs::write(
+        temp.path().join("verify.mjs"),
+        include_str!("doctor/package.mjs"),
+    )?;
+    let status = Command::new("node")
+        .current_dir(temp.path())
+        .args([
+            "--no-global-search-paths",
+            "--experimental-import-meta-resolve",
+            "verify.mjs",
+        ])
+        .arg(project.root)
+        .arg(project.output)
+        .status()
+        .context("doctor --package requires Node.js")?;
+    ensure!(status.success(), "packed package verification failed");
+    Ok(())
+}
 
 pub(super) fn run() -> Result<()> {
     println!("Floe {}", env!("CARGO_PKG_VERSION"));
