@@ -260,6 +260,22 @@ Incompatible Option/Result propagation offers guidance rather than a guessed edi
 
 With `--watch`, the process stays alive after errors. Editing a known Floe source rechecks that module and its importers, including linked workspace dependencies. Changes to configuration, declarations or module resolution can require a full check. Watch writes neither build artifacts nor the on-disk check cache.
 
+### Incremental watch compilation
+
+Check and build watch reuse unaffected modules. A body-only edit to a top-level
+function with annotated parameters and return type recompiles that module while
+retaining its Floe-only importers. Signature changes invalidate dependent modules
+transitively. Inferred declarations, foreign graphs, dependencies outside the
+selected roots, and uncertain resolution are handled conservatively. Test watch
+continues to rerun suites affected by runtime changes.
+Reuse compares each importer's consumed dependency interfaces, so an edit queued
+during compilation cannot preserve an earlier successful check. Unknown snapshots
+force dependent rechecks.
+Each dependency uses one syntax snapshot throughout a resolution graph, including
+diamond imports. Configured multi-environment graphs conservatively recheck
+dependency users instead of assuming their snapshots agree.
+
+
 ### `floe api`
 
 Capture a package's public declarations before migrating TypeScript to Floe:
