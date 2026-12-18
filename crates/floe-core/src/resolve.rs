@@ -1078,6 +1078,23 @@ fn resolve_from_source<'a>(
 
     imports.for_blocks.extend(exported_for_blocks);
 
+    // Exported signatures can reach private declarations through other private
+    // declarations. Walk each name once so recursive records stay bounded.
+    let mut pending: Vec<_> = referenced_types.iter().cloned().collect();
+    while let Some(name) = pending.pop() {
+        if let Some(decl) = flattened_map.get(&name).or_else(|| type_map.get(&name)) {
+            let mut dependencies = HashSet::new();
+            collect_type_decl_type_names(decl, &mut dependencies);
+            for dependency in dependencies {
+                if !decl.type_params.contains(&dependency)
+                    && referenced_types.insert(dependency.clone())
+                {
+                    pending.push(dependency);
+                }
+            }
+        }
+    }
+
     // Include non-exported types that are referenced by exported signatures
     for decl in &all_type_decls {
         if !exported_type_names.contains(&decl.name) && referenced_types.contains(&decl.name) {

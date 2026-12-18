@@ -29,6 +29,48 @@ fn build_index(source: &str) -> SymbolIndex {
 }
 
 #[test]
+fn imported_generic_private_fields_use_producer_scope_in_editor_diagnostics() {
+    use floe_core::resolve::{ResolveCache, TsconfigPaths, resolve_imports_cached};
+
+    let path = std::env::temp_dir().join("floe-private-generic-editor/main.fl");
+    let producer = path.parent().unwrap().join("producer.fl");
+    let dependency = "typealias Detail = { label: string }\ntypealias Meta = { detail: Detail }\ntypealias Box<T> = { value: T, meta: Meta }\nexport let read(box: Box<string>) -> string = { box.value }";
+    for (payload, valid) in [
+        ("{ detail: { label: \"producer\" } }", true),
+        ("{ detail: 42 }", false),
+    ] {
+        let source = format!(
+            "import {{ read }} from \"./producer\"\ntypealias Meta = {{ detail: number }}\nlet _result = read({{ value: \"ok\", meta: {payload} }})"
+        );
+        let program = Parser::new(&source).parse_program().unwrap();
+        let (resolved_imports, _) = resolve_imports_cached(
+            &path,
+            &program,
+            &TsconfigPaths::default(),
+            &mut ResolveCache::new(),
+            |candidate| (candidate == producer).then_some(dependency),
+        );
+        let analysed = analyse::analyse_parsed(
+            program,
+            ModuleInputs {
+                resolved_imports,
+                ..ModuleInputs::default()
+            },
+        );
+        let diagnostics = FloeLsp::convert_diagnostics(&source, &analysed.diagnostics);
+        let errors: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.severity == Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR))
+            .collect();
+        assert_eq!(errors.is_empty(), valid, "{diagnostics:?}");
+        if !valid {
+            assert!(errors.iter().any(|d| d.range.start.line == 2));
+            assert!(!errors.iter().any(|d| d.message.contains("unknown type")));
+        }
+    }
+}
+
+#[test]
 fn branching_generic_expansion_reports_an_editor_diagnostic() {
     let mut nested = "number".to_string();
     for _ in 0..25 {
