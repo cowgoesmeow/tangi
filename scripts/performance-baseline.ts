@@ -13,7 +13,8 @@ export function summarize(values: number[]) {
   const sorted = values.toSorted((a, b) => a - b);
   return { samples: values, median: (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2, p95: sorted[Math.ceil(sorted.length * .95) - 1] };
 }
-const source = (n: number) => `export let step(x: number) -> number = { x + ${n} }\ntest "step" { assert step(1) == ${n + 1} }\n`;
+const step = (n: number) => `export let step(x: number) -> number = { x + ${n} }\n`;
+const source = (n: number) => `${step(n)}test "step" { assert step(1) == ${n + 1} }\n`;
 export function setup(root: string, binary: string) {
   writeFileSync(join(root, "package.json"), '{"type":"module"}');
   mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
@@ -33,7 +34,7 @@ function deadline<T>(promise: Promise<T>): Promise<T> {
   const timer = setTimeout(() => timeout.reject(new Error("operation exceeded 30s safety timeout")), 30000);
   return Promise.race([promise, timeout.promise]).finally(() => clearTimeout(timer));
 }
-async function watchEdits(binary: string, root: string, env: NodeJS.ProcessEnv, dir: string, rounds: number, record: (ms: number) => void) {
+async function watchEdits(binary: string, root: string, env: NodeJS.ProcessEnv, dir: string, rounds: number, generate: typeof step, record: (ms: number) => void) {
   const watch = spawn(binary, ["watch", dir, "--out-dir", "watch-out"], { cwd: root, env, stdio: ["ignore", "pipe", "inherit"] });
   let buffer = "";
   let signal: (() => void) | undefined;
@@ -48,7 +49,7 @@ async function watchEdits(binary: string, root: string, env: NodeJS.ProcessEnv, 
     await waitFor("watching");
     for (let i = 0; i < rounds; i++) {
       const start = performance.now();
-      writeFileSync(join(root, dir, "file-0.fl"), source(100 + i));
+      writeFileSync(join(root, dir, "file-0.fl"), generate(100 + i));
       await waitFor("watch build complete");
       const elapsed = performance.now() - start;
       assert.match(readFileSync(join(root, "watch-out", dir, "file-0.ts"), "utf8"), new RegExp(`\\+ ${100 + i}`));
@@ -86,7 +87,7 @@ async function main() {
       for (const size of [500, 1000]) {
         const dir = `size-${size}`;
         mkdirSync(join(root, dir));
-        writeFileSync(join(root, dir, "file-0.fl"), source(0));
+        writeFileSync(join(root, dir, "file-0.fl"), step(0));
         for (let n = 1; n < size; n++) {
           writeFileSync(join(root, dir, `file-${n}.fl`),
             `import { step } from "./file-0"\nexport let use${n}(x: number) -> number = { step(x) + ${n} }\n`);
@@ -101,7 +102,7 @@ async function main() {
             }
           }
         }
-        await watchEdits(binary, root, env, dir, rounds, ms => record(`watch_${size}_shared_body_ms`, ms));
+        await watchEdits(binary, root, env, dir, rounds, step, ms => record(`watch_${size}_shared_body_ms`, ms));
       }
       report(version);
       return;
@@ -125,7 +126,7 @@ async function main() {
       }
     }
     const file = join(root, "size-1/file-0.fl");
-    await watchEdits(binary, root, env, "size-1", rounds, ms => record("watch_single_edit_ms", ms));
+    await watchEdits(binary, root, env, "size-1", rounds, source, ms => record("watch_single_edit_ms", ms));
     const child = spawn(binary, ["lsp"], { cwd: root, env, stdio: ["pipe", "pipe", "inherit"] });
     const rpc = createMessageConnection(child.stdout, child.stdin);
     rpc.listen();
