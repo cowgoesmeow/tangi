@@ -24,6 +24,7 @@ pub mod resolve;
 pub mod sourcemap;
 pub mod stdlib;
 pub mod syntax;
+pub mod timings;
 pub mod type_layout;
 pub mod walk;
 

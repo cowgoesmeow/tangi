@@ -49,6 +49,7 @@ impl Parser {
 
     /// Parse a complete program using the CST pipeline (lexer -> CST -> lower -> AST).
     pub fn parse(source: &str) -> Result<Program, Vec<ParseError>> {
+        let _parse = crate::timings::PARSE.start();
         let cst_parse = lex_and_cst(source);
         if !cst_parse.errors.is_empty() {
             return Err(classify_cst_errors(cst_parse.errors));

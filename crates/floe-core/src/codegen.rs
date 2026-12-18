@@ -129,6 +129,7 @@ impl Codegen {
         path: &std::path::Path,
         source: &str,
     ) -> CodegenOutput {
+        let _codegen = crate::timings::CODEGEN.start();
         let ctx = TypeContext::from_program(program, &self.resolved_imports, self.test_mode);
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         // Keep production maps useful without publishing inline test source.
