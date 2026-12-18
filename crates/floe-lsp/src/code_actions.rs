@@ -125,10 +125,11 @@ impl FloeLsp {
             let start = position_to_offset(&doc.content, diagnostic.range.start);
             let end = position_to_offset(&doc.content, diagnostic.range.end);
             let span = floe_core::lexer::span::Span::new(start, end, 1, 1);
+            let message = suggestions::diagnostic_message(&diagnostic.message);
             if let Some(action) = shared_action(uri, doc, diagnostic, span) {
                 actions.push(action);
             }
-            if diagnostic.message.starts_with("unused import `") {
+            if message.starts_with("unused import `") {
                 for item in &program.items {
                     let ItemKind::Import(import) = &item.kind else {
                         continue;
@@ -136,7 +137,7 @@ impl FloeLsp {
                     let Some(spec) = import.specifiers.iter().find(|spec| {
                         spec.span.start == start
                             && spec.span.end == end
-                            && diagnostic.message.starts_with(&format!(
+                            && message.starts_with(&format!(
                                 "unused import `{}`",
                                 spec.alias.as_ref().unwrap_or(&spec.name)
                             ))
@@ -181,12 +182,11 @@ impl FloeLsp {
                         ));
                     }
                 }
-            } else if diagnostic.message.contains("is not defined") {
+            } else if message.contains("is not defined") {
                 let Some(name) = doc.content.get(start..end) else {
                     continue;
                 };
-                if diagnostic.message.lines().next()
-                    != Some(format!("`{name}` is not defined").as_str())
+                if message.lines().next() != Some(format!("`{name}` is not defined").as_str())
                     || doc.references.definition_at_offset(start).is_some()
                 {
                     continue;
@@ -210,7 +210,7 @@ impl FloeLsp {
                     if let Some(suggestion) = suggestions::suggest(
                         &doc.content,
                         span,
-                        diagnostic.message.lines().next().unwrap_or_default(),
+                        message.lines().next().unwrap_or_default(),
                         &[path],
                     ) && let Some(edit) = suggestion.edit
                     {
@@ -225,14 +225,11 @@ impl FloeLsp {
                         ));
                     }
                 }
-            } else if diagnostic.message.starts_with("non-exhaustive match") {
+            } else if message.starts_with("non-exhaustive match") {
                 match_actions(&docs, uri, doc, diagnostic, &mut actions);
-            } else if diagnostic.message.contains("expected")
-                && diagnostic.message.contains("found")
-            {
+            } else if message.contains("expected") && message.contains("found") {
                 for item in &program.items {
-                    let Some((annotation, ty)) =
-                        correction_target(item, start, end, &diagnostic.message)
+                    let Some((annotation, ty)) = correction_target(item, start, end, message)
                     else {
                         continue;
                     };
@@ -363,6 +360,19 @@ fn validated_actions(
         let CodeActionOrCommand::CodeAction(candidate) = candidate else {
             return false;
         };
+        if !candidate.diagnostics.as_ref().is_some_and(|targets| {
+            !targets.is_empty()
+                && targets.iter().all(|target| {
+                    baseline.iter().any(|current| {
+                        current.range == target.range
+                            && current.code == target.code
+                            && current.message == target.message
+                            && current.severity == target.severity
+                    })
+                })
+        }) {
+            return false;
+        }
         if candidate.disabled.is_some() {
             return true;
         }
@@ -417,6 +427,24 @@ fn diagnostics_improve(
         .iter()
         .flatten()
         .any(|target| after.iter().any(|diagnostic| retained(target, diagnostic)))
+        && baseline
+            .iter()
+            .filter(|old| {
+                let span = floe_core::lexer::span::Span::new(
+                    position_to_offset(source, old.range.start),
+                    position_to_offset(source, old.range.end),
+                    1,
+                    1,
+                );
+                suggestions::has_spelling_choice(&old.message)
+                    && suggestions::undefined_name(source, span, &old.message).is_some()
+                    && !candidate
+                        .diagnostics
+                        .iter()
+                        .flatten()
+                        .any(|target| target.range == old.range)
+            })
+            .all(|old| after.iter().any(|diagnostic| retained(old, diagnostic)))
         && after
             .iter()
             .filter(|diagnostic| {

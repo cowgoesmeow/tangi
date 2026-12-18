@@ -62,6 +62,89 @@ fn capture(project: &Project) -> Result<Vec<Snapshot>> {
         .collect()
 }
 
+fn imports_for(file: &Path, name: &str, snapshots: &[Snapshot]) -> Vec<String> {
+    let mut imports: Vec<_> = snapshots
+        .iter()
+        .filter(|(target, _, names, _)| {
+            target != file
+                && names.iter().any(|export| export == name)
+                && !floe_core::build::package_compiler::is_test_module(target)
+        })
+        .filter_map(|(target, _, _, _)| suggestions::relative_import_path(file.parent()?, target))
+        .collect();
+    imports.sort();
+    imports.dedup();
+    imports
+}
+
+fn corrections(
+    file: &Path,
+    source: &str,
+    diagnostics: &[Diagnostic],
+    snapshots: &[Snapshot],
+) -> Vec<suggestions::Edit> {
+    let import_choices: std::collections::HashSet<_> = diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic
+                .help
+                .as_deref()
+                .is_some_and(suggestions::has_spelling_choice)
+        })
+        .filter_map(|diagnostic| {
+            suggestions::undefined_name(source, diagnostic.span, &diagnostic.message)
+        })
+        .collect();
+    let mut edits = Vec::new();
+    for diagnostic in diagnostics {
+        let name = source
+            .get(diagnostic.span.start..diagnostic.span.end)
+            .unwrap_or_default();
+        let imports = imports_for(file, name, snapshots);
+        if !imports.is_empty()
+            && import_choices.contains(name)
+            && !diagnostic
+                .help
+                .as_deref()
+                .is_some_and(suggestions::has_spelling_choice)
+        {
+            eprintln!(
+                "{}:{}: Choose spelling or import for `{name}`: a module-wide import would resolve an occurrence requiring an explicit choice",
+                file.display(),
+                diagnostic.span.line
+            );
+            continue;
+        }
+        let message = diagnostic.help.as_ref().map_or_else(
+            || diagnostic.message.clone(),
+            |help| format!("{}\nhelp: {help}", diagnostic.message),
+        );
+        if let Some(suggestion) = suggestions::suggest(source, diagnostic.span, &message, &imports)
+        {
+            if let Some(edit) = suggestion.edit {
+                println!(
+                    "{}:{}: {}",
+                    file.display(),
+                    diagnostic.span.line,
+                    suggestion.title
+                );
+                println!("  {:?} -> {:?}", edit.expected, edit.replacement);
+                edits.push(edit);
+            } else if let Some(reason) = suggestion.reason {
+                eprintln!(
+                    "{}:{}: {}: {reason}",
+                    file.display(),
+                    diagnostic.span.line,
+                    suggestion.title
+                );
+            }
+        }
+    }
+    edits.sort_by_key(|edit| (edit.start, edit.end));
+    edits.dedup();
+    edits
+}
+
 pub(super) fn run(project: &Project, dry_run: bool) -> Result<()> {
     let snapshots = capture(project)?;
     let mut failed = 0;
@@ -72,52 +155,7 @@ pub(super) fn run(project: &Project, dry_run: bool) -> Result<()> {
             continue;
         }
         let root = floe_core::find_project_dir(file.parent().context("source has no parent")?);
-        let mut edits = Vec::new();
-        for diagnostic in diagnostics {
-            let name = source
-                .get(diagnostic.span.start..diagnostic.span.end)
-                .unwrap_or_default();
-            let mut imports: Vec<_> = snapshots
-                .iter()
-                .filter(|(target, _, names, _)| {
-                    target != file
-                        && names.iter().any(|export| export == name)
-                        && !floe_core::build::package_compiler::is_test_module(target)
-                })
-                .filter_map(|(target, _, _, _)| {
-                    suggestions::relative_import_path(file.parent()?, target)
-                })
-                .collect();
-            imports.sort();
-            imports.dedup();
-            let message = diagnostic.help.as_ref().map_or_else(
-                || diagnostic.message.clone(),
-                |help| format!("{}\nhelp: {help}", diagnostic.message),
-            );
-            if let Some(suggestion) =
-                suggestions::suggest(source, diagnostic.span, &message, &imports)
-            {
-                if let Some(edit) = suggestion.edit {
-                    println!(
-                        "{}:{}: {}",
-                        file.display(),
-                        diagnostic.span.line,
-                        suggestion.title
-                    );
-                    println!("  {:?} -> {:?}", edit.expected, edit.replacement);
-                    edits.push(edit);
-                } else if let Some(reason) = suggestion.reason {
-                    eprintln!(
-                        "{}:{}: {}: {reason}",
-                        file.display(),
-                        diagnostic.span.line,
-                        suggestion.title
-                    );
-                }
-            }
-        }
-        edits.sort_by_key(|edit| (edit.start, edit.end));
-        edits.dedup();
+        let edits = corrections(file, source, diagnostics, &snapshots);
         let candidate = (!edits.is_empty())
             .then(|| suggestions::apply(source, &edits))
             .flatten();
