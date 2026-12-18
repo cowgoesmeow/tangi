@@ -86,3 +86,38 @@ fn imported_recursive_generic_records_have_bounded_private_dependency_resolution
     );
     assert!(!result.has_errors(), "{:?}", result.diagnostics);
 }
+
+#[test]
+fn imported_generic_signatures_isolate_each_producers_private_types() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (module, suffix, label_type) in [("a", "A", "string"), ("b", "B", "number")] {
+        fs::write(
+            tmp.path().join(format!("{module}.fl")),
+            format!(
+                "type Meta = {{ label: {label_type} }}\ntype Box{suffix}<T> = {{ value: T, meta: Meta }}\nexport let read{suffix}(box: Box{suffix}<string>) -> string = {{ box.value }}"
+            ),
+        )
+        .unwrap();
+    }
+    let compiler = PackageCompiler::new(tmp.path().to_owned());
+    for order in [["a", "b"], ["b", "a"]] {
+        let imports = order
+            .map(|module| {
+                let name = if module == "a" { "readA" } else { "readB" };
+                format!("import {{ {name} }} from \"./{module}\"")
+            })
+            .join("\n");
+        let valid = format!(
+            "{imports}\nlet _a = readA({{ value: \"ok\", meta: {{ label: \"a\" }} }})\nlet _b = readB({{ value: \"ok\", meta: {{ label: 42 }} }})"
+        );
+        let path = tmp.path().join("main.fl");
+        let result = compiler.compile_file(&path, valid);
+        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        for (reader, label) in [("readA", "42"), ("readB", "\"a\"")] {
+            let invalid = format!(
+                "{imports}\nlet _bad = {reader}({{ value: \"ok\", meta: {{ label: {label} }} }})"
+            );
+            assert!(compiler.compile_file(&path, invalid).has_errors());
+        }
+    }
+}

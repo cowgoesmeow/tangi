@@ -873,20 +873,9 @@ impl Checker {
             }
         }
 
-        // Pre-register types, traits, and functions from resolved imports
+        // Pre-register traits from resolved imports.
         self.registering_types = true;
-        // Register foreign (npm) type names first so they're in scope when
-        // resolving fields of imported type declarations
-        for resolved in self.resolved_imports.values() {
-            for name in &resolved.foreign_type_names {
-                self.env.define(name, Type::foreign(name.clone()));
-            }
-        }
         for resolved in self.resolved_imports.values().cloned().collect::<Vec<_>>() {
-            for decl in &resolved.type_decls {
-                // Skip naming checks for imported types (already validated in source)
-                self.register_type_decl(decl, Span::new(0, 0, 0, 0));
-            }
             for decl in &resolved.trait_decls {
                 self.register_trait_decl(decl);
             }
@@ -900,6 +889,16 @@ impl Checker {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect::<Vec<_>>()
         {
+            // Hydrate each signature against its producer's declarations, not
+            // whichever identically named private type another import registered.
+            self.registering_types = true;
+            for name in &resolved.foreign_type_names {
+                self.env.define(name, Type::foreign(name.clone()));
+            }
+            for decl in &resolved.type_decls {
+                self.register_type_decl(decl, Span::new(0, 0, 0, 0));
+            }
+            self.registering_types = false;
             for func in &resolved.function_decls {
                 let previous = std::mem::take(&mut self.active_type_params);
                 let mut hydrator = hydrator::Hydrator::new();
