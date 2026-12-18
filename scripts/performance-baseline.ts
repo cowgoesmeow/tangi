@@ -57,8 +57,14 @@ async function main() {
       run(`check_${size}_cold`, ["check", dir]);
       for (let i = 0; i < rounds; i++) {
         run(`check_${size}_warm`, ["check", dir]);
-        run(`build_${size}`, ["build", dir, "--out-dir", `out-${size}`]);
-        for (let file = 0; file < size; file++) assert.match(readFileSync(join(root, `out-${size}`, dir, `file-${file}.ts`), "utf8"), /step/);
+        // The output path also keys the receipt. Give every pair a fresh one.
+        const out = `out-${size}-${i}`;
+        for (const phase of ["first", "repeat"]) {
+          run(`build_${size}_${phase}`, ["build", dir, "--out-dir", out]);
+          for (let file = 0; file < size; file++) {
+            assert.match(readFileSync(join(root, out, dir, `file-${file}.ts`), "utf8"), /step/);
+          }
+        }
         assert.equal(run(`test_${size}`, ["test", dir]).match(/PASS step: 1 passed/g)?.length, size);
       }
     }
