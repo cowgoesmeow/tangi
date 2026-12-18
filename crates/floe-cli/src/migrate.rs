@@ -27,7 +27,7 @@ pub(crate) fn candidate(path: &Path) -> Result<CompiledFile> {
         bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
     }
     let source = String::from_utf8(output.stdout).context("invalid converter output")?;
-    // A source-only compilation cannot resolve sibling Floe modules or write caches.
+    // Keep TypeScript imports intact: dependencies remain the original modules.
     let proposed = path.with_extension("fl");
     let compiler = PackageCompiler::new(
         path.parent()

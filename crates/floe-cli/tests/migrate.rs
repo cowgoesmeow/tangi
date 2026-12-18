@@ -309,3 +309,63 @@ fn rejects_hidden_absence_suspension_and_prototype_changes_before_publication() 
         }
     }
 }
+
+#[test]
+fn named_imports_generics_await_and_named_variants_preserve_runtime() {
+    let root = fixture(
+        r#"
+import { identity as local } from './dependency';
+import type { Box as Container } from './dependency';
+export type Ready<T> = { kind: 'ready'; value: T };
+export interface Waiting { kind: 'waiting' }
+export type State<T> = Ready<T> | Waiting;
+export function state(value: State<string>): State<string> { return value; }
+export function identity<T>(value: T): T { return value; }
+export function boxed(value: Container<string>): Container<string> { return value; }
+export async function later(value: Promise<string>): Promise<string> {
+  const first: string = await value;
+  return local<string>(identity<string>(first));
+}
+export async function drain(value: Promise<string>): Promise<void> { await value; return; }
+"#,
+    );
+    let dir = root.path();
+    std::fs::write(dir.join("dependency.ts"), "export type Box<T> = { value: T }; export function identity<T>(value: T): T { return value; }").unwrap();
+    success(&cli(dir, &["migrate", "input.ts", "--dry-run"]));
+    assert!(!dir.join("input.fl").exists());
+    success(&cli(dir, &["migrate", "input.ts"]));
+    success(&cli(
+        dir,
+        &["build", "input.fl", "--emit", "js", "--out-dir", "lib"],
+    ));
+    success(&Command::new("node").current_dir(dir).args(["--input-type=module", "-e", r#"
+import { later, drain, identity, boxed, state } from './lib/input.js';
+if (await later(Promise.resolve('ready')) !== 'ready') throw Error('await/generic alias');
+const box = { value: 'payload' };
+if (boxed(box) !== box || identity(box) !== box) throw Error('identity');
+for (const value of [{ kind: 'ready', value: 'payload' }, { kind: 'waiting' }]) {
+  if (state(value) !== value) throw Error('union tag or payload changed');
+}
+if (await drain(Promise.resolve('done')) !== undefined) throw Error('void');
+const failure = Error('rejection');
+try { await later(Promise.reject(failure)); throw Error('lost rejection'); } catch (e) { if (e !== failure) throw e; }
+"#]).output().unwrap());
+}
+
+#[test]
+fn unsupported_imports_generics_and_ambiguous_tags_fail_closed() {
+    for text in [
+        "import './dependency.ts'; export const value: number = 1;",
+        "import * as dependency from './dependency.ts'; export const value: number = 1;",
+        "export function identity<T extends string>(value: T): T { return value; }",
+        "export type Box<T = string> = { value: T };",
+        "type A = { kind: 'same'; a: string }; type B = { kind: 'same'; b: number }; export type State = A | B;",
+    ] {
+        let root = fixture(text);
+        std::fs::write(root.path().join("dependency.ts"), "export const value = 1;").unwrap();
+        let output = cli(root.path(), &["migrate", "input.ts"]);
+        assert!(!output.status.success(), "{text}");
+        assert!(!root.path().join("input.fl").exists());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("input.ts:"));
+    }
+}

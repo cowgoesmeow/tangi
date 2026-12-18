@@ -29,6 +29,25 @@ fn build_index(source: &str) -> SymbolIndex {
 }
 
 #[test]
+fn generic_record_diagnostics_reject_bad_payload_without_unbound_parameter() {
+    let source = "typealias Box<T> = { value: T }\nlet good: Box<string> = { value: \"ok\" }\nlet bad: Box<number> = { value: \"wrong\" }";
+    let analysed = analyse::analyse_module(source, ModuleInputs::default());
+    let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.message.contains("unknown type")),
+        "{diagnostics:?}"
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("number") && d.message.contains("string")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
 fn diagnostic_batch_preserves_unsorted_unicode_ranges() {
     let source = "let a = \"😀\";\r\nlet b = \"é\";\n";
     let spans = [

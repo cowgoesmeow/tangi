@@ -11,6 +11,7 @@ from . import fixtures as F
 
 VALID_SOURCES = [
     ("user Ok constructor", "type Left = Ok(number, number) | Missing\nexport let pair() -> Left = { Ok(3, 5) }"),
+    ("generic structural record", 'typealias Box<T> = { value: T }\nexport let box: Box<string> = { value: "ok" }'),
     ("contextual name in template", "let type = 5\nexport let text = `${type}`\n"),
     ("simple", F.SIMPLE),
     ("types + unions", F.TYPES),
@@ -70,6 +71,15 @@ def test_valid_file_no_errors(lsp, name, source):
 
 
 # ── Error detection ──────────────────────────────────────────────
+
+
+def test_generic_structural_record_checks_payload_and_scopes_parameter(lsp):
+    source = 'typealias Box<T> = { value: T }\nlet bad: Box<number> = { value: "wrong" }\nlet leaked: T = 1'
+    result = open_doc(lsp, URI, source)
+    assert any("number" in error["message"] and "string" in error["message"] for error in result.errors)
+    unknown = [error for error in result.errors if "unknown type `T`" in error["message"]]
+    assert len(unknown) == 1
+    assert unknown[0]["range"]["start"]["line"] == 2
 
 
 def test_nested_interpolation_reports_the_original_line(lsp):

@@ -112,12 +112,17 @@ function typ(n, nullableInput = false) {
       if (rest.length !== 1) fail(n, 'Unsupported nullable union');
       return `Option<${typ(rest[0])}>`;
     }
-    if (n.types.every(t => ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal))) return n.types.map(typ).join(' | ');
-    // Structural discriminated unions retain their original tag and payload.
-    if (!n.types.every(t => ts.isTypeLiteralNode(t))) fail(n, 'Only string or inline discriminated unions are supported');
-    const tags = n.types.map(t => t.members.filter(m => ts.isPropertySignature(m) && m.type && ts.isLiteralTypeNode(m.type) && ts.isStringLiteral(m.type.literal)).map(m => m.name.getText(source)));
-    if (!tags[0].some(k => tags.every(t => t.includes(k)))) fail(n, 'Union requires a common string-literal discriminant');
-    return `OneOf<${n.types.map(typ).join(', ')}>`;
+    if (n.types.every(t => ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal))) return n.types.map(t => typ(t)).join(' | ');
+    // Resolve named variants too, but require a unique literal tag on every arm.
+    const variants = n.types.map(t => checker.getTypeFromTypeNode(t));
+    const tags = variants.map(t => checker.getPropertiesOfType(t).filter(p => {
+      const value = checker.getTypeOfSymbolAtLocation(p, n);
+      return !(p.flags & ts.SymbolFlags.Optional) && !!(value.flags & ts.TypeFlags.StringLiteral);
+    }).map(p => p.name));
+    const discriminant = tags[0].find(k => tags.every(t => t.includes(k)) &&
+      new Set(variants.map(t => checker.getTypeOfSymbolAtLocation(t.getProperty(k), n).value)).size === variants.length);
+    if (!discriminant) fail(n, 'Union requires a common unique string-literal discriminant');
+    return `OneOf<${n.types.map(t => typ(t)).join(', ')}>`;
   }
   fail(n, 'Unsupported TypeScript type; conversion refused');
 }
@@ -154,7 +159,7 @@ function expr(n) {
     fail(p, 'Only data object properties are supported');
   }).join(', ')} }`;
   if (ts.isPropertyAccessExpression(n) && !n.questionDotToken) return `${expr(n.expression)}.${id(n.name)}`;
-  if (ts.isCallExpression(n) && !n.questionDotToken && !n.typeArguments) return `${expr(n.expression)}(${n.arguments.map(expr).join(', ')})`;
+  if (ts.isCallExpression(n) && !n.questionDotToken) return `${expr(n.expression)}${n.typeArguments ? `<${n.typeArguments.map(t => typ(t)).join(', ')}>` : ''}(${n.arguments.map(expr).join(', ')})`;
   if (ts.isAwaitExpression(n)) return `(${expr(n.expression)} |> await)`;
   if (ts.isConditionalExpression(n)) return choose(n.condition, () => expr(n.whenTrue), () => expr(n.whenFalse), [n.whenTrue, n.whenFalse]);
   if (ts.isPrefixUnaryExpression(n) && [ts.SyntaxKind.MinusToken, ts.SyntaxKind.PlusToken, ts.SyntaxKind.ExclamationToken].includes(n.operator)) return `${ts.tokenToString(n.operator)}(${expr(n.operand)})`;
@@ -211,23 +216,41 @@ function block(n) {
   if (!n.statements.length) fail(n, 'Empty function body is unsupported');
   return n.statements.map((s, i) => {
     if (ts.isVariableStatement(s) && i < n.statements.length - 1) return variables(s);
-    if (i === n.statements.length - 1 && ts.isReturnStatement(s) && s.expression) return expr(s.expression);
+    if (ts.isExpressionStatement(s) && ts.isAwaitExpression(s.expression) && i < n.statements.length - 1) return expr(s.expression);
+    if (i === n.statements.length - 1 && ts.isReturnStatement(s)) return s.expression ? expr(s.expression) : '()';
     if (i === n.statements.length - 1 && ts.isIfStatement(s) && s.elseStatement) return conditional(s);
     fail(s, 'Only local constants followed by a final return or exhaustive conditional are supported');
   }).join('\n');
 }
+function generics(n) {
+  if (!n.typeParameters) return '';
+  return `<${n.typeParameters.map(p => {
+    if (p.constraint || p.default || p.modifiers?.length) fail(p, 'Generic constraints, defaults and variance require manual migration');
+    return id(p.name);
+  }).join(', ')}>`;
+}
+function imports(n) {
+  const clause = n.importClause;
+  if (n.attributes || !clause || clause.name || !clause.namedBindings || !ts.isNamedImports(clause.namedBindings) || !clause.namedBindings.elements.length) fail(n, 'Only named imports are supported; side-effect, default and namespace imports require manual migration');
+  if (!ts.isStringLiteral(n.moduleSpecifier)) fail(n, 'Import requires a literal module name');
+  return `import { ${clause.namedBindings.elements.map(p => {
+    const local = id(p.name);
+    if (p.propertyName && !ts.isIdentifier(p.propertyName)) fail(p, 'String-named imports require manual migration');
+    return p.propertyName ? `${p.propertyName.text} as ${local}` : local;
+  }).join(', ')} } from ${string(n.moduleSpecifier)}`;
+}
 function statement(n) {
+  if (ts.isImportDeclaration(n)) return imports(n);
   if (ts.isVariableStatement(n)) return variables(n);
   const prefix = modifiers(n, [ts.SyntaxKind.ExportKeyword, ts.SyntaxKind.AsyncKeyword]);
   if (ts.isTypeAliasDeclaration(n)) {
-    if (n.typeParameters) fail(n, 'Generic aliases are not yet supported');
-    return `${prefix}typealias ${id(n.name)} = ${typ(n.type)}`;
+    return `${prefix}typealias ${id(n.name)}${generics(n)} = ${typ(n.type)}`;
   }
   if (ts.isInterfaceDeclaration(n)) {
-    if (n.typeParameters || n.heritageClauses) fail(n, 'Interface inheritance and generics require manual migration');
-    return `${prefix}typealias ${id(n.name)} = { ${n.members.map(member).join(', ')} }`;
+    if (n.heritageClauses) fail(n, 'Interface inheritance requires manual migration');
+    return `${prefix}typealias ${id(n.name)}${generics(n)} = { ${n.members.map(member).join(', ')} }`;
   }
-  if (ts.isFunctionDeclaration(n) && n.body && !n.asteriskToken && !n.typeParameters) {
+  if (ts.isFunctionDeclaration(n) && n.body && !n.asteriskToken) {
     const params = n.parameters.map(p => {
       if (p.questionToken || p.dotDotDotToken || p.initializer || p.modifiers) fail(p, 'Optional, rest and default parameters require manual migration');
       if (p.type) {
@@ -238,7 +261,7 @@ function statement(n) {
     });
     const async = (n.modifiers || []).some(m => m.kind === ts.SyntaxKind.AsyncKeyword);
     if (async && (!n.type || !ts.isTypeReferenceNode(n.type) || n.type.typeName.getText(source) !== 'Promise' || n.type.typeArguments?.length !== 1)) fail(n, 'Async functions require an explicit Promise<T> return');
-    return `${prefix}${async ? 'async ' : ''}let ${id(n.name)}(${params.join(', ')}) -> ${typ(async ? n.type.typeArguments[0] : n.type)} = {\n${block(n.body)}\n}`;
+    return `${prefix}${async ? 'async ' : ''}let ${id(n.name)}${generics(n)}(${params.join(', ')}) -> ${typ(async ? n.type.typeArguments[0] : n.type)} = {\n${block(n.body)}\n}`;
   }
   fail(n, 'Unsupported declaration; conversion refused');
 }

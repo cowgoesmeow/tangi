@@ -272,6 +272,43 @@ impl Checker {
                             )
                         }
                     }
+                } else if let Some(info) = self.env.lookup_type(name).cloned()
+                    && !info.type_params.is_empty()
+                    && !info.opaque
+                    && !self.registering_types
+                {
+                    self.check_type_arg_arity(name, info.type_params.len(), type_args.len(), span);
+                    let args: Vec<_> = type_args.iter().map(|arg| self.resolve_type(arg)).collect();
+                    let previous = self.active_type_params.clone();
+                    self.active_type_params
+                        .extend(info.type_params.into_iter().zip(args));
+                    let resolved = match &info.def {
+                        super::TypeDef::Record(entries)
+                            if entries
+                                .iter()
+                                .all(|entry| matches!(entry, super::RecordEntry::Field(_))) =>
+                        {
+                            Type::Record(
+                                entries
+                                    .iter()
+                                    .filter_map(|entry| {
+                                        if let super::RecordEntry::Field(field) = entry {
+                                            Some((
+                                                field.name.clone(),
+                                                self.resolve_type(&field.type_ann),
+                                            ))
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .collect(),
+                            )
+                        }
+                        super::TypeDef::Alias(alias) => self.resolve_type(alias),
+                        _ => Type::Named(name.to_string()),
+                    };
+                    self.active_type_params = previous;
+                    resolved
                 } else if self.registering_types || self.env.lookup_type(name).is_some() {
                     Type::Named(name.to_string())
                 } else if name.contains('.') {

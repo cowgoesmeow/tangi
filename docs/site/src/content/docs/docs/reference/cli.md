@@ -72,8 +72,7 @@ Requires Node.js on `PATH` and TypeScript installed in the consuming package.
 The standalone binary embeds the converter; no Floe helper files or global npm installs are needed.
 Migration parses a real TypeScript AST without executing the module. It supports a conservative
 subset: structural aliases and required-field interfaces, explicitly typed functions and async
-functions, constants, data objects, arrays, exhaustive returning conditionals, and inline
-string-discriminated unions. Function bodies may contain local constants followed by a return.
+functions, constants, data objects, arrays and exhaustive returning conditionals.
 
 The proposed Floe module is type-checked without writing it, then declaration compatibility is
 checked against the original using an in-memory replacement. Both checks must succeed, even for
@@ -84,14 +83,39 @@ Directories are discovered deterministically, skipping symlinks, hidden director
 `vendor`, `generated`, `__generated__`, `dist`, `build`, `target`, `coverage`, declarations and
 `*.generated.ts`. Analysis reports dependency-first ordering, cycles and per-file readiness.
 TypeScript module resolution, including the nearest `tsconfig.json`, resolves imports, re-exports,
-dynamic imports, literal `require`, import-equals and import-type references for ordering;
-imports themselves still require manual conversion when rejected by the converter.
+dynamic imports, literal `require`, import-equals and import-type references for ordering.
 Readiness requires the actual converter, Floe check and declaration compatibility check to pass.
 `--analyze` never writes; `--dry-run` prints validated candidates without writing or prompting,
 even with `--interactive`. Interactive mode asks separately for each validated file; only `y` or
 `yes` approves and EOF denies. Unsupported files do not prevent reporting other candidates.
 Any failed candidate or cycle produces an unsuccessful exit; successful candidates may already
 be created. Resolve reported constructs/ranges and rerun. Originals are always retained.
+
+#### Imports
+
+Named imports, including `import { read as load } from "./service"` and named type imports,
+retain their specifier and local alias. Dependencies remain the original TypeScript modules;
+migrating a dependency does not silently redirect its consumers. Default, namespace, side-effect
+and attributed imports require manual review.
+
+#### Async functions
+
+Explicit `Promise<T>` returns support await in expressions, local constants and standalone
+statements before the final return. `Promise<void>` functions can end in `return;`.
+Promise rejection propagates unchanged. Nullable matches with awaiting branches remain unsupported
+because rewriting them could change suspension timing.
+
+#### Generic functions and types
+
+Unconstrained parameters on functions, aliases and interfaces and explicit call arguments are
+supported: `function identity<T>(value: T): T { return value; }` and `identity<string>(value)`.
+Constraints, default type arguments and variance modifiers require manual review.
+
+#### Discriminated unions
+
+Inline records and named variants, including generic applications such as `Ready<T> | Waiting`,
+are supported when every arm has a common required string-literal property with a distinct value.
+The original tag names and payload shapes are retained; ambiguous tags are rejected.
 
 Unsupported syntax and lossy conversions fail with source ranges, not partial output. Mutation,
 casts, optional/default/rest parameters and identity equality on objects require manual migration.
