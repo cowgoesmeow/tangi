@@ -52,6 +52,12 @@ floe test
 
 Omit the path to use [package defaults](/docs/reference/configuration/#package-defaults). These commands work from a nested directory. Supply a path to select a file or directory relative to the working directory instead.
 
+### Phase timings
+
+Use `floe build --timings`, `floe check --timings` or `floe test --timings` for a single run. `--timings=json` writes a JSON line on stderr alongside any diagnostics, leaving stdout and the exit status unchanged. It includes `command`, `success`, `total_ms` (wall time) and `phases_ms`.
+
+`parse` includes lowering, `resolve` includes dependency analysis and foreign queries, `check` measures semantic checking, `codegen` generates TypeScript, `emit` measures native declaration and JavaScript emission together, and `host` measures test execution. Skipped phases show zero. Nested work and parallel hosts overlap; the phases do not add up to wall time. Watch mode and persistent module sessions do not support timings.
+
 ### `floe migrate`
 
 ```bash

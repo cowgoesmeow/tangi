@@ -652,6 +652,7 @@ fn compile(
 }
 
 fn execute(suite: &Suite, options: &Options) -> Result<std::process::Output> {
+    let _host = floe_core::timings::HOST.start();
     let temp = tempfile::Builder::new()
         .prefix(".floe-tests-")
         .tempdir_in(&suite.root)?;

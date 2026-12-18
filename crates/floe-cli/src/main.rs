@@ -80,6 +80,9 @@ struct Cli {
 enum Command {
     /// Compile .fl files to TypeScript or deployable ESM
     Build {
+        /// Report phase times on stderr (use --timings=json for tooling)
+        #[arg(long, value_enum, num_args=0..=1, require_equals=true, default_missing_value="text", conflicts_with="module_session")]
+        timings: Option<TimingFormat>,
         /// File or directory to compile (default: package sources; "-" for stdin)
         path: Option<PathBuf>,
         /// Override the package output directory (default: .floe/)
@@ -115,6 +118,9 @@ enum Command {
     },
     /// Type-check .fl files without emitting output
     Check {
+        /// Report phase times on stderr (use --timings=json for tooling)
+        #[arg(long, value_enum, num_args=0..=1, require_equals=true, default_missing_value="text", conflicts_with="watch")]
+        timings: Option<TimingFormat>,
         /// File or directory to check (default: package sources)
         path: Option<PathBuf>,
         /// Recheck changes without writing build artifacts or a disk cache
@@ -159,6 +165,9 @@ enum Command {
     },
     /// Run generated suites on their configured runtime hosts
     Test {
+        /// Report phase times on stderr (use --timings=json for tooling)
+        #[arg(long, value_enum, num_args=0..=1, require_equals=true, default_missing_value="text", conflicts_with="watch")]
+        timings: Option<TimingFormat>,
         /// File or directory to test (default: package sources)
         path: Option<PathBuf>,
         /// Run only test blocks whose names contain this text
@@ -222,10 +231,54 @@ enum Command {
     Lsp,
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum TimingFormat {
+    Text,
+    Json,
+}
+
+impl TimingFormat {
+    fn report(self, command: &str, success: bool, elapsed: std::time::Duration) {
+        let total_ms = elapsed.as_secs_f64() * 1000.0;
+        let phases = floe_core::timings::PHASES.map(|p| (p.name, p.milliseconds()));
+        match self {
+            Self::Text => {
+                eprintln!("Timings: {command} {total_ms:.3} ms total");
+                for (name, ms) in phases {
+                    eprintln!("  {name}: {ms:.3} ms");
+                }
+            }
+            Self::Json => {
+                let phases_ms: std::collections::BTreeMap<_, _> = phases.into_iter().collect();
+                eprintln!(
+                    "{}",
+                    serde_json::json!({ "command": command, "success": success, "total_ms": total_ms, "phases_ms": phases_ms })
+                );
+            }
+        }
+    }
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    let (name, format) = match &cli.command {
+        Command::Build { timings, .. } => ("build", *timings),
+        Command::Check { timings, .. } => ("check", *timings),
+        Command::Test { timings, .. } => ("test", *timings),
+        _ => return run(cli.command),
+    };
+    let Some(format) = format else {
+        return run(cli.command);
+    };
+    floe_core::timings::enable();
+    let start = std::time::Instant::now();
+    let result = run(cli.command);
+    format.report(name, result.is_ok(), start.elapsed());
+    result
+}
 
-    match cli.command {
+fn run(command: Command) -> Result<()> {
+    match command {
         Command::Build {
             path,
             out_dir,
@@ -237,7 +290,7 @@ fn main() -> Result<()> {
             platform,
             environment,
             emit,
-            backend: _,
+            ..
         } => {
             if module_json {
                 if module_session {
@@ -252,7 +305,7 @@ fn main() -> Result<()> {
             }
             build_output(path, out_dir, root_dir, emit, emit_stdout)
         }
-        Command::Check { path, watch } => {
+        Command::Check { path, watch, .. } => {
             let project = Project::resolve(path, None, None)?;
             if watch {
                 watch::run(&project, &watch::Mode::Check)
@@ -274,6 +327,7 @@ fn main() -> Result<()> {
         Command::Config(command) => command.run(),
         Command::Env { path } => env::run(path.as_deref()),
         Command::Test {
+            timings: _,
             path,
             filter,
             watch,

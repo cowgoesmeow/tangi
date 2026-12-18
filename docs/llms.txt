@@ -1188,6 +1188,8 @@ New variants require new handlers at typecheck time. No arbitrary-JSON validatio
 
 ## CLI Commands
 
+`floe build`, `check` and `test` accept `--timings` or `--timings=json` for one run. Read the JSON line from stderr (`command`, `success`, `total_ms`, `phases_ms`); inclusive phase times can overlap.
+
 Pin the fork CLI with `mise use github:cowgoesmeow/floe-releases@0.8.0-privfloe.1` (published example). Verify with `mise exec -- floe --version`. Use Linux x64/ARM64 glibc or Windows x64.
 
 Upgrade bundler plugins and CLI together. Plugins reuse short-lived compiler processes. Restart the dev server and LSP after upgrading. If editor file watching is unavailable, edit the importer to refresh changed declarations or project inputs.

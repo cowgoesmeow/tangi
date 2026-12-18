@@ -428,6 +428,7 @@ impl PackageCompiler {
         inspect: impl FnOnce(&TsrsResolver, &Program, bool) -> Result<(), String>,
         selection: Option<(&Config, &Environment)>,
     ) -> AnalysePass {
+        let resolve = crate::timings::RESOLVE.start();
         let source_dir = path
             .parent()
             .filter(|dir| !dir.as_os_str().is_empty())
@@ -499,6 +500,8 @@ impl PackageCompiler {
                 program.span,
             ));
         }
+        drop(resolve);
+        let _check = crate::timings::CHECK.start();
         let mut analysed = analyse::analyse_parsed(
             program,
             ModuleInputs {
