@@ -94,6 +94,11 @@ fn omitted_wildcard_runtime_and_commonjs_leak_fail() {
     let root = tmp.path();
     fs::write(root.join("lib/other.d.ts"), "export {};").unwrap();
     verify(root, false, "example/parts/other");
+    let path = root.join("package.json");
+    let mut pkg: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    pkg["exports"]["./parts/*"] = json!("./lib/*.js");
+    fs::write(path, pkg.to_string()).unwrap();
+    verify(root, false, "example/parts/other");
     fs::write(root.join("lib/other.js"), "import './dep.cjs';").unwrap();
     fs::write(root.join("lib/dep.cjs"), "require('dequal');").unwrap();
     verify(root, false, "dequal");

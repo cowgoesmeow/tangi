@@ -49,6 +49,11 @@ function publicEntries(library) {
     files ??= fs.readdirSync(library, { recursive: true }).map(f => './' + f.split(sep).join('/'));
     const targets = typeof map[key] === 'string' ? [map[key]]
       : [map[key].import ?? map[key].default, map[key].types].filter(Boolean);
+    if (!map[key].types && typeof targets[0] === 'string') {
+      // NodeNext also resolves adjacent declarations for bare JS targets.
+      const declaration = targets[0].replace(/\.([cm]?)js$/, '.d.$1ts');
+      if (declaration !== targets[0]) targets.push(declaration);
+    }
     const candidates = new Set();
     for (const target of targets) {
       if (typeof target !== 'string' || target.split('*').length !== 2) {
