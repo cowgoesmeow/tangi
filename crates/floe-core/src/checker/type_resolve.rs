@@ -321,11 +321,11 @@ impl Checker {
                         Type::Error
                     } else if matches!(ty, Type::Union { .. } | Type::Record(_) | Type::Named(_)) {
                         Type::Named(name.to_string())
-                    } else if matches!(ty, Type::Function { .. }) && self.is_imported_name(name) {
-                        // Imported function-type aliases (hono's `type Next =
-                        // () => Promise<void>`) are usable in type position;
-                        // locally-declared Floe fns are not (hence the
-                        // import-only guard).
+                    } else if matches!(ty, Type::Function { .. } | Type::TsUnion(_))
+                        && self.is_imported_name(name)
+                    {
+                        // Imported function and union aliases are valid type names.
+                        // Keep the import-only guard: local runtime values are not types.
                         ty.clone()
                     } else {
                         self.emit_error_with_help(

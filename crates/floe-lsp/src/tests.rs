@@ -168,6 +168,37 @@ fn template_interpolation_diagnostics_retain_editor_range() {
 }
 
 #[test]
+fn imported_union_alias_diagnostics_keep_payload_checks() {
+    use floe_core::interop::{DtsExport, TsType};
+    let source = "import { Status as State } from \"sdk\"\nlet identity(value: State) -> State = { value }\nlet bad = identity(true)";
+    let mut inputs = ModuleInputs::default();
+    inputs.externs.dts_imports.insert(
+        "sdk".into(),
+        vec![DtsExport {
+            name: "Status".into(),
+            ts_type: TsType::Union(vec![
+                TsType::Primitive("string".into()),
+                TsType::Primitive("number".into()),
+            ]),
+        }],
+    );
+    let analysed = analyse::analyse_module(source, inputs);
+    let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.message.contains("is a value, not a type")),
+        "{diagnostics:?}"
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("boolean") && d.range.start.line == 2),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
 fn relative_ts_result_pattern_diagnostics_preserve_direct_import_semantics() {
     use floe_core::interop::{DtsExport, TsType};
     let source = r#"import { person } from "./person"

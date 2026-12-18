@@ -369,3 +369,17 @@ fn unsupported_imports_generics_and_ambiguous_tags_fail_closed() {
         assert!(String::from_utf8_lossy(&output.stderr).contains("input.ts:"));
     }
 }
+
+#[test]
+fn imported_generic_discriminated_union_alias_migrates() {
+    let root = fixture(
+        "import { preserve as keep } from './state.js'; import type { State as Status } from './state.js'; export function state(value: Status<string>): Status<string> { return keep(value); }",
+    );
+    std::fs::write(root.path().join("state.ts"), "export type Ready<T> = { kind: 'ready'; value: T }; export interface Waiting { kind: 'waiting' } export type State<T> = Ready<T> | Waiting; export function preserve(value: State<string>): State<string> { return value; }").unwrap();
+    success(&cli(root.path(), &["migrate", "input.ts"]));
+    success(&cli(
+        root.path(),
+        &["build", "input.fl", "--emit", "js", "--out-dir", "lib"],
+    ));
+    success(&Command::new("node").current_dir(root.path()).args(["--input-type=module", "-e", "import { state } from './lib/input.js'; for (const value of [{kind:'ready',value:'payload'}, {kind:'waiting'}]) if (state(value) !== value) throw Error('identity');"]).output().unwrap());
+}
