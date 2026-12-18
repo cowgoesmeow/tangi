@@ -153,6 +153,7 @@ pub fn suggest(source: &str, span: Span, message: &str, imports: &[String]) -> O
     } else if headline.starts_with("`?` can only be used on `Result` or `Option`, found `")
         && !headline.contains("`unknown`")
         && !headline.contains("`any`")
+        && !headline.contains("<error>")
         && highlighted.ends_with('?')
     {
         Some((

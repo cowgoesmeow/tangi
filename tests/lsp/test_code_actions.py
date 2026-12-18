@@ -269,6 +269,14 @@ def test_redundant_try_operator_rechecks(lsp):
     assert not open_doc(lsp, URI, fixed).errors
 
 
+def test_unresolved_operand_is_not_a_plain_value(lsp):
+    source = "let f() -> Option<number> = { missing? }\n"
+    diagnostics = open_doc(lsp, URI, source).errors
+    assert any("`missing` is not defined" in d["message"] for d in diagnostics)
+    diagnostic = next(d for d in diagnostics if "can only be used on" in d["message"])
+    assert not any(a["title"] == "Remove `?` from a plain value" for a in actions_for(lsp, URI, diagnostic))
+
+
 def test_missing_branches_explain_concrete_cases_without_guessing_results(lsp):
     source = "let choose(value: boolean) -> number = { match value { true -> 1 } }\n"
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "non-exhaustive" in d["message"])
