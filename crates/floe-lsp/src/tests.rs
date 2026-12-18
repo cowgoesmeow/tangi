@@ -29,6 +29,117 @@ fn build_index(source: &str) -> SymbolIndex {
 }
 
 #[test]
+fn imported_generic_private_fields_use_producer_scope_in_editor_diagnostics() {
+    use floe_core::resolve::{ResolveCache, TsconfigPaths, resolve_imports_cached};
+
+    let path = std::env::temp_dir().join("floe-private-generic-editor/main.fl");
+    let producer = path.parent().unwrap().join("producer.fl");
+    let dependency = "typealias Detail = { label: string }\ntypealias Meta = { detail: Detail }\ntypealias Box<T> = { value: T, meta: Meta }\nexport let read(box: Box<string>) -> string = { box.value }";
+    for (payload, valid) in [
+        ("{ detail: { label: \"producer\" } }", true),
+        ("{ detail: 42 }", false),
+    ] {
+        let source = format!(
+            "import {{ read }} from \"./producer\"\ntypealias Meta = {{ detail: number }}\nlet _result = read({{ value: \"ok\", meta: {payload} }})"
+        );
+        let program = Parser::new(&source).parse_program().unwrap();
+        let (resolved_imports, _) = resolve_imports_cached(
+            &path,
+            &program,
+            &TsconfigPaths::default(),
+            &mut ResolveCache::new(),
+            |candidate| (candidate == producer).then_some(dependency),
+        );
+        let analysed = analyse::analyse_parsed(
+            program,
+            ModuleInputs {
+                resolved_imports,
+                ..ModuleInputs::default()
+            },
+        );
+        let diagnostics = FloeLsp::convert_diagnostics(&source, &analysed.diagnostics);
+        let errors: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.severity == Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR))
+            .collect();
+        assert_eq!(errors.is_empty(), valid, "{diagnostics:?}");
+        if !valid {
+            assert!(errors.iter().any(|d| d.range.start.line == 2));
+            assert!(!errors.iter().any(|d| d.message.contains("unknown type")));
+        }
+    }
+}
+
+#[test]
+fn imported_generic_signatures_isolate_producers_in_editor_diagnostics() {
+    use floe_core::resolve::{ResolveCache, TsconfigPaths, resolve_imports_cached};
+
+    let path = std::env::temp_dir().join("floe-private-producers-editor/main.fl");
+    let a = path.parent().unwrap().join("a.fl");
+    let b = path.parent().unwrap().join("b.fl");
+    let barrel_path = path.parent().unwrap().join("barrel.fl");
+    let chain_path = path.parent().unwrap().join("chain.fl");
+    let producer_a = "type Meta = { label: string }\ntype BoxA<T> = { value: T, meta: Meta }\nexport let readA(box: BoxA<string>) -> string = { box.value }";
+    let producer_b = "type Meta = { label: number }\ntype BoxB<T> = { value: T, meta: Meta }\nexport let readB(box: BoxB<string>) -> string = { box.value }";
+    for imports in [
+        "import { readA } from \"./a\"\nimport { readB } from \"./b\"",
+        "import { readB } from \"./b\"\nimport { readA } from \"./a\"",
+    ] {
+        let barrel = imports.replace("import", "export");
+        for imports in [
+            imports,
+            "import { readA, readB } from \"./barrel\"",
+            "import { forwardedA as readA, readB } from \"./chain\"",
+        ] {
+            for (label_a, label_b, valid) in [
+                ("\"a\"", "42", true),
+                ("42", "42", false),
+                ("\"a\"", "\"a\"", false),
+            ] {
+                let source = format!(
+                    "{imports}\nlet _a = readA({{ value: \"ok\", meta: {{ label: {label_a} }} }})\nlet _b = readB({{ value: \"ok\", meta: {{ label: {label_b} }} }})"
+                );
+                let program = Parser::new(&source).parse_program().unwrap();
+                let (resolved_imports, _) = resolve_imports_cached(
+                    &path,
+                    &program,
+                    &TsconfigPaths::default(),
+                    &mut ResolveCache::new(),
+                    |candidate| {
+                        if candidate == a {
+                            Some(producer_a)
+                        } else if candidate == b {
+                            Some(producer_b)
+                        } else if candidate == barrel_path {
+                            Some(barrel.as_str())
+                        } else if candidate == chain_path {
+                            Some("export { readA as forwardedA, readB } from \"./barrel\"")
+                        } else {
+                            None
+                        }
+                    },
+                );
+                let analysed = analyse::analyse_parsed(
+                    program,
+                    ModuleInputs {
+                        resolved_imports,
+                        ..ModuleInputs::default()
+                    },
+                );
+                let diagnostics = FloeLsp::convert_diagnostics(&source, &analysed.diagnostics);
+                assert_eq!(
+                    !diagnostics.iter().any(
+                        |d| d.severity == Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR)
+                    ),
+                    valid,
+                    "{diagnostics:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn branching_generic_expansion_reports_an_editor_diagnostic() {
     let mut nested = "number".to_string();
     for _ in 0..25 {

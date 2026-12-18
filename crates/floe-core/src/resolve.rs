@@ -508,6 +508,14 @@ pub fn project_inputs(dir: &Path) -> Vec<PathBuf> {
     inputs
 }
 
+/// Type namespace captured at a function's defining module, before re-exports
+/// combine declarations with unrelated private names.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct ImportTypeScope {
+    pub type_decls: Vec<TypeDecl>,
+    pub foreign_type_names: Vec<String>,
+}
+
 /// Symbols exported from a resolved module.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ResolvedImports {
@@ -517,6 +525,10 @@ pub struct ResolvedImports {
     pub type_decls: Vec<TypeDecl>,
     /// Exported function declarations: name -> FunctionDecl
     pub function_decls: Vec<FunctionDecl>,
+    #[serde(default)]
+    pub function_type_scopes: HashMap<String, PathBuf>,
+    #[serde(default)]
+    pub type_scopes: HashMap<PathBuf, ImportTypeScope>,
     /// Exported for-block declarations
     pub for_blocks: Vec<ForBlock>,
     /// Trait coherence sees the entire graph, but a bare import can only
@@ -947,6 +959,12 @@ fn resolve_from_source<'a>(
                     exported.name.clone_from(alias);
                 }
                 imports.function_decls.push(exported);
+                if let Some(scope) = module.function_type_scopes.get(&spec.name) {
+                    imports.function_type_scopes.insert(
+                        spec.alias.as_ref().unwrap_or(&spec.name).clone(),
+                        scope.clone(),
+                    );
+                }
             }
         }
     }
@@ -963,6 +981,7 @@ fn resolve_from_source<'a>(
         };
         imports.origins.extend(resolved.origins);
         imports.type_decls.append(&mut resolved.type_decls);
+        imports.type_scopes.extend(resolved.type_scopes);
         imports
             .inherited_impls
             .append(&mut resolved.inherited_impls);
@@ -1078,6 +1097,23 @@ fn resolve_from_source<'a>(
 
     imports.for_blocks.extend(exported_for_blocks);
 
+    // Exported signatures can reach private declarations through other private
+    // declarations. Walk each name once so recursive records stay bounded.
+    let mut pending: Vec<_> = referenced_types.iter().cloned().collect();
+    while let Some(name) = pending.pop() {
+        if let Some(decl) = flattened_map.get(&name).or_else(|| type_map.get(&name)) {
+            let mut dependencies = HashSet::new();
+            collect_type_decl_type_names(decl, &mut dependencies);
+            for dependency in dependencies {
+                if !decl.type_params.contains(&dependency)
+                    && referenced_types.insert(dependency.clone())
+                {
+                    pending.push(dependency);
+                }
+            }
+        }
+    }
+
     // Include non-exported types that are referenced by exported signatures
     for decl in &all_type_decls {
         if !exported_type_names.contains(&decl.name) && referenced_types.contains(&decl.name) {
@@ -1112,6 +1148,27 @@ fn resolve_from_source<'a>(
                 imports.npm_imports.push(decl.clone());
             }
         }
+    }
+
+    let mut has_local_functions = false;
+    for item in &program.items {
+        if let ItemKind::Function(func) = &item.kind
+            && func.exported
+        {
+            imports
+                .function_type_scopes
+                .insert(func.name.clone(), resolved_path.to_owned());
+            has_local_functions = true;
+        }
+    }
+    if has_local_functions {
+        imports.type_scopes.insert(
+            resolved_path.to_owned(),
+            ImportTypeScope {
+                type_decls: imports.type_decls.clone(),
+                foreign_type_names: imports.foreign_type_names.clone(),
+            },
+        );
     }
 
     imports

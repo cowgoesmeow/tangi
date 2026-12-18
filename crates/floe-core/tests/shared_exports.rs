@@ -47,3 +47,95 @@ fn shared_exports_compare_public_types_not_internal_values() {
     let errors = compiler.check_file(&shared, stable);
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+#[test]
+fn imported_generic_records_keep_transitive_private_fields_in_producer_scope() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("producer.fl"),
+        "type Detail = { label: string }\ntype Meta = { detail: Detail }\ntype Box<T> = { value: T, meta: Meta }\nexport let read(box: Box<string>) -> string = { box.value }",
+    )
+    .unwrap();
+    let compiler = PackageCompiler::new(tmp.path().to_owned());
+    let path = tmp.path().join("main.fl");
+    for local in ["", "typealias Meta = { detail: number }\n"] {
+        let source = format!(
+            "import {{ read }} from \"./producer\"\n{local}let _result = read({{ value: \"ok\", meta: {{ detail: {{ label: \"producer\" }} }} }})"
+        );
+        let result = compiler.compile_file(&path, source);
+        assert!(!result.has_errors(), "{:?}", result.diagnostics);
+        let bad = format!(
+            "import {{ read }} from \"./producer\"\n{local}let _result = read({{ value: \"ok\", meta: {{ detail: 42 }} }})"
+        );
+        assert!(compiler.compile_file(&path, bad).has_errors());
+    }
+}
+
+#[test]
+fn imported_recursive_generic_records_have_bounded_private_dependency_resolution() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(
+        tmp.path().join("producer.fl"),
+        "type Meta = { next: Option<Meta> }\ntype Box<T> = { value: T, meta: Meta }\nexport let read(box: Box<string>) -> string = { box.value }",
+    )
+    .unwrap();
+    let compiler = PackageCompiler::new(tmp.path().to_owned());
+    let result = compiler.compile_file(
+        &tmp.path().join("main.fl"),
+        "import { read } from \"./producer\"\nlet _result = read({ value: \"ok\", meta: { next: None } })".into(),
+    );
+    assert!(!result.has_errors(), "{:?}", result.diagnostics);
+}
+
+#[test]
+fn imported_generic_signatures_isolate_each_producers_private_types() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (module, suffix, label_type) in [("a", "A", "string"), ("b", "B", "number")] {
+        fs::write(
+            tmp.path().join(format!("{module}.fl")),
+            format!(
+                "type Meta = {{ label: {label_type} }}\ntype Box{suffix}<T> = {{ value: T, meta: Meta }}\nexport let read{suffix}(box: Box{suffix}<string>) -> string = {{ box.value }}"
+            ),
+        )
+        .unwrap();
+    }
+    let compiler = PackageCompiler::new(tmp.path().to_owned());
+    for order in [["a", "b"], ["b", "a"]] {
+        let imports = order
+            .map(|module| {
+                let name = if module == "a" { "readA" } else { "readB" };
+                format!("import {{ {name} }} from \"./{module}\"")
+            })
+            .join("\n");
+        let barrel = order
+            .map(|module| {
+                let name = if module == "a" { "readA" } else { "readB" };
+                format!("export {{ {name} }} from \"./{module}\"")
+            })
+            .join("\n");
+        fs::write(tmp.path().join("barrel.fl"), barrel).unwrap();
+        fs::write(
+            tmp.path().join("chain.fl"),
+            "export { readA as forwardedA, readB } from \"./barrel\"",
+        )
+        .unwrap();
+        for imports in [
+            imports,
+            "import { readA, readB } from \"./barrel\"".into(),
+            "import { forwardedA as readA, readB } from \"./chain\"".into(),
+        ] {
+            let valid = format!(
+                "{imports}\nlet _a = readA({{ value: \"ok\", meta: {{ label: \"a\" }} }})\nlet _b = readB({{ value: \"ok\", meta: {{ label: 42 }} }})"
+            );
+            let path = tmp.path().join("main.fl");
+            let result = compiler.compile_file(&path, valid);
+            assert!(!result.has_errors(), "{:?}", result.diagnostics);
+            for (reader, label) in [("readA", "42"), ("readB", "\"a\"")] {
+                let invalid = format!(
+                    "{imports}\nlet _bad = {reader}({{ value: \"ok\", meta: {{ label: {label} }} }})"
+                );
+                assert!(compiler.compile_file(&path, invalid).has_errors());
+            }
+        }
+    }
+}
