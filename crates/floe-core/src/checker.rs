@@ -899,7 +899,22 @@ impl Checker {
                 self.register_type_decl(decl, Span::new(0, 0, 0, 0));
             }
             self.registering_types = false;
+            let mut active_scope = None;
             for func in &resolved.function_decls {
+                if let Some(origin) = resolved.function_type_scopes.get(&func.name)
+                    && active_scope != Some(origin)
+                    && let Some(scope) = resolved.type_scopes.get(origin)
+                {
+                    self.registering_types = true;
+                    for name in &scope.foreign_type_names {
+                        self.env.define(name, Type::foreign(name.clone()));
+                    }
+                    for decl in &scope.type_decls {
+                        self.register_type_decl(decl, Span::new(0, 0, 0, 0));
+                    }
+                    self.registering_types = false;
+                    active_scope = Some(origin);
+                }
                 let previous = std::mem::take(&mut self.active_type_params);
                 let mut hydrator = hydrator::Hydrator::new();
                 let type_params = func

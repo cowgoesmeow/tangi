@@ -107,17 +107,35 @@ fn imported_generic_signatures_isolate_each_producers_private_types() {
                 format!("import {{ {name} }} from \"./{module}\"")
             })
             .join("\n");
-        let valid = format!(
-            "{imports}\nlet _a = readA({{ value: \"ok\", meta: {{ label: \"a\" }} }})\nlet _b = readB({{ value: \"ok\", meta: {{ label: 42 }} }})"
-        );
-        let path = tmp.path().join("main.fl");
-        let result = compiler.compile_file(&path, valid);
-        assert!(!result.has_errors(), "{:?}", result.diagnostics);
-        for (reader, label) in [("readA", "42"), ("readB", "\"a\"")] {
-            let invalid = format!(
-                "{imports}\nlet _bad = {reader}({{ value: \"ok\", meta: {{ label: {label} }} }})"
+        let barrel = order
+            .map(|module| {
+                let name = if module == "a" { "readA" } else { "readB" };
+                format!("export {{ {name} }} from \"./{module}\"")
+            })
+            .join("\n");
+        fs::write(tmp.path().join("barrel.fl"), barrel).unwrap();
+        fs::write(
+            tmp.path().join("chain.fl"),
+            "export { readA as forwardedA, readB } from \"./barrel\"",
+        )
+        .unwrap();
+        for imports in [
+            imports,
+            "import { readA, readB } from \"./barrel\"".into(),
+            "import { forwardedA as readA, readB } from \"./chain\"".into(),
+        ] {
+            let valid = format!(
+                "{imports}\nlet _a = readA({{ value: \"ok\", meta: {{ label: \"a\" }} }})\nlet _b = readB({{ value: \"ok\", meta: {{ label: 42 }} }})"
             );
-            assert!(compiler.compile_file(&path, invalid).has_errors());
+            let path = tmp.path().join("main.fl");
+            let result = compiler.compile_file(&path, valid);
+            assert!(!result.has_errors(), "{:?}", result.diagnostics);
+            for (reader, label) in [("readA", "42"), ("readB", "\"a\"")] {
+                let invalid = format!(
+                    "{imports}\nlet _bad = {reader}({{ value: \"ok\", meta: {{ label: {label} }} }})"
+                );
+                assert!(compiler.compile_file(&path, invalid).has_errors());
+            }
         }
     }
 }
