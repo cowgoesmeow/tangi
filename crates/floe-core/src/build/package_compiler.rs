@@ -114,6 +114,12 @@ impl PackageCompiler {
         &self,
         paths: impl IntoIterator<Item = &'a PathBuf>,
     ) -> HashMap<PathBuf, String> {
+        // Configured analysis can traverse several environment graphs. Until
+        // their snapshots are reconciled, no single cache entry proves what
+        // every target consumed.
+        if !matches!(self.config, Ok(None)) {
+            return HashMap::new();
+        }
         let syntax = self.syntax.borrow();
         paths
             .into_iter()

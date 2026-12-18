@@ -632,6 +632,68 @@ mod tests {
     }
 
     #[test]
+    fn diamond_reads_pin_the_consumed_revision_before_queued_invalidation() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let importer = root.join("a.fl");
+        let bridge = root.join("b.fl");
+        let leaf = root.join("z.fl");
+        let source = "import { value } from \"./z\"\nimport { other } from \"./b\"\nexport let result: number = value()\nexport let second: number = other()\n";
+        let before = "export let value() -> number = { 1 }\n";
+        let after = "export let value() -> string = { \"changed\" }\n";
+        std::fs::write(&importer, source).unwrap();
+        std::fs::write(
+            &bridge,
+            "import { value } from \"./z\"\nexport let other() -> number = { value() }\n",
+        )
+        .unwrap();
+        std::fs::write(&leaf, before).unwrap();
+        let compiler = PackageCompiler::new(root.to_owned());
+        let changed = std::cell::Cell::new(false);
+        let pass = compiler.analyse_parsed(
+            &importer,
+            source,
+            floe_core::parser::Parser::parse(source).unwrap(),
+            |path| {
+                if path == bridge && !changed.replace(true) {
+                    std::fs::write(&leaf, after).unwrap();
+                }
+                None
+            },
+        );
+        assert!(changed.get());
+        assert!(
+            !pass.analysed.diagnostics.iter().any(|diagnostic| {
+                diagnostic.severity == floe_core::diagnostic::Severity::Error
+            })
+        );
+        let consumed = compiler.dependency_signatures(&pass.dep_paths);
+        assert_eq!(
+            consumed.get(&leaf),
+            floe_core::build::watch_signature(before).as_ref()
+        );
+        let mut revision = Revision::default();
+        revision.save(&importer, pass.dep_paths, None);
+        let saved = revision.modules.get_mut(&importer).unwrap();
+        saved.signature = floe_core::build::watch_signature(source);
+        saved.dependency_signatures = consumed;
+        // Later roots see the new disk revision, but cannot overwrite what
+        // the diamond's direct import actually consumed.
+        let pass = compiler.analyse_path(&leaf, after).unwrap();
+        revision.save(&leaf, pass.dep_paths, None);
+        revision.modules.get_mut(&leaf).unwrap().signature =
+            floe_core::build::watch_signature(after);
+        revision.invalidate_compilation(&BTreeSet::from([leaf]), false);
+        assert!(revision.fresh(&importer).is_none());
+        let clean = compiler.analyse_path(&importer, source).unwrap();
+        assert!(
+            clean.analysed.diagnostics.iter().any(|diagnostic| {
+                diagnostic.severity == floe_core::diagnostic::Severity::Error
+            })
+        );
+    }
+
+    #[test]
     fn compilation_invalidation_falls_back_for_uncertain_and_foreign_graphs() {
         let dir = tempfile::tempdir().unwrap();
         let leaf = dir.path().join("leaf.fl");

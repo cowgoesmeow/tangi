@@ -703,6 +703,9 @@ struct ImportGraph {
     diagnostics: Vec<crate::diagnostic::Diagnostic>,
     edges: HashMap<PathBuf, Vec<runtime::Edge>>,
     runtime_enabled: bool,
+    // A diamond must not consume two revisions of the same dependency.
+    // Cross-analysis cache entries are still validated on the first read.
+    syntax: HashMap<PathBuf, std::sync::Arc<Program>>,
 }
 
 impl ImportGraph {
@@ -830,48 +833,54 @@ fn resolve_single_import<'a>(
         return Some(ResolvedImports::default());
     }
     let result = (|| {
-        let disk;
-        let text = if let Some(text) = overlay(&path) {
-            text
-        } else {
-            disk = match std::fs::read_to_string(&path) {
-                Ok(text) => text,
-                Err(error) => {
-                    graph.diagnostics.push(import_diagnostic(
-                        importer,
-                        source,
-                        span,
-                        error.to_string(),
-                    ));
-                    return None;
-                }
-            };
-            &disk
-        };
-        let hash = crate::build::cache::ModuleInterface::fingerprint(text.as_bytes());
-        let parsed = if let Some((_, program)) = cache
-            .as_deref()
-            .and_then(|cache| cache.get(&path))
-            .filter(|(cached_hash, _)| *cached_hash == hash)
-        {
+        let parsed = if let Some(program) = graph.syntax.get(&path) {
             program.clone()
         } else {
-            let program = match Parser::new(text).parse_program() {
-                Ok(program) => std::sync::Arc::new(program),
-                Err(errors) => {
-                    graph.diagnostics.push(import_diagnostic(
-                        importer,
-                        source,
-                        span,
-                        format!("invalid source {}: {errors:?}", path.display()),
-                    ));
-                    return None;
-                }
+            let disk;
+            let text = if let Some(text) = overlay(&path) {
+                text
+            } else {
+                disk = match std::fs::read_to_string(&path) {
+                    Ok(text) => text,
+                    Err(error) => {
+                        graph.diagnostics.push(import_diagnostic(
+                            importer,
+                            source,
+                            span,
+                            error.to_string(),
+                        ));
+                        return None;
+                    }
+                };
+                &disk
             };
-            if let Some(cache) = cache.as_deref_mut() {
-                cache.insert(path.clone(), (hash, program.clone()));
-            }
-            program
+            let hash = crate::build::cache::ModuleInterface::fingerprint(text.as_bytes());
+            let parsed = if let Some((_, program)) = cache
+                .as_deref()
+                .and_then(|cache| cache.get(&path))
+                .filter(|(cached_hash, _)| *cached_hash == hash)
+            {
+                program.clone()
+            } else {
+                let program = match Parser::new(text).parse_program() {
+                    Ok(program) => std::sync::Arc::new(program),
+                    Err(errors) => {
+                        graph.diagnostics.push(import_diagnostic(
+                            importer,
+                            source,
+                            span,
+                            format!("invalid source {}: {errors:?}", path.display()),
+                        ));
+                        return None;
+                    }
+                };
+                if let Some(cache) = cache.as_deref_mut() {
+                    cache.insert(path.clone(), (hash, program.clone()));
+                }
+                program
+            };
+            graph.syntax.insert(path.clone(), parsed.clone());
+            parsed
         };
         // A linked package's aliases belong to its producer, never its consumer.
         let producer_paths;

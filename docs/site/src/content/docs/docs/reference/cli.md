@@ -265,6 +265,9 @@ continues to rerun suites affected by runtime changes.
 Reuse compares each importer's consumed dependency interfaces, so an edit queued
 during compilation cannot preserve an earlier successful check. Unknown snapshots
 force dependent rechecks.
+Each dependency uses one syntax snapshot throughout a resolution graph, including
+diamond imports. Configured multi-environment graphs conservatively recheck
+dependency users instead of assuming their snapshots agree.
 
 
 ### `floe api`
