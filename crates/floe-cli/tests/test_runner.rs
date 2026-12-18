@@ -1338,3 +1338,38 @@ fn filtered_watch_accepts_cached_matches_but_rejects_a_truly_empty_selection() {
     drop(child);
     reader.join().unwrap();
 }
+
+#[test]
+fn repeated_closed_suites_invalidate_source_and_selected_cases() {
+    let root = fixture(&[("suite.fl", "test \"passing\" { assert true }\ntest \"failing\" { assert false }")]);
+    for _ in 0..2 {
+        let output = command(root.path()).args(["--filter", "passing"]).output().unwrap();
+        assert!(output.status.success(), "{}", text(&output));
+        assert!(text(&output).contains("PASS passing"), "{}", text(&output));
+    }
+    let output = command(root.path()).output().unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("FAIL failing"), "{}", text(&output));
+    fs::write(root.path().join("suite.fl"), "test \"passing\" { assert false }").unwrap();
+    let output = command(root.path()).args(["--filter", "passing"]).output().unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("FAIL passing"), "{}", text(&output));
+    clean(root.path());
+}
+
+#[test]
+fn serial_suites_observe_earlier_host_changes_to_typed_inputs() {
+    let root = fixture(&[
+        ("a.fl", "import trusted { mutate } from \"./writer\"\ntest \"mutate\" { mutate() assert true }"),
+        ("b.fl", "import trusted { value } from \"./value\"\nlet actual: number = value()\ntest \"later\" { assert actual == 1 }"),
+        ("value.ts", "export function value(): number { return 1; }"),
+        ("writer.ts", "import { writeFileSync } from 'node:fs';\nexport function mutate(): void { writeFileSync('value.ts', 'export function value(): string { return \"changed\"; }'); }"),
+    ]);
+    runtime_dependencies(root.path());
+    let output = command(root.path()).args(["--jobs", "1"]).output().unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(text(&output).contains("PASS mutate"), "{}", text(&output));
+    assert!(text(&output).contains("expected `number`, found `string`"), "{}", text(&output));
+    assert!(!text(&output).contains("PASS later"), "{}", text(&output));
+    clean(root.path());
+}

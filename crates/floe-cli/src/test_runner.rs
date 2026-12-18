@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use floe_core::build::CompiledFile;
+use floe_core::build::{CompiledFile, PackageCompiler};
 use floe_core::codegen::Codegen;
 use floe_core::environment::{Config, Environment, Runtime};
 use floe_core::parser::Parser;
@@ -15,7 +15,9 @@ use crate::{
     validate_config_file,
 };
 
-#[derive(Default)]
+mod cache;
+
+#[derive(Clone, Default)]
 pub(super) struct Options {
     pub environment: Option<String>,
     pub emit_only: bool,
@@ -76,7 +78,7 @@ pub(super) fn run(
     )?;
     flush(&mut state, options)?;
     if let Some(inputs) = inputs {
-        for (file, dependencies) in state.dependencies {
+        for (file, dependencies) in std::mem::take(&mut state.dependencies) {
             if !state.failed.contains(&file) {
                 inputs.remember_test_suite(&file, dependencies);
             }
@@ -108,12 +110,25 @@ pub(super) fn run(
 
 #[derive(Default)]
 struct Run {
-    pending: Vec<Suite>,
+    pending: VecDeque<std::thread::JoinHandle<(Suite, Result<std::process::Output>)>>,
     tested: usize,
     errors: usize,
     selected: usize,
     failed: BTreeSet<PathBuf>,
     dependencies: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+    // Revision-local only: disk/config changes start a new Run, including watch.
+    // Never trust generated code or compiler state from a previous invocation.
+    compilers: BTreeMap<PathBuf, PackageCompiler>,
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        // A preparation/reporting error must not leave host processes running
+        // after the command returns (especially before the next watch revision).
+        for handle in self.pending.drain(..) {
+            let _ = handle.join();
+        }
+    }
 }
 
 fn collect_suites(
@@ -155,6 +170,12 @@ fn collect_suites(
         }
         let file = file.canonicalize()?;
         let config = Config::load(&file).map_err(anyhow::Error::msg)?;
+        // Config/ambient state may be changed by earlier suites. Only closed
+        // projects retain a compiler across files; configured environments
+        // still share the fingerprinted Floe syntax cache for this one file.
+        if config.is_some() || !cache::closed_project(&source_project(&file)) {
+            state.compilers.clear();
+        }
         let mut targets = selected_targets(config.as_ref(), &file, options)?
             .into_iter()
             .peekable();
@@ -171,20 +192,33 @@ fn collect_suites(
                     .context("missing shared suite input")?
                     .clone()
             };
-            match prepare_suite(
+            let root = source_project(&file);
+            let mut compiler = state.compilers.remove(&root).unwrap_or_else(|| {
+                crate::package_compiler(root.clone())
+            });
+            if let Some(environment) = environment {
+                compiler = compiler.with_emit_target(environment.name.clone());
+            }
+            let result = prepare_suite(
                 &file,
-                source,
-                program,
+                (source, program),
                 &cases,
                 environment,
                 options,
                 inputs.as_deref_mut(),
-            ) {
+                &compiler,
+            );
+            state.compilers.insert(root, compiler);
+            match result {
                 Ok(Some(suite)) if options.emit_only => generated.insert(suite)?,
                 Ok(Some(suite)) => {
-                    state.pending.push(suite);
+                    let options = options.clone();
+                    state.pending.push_back(std::thread::spawn(move || {
+                        let result = execute(&suite, &options);
+                        (suite, result)
+                    }));
                     if state.pending.len() == jobs.clamp(1, 64) {
-                        flush(state, options)?;
+                        flush_one(state)?;
                     }
                 }
                 result => {
@@ -285,12 +319,12 @@ fn parse_suite(file: &Path, source: &str, filter: Option<&str>) -> Option<(Progr
 
 fn prepare_suite(
     file: &Path,
-    source: String,
-    program: Program,
+    parsed: (String, Program),
     cases: &[Value],
     environment: Option<&Environment>,
     options: &Options,
     mut inputs: Option<&mut crate::watch::Inputs>,
+    compiler: &PackageCompiler,
 ) -> Result<Option<Suite>> {
     let root = source_project(file);
     let runtime = environment.map_or(Runtime::Es, |env| env.runtime);
@@ -299,16 +333,30 @@ fn prepare_suite(
     if let Some(inputs) = inputs.as_deref_mut() {
         inputs.observe(&floe_core::resolve::project_inputs(&root))?;
     }
-    let Some(compiled) = compile(file, source, program, environment, inputs.as_deref_mut())? else {
+    let relative = source_relative_to_cwd(file, &root)?;
+    let cache = if environment.is_none()
+        && host == "bun"
+        && !options.emit_only
+        && !parsed.1.items.iter().any(|item| matches!(item.kind, ItemKind::Import(_)))
+    {
+        cache::Cache::new(&root, file, &parsed.0, cases)
+    } else {
+        None
+    };
+    if let Some(artifacts) = cache.as_ref().and_then(cache::Cache::load) {
+        return Ok(Some(Suite::cached(root, file, relative, artifacts)));
+    }
+    let Some(compiled) = compile(file, parsed.0, parsed.1, compiler, inputs.as_deref_mut())? else {
         return Ok(None);
     };
+    let cacheable = compiled.diagnostics.is_empty()
+        && compiled.dependencies.iter().all(|dependency| dependency == file);
     let mut dependencies: BTreeSet<_> = compiled.dependencies.iter().cloned().collect();
     if let Some(inputs) = inputs {
         let _ = emit::watch_dependencies(&mut dependencies);
         inputs.observe(&dependencies)?;
     }
     let direct_typescript = host == "bun" && runtime == Runtime::Es && !options.emit_only;
-    let relative = source_relative_to_cwd(file, &root)?;
     let directory = if options.emit_only {
         root.join(".floe/tests")
             .join(name)
@@ -359,6 +407,9 @@ fn prepare_suite(
         PathBuf::from("manifest.json"),
         serde_json::to_string_pretty(&manifest)?,
     );
+    if cacheable && let Some(cache) = cache {
+        let _ = cache.save(&artifacts);
+    }
     Ok(Some(Suite {
         root,
         file: file.to_owned(),
@@ -485,6 +536,26 @@ struct Suite {
     artifacts: BTreeMap<PathBuf, String>,
 }
 
+impl Suite {
+    fn cached(
+        root: PathBuf,
+        file: &Path,
+        relative: &Path,
+        artifacts: BTreeMap<PathBuf, String>,
+    ) -> Self {
+        Self {
+            root,
+            file: file.to_owned(),
+            environment: "es".into(),
+            host: "bun".into(),
+            conditions: vec!["import".into(), "default".into()],
+            runner: relative.with_extension("test.mjs"),
+            dependencies: Vec::new(),
+            artifacts,
+        }
+    }
+}
+
 fn slash(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
@@ -570,23 +641,21 @@ await register((name, callback, metadata) => test(name, async () => {{
     ))
 }
 
-fn flush(state: &mut Run, options: &Options) -> Result<()> {
-    let results = std::thread::scope(|scope| {
-        let handles: Vec<_> = state
-            .pending
-            .iter()
-            .map(|suite| scope.spawn(move || execute(suite, options)))
-            .collect();
-        handles
-            .into_iter()
-            .map(|handle| {
-                handle
-                    .join()
-                    .map_err(|_| anyhow::anyhow!("test worker panicked"))
-            })
-            .collect::<Result<Vec<_>>>()
-    })?;
-    for (suite, result) in state.pending.drain(..).zip(results) {
+fn flush(state: &mut Run, _options: &Options) -> Result<()> {
+    while !state.pending.is_empty() {
+        flush_one(state)?;
+    }
+    Ok(())
+}
+
+fn flush_one(state: &mut Run) -> Result<()> {
+    if let Some(handle) = state.pending.pop_front() {
+        let (suite, result) = handle
+            .join()
+            .map_err(|_| anyhow::anyhow!("test worker panicked"))?;
+        // A completed host may have edited resolution inputs. Do not retain
+        // compiler snapshots across that observable execution boundary.
+        state.compilers.clear();
         state
             .dependencies
             .entry(suite.file.clone())
@@ -605,7 +674,7 @@ fn flush(state: &mut Run, options: &Options) -> Result<()> {
                 std::io::stdout().write_all(&output.stdout)?;
                 std::io::stderr().write_all(&output.stderr)?;
                 if output.status.success() {
-                    continue;
+                    return Ok(());
                 }
             }
             Err(error) => eprintln!("  error: {error:#}"),
@@ -620,13 +689,9 @@ fn compile(
     file: &Path,
     source: String,
     program: Program,
-    environment: Option<&Environment>,
+    compiler: &PackageCompiler,
     inputs: Option<&mut crate::watch::Inputs>,
 ) -> Result<Option<CompiledFile>> {
-    let mut compiler = crate::package_compiler(source_project(file));
-    if let Some(environment) = environment {
-        compiler = compiler.with_emit_target(environment.name.clone());
-    }
     let pass = compiler.analyse_parsed(file, &source, program, |_| None);
     if let Some(inputs) = inputs {
         inputs.observe(&pass.dep_paths)?;
@@ -646,7 +711,7 @@ fn compile(
         dependencies: pass.dep_paths,
         code: output.code,
         has_jsx: output.has_jsx,
-        diagnostics: output.diagnostics,
+        diagnostics: analysed.diagnostics.into_iter().chain(output.diagnostics).collect(),
         source,
     }))
 }
