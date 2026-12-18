@@ -454,7 +454,7 @@ fn prepare_suite(
     } else {
         root.join(".floe-tests-output")
     };
-    let mut artifacts = emit::test_artifacts(
+    let (mut artifacts, originals) = emit::test_artifacts(
         &root,
         compiled,
         environment,
@@ -470,7 +470,7 @@ fn prepare_suite(
         .file_name()
         .context("missing suite filename")?
         .to_string_lossy();
-    let stack_mapper = stack::mapper(&artifacts, &entry, &root)?;
+    let stack_mapper = stack::mapper(&artifacts, &originals, &entry, &root)?;
     artifacts.insert(
         entry.clone(),
         neutral_entry(&module, &source_name, cases, &stack_mapper)?,
@@ -680,7 +680,8 @@ export async function register(register) {{
         const assertion = /assertion failed at byte (\d+)/.exec(error?.message ?? '');
         const point = cases[index].statements.find(point => point.byte === error?.__floe_statement)
           ?? (assertion && cases[index].assertions.find(point => point.byte === Number(assertion[1])));
-        const frames = floeFrames(error).filter(frame => frame !== blockLocation);
+        const cause = error?.__floe_statement !== undefined ? error.cause : error;
+        const frames = floeFrames(cause).filter(frame => frame !== blockLocation);
         const location = assertion && point ? `${{source}}:${{point.line}}:${{point.column}}`
           : frames[0] ?? (point ? `${{source}}:${{point.line}}:${{point.column}}` : blockLocation);
         let diff = '';

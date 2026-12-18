@@ -1117,7 +1117,10 @@ fn node_graph_includes_javascript_and_prefers_typescript_source_over_stale_js() 
             "suite.test.fl",
             "import trusted { jsValue } from \"./value.js\"\nimport trusted { tsValue } from \"./source.js\"\ntest \"mixed graph\" { assert jsValue == 21 assert tsValue == 42 }",
         ),
-        ("value.js", "export const jsValue = 21;"),
+        (
+            "value.js",
+            "export const jsValue = 21;\n//# sourceMappingURL=data:application/json;base64,not-a-map\n",
+        ),
         ("value.d.ts", "export declare const jsValue: number;"),
         ("source.ts", "export const tsValue: number = 42;"),
         ("source.js", "export const tsValue = 0;"),
@@ -1640,7 +1643,7 @@ fn stack_fixture() -> tempfile::TempDir {
         ),
         (
             "nested/caller.fl",
-            "import { crash } from \"./(helpers)/crash\"\nexport let call() -> number = { crash() }\n",
+            "import { crash } from \"./(helpers)/crash\"\nexport let call() -> number = { crash() + 1 }\n",
         ),
         (
             "nested/unicode name.fl",
@@ -1648,7 +1651,7 @@ fn stack_fixture() -> tempfile::TempDir {
         ),
         (
             "suite.test.fl",
-            "import { call } from \"./nested/caller\"\nimport { crashUnicode } from \"./nested/unicode name\"\ntest \"boom\" { assert call() == 1 }\ntest \"unicode\" { assert crashUnicode() == 1 }\n",
+            "import { call } from \"./nested/caller\"\nimport { crashUnicode } from \"./nested/unicode name\"\ntest \"boom\" { assert call() == 1 }\ntest \"unicode\" { assert crashUnicode() == 1 }\ntest \"statement\" { call() }\n",
         ),
     ])
 }
@@ -1670,6 +1673,14 @@ fn assert_mapped_failure(output: &Output) {
         unicode_error.contains(&format!("nested/unicode name.fl:1:{column}")),
         "{unicode_error}"
     );
+    let statement = report["cases"][2]["error"]
+        .as_str()
+        .expect("statement failure");
+    assert!(
+        statement.contains("nested/(helpers)/crash.fl:2:5"),
+        "{statement}"
+    );
+    assert!(statement.contains("nested/caller.fl:2:"), "{statement}");
 }
 
 #[cfg(unix)]
