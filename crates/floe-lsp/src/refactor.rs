@@ -197,7 +197,11 @@ impl FloeLsp {
         let mut edits = Vec::new();
         let mut group = Vec::new();
         for item in &program.items {
-            if matches!(item.kind, ItemKind::Import(_)) {
+            if matches!(&item.kind, ItemKind::Import(import)
+                if import.default_import.is_some()
+                    || !import.specifiers.is_empty()
+                    || !import.for_specifiers.is_empty())
+            {
                 if group
                     .last()
                     .is_some_and(|previous: &&floe_core::parser::ast::Item| {
@@ -306,6 +310,7 @@ impl FloeLsp {
                     &moves,
                     &snapshot.docs,
                 )?;
+                validate_runtime_move(&path, parent, source, &spelling, &moves, &snapshot.docs)?;
                 if &spelling == source {
                     continue;
                 }
@@ -336,6 +341,81 @@ impl FloeLsp {
         }
         self.refactor_edit(snapshot, changes).await
     }
+}
+
+fn validate_runtime_move(
+    path: &Path,
+    parent: &Path,
+    source: &str,
+    spelling: &str,
+    moves: &[(PathBuf, PathBuf)],
+    docs: &HashMap<Url, Document>,
+) -> Result<()> {
+    let exists = |path: &Path| {
+        path.is_file() || Url::from_file_path(path).is_ok_and(|uri| docs.contains_key(&uri))
+    };
+    // Editor declaration resolution is not deployment resolution:
+    // a new Floe sibling can shadow an explicit JavaScript import.
+    if let Some(runtime) = deployment_import(
+        path.parent().ok_or_else(Error::internal_error)?,
+        source,
+        exists,
+    ) {
+        let expected = moves
+            .iter()
+            .find_map(|(old, new)| replace_path_prefix(&runtime, old, new))
+            .unwrap_or(runtime);
+        let actual = deployment_import(parent, spelling, |candidate| {
+            let old = moves
+                .iter()
+                .find_map(|(old, new)| replace_path_prefix(candidate, new, old))
+                .unwrap_or_else(|| candidate.to_owned());
+            if old == candidate && moves.iter().any(|(old, _)| candidate.starts_with(old)) {
+                return false;
+            }
+            exists(&old)
+        });
+        if actual.as_deref() != Some(expected.as_path()) {
+            return Err(Error::invalid_params(
+                "File move cannot preserve runtime module identity",
+            ));
+        }
+    }
+    Ok(())
+}
+
+// Match deployment's source-first lookup, including its ambiguity rejection.
+fn deployment_import(
+    parent: &Path,
+    source: &str,
+    mut exists: impl FnMut(&Path) -> bool,
+) -> Option<PathBuf> {
+    if [".fl", ".ts", ".tsx", ".mjs", ".cjs"]
+        .iter()
+        .any(|suffix| source.ends_with(suffix))
+    {
+        let path = normalized_path(&parent.join(source));
+        return exists(&path).then_some(path);
+    }
+    let stem = source.strip_suffix(".js").unwrap_or(source);
+    for extensions in [&["fl", "ts", "tsx"][..], &["js", "mjs", "cjs"][..]] {
+        let mut found = None;
+        for suffix in ["", "/index"] {
+            for extension in extensions {
+                let path = normalized_path(&parent.join(format!("{stem}{suffix}.{extension}")));
+                if exists(&path) {
+                    if found.is_some() {
+                        return None;
+                    }
+                    found = Some(path);
+                }
+            }
+        }
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
 }
 
 fn moved_import_spelling(
