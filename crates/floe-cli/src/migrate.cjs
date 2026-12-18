@@ -259,10 +259,11 @@ function imports(n) {
   if (verbatimImportsDiffer) fail(n, 'import runtime semantics would change under verbatimModuleSyntax; use a reviewed adapter');
   const specifier = n.moduleSpecifier.text;
   if (specifier.startsWith('.')) {
-    const base = path.resolve(path.dirname(file), specifier);
-    const extension = path.extname(base);
-    if (!['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs', '.json'].includes(extension) &&
-        [base + '.fl', path.join(base, 'index.fl')].some(ts.sys.fileExists)) fail(n, 'Ambiguous import could select a Floe sibling instead of the original TypeScript module; use an explicit TypeScript extension');
+    // JS deployment looks for source implementations before copying plain JS.
+    const stem = specifier.endsWith('.js') ? specifier.slice(0, -3) : specifier;
+    const base = path.resolve(path.dirname(file), stem);
+    if (!['.ts', '.tsx', '.mjs', '.cjs'].includes(path.extname(specifier)) &&
+        [base + '.fl', path.join(base, 'index.fl')].some(ts.sys.fileExists)) fail(n, 'Ambiguous import could select a Floe sibling instead of the original TypeScript module; use an explicit TypeScript extension or separate the source trees');
   }
   return `import { ${clause.namedBindings.elements.map(p => {
     const local = id(p.name);

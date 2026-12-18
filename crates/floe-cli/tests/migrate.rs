@@ -435,6 +435,39 @@ fn migration_rejects_file_and_directory_sibling_rebinding() {
 }
 
 #[test]
+fn migration_rejects_javascript_imports_shadowed_at_deployment() {
+    for implementation in ["dep.ts", "dep.js"] {
+        let root = fixture(
+            "import { value } from './dep.js'; export function read(): number { return value(); }",
+        );
+        std::fs::write(
+            root.path().join(implementation),
+            "export function value() { return 1; }",
+        )
+        .unwrap();
+        if implementation == "dep.js" {
+            std::fs::write(
+                root.path().join("dep.d.ts"),
+                "export declare function value(): number;",
+            )
+            .unwrap();
+        }
+        std::fs::write(
+            root.path().join("dep.fl"),
+            "export let value() -> number = { 2 }",
+        )
+        .unwrap();
+        let output = cli(root.path(), &["migrate", "input.ts"]);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("Ambiguous import"),
+            "{output:?}"
+        );
+        assert!(!root.path().join("input.fl").exists());
+    }
+}
+
+#[test]
 fn migration_rejects_changed_verbatim_import_evaluation() {
     for imports in [
         "import { type Config } from './register.js';",
