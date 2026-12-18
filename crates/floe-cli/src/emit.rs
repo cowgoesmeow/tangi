@@ -283,7 +283,7 @@ pub(super) fn test_artifacts(
     direct_typescript: bool,
     directory: &Path,
     coverage: bool,
-) -> Result<Files> {
+) -> Result<(Files, BTreeMap<PathBuf, PathBuf>)> {
     let mut graph = source_graph(
         cwd,
         vec![input],
@@ -302,7 +302,7 @@ pub(super) fn test_artifacts(
         if coverage {
             crate::test_runner::coverage::instrument(&mut graph.sources, &graph.originals)?;
         }
-        return Ok(graph.sources);
+        return Ok((graph.sources, graph.originals));
     }
     let project = match environment {
         Some(environment) => Project::configured(cwd, environment),
@@ -332,7 +332,16 @@ pub(super) fn test_artifacts(
             let js = path.with_extension("js");
             let javascript = emitted.remove(&js).context("missing test JavaScript")?;
             if let Some(map) = emitted.remove(&path.with_extension("js.map")) {
-                outputs.insert(path.with_extension("js.map"), compose(&js, &code, map)?);
+                let map = if graph
+                    .originals
+                    .get(&path)
+                    .is_some_and(|p| p.extension().is_some_and(|e| e == "fl"))
+                {
+                    compose(&js, &code, map)?
+                } else {
+                    map
+                };
+                outputs.insert(path.with_extension("js.map"), map);
             }
             outputs.insert(js, javascript);
         } else {
@@ -343,7 +352,7 @@ pub(super) fn test_artifacts(
     if coverage {
         crate::test_runner::coverage::instrument(&mut outputs, &graph.originals)?;
     }
-    Ok(outputs)
+    Ok((outputs, graph.originals))
 }
 
 fn pin_portable_imports(

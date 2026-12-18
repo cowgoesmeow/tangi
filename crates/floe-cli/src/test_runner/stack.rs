@@ -7,6 +7,7 @@ use serde_json::json;
 /// Embed only the emitted graph's Floe maps. Runtime stack paths are never read.
 pub(super) fn mapper(
     artifacts: &std::collections::BTreeMap<std::path::PathBuf, String>,
+    originals: &std::collections::BTreeMap<std::path::PathBuf, std::path::PathBuf>,
     entry: &Path,
     root: &Path,
 ) -> Result<String> {
@@ -16,10 +17,16 @@ pub(super) fn mapper(
             .parent()
             .map_or(0, |parent| parent.components().count()),
     );
-    for (path, code) in artifacts {
-        let (generated, map) = if path.extension().is_some_and(|ext| ext == "map") {
-            (path.with_extension(""), SourceMap::from_json_string(code)?)
-        } else if !artifacts.contains_key(&path.with_extension("js.map"))
+    for (path, original) in originals {
+        if original.extension().is_none_or(|ext| ext != "fl") {
+            continue;
+        }
+        let (generated, map) = if let Some(code) = artifacts.get(&path.with_extension("js.map")) {
+            (
+                path.with_extension("js"),
+                SourceMap::from_json_string(code)?,
+            )
+        } else if let Some(code) = artifacts.get(path)
             && let Some(map) = crate::emit::inline_map(code)?
         {
             (path.clone(), map)
