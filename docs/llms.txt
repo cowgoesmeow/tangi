@@ -25,6 +25,15 @@ Node.js and consumer-installed `typescript` are required; the converter is embed
 The candidate is checked as Floe and its declarations compared with the original in memory before
 any write. Omit `--dry-run` to create a new sibling `.fl`; originals and existing siblings are never replaced.
 While both siblings exist, use `import { lookup } from "./users.fl"` to test or build the candidate. A single JS graph cannot emit both implementations to `users.js`.
+Directories are supported: `floe migrate src --analyze` reports actual converter/check/API readiness,
+dependency-first ordering and cycles without writes; `--dry-run` previews validated candidates.
+Dependency discovery uses TypeScript resolution with the nearest tsconfig, including dotted module
+names, path aliases, import-equals and import-type references, restricted to discovered candidate files.
+`--interactive` requires y/yes per validated candidate (EOF denies); preview/analysis never prompt or write.
+Discovery is deterministic and skips symlinks, hidden/dependency/generated/build trees, `.d.ts` and
+`*.generated.ts`. Imports still require manual conversion if rejected by the converter.
+Failures report per-file incompatibility and actionable source ranges; other candidates are still checked.
+Any failed candidate or cycle produces an unsuccessful exit; successful candidates may already be created.
 Supported forms include structural aliases/interfaces, explicitly typed functions (including async),
 constants, data objects/arrays, exhaustive returning conditionals and inline discriminated unions.
 Unsupported or lossy constructs fail with source ranges. A single nullable input state
@@ -1188,9 +1197,13 @@ New variants require new handlers at typecheck time. No arbitrary-JSON validatio
 
 ## CLI Commands
 
-Pin the fork CLI with `mise use github:cowgoesmeow/floe-releases@0.7.0-privfloe.1` (published example). Verify with `mise exec -- floe --version`. Use Linux x64/ARM64 glibc or Windows x64.
+`floe build`, `check` and `test` accept `--timings` or `--timings=json` for one run. Read the JSON line from stderr (`command`, `success`, `total_ms`, `phases_ms`); inclusive phase times can overlap.
+
+Pin the fork CLI with `mise use github:cowgoesmeow/floe-releases@0.8.0-privfloe.1` (published example). Verify with `mise exec -- floe --version`. Use Linux x64/ARM64 glibc or Windows x64.
 
 Upgrade bundler plugins and CLI together. Plugins reuse short-lived compiler processes. Restart the dev server and LSP after upgrading. If editor file watching is unavailable, edit the importer to refresh changed declarations or project inputs.
+
+The LSP cancels queued superseded edits and publishes diagnostics only for the latest accepted buffer. Unrelated buffer edits do not restart in-progress semantic analysis. Reusable TypeScript sessions validate consulted filesystem inputs on each edit even without file watching, including missing declarations, directory discovery and package manifests; changes rebuild the session. Superseded native revisions are released instead of retaining edit history.
 Editor quick fixes can import indexed names, remove unused imports, correct primitive annotations and generate missing match branches. Replace generated `todo` expressions before shipping.
 
 ```bash
@@ -1205,6 +1218,8 @@ floe doctor --editors        # clean Neovim compatibility probe; no project/conf
 floe build src/              # compilation errors exit nonzero without replacing previous output
 # Repeated builds recheck sources but can reuse verified output for self-contained Floe modules.
 # .floe/cache is disposable. Keep .floe-manifest.json in the output directory to preserve ownership.
+# Repeated builds recheck Floe and resolve dependencies; closed local JS graphs also reuse unchanged TS-peer declarations/maps.
+# Installed TypeScript standard libraries, ambient types, tsconfig.json or configured environments require fresh emission.
 floe build src/ --out-dir dist/  # specify output directory
 floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/; include reachable local TS
 # build/watch --root-dir overrides the stripped directory (JS: input directory or file parent; TS: project root). Use --root-dir . for the old JS layout or sibling imports.
@@ -1213,11 +1228,20 @@ floe build --module-json src/main.fl  # checked TS/TSX + inline map and dependen
 floe build --module-json --platform ssr --environment server src/main.fl
 floe check src/              # no output files; warnings go to stderr, only errors fail
 floe check src/ --watch      # recheck edited modules and importers; no artifacts or disk cache
+floe check src/ --fix --dry-run  # preview unique spelling/import/redundant-? edits; no writes or cache
+floe check src/ --fix        # recheck files and combined overlay before any writes; unresolved errors fail
+# Fix never guesses branch results, return annotations, or Option/Result error handling.
+# Imports include callable re-exports in selected Floe files; tied spellings/imports stay manual.
+# Editor actions remove the target without new errors, even alongside unrelated errors.
+# Clients negotiate versioned versus legacy edits and disabled-action guidance.
 floe fmt                     # same package boundaries as pathless check
 floe fmt src/                # preserves comments; editor formatting requires stable, token-preserving output
 floe fmt --check src/        # no writes; fails on unformatted or skipped files
 floe test                    # inline/private and .test.fl suites in sources + tests/, package-scoped
 floe test src/ --filter checkout --watch  # case-sensitive name substring; rerun affected suites
+floe test --list --reporter json  # discovery only, no hosts; filter by environment/name
+floe test --failed                # rerun recorded failures by file/environment/name/occurrence
+floe test --coverage --reporter json # calls to named top-level Floe functions in loaded modules
 floe test src/ --jobs 1      # serialize suites that share resources; default up to 8, range 1..64
 floe test --environment server  # configured name; same eligibility/API checks as floe env
 floe test --host node        # portable ES only; default ES host Bun; no extra Node APIs
@@ -1228,6 +1252,8 @@ floe test --environment client --emit-only  # .floe/tests/client/manifest.json +
 # External src/math.test.fl and tests/math.test.fl use normal imports; inline tests retain private visibility.
 # check/editor include test files; production JS/declarations/maps exclude test files/blocks; production imports of test-only modules fail.
 # --watch reruns dependency users; --jobs bounds isolated processes (1..64); --emit-only and --watch conflict.
+# Suite hosts start while later graphs compile; reporting stays in discovery order and each graph keeps a separate process.
+# Linux reuses unchanged closed portable Bun artifacts in a private OS cache, never project-generated code. Source, selection, compiler and project changes invalidate reuse; imports, re-exports, ambient packages, configured environments and coverage runs compile fresh. Delete /tmp/floe-native-cache-<uid> to clear it.
 # Browser/worker default: project playwright or @playwright/test + installed Chromium, no global helper required.
 # bun add -d @playwright/test && bunx playwright install chromium
 # floe test --environment client --browser-harness scripts/browser-tests.mjs

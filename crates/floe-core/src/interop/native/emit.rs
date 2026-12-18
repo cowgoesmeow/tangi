@@ -122,6 +122,7 @@ impl Project {
         selected: Option<&BTreeSet<PathBuf>>,
         javascript: bool,
     ) -> Result<Value, String> {
+        let _emit = crate::timings::EMIT.start();
         let config_path = self.root.join(".floe-emit.json");
         files.insert(
             config_path.to_str().ok_or("non-UTF8 config path")?.into(),

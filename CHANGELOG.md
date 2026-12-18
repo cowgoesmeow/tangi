@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-### Private fork candidate `0.8.0-privfloe.1`
+### Private fork release `0.9.0-privfloe.1`
+
+- `floe check`, `build` and `test` accept `--timings` or `--timings=json`. Phase measurements go to stderr, leaving stdout available for generated code or test results.
+- `floe test --list` discovers cases without running them. Use `--failed` to rerun failures, `--reporter json` for automation and `--coverage` to count calls to named top-level Floe functions in loaded modules. Failures include source locations and comparison differences.
+- Tests start in isolated hosts while later suites compile. Linux can reuse generated artifacts for self-contained Bun suites, never test results. Builds can reuse JavaScript, declarations and maps for eligible mixed Floe/TypeScript projects.
+- The language server reuses validated TypeScript sessions across edits and drops superseded work before checking. Filesystem changes, including newly available declarations, invalidate affected sessions.
+- `floe migrate src --analyze` reports readiness, dependency order and cycles. Preview conversions with `--dry-run` or decide file by file with `--interactive`. Original sources and existing Floe siblings are preserved.
+- `floe check --fix --dry-run` previews spelling, import and redundant `?` edits. Omit `--dry-run` to apply checked corrections. The editor offers matching actions and explains changes that need a decision.
+
+### Private fork release `0.8.0-privfloe.1`
 
 - Use `floe api snapshot` before replacing a TypeScript module and `floe api check` after building its replacement. `floe migrate src/users.ts --dry-run` previews supported conversions. Writing a candidate leaves the original intact and refuses to overwrite an existing `.fl` file.
 - `floe config helpers` sets up optional Result, Option and tagged-union helpers at the package's `./helpers` export. They stay out of the main entry. `floe doctor --package` checks the packed artifact from isolated TypeScript and Node consumers.

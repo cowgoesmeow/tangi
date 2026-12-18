@@ -84,8 +84,8 @@ impl PackageCompiler {
         }
     }
 
-    /// Keep a TSRS session while the host filesystem is fixed. Start a new
-    /// compiler on disk/config changes. Floe overlays may change freely.
+    /// Reuse TSRS sessions, validating loaded disk inputs before each query.
+    /// Start a new compiler on config/package discovery changes.
     pub fn in_revision(mut self) -> Self {
         self.resolvers = Some(RefCell::default());
         self
@@ -428,6 +428,7 @@ impl PackageCompiler {
         inspect: impl FnOnce(&TsrsResolver, &Program, bool) -> Result<(), String>,
         selection: Option<(&Config, &Environment)>,
     ) -> AnalysePass {
+        let resolve = crate::timings::RESOLVE.start();
         let source_dir = path
             .parent()
             .filter(|dir| !dir.as_os_str().is_empty())
@@ -499,6 +500,7 @@ impl PackageCompiler {
                 program.span,
             ));
         }
+        drop(resolve);
         let mut analysed = analyse::analyse_parsed(
             program,
             ModuleInputs {

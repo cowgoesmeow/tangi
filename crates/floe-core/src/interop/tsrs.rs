@@ -155,8 +155,16 @@ impl TsrsResolver {
     ) -> Result<super::ambient::AmbientDeclarations, String> {
         #[cfg(feature = "native")]
         {
-            super::native::Project::acquire(&mut self.native, &self.project_dir)?
-                .globals(Some(source), queried)
+            // Import resolution already validated and borrowed this revision.
+            // Revalidating here could retire it between semantic consumers.
+            let project = if queried {
+                self.native
+                    .as_mut()
+                    .ok_or("TSRS: missing import revision")?
+            } else {
+                super::native::Project::acquire(&mut self.native, &self.project_dir)?
+            };
+            project.globals(Some(source), queried)
         }
         #[cfg(not(feature = "native"))]
         {
@@ -385,6 +393,59 @@ mod tests {
 
     // Re-import sub-module functions needed by tests
     use probe_gen::type_decl_to_ts;
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn declaration_change_between_imports_and_globals_preserves_analysis_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"types":[]}}"#,
+        )
+        .unwrap();
+        let declaration = root.join("sdk.d.ts");
+        let declaration_source = |ty| {
+            format!("export function read(): {ty}; declare global {{ const capability: {ty}; }}")
+        };
+        std::fs::write(&declaration, declaration_source("number")).unwrap();
+        let source = "import trusted { read } from \"./sdk\"\nexport let answer = read()";
+        let program = Parser::new(source).parse_program().unwrap();
+        let mut resolver = TsrsResolver::new(root);
+        let result = resolver.resolve_imports(&program, &HashMap::new(), root, &Default::default());
+        assert!(result.queried);
+        assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+        std::fs::write(&declaration, declaration_source("string")).unwrap();
+        let globals = resolver.globals("capability", result.queried).unwrap();
+        assert!(
+            globals
+                .globals
+                .iter()
+                .any(|(name, ty)| { name == "capability" && *ty == crate::checker::Type::Number })
+        );
+        let symbols = resolver.editor_symbols(&program).unwrap();
+        assert!(matches!(
+            &symbols["read"].ts_type,
+            TsType::Function { return_type, .. }
+                if **return_type == TsType::Primitive("number".into())
+        ));
+        let next = resolver.resolve_imports(&program, &HashMap::new(), root, &Default::default());
+        assert!(next.queried);
+        assert!(next.diagnostics.is_empty(), "{:?}", next.diagnostics);
+        let globals = resolver.globals("capability", next.queried).unwrap();
+        assert!(
+            globals
+                .globals
+                .iter()
+                .any(|(name, ty)| { name == "capability" && *ty == crate::checker::Type::String })
+        );
+        let symbols = resolver.editor_symbols(&program).unwrap();
+        assert!(matches!(
+            &symbols["read"].ts_type,
+            TsType::Function { return_type, .. }
+                if **return_type == TsType::Primitive("string".into())
+        ));
+    }
 
     #[cfg(feature = "native")]
     #[test]

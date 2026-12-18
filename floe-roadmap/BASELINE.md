@@ -14,9 +14,28 @@ For 0.8 and later, each round builds into a fresh output directory and then buil
 
 ## Release budgets
 
-Run `bun run verify:performance /absolute/path/to/previous/floe /absolute/path/to/candidate/floe` on an idle Linux host. Six paired rounds alternate the order of the binaries. The gate checks a cold module build, a 25-file check, emitted runtime, local and TypeScript-backed edits, hover and server peak RSS. Missing or invalid observations fail the run.
+Run `bun run verify:performance /absolute/path/to/previous/floe /absolute/path/to/candidate/floe` on an idle Linux host. Six paired rounds alternate the order of the binaries. The gate checks a cold module build, a 25-file check, emitted runtime, local and TypeScript-backed edits, hover and server peak RSS. From 0.9 it also gates default-host test wall time and peak RSS for 50 suites, verifying each distinct case passed exactly once. GNU `time` reports the maximum resident size, not the sum of concurrent processes. Missing or invalid observations fail the run.
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
+
+## Performance and everyday tooling: 0.9.0-privfloe.1 candidate
+
+Linux x64, Bun 1.4.5. Installed 0.8.0-privfloe.1 versus the optimized Linux x64 archive from `7dd32176`. All nine paired release budgets passed. Only warm edit p95 met its [stretch target](README.md#performance-targets).
+
+| Workload | Fresh 0.8 | Candidate | Target |
+|---|---:|---:|---:|
+| First 50-file build, median | 44.08 ms | 47.61 ms | ≤ 40 ms |
+| Repeat 50-file build, median | 20.35 ms | 21.84 ms | ≤ 15 ms |
+| Default 50-file tests, median | 92.22 ms | 67.47 ms | ≤ 55 ms |
+| Default 50-file tests, median peak RSS | 31.96 MiB | 32.11 MiB | ≤ 25 MiB |
+| Warm edit p95 | 20.72 ms | 1.43 ms | ≤ 20 ms |
+| Editor burst, median peak RSS | 75.27 MiB | 68.47 MiB | ≤ 50 MiB |
+
+Builds and tests use five `bench:local` rounds. The pure Floe build medians rose 8% and 7%. A separate mixed JavaScript build improved from 210.71 to 186.68 ms: ten Floe modules, each importing a separate local TypeScript function, seven alternating repeats after initial publication, no tsconfig or installed packages. The two output trees were byte-identical.
+
+The new six-round test budgets independently measured 91.55 → 67.50 ms and 32,582 → 32,800 KiB. Tests got faster but did not reduce peak memory. A single shared case took 80 ms on Bun, 140 ms on Node, 360 ms in Chromium, 350 ms in a dedicated worker and 620 ms across all four (median of three processes each, including startup).
+
+Warm edit p95 uses 180 paired observations per binary. TypeScript-backed edit p95 fell from 23.36 to 2.52 ms. Hover p95 rose from 0.63 to 1.09 ms, below the absolute regression threshold. Paired server peak RSS fell from 92,890 to 48,044 KiB. The larger burst above uses three alternating runs per binary of `bun tests/lsp/bench_edits.ts /path/to/floe` with 80 edits each; its memory target is separate.
 
 ## Incremental adoption: 0.8.0-privfloe.1 candidate
 

@@ -442,11 +442,25 @@ impl Checker {
             // Stdlib module names (Array, String, etc.) are valid identifiers
             Type::Unknown
         } else {
-            self.emit_error(
+            let correction = crate::suggestions::spelling(
+                name,
+                self.env
+                    .scopes
+                    .iter()
+                    .rev()
+                    .flat_map(|scope| scope.keys().map(String::as_str)),
+            );
+            let help = match correction {
+                crate::suggestions::Spelling::Absent => "check the spelling or add an explicit import from the module exporting this value".into(),
+                crate::suggestions::Spelling::Unique(name) => format!("did you mean `{name}`?"),
+                crate::suggestions::Spelling::Ambiguous => "multiple similarly spelled bindings are in scope; choose the intended value or import explicitly".into(),
+            };
+            self.emit_error_with_help(
                 format!("`{name}` is not defined"),
                 span,
                 ErrorCode::UndefinedName,
                 "not found in scope",
+                help,
             );
             Type::Error
         }
@@ -595,11 +609,12 @@ impl Checker {
                 ty.is_option() && ret.is_option()
             };
             if (ty.is_result() || ty.is_option()) && !compatible {
-                self.emit_error(
+                self.emit_error_with_help(
                     format!("`?` cannot propagate `{ty}` from a function returning `{ret}`"),
                     span,
                     ErrorCode::InvalidTryOperator,
                     "incompatible early return",
+                    "match the value explicitly: handle Some(value)/None or Ok(value)/Err(error); choose how absence or errors become the declared return type",
                 );
             }
         }

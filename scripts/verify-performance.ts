@@ -11,9 +11,12 @@ import { compare, type Metric, type Samples } from "./performance-budget";
 const [base, candidate = "target/ci/floe"] = process.argv.slice(2);
 assert(base, "usage: bun run verify:performance <baseline-binary> [candidate-binary]");
 const dir = mkdtempSync(join(tmpdir(), "floe-perf-"));
+// Keep the default test workload independent of the LSP fixture's tsconfig.
+const runner = mkdtempSync(join(tmpdir(), "floe-runner-"));
 const file = join(dir, "main.fl");
 const uri = pathToFileURL(file).href;
 const source = (n: number) => `export let step(x: number) -> number = { x + ${n} }\n`;
+const cases = Array.from({ length: 50 }, (_, i) => i);
 const mixed = (n: number) => `import trusted { identity } from "./identity"\nexport let step(x: number) -> number = { identity(x) + ${n} }\n`;
 const rounds = 6;
 
@@ -36,6 +39,18 @@ async function measure(binary: string, samples: Samples) {
     assert.equal(checked.status, 0, checked.stderr);
     assert.match(checked.stdout + checked.stderr, /25 file\(s\) checked, no errors/);
   }
+  const rss = join(dir, "test-rss");
+  const started = performance.now();
+  const output = execFileSync("/usr/bin/time", ["-f", "%M", "-o", rss, binary, "test", "suites"], {
+    cwd: runner, encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"],
+  });
+  record("test_50_ms", performance.now() - started);
+  const peak = Number(readFileSync(rss, "utf8").trim());
+  assert(Number.isSafeInteger(peak) && peak > 0, "missing test peak RSS");
+  record("test_50_peak_rss_kib", peak);
+  const passed = Array.from(output.matchAll(/^PASS step-(\d+)$/gm), m => Number(m[1]));
+  assert.deepEqual(passed.sort((a, b) => a - b), cases, "expected every suite to pass exactly once");
+
   // Use the same hot loop for both outputs. Do not compare JIT startup.
   const path = join(dir, `step-${crypto.randomUUID()}.ts`);
   writeFileSync(path, code);
@@ -97,6 +112,11 @@ try {
   copyFileSync("experiments/tsrs-interop/fixtures/bench/identity.ts", join(dir, "identity.ts"));
   mkdirSync(join(dir, "modules"));
   for (let i = 0; i < 25; i++) writeFileSync(join(dir, `modules/item${i}.fl`), source(i));
+  writeFileSync(join(runner, "package.json"), '{"type":"module"}');
+  mkdirSync(join(runner, "suites"));
+  for (const i of cases) {
+    writeFileSync(join(runner, `suites/item${i}.fl`), source(i) + `test "step-${i}" { assert step(1) == ${i + 1} }\n`);
+  }
   const before: Samples = {}, after: Samples = {};
   for (let round = 0; round < rounds; round++) {
     const pair = [[resolve(base), before], [resolve(candidate), after]] as const;
@@ -111,4 +131,5 @@ try {
   }
 } finally {
   rmSync(dir, { recursive: true, force: true });
+  rmSync(runner, { recursive: true, force: true });
 }

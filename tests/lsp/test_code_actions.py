@@ -2,8 +2,23 @@
 
 import pytest
 
-from .conftest import URI, result_list, open_doc
+from .conftest import URI, LspClient, result_list, open_doc
 from . import fixtures as F
+
+
+ACTION_CAPABILITIES = {
+    "workspace": {"workspaceEdit": {"documentChanges": True}},
+    "textDocument": {"codeAction": {"disabledSupport": True}},
+}
+
+
+@pytest.fixture(scope="module")
+def lsp(request):
+    """Only this module opts into versioned edits and disabled-action guidance."""
+    client = LspClient(request.config.getoption("--floe-bin"))
+    client.init_response = client.initialize(ACTION_CAPABILITIES)
+    yield client
+    client.shutdown()
 
 
 class TestCodeActions:
@@ -41,7 +56,14 @@ def apply_action(source, uri, action):
                 return len(prefix) + index
             consumed += len(character.encode("utf-16-le")) // 2
         return len(prefix) + len(line)
-    edits = action["edit"]["changes"][uri]
+    if "documentChanges" in action["edit"]:
+        changes = action["edit"]["documentChanges"]
+        assert len(changes) == 1
+        assert changes[0]["textDocument"]["uri"] == uri
+        assert isinstance(changes[0]["textDocument"]["version"], int)
+        edits = changes[0]["edits"]
+    else:
+        edits = action["edit"]["changes"][uri]
     for edit in sorted(edits, key=lambda e: offset(e["range"]["start"]), reverse=True):
         start, end = offset(edit["range"]["start"]), offset(edit["range"]["end"])
         source = source[:start] + edit["newText"] + source[end:]
@@ -214,3 +236,209 @@ def test_stale_return_mismatch_does_not_replace_valid_alias(lsp):
     fixed = source.replace("-> string", "-> Amount")
     assert not open_doc(lsp, URI, fixed).errors
     assert actions_for(lsp, URI, diagnostic) == []
+
+
+def test_spelling_correction_is_versioned_and_rechecks(lsp):
+    source = '// keep λ😀\nlet count = 1\nlet answer = coun + 1\n'
+    diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "is not defined" in d["message"])
+    action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Replace with `count`")
+    fixed = apply_action(source, URI, action)
+    assert fixed == source.replace("coun +", "count +")
+    assert not open_doc(lsp, URI, fixed).errors
+    assert actions_for(lsp, URI, diagnostic) == []
+
+
+def test_ambiguous_spelling_is_not_automated(lsp):
+    source = 'let count = 1\nlet coin = 2\nlet answer = coun\n'
+    diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "is not defined" in d["message"])
+    assert not any(a["title"].startswith("Replace with") for a in actions_for(lsp, URI, diagnostic))
+
+
+def test_invalid_spelling_correction_is_withheld(lsp):
+    source = 'let count = 1\nlet answer = coun("wrong")\n'
+    diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "is not defined" in d["message"])
+    assert actions_for(lsp, URI, diagnostic) == []
+
+
+def test_redundant_try_operator_rechecks(lsp):
+    source = 'let count() -> Option<number> = { Some(1?) }\n'
+    diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "can only be used on" in d["message"])
+    action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Remove `?` from a plain value")
+    fixed = apply_action(source, URI, action)
+    assert fixed == source.replace("1?", "1")
+    assert not open_doc(lsp, URI, fixed).errors
+
+
+def test_unresolved_operand_is_not_a_plain_value(lsp):
+    source = "let f() -> Option<number> = { missing? }\n"
+    diagnostics = open_doc(lsp, URI, source).errors
+    assert any("`missing` is not defined" in d["message"] for d in diagnostics)
+    diagnostic = next(d for d in diagnostics if "can only be used on" in d["message"])
+    assert not any(a["title"] == "Remove `?` from a plain value" for a in actions_for(lsp, URI, diagnostic))
+
+
+def test_missing_branches_explain_concrete_cases_without_guessing_results(lsp):
+    source = "let choose(value: boolean) -> number = { match value { true -> 1 } }\n"
+    diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "non-exhaustive" in d["message"])
+    guidance = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Handle missing match branches")
+    assert "false" in guidance["disabled"]["reason"]
+    assert "edit" not in guidance
+
+
+def test_option_result_guidance_preserves_error_handling_choice(lsp):
+    source = 'let value() -> Result<number, string> = { Some(1)? }\n'
+    diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "cannot propagate" in d["message"])
+    guidance = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Handle Option/Result explicitly")
+    assert "Option" in guidance["disabled"]["reason"]
+    assert "Result" in guidance["disabled"]["reason"]
+    assert "Err(error)" in guidance["disabled"]["reason"]
+    assert "edit" not in guidance
+
+
+def test_explicit_import_and_spelling_choices_are_both_preserved(lsp, tmp_path):
+    module = tmp_path / "counters.fl"
+    module.write_text("export let coun = 2\n")
+    open_doc(lsp, module.as_uri(), module.read_text())
+    uri = (tmp_path / "main.fl").as_uri()
+    source = "let count = 1\nlet answer = coun\n"
+    diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "is not defined" in d["message"])
+    actions = actions_for(lsp, uri, diagnostic)
+    for prefix in ["Replace with `count`", "Import `coun`"]:
+        action = next(a for a in actions if a["title"].startswith(prefix))
+        assert not open_doc(lsp, uri, apply_action(source, uri, action)).errors
+
+
+def test_spelling_fix_survives_unrelated_error_and_shifts_its_range(lsp):
+    source = '// λ😀\nlet count = 1\nlet a = (coun, missing)\n'
+    diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "`coun`" in d["message"])
+    action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Replace with `count`")
+    fixed = apply_action(source, URI, action)
+    remaining = open_doc(lsp, URI, fixed).errors
+    assert len(remaining) == 1
+    assert "`missing` is not defined" in remaining[0]["message"]
+    assert fixed == source.replace("coun,", "count,")
+
+
+def test_match_fix_survives_unrelated_error(lsp):
+    source = "let choose(value: boolean) -> number = { match value { true -> 1 } }\nlet b = missing\n"
+    diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "non-exhaustive" in d["message"])
+    action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Generate missing match branches")
+    remaining = open_doc(lsp, URI, apply_action(source, URI, action)).errors
+    assert len(remaining) == 1
+    assert "`missing` is not defined" in remaining[0]["message"]
+
+
+def test_unused_import_fix_survives_unrelated_error(lsp, tmp_path):
+    module = tmp_path / "helpers.fl"
+    module.write_text("export let spare = 1\n")
+    open_doc(lsp, module.as_uri(), module.read_text())
+    uri = (tmp_path / "main.fl").as_uri()
+    source = 'import { spare } from "./helpers.fl"\nlet b = missing\n'
+    diagnostic = next(d for d in open_doc(lsp, uri, source).all if "unused import `spare`" in d["message"])
+    action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"] == "Remove unused import")
+    remaining = open_doc(lsp, uri, apply_action(source, uri, action)).errors
+    assert len(remaining) == 1
+    assert "`missing` is not defined" in remaining[0]["message"]
+
+
+def test_callable_reexport_import_action_is_preserved(lsp, tmp_path):
+    leaf = tmp_path / "leaf.fl"
+    leaf.write_text("export let shared() -> number = { 1 }\n")
+    facade = tmp_path / "facade.fl"
+    facade.write_text('export { shared as renamed } from "./leaf"\n')
+    open_doc(lsp, leaf.as_uri(), leaf.read_text())
+    open_doc(lsp, facade.as_uri(), facade.read_text())
+    uri = (tmp_path / "main.fl").as_uri()
+    source = "let answer = renamed()\n"
+    diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "is not defined" in d["message"])
+    action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"] == "Import `renamed` from `./facade.fl`")
+    assert not open_doc(lsp, uri, apply_action(source, uri, action)).errors
+
+
+@pytest.mark.parametrize("capabilities,versioned,disabled", [
+    ({}, False, False),
+    ({"workspace": {"workspaceEdit": {"documentChanges": False}}}, False, False),
+    ({"workspace": {"workspaceEdit": {"documentChanges": True}}}, True, False),
+    ({"textDocument": {"codeAction": {"disabledSupport": True}}}, False, True),
+    (ACTION_CAPABILITIES, True, True),
+])
+def test_client_code_action_capabilities(request, capabilities, versioned, disabled):
+    client = LspClient(request.config.getoption("--floe-bin"))
+    try:
+        client.initialize(capabilities)
+        source = "let count = 1\nlet a = coun\n"
+        diagnostic = next(d for d in open_doc(client, URI, source).errors if "is not defined" in d["message"])
+        action = next(a for a in actions_for(client, URI, diagnostic) if a["title"] == "Replace with `count`")
+        if versioned:
+            assert "changes" not in action["edit"]
+        else:
+            assert "documentChanges" not in action["edit"]
+            assert action["edit"]["changes"][URI][0]["newText"] == "count"
+        fixed = apply_action(source, URI, action)
+        assert not open_doc(client, URI, fixed).errors
+        source = "let choose(value: boolean) -> number = { match value { true -> 1 } }\n"
+        diagnostic = next(d for d in open_doc(client, URI, source).errors if "non-exhaustive" in d["message"])
+        actions = actions_for(client, URI, diagnostic)
+        assert any("disabled" in action for action in actions) == disabled
+        assert any(action["title"] == "Generate missing match branches" for action in actions)
+    finally:
+        client.shutdown()
+
+
+@pytest.mark.parametrize("params", ["count: number", "count: number, coin: number"])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("call", ["", "()"])
+def test_import_cannot_choose_for_another_occurrence(lsp, tmp_path, params, reverse, call):
+    helper = tmp_path / "helper.fl"
+    helper.write_text("export let coun() -> number = { 2 }\n" if call else "export let coun = 2\n")
+    open_doc(lsp, helper.as_uri(), helper.read_text())
+    first = f"let first({params}) -> number = {{ coun{call} }}\n"
+    second = f"let second() -> number = {{ coun{call} }}\n"
+    source = second + first if reverse else first + second
+    uri = (tmp_path / "main.fl").as_uri()
+    diagnostics = open_doc(lsp, uri, source).errors
+    second_line = 0 if reverse else 1
+    diagnostic = next(d for d in diagnostics if "`coun` is not defined" in d["message"]
+                      and d["range"]["start"]["line"] == second_line)
+    assert not any(a["title"].startswith("Import `coun`")
+                   for a in actions_for(lsp, uri, diagnostic))
+    if call:
+        # A checked, explicit choice at this occurrence need not choose for another.
+        first_diagnostic = next(d for d in diagnostics if "`coun` is not defined" in d["message"]
+                               and d["range"]["start"]["line"] != second_line)
+        action = next(a for a in actions_for(lsp, uri, first_diagnostic)
+                      if a["title"] == "Import `coun` from `./helper.fl`")
+        assert not open_doc(lsp, uri, apply_action(source, uri, action)).errors
+
+
+def test_stale_plain_try_action_does_not_remove_new_valid_propagation(lsp, tmp_path):
+    dependency = tmp_path / "dependency.fl"
+    dependency.write_text("export let value() -> number = { 1 }\n")
+    uri = (tmp_path / "main.fl").as_uri()
+    source = 'import { value } from "./dependency.fl"\nlet run() -> Option<number> = { let x = value()?\nSome(1) }\n'
+    diagnostic = next(d for d in open_doc(lsp, uri, source).errors
+                      if "can only be used on" in d["message"])
+    assert any(a["title"] == "Remove `?` from a plain value"
+               for a in actions_for(lsp, uri, diagnostic))
+    # No watcher notification and no dependency overlay: only fresh reanalysis sees this.
+    dependency.write_text("export let value() -> Option<number> = { None }\n")
+    assert actions_for(lsp, uri, diagnostic) == []
+    assert not open_doc(lsp, uri, source).errors
+
+
+@pytest.mark.parametrize("source,needle,title", [
+    ("let count = 1\nlet answer = coun\n", "is not defined", "Replace with `count`"),
+    ("let answer = useful()\n", "is not defined", "Import `useful` from `./helper.fl`"),
+    ("let wrapped() -> Option<number> = { Some(1?) }\n", "can only be used on", "Remove `?` from a plain value"),
+])
+def test_environment_prefixed_correction_actions(lsp, tmp_path, source, needle, title):
+    (tmp_path / "floe.jsonc").write_text('{"environments":{"server":"es","client":"es"}}')
+    helper = tmp_path / "helper.fl"
+    helper.write_text("export let useful() -> number = { 2 }\n")
+    open_doc(lsp, helper.as_uri(), helper.read_text())
+    uri = (tmp_path / "main.server.fl").as_uri()
+    diagnostic = next(d for d in open_doc(lsp, uri, source).errors if needle in d["message"])
+    assert diagnostic["message"].startswith("[server] ")
+    action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"] == title)
+    fixed = apply_action(source, uri, action)
+    assert not open_doc(lsp, uri, fixed).errors

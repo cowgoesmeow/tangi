@@ -812,7 +812,7 @@ impl Checker {
                     last_expr_span(&decl.body),
                     ErrorCode::TypeMismatch,
                     label,
-                    "return a value matching the declared return type, or change the return annotation",
+                    crate::suggestions::type_mismatch_help(&effective_declared, &body_type),
                 );
             }
 
