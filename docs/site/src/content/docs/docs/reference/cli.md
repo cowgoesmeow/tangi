@@ -142,6 +142,14 @@ Generated bodies do not use `@ts-nocheck`.
 
 `floe build` checks all input files before writing TypeScript or declarations. If compilation fails, it exits non-zero and leaves any previous build untouched. Check the exit status before using existing output.
 
+Repeated builds still check Floe sources and resolve imports before publishing.
+For closed local graphs, including reachable TypeScript implementation peers in
+JavaScript builds, unchanged declarations, JavaScript and source maps can be reused.
+Changes to transitive peers, module resolution or owned output invalidate reuse.
+Projects with `tsconfig.json`, ambient types or environment configurations use
+native emission instead. `.floe/cache` is disposable; do not delete the output
+ownership manifest to clear the cache.
+
 `--emit-stdout` and `floe build -` print no TypeScript on failure. Bun, Vite and esbuild use `floe build --module-json <file>` for one checked module with an inline source map and its Floe dependencies. This mode writes no build files. Run `floe build` separately for declarations.
 
 #### Checked Oxc target
