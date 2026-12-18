@@ -48,6 +48,11 @@ pub enum Step {
         op: BinOp,
         right: Plan,
     },
+    If {
+        name: String,
+        branches: Vec<(Plan, Plan)>,
+        otherwise: Plan,
+    },
     Match {
         name: String,
         subject: TypedExpr,
@@ -175,6 +180,29 @@ impl Builder<'_> {
         }
     }
 
+    fn lower_if(
+        &mut self,
+        expr: &TypedExpr,
+        branches: &[crate::parser::ast::TypedIfBranch],
+        otherwise: &TypedExpr,
+    ) -> Plan {
+        let branches = branches
+            .iter()
+            .map(|branch| (self.lower(&branch.condition), self.lower(&branch.body)))
+            .collect();
+        let otherwise = self.lower(otherwise);
+        let name = self.name();
+        let value = Self::reference(expr, name.clone());
+        Plan {
+            steps: vec![Step::If {
+                name,
+                branches,
+                otherwise,
+            }],
+            value,
+        }
+    }
+
     fn lower(&mut self, expr: &TypedExpr) -> Plan {
         if !has_unwrap(expr) {
             return Plan {
@@ -211,6 +239,10 @@ impl Builder<'_> {
                 });
                 value = Self::reference(expr, name);
             }
+            ExprKind::If {
+                branches,
+                otherwise,
+            } => return self.lower_if(expr, branches, otherwise),
             ExprKind::Match { subject, arms } => {
                 let subject = self.capture(subject, &mut steps);
                 let arms = arms
@@ -297,6 +329,15 @@ pub(crate) fn has_unwrap(expr: &TypedExpr) -> bool {
         }
         ExprKind::Member { object, .. } => has_unwrap(object),
         ExprKind::Index { object, index } => has_unwrap(object) || has_unwrap(index),
+        ExprKind::If {
+            branches,
+            otherwise,
+        } => {
+            branches
+                .iter()
+                .any(|branch| has_unwrap(&branch.condition) || has_unwrap(&branch.body))
+                || has_unwrap(otherwise)
+        }
         ExprKind::Match { subject, arms } => {
             has_unwrap(subject)
                 || arms

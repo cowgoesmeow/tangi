@@ -908,6 +908,57 @@ impl<'a> TypeScriptGenerator<'a> {
 
 impl TypeScriptGenerator<'_> {
     /// Emit structured control flow in the enclosing function, never an IIFE.
+    fn emit_fallible_if(
+        &mut self,
+        name: &str,
+        branches: &[(
+            crate::lowering::returns::Plan,
+            crate::lowering::returns::Plan,
+        )],
+        otherwise: &crate::lowering::returns::Plan,
+    ) -> Document {
+        let label = format!("{name}$if");
+        let mut statements = Vec::new();
+        // A selected branch exits the labeled block. Keep the chain flat in
+        // both the return plan and document tree, including condition plans.
+        for (condition, body) in branches {
+            statements.extend([
+                pretty::line(),
+                self.emit_return_plan(condition),
+                pretty::str("if ("),
+                self.emit_if_body(&condition.value),
+                pretty::str(") {"),
+                pretty::nest(
+                    2,
+                    pretty::concat([
+                        pretty::line(),
+                        self.emit_return_plan(body),
+                        pretty::str(format!("{name} = ")),
+                        self.emit_if_body(&body.value),
+                        pretty::str(format!("; break {label};")),
+                    ]),
+                ),
+                pretty::line(),
+                pretty::str("}"),
+            ]);
+        }
+        statements.extend([
+            pretty::line(),
+            self.emit_return_plan(otherwise),
+            pretty::str(format!("{name} = ")),
+            self.emit_if_body(&otherwise.value),
+            pretty::str(";"),
+        ]);
+        pretty::concat([
+            pretty::str(format!("let {name};")),
+            pretty::line(),
+            pretty::str(format!("{label}: {{")),
+            pretty::nest(2, pretty::concat(statements)),
+            pretty::line(),
+            pretty::str("}"),
+        ])
+    }
+
     pub(super) fn emit_return_plan(&mut self, plan: &crate::lowering::returns::Plan) -> Document {
         use crate::lowering::returns::Step;
         let mut docs = Vec::new();
@@ -988,6 +1039,13 @@ impl TypeScriptGenerator<'_> {
                         pretty::line(),
                         pretty::str("}"),
                     ]));
+                }
+                Step::If {
+                    name,
+                    branches,
+                    otherwise,
+                } => {
+                    docs.push(self.emit_fallible_if(name, branches, otherwise));
                 }
                 Step::Match {
                     name,

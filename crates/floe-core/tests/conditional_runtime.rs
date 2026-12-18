@@ -22,6 +22,20 @@ export let scoped(flag: boolean) = {
 value + 1 } else { let value = 5
 value + 1 })
 }
+export async let chooseAsync(first: boolean, test: (number) -> Promise<boolean>, branch: (number) -> Promise<number>) = {
+    if first { 10 } else if test(2) |> Promise.await {
+        let value = branch(20) |> Promise.await
+        value
+    } else { 30 }
+}
+export let fallible(first: Option<number>, second: Option<number>, flag: boolean) -> Option<number> = {
+    Some(if flag { first? } else { second? })
+}
+export let fallibleCondition(first: Option<boolean>, second: Option<boolean>) -> Option<number> = {
+    Some(if first? { 1 } else if second? { 2 } else { 3 })
+}
+let fixed = true
+export let narrowed = if fixed { 1 } else if fixed { 2 } else { 3 }
 "#;
     let program = Parser::new(source).parse_program().expect("source parses");
     let (diagnostics, expr_types, invalid, shadowed) = Checker::new().check_full(&program);
@@ -49,11 +63,51 @@ for (const selected of [1, 2, 0]) {
   }
 }
 results.push(scoped(true), scoped(false));
+for (const [first, selected] of [[true, true], [false, true], [false, false]]) {
+  const calls = [];
+  const value = await chooseAsync(first,
+    async n => { calls.push(`test:${n}`); return selected; },
+    async n => { calls.push(`branch:${n}`); return n; });
+  results.push([value, calls]);
+}
+results.push(fallible(7, undefined, true) ?? null,
+  fallible(undefined, 9, false) ?? null,
+  fallible(undefined, 9, true) ?? null,
+  fallibleCondition(true, undefined) ?? null,
+  fallibleCondition(false, true) ?? null,
+  fallibleCondition(false, false) ?? null,
+  fallibleCondition(false, undefined) ?? null,
+  narrowed);
 console.log(JSON.stringify(results));
 "#;
     let dir = tempfile::tempdir().expect("temporary directory");
     let ts = dir.path().join("conditional.ts");
     std::fs::write(&ts, format!("{}\n{driver}", emitted.code)).expect("write TypeScript");
+    let strict = dir.path().join("strict.ts");
+    std::fs::write(&strict, &emitted.code).expect("write strict TypeScript");
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let checked = Command::new("bun")
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--noEmit",
+            "--skipLibCheck",
+            "--target",
+            "ES2022",
+            "--module",
+            "ESNext",
+        ])
+        .arg(&strict)
+        .output()
+        .expect("TypeScript is required");
+    assert!(
+        checked.status.success(),
+        "{}{}\n{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr),
+        emitted.code
+    );
     let js = dir.path().join("conditional.mjs");
     let transform = Command::new("bun")
         .args(["-e", "const [input, output] = Bun.argv.slice(1); await Bun.write(output, new Bun.Transpiler({loader: 'ts'}).transformSync(await Bun.file(input).text()));"])
@@ -63,7 +117,7 @@ console.log(JSON.stringify(results));
         "{}",
         String::from_utf8_lossy(&transform.stderr)
     );
-    let expected = "[[10,[\"test:1\",\"branch:10\"]],[10,[\"test:1\",\"branch:10\"]],[20,[\"test:1\",\"test:2\",\"branch:20\"]],[20,[\"test:1\",\"test:2\",\"branch:20\"]],[30,[\"test:1\",\"test:2\",\"branch:30\"]],[30,[\"test:1\",\"test:2\",\"branch:30\"]],8,12]";
+    let expected = "[[10,[\"test:1\",\"branch:10\"]],[10,[\"test:1\",\"branch:10\"]],[20,[\"test:1\",\"test:2\",\"branch:20\"]],[20,[\"test:1\",\"test:2\",\"branch:20\"]],[30,[\"test:1\",\"test:2\",\"branch:30\"]],[30,[\"test:1\",\"test:2\",\"branch:30\"]],8,12,[10,[]],[20,[\"test:2\",\"branch:20\"]],[30,[\"test:2\"]],7,9,null,1,2,3,null,1]";
     for path in [&ts, &js] {
         let result = Command::new("bun")
             .arg(path)

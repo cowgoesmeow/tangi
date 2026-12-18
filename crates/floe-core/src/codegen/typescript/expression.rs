@@ -101,6 +101,21 @@ impl<'a> TypeScriptGenerator<'a> {
                 pretty::concat(docs)
             }
 
+            ExprKind::If {
+                branches,
+                otherwise,
+            } => {
+                let mut docs = vec![pretty::str("(")];
+                for branch in branches {
+                    docs.push(self.emit_expr(&branch.condition));
+                    docs.push(pretty::str(" ? "));
+                    docs.push(self.emit_if_body(&branch.body));
+                    docs.push(pretty::str(" : "));
+                }
+                docs.push(self.emit_if_body(otherwise));
+                docs.push(pretty::str(")"));
+                pretty::concat(docs)
+            }
             ExprKind::Match { subject, arms } => self.emit_match(subject, arms),
 
             ExprKind::Parse { type_arg, value } => self.emit_parse(type_arg, value, expr.id),

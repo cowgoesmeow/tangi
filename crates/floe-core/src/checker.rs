@@ -146,6 +146,10 @@ pub(crate) fn body_has_promise_await<T>(expr: &Expr<T>) -> bool {
                     _ => false,
                 }
             }),
+            ExprKind::If {
+                branches,
+                otherwise,
+            } => branches.iter().any(|b| walk(&b.condition) || walk(&b.body)) || walk(otherwise),
             ExprKind::Match { subject, arms } => {
                 walk(subject) || arms.iter().any(|a| walk(&a.body))
             }

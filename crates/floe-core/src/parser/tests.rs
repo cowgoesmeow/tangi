@@ -1722,15 +1722,64 @@ fn conditional_chain_binds_as_one_operand() {
     else {
         panic!("expected addition");
     };
-    let ExprKind::Match { subject, arms } = right.kind else {
-        panic!("expected lowered conditional");
+    let ExprKind::If {
+        branches,
+        otherwise,
+    } = right.kind
+    else {
+        panic!("expected flat conditional");
     };
-    assert!(matches!(&subject.kind, ExprKind::Identifier(name) if name == "ready"));
+    assert_eq!(branches.len(), 2);
+    assert!(matches!(&branches[0].condition.kind, ExprKind::Identifier(name) if name == "ready"));
     assert!(matches!(
-        arms[0].pattern.kind,
-        PatternKind::Literal(LiteralPattern::Bool(true))
+        branches[1].condition.kind,
+        ExprKind::Binary { .. }
     ));
-    assert!(matches!(arms[1].body.kind, ExprKind::Match { .. }));
+    assert!(matches!(otherwise.kind, ExprKind::Block(_)));
+}
+
+#[test]
+fn conditional_long_chain_retains_source_nodes_and_braced_fallback() {
+    let mut source = String::from("if false { 0 }");
+    for index in 1..32 {
+        source.push_str(&format!(" else if false {{ {index} }}"));
+    }
+    source.push_str(" else { if true { 100 } else { 200 } }");
+    let ExprKind::If {
+        branches,
+        otherwise,
+    } = first_expr(&source)
+    else {
+        panic!("expected conditional");
+    };
+    assert_eq!(branches.len(), 32);
+    let mut ids = std::collections::HashSet::new();
+    for branch in &branches {
+        assert_eq!(
+            &source[branch.condition.span.start..branch.condition.span.end],
+            "false"
+        );
+        assert_ne!(branch.condition.id, ExprId::SYNTHETIC);
+        assert!(ids.insert(branch.condition.id));
+        assert!(ids.insert(branch.body.id));
+    }
+    let ExprKind::Block(items) = otherwise.kind else {
+        panic!("braced fallback must retain its scope");
+    };
+    assert!(
+        matches!(&items[0].kind, ItemKind::Expr(expr) if matches!(&expr.kind, ExprKind::If { branches, .. } if branches.len() == 1))
+    );
+}
+
+#[test]
+fn conditional_condition_can_itself_be_a_conditional() {
+    let ExprKind::If { branches, .. } =
+        first_expr("if if true { false } else { true } { 1 } else { 2 }")
+    else {
+        panic!("expected conditional");
+    };
+    assert_eq!(branches.len(), 1);
+    assert!(matches!(branches[0].condition.kind, ExprKind::If { .. }));
 }
 
 #[test]
