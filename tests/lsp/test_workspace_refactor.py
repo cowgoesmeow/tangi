@@ -200,3 +200,49 @@ def test_rename_from_barrel_consumer_resolves_origin_or_refuses_public_alias(lsp
         assert apply_edits(declaration, edits_for(response, dep.as_uri())) == "export let fresh = 1\n"
         assert apply_edits(exported, edits_for(response, barrel.as_uri())) == exported.replace("value", "fresh")
         assert apply_edits(source, edits_for(response, main.as_uri())) == source.replace("value", "fresh")
+
+
+@pytest.mark.parametrize("configured", [False, True])
+@pytest.mark.parametrize("stale_javascript", [False, True])
+@pytest.mark.parametrize("moved_name", ["main.fl", "source.ts"])
+def test_move_preserves_runtime_javascript_spelling_for_typescript_source(
+    lsp, tmp_path, configured, stale_javascript, moved_name
+):
+    if configured:
+        (tmp_path / "floe.jsonc").write_text('{"runtime":"es"}')
+    (tmp_path / "sub").mkdir()
+    implementation = tmp_path / "source.ts"
+    implementation.write_text("export const value: number = 42;\n")
+    if stale_javascript:
+        (tmp_path / "source.js").write_text('export const value = "stale";\n')
+    main = tmp_path / "main.fl"
+    source = 'import trusted { value } from "./source.js"\nlet result: number = value\n'
+    main.write_text(source)
+    open_and_diagnose(lsp, main.as_uri(), source)
+    response = lsp.wait_response(lsp.send("workspace/willRenameFiles", {"files": [
+        {"oldUri": (tmp_path / moved_name).as_uri(), "newUri": (tmp_path / "sub" / moved_name).as_uri()}
+    ]}))
+    spelling = "../source.js" if moved_name == "main.fl" else "./sub/source.js"
+    assert apply_edits(source, edits_for(response, main.as_uri())) == source.replace("./source.js", spelling)
+    assert main.read_text() == source
+    assert not (tmp_path / "sub" / moved_name).exists()
+
+
+@pytest.mark.parametrize("reexport", [False, True])
+def test_directory_move_protects_stationary_foreign_target_from_floe_shadowing(
+    lsp, tmp_path, reexport
+):
+    (tmp_path / "dep.ts").write_text("export const value: number = 42;\n")
+    folder = tmp_path / "incoming"
+    folder.mkdir()
+    (folder / "index.fl").write_text('export let value = "shadow"\n')
+    main = tmp_path / "main.fl"
+    source = ('export { value } from "./dep"\n' if reexport else
+              'import trusted { value } from "./dep"\nlet result: number = value\n')
+    main.write_text(source)
+    open_and_diagnose(lsp, main.as_uri(), source)
+    response = lsp.wait_response(lsp.send("workspace/willRenameFiles", {"files": [
+        {"oldUri": folder.as_uri(), "newUri": (tmp_path / "dep").as_uri()}
+    ]}))
+    assert apply_edits(source, edits_for(response, main.as_uri())) == source.replace('"./dep"', '"./dep.ts"')
+    assert main.read_text() == source

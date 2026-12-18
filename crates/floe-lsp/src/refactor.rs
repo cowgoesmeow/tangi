@@ -269,7 +269,7 @@ impl FloeLsp {
         let moved = |path: &Path| {
             moves
                 .iter()
-                .find_map(|(old, new)| path.strip_prefix(old).ok().map(|tail| new.join(tail)))
+                .find_map(|(old, new)| replace_path_prefix(path, old, new))
                 .unwrap_or_else(|| path.to_owned())
         };
         let snapshot = self.refactor_snapshot().await?;
@@ -298,9 +298,6 @@ impl FloeLsp {
                     continue;
                 };
                 let new_target = moved(&target);
-                if path == new_path && target == new_target {
-                    continue;
-                }
                 let spelling = moved_import_spelling(
                     parent,
                     source,
@@ -349,40 +346,77 @@ fn moved_import_spelling(
     moves: &[(PathBuf, PathBuf)],
     docs: &HashMap<Url, Document>,
 ) -> Result<String> {
-    let mut target_spelling = destination.to_owned();
-    let suffix = [".d.ts", ".fl", ".ts", ".tsx"]
-        .into_iter()
-        .find(|suffix| target.to_string_lossy().ends_with(suffix));
-    if let Some(suffix) = suffix
-        && !source.ends_with(suffix)
-    {
-        target_spelling.set_extension("");
-        if suffix == ".d.ts" {
-            target_spelling.set_extension("");
-        }
-    }
-    let spelling = floe_core::suggestions::relative_import_path(parent, &target_spelling)
-        .ok_or_else(Error::internal_error)?;
-    // Validate against the post-move graph, not the current disk. Eliding
-    // `.fl` can turn a dotted Floe stem into a foreign import.
-    let resolved =
-        super::resolution::resolve_relative_import_with(&spelling, parent, |candidate| {
+    // Validate every relative specifier: a moved directory can shadow a
+    // stationary foreign target with a newly introduced Floe index module.
+    let resolve = |specifier: &str| {
+        super::resolution::resolve_relative_import_with(specifier, parent, |candidate| {
             let candidate = normalized_path(candidate);
             let old = moves
                 .iter()
-                .find_map(|(old, new)| candidate.strip_prefix(new).ok().map(|tail| old.join(tail)))
+                .find_map(|(old, new)| replace_path_prefix(&candidate, new, old))
                 .unwrap_or_else(|| candidate.clone());
             if old == candidate && moves.iter().any(|(old, _)| candidate.starts_with(old)) {
                 return false;
             }
             old.is_file() || Url::from_file_path(old).is_ok_and(|uri| docs.contains_key(&uri))
-        });
-    if resolved.as_deref().map(normalized_path).as_deref() == Some(destination) {
+        })
+        .as_deref()
+        .map(normalized_path)
+    };
+    if resolve(source).as_deref() == Some(destination) {
+        return Ok(source.to_owned());
+    }
+    let mut target_spelling = destination.to_owned();
+    let runtime_extension = Path::new(source)
+        .extension()
+        .filter(|extension| matches!(extension.to_str(), Some("js" | "jsx" | "mjs" | "cjs")));
+    if let Some(extension) = runtime_extension
+        && destination.extension().is_some_and(|extension| {
+            matches!(extension.to_str(), Some("ts" | "tsx" | "mts" | "cts"))
+        })
+    {
+        target_spelling.set_extension("");
+        if destination.file_name().is_some_and(|name| {
+            let name = name.to_string_lossy();
+            [".d.ts", ".d.mts", ".d.cts"]
+                .iter()
+                .any(|suffix| name.ends_with(suffix))
+        }) {
+            target_spelling.set_extension("");
+        }
+        target_spelling = target_spelling.with_added_extension(extension);
+    } else {
+        let suffix = [".d.ts", ".fl", ".ts", ".tsx"]
+            .into_iter()
+            .find(|suffix| target.to_string_lossy().ends_with(suffix));
+        if let Some(suffix) = suffix
+            && !source.ends_with(suffix)
+        {
+            target_spelling.set_extension("");
+            if suffix == ".d.ts" {
+                target_spelling.set_extension("");
+            }
+        }
+    }
+    let spelling = floe_core::suggestions::relative_import_path(parent, &target_spelling)
+        .ok_or_else(Error::internal_error)?;
+    let resolved = resolve(&spelling);
+    if resolved.as_deref() == Some(destination) {
         Ok(spelling)
     } else {
         floe_core::suggestions::relative_import_path(parent, destination)
             .ok_or_else(Error::internal_error)
     }
+}
+
+fn replace_path_prefix(path: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+    let tail = path.strip_prefix(from).ok()?;
+    // Joining an empty tail appends a directory separator to an exact file.
+    Some(if tail.as_os_str().is_empty() {
+        to.to_owned()
+    } else {
+        to.join(tail)
+    })
 }
 
 fn normalized_path(path: &Path) -> PathBuf {

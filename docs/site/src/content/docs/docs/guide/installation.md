@@ -77,6 +77,7 @@ Request `source.organizeImports` to sort adjacent imports by module path. Commen
 
 Editors supporting `workspace/willRenameFiles` can update relative imports when files or directories move, including imports inside moved files. Floe returns edits without moving or writing files. Workspace folders and projects containing open buffers define the search scope; dependency, build and hidden version-control directories are excluded. Fix syntax errors before workspace refactoring. Version-aware clients receive buffer-version guards; changed inputs detected during a request require a retry.
 Relative re-exports and configured foreign relative imports are included. File extensions remain explicit when shortening the path would resolve to another module.
+Runtime `.js` specifiers remain `.js` when they resolve to TypeScript source, even alongside stale JavaScript output. Moving another module into a conflicting path can make an otherwise unchanged import explicit to preserve its original target.
 
 
 ## Next Steps

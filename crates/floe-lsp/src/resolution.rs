@@ -37,6 +37,18 @@ pub(super) fn resolve_relative_import_with(
         return Some(path);
     }
     let base = source_dir.join(specifier);
+    let substitutions: &[&str] = match base.extension().and_then(|extension| extension.to_str()) {
+        Some("js" | "jsx") => &["ts", "tsx", "d.ts"],
+        Some("mjs") => &["mts", "d.mts"],
+        Some("cjs") => &["cts", "d.cts"],
+        _ => &[],
+    };
+    for extension in substitutions {
+        let candidate = base.with_extension(extension);
+        if exists(&candidate) {
+            return Some(candidate);
+        }
+    }
     if base.extension().is_some_and(|extension| {
         matches!(
             extension.to_str(),
