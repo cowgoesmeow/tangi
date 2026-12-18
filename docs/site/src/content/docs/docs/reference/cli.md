@@ -77,7 +77,8 @@ created exclusively; the original and any existing sibling (including symlinks) 
 Directories are discovered deterministically, skipping symlinks, hidden directories, `node_modules`,
 `vendor`, `generated`, `__generated__`, `dist`, `build`, `target`, `coverage`, declarations and
 `*.generated.ts`. Analysis reports dependency-first ordering, cycles and per-file readiness.
-Relative imports, re-exports, dynamic imports and literal `require` calls inform ordering;
+TypeScript module resolution, including the nearest `tsconfig.json`, resolves imports, re-exports,
+dynamic imports, literal `require`, import-equals and import-type references for ordering;
 imports themselves still require manual conversion when rejected by the converter.
 Readiness requires the actual converter, Floe check and declaration compatibility check to pass.
 `--analyze` never writes; `--dry-run` prints validated candidates without writing or prompting,

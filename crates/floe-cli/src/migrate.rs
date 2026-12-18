@@ -105,20 +105,13 @@ fn dependencies(path: &Path, files: &BTreeSet<PathBuf>) -> Result<Vec<PathBuf>> 
     if !output.status.success() {
         bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
     }
-    let imports: Vec<String> = serde_json::from_slice(&output.stdout)?;
+    let dependencies: Vec<PathBuf> = serde_json::from_slice(&output.stdout)?;
     let mut resolved = BTreeSet::new();
-    for import in imports {
-        if !import.starts_with('.') {
-            continue;
-        }
-        let base = path.parent().unwrap().join(import);
-        for proposed in [base.clone(), base.with_extension("ts"), base.join("index.ts")] {
-            if let Ok(target) = proposed.canonicalize()
-                && files.contains(&target)
-            {
-                resolved.insert(target);
-                break;
-            }
+    for dependency in dependencies {
+        if let Ok(target) = dependency.canonicalize()
+            && files.contains(&target)
+        {
+            resolved.insert(target);
         }
     }
     Ok(resolved.into_iter().collect())

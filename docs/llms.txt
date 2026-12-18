@@ -27,6 +27,8 @@ any write. Omit `--dry-run` to create a new sibling `.fl`; originals and existin
 While both siblings exist, use `import { lookup } from "./users.fl"` to test or build the candidate. A single JS graph cannot emit both implementations to `users.js`.
 Directories are supported: `floe migrate src --analyze` reports actual converter/check/API readiness,
 dependency-first ordering and cycles without writes; `--dry-run` previews validated candidates.
+Dependency discovery uses TypeScript resolution with the nearest tsconfig, including dotted module
+names, path aliases, import-equals and import-type references, restricted to discovered candidate files.
 `--interactive` requires y/yes per validated candidate (EOF denies); preview/analysis never prompt or write.
 Discovery is deterministic and skips symlinks, hidden/dependency/generated/build trees, `.d.ts` and
 `*.generated.ts`. Imports still require manual conversion if rejected by the converter.
