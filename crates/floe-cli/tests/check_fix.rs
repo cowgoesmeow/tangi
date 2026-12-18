@@ -119,3 +119,119 @@ fn exact_import_competing_with_local_spelling_requires_intent() {
     assert_eq!(std::fs::read_to_string(path).unwrap(), source);
     assert!(String::from_utf8_lossy(&output.stderr).contains("Choose spelling or import"));
 }
+
+#[test]
+fn combined_import_cycle_is_rejected_even_during_preview() {
+    let root = tempfile::tempdir().unwrap();
+    let sources = [
+        ("a.fl", "export let alpha() -> number = { bravo() }\n"),
+        ("b.fl", "export let bravo() -> number = { alpha() }\n"),
+    ];
+    for (name, source) in sources {
+        std::fs::write(root.path().join(name), source).unwrap();
+    }
+    for args in [&[".", "--fix", "--dry-run"][..], &[".", "--fix"][..]] {
+        let output = check(root.path(), args);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("combined correction plan is invalid")
+        );
+        for (name, source) in sources {
+            assert_eq!(
+                std::fs::read_to_string(root.path().join(name)).unwrap(),
+                source
+            );
+        }
+    }
+}
+
+#[test]
+fn tied_spellings_block_an_otherwise_unique_import() {
+    let root = tempfile::tempdir().unwrap();
+    let source = "let count = 1\nlet coin = 2\nlet answer = coun\n";
+    let path = root.path().join("main.fl");
+    std::fs::write(&path, source).unwrap();
+    std::fs::write(root.path().join("helper.fl"), "export let coun = 2\n").unwrap();
+    let output = check(root.path(), &[".", "--fix"]);
+    assert!(!output.status.success());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Resolve ambiguous spelling"));
+}
+
+#[test]
+fn callable_reexports_are_importable_and_participate_in_ambiguity() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("leaf.fl"),
+        "export let shared() -> number = { 1 }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("facade.fl"),
+        "export { shared as renamed } from \"./leaf\"\n",
+    )
+    .unwrap();
+    let path = root.path().join("main.fl");
+    let source = "let answer = renamed()\n";
+    std::fs::write(&path, source).unwrap();
+    let output = check(root.path(), &[".", "--fix"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!("import {{ renamed }} from \"./facade.fl\"\n{source}")
+    );
+    std::fs::write(&path, source).unwrap();
+    std::fs::write(
+        root.path().join("direct.fl"),
+        "export let renamed() -> number = { 2 }\n",
+    )
+    .unwrap();
+    assert!(!check(root.path(), &[".", "--fix"]).status.success());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+}
+
+#[cfg(unix)]
+#[test]
+fn fifo_source_is_rejected_without_opening_it() {
+    use std::time::{Duration, Instant};
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("z_input.fl");
+    std::fs::write(
+        root.path().join("a.fl"),
+        "import { blocked } from \"./z_input\"\nlet answer = blocked\n",
+    )
+    .unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root.path())
+        .args(["check", ".", "--fix", "--dry-run"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("fix preview blocked opening a FIFO source");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("refusing non-regular source"));
+}

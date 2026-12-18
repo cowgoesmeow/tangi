@@ -29,24 +29,35 @@ pub(super) fn check(
     }
 }
 
-type Snapshot = (PathBuf, String, Vec<String>);
+type Snapshot = (PathBuf, String, Vec<String>, Vec<Diagnostic>);
+type Plan<'a> = (&'a PathBuf, &'a String, String);
 
 fn capture(project: &Project) -> Result<Vec<Snapshot>> {
     let files = test_runner::discover(project)?;
+    // Validate every discovered source before analysis can follow its imports.
+    for file in &files {
+        if !std::fs::symlink_metadata(file)?.file_type().is_file() {
+            bail!("refusing non-regular source {}", file.display());
+        }
+    }
     // Capture all candidate modules once; never search dependencies or install anything.
     files
         .iter()
         .map(|file| {
             let source = read_fl_file(file)?;
-            if !std::fs::symlink_metadata(file)?.file_type().is_file() {
-                bail!("refusing non-regular source {}", file.display());
-            }
-            let exports = Parser::new(&source)
-                .parse_program()
-                .ok()
-                .map(|program| suggestions::value_exports(&program))
-                .unwrap_or_default();
-            Ok((file.canonicalize()?, source, exports))
+            let file = file.canonicalize()?;
+            let compiler = PackageCompiler::new(floe_core::find_project_dir(&file));
+            let (exports, diagnostics) = match compiler.analyse_path(&file, &source) {
+                Ok(pass) => (
+                    suggestions::value_exports(
+                        &pass.analysed.program,
+                        &pass.analysed.resolved_imports,
+                    ),
+                    pass.analysed.diagnostics,
+                ),
+                Err(diagnostics) => (Vec::new(), diagnostics),
+            };
+            Ok((file, source, exports, diagnostics))
         })
         .collect()
 }
@@ -55,27 +66,25 @@ pub(super) fn run(project: &Project, dry_run: bool) -> Result<()> {
     let snapshots = capture(project)?;
     let mut failed = 0;
     let mut plans = Vec::new();
-    for (file, source, _) in &snapshots {
+    for (file, source, _, diagnostics) in &snapshots {
         if floe_core::environment::is_config_file(file) {
             crate::validate_config_file(file)?;
             continue;
         }
         let root = floe_core::find_project_dir(file.parent().context("source has no parent")?);
-        let compiler = PackageCompiler::new(root.clone());
-        let diagnostics = compiler.check_file(file, source);
         let mut edits = Vec::new();
-        for diagnostic in &diagnostics {
+        for diagnostic in diagnostics {
             let name = source
                 .get(diagnostic.span.start..diagnostic.span.end)
                 .unwrap_or_default();
             let mut imports: Vec<_> = snapshots
                 .iter()
-                .filter(|(target, _, names)| {
+                .filter(|(target, _, names, _)| {
                     target != file
                         && names.iter().any(|export| export == name)
                         && !floe_core::build::package_compiler::is_test_module(target)
                 })
-                .filter_map(|(target, _, _)| {
+                .filter_map(|(target, _, _, _)| {
                     suggestions::relative_import_path(file.parent()?, target)
                 })
                 .collect();
@@ -116,7 +125,7 @@ pub(super) fn run(project: &Project, dry_run: bool) -> Result<()> {
             failed += usize::from(report_diagnostics(
                 &file.to_string_lossy(),
                 source,
-                &diagnostics,
+                diagnostics,
             ));
             continue;
         };
@@ -128,17 +137,18 @@ pub(super) fn run(project: &Project, dry_run: bool) -> Result<()> {
                 "{}: corrections withheld: proposed module still has errors",
                 file.display()
             );
-            report_diagnostics(&file.to_string_lossy(), source, &diagnostics);
+            report_diagnostics(&file.to_string_lossy(), source, diagnostics);
             failed += 1;
             continue;
         }
         report_diagnostics(&file.to_string_lossy(), &candidate, &checked);
-        if !dry_run {
-            plans.push((file, source, candidate));
-        }
+        plans.push((file, source, candidate));
     }
     if !plans.is_empty() {
-        for (path, expected, _) in &snapshots {
+        validate_plan(&snapshots, &plans)?;
+    }
+    if !dry_run && !plans.is_empty() {
+        for (path, expected, _, _) in &snapshots {
             if std::fs::read_to_string(path)? != *expected {
                 bail!(
                     "{} changed during fix preview; rerun check --fix",
@@ -154,6 +164,48 @@ pub(super) fn run(project: &Project, dry_run: bool) -> Result<()> {
         bail!("{failed} file(s) require manual corrections");
     }
     Ok(())
+}
+
+fn validate_plan(snapshots: &[Snapshot], plans: &[Plan<'_>]) -> Result<()> {
+    let mut overlays: std::collections::HashMap<&Path, &str> = snapshots
+        .iter()
+        .map(|(path, source, _, _)| (path.as_path(), source.as_str()))
+        .collect();
+    for (path, _, proposed) in plans {
+        overlays.insert(path.as_path(), proposed);
+    }
+    for (file, _, _, baseline) in snapshots {
+        if floe_core::environment::is_config_file(file) {
+            continue;
+        }
+        let source = overlays[file.as_path()];
+        let checked = check_overlay(file, source, &overlays);
+        let planned = plans.iter().any(|(path, _, _)| *path == file);
+        if checked.iter().any(|diagnostic| {
+            diagnostic.severity == Severity::Error && (planned || !baseline.contains(diagnostic))
+        }) {
+            report_diagnostics(&file.to_string_lossy(), source, &checked);
+            bail!("combined correction plan is invalid; no files were changed");
+        }
+    }
+    Ok(())
+}
+
+fn check_overlay(
+    file: &Path,
+    source: &str,
+    overlays: &std::collections::HashMap<&Path, &str>,
+) -> Vec<Diagnostic> {
+    let program = match Parser::new(source).parse_program() {
+        Ok(program) => program,
+        Err(errors) => return floe_core::diagnostic::from_parse_errors(&errors),
+    };
+    let compiler = PackageCompiler::new(floe_core::find_project_dir(file));
+    compiler
+        .analyse_editor(file, source, program, |path| overlays.get(path).copied())
+        .0
+        .analysed
+        .diagnostics
 }
 
 fn replace(path: &Path, expected: &str, replacement: &str) -> Result<()> {

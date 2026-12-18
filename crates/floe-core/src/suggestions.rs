@@ -17,21 +17,31 @@ pub struct Suggestion {
     pub reason: Option<String>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Spelling {
+    Absent,
+    Unique(String),
+    Ambiguous,
+}
+
 /// Require a single one-character correction; ties are deliberately not ranked.
-pub fn spelling<'a>(name: &str, names: impl Iterator<Item = &'a str>) -> Option<String> {
+pub fn spelling<'a>(name: &str, names: impl Iterator<Item = &'a str>) -> Spelling {
     if name.chars().count() < 3 {
-        return None;
+        return Spelling::Absent;
     }
     let mut candidate = None;
     for other in names {
         if one_edit(name, other) {
-            if candidate.as_deref().is_some_and(|previous| previous != other) {
-                return None;
+            if candidate
+                .as_deref()
+                .is_some_and(|previous| previous != other)
+            {
+                return Spelling::Ambiguous;
             }
             candidate = Some(other.to_owned());
         }
     }
-    candidate
+    candidate.map_or(Spelling::Absent, Spelling::Unique)
 }
 
 fn one_edit(a: &str, b: &str) -> bool {
@@ -47,15 +57,25 @@ fn one_edit(a: &str, b: &str) -> bool {
     let left = a.clone().count();
     let right = b.clone().count();
     match left.cmp(&right) {
-        std::cmp::Ordering::Equal => { a.next(); b.next(); }
-        std::cmp::Ordering::Greater => { a.next(); }
-        std::cmp::Ordering::Less => { b.next(); }
+        std::cmp::Ordering::Equal => {
+            a.next();
+            b.next();
+        }
+        std::cmp::Ordering::Greater => {
+            a.next();
+        }
+        std::cmp::Ordering::Less => {
+            b.next();
+        }
     }
     a.eq(b)
 }
 
 /// Names that can be imported as runtime values, excluding type-only exports.
-pub fn value_exports<T>(program: &Program<T>) -> Vec<String> {
+pub fn value_exports<T>(
+    program: &Program<T>,
+    imports: &std::collections::HashMap<String, crate::resolve::ResolvedImports>,
+) -> Vec<String> {
     let mut names = Vec::new();
     for item in &program.items {
         match &item.kind {
@@ -63,8 +83,25 @@ pub fn value_exports<T>(program: &Program<T>) -> Vec<String> {
             ItemKind::Const(decl) if decl.exported => match &decl.binding {
                 ConstBinding::Name(name) => names.push(name.clone()),
                 ConstBinding::Tuple(fields) => names.extend(fields.iter().cloned()),
-                ConstBinding::Object(fields) => names.extend(fields.iter().map(|f| f.bound_name().to_owned())),
+                ConstBinding::Object(fields) => {
+                    names.extend(fields.iter().map(|f| f.bound_name().to_owned()))
+                }
             },
+            ItemKind::ReExport(decl) => {
+                if let Some(module) = imports.get(&decl.source) {
+                    names.extend(
+                        decl.specifiers
+                            .iter()
+                            .filter(|spec| {
+                                module
+                                    .function_decls
+                                    .iter()
+                                    .any(|function| function.name == spec.name)
+                            })
+                            .map(|spec| spec.alias.as_ref().unwrap_or(&spec.name).clone()),
+                    );
+                }
+            }
             _ => {}
         }
     }
@@ -78,47 +115,101 @@ pub fn suggest(source: &str, span: Span, message: &str, imports: &[String]) -> O
     let highlighted = source.get(span.start..span.end)?;
     let correction = if headline == format!("`{highlighted}` is not defined") {
         let typo = message.lines().find_map(|line| {
-            line.strip_prefix("help: did you mean `")?.strip_suffix("`?")
+            line.strip_prefix("help: did you mean `")?
+                .strip_suffix("`?")
         });
+        if message.lines().any(|line| line == "help: multiple similarly spelled bindings are in scope; choose the intended value or import explicitly") {
+            return Some(manual("Resolve ambiguous spelling", "Multiple similarly spelled bindings are in scope; an exact exported value does not disambiguate the intended binding."));
+        }
         if typo.is_some() && !imports.is_empty() {
-            return Some(manual("Choose spelling or import", "A similarly spelled local binding and an exact exported value both exist; choose the intended value explicitly."));
+            return Some(manual(
+                "Choose spelling or import",
+                "A similarly spelled local binding and an exact exported value both exist; choose the intended value explicitly.",
+            ));
         }
         if let Some(name) = typo {
-            Some((format!("Replace with `{name}`"), span.start, span.end, name.to_owned()))
+            Some((
+                format!("Replace with `{name}`"),
+                span.start,
+                span.end,
+                name.to_owned(),
+            ))
         } else if let [path] = imports {
             if path.contains(['"', '\\', '\n', '\r']) {
                 return None;
             }
-            Some((format!("Import `{highlighted}` from `{path}`"), 0, 0,
-                format!("import {{ {highlighted} }} from \"{path}\"\n")))
+            Some((
+                format!("Import `{highlighted}` from `{path}`"),
+                0,
+                0,
+                format!("import {{ {highlighted} }} from \"{path}\"\n"),
+            ))
         } else {
-            return Some(manual("Resolve missing identifier", "Check the spelling or add an explicit import from the module exporting this value; multiple candidates require a choice."));
+            return Some(manual(
+                "Resolve missing identifier",
+                "Check the spelling or add an explicit import from the module exporting this value; multiple candidates require a choice.",
+            ));
         }
     } else if headline.starts_with("`?` can only be used on `Result` or `Option`, found `")
-        && !headline.contains("`unknown`") && !headline.contains("`any`")
+        && !headline.contains("`unknown`")
+        && !headline.contains("`any`")
         && highlighted.ends_with('?')
     {
-        Some(("Remove `?` from a plain value".into(), span.end - 1, span.end, String::new()))
+        Some((
+            "Remove `?` from a plain value".into(),
+            span.end - 1,
+            span.end,
+            String::new(),
+        ))
     } else {
         None
     };
     if let Some((title, start, end, replacement)) = correction {
-        return Some(Suggestion { title, edit: Some(Edit { start, end, expected: source.get(start..end)?.into(), replacement }), reason: None });
+        return Some(Suggestion {
+            title,
+            edit: Some(Edit {
+                start,
+                end,
+                expected: source.get(start..end)?.into(),
+                replacement,
+            }),
+            reason: None,
+        });
     }
     if headline.starts_with("non-exhaustive match") {
-        Some(manual("Handle missing match branches", &format!("{headline}. Add these patterns with results appropriate to the function; branch results cannot be inferred safely.")))
+        Some(manual(
+            "Handle missing match branches",
+            &format!(
+                "{headline}. Add these patterns with results appropriate to the function; branch results cannot be inferred safely."
+            ),
+        ))
     } else if headline.contains("expected return type") {
-        Some(manual("Reconcile function return type", &format!("{headline}. Correct the returned value or deliberately change the API annotation; neither choice is automatic.")))
+        Some(manual(
+            "Reconcile function return type",
+            &format!(
+                "{headline}. Correct the returned value or deliberately change the API annotation; neither choice is automatic."
+            ),
+        ))
     } else if (headline.contains("`?`") || headline.contains("expected"))
-        && (headline.contains("Option") || headline.contains("Result")) {
-        Some(manual("Handle Option/Result explicitly", &format!("{headline}. Match Some(value)/None or Ok(value)/Err(error) and handle both paths. Use ? only with a compatible enclosing return type; do not silently discard absence or errors.")))
+        && (headline.contains("Option") || headline.contains("Result"))
+    {
+        Some(manual(
+            "Handle Option/Result explicitly",
+            &format!(
+                "{headline}. Match Some(value)/None or Ok(value)/Err(error) and handle both paths. Use ? only with a compatible enclosing return type; do not silently discard absence or errors."
+            ),
+        ))
     } else {
         None
     }
 }
 
 fn manual(title: &str, reason: &str) -> Suggestion {
-    Suggestion { title: title.into(), edit: None, reason: Some(reason.into()) }
+    Suggestion {
+        title: title.into(),
+        edit: None,
+        reason: Some(reason.into()),
+    }
 }
 
 /// All edits refer to one exact snapshot. Reject stale, overlapping, unordered
@@ -155,7 +246,9 @@ pub fn type_mismatch_help(expected: &crate::checker::Type, found: &crate::checke
     } else {
         "correct the returned expression or deliberately change the return annotation"
     };
-    format!("the body returns `{found}`, but the contract requires `{expected}`: {handling}; changing the annotation changes the API")
+    format!(
+        "the body returns `{found}`, but the contract requires `{expected}`: {handling}; changing the annotation changes the API"
+    )
 }
 
 pub fn relative_import_path(base: &std::path::Path, target: &std::path::Path) -> Option<String> {
@@ -166,17 +259,27 @@ pub fn relative_import_path(base: &std::path::Path, target: &std::path::Path) ->
     let from: Vec<_> = base.components().collect();
     let to: Vec<_> = target.components().collect();
     let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
-    if common == 0 || from[common..].iter().chain(&to[common..])
-        .any(|part| !matches!(part, Component::Normal(_))) {
+    if common == 0
+        || from[common..]
+            .iter()
+            .chain(&to[common..])
+            .any(|part| !matches!(part, Component::Normal(_)))
+    {
         return None;
     }
     let mut parts = vec![".."; from.len() - common];
     for part in &to[common..] {
-        let Component::Normal(name) = part else { return None };
+        let Component::Normal(name) = part else {
+            return None;
+        };
         parts.push(name.to_str()?);
     }
     let path = parts.join("/");
-    Some(if path.starts_with("../") { path } else { format!("./{path}") })
+    Some(if path.starts_with("../") {
+        path
+    } else {
+        format!("./{path}")
+    })
 }
 #[cfg(test)]
 mod tests {
@@ -184,17 +287,31 @@ mod tests {
 
     #[test]
     fn spelling_refuses_ambiguous_names() {
-        assert_eq!(spelling("coun", ["count"].into_iter()), Some("count".into()));
-        assert_eq!(spelling("coun", ["count", "coin"].into_iter()), None);
-        assert_eq!(spelling("x", ["y"].into_iter()), None);
+        assert_eq!(
+            spelling("coun", ["count"].into_iter()),
+            Spelling::Unique("count".into())
+        );
+        assert_eq!(
+            spelling("coun", ["count", "coin"].into_iter()),
+            Spelling::Ambiguous
+        );
+        assert_eq!(spelling("x", ["y"].into_iter()), Spelling::Absent);
     }
 
     #[test]
     fn batches_preserve_unicode_comments_and_refuse_stale_or_overlapping_edits() {
         let source = "// λ\ncount?";
 
-        let edit = Edit { start: source.len() - 1, end: source.len(), expected: "?".into(), replacement: String::new() };
-        assert_eq!(apply(source, std::slice::from_ref(&edit)).as_deref(), Some("// λ\ncount"));
+        let edit = Edit {
+            start: source.len() - 1,
+            end: source.len(),
+            expected: "?".into(),
+            replacement: String::new(),
+        };
+        assert_eq!(
+            apply(source, std::slice::from_ref(&edit)).as_deref(),
+            Some("// λ\ncount")
+        );
         assert!(apply("// λ\ncount!", std::slice::from_ref(&edit)).is_none());
         assert!(apply(source, &[edit.clone(), edit]).is_none());
     }
@@ -202,7 +319,11 @@ mod tests {
     #[test]
     fn semantic_choices_never_produce_edits() {
         let span = Span::new(0, 1, 1, 1);
-        for message in ["non-exhaustive match: missing None", "function `f`: expected return type `number`, found `string`", "`?` cannot propagate `Option<number>` from a function returning `Result<number, string>`"] {
+        for message in [
+            "non-exhaustive match: missing None",
+            "function `f`: expected return type `number`, found `string`",
+            "`?` cannot propagate `Option<number>` from a function returning `Result<number, string>`",
+        ] {
             assert!(suggest("x", span, message, &[]).unwrap().edit.is_none());
         }
     }

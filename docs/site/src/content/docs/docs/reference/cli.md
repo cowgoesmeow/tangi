@@ -216,12 +216,15 @@ floe check src/ --fix
 
 Both commands show the exact replacements. Dry run writes neither source nor a
 check cache. Fix applies unique one-character spelling corrections, imports with
-exactly one matching value export among the selected Floe files, and redundant
-`?` on plain values. Select the containing directory to discover missing imports.
-Ambiguous names require an explicit choice. Every proposed file is rechecked;
-if any errors remain, that file is left unchanged. Comments and unrelated text
-are preserved. Changed snapshots, nonregular files and multiply linked files
-are refused. Fix cannot be combined with watch; unresolved errors still fail.
+exactly one matching value export among the selected Floe files (including
+callable re-exports), and redundant `?` on plain values. Select the containing
+directory to discover missing imports. Tied spellings and competing imports
+require an explicit choice. Every proposed file is rechecked; if any errors
+remain, that file is left unchanged. The combined proposed sources are then
+checked together, including during dry run: a new import cycle or new error
+rejects the whole plan before any writes. Comments and unrelated text are
+preserved. Changed snapshots, nonregular files and multiply linked files are
+refused. Fix cannot be combined with watch; unresolved errors still fail.
 
 Missing match diagnostics list the uncovered cases: supply a result for each
 branch. Return mismatches show actual and expected types: fix the returned
@@ -230,9 +233,12 @@ expression, or deliberately change the declared API. For `Option`, handle
 Do not discard absence or errors merely to satisfy the checker. These semantic
 choices are never automated by `--fix`.
 
-Editor quick fixes share the same spelling/import/`?` suggestions. Edits carry
-the current document version and are rechecked before being offered; stale
-diagnostic requests are ignored. Existing explicit actions to change a type
+Editor quick fixes share the same spelling/import/`?` suggestions. Versioned
+edits are used when supported by the client; older clients receive ordinary
+workspace edits. Stale diagnostic requests are ignored. Each action must remove
+its targeted diagnostic without introducing new errors; unrelated existing
+errors do not hide useful actions. Manual guidance appears as disabled actions
+only when the client supports them. Existing explicit actions to change a type
 annotation or scaffold missing match branches remain opt-in editor choices.
 Review generated branches and replace their `todo` bodies with real handling.
 Incompatible Option/Result propagation offers guidance rather than a guessed edit.

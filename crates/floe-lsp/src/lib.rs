@@ -254,6 +254,7 @@ struct Document {
     /// Validate client diagnostic context without retaining message strings
     /// or running a second compiler under the documents read lock.
     action_diagnostics: Box<[u64]>,
+    value_exports: Vec<String>,
     foreign: HashMap<String, floe_core::interop::native::EditorSymbol>,
     project: Option<PathBuf>,
     pub(crate) environment_globals: Vec<String>,
@@ -439,6 +440,7 @@ pub struct FloeLsp {
     // Input acceptance and publication share a short gate, never analysis.
     inputs: Mutex<Inputs>,
     linked_exports: std::sync::Mutex<floe_core::interop::native::LinkedExports>,
+    code_action_support: std::sync::OnceLock<code_actions::ClientSupport>,
     /// Project directories we've already logged startup info for
     logged_projects: Arc<RwLock<HashSet<PathBuf>>>,
     /// Reverse-dependency index: canonical file path → open documents
@@ -530,6 +532,7 @@ impl FloeLsp {
     fn new(client: Client) -> Self {
         Self {
             client,
+            code_action_support: std::sync::OnceLock::new(),
             documents: Arc::new(RwLock::new(HashMap::new())),
             projects: Mutex::default(),
             inputs: Mutex::default(),
@@ -650,6 +653,8 @@ impl FloeLsp {
         if cancelled() {
             return None;
         }
+        let value_exports =
+            floe_core::suggestions::value_exports(&analysed.program, &analysed.resolved_imports);
         let mut typed_program = analysed.program;
         floe_core::checker::mark_async_functions(&mut typed_program);
 
@@ -686,6 +691,7 @@ impl FloeLsp {
                 content: source.clone(),
                 version,
                 action_diagnostics,
+                value_exports,
                 foreign,
                 project,
                 environment_globals,

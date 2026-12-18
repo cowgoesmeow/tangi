@@ -2,16 +2,59 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use floe_core::checker::Type;
-use floe_core::suggestions::{self, relative_import_path};
 use floe_core::parser::ast::{ExprKind, ItemKind, TypedExpr};
+use floe_core::suggestions::{self, relative_import_path};
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, CodeActionParams, CodeActionResponse,
-    Diagnostic, TextEdit, Url, WorkspaceEdit, DocumentChanges, TextDocumentEdit,
-    OptionalVersionedTextDocumentIdentifier, OneOf,
+    Diagnostic, DocumentChanges, OneOf, OptionalVersionedTextDocumentIdentifier, TextDocumentEdit,
+    TextEdit, Url, WorkspaceEdit,
 };
 
 use super::{Document, FloeLsp, offset_to_range, position_to_offset};
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct ClientSupport {
+    pub document_changes: bool,
+    pub disabled: bool,
+}
+
+impl ClientSupport {
+    fn adapt(self, actions: &mut Vec<CodeActionOrCommand>) {
+        actions.retain_mut(|candidate| {
+            let CodeActionOrCommand::CodeAction(candidate) = candidate else {
+                return true;
+            };
+            if candidate.disabled.is_some() && !self.disabled {
+                return false;
+            }
+            if !self.document_changes
+                && let Some(edit) = &mut candidate.edit
+                && let Some(DocumentChanges::Edits(changes)) = edit.document_changes.take()
+            {
+                edit.changes = Some(
+                    changes
+                        .into_iter()
+                        .map(|change| {
+                            (
+                                change.text_document.uri,
+                                change
+                                    .edits
+                                    .into_iter()
+                                    .filter_map(|edit| match edit {
+                                        OneOf::Left(edit) => Some(edit),
+                                        OneOf::Right(_) => None,
+                                    })
+                                    .collect(),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            true
+        });
+    }
+}
 
 fn string_pattern(value: &str) -> String {
     let mut pattern = String::with_capacity(value.len() + 2);
@@ -152,11 +195,7 @@ impl FloeLsp {
                     if target == uri {
                         continue;
                     }
-                    let Some(target_program) = &other.typed_program else {
-                        continue;
-                    };
-                    if !suggestions::value_exports(target_program).iter().any(|export| export == name)
-                    {
+                    if !other.value_exports.iter().any(|export| export == name) {
                         continue;
                     }
                     let (Ok(from), Ok(to)) = (uri.to_file_path(), target.to_file_path()) else {
@@ -168,12 +207,22 @@ impl FloeLsp {
                     else {
                         continue;
                     };
-                    if let Some(suggestion) = suggestions::suggest(&doc.content, span,
-                        diagnostic.message.lines().next().unwrap_or_default(), &[path])
-                        && let Some(edit) = suggestion.edit
+                    if let Some(suggestion) = suggestions::suggest(
+                        &doc.content,
+                        span,
+                        diagnostic.message.lines().next().unwrap_or_default(),
+                        &[path],
+                    ) && let Some(edit) = suggestion.edit
                     {
-                        actions.push(action(uri, doc, diagnostic, &suggestion.title,
-                            edit.start, edit.end, edit.replacement));
+                        actions.push(action(
+                            uri,
+                            doc,
+                            diagnostic,
+                            &suggestion.title,
+                            edit.start,
+                            edit.end,
+                            edit.replacement,
+                        ));
                     }
                 }
             } else if diagnostic.message.starts_with("non-exhaustive match") {
@@ -213,28 +262,30 @@ impl FloeLsp {
         }
         let source = doc.content.clone();
         let version = doc.version;
-        let overlays = docs.iter().map(|(uri, doc)| (uri.clone(), doc.content.clone())).collect();
+        let overlays = docs
+            .iter()
+            .map(|(uri, doc)| (uri.clone(), doc.content.clone()))
+            .collect();
         let uri = uri.clone();
         drop(docs);
         let check_uri = uri.clone();
-        let actions = tokio::task::spawn_blocking(move || {
-            let mut compiler = None;
-            actions.retain(|candidate| {
-                let CodeActionOrCommand::CodeAction(candidate) = candidate else { return false };
-                if candidate.disabled.is_some() {
-                    return true;
-                }
-                let Some(proposed) = action_source(candidate, &source) else { return false };
-                Self::analyse_document(&mut compiler, false, &overlays, &check_uri,
-                    &std::sync::Arc::from(proposed), version, || false)
-                    .is_some_and(|(_, diagnostics)| !diagnostics.iter().any(|d|
-                        d.severity == Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR)))
-            });
-            actions.sort_by_key(|candidate| matches!(candidate,
-                CodeActionOrCommand::CodeAction(action) if action.disabled.is_some()));
-            actions
-        }).await.map_err(|_| tower_lsp::jsonrpc::Error::internal_error())?;
-        if self.documents.read().await.get(&uri).is_none_or(|doc| doc.version != version) {
+        let mut actions = tokio::task::spawn_blocking(move || {
+            validated_actions(actions, &source, version, &overlays, &check_uri)
+        })
+        .await
+        .map_err(|_| tower_lsp::jsonrpc::Error::internal_error())?;
+        self.code_action_support
+            .get()
+            .copied()
+            .unwrap_or_default()
+            .adapt(&mut actions);
+        if self
+            .documents
+            .read()
+            .await
+            .get(&uri)
+            .is_none_or(|doc| doc.version != version)
+        {
             return Ok(None);
         }
         Ok((!actions.is_empty()).then_some(actions))
@@ -249,32 +300,161 @@ fn shared_action(
 ) -> Option<CodeActionOrCommand> {
     let suggestion = suggestions::suggest(&doc.content, span, &diagnostic.message, &[])?;
     if let Some(edit) = suggestion.edit {
-        return Some(action(uri, doc, diagnostic, &suggestion.title,
-            edit.start, edit.end, edit.replacement));
+        return Some(action(
+            uri,
+            doc,
+            diagnostic,
+            &suggestion.title,
+            edit.start,
+            edit.end,
+            edit.replacement,
+        ));
     }
     Some(CodeActionOrCommand::CodeAction(CodeAction {
         title: suggestion.title,
         kind: Some(CodeActionKind::QUICKFIX),
         diagnostics: Some(vec![diagnostic.clone()]),
-        disabled: suggestion.reason.map(|reason| tower_lsp::lsp_types::CodeActionDisabled { reason }),
+        disabled: suggestion
+            .reason
+            .map(|reason| tower_lsp::lsp_types::CodeActionDisabled { reason }),
         ..Default::default()
     }))
 }
 
-fn action_source(candidate: &CodeAction, source: &str) -> Option<String> {
-    let DocumentChanges::Edits(changes) = candidate.edit.as_ref()?.document_changes.as_ref()? else {
+fn action_edits(candidate: &CodeAction, source: &str) -> Option<Vec<suggestions::Edit>> {
+    let DocumentChanges::Edits(changes) = candidate.edit.as_ref()?.document_changes.as_ref()?
+    else {
         return None;
     };
-    let [change] = changes.as_slice() else { return None };
-    let edits: Option<Vec<_>> = change.edits.iter().map(|edit| {
-        let OneOf::Left(edit) = edit else { return None };
-        let start = position_to_offset(source, edit.range.start);
-        let end = position_to_offset(source, edit.range.end);
-        Some(suggestions::Edit { start, end,
-            expected: source.get(start..end)?.into(),
-            replacement: edit.new_text.clone() })
-    }).collect();
-    suggestions::apply(source, &edits?)
+    let [change] = changes.as_slice() else {
+        return None;
+    };
+    change
+        .edits
+        .iter()
+        .map(|edit| {
+            let OneOf::Left(edit) = edit else { return None };
+            let start = position_to_offset(source, edit.range.start);
+            let end = position_to_offset(source, edit.range.end);
+            Some(suggestions::Edit {
+                start,
+                end,
+                expected: source.get(start..end)?.into(),
+                replacement: edit.new_text.clone(),
+            })
+        })
+        .collect()
+}
+
+fn validated_actions(
+    mut actions: Vec<CodeActionOrCommand>,
+    source: &std::sync::Arc<str>,
+    version: i32,
+    overlays: &HashMap<Url, std::sync::Arc<str>>,
+    uri: &Url,
+) -> Vec<CodeActionOrCommand> {
+    let mut compiler = None;
+    let Some((_, baseline)) =
+        FloeLsp::analyse_document(&mut compiler, false, overlays, uri, source, version, || {
+            false
+        })
+    else {
+        return Vec::new();
+    };
+    actions.retain(|candidate| {
+        let CodeActionOrCommand::CodeAction(candidate) = candidate else {
+            return false;
+        };
+        if candidate.disabled.is_some() {
+            return true;
+        }
+        let Some(edits) = action_edits(candidate, source) else {
+            return false;
+        };
+        let Some(proposed) = suggestions::apply(source, &edits) else {
+            return false;
+        };
+        FloeLsp::analyse_document(
+            &mut compiler,
+            false,
+            overlays,
+            uri,
+            &std::sync::Arc::from(proposed.as_str()),
+            version,
+            || false,
+        )
+        .is_some_and(|(_, diagnostics)| {
+            diagnostics_improve(
+                candidate,
+                source,
+                &proposed,
+                &edits,
+                &baseline,
+                &diagnostics,
+            )
+        })
+    });
+    actions.sort_by_key(|candidate| {
+        matches!(candidate,
+        CodeActionOrCommand::CodeAction(action) if action.disabled.is_some())
+    });
+    actions
+}
+
+fn diagnostics_improve(
+    candidate: &CodeAction,
+    source: &str,
+    proposed: &str,
+    edits: &[suggestions::Edit],
+    baseline: &[Diagnostic],
+    after: &[Diagnostic],
+) -> bool {
+    let retained = |old: &Diagnostic, new: &Diagnostic| {
+        old.code == new.code
+            && old.message == new.message
+            && old.severity == new.severity
+            && shifted_range(old, source, proposed, edits) == Some(new.range)
+    };
+    !candidate
+        .diagnostics
+        .iter()
+        .flatten()
+        .any(|target| after.iter().any(|diagnostic| retained(target, diagnostic)))
+        && after
+            .iter()
+            .filter(|diagnostic| {
+                diagnostic.severity == Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR)
+            })
+            .all(|diagnostic| baseline.iter().any(|old| retained(old, diagnostic)))
+}
+
+fn shifted_range(
+    diagnostic: &Diagnostic,
+    source: &str,
+    proposed: &str,
+    edits: &[suggestions::Edit],
+) -> Option<tower_lsp::lsp_types::Range> {
+    let start = position_to_offset(source, diagnostic.range.start);
+    let end = position_to_offset(source, diagnostic.range.end);
+    if edits
+        .iter()
+        .any(|edit| edit.start < end && edit.end > start)
+    {
+        return None;
+    }
+    let shift = |offset: usize| {
+        let (added, removed) = edits.iter().filter(|edit| edit.end <= offset).fold(
+            (0, 0),
+            |(added, removed), edit| {
+                (
+                    added + edit.replacement.len(),
+                    removed + edit.end - edit.start,
+                )
+            },
+        );
+        offset.checked_add(added)?.checked_sub(removed)
+    };
+    Some(offset_to_range(proposed, shift(start)?, shift(end)?))
 }
 
 fn clean_separator(source: &str, start: usize, end: usize) -> bool {

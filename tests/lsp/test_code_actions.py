@@ -2,8 +2,23 @@
 
 import pytest
 
-from .conftest import URI, result_list, open_doc
+from .conftest import URI, LspClient, result_list, open_doc
 from . import fixtures as F
+
+
+ACTION_CAPABILITIES = {
+    "workspace": {"workspaceEdit": {"documentChanges": True}},
+    "textDocument": {"codeAction": {"disabledSupport": True}},
+}
+
+
+@pytest.fixture(scope="module")
+def lsp(request):
+    """Only this module opts into versioned edits and disabled-action guidance."""
+    client = LspClient(request.config.getoption("--floe-bin"))
+    client.init_response = client.initialize(ACTION_CAPABILITIES)
+    yield client
+    client.shutdown()
 
 
 class TestCodeActions:
@@ -41,11 +56,14 @@ def apply_action(source, uri, action):
                 return len(prefix) + index
             consumed += len(character.encode("utf-16-le")) // 2
         return len(prefix) + len(line)
-    changes = action["edit"]["documentChanges"]
-    assert len(changes) == 1
-    assert changes[0]["textDocument"]["uri"] == uri
-    assert isinstance(changes[0]["textDocument"]["version"], int)
-    edits = changes[0]["edits"]
+    if "documentChanges" in action["edit"]:
+        changes = action["edit"]["documentChanges"]
+        assert len(changes) == 1
+        assert changes[0]["textDocument"]["uri"] == uri
+        assert isinstance(changes[0]["textDocument"]["version"], int)
+        edits = changes[0]["edits"]
+    else:
+        edits = action["edit"]["changes"][uri]
     for edit in sorted(edits, key=lambda e: offset(e["range"]["start"]), reverse=True):
         start, end = offset(edit["range"]["start"]), offset(edit["range"]["end"])
         source = source[:start] + edit["newText"] + source[end:]
@@ -280,3 +298,80 @@ def test_explicit_import_and_spelling_choices_are_both_preserved(lsp, tmp_path):
     for prefix in ["Replace with `count`", "Import `coun`"]:
         action = next(a for a in actions if a["title"].startswith(prefix))
         assert not open_doc(lsp, uri, apply_action(source, uri, action)).errors
+
+
+def test_spelling_fix_survives_unrelated_error_and_shifts_its_range(lsp):
+    source = '// λ😀\nlet count = 1\nlet a = (coun, missing)\n'
+    diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "`coun`" in d["message"])
+    action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Replace with `count`")
+    fixed = apply_action(source, URI, action)
+    remaining = open_doc(lsp, URI, fixed).errors
+    assert len(remaining) == 1
+    assert "`missing` is not defined" in remaining[0]["message"]
+    assert fixed == source.replace("coun,", "count,")
+
+
+def test_match_fix_survives_unrelated_error(lsp):
+    source = "let choose(value: boolean) -> number = { match value { true -> 1 } }\nlet b = missing\n"
+    diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "non-exhaustive" in d["message"])
+    action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Generate missing match branches")
+    remaining = open_doc(lsp, URI, apply_action(source, URI, action)).errors
+    assert len(remaining) == 1
+    assert "`missing` is not defined" in remaining[0]["message"]
+
+
+def test_unused_import_fix_survives_unrelated_error(lsp, tmp_path):
+    module = tmp_path / "helpers.fl"
+    module.write_text("export let spare = 1\n")
+    open_doc(lsp, module.as_uri(), module.read_text())
+    uri = (tmp_path / "main.fl").as_uri()
+    source = 'import { spare } from "./helpers.fl"\nlet b = missing\n'
+    diagnostic = next(d for d in open_doc(lsp, uri, source).all if "unused import `spare`" in d["message"])
+    action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"] == "Remove unused import")
+    remaining = open_doc(lsp, uri, apply_action(source, uri, action)).errors
+    assert len(remaining) == 1
+    assert "`missing` is not defined" in remaining[0]["message"]
+
+
+def test_callable_reexport_import_action_is_preserved(lsp, tmp_path):
+    leaf = tmp_path / "leaf.fl"
+    leaf.write_text("export let shared() -> number = { 1 }\n")
+    facade = tmp_path / "facade.fl"
+    facade.write_text('export { shared as renamed } from "./leaf"\n')
+    open_doc(lsp, leaf.as_uri(), leaf.read_text())
+    open_doc(lsp, facade.as_uri(), facade.read_text())
+    uri = (tmp_path / "main.fl").as_uri()
+    source = "let answer = renamed()\n"
+    diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "is not defined" in d["message"])
+    action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"] == "Import `renamed` from `./facade.fl`")
+    assert not open_doc(lsp, uri, apply_action(source, uri, action)).errors
+
+
+@pytest.mark.parametrize("capabilities,versioned,disabled", [
+    ({}, False, False),
+    ({"workspace": {"workspaceEdit": {"documentChanges": False}}}, False, False),
+    ({"workspace": {"workspaceEdit": {"documentChanges": True}}}, True, False),
+    ({"textDocument": {"codeAction": {"disabledSupport": True}}}, False, True),
+    (ACTION_CAPABILITIES, True, True),
+])
+def test_client_code_action_capabilities(request, capabilities, versioned, disabled):
+    client = LspClient(request.config.getoption("--floe-bin"))
+    try:
+        client.initialize(capabilities)
+        source = "let count = 1\nlet a = coun\n"
+        diagnostic = next(d for d in open_doc(client, URI, source).errors if "is not defined" in d["message"])
+        action = next(a for a in actions_for(client, URI, diagnostic) if a["title"] == "Replace with `count`")
+        if versioned:
+            assert "changes" not in action["edit"]
+        else:
+            assert "documentChanges" not in action["edit"]
+            assert action["edit"]["changes"][URI][0]["newText"] == "count"
+        fixed = apply_action(source, URI, action)
+        assert not open_doc(client, URI, fixed).errors
+        source = "let choose(value: boolean) -> number = { match value { true -> 1 } }\n"
+        diagnostic = next(d for d in open_doc(client, URI, source).errors if "non-exhaustive" in d["message"])
+        actions = actions_for(client, URI, diagnostic)
+        assert any("disabled" in action for action in actions) == disabled
+        assert any(action["title"] == "Generate missing match branches" for action in actions)
+    finally:
+        client.shutdown()

@@ -444,12 +444,17 @@ impl Checker {
         } else {
             let correction = crate::suggestions::spelling(
                 name,
-                self.env.scopes.iter().rev().flat_map(|scope| scope.keys().map(String::as_str)),
+                self.env
+                    .scopes
+                    .iter()
+                    .rev()
+                    .flat_map(|scope| scope.keys().map(String::as_str)),
             );
-            let help = correction.map_or_else(
-                || "check the spelling or add an explicit import from the module exporting this value".into(),
-                |name| format!("did you mean `{name}`?"),
-            );
+            let help = match correction {
+                crate::suggestions::Spelling::Absent => "check the spelling or add an explicit import from the module exporting this value".into(),
+                crate::suggestions::Spelling::Unique(name) => format!("did you mean `{name}`?"),
+                crate::suggestions::Spelling::Ambiguous => "multiple similarly spelled bindings are in scope; choose the intended value or import explicitly".into(),
+            };
             self.emit_error_with_help(
                 format!("`{name}` is not defined"),
                 span,

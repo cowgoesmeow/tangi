@@ -234,10 +234,13 @@ pub fn check_match_exhaustiveness<T>(
                 _ => "`true` and `false`",
             };
             diagnostics.push(
-                Diagnostic::error(format!("non-exhaustive match on `boolean`: missing {missing}"), span)
-                    .with_label("not all cases covered")
-                    .with_help("add match arms for both `true` and `false`")
-                    .with_error_code(ErrorCode::NonExhaustiveMatch),
+                Diagnostic::error(
+                    format!("non-exhaustive match on `boolean`: missing {missing}"),
+                    span,
+                )
+                .with_label("not all cases covered")
+                .with_help("add match arms for both `true` and `false`")
+                .with_error_code(ErrorCode::NonExhaustiveMatch),
             );
         }
     }
