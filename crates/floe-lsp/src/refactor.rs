@@ -286,38 +286,30 @@ impl FloeLsp {
                 continue;
             };
             for item in &program.items {
-                let ItemKind::Import(import) = &item.kind else {
-                    continue;
+                let source = match &item.kind {
+                    ItemKind::Import(import) => &import.source,
+                    ItemKind::ReExport(export) => &export.source,
+                    _ => continue,
                 };
-                if !import.source.starts_with('.') {
+                if !source.starts_with('.') {
                     continue;
                 }
-                let Some(target) = Self::resolve_editor_import(&snapshot.docs, uri, &import.source)
-                else {
+                let Some(target) = Self::resolve_editor_import(&snapshot.docs, uri, source) else {
                     continue;
                 };
                 let new_target = moved(&target);
                 if path == new_path && target == new_target {
                     continue;
                 }
-                let mut target_spelling = new_target;
-                let suffix = [".d.ts", ".fl", ".ts", ".tsx"]
-                    .into_iter()
-                    .find(|suffix| target.to_string_lossy().ends_with(suffix));
-                if let Some(suffix) = suffix
-                    && !import.source.ends_with(suffix)
-                {
-                    target_spelling.set_extension("");
-                    if suffix == ".d.ts" {
-                        target_spelling.set_extension("");
-                    }
-                }
-                let Some(spelling) =
-                    floe_core::suggestions::relative_import_path(parent, &target_spelling)
-                else {
-                    continue;
-                };
-                if spelling == import.source {
+                let spelling = moved_import_spelling(
+                    parent,
+                    source,
+                    &target,
+                    &new_target,
+                    &moves,
+                    &snapshot.docs,
+                )?;
+                if &spelling == source {
                     continue;
                 }
                 let text = &doc.content[item.span.start..item.span.end];
@@ -347,6 +339,64 @@ impl FloeLsp {
         }
         self.refactor_edit(snapshot, changes).await
     }
+}
+
+fn moved_import_spelling(
+    parent: &Path,
+    source: &str,
+    target: &Path,
+    destination: &Path,
+    moves: &[(PathBuf, PathBuf)],
+    docs: &HashMap<Url, Document>,
+) -> Result<String> {
+    let mut target_spelling = destination.to_owned();
+    let suffix = [".d.ts", ".fl", ".ts", ".tsx"]
+        .into_iter()
+        .find(|suffix| target.to_string_lossy().ends_with(suffix));
+    if let Some(suffix) = suffix
+        && !source.ends_with(suffix)
+    {
+        target_spelling.set_extension("");
+        if suffix == ".d.ts" {
+            target_spelling.set_extension("");
+        }
+    }
+    let spelling = floe_core::suggestions::relative_import_path(parent, &target_spelling)
+        .ok_or_else(Error::internal_error)?;
+    // Validate against the post-move graph, not the current disk. Eliding
+    // `.fl` can turn a dotted Floe stem into a foreign import.
+    let resolved =
+        super::resolution::resolve_relative_import_with(&spelling, parent, |candidate| {
+            let candidate = normalized_path(candidate);
+            let old = moves
+                .iter()
+                .find_map(|(old, new)| candidate.strip_prefix(new).ok().map(|tail| old.join(tail)))
+                .unwrap_or_else(|| candidate.clone());
+            if old == candidate && moves.iter().any(|(old, _)| candidate.starts_with(old)) {
+                return false;
+            }
+            old.is_file() || Url::from_file_path(old).is_ok_and(|uri| docs.contains_key(&uri))
+        });
+    if resolved.as_deref().map(normalized_path).as_deref() == Some(destination) {
+        Ok(spelling)
+    } else {
+        floe_core::suggestions::relative_import_path(parent, destination)
+            .ok_or_else(Error::internal_error)
+    }
+}
+
+fn normalized_path(path: &Path) -> PathBuf {
+    let mut result = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                result.pop();
+            }
+            component => result.push(component),
+        }
+    }
+    result
 }
 
 fn sort_import_group(

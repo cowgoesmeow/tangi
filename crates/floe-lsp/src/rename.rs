@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use tower_lsp::jsonrpc::{Error, Result};
 use tower_lsp::lsp_types::{
@@ -6,6 +6,7 @@ use tower_lsp::lsp_types::{
 };
 
 use floe_core::lexer::span::Span;
+use floe_core::parser::ast::ItemKind;
 
 use super::{
     Document, FloeLsp, offset_to_range, position_to_offset, word_at_offset, word_range_at_offset,
@@ -198,12 +199,94 @@ fn import_target<'a>(
     if path.extension().and_then(|ext| ext.to_str()) != Some("fl") {
         return None;
     }
-    let (target, doc) = docs.get_key_value(&Url::from_file_path(path).ok()?)?;
-    let span = doc
+    let target = Url::from_file_path(path).ok()?;
+    export_target(docs, &target, name, &mut HashSet::new())
+}
+
+fn export_target<'a>(
+    docs: &'a HashMap<Url, Document>,
+    uri: &Url,
+    name: &str,
+    visited: &mut HashSet<(Url, String)>,
+) -> Option<(&'a Url, Span)> {
+    let key = (uri.clone(), name.to_owned());
+    if !visited.insert(key.clone()) {
+        return None;
+    }
+    let (uri, doc) = docs.get_key_value(uri)?;
+    let mut candidates: Vec<_> = doc
         .references
         .definitions()
-        .find_map(|(binding, span)| (binding == name && is_export(doc, span)).then_some(span))?;
-    Some((target, span))
+        .filter_map(|(binding, span)| {
+            (binding == name && is_export(doc, span)).then_some((uri, span))
+        })
+        .collect();
+    for item in &doc.typed_program.as_ref()?.items {
+        let ItemKind::ReExport(export) = &item.kind else {
+            continue;
+        };
+        for specifier in &export.specifiers {
+            if specifier.alias.as_deref().unwrap_or(&specifier.name) != name {
+                continue;
+            }
+            let path = FloeLsp::resolve_editor_import(docs, uri, &export.source)?;
+            let target = Url::from_file_path(path).ok()?;
+            candidates.push(export_target(docs, &target, &specifier.name, visited)?);
+        }
+    }
+    visited.remove(&key);
+    if candidates.len() == 1 {
+        candidates.pop()
+    } else {
+        None
+    }
+}
+
+type ExportSurface = (Url, String);
+type ReExportSite = (Url, usize, usize);
+
+fn reexport_surfaces(
+    docs: &HashMap<Url, Document>,
+    target: (&Url, Span),
+    name: &str,
+    preserve_aliases: bool,
+) -> Option<(Vec<ExportSurface>, Vec<ReExportSite>)> {
+    let mut surfaces = vec![(target.0.clone(), name.to_owned())];
+    let mut seen: HashSet<_> = surfaces.iter().cloned().collect();
+    let mut sites = Vec::new();
+    let mut index = 0;
+    while index < surfaces.len() {
+        let (source_uri, name) = surfaces[index].clone();
+        index += 1;
+        for (uri, doc) in docs {
+            for item in &doc.typed_program.as_ref()?.items {
+                let ItemKind::ReExport(export) = &item.kind else {
+                    continue;
+                };
+                for specifier in &export.specifiers {
+                    if specifier.name != name {
+                        continue;
+                    }
+                    let path = FloeLsp::resolve_editor_import(docs, uri, &export.source)?;
+                    if Url::from_file_path(path).ok()? != source_uri {
+                        continue;
+                    }
+                    let exposed = specifier.alias.as_deref().unwrap_or(&specifier.name);
+                    if export_target(docs, uri, exposed, &mut HashSet::new())? != target {
+                        return None;
+                    }
+                    let (start, end) = name_range_in_def(&doc.content, specifier.span, &name)?;
+                    sites.push((uri.clone(), start, end));
+                    if (!preserve_aliases || specifier.alias.is_none())
+                        && seen.insert((uri.clone(), exposed.to_owned()))
+                    {
+                        surfaces.push((uri.clone(), exposed.to_owned()));
+                    }
+                }
+            }
+        }
+    }
+    Some((surfaces, sites))
 }
 
 fn is_export(doc: &Document, span: Span) -> bool {
@@ -241,6 +324,14 @@ pub(super) fn for_each_symbol_site<F>(
     else {
         return;
     };
+    let (surfaces, export_sites) = if is_export(target_doc, target.1) {
+        let Some(surfaces) = reexport_surfaces(docs, target, name, preserve_aliases) else {
+            return;
+        };
+        surfaces
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let mut binding = |uri: &Url, doc: &Document, span: Span, label: &str, uses: bool| {
         if include_decl && let Some((start, end)) = name_range_in_def(&doc.content, span, label) {
             visit(uri, &doc.content, start, end);
@@ -262,9 +353,22 @@ pub(super) fn for_each_symbol_site<F>(
     // definitions (including shadowed parameters) never need path resolution.
     for (uri, doc) in docs {
         for sym in &doc.index.symbols {
-            if sym.import_source.is_none()
-                || super::goto_def::imported_name(sym, &doc.content) != name
-                || import_target(docs, uri, sym) != Some(target)
+            let Some(source) = &sym.import_source else {
+                continue;
+            };
+            let imported = super::goto_def::imported_name(sym, &doc.content);
+            if !surfaces.iter().any(|(_, name)| name == imported) {
+                continue;
+            }
+            let Some(path) = FloeLsp::resolve_editor_import(docs, uri, source) else {
+                continue;
+            };
+            let Ok(source_uri) = Url::from_file_path(path) else {
+                continue;
+            };
+            if !surfaces
+                .iter()
+                .any(|(uri, name)| uri == &source_uri && name == imported)
             {
                 continue;
             }
@@ -275,12 +379,15 @@ pub(super) fn for_each_symbol_site<F>(
             else {
                 continue;
             };
-            if preserve_aliases && sym.name != name {
-                binding(uri, doc, span, name, false);
+            if preserve_aliases && sym.name != imported {
+                binding(uri, doc, span, imported, false);
             } else {
                 binding(uri, doc, span, &sym.name, true);
             }
         }
+    }
+    for (uri, start, end) in export_sites {
+        visit(&uri, &docs[&uri].content, start, end);
     }
 }
 
@@ -311,7 +418,13 @@ fn is_safe_rename_origin(
     let imported = super::goto_def::imported_name(sym, &doc.content);
     // Only an explicit local alias can be renamed independently of a
     // foreign or unresolved export.
-    (sym.name != imported && word == sym.name) || import_target(docs, uri, sym).is_some()
+    (sym.name != imported && word == sym.name)
+        || import_target(docs, uri, sym).is_some_and(|(target, span)| {
+            docs[target]
+                .references
+                .definitions()
+                .any(|(name, definition)| name == imported && definition == span)
+        })
 }
 
 fn contains_name(doc: &Document, name: &str) -> bool {

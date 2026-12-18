@@ -17,13 +17,35 @@ pub(super) fn resolve_npm_dts(specifier: &str, project_dir: &Path) -> Option<Pat
     interop::find_package_dts(project_dir, specifier)
 }
 
-/// Resolve a relative import to an actual file path.
-/// Checks .fl, .ts, .tsx extensions and /index variants.
+/// Resolve local Floe and foreign imports with the compiler's Floe ordering.
 pub(super) fn resolve_relative_import(specifier: &str, source_dir: &Path) -> Option<PathBuf> {
+    let path = resolve_relative_import_with(specifier, source_dir, Path::is_file)?;
+    Some(path.canonicalize().unwrap_or(path))
+}
+
+pub(super) fn resolve_relative_import_with(
+    specifier: &str,
+    source_dir: &Path,
+    mut exists: impl FnMut(&Path) -> bool,
+) -> Option<PathBuf> {
+    if let Ok(Some(path)) = floe_core::resolve::classify_source(
+        source_dir,
+        specifier,
+        &floe_core::resolve::TsconfigPaths::default(),
+        &mut exists,
+    ) {
+        return Some(path);
+    }
     let base = source_dir.join(specifier);
-    for ext in &[
-        ".fl",
-        "/index.fl",
+    if base.extension().is_some_and(|extension| {
+        matches!(
+            extension.to_str(),
+            Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" | "json")
+        )
+    }) {
+        return exists(&base).then_some(base);
+    }
+    for suffix in [
         ".ts",
         ".tsx",
         ".d.ts",
@@ -31,16 +53,12 @@ pub(super) fn resolve_relative_import(specifier: &str, source_dir: &Path) -> Opt
         "/index.tsx",
         "/index.d.ts",
     ] {
-        let path = PathBuf::from(format!("{}{}", base.display(), ext));
-        if path.is_file() {
-            return path.canonicalize().ok();
+        let path = PathBuf::from(format!("{}{suffix}", base.display()));
+        if exists(&path) {
+            return Some(path);
         }
     }
-    // Maybe it already has an extension
-    if base.exists() && base.is_file() {
-        return base.canonicalize().ok();
-    }
-    None
+    exists(&base).then_some(base)
 }
 
 /// Enrich local bindings from this document's checked imports.

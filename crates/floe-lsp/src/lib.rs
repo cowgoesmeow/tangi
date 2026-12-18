@@ -6,8 +6,8 @@ mod goto_def;
 mod handlers;
 mod hover;
 mod index;
-mod rename;
 mod refactor;
+mod rename;
 mod resolution;
 mod stdlib_hover;
 
@@ -1289,7 +1289,12 @@ impl FloeLsp {
                                     .is_ok_and(|uri| documents.contains_key(&uri))
                         },
                     )
-                    .ok()??;
+                    .ok()?
+                    .or_else(|| {
+                        specifier.starts_with('.').then(|| {
+                            resolution::resolve_relative_import(specifier, source_dir)
+                        }).flatten()
+                    })?;
                     let path = path.canonicalize().unwrap_or(path);
                     if resolved.as_ref().is_some_and(|previous| previous != &path) {
                         return None;

@@ -1209,8 +1209,10 @@ Editor quick fixes can import indexed names, remove unused imports, correct prim
 ### Editor refactoring
 
 Rename resolves Floe bindings across open and closed project files, preserves explicit aliases and rejects capture conservatively when the destination name occurs in an affected file. Foreign exports are not renameable.
+Unaliased re-export chains propagate renames through barrels. Explicit re-export aliases retain their public spelling; rename the original declaration, not the alias at a downstream import. Ambiguous or cyclic export bindings are refused.
 `source.organizeImports` sorts adjacent imports by module path without removing imports or specifiers; intervening comments are boundaries.
 `workspace/willRenameFiles` updates relative imports into and inside moved files/directories. The editor applies returned edits and performs the move; the server does not write files. Search scope is workspace folders plus projects containing open buffers, excluding dependency/build/version-control directories. Syntax errors block workspace refactoring. Version-aware clients receive guarded buffer edits; retry if inputs change during a request.
+File moves also rewrite relative re-exports and configured foreign relative imports. Extensions remain explicit when elision would select a different module.
 
 
 ```bash
