@@ -18,6 +18,42 @@ Run `bun run verify:performance /absolute/path/to/previous/floe /absolute/path/t
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+## Production adoption: 0.10.0-privfloe.1 candidate
+
+Linux x64, Bun 1.4.5, installed 0.9.0-privfloe.1 versus the optimized Linux x64 archive from `405d09dc`. All nine paired budgets passed. Only warm edit p95 met its [stretch target](README.md#performance-targets).
+
+| Workload | Fresh 0.9 | Candidate | Target |
+|---|---:|---:|---:|
+| First 50-file build, median | 44.07 ms | 47.02 ms | ≤ 40 ms |
+| Repeat 50-file build, median | 19.82 ms | 21.79 ms | ≤ 15 ms |
+| Default 50-file tests, median | 66.49 ms | 58.87 ms | ≤ 55 ms |
+| Default 50-file tests, median peak RSS | 32.11 MiB | 29.46 MiB | ≤ 25 MiB |
+| Warm edit p95 | 1.64 ms | 0.90 ms | ≤ 2 ms |
+| Editor burst, median peak RSS | 73.98 MiB | 80.54 MiB | ≤ 50 MiB |
+
+Builds and tests use five `bench:local` rounds. The separate six-pair test budget measured 67.98 → 61.46 ms and 32,876 → 30,160 KiB. One shared test took 80 ms on Bun, 140 ms on Node, 360 ms in Chromium, 350 ms in a worker and 600 ms across all four (median of three processes, including startup).
+
+Warm edit p95 uses 180 observations per binary. TypeScript-backed edit p95 rose from 2.19 to 2.57 ms. Paired server peak RSS fell from 49,274 to 48,488 KiB. The larger burst above uses three alternating runs per binary of `bun tests/lsp/bench_edits.ts /path/to/floe` with 80 edits each. Its memory cost rose 9%.
+
+### Shared dependency scaling
+
+Run `FLOE=/absolute/path/to/floe bun run bench:local --scale` for each release. Each fixture has one shared function imported by every other file. These are five-round medians in milliseconds, without the service. Watch measures a body-only change through publication, including debounce, not a signature change.
+
+| Workload | 500 files, 0.9 | 500 files, 0.10 | 1,000 files, 0.9 | 1,000 files, 0.10 |
+|---|---:|---:|---:|---:|
+| Check | 17.65 | 13.75 | 17.33 | 19.44 |
+| First build | 184.49 | 185.60 | 320.31 | 321.26 |
+| Repeat build | 134.21 | 139.94 | 246.35 | 246.21 |
+| Watch shared body | 197.54 | 90.30 | 362.72 | 132.28 |
+
+The watch improvement did not extend to an isolated one-file edit (45.10 → 46.67 ms). The 1,000-file check was 12% slower.
+
+### Service and migration
+
+For one Floe module calling a local TypeScript function, alternate fresh CLI processes with and without `FLOE_SERVICE` against the same candidate. After one warmup pair per command, seven pairs measured median check time of 24.47 → 9.77 ms and build time of 44.12 → 29.92 ms. The worker resumed 15 of 16 requests and peaked at 40.82 MiB RSS, separate from the CLI. This measures a warm package, not startup.
+
+`FLOE=/absolute/path/to/floe bun run bench:migration` passed strict consumer, declaration compatibility, runtime result, rejection and async ordering checks. One run took 7.01 s for the TypeScript baseline, 9.77 s and 9.92 s for the two mixed stages and 10.01 s for three converted modules with a TypeScript consumer. These totals include validation, not just compilation. Original implementations were outside the active build tree after conversion.
+
 ## Performance and everyday tooling: 0.9.0-privfloe.1 candidate
 
 Linux x64, Bun 1.4.5. Installed 0.8.0-privfloe.1 versus the optimized Linux x64 archive from `7dd32176`. All nine paired release budgets passed. Only warm edit p95 met its [stretch target](README.md#performance-targets).

@@ -4,7 +4,7 @@
 
 ## 0.10.0-privfloe.1 — production adoption
 
-Make large migrations predictable. Compare incremental work with clean builds, preserve isolated test execution and keep TypeScript consumers working throughout a migration. Measure scaling at 500 and 1,000 files as well as the existing small workloads.
+All seven tasks are in the [draft release](https://github.com/cowgoesmeow/privfloe/pull/130). All nine release budgets passed. Shared function-body edits reached rebuilt output 54% sooner at 500 files and 64% sooner at 1,000 files. Standalone 50-file builds and editor burst memory regressed. Only warm edit latency met its stretch goal.
 
 ## Performance targets
 
@@ -17,7 +17,7 @@ Make large migrations predictable. Compare incremental work with clean builds, p
 | Warm edit p95 | 1.43 ms | ≤ 2 ms |
 | Editor burst, median peak RSS | 68.47 MiB | ≤ 50 MiB |
 
-Report these stretch goals separately from the nine mandatory [release budgets](BASELINE.md), comparing optimized binaries on the same host.
+See the [same-host comparison](BASELINE.md#production-adoption-0100-privfloe1-candidate) for fresh measurements, service memory costs and migration results. The planning baseline is historical, not the control used for this run.
 
 ## How a change ships
 
