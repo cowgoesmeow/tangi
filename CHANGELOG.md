@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-### Private fork candidate `0.8.0-privfloe.1`
+### Private fork release `0.8.0-privfloe.1`
 
 - Use `floe api snapshot` before replacing a TypeScript module and `floe api check` after building its replacement. `floe migrate src/users.ts --dry-run` previews supported conversions. Writing a candidate leaves the original intact and refuses to overwrite an existing `.fl` file.
 - `floe config helpers` sets up optional Result, Option and tagged-union helpers at the package's `./helpers` export. They stay out of the main entry. `floe doctor --package` checks the packed artifact from isolated TypeScript and Node consumers.
