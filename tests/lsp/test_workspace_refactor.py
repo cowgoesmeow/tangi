@@ -323,3 +323,25 @@ def test_prepare_rename_resolves_closed_unaliased_dependency(lsp, tmp_path, site
     renamed = lsp.rename(main.as_uri(), line, column, "fresh")
     assert apply_edits(source, edits_for(renamed, main.as_uri())) == source.replace("value", "fresh")
     assert apply_edits(exported, edits_for(renamed, dep.as_uri())) == exported.replace("value", "fresh")
+
+
+@pytest.mark.parametrize("reexport", [False, True])
+def test_move_checks_runtime_target_without_editor_resolution(lsp, tmp_path, reexport):
+    folder = tmp_path / "dep"
+    folder.mkdir()
+    (folder / "index.js").write_text("export const value = 42;\n")
+    other = tmp_path / "other.fl"
+    other.write_text('export let value = "different runtime"\n')
+    main = tmp_path / "main.fl"
+    source = ('export { value } from "./dep.js"\n' if reexport else
+              'import trusted { value } from "./dep.js"\nlet result = value\n')
+    main.write_text(source)
+    open_and_diagnose(lsp, main.as_uri(), source)
+    response = lsp.wait_response(lsp.send("workspace/willRenameFiles", {"files": [
+        {"oldUri": other.as_uri(), "newUri": (tmp_path / "dep.fl").as_uri()}
+    ]}))
+    assert response["error"]["code"] == -32602
+    assert "runtime module identity" in response["error"]["message"]
+    assert main.read_text() == source
+    assert other.exists()
+    assert not (tmp_path / "dep.fl").exists()

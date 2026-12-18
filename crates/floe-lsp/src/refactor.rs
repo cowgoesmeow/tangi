@@ -299,6 +299,7 @@ impl FloeLsp {
                     continue;
                 }
                 let Some(target) = Self::resolve_editor_import(&snapshot.docs, uri, source) else {
+                    validate_runtime_move(&path, parent, source, source, &moves, &snapshot.docs)?;
                     continue;
                 };
                 let new_target = moved(&target);

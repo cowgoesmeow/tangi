@@ -2,8 +2,24 @@
 
 from __future__ import annotations
 
+import pytest
+
 from .conftest import URI, at, open_doc
 from . import fixtures as F
+
+
+@pytest.fixture(autouse=True)
+def isolated_rename_uri(tmp_path, monkeypatch):
+    project = tmp_path / "rename-project"
+    project.mkdir()
+    (project / "package.json").write_text("{}")
+    (project / "tsconfig.json").write_text("{}")
+    (project / "test.fl").write_text("")
+    # Neither a real loose sibling nor an ancestor config enrolls unrelated
+    # sources in this buffer's refactor workspace.
+    (tmp_path / "unrelated.fl").write_text("let = invalid syntax\n")
+    (tmp_path / "tsconfig.json").write_text("{}")
+    monkeypatch.setitem(globals(), "URI", (project / "test.fl").as_uri())
 
 
 def edits_for(workspace_edit: dict | None, uri: str) -> list[dict]:
