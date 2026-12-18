@@ -106,9 +106,7 @@ fn run_inner(
         state,
         &mut generated,
     );
-    while !state.pending.is_empty() {
-        flush_one(state, options)?;
-    }
+    flush(state, options)?;
     collected?;
     if let Some(inputs) = inputs {
         for (file, dependencies) in std::mem::take(&mut state.dependencies) {
@@ -180,6 +178,19 @@ fn schedule(state: &mut Run, suite: Suite, jobs: usize, options: &Options) -> Re
     Ok(())
 }
 
+impl Run {
+    fn compiler(&mut self, root: &Path, environment: Option<&Environment>) -> PackageCompiler {
+        let compiler = self
+            .compilers
+            .remove(root)
+            .unwrap_or_else(|| crate::package_compiler(root.to_owned()));
+        match environment {
+            Some(env) => compiler.with_emit_target(env.name.clone()),
+            None => compiler,
+        }
+    }
+}
+
 fn collect_suites(
     files: Vec<PathBuf>,
     mut inputs: Option<&mut crate::watch::Inputs>,
@@ -208,6 +219,7 @@ fn collect_suites(
         }
         let source = read_fl_file(&file)?;
         let Some((program, cases)) = parse_suite(&file, &source, filter) else {
+            flush(state, options)?;
             state.errors += 1;
             state.report.error(&file, "cannot parse suite");
             continue;
@@ -260,13 +272,7 @@ fn collect_suites(
                 continue;
             }
             let root = source_project(&file);
-            let mut compiler = state
-                .compilers
-                .remove(&root)
-                .unwrap_or_else(|| crate::package_compiler(root.clone()));
-            if let Some(environment) = environment {
-                compiler = compiler.with_emit_target(environment.name.clone());
-            }
+            let compiler = state.compiler(&root, environment);
             let result = prepare_suite(
                 &file,
                 (source, program),
@@ -281,6 +287,7 @@ fn collect_suites(
                 Ok(Some(suite)) if options.emit_only => generated.insert(suite)?,
                 Ok(Some(suite)) => schedule(state, suite, jobs, options)?,
                 result => {
+                    flush(state, options)?;
                     let reason = result.err().map_or_else(
                         || "suite did not compile".to_owned(),
                         |error| error.to_string(),
@@ -722,6 +729,14 @@ await register((name, callback, metadata) => test(name, async () => {{
         manifest = json!(format!("{prefix}manifest.json")),
         results = json!(format!("{prefix}results.json"))
     ))
+}
+
+// A synchronous preparation failure must not overtake earlier host reports.
+fn flush(state: &mut Run, options: &Options) -> Result<()> {
+    while !state.pending.is_empty() {
+        flush_one(state, options)?;
+    }
+    Ok(())
 }
 
 fn flush_one(state: &mut Run, options: &Options) -> Result<()> {

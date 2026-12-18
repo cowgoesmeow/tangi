@@ -123,6 +123,28 @@ fn warmed_native_artifacts_never_hide_or_leak_coverage() {
 }
 
 #[test]
+fn preparation_errors_follow_already_started_hosts_in_discovery_order() {
+    let root = fixture(&[
+        ("a.fl", "test \"a\" { assert true }"),
+        ("b.fl", "test \"b\" { assert true }"),
+        ("c.fl", "test \"c\" { assert }"),
+    ]);
+    let output = command(root.path())
+        .env("PATH", "")
+        .args(["--jobs", "2", "--reporter", "json"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    for (index, file) in ["a.fl", "b.fl", "c.fl"].iter().enumerate() {
+        assert!(
+            report["errors"][index].as_str().unwrap().contains(file),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn completed_failures_survive_later_read_errors() {
     let root = fixture(&[("a.fl", "test \"early\" { assert false }")]);
     fs::write(root.path().join("z.fl"), [0xff]).unwrap();
