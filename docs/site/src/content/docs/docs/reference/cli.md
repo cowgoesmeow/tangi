@@ -63,6 +63,9 @@ Use `floe build --timings`, `floe check --timings` or `floe test --timings` for 
 ```bash
 floe migrate src/users.ts --dry-run
 floe migrate src/users.ts
+floe migrate src --analyze
+floe migrate src --dry-run
+floe migrate src --interactive
 ```
 
 Requires Node.js on `PATH` and TypeScript installed in the consuming package.
@@ -76,6 +79,19 @@ The proposed Floe module is type-checked without writing it, then declaration co
 checked against the original using an in-memory replacement. Both checks must succeed, even for
 `--dry-run`, which prints the proposal without writing files. Otherwise a new sibling `.fl` is
 created exclusively; the original and any existing sibling (including symlinks) are never replaced.
+
+Directories are discovered deterministically, skipping symlinks, hidden directories, `node_modules`,
+`vendor`, `generated`, `__generated__`, `dist`, `build`, `target`, `coverage`, declarations and
+`*.generated.ts`. Analysis reports dependency-first ordering, cycles and per-file readiness.
+TypeScript module resolution, including the nearest `tsconfig.json`, resolves imports, re-exports,
+dynamic imports, literal `require`, import-equals and import-type references for ordering;
+imports themselves still require manual conversion when rejected by the converter.
+Readiness requires the actual converter, Floe check and declaration compatibility check to pass.
+`--analyze` never writes; `--dry-run` prints validated candidates without writing or prompting,
+even with `--interactive`. Interactive mode asks separately for each validated file; only `y` or
+`yes` approves and EOF denies. Unsupported files do not prevent reporting other candidates.
+Any failed candidate or cycle produces an unsuccessful exit; successful candidates may already
+be created. Resolve reported constructs/ranges and rerun. Originals are always retained.
 
 Unsupported syntax and lossy conversions fail with source ranges, not partial output. Mutation,
 casts, optional/default/rest parameters and identity equality on objects require manual migration.

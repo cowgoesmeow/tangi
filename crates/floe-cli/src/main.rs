@@ -201,6 +201,12 @@ enum Command {
         /// Preview the validated conversion without writing files
         #[arg(long)]
         dry_run: bool,
+        /// Report per-file readiness and dependency order without writing
+        #[arg(long)]
+        analyze: bool,
+        /// Ask before creating each validated candidate (EOF denies)
+        #[arg(long)]
+        interactive: bool,
     },
     /// Explain package settings and check integrations and imports without writing
     Doctor {
@@ -314,7 +320,7 @@ fn run(command: Command) -> Result<()> {
             }
         }
         Command::Api(command) => command.run(),
-        Command::Migrate { path, dry_run } => migrate::run(&path, dry_run),
+        Command::Migrate { path, dry_run, analyze, interactive } => migrate::run(&path, dry_run, analyze, interactive),
         Command::Doctor { package, editors } => {
             if package {
                 doctor::package()

@@ -25,6 +25,15 @@ Node.js and consumer-installed `typescript` are required; the converter is embed
 The candidate is checked as Floe and its declarations compared with the original in memory before
 any write. Omit `--dry-run` to create a new sibling `.fl`; originals and existing siblings are never replaced.
 While both siblings exist, use `import { lookup } from "./users.fl"` to test or build the candidate. A single JS graph cannot emit both implementations to `users.js`.
+Directories are supported: `floe migrate src --analyze` reports actual converter/check/API readiness,
+dependency-first ordering and cycles without writes; `--dry-run` previews validated candidates.
+Dependency discovery uses TypeScript resolution with the nearest tsconfig, including dotted module
+names, path aliases, import-equals and import-type references, restricted to discovered candidate files.
+`--interactive` requires y/yes per validated candidate (EOF denies); preview/analysis never prompt or write.
+Discovery is deterministic and skips symlinks, hidden/dependency/generated/build trees, `.d.ts` and
+`*.generated.ts`. Imports still require manual conversion if rejected by the converter.
+Failures report per-file incompatibility and actionable source ranges; other candidates are still checked.
+Any failed candidate or cycle produces an unsuccessful exit; successful candidates may already be created.
 Supported forms include structural aliases/interfaces, explicitly typed functions (including async),
 constants, data objects/arrays, exhaustive returning conditionals and inline discriminated unions.
 Unsupported or lossy constructs fail with source ranges. A single nullable input state
