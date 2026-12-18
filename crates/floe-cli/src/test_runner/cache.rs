@@ -4,7 +4,25 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use floe_core::build::cache::{CacheStore, ModuleInterface};
+use floe_core::parser::ast::{ItemKind, Program};
 use serde_json::{Value, json};
+
+const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
+
+fn checksum(context: &str, payload: &str) -> u64 {
+    let hashes = [
+        ModuleInterface::fingerprint(context.as_bytes()).to_le_bytes(),
+        ModuleInterface::fingerprint(payload.as_bytes()).to_le_bytes(),
+    ];
+    ModuleInterface::fingerprint(hashes.as_flattened())
+}
+
+pub(super) fn closed_program(program: &Program) -> bool {
+    !program
+        .items
+        .iter()
+        .any(|item| matches!(item.kind, ItemKind::Import(_)))
+}
 
 pub(super) struct Cache {
     path: PathBuf,
@@ -19,12 +37,15 @@ impl Cache {
             return None;
         }
         let identity = CacheStore::project_fingerprint(root)?;
-        let context = json!([identity, root, file, source, cases]).to_string();
+        let context = serde_json::to_string(&(identity, root, file, source, cases)).ok()?;
         // One slot per source path: edits and filter changes replace the old
         // revision instead of growing an unbounded history of executable code.
-        let slot = json!([root, file]).to_string();
-        let name = format!("{:016x}.json", ModuleInterface::fingerprint(slot.as_bytes()));
-        Some(Self { path: directory()?.join(name), context })
+        let slot = serde_json::to_vec(&(root, file)).ok()?;
+        let name = format!("{:016x}.json", ModuleInterface::fingerprint(&slot));
+        Some(Self {
+            path: directory()?.join(name),
+            context,
+        })
     }
 
     pub(super) fn load(&self) -> Option<BTreeMap<PathBuf, String>> {
@@ -34,16 +55,17 @@ impl Cache {
             return None;
         }
         let payload = record["payload"].as_str()?;
-        if record["fingerprint"].as_u64()? != ModuleInterface::fingerprint(payload.as_bytes()) {
+        if record["fingerprint"].as_u64()? != checksum(&self.context, payload) {
             return None;
         }
         let files: BTreeMap<PathBuf, String> = serde_json::from_str(payload).ok()?;
         if files.keys().any(|path| {
             path.as_os_str().is_empty()
-                || path.components().any(|part| {
-                    !matches!(part, Component::Normal(name) if name != "node_modules")
-                })
-        }) || !files.contains_key(Path::new("manifest.json")) {
+                || path
+                    .components()
+                    .any(|part| !matches!(part, Component::Normal(name) if name != "node_modules"))
+        }) || !files.contains_key(Path::new("manifest.json"))
+        {
             return None;
         }
         Some(files)
@@ -51,12 +73,19 @@ impl Cache {
 
     pub(super) fn save(&self, files: &BTreeMap<PathBuf, String>) -> Option<()> {
         let payload = serde_json::to_string(files).ok()?;
+        if payload.len().checked_add(self.context.len())? > MAX_RECORD_BYTES {
+            return None;
+        }
         let record = json!({"context": self.context, "payload": payload,
-            "fingerprint": ModuleInterface::fingerprint(payload.as_bytes())});
+            "fingerprint": checksum(&self.context, &payload)})
+        .to_string();
+        if record.len() > MAX_RECORD_BYTES {
+            return None;
+        }
         let parent = self.path.parent()?;
         let mut temporary = tempfile::NamedTempFile::new_in(parent).ok()?;
         use std::io::Write;
-        temporary.write_all(record.to_string().as_bytes()).ok()?;
+        temporary.write_all(record.as_bytes()).ok()?;
         temporary.persist(&self.path).ok()?;
         Some(())
     }
@@ -73,8 +102,7 @@ fn directory() -> Option<PathBuf> {
         Err(_) => return None,
     }
     let metadata = std::fs::symlink_metadata(&path).ok()?;
-    (metadata.is_dir() && metadata.uid() == uid && metadata.mode() & 0o777 == 0o700)
-        .then_some(path)
+    (metadata.is_dir() && metadata.uid() == uid && metadata.mode() & 0o777 == 0o700).then_some(path)
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -86,13 +114,23 @@ fn directory() -> Option<PathBuf> {
 fn read_private(path: &Path) -> Option<Vec<u8>> {
     use std::io::Read;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-    // O_NOFOLLOW: do not follow a substituted artifact symlink. The parent
-    // directory has already been checked and cannot be changed by other users.
-    let mut file = std::fs::OpenOptions::new().read(true).custom_flags(0x20000).open(path).ok()?;
+    // O_NOFOLLOW rejects substituted symlinks; O_NONBLOCK prevents a FIFO
+    // from blocking before descriptor metadata can reject nonregular files.
+    // The checked private parent cannot be changed by other users.
+    const O_NOFOLLOW: i32 = 0x20000;
+    const O_NONBLOCK: i32 = 0x800;
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NOFOLLOW | O_NONBLOCK)
+        .open(path)
+        .ok()?;
     let metadata = file.metadata().ok()?;
     let uid = std::fs::metadata("/proc/self").ok()?.uid();
-    if !metadata.is_file() || metadata.uid() != uid || metadata.mode() & 0o077 != 0
-        || metadata.nlink() != 1 || metadata.len() > 16 * 1024 * 1024
+    if !metadata.is_file()
+        || metadata.uid() != uid
+        || metadata.mode() & 0o077 != 0
+        || metadata.nlink() != 1
+        || metadata.len() > MAX_RECORD_BYTES as u64
     {
         return None;
     }
@@ -131,17 +169,34 @@ mod tests {
         let cache = fixture(directory.path());
         let files = BTreeMap::from([
             (PathBuf::from("manifest.json"), "{}".into()),
-            (PathBuf::from("suite.ts"), "export const answer = 42;".into()),
+            (
+                PathBuf::from("suite.ts"),
+                "export const answer = 42;".into(),
+            ),
         ]);
         cache.save(&files).unwrap();
         assert_eq!(cache.load(), Some(files));
         let mut stale = fixture(directory.path());
         stale.context.push_str("changed source");
         assert!(stale.load().is_none());
-        let mut record: Value = serde_json::from_slice(&std::fs::read(&cache.path).unwrap()).unwrap();
+        let mut record: Value =
+            serde_json::from_slice(&std::fs::read(&cache.path).unwrap()).unwrap();
         record["payload"] = json!("{\"manifest.json\":\"{}\",\"suite.ts\":\"throw 1\"}");
         std::fs::write(&cache.path, record.to_string()).unwrap();
         assert!(cache.load().is_none());
+        cache
+            .save(&BTreeMap::from([(
+                PathBuf::from("manifest.json"),
+                "{}".into(),
+            )]))
+            .unwrap();
+        let mut record: Value =
+            serde_json::from_slice(&std::fs::read(&cache.path).unwrap()).unwrap();
+        let mut changed = fixture(directory.path());
+        changed.context.push_str("edited source");
+        record["context"] = json!(changed.context);
+        std::fs::write(&cache.path, record.to_string()).unwrap();
+        assert!(changed.load().is_none());
         std::fs::write(&cache.path, b"{truncated").unwrap();
         assert!(cache.load().is_none());
     }
@@ -151,14 +206,25 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::tempdir().unwrap();
         let cache = fixture(directory.path());
-        for path in ["../escape.mjs", "/absolute.mjs", "node_modules/package/index.js"] {
-            cache.save(&BTreeMap::from([
-                (PathBuf::from("manifest.json"), "{}".into()),
-                (PathBuf::from(path), "throw 1".into()),
-            ])).unwrap();
+        for path in [
+            "../escape.mjs",
+            "/absolute.mjs",
+            "node_modules/package/index.js",
+        ] {
+            cache
+                .save(&BTreeMap::from([
+                    (PathBuf::from("manifest.json"), "{}".into()),
+                    (PathBuf::from(path), "throw 1".into()),
+                ]))
+                .unwrap();
             assert!(cache.load().is_none(), "{path}");
         }
-        cache.save(&BTreeMap::from([(PathBuf::from("manifest.json"), "{}".into())])).unwrap();
+        cache
+            .save(&BTreeMap::from([(
+                PathBuf::from("manifest.json"),
+                "{}".into(),
+            )]))
+            .unwrap();
         std::fs::set_permissions(&cache.path, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(cache.load().is_none());
         let target = directory.path().join("target");
@@ -166,5 +232,65 @@ mod tests {
         std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
         std::os::unix::fs::symlink(&target, &cache.path).unwrap();
         assert!(cache.load().is_none());
+    }
+
+    #[test]
+    fn oversized_artifacts_do_not_replace_a_reusable_record() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = fixture(directory.path());
+        let mut files = BTreeMap::from([(PathBuf::from("manifest.json"), "{}".into())]);
+        cache.save(&files).unwrap();
+        let saved = std::fs::read(&cache.path).unwrap();
+        files.insert(PathBuf::from("suite.ts"), "x".repeat(MAX_RECORD_BYTES));
+        assert!(cache.save(&files).is_none());
+        assert_eq!(std::fs::read(&cache.path).unwrap(), saved);
+        // JSON escaping can exceed the limit even when raw strings do not.
+        files.insert(PathBuf::from("suite.ts"), "\"".repeat(MAX_RECORD_BYTES / 3));
+        assert!(cache.save(&files).is_none());
+        assert_eq!(std::fs::read(&cache.path).unwrap(), saved);
+    }
+
+    #[test]
+    fn fifo_cache_slot_is_a_nonblocking_miss() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let directory = tempfile::tempdir().unwrap();
+        let cache = fixture(directory.path());
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&cache.path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let path = cache.path.clone();
+        let (sender, receiver) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            sender.send(cache.load()).unwrap();
+        });
+        let result = receiver.recv_timeout(Duration::from_secs(2));
+        if result.is_err() {
+            // Unblock a regressed blocking reader before failing the test.
+            let _writer = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        }
+        reader.join().unwrap();
+        assert!(result.unwrap().is_none());
+    }
+
+    #[test]
+    fn non_utf8_cache_identity_is_a_miss() {
+        use std::os::unix::ffi::OsStringExt;
+        let directory = tempfile::tempdir().unwrap();
+        let name = std::ffi::OsString::from_vec(b"suite-\xff.fl".to_vec());
+        let file = directory.path().join(name);
+        assert!(
+            Cache::new(
+                directory.path(),
+                &file,
+                "test \"valid\" { assert true }",
+                &[]
+            )
+            .is_none()
+        );
     }
 }

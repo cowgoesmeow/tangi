@@ -193,9 +193,10 @@ fn collect_suites(
                     .clone()
             };
             let root = source_project(&file);
-            let mut compiler = state.compilers.remove(&root).unwrap_or_else(|| {
-                crate::package_compiler(root.clone())
-            });
+            let mut compiler = state
+                .compilers
+                .remove(&root)
+                .unwrap_or_else(|| crate::package_compiler(root.clone()));
             if let Some(environment) = environment {
                 compiler = compiler.with_emit_target(environment.name.clone());
             }
@@ -337,7 +338,7 @@ fn prepare_suite(
     let cache = if environment.is_none()
         && host == "bun"
         && !options.emit_only
-        && !parsed.1.items.iter().any(|item| matches!(item.kind, ItemKind::Import(_)))
+        && cache::closed_program(&parsed.1)
     {
         cache::Cache::new(&root, file, &parsed.0, cases)
     } else {
@@ -350,7 +351,10 @@ fn prepare_suite(
         return Ok(None);
     };
     let cacheable = compiled.diagnostics.is_empty()
-        && compiled.dependencies.iter().all(|dependency| dependency == file);
+        && compiled
+            .dependencies
+            .iter()
+            .all(|dependency| dependency == file);
     let mut dependencies: BTreeSet<_> = compiled.dependencies.iter().cloned().collect();
     if let Some(inputs) = inputs {
         let _ = emit::watch_dependencies(&mut dependencies);
@@ -711,7 +715,11 @@ fn compile(
         dependencies: pass.dep_paths,
         code: output.code,
         has_jsx: output.has_jsx,
-        diagnostics: analysed.diagnostics.into_iter().chain(output.diagnostics).collect(),
+        diagnostics: analysed
+            .diagnostics
+            .into_iter()
+            .chain(output.diagnostics)
+            .collect(),
         source,
     }))
 }
