@@ -49,10 +49,12 @@ fn mapping(project: &crate::Project) -> Result<Value> {
         .output
         .strip_prefix(&project.root)
         .context("helper output must be inside the package")?;
-    let out = out
-        .to_str()
-        .context("helper output path must be UTF-8")?
-        .replace('\\', "/");
+    let out = out.to_str().context("helper output path must be UTF-8")?;
+    ensure!(
+        !out.contains(['#', '?', '%']) && (cfg!(windows) || !out.contains('\\')),
+        "helper output directory contains URL-sensitive characters; choose a directory without #, ?, %, or backslash before configuring package exports"
+    );
+    let out = out.replace('\\', "/");
     Ok(
         json!({"types": format!("./{out}/floe-helpers.d.ts"), "import": format!("./{out}/floe-helpers.js")}),
     )
@@ -83,6 +85,16 @@ pub(super) fn setup(dry_run: bool) -> Result<()> {
         !exports.contains_key("./helpers") || exports["./helpers"] == expected,
         "occupied ./helpers subpath. {suggestion}"
     );
+    if exports.get("./helpers") != Some(&expected) {
+        for pattern in exports.keys() {
+            if let Some((prefix, suffix)) = pattern.split_once('*') {
+                ensure!(
+                    !("./helpers".starts_with(prefix) && "./helpers".ends_with(suffix)),
+                    "export pattern {pattern} already covers ./helpers (including blocked targets); configure the subpath manually. {suggestion}"
+                );
+            }
+        }
+    }
     if let Some(files) = manifest.get("files") {
         let output = project
             .output

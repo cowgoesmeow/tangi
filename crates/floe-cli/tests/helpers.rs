@@ -95,41 +95,7 @@ fn packed_package_resolves_from_isolated_strict_consumer() {
         .output()
         .unwrap());
     fs::write(cwd.join("package.json"), r#"{"type":"module"}"#).unwrap();
-    fs::write(cwd.join("consumer.ts"), r#"
-import { twice, state as getState, load, nickname } from '@acme/users';
-import * as root from '@acme/users';
-import { isOk, isErr, matchResult, isSome, isNone, matchOption, unwrapOr, isTag, matchTag } from '@acme/users/helpers';
-const result: {ok:true,value:number}|{ok:false,error:string} = Math.random() ? {ok:true,value:twice(2)} : {ok:false,error:'bad'};
-const label: string = matchResult(result, {Ok: n => n.toFixed(), Err: e => e.toUpperCase()});
-if (isOk(result)) result.value.toFixed();
-if (isErr(result)) result.error.toUpperCase();
-type State = {__tag:'Ready', user:string}|{__tag:'Pair',_0:number,_1:boolean}|{__tag:'Empty'};
-const state: State = JSON.parse('{"__tag":"Ready","user":"Ada"}');
-const text: string = matchTag(state, {Ready: r => r.user, Pair: p => String(p._0), Empty: () => ''});
-if (isTag(state,'Ready')) state.user.toUpperCase();
-const generated: string = matchResult(load(2), {Ok: n => n.toFixed(), Err: e => e.toUpperCase()});
-const nick: string = unwrapOr(nickname(), 'fallback');
-const generatedTag: string = matchTag(getState(), {Ready: r => r.user, Pair: p => String(p._0), Empty: () => ''});
-if (generated !== '2' || nick !== 'fallback' || generatedTag !== 'Ada') throw Error('generated ABI');
-if (false) {
-  // @ts-expect-error a real generated union requires all handlers
-  matchTag(getState(), {Ready: r => r.user});
-  // @ts-expect-error named variants do not expose positional payloads
-  matchTag(getState(), {Ready: r => r._0, Pair: p => p._0, Empty: () => 0});
-  // @ts-expect-error generated Result error is a string
-  matchResult(load(2), {Ok: n => n, Err: e => e.missing});
-}
-// @ts-expect-error exhaustive handlers required
-matchTag(state, {Ready: r => r.user});
-// @ts-expect-error named variant has no positional field
-matchTag(state, {Ready: r => r._0, Pair: p => p._0, Empty: () => 0});
-for (const value of [false, 0, '']) if (unwrapOr(value, 'fallback') !== value) throw Error('falsy');
-for (const value of [null, undefined]) if (!isNone(value) || isSome(value) || unwrapOr(value, 3) !== 3) throw Error('absence');
-if (matchOption(0, {Some: n => n + 1, None: () => { throw Error('unselected'); }}) !== 1) throw Error('option');
-if (matchResult({ok:true,value:2}, {Ok:n=>n, Err:()=>{throw Error('unselected');}}) !== 2) throw Error('result');
-if ('matchTag' in root) throw Error('root polluted');
-if (text !== 'Ada' || !label) throw Error('consumer');
-"#).unwrap();
+    write_consumer(cwd);
     let tsc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/bin/tsc");
     ok(Command::new("node")
         .current_dir(cwd)
@@ -292,4 +258,136 @@ fn source_named_like_helper_is_rejected_without_replacing_previous_output() {
         old,
         fs::read(root.join("generated/floe-helpers.js")).unwrap()
     );
+}
+
+#[test]
+fn setup_rejects_overlapping_export_patterns_including_blocked_targets() {
+    for (pattern, target) in [
+        ("./*", serde_json::json!("./lib/*.js")),
+        ("./help*", serde_json::Value::Null),
+        ("./*ers", serde_json::json!({"import":"./lib/*.js"})),
+    ] {
+        let dir = package();
+        let path = dir.path().join("package.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        manifest["exports"][pattern] = target;
+        let before = serde_json::to_string(&manifest).unwrap();
+        fs::write(&path, &before).unwrap();
+        for args in [
+            vec!["config", "helpers", "--dry-run"],
+            vec!["config", "helpers"],
+        ] {
+            let output = floe(dir.path(), &args);
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("already covers ./helpers"));
+            assert_eq!(before, fs::read_to_string(&path).unwrap());
+        }
+    }
+    let dir = package();
+    ok(floe(dir.path(), &["config", "helpers"]));
+    let path = dir.path().join("package.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    manifest["exports"]["./*"] = serde_json::Value::Null;
+    fs::write(&path, serde_json::to_string(&manifest).unwrap()).unwrap();
+    ok(floe(dir.path(), &["config", "helpers"]));
+}
+
+#[test]
+fn setup_rejects_url_sensitive_output_paths_without_writing() {
+    for output_dir in ["dist#esm", "dist?esm", "dist%23esm"] {
+        let dir = package();
+        let path = dir.path().join("package.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        manifest["floe"]["outDir"] = serde_json::json!(output_dir);
+        let before = serde_json::to_string(&manifest).unwrap();
+        fs::write(&path, &before).unwrap();
+        let output = floe(dir.path(), &["config", "helpers"]);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("URL-sensitive"));
+        assert_eq!(before, fs::read_to_string(&path).unwrap());
+    }
+}
+
+#[test]
+fn partial_build_cannot_replace_source_owned_helpers_from_another_scope() {
+    for source_dir in ["src", "other"] {
+        let dir = package();
+        let root = dir.path();
+        fs::create_dir_all(root.join(source_dir)).unwrap();
+        let source = format!("{source_dir}/floe-helpers.fl");
+        fs::write(root.join(&source), "export let original = 7\n").unwrap();
+        ok(floe(root, &["build", &source]));
+        let paths = [
+            "floe-helpers.js",
+            "floe-helpers.d.ts",
+            "floe-helpers.js.map",
+            ".floe-manifest.json",
+        ];
+        let before: Vec<_> = paths
+            .iter()
+            .map(|name| fs::read(root.join("generated").join(name)).unwrap())
+            .collect();
+        ok(floe(root, &["config", "helpers"]));
+        let output = floe(root, &["build", "src/index.fl"]);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("helper output collision"));
+        for (name, bytes) in paths.iter().zip(before) {
+            assert_eq!(bytes, fs::read(root.join("generated").join(name)).unwrap());
+        }
+        assert!(!root.join("generated/index.js").exists());
+    }
+}
+
+fn write_consumer(cwd: &Path) {
+    fs::write(cwd.join("consumer.ts"), r#"
+import { twice, state as getState, load, nickname } from '@acme/users';
+import * as root from '@acme/users';
+import { isOk, isErr, matchResult, isSome, isNone, matchOption, unwrapOr, isTag, matchTag } from '@acme/users/helpers';
+const result: {ok:true,value:number}|{ok:false,error:string} = Math.random() ? {ok:true,value:twice(2)} : {ok:false,error:'bad'};
+const label: string = matchResult(result, {Ok: n => n.toFixed(), Err: e => e.toUpperCase()});
+if (isOk(result)) result.value.toFixed();
+if (isErr(result)) result.error.toUpperCase();
+type State = {__tag:'Ready', user:string}|{__tag:'Pair',_0:number,_1:boolean}|{__tag:'Empty'};
+const state: State = JSON.parse('{"__tag":"Ready","user":"Ada"}');
+const text: string = matchTag(state, {Ready: r => r.user, Pair: p => String(p._0), Empty: () => ''});
+if (isTag(state,'Ready')) state.user.toUpperCase();
+const uncertainTag: State['__tag'] = JSON.parse('"Pair"');
+if (!isTag(state, uncertainTag)) {
+  // Both comparisons can be false at runtime: the value must remain a State.
+  const stillState: State = state;
+  const tag: string = stillState.__tag;
+  // @ts-expect-error a union-valued tag must not exclude every variant
+  const impossible: never = state;
+  if (!tag) throw Error('union-valued tag');
+}
+if (!isTag(state, 'Ready')) {
+  // @ts-expect-error a literal tag still narrows its false branch
+  state.user;
+}
+const generated: string = matchResult(load(2), {Ok: n => n.toFixed(), Err: e => e.toUpperCase()});
+const nick: string = unwrapOr(nickname(), 'fallback');
+const generatedTag: string = matchTag(getState(), {Ready: r => r.user, Pair: p => String(p._0), Empty: () => ''});
+if (generated !== '2' || nick !== 'fallback' || generatedTag !== 'Ada') throw Error('generated ABI');
+if (false) {
+  // @ts-expect-error a real generated union requires all handlers
+  matchTag(getState(), {Ready: r => r.user});
+  // @ts-expect-error named variants do not expose positional payloads
+  matchTag(getState(), {Ready: r => r._0, Pair: p => p._0, Empty: () => 0});
+  // @ts-expect-error generated Result error is a string
+  matchResult(load(2), {Ok: n => n, Err: e => e.missing});
+}
+// @ts-expect-error exhaustive handlers required
+matchTag(state, {Ready: r => r.user});
+// @ts-expect-error named variant has no positional field
+matchTag(state, {Ready: r => r._0, Pair: p => p._0, Empty: () => 0});
+for (const value of [false, 0, '']) if (unwrapOr(value, 'fallback') !== value) throw Error('falsy');
+for (const value of [null, undefined]) if (!isNone(value) || isSome(value) || unwrapOr(value, 3) !== 3) throw Error('absence');
+if (matchOption(0, {Some: n => n + 1, None: () => { throw Error('unselected'); }}) !== 1) throw Error('option');
+if (matchResult({ok:true,value:2}, {Ok:n=>n, Err:()=>{throw Error('unselected');}}) !== 2) throw Error('result');
+if ('matchTag' in root) throw Error('root polluted');
+if (text !== 'Ada' || !label) throw Error('consumer');
+"#).unwrap();
 }

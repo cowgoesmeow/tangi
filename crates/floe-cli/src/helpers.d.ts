@@ -6,5 +6,7 @@ export declare function isSome<T>(value: T): value is NonNullable<T>;
 export declare function isNone<T>(value: T): value is Extract<T, null | undefined>;
 export declare function matchOption<T, A, B>(value: T, handlers: { Some: (value: NonNullable<T>) => A; None: () => B }): A | B;
 export declare function unwrapOr<T, F>(value: T, fallback: F): NonNullable<T> | F;
-export declare function isTag<T extends { __tag: string }, K extends T['__tag']>(value: T, tag: K): value is Extract<T, { __tag: K }>;
+type IsUnion<T, Whole = T> = T extends Whole ? [Whole] extends [T] ? false : true : never;
+export declare function isTag<T extends { __tag: string }, K extends T['__tag']>(value: T, tag: K & (true extends IsUnion<K> ? never : unknown)): value is Extract<T, { __tag: K }>;
+export declare function isTag<T extends { __tag: string }>(value: T, tag: T['__tag']): boolean;
 export declare function matchTag<T extends { __tag: string }, R>(value: T, handlers: { [K in T['__tag']]: (variant: Extract<T, { __tag: K }>) => R }): R;

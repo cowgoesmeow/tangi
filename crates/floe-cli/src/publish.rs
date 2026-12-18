@@ -13,6 +13,7 @@ struct Entry {
     // Reconstruct source-relative names for partial builds even after a layout change.
     prefix: PathBuf,
     fingerprint: String,
+    helper: bool,
 }
 
 fn relative(path: &Path, empty: bool) -> Result<()> {
@@ -96,9 +97,17 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
         let path = PathBuf::from(name);
         relative(&path, false)?;
         let entry = value.as_object().context("invalid manifest entry")?;
+        let helper = match entry.get("helper") {
+            None => false,
+            Some(Value::Bool(true)) => true,
+            _ => bail!("invalid manifest helper ownership"),
+        };
+        let metadata_fields = usize::from(helper);
         let prefix = match entry.get("prefix") {
-            None if entry.len() == 2 => PathBuf::new(),
-            Some(Value::String(prefix)) if entry.len() == 3 => PathBuf::from(prefix),
+            None if entry.len() == 2 + metadata_fields => PathBuf::new(),
+            Some(Value::String(prefix)) if entry.len() == 3 + metadata_fields => {
+                PathBuf::from(prefix)
+            }
             _ => bail!("invalid manifest entry"),
         };
         relative(&prefix, true)?;
@@ -138,6 +147,7 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
                 scope,
                 prefix,
                 fingerprint,
+                helper,
             },
         );
     }
@@ -178,6 +188,15 @@ fn prepare_manifest(
     skipped: &[PathBuf],
     prefix: &Path,
 ) -> Result<BTreeMap<PathBuf, Entry>> {
+    // Deployment source modules include a source-map trailer; only the compiler's
+    // complete embedded pair identifies helper emission. Persist that distinction
+    // so a later partial build cannot take over another source scope's outputs.
+    let helpers = artifacts
+        .get(Path::new(crate::helpers::NAMES[0]))
+        .is_some_and(|code| code == include_str!("helpers.js"))
+        && artifacts
+            .get(Path::new(crate::helpers::NAMES[1]))
+            .is_some_and(|code| code == include_str!("helpers.d.ts"));
     for path in artifacts.keys() {
         relative(path, false)?;
         let target = root.join(path);
@@ -185,6 +204,17 @@ fn prepare_manifest(
         if target.exists() && !old.contains_key(path) {
             bail!(
                 "output would overwrite a non-owned file: {}",
+                path.display()
+            );
+        }
+        if helpers
+            && crate::helpers::NAMES
+                .iter()
+                .any(|name| path == Path::new(name))
+            && old.get(path).is_some_and(|entry| !entry.helper)
+        {
+            bail!(
+                "helper output collision with source-owned output: {}",
                 path.display()
             );
         }
@@ -219,6 +249,10 @@ fn prepare_manifest(
                 scope: scope.to_path_buf(),
                 prefix: prefix.to_owned(),
                 fingerprint: fingerprint(content.as_bytes()),
+                helper: helpers
+                    && crate::helpers::NAMES
+                        .iter()
+                        .any(|name| path == Path::new(name)),
             },
         );
     }
@@ -232,10 +266,12 @@ fn encode_manifest(next: &BTreeMap<PathBuf, Entry>) -> Result<Vec<u8>> {
     let mut files = serde_json::Map::new();
     for (path, entry) in next {
         let name = path.to_str().context("non-UTF8 output path")?;
-        files.insert(
-            name.to_owned(),
-            json!({"scope":entry.scope,"prefix":entry.prefix,"fingerprint":entry.fingerprint}),
-        );
+        let mut metadata =
+            json!({"scope":entry.scope,"prefix":entry.prefix,"fingerprint":entry.fingerprint});
+        if entry.helper {
+            metadata["helper"] = json!(true);
+        }
+        files.insert(name.to_owned(), metadata);
     }
     Ok(serde_json::to_vec_pretty(
         &json!({"version": 1, "files": files}),
