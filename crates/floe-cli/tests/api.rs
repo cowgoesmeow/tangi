@@ -403,3 +403,157 @@ fn api_normalizes_overlay_separators_and_rejects_bad_config() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("jsx"));
 }
+
+#[test]
+fn api_generic_callable_contracts_ignore_declaration_syntax() {
+    let dir = package();
+    let root = dir.path();
+    let function = "export function identity<T>(value: T): T { return value; }\n";
+    let arrow = "export const identity = <T>(value: T): T => value;\n";
+    let default_function = "export default function<T>(value: T): T { return value; }\n";
+    let default_arrow = "export default <T>(value: T): T => value;\n";
+    for (before, after) in [
+        (function, arrow),
+        (arrow, function),
+        (default_function, default_arrow),
+        (default_arrow, default_function),
+    ] {
+        fs::write(root.join("index.ts"), before).unwrap();
+        ok(root, &["api", "snapshot"]);
+        fs::write(root.join("index.ts"), after).unwrap();
+        ok(root, &["api", "check"]);
+    }
+    rejects_change(
+        root,
+        "export const identity = <T = string>(value?: T): T | undefined => value;\n",
+        "export function identity<T>(value?: T): T | undefined { return value; }\n",
+        "generic parameter contract",
+    );
+    // Namespace values use the same callable signature comparison.
+    fs::write(
+        root.join("index.ts"),
+        "export namespace Values { export function identity<T>(value: T): T { return value; } }\n",
+    )
+    .unwrap();
+    ok(root, &["api", "snapshot"]);
+    fs::write(
+        root.join("index.ts"),
+        "export namespace Values { export const identity = <T>(value: T): T => value; }\n",
+    )
+    .unwrap();
+    ok(root, &["api", "check"]);
+}
+
+#[test]
+fn api_type_only_function_exports_keep_their_type_query_contract() {
+    let dir = package();
+    let root = dir.path();
+    fs::write(
+        root.join("make.ts"),
+        "export function make(): string { return ''; }\n",
+    )
+    .unwrap();
+    rejects_change(
+        root,
+        "export type { make } from './make.js';\n",
+        "export {};\n",
+        "export is not compatible",
+    );
+    fs::write(
+        root.join("index.ts"),
+        "export type { make } from './make.js';\n",
+    )
+    .unwrap();
+    ok(root, &["api", "snapshot"]);
+    ok(root, &["api", "check"]);
+    fs::write(
+        root.join("make.ts"),
+        "export function make(): number { return 1; }\n",
+    )
+    .unwrap();
+    let output = run(root, &["api", "check"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("value is not compatible"));
+}
+
+#[test]
+fn api_ignores_declaration_maps_in_both_generated_and_saved_snapshots() {
+    let dir = package();
+    let root = dir.path();
+    fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"declarationMap":true}}"#,
+    )
+    .unwrap();
+    fs::write(root.join("index.ts"), "export const value = 1;\n").unwrap();
+    ok(root, &["api", "snapshot"]);
+    ok(root, &["api", "check"]);
+    let mut snapshot: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("floe-api.json")).unwrap()).unwrap();
+    assert!(
+        snapshot["files"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .all(|p| !p.ends_with(".map"))
+    );
+    snapshot["files"]["index.d.ts.map"] =
+        serde_json::json!(r#"{"version":3,"sources":["index.ts"]}"#);
+    fs::write(
+        root.join("floe-api.json"),
+        serde_json::to_vec(&snapshot).unwrap(),
+    )
+    .unwrap();
+    ok(root, &["api", "check"]);
+}
+
+#[test]
+fn api_freezes_commonjs_import_equals_aliases() {
+    let dir = package();
+    let root = dir.path();
+    fs::write(
+        root.join("package.json"),
+        r#"{"type":"commonjs","exports":{".":"./index.ts"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("tsconfig.json"),
+        r##"{"compilerOptions":{"paths":{"#model":["./model.ts"]}}}"##,
+    )
+    .unwrap();
+    fs::write(
+        root.join("model.ts"),
+        "export interface Model { value: string }\n",
+    )
+    .unwrap();
+    fs::write(root.join("index.ts"), "import Model = require('#model'); export function read(): Model.Model { return { value: '' }; }\n").unwrap();
+    ok(root, &["api", "snapshot"]);
+    ok(root, &["api", "check"]);
+    fs::write(
+        root.join("model.ts"),
+        "export interface Model { value: number }\n",
+    )
+    .unwrap();
+    fs::write(root.join("index.ts"), "import Model = require('#model'); export function read(): Model.Model { return { value: 1 }; }\n").unwrap();
+    let output = run(root, &["api", "check"]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("value: string") && stderr.contains("value: number"),
+        "{stderr}"
+    );
+    // A baseline whose local alias escaped normalization must never resolve to candidate source.
+    let mut snapshot: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("floe-api.json")).unwrap()).unwrap();
+    snapshot["files"]["index.d.ts"] = serde_json::json!(
+        "import Model = require('#model'); export declare function read(): Model.Model;"
+    );
+    fs::write(
+        root.join("floe-api.json"),
+        serde_json::to_vec(&snapshot).unwrap(),
+    )
+    .unwrap();
+    let output = run(root, &["api", "check"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("escapes declaration snapshot"));
+}

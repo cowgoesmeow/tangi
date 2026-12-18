@@ -1576,6 +1576,16 @@ fn collect_member_accesses_expr(
         ExprKind::Arrow { body, .. } => {
             collect_member_accesses_expr(body, imported_names, accesses);
         }
+        ExprKind::If {
+            branches,
+            otherwise,
+        } => {
+            for branch in branches {
+                collect_member_accesses_expr(&branch.condition, imported_names, accesses);
+                collect_member_accesses_expr(&branch.body, imported_names, accesses);
+            }
+            collect_member_accesses_expr(otherwise, imported_names, accesses);
+        }
         ExprKind::Match { subject, arms } => {
             collect_member_accesses_expr(subject, imported_names, accesses);
             for arm in arms {

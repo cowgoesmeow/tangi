@@ -42,7 +42,7 @@ lua require('floe').setup({})
 
 The plugin lives under `editors/neovim/` inside the main Floe repository, so the plugin-manager specs above pin `rtp` / `dir` to that subdirectory.
 
-`setup({})` replaces all of the manual steps that were previously required (filetype registration, LSP autocmd, tree-sitter parser configuration, query files, `:TSInstall`).
+`setup({})` registers filetypes, LSP and parser configuration. Parser installation and upgrades are explicit.
 
 ## Configuration
 
@@ -52,7 +52,6 @@ All options are optional:
 require("floe").setup({
   cmd = { "floe", "lsp" },              -- command that starts the LSP
   root_markers = { "floe.config.fl", "floe.jsonc", "package.json", "bun.lock", "bun.lockb", ".git" },
-  auto_install_parser = true,            -- run :TSInstall floe on first .fl open
   on_attach = nil,                       -- function(client, bufnr) for keymaps
   capabilities = nil,                    -- override LSP capabilities (e.g. nvim-cmp)
 })
@@ -92,7 +91,7 @@ require("floe").setup({
 
 ### nvim-treesitter master branch (legacy)
 
-`:TSInstall floe` — floe.nvim registers the parser config and, when `auto_install_parser = true`, runs the installer on first open.
+`:TSInstall floe` builds the registered parser. Installation is never automatic.
 
 ### nvim-treesitter main branch (v1.x — current LazyVim default)
 
@@ -105,9 +104,17 @@ cc -shared -fPIC -I src -o ~/.local/share/nvim/site/parser/floe.so src/parser.c
 
 floe.nvim detects the parser on the runtime path and attaches tree-sitter highlighting via `vim.treesitter.start` — no further configuration required.
 
+Run `:FloeUpdateParser` to compile the grammar shipped beside the plugin with `cc` and atomically install it under Neovim's data directory (`site/parser/floe.so`). This requires the source checkout and a C compiler; Windows users should build a shared parser DLL manually. Restart Neovim afterward: replacing a file cannot replace an already loaded grammar. No user configuration is edited.
+
+The update validates the compiled grammar and keyword captures in a fresh Neovim subprocess before replacing an existing parser. Unsupported ABI or validation failures leave the installed file unchanged. A parser earlier on `runtimepath` blocks the update with its path: remove that shadowing file or reorder the runtime path before retrying.
+
 ## Health check
 
-Run `:checkhealth floe` to verify your setup. It reports the status of the `floe` binary, filetype registration, highlight queries on the runtime path, and the tree-sitter parser.
+Run `:checkhealth floe` in the actual editor session. It compares exact CLI, plugin and running LSP versions and exercises the loaded parser and highlight queries on `use`, `collect`, `typealias`, `opaque` and `assert`. A stale parser or query fails the keyword-capture check. Parser release version is reported as **unknown** (tree-sitter does not expose it); ABI and verified syntax compatibility are reported separately. Missing components are **absent**, missing version metadata is **unknown**, and mismatches are **stale**.
+
+`floe doctor --editors` works without a project and probes a clean Neovim runtime without loading user configuration. Config-managed plugins may not be visible there, and another editor process's LSP version is unknown; use the in-session health check for authoritative loaded state. Neither command installs anything. After updating the CLI/plugin, explicitly rebuild the parser and restart both Neovim and the LSP.
+
+If the clean probe can load a parser but cannot see the plugin's highlight queries, syntax compatibility is **unknown**, not stale. Configure the plugin in your editor and use its in-session health check.
 ## Format on save
 
 

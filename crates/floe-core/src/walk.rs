@@ -108,6 +108,16 @@ pub fn walk_expr_children_mut<T>(expr: &mut Expr<T>, f: &mut impl FnMut(&mut Exp
             walk_expr_mut(index, f);
         }
         ExprKind::Arrow { body, .. } => walk_expr_mut(body, f),
+        ExprKind::If {
+            branches,
+            otherwise,
+        } => {
+            for branch in branches {
+                walk_expr_mut(&mut branch.condition, f);
+                walk_expr_mut(&mut branch.body, f);
+            }
+            walk_expr_mut(otherwise, f);
+        }
         ExprKind::Match { subject, arms } => {
             walk_expr_mut(subject, f);
             for arm in arms {
@@ -219,6 +229,16 @@ pub fn walk_expr_children<'a, T>(expr: &'a Expr<T>, f: &mut impl FnMut(&'a Expr<
             walk_expr(index, f);
         }
         ExprKind::Arrow { body, .. } => walk_expr(body, f),
+        ExprKind::If {
+            branches,
+            otherwise,
+        } => {
+            for branch in branches {
+                walk_expr(&branch.condition, f);
+                walk_expr(&branch.body, f);
+            }
+            walk_expr(otherwise, f);
+        }
         ExprKind::Match { subject, arms } => {
             walk_expr(subject, f);
             for arm in arms {

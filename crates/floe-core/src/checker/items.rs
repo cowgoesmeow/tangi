@@ -1118,6 +1118,15 @@ impl Checker {
                     }
                 })
             }
+            ExprKind::If {
+                branches,
+                otherwise,
+            } => {
+                branches
+                    .iter()
+                    .all(|branch| self.body_has_return(&branch.body))
+                    && self.body_has_return(otherwise)
+            }
             ExprKind::Match { arms, .. } => {
                 !arms.is_empty() && arms.iter().all(|arm| self.body_has_return(&arm.body))
             }

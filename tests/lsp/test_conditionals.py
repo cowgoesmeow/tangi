@@ -15,11 +15,12 @@ from .conftest import (
 
 SOURCE = """\
 let ready = true
+let laterFlag = false
 let fallback = "waiting"
 let label = if ready {
     let local = "ready"
     local
-} else if false {
+} else if laterFlag {
     let local = "later"
     local
 } else {
@@ -37,6 +38,7 @@ def test_conditional_types_and_branch_navigation(lsp):
         assert text is not None and "string" in text, text
     for target, occurrence, declaration in [
         ("ready", 1, 0),
+        ("laterFlag", 1, 0),
         ("local", 1, 0),
         ("local", 3, 2),
         ("fallback", 1, 0),
@@ -54,7 +56,7 @@ def test_conditional_types_and_branch_navigation(lsp):
             for location in locations
         ), locations
         text = hover_text(lsp.hover(URI, *at(SOURCE, target, nth=occurrence)))
-        expected = "boolean" if target == "ready" else "string"
+        expected = "boolean" if target in {"ready", "laterFlag"} else "string"
         assert text is not None and expected in text, text
 
 
@@ -76,6 +78,8 @@ def test_conditional_keyword_completion_during_edit(lsp, source, keyword):
     [
         ('let result = if 42 { "yes" } else { "no" }\n', "42"),
         ('let result = if true { 1 } else { "no" }\n', '"no"'),
+        ('let result = if true { 1 } else if 42 { 2 } else { 3 }\n', "42"),
+        ('let result = if true { 1 } else if false { 2 } else { "bad" }\n', '"bad"'),
         ('else { "no" }\n', "else"),
     ],
 )
@@ -89,6 +93,13 @@ def test_conditional_diagnostics_use_source_ranges(lsp, source, offending):
         and error["range"]["end"]["character"] >= character
         for error in result.errors
     ), result.errors
+
+
+def test_conditional_branch_diagnostic_is_not_a_match_error(lsp):
+    source = 'let result = if true { 1 } else if false { 2 } else { "bad" }\n'
+    result = open_doc(lsp, URI, source)
+    assert any("if branches" in error["message"] for error in result.errors), result.errors
+    assert all("match arms" not in error["message"] for error in result.errors), result.errors
 
 
 def test_conditional_requires_final_else(lsp):

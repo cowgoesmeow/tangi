@@ -65,7 +65,7 @@ function run(q) {
       return [k, p.endsWith('.fl') ? (overlays[p + '.tsx'] === undefined ? p + '.ts' : p + '.tsx') : p];
     }));
     const outDir = join(root, '__floe_api_emit__');
-    const opts = { ...options, noEmit: false, outDir, declarationDir: outDir };
+    const opts = { ...options, noEmit: false, declarationMap: false, outDir, declarationDir: outDir };
     const host = ts.createCompilerHost(opts);
     const originalRead = host.readFile.bind(host), originalExists = host.fileExists.bind(host);
     host.readFile = p => overlays[normalize(p)] === undefined ? originalRead(p) : overlays[normalize(p)];
@@ -81,6 +81,7 @@ function run(q) {
         const parent = node.parent;
         const request = ts.isStringLiteral(node) && parent &&
           ((ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) && parent.moduleSpecifier === node ||
+           ts.isExternalModuleReference(parent) ||
            ts.isLiteralTypeNode(parent) && parent.parent && ts.isImportTypeNode(parent.parent));
         if (request) {
           const resolved = ts.resolveModuleName(node.text.endsWith('.fl') ? node.text + '.js' : node.text, sf.fileName, opts, host).resolvedModule;
@@ -96,7 +97,7 @@ function run(q) {
       return ts.visitNode(sf, visit);
     };
     const files = {};
-    host.writeFile = (p,text) => { files[relative(opts.outDir,p)] = text; };
+    host.writeFile = (p,text) => { if (/\.d\.[cm]?ts$/.test(p)) files[relative(opts.outDir,p)] = text; };
     const program = ts.createProgram(Object.values(names), opts, host);
     for (const sf of program.getSourceFiles()) if (local(sf.fileName) && !dependency(sf.fileName)) rejectAugmentation(sf);
     fail(ts.getPreEmitDiagnostics(program));
@@ -120,40 +121,56 @@ function run(q) {
   if (q.action !== 'check') throw Error('Unknown API action');
   const virtual = {}, roots = [], contracts = new Map(), helpers = new Set();
   const scopeName = node => {
-    const names = [node.name.text];
+    const names = [node.name?.text || 'default'];
     for (let p = node.parent; p; p = p.parent) if (ts.isModuleDeclaration(p)) names.unshift(p.name.text);
     return names.join('.');
   };
   const contractKey = node => normalize(node.getSourceFile().fileName) + ':' + scopeName(node);
-  function withGenericContracts(filename, text) {
-    const sf = ts.createSourceFile(filename, text, ts.ScriptTarget.Latest, true);
+  function withGenericContracts(sf, sourceChecker) {
+    const filename = normalize(sf.fileName);
+    let text = sf.text;
     rejectAugmentation(sf);
     const insertions = [];
+    const printer = ts.createPrinter();
     let prefix = '__floe_api_generic_';
     while (text.includes(prefix)) prefix += '_';
     const visit = node => {
-      if ((ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node) ||
-           ts.isClassDeclaration(node) || ts.isFunctionDeclaration(node)) && node.name && node.typeParameters?.length) {
-        const parameters = node.typeParameters;
+      const declarationType = ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node) || ts.isClassDeclaration(node);
+      const callableDeclaration = ts.isFunctionDeclaration(node) || ts.isVariableDeclaration(node);
+      const symbol = callableDeclaration ? (node.name && ts.isIdentifier(node.name) ?
+        sourceChecker.getSymbolAtLocation(node.name) : node.symbol) : undefined;
+      const signatures = symbol ? sourceChecker.getSignaturesOfType(
+        sourceChecker.getTypeOfSymbolAtLocation(symbol,node), ts.SignatureKind.Call) : [];
+      const groups = declarationType && node.typeParameters?.length ? [{ parameters: node.typeParameters, shape: true }] : [];
+      for (const signature of signatures) {
+        if (!signature.getTypeParameters()?.length) continue;
+        const declaration = sourceChecker.signatureToSignatureDeclaration(signature, ts.SyntaxKind.FunctionType, node,
+          ts.NodeBuilderFlags.NoTruncation | ts.NodeBuilderFlags.UseFullyQualifiedType);
+        groups.push({ parameters: declaration.typeParameters, shape: false });
+      }
+      for (const { parameters, shape } of groups) {
         const required = parameters.filter(p => !p.default).length;
         const name = prefix + helpers.size;
         helpers.add(name);
-        const print = n => n.getText(sf);
+        const print = n => printer.printNode(ts.EmitHint.Unspecified,n,sf);
         const list = parameters.map(p => p.name.text + (p.constraint ? ' extends ' + print(p.constraint) : '') +
           (p.default ? ' = ' + print(p.default) : '')).join(', ');
         const args = parameters.map(p => p.name.text + (p.default ? '?' : '')).join(', ');
         const defaults = '{' + parameters.flatMap((p,i) => p.default ? [`${i}?: ${print(p.default)}`] : []).join('; ') + '}';
         const helper = `\ntype ${name} = <${list}>(args: [${args}], defaults: ${defaults}) => ${defaults};\n`;
-        if (!ts.isFunctionDeclaration(node)) {
+        let insertion = node;
+        while (insertion.parent && !ts.isSourceFile(insertion.parent) && !ts.isModuleBlock(insertion.parent)) insertion = insertion.parent;
+        if (shape) {
           const shape = name + '_shape';
           helpers.add(shape);
-          const instance = node.name.text + '<' + parameters.map(p => p.name.text).join(', ') + '>';
-          insertions.push({ pos: node.end, text: `\ntype ${shape} = <${list}>(value: ${instance}) => ${instance};\n` });
+          const target = node.name?.text || `import(${JSON.stringify('./' + path.basename(filename).replace(/\.d\.([cm]?)ts$/, '.$1js'))}).default`;
+          const instance = target + '<' + parameters.map(p => p.name.text).join(', ') + '>';
+          insertions.push({ pos: insertion.end, text: `\ntype ${shape} = <${list}>(value: ${instance}) => ${instance};\n` });
         }
-        insertions.push({ pos: node.end, text: helper });
+        insertions.push({ pos: insertion.end, text: helper });
         const key = contractKey(node);
         const group = contracts.get(key) || [];
-        group.push({ name, file: filename, shape: ts.isFunctionDeclaration(node) ? undefined : name + '_shape', required, arity: parameters.length });
+        group.push({ name, file: filename, shape: shape ? name + '_shape' : undefined, required, arity: parameters.length });
         contracts.set(key, group);
       }
       ts.forEachChild(node, visit);
@@ -166,7 +183,10 @@ function run(q) {
     if (snapshot.version !== 1 || !snapshot.entries || !snapshot.files) throw Error('Invalid API snapshot');
     for (const [p,text] of Object.entries(snapshot.files)) {
       if (path.isAbsolute(p) || p.split(/[\\/]/).includes('..') || typeof text !== 'string') throw Error('Invalid snapshot declaration path');
-      const absolute = join(root, '__floe_api_' + side, p); virtual[absolute] = withGenericContracts(absolute, text); roots.push(absolute);
+      if (!/\.d\.[cm]?ts$/.test(p)) continue;
+      const absolute = join(root, '__floe_api_' + side, p);
+      rejectAugmentation(ts.createSourceFile(absolute,text,ts.ScriptTarget.Latest,true));
+      virtual[absolute] = text; roots.push(absolute);
     }
   }
   const host = ts.createCompilerHost(options);
@@ -174,8 +194,19 @@ function run(q) {
   host.readFile = p => virtual[normalize(p)] === undefined ? read(p) : virtual[normalize(p)];
   host.fileExists = p => virtual[normalize(p)] !== undefined || exists(p);
   host.directoryExists = p => Object.keys(virtual).some(f => f.startsWith(normalize(p) + '/')) || dir(p);
-  host.resolveModuleNames = (names, containingFile) => names.map(name =>
-    ts.resolveModuleName(name.endsWith('.fl') ? name + '.js' : name, containingFile, options, host).resolvedModule);
+  host.resolveModuleNames = (names, containingFile) => names.map(name => {
+    const resolved = ts.resolveModuleName(name.endsWith('.fl') ? name + '.js' : name, containingFile, options, host).resolvedModule;
+    if (resolved && !resolved.isExternalLibraryImport && !dependency(resolved.resolvedFileName) &&
+        virtual[normalize(resolved.resolvedFileName)] === undefined) {
+      throw Error('Package-local API reference escapes declaration snapshot: ' + name);
+    }
+    return resolved;
+  });
+  const sourceProgram = ts.createProgram(roots, options, host); fail(ts.getPreEmitDiagnostics(sourceProgram));
+  const sourceChecker = sourceProgram.getTypeChecker();
+  for (const sf of sourceProgram.getSourceFiles()) if (virtual[normalize(sf.fileName)] !== undefined) {
+    virtual[normalize(sf.fileName)] = withGenericContracts(sf,sourceChecker);
+  }
   const program = ts.createProgram(roots, options, host); fail(ts.getPreEmitDiagnostics(program));
   const checker = program.getTypeChecker(), changes = [], helperTypes = new Map();
   for (const sf of program.getSourceFiles()) if (virtual[normalize(sf.fileName)] !== undefined) {
@@ -201,8 +232,24 @@ function run(q) {
   }
   const format = type => checker.typeToString(type,undefined,ts.TypeFormatFlags.NoTruncation | ts.TypeFormatFlags.InTypeAlias);
   const describe = symbol => (symbol.declarations || []).map(d => d.getText()).join('\n');
+  function detail(type, seen = new Set()) {
+    const name = format(type);
+    if (seen.has(type)) return name;
+    seen.add(type);
+    const declarations = (type.aliasSymbol || type.symbol)?.declarations || [];
+    const ownType = declarations.some(d => virtual[normalize(d.getSourceFile().fileName)] !== undefined);
+    if (!ownType) return name;
+    const signatures = checker.getSignaturesOfType(type,ts.SignatureKind.Call);
+    if (signatures.length) return name + signatures.map(signature =>
+      '\n    returns: ' + detail(checker.getReturnTypeOfSignature(signature),seen) +
+      signature.parameters.map(parameter => '\n    input ' + parameter.name + ': ' +
+        detail(checker.getTypeOfSymbolAtLocation(parameter,parameter.valueDeclaration || parameter.declarations[0]),seen)).join('')).join('');
+    const properties = checker.getPropertiesOfType(type);
+    return properties.length ? name + ' { ' + properties.map(property => property.name + ': ' +
+      detail(checker.getTypeOfSymbolAtLocation(property,property.valueDeclaration || property.declarations?.[0] || declarations[0]),seen)).join('; ') + ' }' : name;
+  }
   const symbolContracts = symbol => (symbol.declarations || []).flatMap(node => {
-    if (!node.name || !node.typeParameters?.length) return [];
+    if (!node.name && !ts.isFunctionDeclaration(node) && !ts.isClassDeclaration(node)) return [];
     return contracts.get(contractKey(node)) || [];
   });
   function genericCompatible(old, next) {
@@ -223,20 +270,22 @@ function run(q) {
       const nextExport = after.get(name), old = oldExport.symbol, next = nextExport?.symbol;
       const label = prefix + name;
       const report = (reason, a, b) => changes.push({ path:key, export:label, before:a, after:b, reason });
+      if (!next) report('export is not compatible',describe(old),'<removed>');
       if (next && !genericCompatible(old,next)) report('generic parameter contract is not compatible',describe(old),describe(next));
       for (const kind of ['value','type']) {
         const flag = kind === 'value' ? ts.SymbolFlags.Value : ts.SymbolFlags.Type;
-        if (!(old.flags & flag) || kind === 'value' && oldExport.typeOnly) continue;
+        if (!(old.flags & flag)) continue;
         const get = s => kind === 'value' ? checker.getTypeOfSymbolAtLocation(s,s.valueDeclaration || s.declarations[0]) :
           genericShape(s) || checker.getDeclaredTypeOfSymbol(s);
-        const a = get(old), b = next && next.flags & flag && !(kind === 'value' && nextExport.typeOnly) ? get(next) : undefined;
+        const a = get(old), b = next && next.flags & flag &&
+          !(kind === 'value' && !oldExport.typeOnly && nextExport.typeOnly) ? get(next) : undefined;
         // The generic shape is already invariant: its body appears in both
         // parameter and return positions. Only its constraints are directional.
         const invariantProbe = kind === 'type' && genericShape(old) && next && genericShape(next);
         const compatible = b && checker.isTypeAssignableTo(b,a) &&
           (kind === 'value' || invariantProbe || checker.isTypeAssignableTo(a,b));
         if (!compatible) {
-          let left = format(a), right = b ? format(b) : '<removed>';
+          let left = detail(a), right = b ? detail(b) : '<removed>';
           if (left === right) { left = describe(old); right = describe(next); }
           report(kind + ' is not compatible',left,right);
         }

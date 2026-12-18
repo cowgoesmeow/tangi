@@ -326,9 +326,11 @@ let label = if age < 13 {
 
 Conditions must be `boolean`. Branches require braces and a final `else`.
 Each branch returns its last expression; results must be compatible under the
-same rules as `match`. Conditions are evaluated once, only the selected branch
-runs, and branch-local bindings do not escape. Use `if` for boolean choices and
-`match` for patterns and exhaustive multi-way choices.
+same rules as `match`. Conditions run once in source order, stopping at the first
+true condition; later conditions and unselected bodies (including async work)
+do not run. Branch-local bindings do not escape, and `else { if ... }` keeps a
+separate block scope. Branch type errors identify `if branches`. Use `if` for
+boolean choices and `match` for patterns and exhaustive multi-way choices.
 
 ## Match Expressions
 
@@ -1144,6 +1146,33 @@ fields; named environments merge by name. Switching inherited `runtime`/`environ
 shapes conflicts. Cycles are errors. No config means unchanged legacy behavior.
 This is not a guarantee of transitive import-chain or bundle safety.
 
+## Generated TypeScript interop helpers
+
+Opt in with package.json `"floe":{"emit":"js","outDir":"dist","emitHelpers":true}`.
+Build/watch emit tree-shakeable ESM `dist/floe-helpers.js` and matching `.d.ts`;
+default false, TS-only and no-write modes unchanged. No installed helper package,
+implicit app imports or main-entry helper exports. Ownership/cache protect collisions,
+preserve previous output on failure and remove only owned helpers after opt-out.
+`floe config helpers --dry-run` previews; `floe config helpers` enables JS helpers
+and adds `exports["./helpers"]={"types":"./dist/floe-helpers.d.ts","import":"./dist/floe-helpers.js"}`
+using configured outDir. Existing root/condition order/subpaths/files stay intact.
+Legacy exports, occupied paths and uncertain files rules require a manual edit.
+Build/watch never edit package.json. Include output in files; pack both artifacts.
+Doctor warns about missing/stale mappings after opt-out or outDir changes.
+
+Replace one TS function with Floe, then keep the existing strict TS callers:
+`import { loadUser } from "@acme/users";`
+`import { matchResult, unwrapOr } from "@acme/users/helpers";`
+`const name = matchResult(await loadUser(id), {Ok: u => unwrapOr(u.nickname, u.name), Err: e => describeError(e)});`
+Apps can import `./dist/floe-helpers.js` directly without package exports/setup.
+Result: isOk/isErr narrow; matchResult infers value/error handlers using ok.
+Option: isSome/isNone/matchOption(value,{Some,None})/unwrapOr treat null and undefined
+as absent, preserving false, 0 and "". Settable stays distinct: check null and
+undefined explicitly instead of applying Option helpers.
+Tagged unions: isTag(value,tag); exhaustive matchTag(value,{Variant: v => ...})
+passes the narrowed variant itself, supporting named/positional/empty layouts.
+New variants require new handlers at typecheck time. No arbitrary-JSON validation.
+
 ## CLI Commands
 
 Pin the fork CLI with `mise use github:cowgoesmeow/floe-releases@0.6.0-privfloe.1` (published example). Verify with `mise exec -- floe --version`. Use Linux x64/ARM64 glibc or Windows x64.
@@ -1153,6 +1182,8 @@ Editor quick fixes can import indexed names, remove unused imports, correct prim
 
 ```bash
 floe doctor                  # read-only roots, workspace membership, integration hints and import checks
+floe doctor --package        # after JS build: pack without hooks, verify ESM exports and strict TS declarations in isolation (Bun, tar, Node 22+, local TypeScript)
+floe doctor --editors        # clean Neovim compatibility probe; no project/config changes
 # Omit the path for build/check/watch/check --watch/test: nearest package.json > tsconfig directory > cwd.
 # package.json: "floe": {"source":"lib","outDir":"generated","emit":"js"}; all optional.
 # Source: explicit path > floe.source > local tsconfig rootDir > src > package root. Skip nested packages by default.
@@ -1242,3 +1273,6 @@ Mappings do not bypass runtime checks. Shared declarations must agree across tar
 15. **Call argument rules** — positional must precede named; named may be in any order (reordered at compile time); every required param must be covered; no slot can be covered twice; defaulted params must be passed by name, not positionally
 16. **No array destructure in `let`** — `[a, b]` is a parse error in a `let` binding because it would lie about runtime length on arrays and hide the shape on tuples. Tuples: `let (a, b) = pair`. Arrays: `Array.at(arr, i)` (returns `Option<T>`) or `match arr { [a, b, ..] -> ..., _ -> ... }`. `useState(0)` returns a tuple, so `let (count, setCount) = useState(0)`
 17. **`__` is Floe's fingerprint in emitted TypeScript** — tagged-union discriminators compile to `__tag`, for-block methods mangle to `Type__method`. User records are free to use a plain `tag` field without colliding
+
+Neovim synchronization: run `:checkhealth floe` in the live session to compare CLI, plugin and initialized LSP versions and exercise actual loaded parser keyword captures. Statuses distinguish absent, stale and unknown. Parser release versions are unknown; ABI and syntax compatibility are checked separately. `floe doctor --editors` uses a clean runtime, so config-managed plugins and another process's LSP may be unknown. Run `:FloeUpdateParser` explicitly to compile/install the sibling grammar using cc, then restart Neovim and the LSP. Opening files never installs parsers or edits user config.
+Parser updates validate ABI and keyword captures in a fresh Neovim process before replacement and preserve the installed file on failure. Shadowing runtime parsers block the update with the conflicting path. If the clean doctor probe cannot see highlight queries, parser compatibility is unknown, not stale.

@@ -587,6 +587,16 @@ fn collect_expr(expr: &TypedExpr, symbols: &mut Vec<Symbol>) {
             }
             collect_expr(body, symbols);
         }
+        ExprKind::If {
+            branches,
+            otherwise,
+        } => {
+            for branch in branches {
+                collect_expr(&branch.condition, symbols);
+                collect_expr(&branch.body, symbols);
+            }
+            collect_expr(otherwise, symbols);
+        }
         ExprKind::Match { subject, arms } => {
             collect_expr(subject, symbols);
             for arm in arms {
@@ -984,5 +994,38 @@ fn variant_shape_from_decl<T>(fields: &[VariantField<T>]) -> VariantShapeHint {
         VariantShapeHint::Named(names)
     } else {
         VariantShapeHint::Positional(fields.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SymbolIndex;
+    use floe_core::checker::{self, Checker};
+    use floe_core::diagnostic::Severity;
+    use floe_core::parser::Parser;
+
+    #[test]
+    fn conditional_branch_bindings_remain_available_to_editor_queries() {
+        let source = "let choice = if true { let first = 1\nfirst } else if false { let middle = 2\nmiddle } else { let last = 3\nlast }";
+        let program = Parser::new(source)
+            .parse_program()
+            .expect("conditional parses");
+        let (diagnostics, types, invalid, shadowed) = Checker::new().check_full(&program);
+        assert!(
+            diagnostics.iter().all(|d| d.severity != Severity::Error),
+            "{diagnostics:?}"
+        );
+        let typed =
+            checker::lower_to_typed(program, &types, &invalid, &shadowed, &Default::default());
+        let index = SymbolIndex::build(&typed, &Default::default(), &Default::default());
+        for name in ["first", "middle", "last"] {
+            let symbols = index.find_by_name(name);
+            assert_eq!(symbols.len(), 1, "{name}");
+            let symbol = symbols[0];
+            assert!(
+                source[symbol.start..symbol.end].contains(name),
+                "{symbol:?}"
+            );
+        }
     }
 }

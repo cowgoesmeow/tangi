@@ -29,11 +29,14 @@ impl Receipt {
             return None;
         }
         let mut key = DefaultHasher::new();
+        let helpers =
+            project.emit == Emit::Js && crate::helpers::enabled(project.manifest.as_ref()).ok()?;
         (
             &project.source,
             &project.output,
             &project.prefix,
             project.emit == Emit::Js,
+            helpers,
         )
             .hash(&mut key);
         let path = project
@@ -62,6 +65,9 @@ impl Receipt {
             outputs.extend(extensions.iter().map(|ext| relative.with_extension(ext)));
             file.hash(&mut key);
             input.code.hash(&mut key);
+        }
+        if helpers {
+            outputs.extend(crate::helpers::NAMES.map(PathBuf::from));
         }
         for dir in dirs {
             if floe_core::environment::Config::load(&dir).ok()?.is_some()

@@ -1,0 +1,150 @@
+// Executed inside a temporary consumer with the tarball extracted to package/.
+import * as fs from 'node:fs';
+import { createRequire, isBuiltin } from 'node:module';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const [, , root, output] = process.argv;
+const producer = createRequire(join(root, 'package.json'));
+const pkg = JSON.parse(fs.readFileSync('package/package.json', 'utf8'));
+
+function destination(name) {
+  if (typeof name !== 'string' || !/^(?:@[\w~-][\w.~-]*\/)?[\w~-][\w.~-]*$/.test(name)) {
+    throw new Error(`Invalid package name: ${name}`);
+  }
+  const path = resolve('node_modules', name);
+  fs.mkdirSync(dirname(path), { recursive: true });
+  return path;
+}
+
+// Only expose dependencies a consumer can have. Linking the producer's entire
+// node_modules would make dev-only imports and workspace leaks look legitimate.
+function install() {
+  const library = destination(pkg.name);
+  fs.renameSync('package', library);
+  const deps = { ...pkg.dependencies, ...pkg.peerDependencies, ...pkg.optionalDependencies };
+  for (const name of Object.keys(deps)) {
+    const target = destination(name);
+    const source = producer.resolve.paths(name)?.map(dir => join(dir, name))
+      .find(dir => fs.existsSync(join(dir, 'package.json')));
+    if (source) fs.symlinkSync(fs.realpathSync(source), target, 'junction');
+  }
+  return library;
+}
+
+function publicEntries(library) {
+  const map = pkg.exports;
+  const keys = map && typeof map === 'object' && Object.keys(map).some(k => k.startsWith('.'))
+    ? Object.keys(map).filter(k => map[k] !== null) : ['.'];
+  const entries = new Set();
+  let files;
+  for (const key of keys) {
+    if (key === './package.json') continue;
+    if (!key.includes('*')) {
+      entries.add(pkg.name + key.slice(1));
+      continue;
+    }
+    // Expand against the archive, not the workspace. Node resolves the final
+    // condition and any more specific exclusions for each concrete specifier.
+    files ??= fs.readdirSync(library, { recursive: true }).map(f => './' + f.split(sep).join('/'));
+    const targets = typeof map[key] === 'string' ? [map[key]]
+      : [map[key].import ?? map[key].default, map[key].types].filter(Boolean);
+    if (!map[key].types && typeof targets[0] === 'string') {
+      // NodeNext also resolves adjacent declarations for bare JS targets.
+      const declaration = targets[0].replace(/\.([cm]?)js$/, '.d.$1ts');
+      if (declaration !== targets[0]) targets.push(declaration);
+    }
+    const candidates = new Set();
+    for (const target of targets) {
+      if (typeof target !== 'string' || target.split('*').length !== 2) {
+        throw new Error(`Cannot enumerate export pattern ${key}; use a single * per target`);
+      }
+      const [prefix, suffix] = target.split('*');
+      for (const file of files) {
+        if (file.startsWith(prefix) && file.endsWith(suffix)) {
+          candidates.add(file.slice(prefix.length, file.length - suffix.length));
+        }
+      }
+    }
+    let matched = false;
+    for (const part of candidates) {
+      const specifier = pkg.name + key.slice(1).replace('*', () => part);
+      try {
+        import.meta.resolve(specifier);
+      } catch (error) {
+        if (error.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') continue;
+        throw error;
+      }
+      entries.add(specifier);
+      matched = true;
+    }
+    if (!matched) throw new Error(`No packed files match ${key}`);
+  }
+  if (!entries.size) throw new Error('No public JavaScript entries in the packed package');
+  return [...entries];
+}
+
+function checkRuntime(ts, library, entries) {
+  const seen = new Set();
+  function visit(specifier, parent, commonjs = false) {
+    if (isBuiltin(specifier)) return;
+    const url = commonjs ? pathToFileURL(createRequire(parent).resolve(specifier)).href
+      : import.meta.resolve(specifier, parent);
+    const file = fileURLToPath(url);
+    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error(`Missing packed file for ${specifier}: ${file}`);
+    }
+    if (!file.startsWith(library + sep) || seen.has(url)) return;
+    seen.add(url);
+    if (file.endsWith('.json')) return;
+    if (!/\.[cm]?js$/.test(file)) throw new Error(`Expected JavaScript for ${specifier}, got ${file}`);
+    const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest);
+    function walk(node) {
+      if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+        if (node.moduleSpecifier) visit(node.moduleSpecifier.text, url);
+      } else if (ts.isCallExpression(node) && node.arguments.length
+          && ts.isStringLiteralLike(node.arguments[0])) {
+        if (node.expression.kind === ts.SyntaxKind.ImportKeyword) visit(node.arguments[0].text, url);
+        if (ts.isIdentifier(node.expression) && node.expression.text === 'require') {
+          visit(node.arguments[0].text, url, true);
+        }
+      }
+      ts.forEachChild(node, walk);
+    }
+    walk(source);
+  }
+  for (const entry of entries) visit(entry, import.meta.url);
+}
+
+function checkTypes(ts, entries) {
+  const file = resolve('consumer.mts');
+  fs.writeFileSync(file, entries.map((entry, i) => `import * as entry${i} from ${JSON.stringify(entry)};`).join('\n'));
+  const options = { strict: true, noEmit: true, module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext, target: ts.ScriptTarget.ES2022, types: [] };
+  const program = ts.createProgram([file], options);
+  const errors = ts.getPreEmitDiagnostics(program);
+  if (errors.length) throw new Error(ts.formatDiagnostics(errors, {
+    getCanonicalFileName: path => path, getCurrentDirectory: process.cwd, getNewLine: () => '\n',
+  }));
+}
+
+try {
+  const ts = producer('typescript');
+  const library = install();
+  const helpers = pkg.exports?.['./helpers'];
+  if (pkg.floe?.emitHelpers) {
+    const stem = './' + relative(root, join(output, 'floe-helpers')).split(sep).join('/');
+    if (helpers?.import !== `${stem}.js` || helpers?.types !== `${stem}.d.ts`) {
+      throw new Error(`Expected ./helpers exports for ${stem}.js and ${stem}.d.ts`);
+    }
+  } else if (helpers && import.meta.resolve(`${pkg.name}/helpers`).endsWith('/floe-helpers.js')) {
+    throw new Error('Stale ./helpers export: floe.emitHelpers is disabled');
+  }
+  const entries = publicEntries(library);
+  checkRuntime(ts, library, entries);
+  checkTypes(ts, entries);
+  console.log(`Doctor: Node and strict TypeScript resolved ${entries.join(', ')}`);
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+}

@@ -347,6 +347,16 @@ fn collect_constructors_from_expr(expr: &TypedExpr, names: &mut HashSet<String>)
             collect_constructors_from_expr(left, names);
             collect_constructors_from_expr(right, names);
         }
+        ExprKind::If {
+            branches,
+            otherwise,
+        } => {
+            for branch in branches {
+                collect_constructors_from_expr(&branch.condition, names);
+                collect_constructors_from_expr(&branch.body, names);
+            }
+            collect_constructors_from_expr(otherwise, names);
+        }
         ExprKind::Match { subject, arms } => {
             collect_constructors_from_expr(subject, names);
             for arm in arms {
@@ -426,6 +436,18 @@ pub(crate) fn collect_value_used_names<T>(
     names
 }
 
+fn collect_value_names_from_if<T>(
+    branches: &[crate::parser::ast::IfBranch<T>],
+    otherwise: &crate::parser::ast::Expr<T>,
+    names: &mut HashSet<String>,
+) {
+    for branch in branches {
+        collect_value_names_from_expr(&branch.condition, names);
+        collect_value_names_from_expr(&branch.body, names);
+    }
+    collect_value_names_from_expr(otherwise, names);
+}
+
 fn collect_value_names_from_expr<T>(
     expr: &crate::parser::ast::Expr<T>,
     names: &mut HashSet<String>,
@@ -477,6 +499,10 @@ fn collect_value_names_from_expr<T>(
         ExprKind::Unwrap(e) | ExprKind::Value(e) => {
             collect_value_names_from_expr(e, names);
         }
+        ExprKind::If {
+            branches,
+            otherwise,
+        } => collect_value_names_from_if(branches, otherwise, names),
         ExprKind::Match { subject, arms } => {
             collect_value_names_from_expr(subject, names);
             for arm in arms {

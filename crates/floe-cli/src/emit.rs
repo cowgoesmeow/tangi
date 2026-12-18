@@ -260,8 +260,11 @@ pub(super) fn artifacts_incremental(
     cache: Option<&mut Cache>,
     dirty: &BTreeSet<PathBuf>,
 ) -> Result<Files> {
+    let helpers = mode == Emit::Js && crate::helpers::enabled_at(cwd)?;
     if inputs.is_empty() {
-        return Ok(Files::new());
+        let mut outputs = Files::new();
+        crate::helpers::emit(helpers, &mut outputs)?;
+        return Ok(outputs);
     }
     // JS deployment also produces declarations, which need type-only dependencies.
     let traverse = (mode == Emit::Js).then_some(Requests::All);
@@ -272,6 +275,16 @@ pub(super) fn artifacts_incremental(
     let SourceGraph {
         sources, originals, ..
     } = graph;
+    if helpers {
+        for path in sources.keys() {
+            let path = output_path(path, prefix)?.with_extension("js");
+            ensure!(
+                path != Path::new("floe-helpers.js"),
+                "helper output collision: {}",
+                path.display()
+            );
+        }
+    }
     let project = Project::open(cwd).map_err(anyhow::Error::msg)?;
     let mut emitted = project
         .emit_configured_selected(&sources, &originals, mode == Emit::Js, selected.as_ref())
@@ -327,6 +340,8 @@ pub(super) fn artifacts_incremental(
                 }
             }
         }
+        crate::helpers::emit(helpers, &mut outputs)?;
+        expected.extend(outputs.keys().cloned());
         cache.outputs.retain(|path, _| expected.contains(path));
         cache.outputs.extend(outputs);
         cache.sources = sources;
@@ -336,6 +351,7 @@ pub(super) fn artifacts_incremental(
         }
         return Ok(cache.outputs.clone());
     }
+    crate::helpers::emit(helpers, &mut outputs)?;
     Ok(outputs)
 }
 

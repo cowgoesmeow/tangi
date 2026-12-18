@@ -246,6 +246,10 @@ impl Checker {
                 body,
                 async_fn,
             } => self.check_arrow(params, body, *async_fn),
+            ExprKind::If {
+                branches,
+                otherwise,
+            } => self.check_if(branches, otherwise),
             ExprKind::Match { subject, arms } => self.check_match(subject, arms, expr.span),
             ExprKind::Parse { type_arg, value } => {
                 let t = self.resolve_type(type_arg);
@@ -859,30 +863,11 @@ impl Checker {
 
     fn check_match(&mut self, subject: &Expr, arms: &[MatchArm], span: Span) -> Type {
         let subject_ty = self.check_expr(subject);
-        let conditional = arms.first().is_some_and(|arm| arm.conditional);
-        if conditional {
-            let concrete = self.resolve_type_to_concrete(&subject_ty);
-            if !matches!(concrete, Type::Bool | Type::Error)
-                && (!matches!(concrete, Type::Var(_))
-                    || super::unify::unify(&subject_ty, &Type::Bool).is_err())
-            {
-                self.emit_error(
-                    format!("if condition must be boolean, found `{subject_ty}`"),
-                    subject.span,
-                    ErrorCode::TypeMismatch,
-                    "expected `boolean`",
-                );
-            }
-        } else {
-            self.check_match_exhaustiveness(&subject_ty, arms, span);
-        }
-
+        self.check_match_exhaustiveness(&subject_ty, arms, span);
         let mut result_type: Option<Type> = None;
         for arm in arms {
             self.env.push_scope();
-            if !conditional {
-                self.check_pattern(&arm.pattern, &subject_ty);
-            }
+            self.check_pattern(&arm.pattern, &subject_ty);
             // Type-check guard expression if present
             if let Some(guard) = &arm.guard {
                 self.check_expr(guard);
@@ -890,26 +875,73 @@ impl Checker {
             let arm_type = self.check_expr(&arm.body);
             self.env.pop_scope();
 
-            if let Some(ref first_type) = result_type {
-                if !self.types_unifiable(first_type, &arm_type)
-                    && !arm_type.is_undetermined()
-                    && !first_type.is_undetermined()
-                {
-                    self.emit_error(
-                        format!(
-                            "match arms have incompatible types: first arm returns `{first_type}`, this arm returns `{arm_type}`"
-                        ),
-                        arm.body.span,
-                        ErrorCode::TypeMismatch,
-                        format!("expected `{first_type}`"),
-                    );
-                }
-                result_type = Some(Self::merge_types(first_type, &arm_type));
-            } else {
-                result_type = Some(arm_type);
-            }
+            self.merge_branch_result(
+                &mut result_type,
+                arm_type,
+                arm.body.span,
+                ("match arms", "arm"),
+            );
         }
         result_type.unwrap_or(Type::Unit)
+    }
+
+    fn merge_branch_result(
+        &mut self,
+        result: &mut Option<Type>,
+        ty: Type,
+        span: Span,
+        (context, branch): (&str, &str),
+    ) {
+        if let Some(first) = result.as_ref() {
+            if !self.types_unifiable(first, &ty)
+                && !ty.is_undetermined()
+                && !first.is_undetermined()
+            {
+                self.emit_error(
+                    format!("{context} have incompatible types: first {branch} returns `{first}`, this {branch} returns `{ty}`"),
+                    span,
+                    ErrorCode::TypeMismatch,
+                    format!("expected `{first}`"),
+                );
+            }
+            *result = Some(Self::merge_types(first, &ty));
+        } else {
+            *result = Some(ty);
+        }
+    }
+
+    fn check_if(&mut self, branches: &[crate::parser::ast::IfBranch], otherwise: &Expr) -> Type {
+        let mut types = Vec::with_capacity(branches.len());
+        for branch in branches {
+            let ty = self.check_expr(&branch.condition);
+            let concrete = self.resolve_type_to_concrete(&ty);
+            if !matches!(concrete, Type::Bool | Type::Error)
+                && (!matches!(concrete, Type::Var(_))
+                    || super::unify::unify(&ty, &Type::Bool).is_err())
+            {
+                self.emit_error(
+                    format!("if condition must be boolean, found `{ty}`"),
+                    branch.condition.span,
+                    ErrorCode::TypeMismatch,
+                    "expected `boolean`",
+                );
+            }
+            self.env.push_scope();
+            types.push(self.check_expr(&branch.body));
+            self.env.pop_scope();
+        }
+        self.env.push_scope();
+        let mut tail = self.check_expr(otherwise);
+        self.env.pop_scope();
+        // Preserve the nested representation's right-to-left grouping.
+        let mut tail_span = otherwise.span;
+        for (branch, ty) in branches.iter().zip(types).rev() {
+            let mut result = Some(ty);
+            self.merge_branch_result(&mut result, tail, tail_span, ("if branches", "branch"));
+            tail = result.expect("branch result");
+            tail_span = branch.body.span;
+        }
+        tail
     }
 
     fn check_collect(&mut self, items: &[Item]) -> Type {
