@@ -164,7 +164,11 @@ impl Report {
         fs::create_dir_all(dir)?;
         let lock = dir.join("failed-tests.lock");
         crate::publish::inspect(&lock)?;
-        let guard = fs::File::options().create(true).append(true).open(lock)?;
+        let guard = fs::File::options()
+            .create(true)
+            .read(true)
+            .append(true)
+            .open(lock)?;
         guard.lock()?;
         let mut failures = history(root)?;
         for (key, failed) in &self.outcomes {

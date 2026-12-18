@@ -291,9 +291,6 @@ pub(super) fn test_artifacts(
         Path::new(""),
         environment,
     )?;
-    if coverage {
-        crate::test_runner::coverage::instrument(cwd, &mut graph.sources, &graph.originals)?;
-    }
     if direct_typescript {
         pin_portable_imports(
             cwd,
@@ -302,6 +299,9 @@ pub(super) fn test_artifacts(
             environment,
             directory,
         )?;
+        if coverage {
+            crate::test_runner::coverage::instrument(&mut graph.sources, &graph.originals)?;
+        }
         return Ok(graph.sources);
     }
     let project = match environment {
@@ -340,6 +340,9 @@ pub(super) fn test_artifacts(
         }
     }
     pin_portable_imports(cwd, &mut outputs, &graph.originals, environment, directory)?;
+    if coverage {
+        crate::test_runner::coverage::instrument(&mut outputs, &graph.originals)?;
+    }
     Ok(outputs)
 }
 

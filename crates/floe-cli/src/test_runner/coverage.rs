@@ -12,13 +12,18 @@ use serde_json::json;
 // Probe only named top-level Floe functions, never generated helpers, host code
 // or foreign modules. The normal build and its source maps stay untouched.
 pub(crate) fn instrument(
-    cwd: &Path,
     sources: &mut BTreeMap<PathBuf, String>,
     originals: &BTreeMap<PathBuf, PathBuf>,
 ) -> Result<()> {
-    for (path, code) in sources {
+    let mut helper = String::from("__floe_coverage.mjs");
+    while sources.contains_key(Path::new(&helper)) {
+        helper.insert(0, '_');
+    }
+    for (path, code) in &mut *sources {
         let Some(file) = originals
             .get(path)
+            .or_else(|| originals.get(&path.with_extension("ts")))
+            .or_else(|| originals.get(&path.with_extension("tsx")))
             .filter(|p| p.extension().is_some_and(|e| e == "fl"))
         else {
             continue;
@@ -44,7 +49,11 @@ pub(crate) fn instrument(
         if names.is_empty() {
             continue;
         }
-        let name = super::slash(file.strip_prefix(cwd)?);
+        let name = super::slash(file);
+        let mut binding = String::from("__floeCounters");
+        while code.contains(&binding) {
+            binding.push('_');
+        }
         let allocator = Allocator::default();
         let ty = SourceType::from_path(path).context("invalid test module extension")?;
         let parsed = oxc_parser::Parser::new(&allocator, code, ty).parse();
@@ -69,16 +78,14 @@ pub(crate) fn instrument(
                 continue;
             };
             let key = json!(json!([name, id.name.as_str(), line]).to_string());
-            // Lazy initialization on entry also handles calls during cyclic imports.
-            let counter = format!(
-                "((globalThis as unknown as Record<symbol, Record<string, number>>)[Symbol.for('floe.coverage')] ??= Object.create(null))[{key}]"
-            );
+            let counter = format!("{binding}[{key}]");
             probes.push((body.span.start as usize + 1, counter));
         }
         if probes.is_empty() {
             continue;
         }
-        let mut output = String::new();
+        let prefix = "../".repeat(path.components().count().saturating_sub(1));
+        let mut output = format!("import {{ counters as {binding} }} from './{prefix}{helper}';");
         for (_, counter) in &probes {
             output.push_str(&format!("{counter} ??= 0;"));
         }
@@ -91,5 +98,11 @@ pub(crate) fn instrument(
         output.push_str(&code[start..]);
         *code = output;
     }
+    // Keep global lookups outside the user's lexical scopes, including cycles.
+    sources.insert(
+        helper.into(),
+        "export const counters = globalThis[Symbol.for('floe.coverage')] ??= Object.create(null);"
+            .into(),
+    );
     Ok(())
 }

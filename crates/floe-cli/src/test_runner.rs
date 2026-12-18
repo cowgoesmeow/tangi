@@ -72,6 +72,7 @@ pub(super) fn run(
 ) -> Result<()> {
     let mut state = Run::default();
     let result = run_inner(project, inputs, filter, jobs, options, &mut state);
+    let result = state.report.save(&project.root).and(result);
     state.report.print(&options.reporting, &result);
     result
 }
@@ -105,7 +106,6 @@ fn run_inner(
         &mut generated,
     )?;
     flush(state, options)?;
-    state.report.save(&project.root)?;
     if let Some(inputs) = inputs {
         for (file, dependencies) in std::mem::take(&mut state.dependencies) {
             if !state.failed.contains(&file) {

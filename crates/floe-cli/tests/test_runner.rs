@@ -76,6 +76,48 @@ fn list_and_failed_preserve_duplicate_identity_and_unrelated_failures() {
 }
 
 #[test]
+fn coverage_separates_packages_and_does_not_capture_function_parameters() {
+    let root = fixture(&[
+        ("a/package.json", "{}"),
+        ("b/package.json", "{}"),
+        (
+            "a/src/math.fl",
+            "let value(globalThis: number) -> number = { globalThis }\ntest \"called\" { assert value(3) == 3 }",
+        ),
+        (
+            "b/src/math.fl",
+            "let value(globalThis: number) -> number = { globalThis }\ntest \"uncalled\" { assert true }",
+        ),
+    ]);
+    let output = command(root.path())
+        .args(["--coverage", "--reporter", "json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["coverage"]["total"], 2, "{report}");
+    assert_eq!(report["coverage"]["covered"], 1);
+}
+
+#[test]
+fn completed_failures_survive_later_read_errors() {
+    let root = fixture(&[("a.fl", "test \"early\" { assert false }")]);
+    fs::write(root.path().join("z.fl"), [0xff]).unwrap();
+    let output = command(root.path()).args(["--jobs", "1"]).output().unwrap();
+    assert!(!output.status.success());
+    fs::remove_file(root.path().join("z.fl")).unwrap();
+    let rerun = command(root.path())
+        .args(["--failed", "--list"])
+        .output()
+        .unwrap();
+    assert!(
+        rerun.status.success() && text(&rerun).contains("[es] early"),
+        "{}",
+        text(&rerun)
+    );
+}
+
+#[test]
 fn coverage_counts_calls_in_imports_and_uncalled_functions() {
     let root = fixture(&[
         (
