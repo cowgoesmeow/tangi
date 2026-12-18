@@ -17,7 +17,8 @@ impl FloeLsp {
         &self,
         params: TextDocumentPositionParams,
     ) -> Result<Option<PrepareRenameResponse>> {
-        let docs = self.documents.read().await;
+        let snapshot = self.refactor_snapshot().await?;
+        let docs = &snapshot.docs;
         let Some(doc) = docs.get(&params.text_document.uri) else {
             return Ok(None);
         };
@@ -27,7 +28,7 @@ impl FloeLsp {
         if word.is_empty() {
             return Ok(None);
         }
-        if !is_safe_rename_origin(&docs, &params.text_document.uri, doc, offset, word) {
+        if !is_safe_rename_origin(docs, &params.text_document.uri, doc, offset, word) {
             return Ok(None);
         }
 

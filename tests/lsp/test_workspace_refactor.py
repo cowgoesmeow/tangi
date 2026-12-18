@@ -1,15 +1,7 @@
 """Workspace refactors preserve unopened files and import semantics."""
 import pytest
 from .conftest import LspClient, at, open_and_diagnose
-from .test_rename import apply_edits, edits_for
-
-
-@pytest.fixture
-def lsp(request):
-    client = LspClient(request.config.getoption("--floe-bin"))
-    client.initialize()
-    yield client
-    client.shutdown()
+from .test_rename import apply_edits, edits_for, lsp
 
 
 def test_rename_updates_closed_importer_and_rejects_capture(lsp, tmp_path):
@@ -264,3 +256,84 @@ def test_move_tracks_runtime_module_not_adjacent_declaration(lsp, tmp_path, move
         assert response["result"] is None
     else:
         assert apply_edits(source, edits_for(response, main.as_uri())) == source.replace("./value.js", "./sub/value.js")
+
+
+def test_organize_imports_keeps_side_effect_order_barriers(lsp, tmp_path):
+    for name in ("z-register", "a-consumer"):
+        (tmp_path / f"{name}.js").write_text("export {};\n")
+    for name in ("a", "z"):
+        (tmp_path / f"{name}.fl").write_text(f"export let {name} = 1\n")
+    uri = (tmp_path / "main.fl").as_uri()
+    source = ('import "./z-register"\nimport "./a-consumer"\n'
+              'import { z } from "./z"\nimport { a } from "./a"\n'
+              'import "./z-register"\nlet result = z + a\n')
+    open_and_diagnose(lsp, uri, source)
+    params = {"textDocument": {"uri": uri}, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "context": {"diagnostics": [], "only": ["source.organizeImports"]}}
+    action = lsp.wait_response(lsp.send("textDocument/codeAction", params))["result"][0]
+    assert apply_edits(source, action["edit"]["changes"][uri]) == source.replace(
+        'import { z } from "./z"\nimport { a } from "./a"',
+        'import { a } from "./a"\nimport { z } from "./z"',
+    )
+
+
+@pytest.mark.parametrize("reexport", [False, True])
+def test_move_rejects_javascript_runtime_shadowing(lsp, tmp_path, reexport):
+    (tmp_path / "dep.js").write_text("export const value = 42;\n")
+    (tmp_path / "dep.d.ts").write_text("export declare const value: number;\n")
+    other = tmp_path / "other.fl"
+    other.write_text('export let value = "different runtime"\n')
+    main = tmp_path / "main.fl"
+    source = ('export { value } from "./dep.js"\n' if reexport else
+              'import trusted { value } from "./dep.js"\nlet result: number = value\n')
+    main.write_text(source)
+    open_and_diagnose(lsp, main.as_uri(), source)
+    response = lsp.wait_response(lsp.send("workspace/willRenameFiles", {"files": [
+        {"oldUri": other.as_uri(), "newUri": (tmp_path / "dep.fl").as_uri()}
+    ]}))
+    assert response["error"]["code"] == -32602
+    assert "runtime module identity" in response["error"]["message"]
+    assert main.read_text() == source
+    assert other.exists()
+    assert not (tmp_path / "dep.fl").exists()
+
+
+@pytest.mark.parametrize("site", ["import", "use"])
+def test_prepare_rename_resolves_closed_unaliased_dependency(lsp, tmp_path, site):
+    dep = tmp_path / "dep.fl"
+    exported = "export let value = 1\n"
+    dep.write_text(exported)
+    main = tmp_path / "main.fl"
+    source = 'import { value } from "./dep"\nlet result = value\n'
+    main.write_text(source)
+    open_and_diagnose(lsp, main.as_uri(), source)
+    line, column = (0, source.index("value")) if site == "import" else (1, len("let result = "))
+    response = lsp.prepare_rename(main.as_uri(), line, column)
+    assert response["result"] == {
+        "start": {"line": line, "character": column},
+        "end": {"line": line, "character": column + len("value")},
+    }
+    renamed = lsp.rename(main.as_uri(), line, column, "fresh")
+    assert apply_edits(source, edits_for(renamed, main.as_uri())) == source.replace("value", "fresh")
+    assert apply_edits(exported, edits_for(renamed, dep.as_uri())) == exported.replace("value", "fresh")
+
+
+@pytest.mark.parametrize("reexport", [False, True])
+def test_move_checks_runtime_target_without_editor_resolution(lsp, tmp_path, reexport):
+    folder = tmp_path / "dep"
+    folder.mkdir()
+    (folder / "index.js").write_text("export const value = 42;\n")
+    other = tmp_path / "other.fl"
+    other.write_text('export let value = "different runtime"\n')
+    main = tmp_path / "main.fl"
+    source = ('export { value } from "./dep.js"\n' if reexport else
+              'import trusted { value } from "./dep.js"\nlet result = value\n')
+    main.write_text(source)
+    open_and_diagnose(lsp, main.as_uri(), source)
+    response = lsp.wait_response(lsp.send("workspace/willRenameFiles", {"files": [
+        {"oldUri": other.as_uri(), "newUri": (tmp_path / "dep.fl").as_uri()}
+    ]}))
+    assert response["error"]["code"] == -32602
+    assert "runtime module identity" in response["error"]["message"]
+    assert main.read_text() == source
+    assert other.exists()
+    assert not (tmp_path / "dep.fl").exists()
