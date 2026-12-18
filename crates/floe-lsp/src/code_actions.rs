@@ -3,13 +3,58 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use floe_core::checker::Type;
 use floe_core::parser::ast::{ExprKind, ItemKind, TypedExpr};
+use floe_core::suggestions::{self, relative_import_path};
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, CodeActionParams, CodeActionResponse,
-    Diagnostic, TextEdit, Url, WorkspaceEdit,
+    Diagnostic, DocumentChanges, OneOf, OptionalVersionedTextDocumentIdentifier, TextDocumentEdit,
+    TextEdit, Url, WorkspaceEdit,
 };
 
 use super::{Document, FloeLsp, offset_to_range, position_to_offset};
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct ClientSupport {
+    pub document_changes: bool,
+    pub disabled: bool,
+}
+
+impl ClientSupport {
+    fn adapt(self, actions: &mut Vec<CodeActionOrCommand>) {
+        actions.retain_mut(|candidate| {
+            let CodeActionOrCommand::CodeAction(candidate) = candidate else {
+                return true;
+            };
+            if candidate.disabled.is_some() && !self.disabled {
+                return false;
+            }
+            if !self.document_changes
+                && let Some(edit) = &mut candidate.edit
+                && let Some(DocumentChanges::Edits(changes)) = edit.document_changes.take()
+            {
+                edit.changes = Some(
+                    changes
+                        .into_iter()
+                        .map(|change| {
+                            (
+                                change.text_document.uri,
+                                change
+                                    .edits
+                                    .into_iter()
+                                    .filter_map(|edit| match edit {
+                                        OneOf::Left(edit) => Some(edit),
+                                        OneOf::Right(_) => None,
+                                    })
+                                    .collect(),
+                            )
+                        })
+                        .collect(),
+                );
+            }
+            true
+        });
+    }
+}
 
 fn string_pattern(value: &str) -> String {
     let mut pattern = String::with_capacity(value.len() + 2);
@@ -79,6 +124,10 @@ impl FloeLsp {
             }
             let start = position_to_offset(&doc.content, diagnostic.range.start);
             let end = position_to_offset(&doc.content, diagnostic.range.end);
+            let span = floe_core::lexer::span::Span::new(start, end, 1, 1);
+            if let Some(action) = shared_action(uri, doc, diagnostic, span) {
+                actions.push(action);
+            }
             if diagnostic.message.starts_with("unused import `") {
                 for item in &program.items {
                     let ItemKind::Import(import) = &item.kind else {
@@ -146,13 +195,7 @@ impl FloeLsp {
                     if target == uri {
                         continue;
                     }
-                    let Some(target_program) = &other.typed_program else {
-                        continue;
-                    };
-                    if !super::completion::workspace::exported_names(target_program)
-                        .iter()
-                        .any(|(export, _)| export == name)
-                    {
+                    if !other.value_exports.iter().any(|export| export == name) {
                         continue;
                     }
                     let (Ok(from), Ok(to)) = (uri.to_file_path(), target.to_file_path()) else {
@@ -164,18 +207,23 @@ impl FloeLsp {
                     else {
                         continue;
                     };
-                    if path.contains(['"', '\n', '\r', '\\']) {
-                        continue;
+                    if let Some(suggestion) = suggestions::suggest(
+                        &doc.content,
+                        span,
+                        diagnostic.message.lines().next().unwrap_or_default(),
+                        &[path],
+                    ) && let Some(edit) = suggestion.edit
+                    {
+                        actions.push(action(
+                            uri,
+                            doc,
+                            diagnostic,
+                            &suggestion.title,
+                            edit.start,
+                            edit.end,
+                            edit.replacement,
+                        ));
                     }
-                    actions.push(action(
-                        uri,
-                        doc,
-                        diagnostic,
-                        &format!("Import `{name}` from `{path}`"),
-                        0,
-                        0,
-                        format!("import {{ {name} }} from \"{path}\"\n"),
-                    ));
                 }
             } else if diagnostic.message.starts_with("non-exhaustive match") {
                 match_actions(&docs, uri, doc, diagnostic, &mut actions);
@@ -209,8 +257,201 @@ impl FloeLsp {
                 }
             }
         }
+        if actions.is_empty() {
+            return Ok(None);
+        }
+        let source = doc.content.clone();
+        let version = doc.version;
+        let overlays = docs
+            .iter()
+            .map(|(uri, doc)| (uri.clone(), doc.content.clone()))
+            .collect();
+        let uri = uri.clone();
+        drop(docs);
+        let check_uri = uri.clone();
+        let mut actions = tokio::task::spawn_blocking(move || {
+            validated_actions(actions, &source, version, &overlays, &check_uri)
+        })
+        .await
+        .map_err(|_| tower_lsp::jsonrpc::Error::internal_error())?;
+        self.code_action_support
+            .get()
+            .copied()
+            .unwrap_or_default()
+            .adapt(&mut actions);
+        if self
+            .documents
+            .read()
+            .await
+            .get(&uri)
+            .is_none_or(|doc| doc.version != version)
+        {
+            return Ok(None);
+        }
         Ok((!actions.is_empty()).then_some(actions))
     }
+}
+
+fn shared_action(
+    uri: &Url,
+    doc: &Document,
+    diagnostic: &Diagnostic,
+    span: floe_core::lexer::span::Span,
+) -> Option<CodeActionOrCommand> {
+    let suggestion = suggestions::suggest(&doc.content, span, &diagnostic.message, &[])?;
+    if let Some(edit) = suggestion.edit {
+        return Some(action(
+            uri,
+            doc,
+            diagnostic,
+            &suggestion.title,
+            edit.start,
+            edit.end,
+            edit.replacement,
+        ));
+    }
+    Some(CodeActionOrCommand::CodeAction(CodeAction {
+        title: suggestion.title,
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        disabled: suggestion
+            .reason
+            .map(|reason| tower_lsp::lsp_types::CodeActionDisabled { reason }),
+        ..Default::default()
+    }))
+}
+
+fn action_edits(candidate: &CodeAction, source: &str) -> Option<Vec<suggestions::Edit>> {
+    let DocumentChanges::Edits(changes) = candidate.edit.as_ref()?.document_changes.as_ref()?
+    else {
+        return None;
+    };
+    let [change] = changes.as_slice() else {
+        return None;
+    };
+    change
+        .edits
+        .iter()
+        .map(|edit| {
+            let OneOf::Left(edit) = edit else { return None };
+            let start = position_to_offset(source, edit.range.start);
+            let end = position_to_offset(source, edit.range.end);
+            Some(suggestions::Edit {
+                start,
+                end,
+                expected: source.get(start..end)?.into(),
+                replacement: edit.new_text.clone(),
+            })
+        })
+        .collect()
+}
+
+fn validated_actions(
+    mut actions: Vec<CodeActionOrCommand>,
+    source: &std::sync::Arc<str>,
+    version: i32,
+    overlays: &HashMap<Url, std::sync::Arc<str>>,
+    uri: &Url,
+) -> Vec<CodeActionOrCommand> {
+    let mut compiler = None;
+    let Some((_, baseline)) =
+        FloeLsp::analyse_document(&mut compiler, overlays, uri, source, version, || false)
+    else {
+        return Vec::new();
+    };
+    actions.retain(|candidate| {
+        let CodeActionOrCommand::CodeAction(candidate) = candidate else {
+            return false;
+        };
+        if candidate.disabled.is_some() {
+            return true;
+        }
+        let Some(edits) = action_edits(candidate, source) else {
+            return false;
+        };
+        let Some(proposed) = suggestions::apply(source, &edits) else {
+            return false;
+        };
+        FloeLsp::analyse_document(
+            &mut compiler,
+            overlays,
+            uri,
+            &std::sync::Arc::from(proposed.as_str()),
+            version,
+            || false,
+        )
+        .is_some_and(|(_, diagnostics)| {
+            diagnostics_improve(
+                candidate,
+                source,
+                &proposed,
+                &edits,
+                &baseline,
+                &diagnostics,
+            )
+        })
+    });
+    actions.sort_by_key(|candidate| {
+        matches!(candidate,
+        CodeActionOrCommand::CodeAction(action) if action.disabled.is_some())
+    });
+    actions
+}
+
+fn diagnostics_improve(
+    candidate: &CodeAction,
+    source: &str,
+    proposed: &str,
+    edits: &[suggestions::Edit],
+    baseline: &[Diagnostic],
+    after: &[Diagnostic],
+) -> bool {
+    let retained = |old: &Diagnostic, new: &Diagnostic| {
+        old.code == new.code
+            && old.message == new.message
+            && old.severity == new.severity
+            && shifted_range(old, source, proposed, edits) == Some(new.range)
+    };
+    !candidate
+        .diagnostics
+        .iter()
+        .flatten()
+        .any(|target| after.iter().any(|diagnostic| retained(target, diagnostic)))
+        && after
+            .iter()
+            .filter(|diagnostic| {
+                diagnostic.severity == Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR)
+            })
+            .all(|diagnostic| baseline.iter().any(|old| retained(old, diagnostic)))
+}
+
+fn shifted_range(
+    diagnostic: &Diagnostic,
+    source: &str,
+    proposed: &str,
+    edits: &[suggestions::Edit],
+) -> Option<tower_lsp::lsp_types::Range> {
+    let start = position_to_offset(source, diagnostic.range.start);
+    let end = position_to_offset(source, diagnostic.range.end);
+    if edits
+        .iter()
+        .any(|edit| edit.start < end && edit.end > start)
+    {
+        return None;
+    }
+    let shift = |offset: usize| {
+        let (added, removed) = edits.iter().filter(|edit| edit.end <= offset).fold(
+            (0, 0),
+            |(added, removed), edit| {
+                (
+                    added + edit.replacement.len(),
+                    removed + edit.end - edit.start,
+                )
+            },
+        );
+        offset.checked_add(added)?.checked_sub(removed)
+    };
+    Some(offset_to_range(proposed, shift(start)?, shift(end)?))
 }
 
 fn clean_separator(source: &str, start: usize, end: usize) -> bool {
@@ -234,13 +475,16 @@ fn action(
         kind: Some(CodeActionKind::QUICKFIX),
         diagnostics: Some(vec![diagnostic.clone()]),
         edit: Some(WorkspaceEdit {
-            changes: Some(HashMap::from([(
-                uri.clone(),
-                vec![TextEdit {
+            document_changes: Some(DocumentChanges::Edits(vec![TextDocumentEdit {
+                text_document: OptionalVersionedTextDocumentIdentifier {
+                    uri: uri.clone(),
+                    version: Some(doc.version),
+                },
+                edits: vec![OneOf::Left(TextEdit {
                     range: offset_to_range(&doc.content, start, end),
                     new_text,
-                }],
-            )])),
+                })],
+            }])),
             ..Default::default()
         }),
         ..Default::default()
@@ -527,38 +771,7 @@ fn correction_target<'a>(
     Some((annotation?.span, &value.ty))
 }
 
-fn relative_import_path(base: &std::path::Path, target: &std::path::Path) -> Option<String> {
-    use std::path::Component;
-    if !base.is_absolute() || !target.is_absolute() {
-        return None;
-    }
-    let from: Vec<_> = base.components().collect();
-    let to: Vec<_> = target.components().collect();
-    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
-    // Different drive letters or UNC prefixes cannot form relative imports.
-    // Remaining components must be normal names, never a new root/prefix.
-    if common == 0
-        || from[common..]
-            .iter()
-            .chain(&to[common..])
-            .any(|part| !matches!(part, Component::Normal(_)))
-    {
-        return None;
-    }
-    let mut parts = vec![".."; from.len() - common];
-    for part in &to[common..] {
-        let Component::Normal(name) = part else {
-            return None;
-        };
-        parts.push(name.to_str()?);
-    }
-    let path = parts.join("/");
-    if path.starts_with("./") || path.starts_with("../") {
-        Some(path)
-    } else {
-        Some(format!("./{path}"))
-    }
-}
+// Relative module paths are shared with `floe check --fix`.
 
 fn contains_comment(source: &str) -> bool {
     use floe_core::lexer::token::TokenKind;

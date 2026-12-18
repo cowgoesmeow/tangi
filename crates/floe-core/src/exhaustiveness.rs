@@ -99,7 +99,8 @@ pub fn check_match_exhaustiveness<T>(
     if let Type::Union { name, variants } = subject_ty {
         let variant_names: HashSet<&str> = variants.iter().map(|(n, _)| n.as_str()).collect();
         let covered = covered_variant_names(arms);
-        let missing: Vec<_> = variant_names.difference(&covered).collect();
+        let mut missing: Vec<_> = variant_names.difference(&covered).collect();
+        missing.sort_unstable();
         if !missing.is_empty() {
             let missing_str = missing
                 .iter()
@@ -129,7 +130,8 @@ pub fn check_match_exhaustiveness<T>(
                 covered.insert(s.as_str());
             }
         }
-        let missing: Vec<_> = variant_set.difference(&covered).collect();
+        let mut missing: Vec<_> = variant_set.difference(&covered).collect();
+        missing.sort_unstable();
         if !missing.is_empty() {
             let type_name = subject_ty.to_string();
             let missing_str = missing
@@ -226,11 +228,19 @@ pub fn check_match_exhaustiveness<T>(
             }
         }
         if !has_true || !has_false {
+            let missing = match (has_true, has_false) {
+                (true, false) => "`false`",
+                (false, true) => "`true`",
+                _ => "`true` and `false`",
+            };
             diagnostics.push(
-                Diagnostic::error("non-exhaustive match on `boolean`: missing a case", span)
-                    .with_label("not all cases covered")
-                    .with_help("add match arms for both `true` and `false`")
-                    .with_error_code(ErrorCode::NonExhaustiveMatch),
+                Diagnostic::error(
+                    format!("non-exhaustive match on `boolean`: missing {missing}"),
+                    span,
+                )
+                .with_label("not all cases covered")
+                .with_help("add match arms for both `true` and `false`")
+                .with_error_code(ErrorCode::NonExhaustiveMatch),
             );
         }
     }
