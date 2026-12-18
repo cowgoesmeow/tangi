@@ -1133,6 +1133,26 @@ fn node_graph_includes_javascript_and_prefers_typescript_source_over_stale_js() 
 }
 
 #[test]
+fn native_teardown_reports_all_cases_including_failures() {
+    let root = fixture(&[(
+        "nested/suite.test.fl",
+        "test \"first\" { assert true }\ntest \"second\" { assert false }\ntest \"last\" { assert true }",
+    )]);
+    for host in ["bun", "node"] {
+        let output = command(root.path())
+            .args(["--host", host, "--reporter", "json"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["passed"], 2, "{host}: {report}");
+        assert_eq!(report["failed"], 1, "{host}: {report}");
+        assert_eq!(report["cases"][1]["status"], "failed");
+        assert_eq!(report["cases"][2]["name"], "last");
+    }
+}
+
+#[test]
 fn early_successful_host_exit_cannot_hide_selected_cases() {
     let root = fixture(&[
         (

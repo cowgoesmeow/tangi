@@ -1253,6 +1253,7 @@ floe test --environment client --emit-only  # .floe/tests/client/manifest.json +
 # check/editor include test files; production JS/declarations/maps exclude test files/blocks; production imports of test-only modules fail.
 # --watch reruns dependency users; --jobs bounds isolated processes (1..64); --emit-only and --watch conflict.
 # Suite hosts start while later graphs compile; reporting stays in discovery order and each graph keeps a separate process.
+# Native hosts finalize all results together at suite teardown. An early process exit fails the suite, even with exit code zero.
 # Linux reuses unchanged closed portable Bun artifacts in a private OS cache, never project-generated code. Source, selection, compiler and project changes invalidate reuse; imports, re-exports, ambient packages, configured environments and coverage runs compile fresh. Delete /tmp/floe-native-cache-<uid> to clear it.
 # Browser/worker default: project playwright or @playwright/test + installed Chromium, no global helper required.
 # bun add -d @playwright/test && bunx playwright install chromium
