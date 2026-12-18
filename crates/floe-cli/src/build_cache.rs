@@ -40,6 +40,12 @@ fn fingerprint_directory(root: &Path, dir: &Path, key: &mut DefaultHasher) -> Op
     Some(())
 }
 
+fn has_references(code: &str) -> bool {
+    code.lines()
+        .filter_map(|line| line.trim_start().strip_prefix("///"))
+        .any(|directive| directive.trim_start().starts_with("<reference"))
+}
+
 fn root_outputs(
     project: &Project,
     inputs: &[CompiledFile],
@@ -132,7 +138,7 @@ impl Receipt {
             let parsed = Parser::new(&arena, &code, SourceType::ts()).parse();
             if !parsed.errors.is_empty()
                 || !parsed.module_record.dynamic_imports.is_empty()
-                || code.contains("/// <reference")
+                || has_references(&code)
             {
                 return None;
             }
@@ -140,6 +146,12 @@ impl Receipt {
                 let mut targets = BTreeSet::new();
                 crate::emit::deployment_target(&file, name.as_str(), &mut targets).ok()?;
                 let target = targets.first()?;
+                // TS output keeps directory requests unchanged. Native resolution
+                // can prefer a sibling declaration over the Floe directory.
+                let stem = name.as_str().strip_suffix(".js").unwrap_or(name.as_str());
+                if project.emit == Emit::Ts && !dir.join(format!("{stem}.fl")).is_file() {
+                    return None;
+                }
                 if roots.contains(target) || visited.contains(target) {
                     continue;
                 }

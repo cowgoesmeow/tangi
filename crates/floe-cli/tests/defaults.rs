@@ -71,6 +71,84 @@ fn repeated_builds_validate_inputs_and_owned_outputs() {
 }
 
 #[test]
+fn repeated_ts_build_rechecks_directory_declaration_shadowing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(
+        root,
+        "src/main.fl",
+        "import { value } from \"./api\"\nexport let answer = value()\n",
+    );
+    put(root, "src/api/index.fl", SOURCE);
+    let args = ["build", "src"];
+    success(root, &args);
+    let declaration = root.join(".floe/src/main.d.fl.ts");
+    let initial = fs::read_to_string(&declaration).unwrap();
+    assert!(initial.contains("number"), "{initial}");
+    put(
+        root,
+        "src/api.d.ts",
+        "export declare function value(): string;\n",
+    );
+    success(root, &args);
+    let warm = fs::read_to_string(&declaration).unwrap();
+    assert!(warm.contains("string"), "{warm}");
+    if root.join(".floe/cache").exists() {
+        fs::remove_dir_all(root.join(".floe/cache")).unwrap();
+    }
+    success(root, &args);
+    assert_eq!(fs::read_to_string(&declaration).unwrap(), warm);
+    fs::remove_file(root.join("src/api.d.ts")).unwrap();
+    success(root, &args);
+    assert_eq!(fs::read_to_string(&declaration).unwrap(), initial);
+}
+
+#[test]
+fn repeated_js_build_rechecks_compact_reference_directives() {
+    for whitespace in ["", "\t"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        put(
+            root,
+            "src/main.fl",
+            "import { value } from \"./peer\"\nexport let answer() -> number = { value() }\n",
+        );
+        put(
+            root,
+            "src/peer.ts",
+            &format!(
+                "  ///{whitespace}<reference path=\"./ambient.d.ts\" />\nexport function value(): number {{ return ambient; }}\n"
+            ),
+        );
+        put(root, "src/ambient.d.ts", "declare const ambient: number;\n");
+        let args = ["build", "src", "--emit", "js", "--out-dir", "dist"];
+        success(root, &args);
+        let initial = fs::read(root.join("dist/peer.js")).unwrap();
+        put(root, "src/ambient.d.ts", "declare const ambient: string;\n");
+        let warm = run(root, &args);
+        assert!(!warm.status.success(), "{warm:?}");
+        assert!(
+            String::from_utf8_lossy(&warm.stderr).contains("TS2322"),
+            "{warm:?}"
+        );
+        assert_eq!(fs::read(root.join("dist/peer.js")).unwrap(), initial);
+        if root.join(".floe/cache").exists() {
+            fs::remove_dir_all(root.join(".floe/cache")).unwrap();
+        }
+        let cold = run(root, &args);
+        assert!(!cold.status.success(), "{cold:?}");
+        assert!(
+            String::from_utf8_lossy(&cold.stderr).contains("TS2322"),
+            "{cold:?}"
+        );
+        assert_eq!(fs::read(root.join("dist/peer.js")).unwrap(), initial);
+        put(root, "src/ambient.d.ts", "declare const ambient: number;\n");
+        success(root, &args);
+        assert_eq!(fs::read(root.join("dist/peer.js")).unwrap(), initial);
+    }
+}
+
+#[test]
 fn repeated_mixed_builds_follow_transitive_peers_and_resolution_changes() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
