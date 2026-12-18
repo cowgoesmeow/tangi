@@ -27,7 +27,6 @@ All options are optional. Defaults:
 require("floe").setup({
   cmd = { "floe", "lsp" },             -- command to start the LSP
   root_markers = { "floe.config.fl", "floe.jsonc", "package.json", "bun.lock", "bun.lockb", ".git" },
-  auto_install_parser = true,           -- run :TSInstall floe on first .fl open
   on_attach = nil,                      -- function(client, bufnr) for keymaps
   capabilities = nil,                   -- override LSP capabilities (e.g. nvim-cmp)
 })
@@ -84,7 +83,7 @@ From the checkout with the matching CLI on PATH, run `nvim --headless -u NONE -i
 
 ### nvim-treesitter master branch (legacy)
 
-`:TSInstall floe` builds the sibling `editors/tree-sitter-floe` directory. With `auto_install_parser = true`, the plugin requests installation on first open if the parser is missing. Rebuild after grammar changes.
+`:TSInstall floe` builds the sibling `editors/tree-sitter-floe` directory. Installation is explicit; opening a file never installs or updates a parser.
 
 ### Current nvim-treesitter or standalone Neovim
 
@@ -98,14 +97,19 @@ cc -shared -fPIC -I src -o ~/.local/share/nvim/site/parser/floe.so src/parser.c
 
 floe.nvim will auto-attach tree-sitter highlighting via `vim.treesitter.start` once the parser is available on the runtime path — no nvim-treesitter-specific configuration needed.
 
+`:FloeUpdateParser` explicitly compiles the sibling grammar with `cc` and atomically installs it in Neovim's data directory. Restart Neovim afterward to unload an old grammar, then run `:checkhealth floe`. Windows users must build a shared parser DLL manually. No user configuration is edited.
+
+Before replacement, a fresh Neovim process validates ABI compatibility and keyword captures; failure preserves the installed parser. If an earlier runtime path shadows the destination, the command refuses to update and identifies the path to remove or reorder.
+
 ## Health check
 
-Run `:checkhealth floe` to verify:
+Run `:checkhealth floe` in your editor to compare exact CLI, plugin and running LSP versions, filetype and query registration, and the loaded parser's actual keyword captures. Missing components are absent, mismatches stale, and missing metadata unknown. A parser has no release version metadata: its version remains unknown while its ABI and syntax compatibility are checked independently.
 
-- `floe` is on `$PATH` and executable
-- `.fl` filetype is registered
-- highlight queries are on the runtime path
-- tree-sitter parser is installed
+`floe doctor --editors` probes a clean Neovim runtime without a project or user config. Config-managed plugins may not be visible; another process's running LSP version is unknown. Use the in-session check for authoritative loaded state. Neither diagnostic installs anything.
+
+A clean probe that cannot see configured highlight queries reports parser compatibility as unknown, not stale.
+
+Release check: `bash scripts/verify-editors.sh /path/to/floe` compiles a stale grammar in an isolated runtime, checks the explicit upgrade/restart path, verifies actual new keyword captures, and checks health with a real initialized Floe LSP.
 
 ## Features
 
