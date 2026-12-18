@@ -73,6 +73,14 @@ def test_valid_file_no_errors(lsp, name, source):
 # ── Error detection ──────────────────────────────────────────────
 
 
+def test_branching_generic_expansion_reports_complexity(lsp):
+    nested = "number"
+    for _ in range(25):
+        nested = f"Pair<{nested}>"
+    result = open_doc(lsp, URI, f"typealias Pair<T> = {{ left: T, right: T }}\nlet identity(value: {nested}) -> {nested} = {{ value }}")
+    assert any("structural complexity budget" in error["message"] and error["range"]["start"]["line"] == 1 for error in result.errors)
+
+
 def test_generic_structural_record_checks_payload_and_scopes_parameter(lsp):
     source = 'typealias Box<T> = { value: T }\nlet bad: Box<number> = { value: "wrong" }\nlet leaked: T = 1'
     result = open_doc(lsp, URI, source)

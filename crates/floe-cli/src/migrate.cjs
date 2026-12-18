@@ -6,7 +6,7 @@ const file = path.resolve(process.argv[1]);
 let ts;
 try { ts = createRequire(file)('typescript'); }
 catch { throw Error('Migration requires Node.js and consumer-installed typescript (install typescript in this package).'); }
-if (process.argv[2] === '--dependencies') {
+function compilerOptions() {
   const configPath = ts.findConfigFile(path.dirname(file), ts.sys.fileExists);
   let options = {};
   const report = diagnostics => {
@@ -24,6 +24,10 @@ if (process.argv[2] === '--dependencies') {
     report(parsed.errors.filter(diagnostic => diagnostic.code !== 18003));
     options = parsed.options;
   }
+  return options;
+}
+const options = compilerOptions();
+if (process.argv[2] === '--dependencies') {
   const program = ts.createProgram([file], options, ts.createCompilerHost(options, true));
   const source = program.getSourceFile(file);
   const dependencies = new Set();
@@ -45,9 +49,28 @@ if (process.argv[2] === '--dependencies') {
   process.stdout.write(JSON.stringify([...dependencies].sort()));
   process.exit(0);
 }
-const program = ts.createProgram([file], { strict: true, noEmit: true, target: ts.ScriptTarget.Latest });
+function runtimeImports(text, verbatimModuleSyntax = options.verbatimModuleSyntax) {
+  const output = ts.transpileModule(text, { compilerOptions: { ...options, verbatimModuleSyntax, noEmit: false, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.Latest } }).outputText;
+  const emitted = ts.createSourceFile(file, output, ts.ScriptTarget.Latest, true);
+  return emitted.statements.filter(ts.isImportDeclaration).map(n => ({
+    module: n.moduleSpecifier.text,
+    bindings: n.importClause?.namedBindings?.elements?.map(p => [p.propertyName?.text || p.name.text, p.name.text]) || [],
+  }));
+}
+if (process.argv[2] === '--validate-imports') {
+  const original = runtimeImports(ts.sys.readFile(file));
+  const candidate = runtimeImports(require('node:fs').readFileSync(0, 'utf8'));
+  if (JSON.stringify(original) !== JSON.stringify(candidate)) {
+    console.error(`${file}: import runtime semantics would change (module evaluation or value/type bindings); use a reviewed adapter`);
+    process.exit(1);
+  }
+  process.exit(0);
+}
+const program = ts.createProgram([file], { ...options, strict: true, noEmit: true, target: ts.ScriptTarget.Latest });
 const checker = program.getTypeChecker();
 const source = program.getSourceFile(file);
+const verbatimImportsDiffer = options.verbatimModuleSyntax &&
+  JSON.stringify(runtimeImports(source.text)) !== JSON.stringify(runtimeImports(source.text, false));
 const nullableParameters = new Map();
 const narrowed = new Set();
 const builtinNames = new Set(['Array', 'String', 'Number', 'Boolean', 'Option', 'Result', 'Promise', 'Console', 'JSON', 'Math', 'Settable', 'Some', 'None', 'Ok', 'Err', 'Value', 'Clear', 'Unchanged']);
@@ -233,6 +256,14 @@ function imports(n) {
   const clause = n.importClause;
   if (n.attributes || !clause || clause.name || !clause.namedBindings || !ts.isNamedImports(clause.namedBindings) || !clause.namedBindings.elements.length) fail(n, 'Only named imports are supported; side-effect, default and namespace imports require manual migration');
   if (!ts.isStringLiteral(n.moduleSpecifier)) fail(n, 'Import requires a literal module name');
+  if (verbatimImportsDiffer) fail(n, 'import runtime semantics would change under verbatimModuleSyntax; use a reviewed adapter');
+  const specifier = n.moduleSpecifier.text;
+  if (specifier.startsWith('.')) {
+    const base = path.resolve(path.dirname(file), specifier);
+    const extension = path.extname(base);
+    if (!['.ts', '.tsx', '.js', '.jsx', '.mts', '.cts', '.mjs', '.cjs', '.json'].includes(extension) &&
+        [base + '.fl', path.join(base, 'index.fl')].some(ts.sys.fileExists)) fail(n, 'Ambiguous import could select a Floe sibling instead of the original TypeScript module; use an explicit TypeScript extension');
+  }
   return `import { ${clause.namedBindings.elements.map(p => {
     const local = id(p.name);
     if (p.propertyName && !ts.isIdentifier(p.propertyName)) fail(p, 'String-named imports require manual migration');

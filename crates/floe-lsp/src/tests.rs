@@ -29,6 +29,25 @@ fn build_index(source: &str) -> SymbolIndex {
 }
 
 #[test]
+fn branching_generic_expansion_reports_an_editor_diagnostic() {
+    let mut nested = "number".to_string();
+    for _ in 0..25 {
+        nested = format!("Pair<{nested}>");
+    }
+    let source = format!(
+        "typealias Pair<T> = {{ left: T, right: T }}\nlet identity(value: {nested}) -> {nested} = {{ value }}"
+    );
+    let analysed = analyse::analyse_module(&source, ModuleInputs::default());
+    let diagnostics = FloeLsp::convert_diagnostics(&source, &analysed.diagnostics);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("structural complexity budget") && d.range.start.line == 1),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
 fn generic_record_diagnostics_reject_bad_payload_without_unbound_parameter() {
     let source = "typealias Box<T> = { value: T }\nlet good: Box<string> = { value: \"ok\" }\nlet bad: Box<number> = { value: \"wrong\" }";
     let analysed = analyse::analyse_module(source, ModuleInputs::default());

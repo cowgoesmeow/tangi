@@ -2,8 +2,95 @@ use std::sync::Arc;
 
 use super::{Checker, ErrorCode, Span, Type, TypeExpr, TypeExprKind, expr, type_layout, type_var};
 
+// Charge logical structure, including shared Arc children: downstream checking and
+// rendering traverse each occurrence even when cloning an Arc itself is cheap.
+fn charge_type_structure(ty: &Type, remaining: &mut usize) -> bool {
+    let Some(next) = remaining.checked_sub(1) else {
+        return false;
+    };
+    *remaining = next;
+    match ty {
+        Type::Array(inner)
+        | Type::Promise(inner)
+        | Type::Settable(inner)
+        | Type::Opaque { base: inner, .. }
+        | Type::Set { element: inner } => charge_type_structure(inner, remaining),
+        Type::Map { key, value } | Type::RecordMap { key, value } => {
+            charge_type_structure(key, remaining) && charge_type_structure(value, remaining)
+        }
+        Type::Tuple(parts) | Type::TsUnion(parts) => parts
+            .iter()
+            .all(|part| charge_type_structure(part, remaining)),
+        Type::Record(fields) => fields
+            .iter()
+            .all(|(_, field)| charge_type_structure(field, remaining)),
+        Type::Union { variants, .. } => variants.iter().all(|(_, fields)| {
+            fields
+                .iter()
+                .all(|field| charge_type_structure(field, remaining))
+        }),
+        Type::Function {
+            params,
+            return_type,
+            ..
+        } => {
+            params
+                .iter()
+                .all(|param| charge_type_structure(param, remaining))
+                && charge_type_structure(return_type, remaining)
+        }
+        Type::Foreign { args, .. } => args.iter().all(|arg| charge_type_structure(arg, remaining)),
+        Type::Number
+        | Type::String
+        | Type::Bool
+        | Type::Undefined
+        | Type::Named(_)
+        | Type::StringLiteral(_)
+        | Type::Var(_)
+        | Type::Unknown
+        | Type::Error
+        | Type::Unit
+        | Type::Never => true,
+    }
+}
+
 impl Checker {
     pub(crate) fn resolve_type(&mut self, type_expr: &TypeExpr) -> Type {
+        if self.type_resolution_depth == 0 {
+            self.type_resolution_budget = Some(4096);
+            self.type_resolution_span = type_expr.span;
+        }
+        let Some(remaining) = self.type_resolution_budget.as_mut() else {
+            return Type::Error;
+        };
+        if *remaining == 0 || self.type_resolution_depth >= 64 {
+            return self.type_expansion_error(type_expr.span);
+        }
+        *remaining -= 1;
+        self.type_resolution_depth += 1;
+        let resolved = self.resolve_type_inner(type_expr);
+        self.type_resolution_depth -= 1;
+        resolved
+    }
+
+    fn type_expansion_error(&mut self, span: Span) -> Type {
+        if self.type_resolution_budget.take().is_some() {
+            let span = if self.type_resolution_depth == 0 {
+                span
+            } else {
+                self.type_resolution_span
+            };
+            self.emit_error(
+                "type expansion exceeds the structural complexity budget",
+                span,
+                ErrorCode::TypeMismatch,
+                "reduce nested or branching generic type expansion",
+            );
+        }
+        Type::Error
+    }
+
+    fn resolve_type_inner(&mut self, type_expr: &TypeExpr) -> Type {
         match &type_expr.kind {
             TypeExprKind::Named {
                 name,
@@ -170,6 +257,12 @@ impl Checker {
         if type_args.is_empty()
             && let Some(g) = self.active_type_params.get(name)
         {
+            let Some(remaining) = self.type_resolution_budget.as_mut() else {
+                return Type::Error;
+            };
+            if !charge_type_structure(g, remaining) {
+                return self.type_expansion_error(span);
+            }
             return g.clone();
         }
 

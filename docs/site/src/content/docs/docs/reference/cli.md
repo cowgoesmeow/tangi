@@ -97,6 +97,11 @@ Named imports, including `import { read as load } from "./service"` and named ty
 retain their specifier and local alias. Dependencies remain the original TypeScript modules;
 migrating a dependency does not silently redirect its consumers. Default, namespace, side-effect
 and attributed imports require manual review.
+An import that could resolve to an existing Floe sibling or directory index is rejected rather
+than silently changing implementations; use an explicit TypeScript extension. Migration compares
+runtime import emission under the nearest `tsconfig.json`, including `verbatimModuleSyntax`.
+Conversions that would change module evaluation or runtime value/type bindings are rejected,
+including an inline type-only import that TypeScript retains as an empty side-effect import.
 
 #### Async functions
 
@@ -110,6 +115,9 @@ because rewriting them could change suspension timing.
 Unconstrained parameters on functions, aliases and interfaces and explicit call arguments are
 supported: `function identity<T>(value: T): T { return value; }` and `identity<string>(value)`.
 Constraints, default type arguments and variance modifiers require manual review.
+Normal nested applications are supported. A structural node/depth budget rejects pathological
+nested or branching expansion with a complexity diagnostic; it never replaces checking with an
+unknown type or silently accepts an unchecked payload.
 
 #### Discriminated unions
 

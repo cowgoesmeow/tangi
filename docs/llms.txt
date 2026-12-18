@@ -40,6 +40,9 @@ constants, data objects/arrays and exhaustive returning conditionals.
 Migration imports: named value/type imports retain their module specifier and local `as` aliases;
 dependencies stay TypeScript until explicitly migrated. Default, namespace, side-effect and attributed
 imports require manual review.
+Ambiguous imports that could select a sibling/index Floe module are rejected; use an explicit
+TypeScript extension. Runtime imports are compared with TypeScript emission using the nearest
+tsconfig, including verbatimModuleSyntax; changed module evaluation or value/type bindings fail closed.
 
 Migration async: `await` works in returned expressions, local constants and standalone statements
 before a final return, including `Promise<void>` functions ending in `return;`. Rejections propagate;
@@ -47,6 +50,8 @@ nullable matches containing await remain unsupported to preserve suspension timi
 
 Migration generics: unconstrained function, structural alias and interface parameters and explicit
 call type arguments are supported. Constraints, defaults and variance require manual review.
+Structural expansion has a bounded node/depth budget; pathological nested or branching generic
+applications report a complexity diagnostic rather than weakening checks or expanding without limit.
 
 Migration discriminated unions: inline or named variants (including generic applications) require
 a common required string-literal tag with a different value in every arm; payloads are preserved.

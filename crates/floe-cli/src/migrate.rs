@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 use floe_core::build::{CompiledFile, PackageCompiler};
@@ -27,6 +27,7 @@ pub(crate) fn candidate(path: &Path) -> Result<CompiledFile> {
         bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
     }
     let source = String::from_utf8(output.stdout).context("invalid converter output")?;
+    let has_imports = source.lines().any(|line| line.starts_with("import "));
     // Keep TypeScript imports intact: dependencies remain the original modules.
     let proposed = path.with_extension("fl");
     let compiler = PackageCompiler::new(
@@ -34,7 +35,39 @@ pub(crate) fn candidate(path: &Path) -> Result<CompiledFile> {
             .context("migration source has no parent")?
             .to_path_buf(),
     );
-    super::compile_checked(&compiler, &proposed, source)
+    let candidate = super::compile_checked(&compiler, &proposed, source)?;
+    if let Some(dependency) = candidate.dependencies.iter().find(|dependency| {
+        *dependency != &proposed
+            && dependency.extension().is_some_and(|ext| ext == "fl")
+            && dependency.is_file()
+    }) {
+        bail!(
+            "migration import resolves to Floe dependency {} instead of the original TypeScript module; use explicit TypeScript imports",
+            dependency.display()
+        );
+    }
+    if !has_imports {
+        return Ok(candidate);
+    }
+    let mut validator = Command::new("node")
+        .args(["-e", include_str!("migrate.cjs")])
+        .arg(&path)
+        .arg("--validate-imports")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("cannot validate migration import semantics")?;
+    validator
+        .stdin
+        .take()
+        .context("missing import validator input")?
+        .write_all(candidate.code.as_bytes())?;
+    let validation = validator.wait_with_output()?;
+    if !validation.status.success() {
+        bail!("{}", String::from_utf8_lossy(&validation.stderr).trim());
+    }
+    Ok(candidate)
 }
 
 /// Compare declarations using a virtual replacement, never a sibling filesystem write.

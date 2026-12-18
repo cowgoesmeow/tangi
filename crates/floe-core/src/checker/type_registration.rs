@@ -13,6 +13,48 @@ mod recursive_alias_tests {
     }
 
     #[test]
+    fn generic_branching_expansion_has_a_structural_budget() {
+        for (fields, depth) in [("left: T, right: T", 25), ("a: T, b: T, c: T, d: T", 10)] {
+            let mut nested = "number".to_string();
+            for _ in 0..depth {
+                nested = format!("Branch<{nested}>");
+            }
+            let ast = program(&format!(
+                "typealias Branch<T> = {{ {fields} }}\nlet identity(value: {nested}) -> {nested} = {{ value }}\nlet bad: number = \"wrong\""
+            ));
+            let diagnostics = Checker::new().check(&ast);
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("structural complexity budget")),
+                "{diagnostics:?}"
+            );
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("number") && d.message.contains("string")),
+                "{diagnostics:?}"
+            );
+        }
+        let ast = program(
+            "typealias Pair<T> = { left: T, right: T }\nlet identity(value: Pair<Pair<Pair<number>>>) -> Pair<Pair<Pair<number>>> = { value }\nlet bad: Pair<number> = { left: \"wrong\", right: 1 }",
+        );
+        let diagnostics = Checker::new().check(&ast);
+        assert!(
+            !diagnostics
+                .iter()
+                .any(|d| d.message.contains("complexity budget")),
+            "{diagnostics:?}"
+        );
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("number") && d.message.contains("string")),
+            "{diagnostics:?}"
+        );
+    }
+
+    #[test]
     fn generic_record_parameters_are_scoped_and_instantiated() {
         let ast = program(
             "typealias Box<T> = { value: T }\nlet good: Box<string> = { value: \"ok\" }\nlet bad: Box<number> = { value: \"wrong\" }\nlet leaked: T = 1",
