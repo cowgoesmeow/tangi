@@ -1,6 +1,6 @@
 use super::{
-    Arg, Expr, ExprKind, FloeLang, Item, ItemKind, LiteralPattern, Lowerer, MatchArm, Param,
-    ParamDestructure, Pattern, PatternKind, Span, SyntaxKind, SyntaxNode, TypeExpr,
+    Arg, Expr, ExprKind, FloeLang, Item, ItemKind, Lowerer, Param, ParamDestructure, Span,
+    SyntaxKind, SyntaxNode, TypeExpr,
 };
 
 impl Lowerer<'_> {
@@ -372,31 +372,31 @@ impl Lowerer<'_> {
             }
 
             SyntaxKind::IF_EXPR => {
-                let mut expressions =
-                    node.children_with_tokens()
-                        .filter_map(|element| match element {
-                            rowan::NodeOrToken::Node(child) => self.lower_expr_node(&child),
-                            rowan::NodeOrToken::Token(token) => self.token_to_expr(&token),
-                        });
-                let subject = expressions.next()?;
-                let branch = |value, body: Expr| MatchArm {
-                    conditional: true,
-                    pattern: Pattern {
-                        kind: PatternKind::Literal(LiteralPattern::Bool(value)),
-                        span: subject.span,
-                    },
-                    guard: None,
-                    span: body.span,
-                    body,
+                let mut branches = Vec::new();
+                let mut current = node.clone();
+                let otherwise = loop {
+                    let mut elements = current.children_with_tokens();
+                    let (condition, body) = {
+                        let mut expressions =
+                            elements.by_ref().filter_map(|element| match element {
+                                rowan::NodeOrToken::Node(child) => self.lower_expr_node(&child),
+                                rowan::NodeOrToken::Token(token) => self.token_to_expr(&token),
+                            });
+                        (expressions.next()?, expressions.next()?)
+                    };
+                    branches.push(crate::parser::ast::IfBranch { condition, body });
+                    let alternative = elements.find_map(|element| element.into_node())?;
+                    // A braced `else { if ... }` is not a continuation.
+                    if alternative.kind() == SyntaxKind::IF_EXPR {
+                        current = alternative;
+                    } else {
+                        break self.lower_expr_node(&alternative)?;
+                    }
                 };
-                let arms = vec![
-                    branch(true, expressions.next()?),
-                    branch(false, expressions.next()?),
-                ];
                 Some(self.expr(
-                    ExprKind::Match {
-                        subject: Box::new(subject),
-                        arms,
+                    ExprKind::If {
+                        branches,
+                        otherwise: Box::new(otherwise),
                     },
                     span,
                 ))

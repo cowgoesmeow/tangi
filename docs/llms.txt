@@ -310,9 +310,11 @@ let label = if age < 13 {
 
 Conditions must be `boolean`. Branches require braces and a final `else`.
 Each branch returns its last expression; results must be compatible under the
-same rules as `match`. Conditions are evaluated once, only the selected branch
-runs, and branch-local bindings do not escape. Use `if` for boolean choices and
-`match` for patterns and exhaustive multi-way choices.
+same rules as `match`. Conditions run once in source order, stopping at the first
+true condition; later conditions and unselected bodies (including async work)
+do not run. Branch-local bindings do not escape, and `else { if ... }` keeps a
+separate block scope. Branch type errors identify `if branches`. Use `if` for
+boolean choices and `match` for patterns and exhaustive multi-way choices.
 
 ## Match Expressions
 

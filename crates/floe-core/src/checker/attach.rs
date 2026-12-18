@@ -476,6 +476,19 @@ impl Attacher<'_> {
                 params: params.into_iter().map(|p| self.param(p)).collect(),
                 body: self.boxed_expr(body),
             },
+            ExprKind::If {
+                branches,
+                otherwise,
+            } => ExprKind::If {
+                branches: branches
+                    .into_iter()
+                    .map(|branch| crate::parser::ast::IfBranch {
+                        condition: self.expr(branch.condition),
+                        body: self.expr(branch.body),
+                    })
+                    .collect(),
+                otherwise: self.boxed_expr(otherwise),
+            },
             ExprKind::Match { subject, arms } => ExprKind::Match {
                 subject: self.boxed_expr(subject),
                 arms: arms.into_iter().map(|a| self.match_arm(a)).collect(),
@@ -541,7 +554,6 @@ impl Attacher<'_> {
 
     fn match_arm(&self, arm: MatchArm<()>) -> MatchArm<Arc<Type>> {
         MatchArm {
-            conditional: arm.conditional,
             pattern: arm.pattern,
             guard: arm.guard.map(|e| self.expr(e)),
             body: self.expr(arm.body),
