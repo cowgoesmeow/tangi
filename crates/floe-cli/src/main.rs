@@ -365,7 +365,13 @@ fn run(command: Command) -> Result<()> {
         ),
         Command::Add { targets, dry_run } => scaffold::add(&targets, dry_run),
         Command::Lsp => {
-            tokio::runtime::Runtime::new()?.block_on(floe_lsp::run_lsp());
+            // Analysis already uses the blocking pool. Keep protocol traffic on
+            // two workers so bursts don't retain large buffers on every core.
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()?
+                .block_on(floe_lsp::run_lsp());
             Ok(())
         }
     }

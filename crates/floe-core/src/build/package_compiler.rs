@@ -110,6 +110,12 @@ impl PackageCompiler {
         next
     }
 
+    /// Release dependency trees no longer reachable from open editor documents.
+    /// This does not affect native sessions or content validation on the next query.
+    pub fn retain_editor_syntax(&self, mut live: impl FnMut(&Path) -> bool) {
+        self.syntax.borrow_mut().retain(|path, _| live(path));
+    }
+
     pub fn config(&self) -> Result<Option<&Config>, &str> {
         self.config
             .as_ref()
@@ -524,7 +530,15 @@ impl PackageCompiler {
         });
         let (tsrs_result, ambient) = match query {
             Ok(result) => result,
-            Err(message) => return AnalysePass::invalid(program, message),
+            Err(message) => {
+                // Resolution has already populated the syntax cache. Keep its
+                // dependency graph even when native session setup fails, so
+                // editor invalidation and cache lifetimes still follow imports.
+                return AnalysePass {
+                    dep_paths,
+                    ..AnalysePass::invalid(program, message)
+                };
+            }
         };
         dep_paths.extend(tsrs_result.dependencies);
         let mut graph_diagnostics = graph_diagnostics;
