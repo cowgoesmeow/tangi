@@ -855,6 +855,45 @@ console.log(JSON.stringify(todos));
 }
 
 #[test]
+fn correctness_foreign_signature_wins_over_unrelated_transitive_type() {
+    let dir = fixture(&[
+        (
+            "sdk.ts",
+            "export interface Person<T> { text: T }\nexport function read(): Person<string> { return { text: 'Ada' }; }\n",
+        ),
+        (
+            "native.fl",
+            "export type Person<A, B> = { first: A, last: B }\nexport let one() -> number = { 1 }\n",
+        ),
+        (
+            "producer.fl",
+            r#"
+import trusted { Person, read } from "./sdk"
+import { one } from "./native"
+export let count() -> number = { one() }
+export let loadPerson() -> Person<string> = { read() }
+"#,
+        ),
+        (
+            "main.fl",
+            "import { loadPerson } from \"./producer\"\nexport let item = loadPerson()\n",
+        ),
+    ]);
+    for file in ["native.fl", "producer.fl", "main.fl"] {
+        compile(dir.path(), file);
+    }
+    let output = run_checked(
+        dir.path(),
+        r#"
+import {item} from './main';
+const name: string = item.text;
+console.log(name);
+"#,
+    );
+    assert_eq!(output.trim(), "Ada");
+}
+
+#[test]
 fn correctness_foreign_signature_dependencies_remain_foreign_and_checked() {
     let sdk = r#"
 export interface Person { text: string }

@@ -969,6 +969,28 @@ fn resolve_from_source<'a>(
         }
     }
 
+    // Transitive declarations are needed to expand records, but do not
+    // introduce bindings into this module's exported signatures.
+    let mut native_names = HashSet::new();
+    for item in &program.items {
+        match &item.kind {
+            ItemKind::TypeDecl(decl) => {
+                native_names.insert(&decl.name);
+            }
+            ItemKind::Import(decl) => {
+                let Some(module) = transitive.get(&decl.source) else {
+                    continue;
+                };
+                for spec in &decl.specifiers {
+                    if module.type_decls.iter().any(|ty| ty.name == spec.name) {
+                        native_names.insert(spec.alias.as_ref().unwrap_or(&spec.name));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     // Merge in source order. The same source can occur in multiple imports.
     for item in &program.items {
         let source = match &item.kind {
@@ -1125,10 +1147,9 @@ fn resolve_from_source<'a>(
         }
     }
 
-    // Imported Floe declarations are native signature dependencies too. Only
-    // names absent from the complete native type map need foreign resolution.
+    // An unrelated transitive declaration must not mask a foreign binding.
     for name in &referenced_types {
-        if !type_map.contains_key(name) && !crate::type_layout::is_builtin_type(name) {
+        if !native_names.contains(name) && !crate::type_layout::is_builtin_type(name) {
             imports.foreign_type_names.push(name.clone());
         }
     }
