@@ -24,7 +24,7 @@ pub enum Spelling {
     Ambiguous,
 }
 
-/// Require a single one-character correction; ties are deliberately not ranked.
+/// Require a single-character edit or adjacent transposition; never rank ties.
 pub fn spelling<'a>(name: &str, names: impl Iterator<Item = &'a str>) -> Spelling {
     if name.chars().count() < 3 {
         return Spelling::Absent;
@@ -58,8 +58,12 @@ fn one_edit(a: &str, b: &str) -> bool {
     let right = b.clone().count();
     match left.cmp(&right) {
         std::cmp::Ordering::Equal => {
-            a.next();
-            b.next();
+            let first_a = a.next();
+            let first_b = b.next();
+            if a.clone().eq(b.clone()) {
+                return true;
+            }
+            return first_a == b.next() && first_b == a.next() && a.eq(b);
         }
         std::cmp::Ordering::Greater => {
             a.next();
@@ -177,6 +181,32 @@ pub fn suggest(source: &str, span: Span, message: &str, imports: &[String]) -> O
             return Some(manual(
                 "Resolve missing identifier",
                 "Check the spelling or add an explicit import from the module exporting this value; multiple candidates require a choice.",
+            ));
+        }
+    } else if let Some((_, field)) = headline
+        .strip_prefix("type `")
+        .and_then(|message| message.strip_suffix('`'))
+        .and_then(|message| message.rsplit_once("` has no field `"))
+    {
+        let prefix = highlighted.strip_suffix(field)?;
+        if !prefix.trim_end().ends_with('.') {
+            return None;
+        }
+        let name = message.lines().find_map(|line| {
+            line.strip_prefix("help: did you mean field `")?
+                .strip_suffix("`?")
+        });
+        if let Some(name) = name {
+            Some((
+                format!("Replace field with `{name}`"),
+                span.end - field.len(),
+                span.end,
+                name.to_owned(),
+            ))
+        } else {
+            return Some(manual(
+                "Choose a record field",
+                "Use a field declared on this receiver; similarly spelled fields require an explicit choice.",
             ));
         }
     } else if headline.starts_with("`?` can only be used on `Result` or `Option`, found `")
@@ -326,6 +356,15 @@ mod tests {
             Spelling::Ambiguous
         );
         assert_eq!(spelling("x", ["y"].into_iter()), Spelling::Absent);
+        assert_eq!(
+            spelling("coutn", ["count"].into_iter()),
+            Spelling::Unique("count".into())
+        );
+        assert_eq!(
+            spelling("coutn", ["count", "couth"].into_iter()),
+            Spelling::Ambiguous
+        );
+        assert_eq!(spelling("ctoun", ["count"].into_iter()), Spelling::Absent);
     }
 
     #[test]

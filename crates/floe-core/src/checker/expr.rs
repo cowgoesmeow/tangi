@@ -3630,19 +3630,35 @@ impl Checker {
             );
             return Type::Error;
         }
+        let available = || {
+            format!(
+                "available fields: {}",
+                fields
+                    .iter()
+                    .map(|(name, _)| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        let help = match crate::suggestions::spelling(
+            field,
+            fields.iter().map(|(name, _)| name.as_str()),
+        ) {
+            crate::suggestions::Spelling::Unique(name) => {
+                format!("did you mean field `{name}`?")
+            }
+            crate::suggestions::Spelling::Ambiguous => format!(
+                "multiple similarly spelled fields exist on this receiver; choose the intended field. {}",
+                available()
+            ),
+            crate::suggestions::Spelling::Absent => available(),
+        };
         self.emit_error_with_help(
             format!("type `{obj_ty}` has no field `{field}`"),
             span,
             ErrorCode::InvalidFieldAccess,
             "unknown field",
-            format!(
-                "available fields: {}",
-                fields
-                    .iter()
-                    .map(|(n, _)| format!("`{n}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+            help,
         );
         Type::Error
     }
