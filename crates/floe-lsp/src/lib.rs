@@ -248,7 +248,6 @@ use floe_core::find_project_dir;
 // ── Document State ──────────────────────────────────────────────
 
 /// State for an open document.
-#[derive(Debug)]
 struct Document {
     content: Arc<str>,
     version: i32,
@@ -257,7 +256,9 @@ struct Document {
     action_diagnostics: Box<[u64]>,
     value_exports: Vec<String>,
     foreign: HashMap<String, floe_core::interop::native::EditorSymbol>,
-    project: Option<PathBuf>,
+    /// Owns the dependency registrations of this published snapshot, even if
+    /// the next edit selects a different project.
+    owner: Option<Arc<Project>>,
     pub(crate) environment_globals: Vec<String>,
     environment_label: Option<String>,
     index: SymbolIndex,
@@ -486,6 +487,15 @@ impl Project {
         // compiler itself afterwards. Do not leave a gap between prune and unlock.
         drop(cache);
     }
+
+    fn prune_idle_syntax(&self) {
+        // Serialize liveness changes with the worker's prune-and-unlock.
+        // Never delay close or ownership transfer behind synchronous analysis.
+        let mut syntax = self.syntax.lock().unwrap();
+        if let Ok(cache) = self.analysis.try_lock() {
+            syntax.prune(&cache);
+        }
+    }
 }
 
 /// The Floe Language Server.
@@ -665,7 +675,6 @@ impl FloeLsp {
         let full_parse_ok = errors.is_empty();
         let parse_diags = floe_diag::from_parse_errors(&errors);
 
-        let mut project = None;
         let mut foreign = HashMap::new();
         let mut environment_globals = Vec::new();
         let mut environment_label = None;
@@ -685,7 +694,6 @@ impl FloeLsp {
                         &mut cache.insert((stamp, compiler)).1
                     }
                 };
-                project = Some(root.clone());
                 // Recovery trees retain complete imports. Keep semantic answers, but
                 // publish only parser errors until the buffer parses again.
                 let (pass, symbols) = compiler.analyse_editor(path, source, program, |path| {
@@ -749,7 +757,7 @@ impl FloeLsp {
                 action_diagnostics,
                 value_exports,
                 foreign,
-                project,
+                owner: None,
                 environment_globals,
                 environment_label,
                 index,
@@ -765,23 +773,52 @@ impl FloeLsp {
     /// Update the reverse-dependency index so that `uri` is listed as a
     /// dependent for every path in `new_deps`, and removed from paths it
     /// no longer imports.
-    async fn update_reverse_deps(&self, uri: &Url, new_deps: &HashSet<PathBuf>, project: &Project) {
-        let old_deps = {
+    async fn update_reverse_deps(
+        &self,
+        uri: &Url,
+        new_deps: &HashSet<PathBuf>,
+        project: &Arc<Project>,
+    ) -> Option<Arc<Project>> {
+        let (old_deps, old_owner) = {
             let documents = self.documents.read().await;
-            let old = documents.get(uri).map(|document| &document.dep_paths);
-            // Most edits preserve imports. Compare borrowed sets before making
-            // a copy for the uncommon reverse-edge update.
-            if old.is_some_and(|old| old == new_deps) || (old.is_none() && new_deps.is_empty()) {
-                return;
+            let old = documents.get(uri);
+            // Unchanged imports only skip registration when their owner also
+            // matches. Project discovery can change while a buffer is open.
+            if old.is_some_and(|old| {
+                old.dep_paths == *new_deps
+                    && old
+                        .owner
+                        .as_ref()
+                        .is_some_and(|owner| Arc::ptr_eq(owner, project))
+            }) {
+                return None;
             }
-            old.cloned().unwrap_or_default()
+            (
+                old.map(|document| document.dep_paths.clone())
+                    .unwrap_or_default(),
+                old.and_then(|document| document.owner.clone()),
+            )
         };
-        {
+        let same_owner = old_owner
+            .as_ref()
+            .is_some_and(|owner| Arc::ptr_eq(owner, project));
+        if same_owner {
             let mut syntax = project.syntax.lock().unwrap();
             for path in old_deps.difference(new_deps) {
                 syntax.remove(path);
             }
             for path in new_deps.difference(&old_deps) {
+                *syntax.dependencies.entry(path.clone()).or_default() += 1;
+            }
+        } else {
+            if let Some(owner) = &old_owner {
+                let mut syntax = owner.syntax.lock().unwrap();
+                for path in &old_deps {
+                    syntax.remove(path);
+                }
+            }
+            let mut syntax = project.syntax.lock().unwrap();
+            for path in new_deps {
                 *syntax.dependencies.entry(path.clone()).or_default() += 1;
             }
         }
@@ -797,6 +834,7 @@ impl FloeLsp {
         for path in new_deps.difference(&old_deps) {
             reverse.entry(path.clone()).or_default().insert(uri.clone());
         }
+        old_owner.filter(|_| !same_owner)
     }
 
     /// Files whose diagnostics depend on `changed_uri`. Looked up via the
@@ -905,7 +943,7 @@ impl FloeLsp {
                 input.project.finish_analysis(cache, true);
                 return;
             }
-            let Some((document, diagnostics)) = result else {
+            let Some((mut document, diagnostics)) = result else {
                 drop(inputs);
                 input.project.finish_analysis(cache, true);
                 return;
@@ -922,9 +960,10 @@ impl FloeLsp {
                 input.project.finish_analysis(cache, true);
                 continue;
             }
-            self.update_reverse_deps(&uri, &document.dep_paths, &input.project)
+            let retired = self
+                .update_reverse_deps(&uri, &document.dep_paths, &input.project)
                 .await;
-            let project = document.project.clone();
+            document.owner = Some(input.project.clone());
             let version = document.version;
             self.documents.write().await.insert(uri.clone(), document);
             if let Some(ready) = inputs.pending.remove(&uri) {
@@ -935,8 +974,14 @@ impl FloeLsp {
                 .await;
             drop(inputs);
             input.project.finish_analysis(cache, false);
-            if let Some(root) = project {
-                self.log_project_info(&root).await;
+            if let Some(retired) = retired {
+                retired.prune_idle_syntax();
+            }
+            if uri
+                .to_file_path()
+                .is_ok_and(|path| !floe_core::environment::is_config_file(&path))
+            {
+                self.log_project_info(&input.root).await;
             }
             return;
         }
@@ -1108,13 +1153,14 @@ impl FloeLsp {
         if let Some(ready) = inputs.pending.remove(uri) {
             ready.notify_waiters();
         }
-        let project = inputs.open.remove(uri).map(|input| {
+        if let Some(input) = inputs.open.remove(uri) {
             input.cancelled.send_replace(true);
-            input.project
-        });
+        }
         let removed = self.documents.write().await.remove(uri);
-        if let Some(doc) = removed {
-            if let Some(project) = &project {
+        let mut owner = None;
+        if let Some(mut doc) = removed {
+            owner = doc.owner.take();
+            if let Some(project) = &owner {
                 let mut syntax = project.syntax.lock().unwrap();
                 for path in &doc.dep_paths {
                     syntax.remove(path);
@@ -1134,13 +1180,8 @@ impl FloeLsp {
             .publish_diagnostics(uri.clone(), Vec::new(), None)
             .await;
         drop(inputs);
-        if let Some(project) = project {
-            // Serialize liveness changes with the worker's prune-and-unlock.
-            // Never delay close behind synchronous analysis.
-            let mut syntax = project.syntax.lock().unwrap();
-            if let Ok(cache) = project.analysis.try_lock() {
-                syntax.prune(&cache);
-            }
+        if let Some(owner) = owner {
+            owner.prune_idle_syntax();
         }
         {
             let mut projects = self.projects.lock().await;

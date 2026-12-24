@@ -2019,6 +2019,160 @@ fn scheduling_syntax_paths(
 }
 
 #[tokio::test]
+async fn scheduling_project_discovery_transfers_published_dependency_ownership() {
+    for keep_import in [true, false] {
+        let (server, mut wire, transport) = scheduling_server().await;
+        let (dir, keeper) = scheduling_project();
+        let nested = dir.path().join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        std::fs::write(
+            dir.path().join("dep.fl"),
+            "export let value() -> number = { 42 }",
+        )
+        .unwrap();
+        let uri = Url::from_file_path(nested.join("main.fl")).unwrap();
+        let source = "import { value } from \"../dep\"\nlet answer = value()";
+        server
+            .edit_document(keeper, "let keep_parent = true", 1, true)
+            .await;
+        scheduling_diagnostic(&mut wire).await;
+        server.edit_document(uri.clone(), source, 1, true).await;
+        scheduling_diagnostic(&mut wire).await;
+        let parent = server.inputs.lock().await.open[&uri].project.clone();
+        let dependency = HashSet::from([dir.path().join("dep.fl").canonicalize().unwrap()]);
+        assert_eq!(
+            scheduling_syntax_paths(&*parent.analysis.lock().await),
+            dependency
+        );
+
+        std::fs::write(nested.join("tsconfig.json"), "{}").unwrap();
+        server
+            .edit_document(
+                uri.clone(),
+                if keep_import {
+                    source
+                } else {
+                    "let detached = true"
+                },
+                2,
+                false,
+            )
+            .await;
+        assert_eq!(scheduling_diagnostic(&mut wire).await["version"], 2);
+        let child = server.inputs.lock().await.open[&uri].project.clone();
+        assert!(!Arc::ptr_eq(&parent, &child));
+        assert!(scheduling_syntax_paths(&*parent.analysis.lock().await).is_empty());
+        let retained = scheduling_syntax_paths(&*child.analysis.lock().await);
+        if keep_import {
+            assert_eq!(retained, dependency);
+        } else {
+            assert!(retained.is_empty());
+        }
+        server.forget_document(&uri).await;
+        assert!(scheduling_diagnostic(&mut wire).await["version"].is_null());
+        assert!(scheduling_syntax_paths(&*child.analysis.lock().await).is_empty());
+        transport.abort();
+    }
+}
+
+#[tokio::test]
+async fn scheduling_close_during_project_transfer_releases_published_owner() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, keeper) = scheduling_project();
+    let nested = dir.path().join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    std::fs::write(
+        dir.path().join("dep.fl"),
+        "export let value() -> number = { 42 }",
+    )
+    .unwrap();
+    let uri = Url::from_file_path(nested.join("main.fl")).unwrap();
+    let source = "import { value } from \"../dep\"\nlet answer = value()";
+    server
+        .edit_document(keeper, "let keep_parent = true", 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    server.edit_document(uri.clone(), source, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    let parent = server.inputs.lock().await.open[&uri].project.clone();
+    std::fs::write(nested.join("tsconfig.json"), "{}").unwrap();
+    let child_uri = Url::from_file_path(nested.join("keeper.fl")).unwrap();
+    server
+        .edit_document(child_uri.clone(), "let keep_child = true", 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let child = server.inputs.lock().await.open[&child_uri].project.clone();
+    let (reached, resume) = scheduling_pause(&child).await;
+    let editing = {
+        let server = server.clone();
+        let uri = uri.clone();
+        tokio::spawn(async move { server.edit_document(uri, source, 2, false).await })
+    };
+    reached.await.unwrap();
+    server.forget_document(&uri).await;
+    assert!(scheduling_diagnostic(&mut wire).await["version"].is_null());
+    resume.send(()).unwrap();
+    editing.await.unwrap();
+    assert!(!server.documents.read().await.contains_key(&uri));
+    assert!(scheduling_syntax_paths(&*parent.analysis.lock().await).is_empty());
+    assert!(scheduling_syntax_paths(&*child.analysis.lock().await).is_empty());
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_failed_resolver_retains_only_current_dependency_graph() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    std::fs::write(
+        dir.path().join("floe.jsonc"),
+        r#"{"environments":{"core":{"runtime":"es","types":["missing-editor-types"]}}}"#,
+    )
+    .unwrap();
+    for version in 1..=4 {
+        let dependency = dir.path().join(format!("dep{version}.fl"));
+        std::fs::write(&dependency, "export let value() -> number = { 42 }").unwrap();
+        server
+            .edit_document(
+                uri.clone(),
+                format!("import {{ value }} from \"./dep{version}\"\nlet answer = value()"),
+                version,
+                version == 1,
+            )
+            .await;
+        let diagnostic = scheduling_diagnostic(&mut wire).await;
+        assert_eq!(diagnostic["version"], version);
+        assert!(
+            diagnostic["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| {
+                    d["severity"] == 1
+                        && d["message"]
+                            .as_str()
+                            .unwrap()
+                            .contains("missing-editor-types")
+                }),
+            "{diagnostic}"
+        );
+        let project = server.inputs.lock().await.open[&uri].project.clone();
+        assert_eq!(
+            scheduling_syntax_paths(&*project.analysis.lock().await),
+            HashSet::from([dependency.canonicalize().unwrap()])
+        );
+    }
+    let project = server.inputs.lock().await.open[&uri].project.clone();
+    server
+        .edit_document(uri.clone(), "let detached = true", 5, false)
+        .await;
+    assert_eq!(scheduling_diagnostic(&mut wire).await["version"], 5);
+    assert!(scheduling_syntax_paths(&*project.analysis.lock().await).is_empty());
+    server.forget_document(&uri).await;
+    scheduling_diagnostic(&mut wire).await;
+    transport.abort();
+}
+
+#[tokio::test]
 async fn scheduling_close_prunes_after_compiler_acquisition_before_analysis() {
     let (server, mut wire, transport) = scheduling_server().await;
     let (dir, uri) = scheduling_project();

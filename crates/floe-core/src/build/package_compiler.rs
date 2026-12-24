@@ -530,7 +530,15 @@ impl PackageCompiler {
         });
         let (tsrs_result, ambient) = match query {
             Ok(result) => result,
-            Err(message) => return AnalysePass::invalid(program, message),
+            Err(message) => {
+                // Resolution has already populated the syntax cache. Keep its
+                // dependency graph even when native session setup fails, so
+                // editor invalidation and cache lifetimes still follow imports.
+                return AnalysePass {
+                    dep_paths,
+                    ..AnalysePass::invalid(program, message)
+                };
+            }
         };
         dep_paths.extend(tsrs_result.dependencies);
         let mut graph_diagnostics = graph_diagnostics;
