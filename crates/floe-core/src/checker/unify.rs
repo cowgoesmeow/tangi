@@ -188,13 +188,13 @@ pub fn unify(a: &Type, b: &Type) -> Result<(), UnifyError> {
                     actual: b.clone(),
                 });
             }
-            for ((na, ta), (nb, tb)) in fa.iter().zip(fb.iter()) {
-                if na != nb {
+            for (name, ta) in fa {
+                let Some((_, tb)) = fb.iter().find(|(other, _)| other == name) else {
                     return Err(UnifyError::Mismatch {
                         expected: a.clone(),
                         actual: b.clone(),
                     });
-                }
+                };
                 unify(ta, tb)?;
             }
             Ok(())
