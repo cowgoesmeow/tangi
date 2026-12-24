@@ -2421,6 +2421,7 @@ async fn scheduling_idle_compiler_has_no_debounce_timer() {
         project: Arc::default(),
         root: PathBuf::new(),
         cancelled: tokio::sync::watch::channel(false).0,
+        requests: Arc::default(),
     };
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
     // Poll once: an uncontended compiler must be available immediately,
@@ -2687,18 +2688,34 @@ async fn scheduling_dependency_recheck_uses_latest_overlay_and_version() {
     resume.send(()).unwrap();
     checking.await.unwrap();
     editing.await.unwrap();
-    let mut dependent_publications = 0;
-    // Both the invalidated in-flight recheck and the dependency cascade
-    // may publish, but neither may expose the old, clean result.
-    for _ in 0..3 {
-        let notification = scheduling_diagnostic(&mut wire).await;
+    // Drain every publication before a protocol barrier: the cascade may
+    // share the retry, but no publication may expose the old clean result.
+    scheduling_send(
+        &mut wire,
+        serde_json::json!({
+            "jsonrpc": "2.0", "id": 99, "method": "textDocument/documentSymbol",
+            "params": { "textDocument": { "uri": uri } }
+        }),
+    )
+    .await;
+    let mut published = HashSet::new();
+    loop {
+        let message = scheduling_message(&mut wire).await;
+        if message["id"] == 99 {
+            break;
+        }
+        if message["method"] != "textDocument/publishDiagnostics" {
+            continue;
+        }
+        let notification = &message["params"];
+        published.insert(notification["uri"].as_str().unwrap().to_owned());
         if notification["uri"] == uri.as_str() {
-            dependent_publications += 1;
             assert_eq!(notification["version"], 1);
             assert!(!notification["diagnostics"].as_array().unwrap().is_empty());
         }
     }
-    assert_eq!(dependent_publications, 2);
+    assert!(published.contains(uri.as_str()));
+    assert!(published.contains(dependency.as_str()));
     transport.abort();
 }
 
@@ -3064,6 +3081,91 @@ async fn pipe_projections_resolve_fields_from_imported_return_types() {
             ..position_to_offset(producer, location.range.end)]
             .trim(),
         "name: string",
+    );
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_recheck_batch_does_not_block_independent_project() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (_a_dir, a) = scheduling_project();
+    let (_b_dir, b) = scheduling_project();
+    for uri in [&a, &b] {
+        server
+            .edit_document(uri.clone(), "let answer = 1", 1, true)
+            .await;
+        scheduling_diagnostic(&mut wire).await;
+    }
+    let project = server.inputs.lock().await.open[&a].project.clone();
+    let held = project.analysis.lock().await;
+    let rechecking = {
+        let server = server.clone();
+        let a = a.clone();
+        let b = b.clone();
+        tokio::spawn(async move { server.recheck([a, b]).await })
+    };
+    let diagnostic = scheduling_diagnostic(&mut wire).await;
+    assert_eq!(diagnostic["uri"], b.as_str());
+    assert_eq!(diagnostic["version"], 1);
+    drop(held);
+    rechecking.await.unwrap();
+    assert_eq!(scheduling_diagnostic(&mut wire).await["uri"], a.as_str());
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_duplicate_queued_rechecks_share_fresh_analysis() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    let dependency = dir.path().join("dep.fl");
+    std::fs::write(&dependency, "export let value() -> number = { 1 }").unwrap();
+    server
+        .edit_document(
+            uri.clone(),
+            "import { value } from \"./dep\"\nlet answer: number = value()",
+            1,
+            true,
+        )
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let project = server.inputs.lock().await.open[&uri].project.clone();
+    let held = project.analysis.lock().await;
+    std::fs::write(
+        &dependency,
+        "export let value() -> string = { \"changed\" }",
+    )
+    .unwrap();
+    let rechecking = {
+        let server = server.clone();
+        let uri = uri.clone();
+        tokio::spawn(async move { server.recheck([uri.clone(), uri.clone(), uri]).await })
+    };
+    let requests = server.inputs.lock().await.open[&uri].requests.clone();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while requests
+            .requested
+            .load(std::sync::atomic::Ordering::Relaxed)
+            < 4
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    drop(held);
+    rechecking.await.unwrap();
+    let diagnostic = scheduling_diagnostic(&mut wire).await;
+    assert!(
+        diagnostic["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["severity"] == 1),
+        "{diagnostic}"
+    );
+    assert_eq!(
+        project.analyses.load(std::sync::atomic::Ordering::Relaxed),
+        2
     );
     transport.abort();
 }
