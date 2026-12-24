@@ -902,6 +902,19 @@ impl Checker {
                     self.shadowed_import_types.insert(decl.name.clone());
                 }
             }
+            // A barrel can carry two identical declarations in a single
+            // import. Its flat origin map has only one entry per name.
+            for scope in module.type_scopes.values() {
+                for (name, origin) in &scope.type_origins {
+                    if module
+                        .origins
+                        .get(name)
+                        .is_some_and(|(path, _)| path != origin)
+                    {
+                        self.shadowed_import_types.insert(name.clone());
+                    }
+                }
+            }
         }
         if !self.shadowed_import_types.is_empty() {
             // A unique outer name can still reach a shadowed inner record.

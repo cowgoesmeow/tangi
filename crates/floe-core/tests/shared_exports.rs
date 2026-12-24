@@ -49,6 +49,27 @@ fn shared_exports_compare_public_types_not_internal_values() {
 }
 
 #[test]
+fn signatures_ignore_incidental_transitive_names_in_either_import_order() {
+    let types = "import { Data } from \"./types\"";
+    let values = "import { other } from \"./b\"";
+    for (first, second) in [(types, values), (values, types)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let data = "export type Data = { value: string }";
+        fs::write(root.join("types.fl"), data).unwrap();
+        fs::write(
+            root.join("b.fl"),
+            format!("{data}\nexport let other() -> Data = {{ Data {{ value: \"other\" }} }}"),
+        )
+        .unwrap();
+        fs::write(root.join("a.fl"), format!("{first}\n{second}\nexport let make() -> Data = {{ Data {{ value: \"ok\" }} }}\nexport let text() -> string = {{ other().value }}")).unwrap();
+        let errors = PackageCompiler::new(root.to_owned()).in_revision().check_file(&root.join("main.fl"),
+            "import { Data } from \"./types\"\nimport { make } from \"./a\"\nexport let read() -> Data = { make() }");
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+}
+
+#[test]
 fn nested_and_forwarded_signatures_use_type_origins_not_syntax_or_function_paths() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
