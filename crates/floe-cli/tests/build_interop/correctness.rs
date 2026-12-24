@@ -1,0 +1,224 @@
+//! Bounded, dependency-free grammar fuzzing. Every case is a complete program,
+//! not random tokens: changing a seed changes operands, nesting and branch choices.
+//! Replay: FLOE_CORRECTNESS_SEED=123 cargo test --profile ci --locked -j2
+//! -p floe --test build_interop correctness -- --nocapture
+use super::{build_file, fixture, run_checked, success, typecheck};
+use std::fs;
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        // Explicit wrapping arithmetic makes the corpus platform/profile independent.
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        self.0
+    }
+}
+
+fn seeds() -> Vec<u64> {
+    match std::env::var("FLOE_CORRECTNESS_SEED") {
+        Ok(seed) => vec![seed.parse().expect("FLOE_CORRECTNESS_SEED must be a u64")],
+        Err(std::env::VarError::NotPresent) => vec![0, 1, 0x5eed, u64::MAX],
+        Err(error) => panic!("invalid seed: {error}"),
+    }
+}
+
+#[test]
+fn correctness_seeded_inference_matches_strict_typescript_and_runtime() {
+    for seed in seeds() {
+        let mut rng = Rng(seed);
+        let mut floe = String::from(
+            r#"
+type Box<T> = { value: T, extra: number = 3 }
+let identity<T>(x: T) -> T = { x }
+let pair<A, B>(a: A, b: B) -> (A, B) = { (a, b) }
+let apply<T, U>(x: T, f: (T) -> U) -> U = { f(x) }
+let mapResult<T, U, E>(r: Result<T, E>, f: (T) -> U) -> Result<U, E> = {
+    match r { Ok(x) -> Ok(f(x)), Err(e) -> Err(e) }
+}
+"#,
+        );
+        let mut oracle = String::from("export const expected: number[] = [];\n");
+        let mut calls = Vec::new();
+        // A full product, not probabilistic coverage of the semantic branches:
+        // Option present/absent x Result success/error x positive/negative input.
+        for case in 0..8 {
+            let magnitude = (rng.next() % 41 + 1) as i64;
+            let x = if case & 4 == 0 { magnitude } else { -magnitude };
+            let offset = (rng.next() % 17) as i64 - 8;
+            let depth = (rng.next() % 4 + 1) as usize;
+            let mut expression = "n".to_owned();
+            for _ in 0..depth {
+                expression = format!("identity({expression} + ({offset}))");
+            }
+            let option = if case & 1 == 0 {
+                format!("Some({x})")
+            } else {
+                "None".to_owned()
+            };
+            let result = if case & 2 == 0 { "Ok(value)" } else { "Err(7)" };
+            floe.push_str(&format!(
+                r#"
+export let case{case}() -> number = {{
+    let input: Option<number> = {option}
+    let value = match input {{ Some(n) -> apply(n, (n) -> {expression}), None -> {offset} }}
+    let wrapped = Box {{ value: identity(value) }}
+    let (left, right) = pair(wrapped.value, wrapped.extra)
+    let result: Result<number, number> = {result}
+    match mapResult(result, (n) -> n + left + right) {{ Ok(n) -> n, Err(e) -> 0 - e }}
+}}
+"#
+            ));
+            // Independently expressed TS reference: no Floe runtime layout assumptions.
+            oracle.push_str(&format!(
+                "{{ const input: number | undefined = {}; const value = input === undefined ? {offset} : input + ({offset}) * {depth}; expected.push({}); }}\n",
+                if case & 1 == 0 { x.to_string() } else { "undefined".to_owned() },
+                if case & 2 == 0 { "value * 2 + 3" } else { "-7" }
+            ));
+            calls.push(format!("actual.case{case}()"));
+        }
+        let dir = fixture(&[("main.fl", &floe), ("oracle.ts", &oracle)]);
+        let root = dir.path();
+        let outcome = std::panic::catch_unwind(|| {
+            success(build_file(root, "main.fl"));
+            let emitted = fs::read_to_string(root.join("main.ts")).expect("generated TypeScript");
+            assert!(!emitted.contains("@ts-nocheck"), "unchecked output");
+            let driver = format!(
+                "import * as actual from './main'; import {{expected}} from './oracle';\nconst values: number[] = [{}];\nif (JSON.stringify(values) !== JSON.stringify(expected)) throw new Error(JSON.stringify({{values, expected}}));\nconsole.log('matched');",
+                calls.join(",")
+            );
+            assert_eq!(run_checked(root, &driver).trim(), "matched");
+        });
+        if let Err(error) = outcome {
+            let retained = dir.keep();
+            eprintln!(
+                "correctness seed={seed}; retained complete reproducer: {}",
+                retained.display()
+            );
+            std::panic::resume_unwind(error);
+        }
+    }
+}
+
+#[test]
+fn correctness_invalid_inference_is_rejected_before_publication() {
+    // Each mutation is well-formed syntax, but violates a different inferred
+    // relationship. Strict TS independently rejects the equivalent relationship.
+    let cases = [
+        (
+            "let id<T>(x: T) -> T = { x }\nexport let bad() -> number = { id(\"wrong\") }",
+            "function id<T>(x:T):T{return x;} const bad:number=id('wrong');",
+        ),
+        (
+            "let apply<T, U>(x: T, f: (T) -> U) -> U = { f(x) }\nexport let bad() -> number = { apply(1, (n) -> \"wrong\") }",
+            "function apply<T,U>(x:T,f:(x:T)=>U):U{return f(x);} const bad:number=apply(1,n=>'wrong');",
+        ),
+        (
+            "export let bad(x: Option<number>) -> number = { match x { Some(n) -> n, None -> \"wrong\" } }",
+            "function bad(x:number|undefined):number{return x===undefined?'wrong':x;}",
+        ),
+        (
+            "type Box<T> = { value: T }\nexport let bad() -> Box<number> = { Box { value: \"wrong\" } }",
+            "type Box<T>={value:T}; const bad:Box<number>={value:'wrong'};",
+        ),
+        (
+            "let pair<A, B>(a: A, b: B) -> (A, B) = { (a, b) }\nexport let bad() -> (number, string) = { pair(\"wrong\", 1) }",
+            "function pair<A,B>(a:A,b:B):readonly[A,B]{return [a,b];} const bad:readonly[number,string]=pair('wrong',1);",
+        ),
+        (
+            "export let bad(x: Result<number, string>) -> number = { match x { Ok(n) -> n, Err(e) -> e } }",
+            "type R={ok:true,value:number}|{ok:false,error:string}; function bad(x:R):number{return x.ok?x.value:x.error;}",
+        ),
+        (
+            "type Pair<T> = { first: T, second: T }\nexport let bad() -> number = { let p = Pair { first: 1, second: \"wrong\" }\np.first }",
+            "type Pair<T>={first:T,second:T}; const bad:Pair<number>={first:1,second:'wrong'};",
+        ),
+    ];
+    for (index, (floe, ts)) in cases.iter().enumerate() {
+        let dir = fixture(&[("main.fl", floe), ("invalid.ts", ts)]);
+        let output = build_file(dir.path(), "main.fl");
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "mutation {index}: {floe}\n{output:?}"
+        );
+        let diagnostics = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            diagnostics.contains("Error:"),
+            "mutation {index}: {diagnostics}"
+        );
+        assert!(
+            !dir.path().join("main.ts").exists(),
+            "mutation {index} published invalid output"
+        );
+        let reference = typecheck(dir.path(), "invalid.ts");
+        assert!(
+            !reference.status.success(),
+            "TS accepted mutation {index}: {ts}"
+        );
+        assert!(
+            String::from_utf8_lossy(&reference.stdout).contains("TS2322"),
+            "mutation {index}: {reference:?}"
+        );
+    }
+}
+
+#[test]
+fn correctness_seeded_invalid_generic_results_fail_in_both_checkers() {
+    for seed in seeds() {
+        let mut rng = Rng(seed);
+        let mut floe = String::from("let identity<T>(x: T) -> T = { x }\n");
+        let mut ts = String::from("function identity<T>(x:T):T{return x;}\n");
+        for case in 0..8 {
+            let operand = (rng.next() % 101) as i64 - 50;
+            let depth = (rng.next() % 4 + 1) as usize;
+            let mut expression = operand.to_string();
+            for _ in 0..depth {
+                expression = format!("identity({expression})");
+            }
+            // Mutate only the promised result, never syntax: both languages
+            // must reject this regardless of the generated operand/nesting.
+            floe.push_str(&format!(
+                "export let bad{case}() -> string = {{ {expression} }}\n"
+            ));
+            ts.push_str(&format!(
+                "export function bad{case}():string{{return {expression};}}\n"
+            ));
+        }
+        let dir = fixture(&[("main.fl", &floe), ("invalid.ts", &ts)]);
+        let outcome = std::panic::catch_unwind(|| {
+            let output = build_file(dir.path(), "main.fl");
+            assert_eq!(output.status.code(), Some(1), "seed {seed}: {output:?}");
+            let diagnostics = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(
+                diagnostics
+                    .matches("expected return type `string`, found `number`")
+                    .count(),
+                8,
+                "{diagnostics}"
+            );
+            assert!(
+                !dir.path().join("main.ts").exists(),
+                "invalid output published"
+            );
+            let reference = typecheck(dir.path(), "invalid.ts");
+            assert!(!reference.status.success(), "TS accepted seed {seed}");
+            let diagnostics = String::from_utf8_lossy(&reference.stdout);
+            assert_eq!(
+                diagnostics.matches("error TS2322:").count(),
+                8,
+                "{reference:?}"
+            );
+        });
+        if let Err(error) = outcome {
+            let retained = dir.keep();
+            eprintln!(
+                "invalid correctness seed={seed}; retained reproducer: {}",
+                retained.display()
+            );
+            std::panic::resume_unwind(error);
+        }
+    }
+}

@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use crate::checker::Type;
 use crate::parser::ast::{
     BinOp, ConstBinding, ExprKind, ImportDecl, ImportSpecifier, ItemKind, ObjectDestructureField,
     ParamDestructure, ReExportDecl, TestStatement, TypeDef, TypeExprKind, TypeParam,
@@ -219,12 +220,33 @@ impl<'a> TypeScriptGenerator<'a> {
         }
         docs.push(pretty::str("const "));
         docs.push(self.emit_binding(&decl.binding));
-        if let Some(type_ann) = &decl.type_ann {
+        // TS narrows even explicitly annotated consts to their initializer arm.
+        // Floe keeps the declared union, including absent generic payloads.
+        // Check the initializer with `satisfies`, then widen without a runtime
+        // wrapper so downstream generic calls infer the same type as Floe.
+        let widen_union = decl.type_ann.is_some()
+            && matches!(
+                decl.value.ty.as_ref(),
+                Type::Union { .. } | Type::TsUnion(_)
+            );
+        if let Some(type_ann) = &decl.type_ann
+            && !widen_union
+        {
             docs.push(pretty::str(": "));
             docs.push(self.emit_type_expr(type_ann));
         }
         docs.push(pretty::str(" = "));
-        docs.push(self.emit_expr(&decl.value));
+        if widen_union {
+            let annotation = self.emit_type_expr(decl.type_ann.as_ref().expect("annotated union"));
+            docs.push(pretty::str("(("));
+            docs.push(self.emit_expr(&decl.value));
+            docs.push(pretty::str(") satisfies "));
+            docs.push(annotation.clone());
+            docs.push(pretty::str(") as "));
+            docs.push(annotation);
+        } else {
+            docs.push(self.emit_expr(&decl.value));
+        }
         docs.push(pretty::str(";"));
         pretty::concat(docs)
     }

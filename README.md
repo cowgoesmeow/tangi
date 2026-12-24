@@ -81,6 +81,42 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory playground
 
 Open `http://127.0.0.1:8080/` over HTTP, not `file://`. The build also supplies the docs playground. `bun run dev:docs` builds the same compiler before serving `/playground/`.
 
+## Compiler correctness tests
+
+Install the locked dependencies with `bun install --frozen-lockfile`, then run:
+
+```sh
+cargo test --profile ci --locked -j2 -p floe --test build_interop correctness
+```
+
+These bounded grammar-fuzz tests build actual Floe programs, check their emitted
+TypeScript with the checkout's pinned official TypeScript under `--strict`, and
+compare Node results with an independently written TypeScript reference. The
+fixed seed corpus combines generic calls, contextual closures, nested expressions,
+tuples, generic record defaults, and both Option/Result branches. Invalid programs
+must be rejected without publishing output; equivalent strict TS programs must
+also fail. Focused regressions cover mixed runtime branches and strict consumers.
+This is not exhaustive fuzzing and does not cover pipes or npm interop.
+
+Record regressions distinguish literal absence (`[]`, `None`) from genuine
+`unknown` inputs, including nested containers and named spreads. Unknown data
+must be validated before it can fill concrete fields; another field cannot prove
+its type. For aliased empty arrays, annotate the intended element type, for
+example `let values: Array<number> = []`, rather than asking construction to
+assume an `Array<unknown>` contains numbers. Records that preserve `unknown`
+without narrowing it remain valid.
+
+Replay or explore one deterministic unsigned 64-bit seed:
+
+```sh
+FLOE_CORRECTNESS_SEED=123 cargo test --profile ci --locked -j2 -p floe --test build_interop correctness -- --nocapture
+```
+
+Failures print the seed and retain the complete temporary project (Floe source,
+TS reference, generated files and driver) when available. Keep a reduced failing
+program as a focused regression when fixing a bug; do not replace the fixed corpus
+with wall-clock randomness or weaken expected failures to accept diagnostics.
+
 ## Links
 
 - [Website](https://floe-lang.dev)
