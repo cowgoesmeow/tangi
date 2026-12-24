@@ -1,10 +1,13 @@
-type Profile = { name: string }
-type User = { profile: Profile, email: string }
-
-let user = User {
-    profile: Profile { name: "Ada" },
-    email: "ada@example.com",
+type Profile = {
+    name: string,
 }
+
+type User = {
+    profile: Profile,
+    email: string,
+}
+
+let user = User { profile: Profile { name: "Ada" }, email: "ada@example.com" }
 
 let sendEmail(email: string, name: string) -> string = {
     `Welcome, ${name}! Sent to ${email}`
