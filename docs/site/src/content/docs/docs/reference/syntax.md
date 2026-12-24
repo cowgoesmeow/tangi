@@ -196,9 +196,15 @@ expr?                                         // unwrap
 ```floe,ignore
 value |> transform
 value |> f(other_arg, _)   // placeholder
+value |> f(_.name, _.email) // explicit input projections; no implicit argument
+value |> _.profile.name    // direct, nested field projection
 a |> b |> c                // chaining
 value |> match { ... }     // pipe into match
 ```
+
+Projection fields are type-checked. The input is evaluated once before the
+stage's left-to-right argument evaluation. `_.field` refers to the current
+pipe input; `.field` is an accessor callback, not an input projection.
 
 ### Match
 

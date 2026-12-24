@@ -47,6 +47,15 @@ pub struct ModuleInputs {
     pub externs: ExternTypes,
 }
 
+/// Source-addressed member types survive invalid enclosing expressions, so
+/// editors can complete an unfinished projection without rechecking the file.
+#[derive(Debug, Clone)]
+pub struct MemberAccess {
+    pub span: crate::lexer::span::Span,
+    pub receiver_span: crate::lexer::span::Span,
+    pub receiver_type: Arc<Type>,
+}
+
 /// A fully-typed program plus every side-table downstream consumers care about.
 pub struct AnalysedModule {
     pub program: TypedProgram,
@@ -59,6 +68,7 @@ pub struct AnalysedModule {
     /// Top-level `name → Arc<Type>`. Structured form of `name_types` for
     /// consumers that need `Type` rather than its display string.
     pub name_type_map: HashMap<String, Arc<Type>>,
+    pub members: Vec<MemberAccess>,
 }
 
 /// Parse, type-check, and lower a single source file. Parse errors come
@@ -78,6 +88,7 @@ pub fn analyse_module(source: &str, inputs: ModuleInputs) -> AnalysedModule {
             resolved_imports: inputs.resolved_imports,
             name_types: HashMap::new(),
             name_type_map: HashMap::new(),
+            members: Vec::new(),
         },
     }
 }
@@ -106,6 +117,19 @@ pub fn analyse_parsed(
     let name_type_map = checker.take_name_type_map();
     let shadowed_keywords = checker.take_shadowed_keyword_exprs();
     let references = std::mem::take(&mut checker.references);
+    let mut members = Vec::new();
+    crate::walk::walk_program(&program, &mut |expr| {
+        if let crate::parser::ast::ExprKind::Member { object, .. } = &expr.kind
+            && let Some(receiver_type) = expr_types.get(&object.id)
+            && !receiver_type.is_undetermined()
+        {
+            members.push(MemberAccess {
+                span: expr.span,
+                receiver_span: object.span,
+                receiver_type: receiver_type.clone(),
+            });
+        }
+    });
     let typed = lower_to_typed(
         program,
         &expr_types,
@@ -120,6 +144,7 @@ pub fn analyse_parsed(
         resolved_imports: inputs.resolved_imports,
         name_types,
         name_type_map,
+        members,
     }
 }
 

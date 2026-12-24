@@ -112,14 +112,22 @@ fn find_pipe_input_type_at_offset(program: &TypedProgram, offset: usize) -> Opti
     let mut best: Option<(usize, Type)> = None;
 
     let mut check = |expr: &TypedExpr| {
-        if let ExprKind::Pipe { left, .. } = &expr.kind
-            && offset >= expr.span.start
-            && offset <= expr.span.end
-            && !matches!(&*left.ty, Type::Unknown)
-        {
+        let input = match &expr.kind {
+            ExprKind::Pipe { left, .. } => left,
+            ExprKind::Match { subject, arms }
+                if subject.span.end <= offset
+                    && arms
+                        .first()
+                        .is_some_and(|arm| offset <= arm.body.span.start) =>
+            {
+                subject
+            }
+            _ => return,
+        };
+        if offset >= expr.span.start && offset <= expr.span.end && !input.ty.is_undetermined() {
             let width = expr.span.end - expr.span.start;
             if best.as_ref().is_none_or(|(w, _)| width < *w) {
-                best = Some((width, (*left.ty).clone()));
+                best = Some((width, (*input.ty).clone()));
             }
         }
     };
@@ -245,6 +253,8 @@ fn is_cursor_on_def_name(source: &str, cursor_offset: usize, sym: &index::Symbol
 
 use floe_core::find_project_dir;
 
+type ImportedFields = HashMap<String, (PathBuf, HashMap<String, floe_core::lexer::span::Span>)>;
+
 // ── Document State ──────────────────────────────────────────────
 
 /// State for an open document.
@@ -267,6 +277,10 @@ struct Document {
     /// Typed AST — every Expr has its resolved `Arc<Type>` in `expr.ty`.
     /// Used as the single source of truth for hover on expressions.
     typed_program: Option<TypedProgram>,
+    /// Member types remain addressable even when an unfinished field makes
+    /// its enclosing expression invalid for code generation.
+    members: Arc<[analyse::MemberAccess]>,
+    imported_fields: Arc<ImportedFields>,
     /// Per-module reference tracker built by `analyse`. Goto-definition
     /// consults it for precise definition spans so intra-module jumps
     /// don't rely on name-based index lookups.
@@ -275,6 +289,15 @@ struct Document {
     /// imports. Used to maintain the reverse-dependency index so edits
     /// to an imported file re-check the files that depend on it.
     dep_paths: HashSet<PathBuf>,
+}
+
+impl Document {
+    fn member_at_offset(&self, offset: usize) -> Option<&analyse::MemberAccess> {
+        self.members
+            .iter()
+            .filter(|member| member.receiver_span.end <= offset && offset <= member.span.end)
+            .min_by_key(|member| member.span.len())
+    }
 }
 
 // ── LSP Protocol Constants ──────────────────────────────────────
@@ -677,6 +700,21 @@ impl FloeLsp {
 
         // Add imported for-block functions to the symbol index.
         index.add_imported_for_blocks(&analysed.resolved_imports);
+        let imported_fields = analysed
+            .resolved_imports
+            .values()
+            .flat_map(|imports| {
+                imports.type_decls.iter().filter_map(|decl| {
+                    let (path, _) = imports.origins.get(&decl.name)?;
+                    let fields: HashMap<_, _> = decl
+                        .def
+                        .record_fields()
+                        .map(|field| (field.name.clone(), field.span))
+                        .collect();
+                    (!fields.is_empty()).then(|| (decl.name.clone(), (path.clone(), fields)))
+                })
+            })
+            .collect();
 
         let combined = if !full_parse_ok {
             parse_diags
@@ -708,6 +746,8 @@ impl FloeLsp {
                 index,
                 type_map,
                 typed_program,
+                imported_fields: Arc::new(imported_fields),
+                members: analysed.members.into(),
                 references,
                 dep_paths,
             },

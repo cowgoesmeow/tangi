@@ -16,11 +16,28 @@
     { "include": "#types" },
     { "include": "#functions" },
     { "include": "#lambda" },
+    { "include": "#pipe-projections" },
     { "include": "#operators" },
     { "include": "#numbers" },
     { "include": "#identifiers" }
   ],
   "repository": {
+    "pipe-projections": {
+      "patterns": [
+        {
+          "comment": "Current pipe input, distinct from .field callback accessors",
+          "name": "variable.language.pipe-input.floe",
+          "match": "\\b_\\b(?=\\s*\\.)"
+        },
+        {
+          "match": "(\\.)([a-zA-Z_][a-zA-Z0-9_]*)(?![a-zA-Z0-9_]|\\s*\\()",
+          "captures": {
+            "1": { "name": "punctuation.accessor.floe" },
+            "2": { "name": "variable.other.property.floe" }
+          }
+        }
+      ]
+    },
     "named-imports": {
       "begin": "\\b(import)\\s+(?:(trusted)\\s+)?(\\{)",
       "beginCaptures": {

@@ -11519,3 +11519,56 @@ fn an_error_still_marks_an_expression_invalid() {
         "an error must mark the expression invalid"
     );
 }
+
+#[test]
+fn pipe_projections_check_fields_and_argument_spans() {
+    let prelude = "type Profile = { name: string }\ntype User = { profile: Profile, email: string }\nlet user = User { profile: Profile { name: \"Ada\" }, email: \"a@b\" }\nlet greet(name: string, email: string) -> string = { name + email }\n";
+    for stage in [
+        "_.profile.name",
+        "_.profile |> _.name",
+        "greet(_.profile.name, _.email)",
+        "String.startsWith(_.email, _.profile.name)",
+    ] {
+        let source = format!("{prelude}let _result = user |> {stage}");
+        let errors = check(&source);
+        assert!(error_messages(&errors).is_empty(), "{source}\n{errors:?}");
+    }
+    let source = format!("{prelude}let _bad = user |> _.profile.missing");
+    let diagnostics = check(&source);
+    let error = diagnostics
+        .iter()
+        .find(|d| d.message.contains("no field `missing`"))
+        .unwrap();
+    assert_eq!(&source[error.span.start..error.span.end], "missing");
+    let source = format!(
+        "{prelude}let numberOnly(value: number) -> number = {{ value }}\nlet _bad = user |> numberOnly(_.email)"
+    );
+    let diagnostics = check(&source);
+    let error = diagnostics
+        .iter()
+        .find(|d| d.severity == Severity::Error && d.message.contains("argument"))
+        .unwrap();
+    assert_eq!(&source[error.span.start..error.span.end], "_.email");
+}
+
+#[test]
+fn pipe_projections_preserve_generic_inference() {
+    let source = r#"
+type User = { name: string }
+let identity<T>(value: T) -> T = { value }
+let user = User { name: "Ada" }
+let _name = user |> identity(_.name)
+let _direct = identity(user) |> _.name
+let _number: number = identity(user) |> _.name
+"#;
+    let diagnostics = check(source);
+    let errors: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].message.contains("number") && errors[0].message.contains("string"),
+        "{errors:?}"
+    );
+}

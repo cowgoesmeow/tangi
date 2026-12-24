@@ -239,7 +239,14 @@ impl Checker {
                     _ => declared,
                 }
             }
-            ExprKind::Member { object, field } => self.check_member(object, field, expr.span),
+            ExprKind::Member { object, field } => self.check_member(
+                object,
+                field,
+                Span {
+                    start: expr.span.end - field.len(),
+                    ..expr.span
+                },
+            ),
             ExprKind::Index { object, index } => self.check_index(object, index, expr.span),
             ExprKind::Arrow {
                 params,

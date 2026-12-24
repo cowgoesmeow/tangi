@@ -726,6 +726,6 @@ mod tests {
         };
         let typed = attach_type_decl_shallow(&decl);
         assert_eq!(typed.name, "Point");
-        assert_eq!(typed.def.record_fields().len(), 1);
+        assert_eq!(typed.def.record_fields().count(), 1);
     }
 }

@@ -84,6 +84,16 @@ impl FloeLsp {
         let registry = StdlibRegistry::new();
 
         // ── Dot-access field completions ────────────────────────
+        if let Some(member) = doc.member_at_offset(offset) {
+            let items = super::completion::type_field_completions(
+                &member.receiver_type.to_string(),
+                &prefix,
+                &doc.type_map,
+                &doc.index,
+                |name| doc.foreign.get(name).map(|s| &s.ts_type),
+            );
+            return Ok(Some(CompletionResponse::Array(items)));
+        }
         if let Some(obj_name) = identifier_before_dot(&doc.content, offset)
             && !registry.is_module(obj_name)
         {

@@ -2455,3 +2455,161 @@ async fn scheduling_watch_during_first_analysis_rechecks_unindexed_dependency() 
     assert!(!diagnostics["diagnostics"].as_array().unwrap().is_empty());
     transport.abort();
 }
+
+#[tokio::test]
+async fn pipe_projections_offer_typed_fields_hover_and_definition() {
+    use tower_lsp::lsp_types::{
+        CompletionParams, CompletionResponse, GotoDefinitionParams, GotoDefinitionResponse,
+        HoverContents, HoverParams, TextDocumentIdentifier, TextDocumentPositionParams,
+    };
+    let (server, _wire, transport) = scheduling_server().await;
+    let uri = Url::parse("untitled:pipe-projections").unwrap();
+    for keyword in ["type", "typealias"] {
+        let value = if keyword == "type" {
+            "User { profile: Profile { name: \"Ada\" }, email: \"a@b\" }"
+        } else {
+            "{ profile: { name: \"Ada\" }, email: \"a@b\" }"
+        };
+        let prelude = format!(
+            "{keyword} Profile = {{ name: string }}\n{keyword} User = {{ profile: Profile, email: string }}\nlet user: User = {value}\nlet greet(name: string) -> string = {{ name }}\n"
+        );
+        for (stage, suffix, expected) in [
+            ("user |> _.", "_.", "profile"),
+            ("user |> greet(_.pro)", "_.pro", "profile"),
+            ("user |> _.profile.", "_.profile.", "name"),
+            ("user |> greet(_.profile.na)", "_.profile.na", "name"),
+        ] {
+            let content: Arc<str> = format!("{prelude}let _result = {stage}").into();
+            let offset = content.rfind(suffix).unwrap() + suffix.len();
+            let (doc, _) =
+                FloeLsp::analyse_document(&mut None, &HashMap::new(), &uri, &content, 1, || false)
+                    .unwrap();
+            server.documents.write().await.insert(uri.clone(), doc);
+            let params = TextDocumentPositionParams::new(
+                TextDocumentIdentifier::new(uri.clone()),
+                offset_to_position(&content, offset),
+            );
+            let result = server
+                .handle_completion(CompletionParams {
+                    text_document_position: params,
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                    context: None,
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            let CompletionResponse::Array(items) = result else {
+                panic!("expected completion array")
+            };
+            assert!(
+                items.iter().any(|item| item.label == expected),
+                "{keyword} {stage}: {items:?}"
+            );
+            assert!(
+                !items.iter().any(|item| item.label == "greet"),
+                "{stage}: {items:?}"
+            );
+        }
+        let content: Arc<str> =
+            format!("{prelude}let _result = user |> greet(_.profile.name)").into();
+        let offset = content.rfind("name").unwrap() + 1;
+        let (doc, diagnostics) =
+            FloeLsp::analyse_document(&mut None, &HashMap::new(), &uri, &content, 2, || false)
+                .unwrap();
+        assert!(
+            !diagnostics
+                .iter()
+                .any(|d| d.severity == Some(DiagnosticSeverity::ERROR)),
+            "{diagnostics:?}"
+        );
+        server.documents.write().await.insert(uri.clone(), doc);
+        let params = TextDocumentPositionParams::new(
+            TextDocumentIdentifier::new(uri.clone()),
+            offset_to_position(&content, offset),
+        );
+        let hover = server
+            .handle_hover(HoverParams {
+                text_document_position_params: params.clone(),
+                work_done_progress_params: Default::default(),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        let HoverContents::Markup(markup) = hover.contents else {
+            panic!("expected markdown")
+        };
+        assert!(markup.value.contains("name: string"), "{}", markup.value);
+        let definition = server
+            .handle_goto_definition(GotoDefinitionParams {
+                text_document_position_params: params,
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        let GotoDefinitionResponse::Scalar(location) = definition else {
+            panic!("expected field location")
+        };
+        assert_eq!(location.uri, uri);
+        assert_eq!(location.range.start.line, 0);
+        assert_eq!(
+            content[position_to_offset(&content, location.range.start)
+                ..position_to_offset(&content, location.range.end)]
+                .trim(),
+            "name: string",
+        );
+    }
+    transport.abort();
+}
+
+#[tokio::test]
+async fn pipe_projections_resolve_fields_from_imported_return_types() {
+    use tower_lsp::lsp_types::{
+        GotoDefinitionParams, GotoDefinitionResponse, TextDocumentIdentifier,
+        TextDocumentPositionParams,
+    };
+    let (server, _wire, transport) = scheduling_server().await;
+    let directory = tempfile::tempdir().unwrap();
+    let producer_path = directory.path().join("producer.fl");
+    let producer = "type Profile = { name: string }\ntype User = { profile: Profile }\nexport let getUser() -> User = { User { profile: Profile { name: \"Ada\" } } }\n";
+    std::fs::write(&producer_path, producer).unwrap();
+    let uri = Url::from_file_path(directory.path().join("consumer.fl")).unwrap();
+    let content: Arc<str> =
+        "import { getUser } from \"./producer\"\nlet _name = getUser() |> _.profile.name".into();
+    let (doc, diagnostics) =
+        FloeLsp::analyse_document(&mut None, &HashMap::new(), &uri, &content, 1, || false).unwrap();
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.severity == Some(DiagnosticSeverity::ERROR)),
+        "{diagnostics:?}"
+    );
+    server.documents.write().await.insert(uri.clone(), doc);
+    let offset = content.rfind("name").unwrap() + 1;
+    let definition = server
+        .handle_goto_definition(GotoDefinitionParams {
+            text_document_position_params: TextDocumentPositionParams::new(
+                TextDocumentIdentifier::new(uri),
+                offset_to_position(&content, offset),
+            ),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let GotoDefinitionResponse::Scalar(location) = definition else {
+        panic!("expected field location")
+    };
+    assert_eq!(location.uri, Url::from_file_path(producer_path).unwrap());
+    assert_eq!(location.range.start.line, 0);
+    assert_eq!(
+        producer[position_to_offset(producer, location.range.start)
+            ..position_to_offset(producer, location.range.end)]
+            .trim(),
+        "name: string",
+    );
+    transport.abort();
+}

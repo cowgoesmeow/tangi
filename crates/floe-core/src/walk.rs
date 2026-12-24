@@ -13,15 +13,39 @@ use crate::parser::ast::{
     JsxProp, Program, TemplatePart, TestStatement,
 };
 
+/// Unit-returning visitors walk every child. Boolean-returning visitors can
+/// prune lexical scopes by returning false, without a second structural walker.
+pub trait WalkDecision {
+    fn descend(self) -> bool;
+}
+
+impl WalkDecision for () {
+    fn descend(self) -> bool {
+        true
+    }
+}
+
+impl WalkDecision for bool {
+    fn descend(self) -> bool {
+        self
+    }
+}
+
 /// Walk all expressions in a program, calling `f` on each one.
 /// The callback receives each `&mut Expr` in pre-order (parent before children).
-pub fn walk_program_mut<T>(program: &mut Program<T>, f: &mut impl FnMut(&mut Expr<T>)) {
+pub fn walk_program_mut<T, R: WalkDecision>(
+    program: &mut Program<T>,
+    f: &mut impl FnMut(&mut Expr<T>) -> R,
+) {
     for item in &mut program.items {
         walk_item_mut(item, f);
     }
 }
 
-pub fn walk_item_mut<T>(item: &mut Item<T>, f: &mut impl FnMut(&mut Expr<T>)) {
+pub fn walk_item_mut<T, R: WalkDecision>(
+    item: &mut Item<T>,
+    f: &mut impl FnMut(&mut Expr<T>) -> R,
+) {
     match &mut item.kind {
         ItemKind::Expr(expr) => walk_expr_mut(expr, f),
         ItemKind::Const(decl) => walk_expr_mut(&mut decl.value, f),
@@ -51,7 +75,10 @@ pub fn walk_item_mut<T>(item: &mut Item<T>, f: &mut impl FnMut(&mut Expr<T>)) {
     }
 }
 
-pub fn walk_function_mut<T>(decl: &mut FunctionDecl<T>, f: &mut impl FnMut(&mut Expr<T>)) {
+pub fn walk_function_mut<T, R: WalkDecision>(
+    decl: &mut FunctionDecl<T>,
+    f: &mut impl FnMut(&mut Expr<T>) -> R,
+) {
     walk_expr_mut(&mut decl.body, f);
     for param in &mut decl.params {
         if let Some(default) = &mut param.default {
@@ -62,12 +89,16 @@ pub fn walk_function_mut<T>(decl: &mut FunctionDecl<T>, f: &mut impl FnMut(&mut 
 
 /// Walk an expression tree, calling `f` on each node in pre-order.
 /// Recurses into all children after calling `f` on the current node.
-pub fn walk_expr_mut<T>(expr: &mut Expr<T>, f: &mut impl FnMut(&mut Expr<T>)) {
-    f(expr);
-    walk_expr_children_mut(expr, f);
+pub fn walk_expr_mut<T, R: WalkDecision>(
+    expr: &mut Expr<T>,
+    f: &mut impl FnMut(&mut Expr<T>) -> R,
+) {
+    if f(expr).descend() {
+        walk_expr_children_mut(expr, f);
+    }
 }
 
-fn walk_args_mut<T>(args: &mut [Arg<T>], f: &mut impl FnMut(&mut Expr<T>)) {
+fn walk_args_mut<T, R: WalkDecision>(args: &mut [Arg<T>], f: &mut impl FnMut(&mut Expr<T>) -> R) {
     for arg in args {
         match arg {
             Arg::Positional(e) | Arg::Named { value: e, .. } => walk_expr_mut(e, f),
@@ -75,7 +106,10 @@ fn walk_args_mut<T>(args: &mut [Arg<T>], f: &mut impl FnMut(&mut Expr<T>)) {
     }
 }
 
-fn walk_template_parts_mut<T>(parts: &mut [TemplatePart<T>], f: &mut impl FnMut(&mut Expr<T>)) {
+fn walk_template_parts_mut<T, R: WalkDecision>(
+    parts: &mut [TemplatePart<T>],
+    f: &mut impl FnMut(&mut Expr<T>) -> R,
+) {
     for part in parts {
         if let TemplatePart::Expr(e) = part {
             walk_expr_mut(e, f);
@@ -85,7 +119,10 @@ fn walk_template_parts_mut<T>(parts: &mut [TemplatePart<T>], f: &mut impl FnMut(
 
 /// Walk only the children of an expression (not the expression itself).
 /// Useful when the caller needs post-order traversal (children first, then self).
-pub fn walk_expr_children_mut<T>(expr: &mut Expr<T>, f: &mut impl FnMut(&mut Expr<T>)) {
+pub fn walk_expr_children_mut<T, R: WalkDecision>(
+    expr: &mut Expr<T>,
+    f: &mut impl FnMut(&mut Expr<T>) -> R,
+) {
     match &mut expr.kind {
         ExprKind::Binary { left, right, .. } | ExprKind::Pipe { left, right } => {
             walk_expr_mut(left, f);
@@ -355,7 +392,10 @@ fn walk_jsx_children<'a, T>(element: &'a JsxElement<T>, f: &mut impl FnMut(&'a E
     }
 }
 
-fn walk_jsx_mut<T>(element: &mut JsxElement<T>, f: &mut impl FnMut(&mut Expr<T>)) {
+fn walk_jsx_mut<T, R: WalkDecision>(
+    element: &mut JsxElement<T>,
+    f: &mut impl FnMut(&mut Expr<T>) -> R,
+) {
     if let JsxElementKind::Element { props, .. } = &mut element.kind {
         for prop in props {
             match prop {

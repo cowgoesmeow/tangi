@@ -4,6 +4,60 @@ use super::{
 };
 
 impl Lowerer<'_> {
+    /// Run after `use` has attached continuations to their stage calls. A
+    /// projection then lowers to an ordinary irrefutable match binding.
+    pub(super) fn lower_pipe_projections(&self, expr: &mut Expr) {
+        let ExprKind::Pipe { left, right } = &mut expr.kind else {
+            return;
+        };
+        let mut name = None;
+        visit_pipe_projections(right, &mut |root| {
+            let name = name.get_or_insert_with(|| format!("$pipe{}", expr.id.0));
+            root.kind = ExprKind::Identifier(name.clone());
+        });
+        let Some(name) = name else { return };
+        // A bare slot in the same stage still denotes the whole pipe input.
+        // Holes in nested calls remain partial-application parameters.
+        if let ExprKind::Call { args, .. } = &mut right.kind {
+            for arg in args {
+                let (Arg::Positional(value) | Arg::Named { value, .. }) = arg;
+                if matches!(value.kind, ExprKind::Placeholder) {
+                    value.kind = ExprKind::Identifier(name.clone());
+                }
+            }
+        }
+        let binding_span = Span {
+            end: left.span.start,
+            ..left.span
+        };
+        let ExprKind::Pipe { left, right } = std::mem::replace(&mut expr.kind, ExprKind::Unit)
+        else {
+            unreachable!("projection lowering retains its pipe until the scoped binding is ready");
+        };
+        expr.kind = ExprKind::Match {
+            subject: left,
+            arms: vec![crate::parser::ast::MatchArm {
+                pattern: crate::parser::ast::Pattern {
+                    kind: crate::parser::ast::PatternKind::Binding(name),
+                    span: binding_span,
+                },
+                guard: None,
+                span: right.span,
+                body: *right,
+            }],
+        };
+    }
+
+    fn lower_pipe(&self, left: Expr, right: Expr, span: Span) -> Expr {
+        self.expr(
+            ExprKind::Pipe {
+                left: Box::new(left),
+                right: Box::new(right),
+            },
+            span,
+        )
+    }
+
     #[allow(clippy::cognitive_complexity)]
     #[allow(clippy::too_many_lines)]
     pub(super) fn lower_expr_node(&mut self, node: &SyntaxNode) -> Option<Expr> {
@@ -78,35 +132,19 @@ impl Lowerer<'_> {
 
                         if is_pipe_unwrap {
                             Some(self.expr(
-                                ExprKind::Unwrap(Box::new(self.expr(
-                                    ExprKind::Pipe {
-                                        left: Box::new(left),
-                                        right: Box::new(right),
-                                    },
-                                    pipe_span,
-                                ))),
+                                ExprKind::Unwrap(Box::new(self.lower_pipe(left, right, pipe_span))),
                                 pipe_span,
                             ))
                         } else if let ExprKind::Unwrap(inner) = right.kind {
                             // `a |> f?` restructure: lift `?` above the pipe → `(a |> f)?`
                             Some(self.expr(
-                                ExprKind::Unwrap(Box::new(self.expr(
-                                    ExprKind::Pipe {
-                                        left: Box::new(left),
-                                        right: inner,
-                                    },
-                                    pipe_span,
-                                ))),
+                                ExprKind::Unwrap(Box::new(
+                                    self.lower_pipe(left, *inner, pipe_span),
+                                )),
                                 pipe_span,
                             ))
                         } else {
-                            Some(self.expr(
-                                ExprKind::Pipe {
-                                    left: Box::new(left),
-                                    right: Box::new(right),
-                                },
-                                pipe_span,
-                            ))
+                            Some(self.lower_pipe(left, right, pipe_span))
                         }
                     } else {
                         exprs.into_iter().next()
@@ -168,11 +206,6 @@ impl Lowerer<'_> {
                             break;
                         }
                     }
-                }
-                if field.is_empty() {
-                    // Fallback to last ident
-                    let idents = self.collect_idents(node);
-                    field = idents.last()?.clone();
                 }
                 Some(self.expr(
                     ExprKind::Member {
@@ -1077,4 +1110,34 @@ impl Lowerer<'_> {
         }
         None
     }
+}
+
+/// A pipe owns projections in its eager stage expressions, but never in a
+/// nested stage, closure, match arm or block with its own lexical scope.
+fn visit_pipe_projections(expr: &mut Expr, visit: &mut impl FnMut(&mut Expr)) {
+    fn root(expr: &mut Expr) -> Option<&mut Expr> {
+        if matches!(expr.kind, ExprKind::Placeholder) {
+            return Some(expr);
+        }
+        match &mut expr.kind {
+            ExprKind::Member { object, .. } | ExprKind::Grouped(object) => root(object),
+            _ => None,
+        }
+    }
+    crate::walk::walk_expr_mut(expr, &mut |expr| match &expr.kind {
+        ExprKind::Arrow { .. }
+        | ExprKind::Pipe { .. }
+        | ExprKind::Match { .. }
+        | ExprKind::Block(_)
+        | ExprKind::Collect(_)
+        | ExprKind::DotShorthand { .. } => false,
+        ExprKind::Member { .. } => {
+            if let Some(input) = root(expr) {
+                visit(input);
+                return false;
+            }
+            true
+        }
+        _ => true,
+    });
 }
