@@ -2879,13 +2879,14 @@ async fn pipe_projections_offer_typed_fields_hover_and_definition() {
             "{ profile: { name: \"Ada\" }, email: \"a@b\" }"
         };
         let prelude = format!(
-            "{keyword} Profile = {{ name: string }}\n{keyword} User = {{ profile: Profile, email: string }}\nlet user: User = {value}\nlet greet(name: string) -> string = {{ name }}\n"
+            "{keyword} Profile = {{ name: string }}\n{keyword} User = {{ profile: Profile, email: string }}\nlet user: User = {value}\nlet greet(name: string) -> string = {{ name }}\ntype Other = {{ name: number, age: number }}\nlet profile = Other {{ name: 7, age: 8 }}\n"
         );
         for (stage, suffix, expected) in [
             ("user |> _.", "_.", "profile"),
             ("user |> greet(_.pro)", "_.pro", "profile"),
             ("user |> _.profile.", "_.profile.", "name"),
             ("user |> greet(_.profile.na)", "_.profile.na", "name"),
+            ("user |> _.profile.ag", "_.profile.ag", ""),
             ("<input onChange={(e) -> e.} />", "e.", "target"),
         ] {
             let content: Arc<str> = format!("{prelude}let _result = {stage}").into();
@@ -2912,7 +2913,11 @@ async fn pipe_projections_offer_typed_fields_hover_and_definition() {
                 panic!("expected completion array")
             };
             assert!(
-                items.iter().any(|item| item.label == expected),
+                if expected.is_empty() {
+                    items.is_empty()
+                } else {
+                    items.iter().any(|item| item.label == expected)
+                },
                 "{keyword} {stage}: {items:?}"
             );
             assert!(

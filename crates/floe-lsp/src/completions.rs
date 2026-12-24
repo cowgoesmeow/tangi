@@ -84,25 +84,28 @@ impl FloeLsp {
         let registry = StdlibRegistry::new();
 
         // ── Dot-access field completions ────────────────────────
-        if let Some(member) = doc.member_at_offset(offset) {
-            let items = super::completion::type_field_completions(
+        let members = if let Some(member) = doc.member_at_offset(offset) {
+            Some(super::completion::type_field_completions(
                 &member.receiver_type.to_string(),
                 &prefix,
                 &doc.type_map,
                 &doc.index,
                 |name| doc.foreign.get(name).map(|s| &s.ts_type),
-            );
-            if !items.is_empty() {
-                return Ok(Some(CompletionResponse::Array(items)));
-            }
-        }
-        if let Some(obj_name) = identifier_before_dot(&doc.content, offset)
+            ))
+        } else if let Some(obj_name) = identifier_before_dot(&doc.content, offset)
             && !registry.is_module(obj_name)
         {
-            let mut items =
-                dot_access_completions(obj_name, &prefix, &doc.type_map, &doc.index, |name| {
-                    doc.foreign.get(name).map(|s| &s.ts_type)
-                });
+            Some(dot_access_completions(
+                obj_name,
+                &prefix,
+                &doc.type_map,
+                &doc.index,
+                |name| doc.foreign.get(name).map(|s| &s.ts_type),
+            ))
+        } else {
+            None
+        };
+        if let Some(mut items) = members {
             if items.is_empty() {
                 items = lambda_event_completions(&doc.content, offset, &prefix).unwrap_or_default();
             }
