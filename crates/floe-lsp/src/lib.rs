@@ -370,6 +370,7 @@ struct Project {
     syntax: std::sync::Mutex<SyntaxLiveness>,
     epoch: std::sync::atomic::AtomicU64,
     invalidate: std::sync::atomic::AtomicBool,
+    logged: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     analyses: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -539,8 +540,6 @@ pub struct FloeLsp {
     linked_exports: std::sync::Mutex<floe_core::interop::native::LinkedExports>,
     code_action_support: std::sync::OnceLock<code_actions::ClientSupport>,
     refactor_roots: std::sync::OnceLock<Vec<PathBuf>>,
-    /// Project directories we've already logged startup info for
-    logged_projects: Arc<RwLock<HashSet<PathBuf>>>,
     /// Reverse-dependency index: canonical file path → open documents
     /// that transitively import it. Edits to a dependency trigger a
     /// re-check of every dependent so diagnostics don't go stale.
@@ -636,21 +635,18 @@ impl FloeLsp {
             projects: Mutex::default(),
             inputs: Mutex::default(),
             linked_exports: Default::default(),
-            logged_projects: Arc::new(RwLock::new(HashSet::new())),
             reverse_deps: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
     /// Log project directory, tsconfig, and path alias info (once per project).
-    async fn log_project_info(&self, project_dir: &Path) {
-        let canonical = project_dir.to_path_buf();
+    async fn log_project_info(&self, project_dir: &Path, project: &Project) {
+        if project
+            .logged
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
         {
-            let logged = self.logged_projects.read().await;
-            if logged.contains(&canonical) {
-                return;
-            }
+            return;
         }
-        self.logged_projects.write().await.insert(canonical);
 
         self.client
             .log_message(
@@ -831,26 +827,22 @@ impl FloeLsp {
         new_deps: &HashSet<PathBuf>,
         project: &Arc<Project>,
     ) -> Option<Arc<Project>> {
-        let (old_deps, old_owner) = {
-            let documents = self.documents.read().await;
-            let old = documents.get(uri);
-            // Unchanged imports only skip registration when their owner also
-            // matches. Project discovery can change while a buffer is open.
-            if old.is_some_and(|old| {
-                old.dep_paths == *new_deps
-                    && old
-                        .owner
-                        .as_ref()
-                        .is_some_and(|owner| Arc::ptr_eq(owner, project))
-            }) {
-                return None;
-            }
-            (
-                old.map(|document| document.dep_paths.clone())
-                    .unwrap_or_default(),
-                old.and_then(|document| document.owner.clone()),
-            )
-        };
+        // Publication holds the input gate, so the old snapshot cannot change.
+        // Borrow its graph rather than copying every dependency on each edit.
+        let documents = self.documents.read().await;
+        let old = documents.get(uri);
+        if old.is_some_and(|old| {
+            old.dep_paths == *new_deps
+                && old
+                    .owner
+                    .as_ref()
+                    .is_some_and(|owner| Arc::ptr_eq(owner, project))
+        }) {
+            return None;
+        }
+        let empty = HashSet::new();
+        let old_deps = old.map(|document| &document.dep_paths).unwrap_or(&empty);
+        let old_owner = old.and_then(|document| document.owner.clone());
         let same_owner = old_owner
             .as_ref()
             .is_some_and(|owner| Arc::ptr_eq(owner, project));
@@ -859,13 +851,13 @@ impl FloeLsp {
             for path in old_deps.difference(new_deps) {
                 syntax.remove(path);
             }
-            for path in new_deps.difference(&old_deps) {
+            for path in new_deps.difference(old_deps) {
                 *syntax.dependencies.entry(path.clone()).or_default() += 1;
             }
         } else {
             if let Some(owner) = &old_owner {
                 let mut syntax = owner.syntax.lock().unwrap();
-                for path in &old_deps {
+                for path in old_deps {
                     syntax.remove(path);
                 }
             }
@@ -883,7 +875,7 @@ impl FloeLsp {
                 }
             }
         }
-        for path in new_deps.difference(&old_deps) {
+        for path in new_deps.difference(old_deps) {
             reverse.entry(path.clone()).or_default().insert(uri.clone());
         }
         old_owner.filter(|_| !same_owner)
@@ -1133,7 +1125,7 @@ impl FloeLsp {
                 .to_file_path()
                 .is_ok_and(|path| !floe_core::environment::is_config_file(&path))
             {
-                self.log_project_info(&input.root).await;
+                self.log_project_info(&input.root, &input.project).await;
             }
             return;
         }
@@ -1266,7 +1258,7 @@ impl FloeLsp {
             if let Some(previous) = inputs.open.get(&uri) {
                 previous.cancelled.send_replace(true);
             }
-            inputs.open.insert(
+            let previous = inputs.open.insert(
                 uri.clone(),
                 Input {
                     source: source.into(),
@@ -1277,6 +1269,15 @@ impl FloeLsp {
                     requests: Arc::default(),
                 },
             );
+            // Project discovery can change without closing the buffer (for
+            // example when a nested tsconfig appears). Retire the old root
+            // once no accepted input uses it; published snapshots and workers
+            // keep their own owner alive until their dependencies are released.
+            if previous.is_some_and(|previous| previous.root != inputs.open[&uri].root) {
+                projects
+                    .roots
+                    .retain(|root, _| inputs.open.values().any(|input| &input.root == root));
+            }
             overlapping.then(|| inputs.open[&uri].cancelled.subscribe())
         };
         if let Some(cancelled) = burst
