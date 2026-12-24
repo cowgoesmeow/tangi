@@ -1125,15 +1125,10 @@ fn resolve_from_source<'a>(
         }
     }
 
-    // Identify foreign (npm) type names: referenced in exported signatures
-    // but not defined locally as type declarations or builtins
-    let all_local_type_names: HashSet<&str> =
-        all_type_decls.iter().map(|d| d.name.as_str()).collect();
+    // Imported Floe declarations are native signature dependencies too. Only
+    // names absent from the complete native type map need foreign resolution.
     for name in &referenced_types {
-        if !all_local_type_names.contains(name.as_str())
-            && !crate::type_layout::is_builtin_type(name)
-            && !exported_type_names.contains(name)
-        {
+        if !type_map.contains_key(name) && !crate::type_layout::is_builtin_type(name) {
             imports.foreign_type_names.push(name.clone());
         }
     }

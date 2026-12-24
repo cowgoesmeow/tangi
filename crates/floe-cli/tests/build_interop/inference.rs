@@ -777,3 +777,132 @@ fn correctness_absent_result_arms_do_not_constrain_generic_record_fields() {
         }
     }
 }
+
+const NATIVE_VALIDATION_TYPES: &str = r#"
+export type Todo = { text: string }
+export type Validation = Valid { text: string } | Empty
+"#;
+const NATIVE_VALIDATOR: &str = r#"
+import { Validation } from "./types"
+export for string {
+    let validate(self) -> Validation = {
+        match self { "" -> Empty, _ -> Valid(self) }
+    }
+}
+"#;
+const NATIVE_VALIDATION_CONSUMER: &str = r#"
+import { Todo } from "./types"
+import { for string } from "./validation"
+export let convert(input: string) -> Todo = {
+    match input |> validate {
+        Valid { text } -> Todo { text },
+        Empty -> Todo { text: "empty" },
+    }
+}
+"#;
+
+#[test]
+fn correctness_imported_native_variant_payloads_retain_their_declared_types() {
+    for imported_type in ["", "import { Validation } from \"./types\"\n"] {
+        let consumer = format!("{imported_type}{NATIVE_VALIDATION_CONSUMER}");
+        let dir = fixture(&[
+            ("types.fl", NATIVE_VALIDATION_TYPES),
+            ("validation.fl", NATIVE_VALIDATOR),
+            ("main.fl", &consumer),
+        ]);
+        for file in ["types.fl", "validation.fl", "main.fl"] {
+            compile(dir.path(), file);
+        }
+        let result = run_checked(
+            dir.path(),
+            r#"
+import {convert} from './main';
+import type {Todo} from './types';
+const todos: Todo[] = [convert('hello'), convert('')];
+console.log(JSON.stringify(todos));
+"#,
+        );
+        assert_eq!(result.trim(), r#"[{"text":"hello"},{"text":"empty"}]"#);
+    }
+    for (types, consumer, expected) in [
+        (
+            NATIVE_VALIDATION_TYPES.to_owned(),
+            NATIVE_VALIDATION_CONSUMER.replace("Valid { text }", "Valid(text)"),
+            "has named fields",
+        ),
+        (
+            NATIVE_VALIDATION_TYPES.replace("Valid { text: string }", "Valid { text: unknown }"),
+            NATIVE_VALIDATION_CONSUMER.to_owned(),
+            "field `text`: expected `string`, found `unknown`",
+        ),
+    ] {
+        let dir = fixture(&[
+            ("types.fl", &types),
+            ("validation.fl", NATIVE_VALIDATOR),
+            ("main.fl", &consumer),
+        ]);
+        let output = build_file(dir.path(), "main.fl");
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(expected),
+            "{output:?}"
+        );
+        assert!(
+            !dir.path().join("main.ts").exists(),
+            "published invalid pattern"
+        );
+    }
+}
+
+#[test]
+fn correctness_foreign_signature_dependencies_remain_foreign_and_checked() {
+    let sdk = r#"
+export interface Person { text: string }
+export const person: Person = {text: 'foreign'};
+export function read(): Person { return person; }
+"#;
+    let producer = r#"
+import trusted { Person, read } from "./sdk"
+export let loadPerson() -> Person = { read() }
+"#;
+    let consumer = "import { loadPerson } from \"./producer\"\nexport let item = loadPerson()\n";
+    let dir = fixture(&[
+        ("sdk.ts", sdk),
+        ("producer.fl", producer),
+        ("main.fl", consumer),
+    ]);
+    compile(dir.path(), "producer.fl");
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import {item} from './main';
+import {person, type Person} from './sdk';
+const value: Person = item;
+console.log(JSON.stringify([value.text, value === person]));
+"#,
+    );
+    assert_eq!(result.trim(), r#"["foreign",true]"#);
+
+    let sdk = sdk.replace("text: string", "text: unknown");
+    let consumer = r#"
+import { loadPerson } from "./producer"
+type Row = { text: string }
+export let make() -> Row = { Row { text: loadPerson().text } }
+"#;
+    let dir = fixture(&[
+        ("sdk.ts", &sdk),
+        ("producer.fl", producer),
+        ("main.fl", consumer),
+    ]);
+    let output = build_file(dir.path(), "main.fl");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("field `text`: expected `string`"),
+        "{output:?}"
+    );
+    assert!(
+        !dir.path().join("main.ts").exists(),
+        "published unknown as string"
+    );
+}
