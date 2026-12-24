@@ -26,6 +26,7 @@ pub(super) fn render(
     nested: &mut HashMap<ExprId, usize>,
     regions: &mut Vec<(Range<usize>, Span)>,
 ) -> Option<()> {
+    let start = out.len();
     match &expr.kind {
         ExprKind::Identifier(name) if scope.contains(&name.as_str()) => out.push_str(name),
         // Use the same present-value query as for an Option parameter. TSRS
@@ -66,9 +67,8 @@ pub(super) fn render(
                 let Arg::Positional(arg) = arg else {
                     return None;
                 };
-                let start = out.len();
+                // Recursive rendering records the most specific source origin.
                 render(out, arg, scope, nested, regions)?;
-                regions.push((start..out.len(), arg.span));
                 out.push(',');
             }
             out.push(')');
@@ -115,6 +115,7 @@ pub(super) fn render(
         }
         _ => return None,
     }
+    regions.push((start..out.len(), expr.span));
     Some(())
 }
 
@@ -140,8 +141,10 @@ fn render_callback(
         }
         out.push(',');
     }
-    out.push_str(")=>{const $body = ");
+    // Keep contextual return typing: a temporary widens discriminant literals
+    // before overload selection and generic inference can use the callback.
+    out.push_str(")=>(");
     render(out, body, &inner, nested, regions)?;
-    out.push_str(";return $body;}");
+    out.push(')');
     Some(())
 }

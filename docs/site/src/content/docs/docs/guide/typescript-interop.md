@@ -51,6 +51,12 @@ import { clsx } from "clsx"
 
 Floe checks direct named calls and namespace methods against TypeScript declarations. Overloads and generic results are resolved separately at each call. npm imports are **untrusted by default**: calls are wrapped in `Result<T, Error>`. `trusted` changes error handling, not argument checking.
 
+Callbacks keep TypeScript's contextual parameter and return types during overload
+selection and generic inference. Unused trailing callback context parameters do
+not need to be representable in Floe; parameters you declare still do. Argument
+and callback mismatches point at the offending expression and retain TypeScript's
+expected-type details.
+
 A direct call can also initialize a module binding, such as `export let width = stringWidth("Floe")` after `import trusted { stringWidth } from "bun"`. If a function returns `any` or `unknown`, validate the value in TypeScript before exporting it to Floe. Adding `trusted` does not validate the return type.
 
 ## Fluent methods and schemas
