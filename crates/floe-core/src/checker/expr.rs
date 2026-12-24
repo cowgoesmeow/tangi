@@ -1962,15 +1962,11 @@ impl Checker {
         expression: Option<&Expr>,
         ty: &'a Type,
     ) -> std::borrow::Cow<'a, Type> {
-        use super::type_var;
         use crate::hir::Constructor;
 
         let Some(expression) = expression else {
             return std::borrow::Cow::Borrowed(ty);
         };
-        if !type_var::any_nested(ty, &|ty| matches!(ty, Type::Unknown)) {
-            return std::borrow::Cow::Borrowed(ty);
-        }
         let constructor = self
             .expr_types
             .resolution()
@@ -2103,6 +2099,32 @@ impl Checker {
             },
             _ => None,
         })
+    }
+
+    fn resolve_record_fields(&mut self, entries: &[super::RecordEntry]) -> Vec<(String, Type)> {
+        entries
+            .iter()
+            .filter_map(|entry| entry.as_field())
+            .map(|field| (field.name.clone(), self.resolve_type(&field.type_ann)))
+            .collect()
+    }
+
+    fn resolve_record_spread(&mut self, ty: Type) -> Type {
+        let Type::Named(name) = &ty else {
+            return ty;
+        };
+        match self.env.lookup_type(name).cloned().map(|info| info.def) {
+            Some(TypeDef::Record(entries)) => Type::Record(self.resolve_record_fields(&entries)),
+            Some(TypeDef::Alias(alias)) => {
+                // Resolve aliases in a structural expansion context, so their
+                // record fields use the full resolver (including type args).
+                self.expanding_types.push(name.clone());
+                let resolved = self.resolve_type(&alias);
+                self.expanding_types.pop();
+                resolved
+            }
+            _ => self.resolve_type_to_concrete(&ty),
+        }
     }
 
     #[allow(clippy::too_many_lines)]
@@ -2342,13 +2364,7 @@ impl Checker {
         });
         let field_type_map: Option<Vec<(String, Type)>> = if let Some(ref info) = type_info {
             match &info.def {
-                TypeDef::Record(entries) => Some(
-                    entries
-                        .iter()
-                        .filter_map(|e| e.as_field())
-                        .map(|f| (f.name.clone(), self.resolve_type(&f.type_ann)))
-                        .collect(),
-                ),
+                TypeDef::Record(entries) => Some(self.resolve_record_fields(entries)),
                 _ => None,
             }
         } else {
@@ -2366,11 +2382,7 @@ impl Checker {
 
         if let Some(spread_expr) = spread {
             let spread_type = self.check_expr(spread_expr);
-            let spread_type = if matches!(spread_type, Type::Named(_)) {
-                self.resolve_type_to_concrete(&spread_type)
-            } else {
-                spread_type
-            };
+            let spread_type = self.resolve_record_spread(spread_type);
 
             // Reject Result spreads — the Result must be unwrapped first (match or `?`)
             if spread_type.is_result() {

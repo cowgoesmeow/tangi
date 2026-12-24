@@ -397,6 +397,13 @@ fn correctness_genuine_unknown_record_inputs_cannot_be_narrowed_by_other_fields(
         ("unknown", "(x, 1)", "(1, 2)"),
         ("unknown", "[1, \"wrong\"]", "[1]"),
         ("unknown", "[x, 1]", "[1]"),
+        ("unknown", "[1, x]", "[1]"),
+        ("unknown", "[[1, x]]", "[[1]]"),
+        ("unknown", "{ values: [1, x] }", "{ values: [1] }"),
+        ("unknown", "([1, x], 1)", "([1], 2)"),
+        ("unknown", "Ok([1, x])", "Ok([1])"),
+        ("unknown", "Some([1, x])", "Some([1])"),
+        ("unknown", "Value([1, x])", "Value([1])"),
     ] {
         for fields in [
             format!("first: {first}, second: {second}"),
@@ -430,6 +437,7 @@ fn correctness_genuine_unknown_record_inputs_cannot_be_narrowed_by_other_fields(
         ("unknown", "x", "number"),
         ("Array<unknown>", "x", "Array<number>"),
         ("unknown", "[x]", "Array<number>"),
+        ("unknown", "[1, x]", "Array<number>"),
         ("unknown", "{ values: [x] }", "Row"),
     ] {
         assert_record_rejected(
@@ -496,5 +504,54 @@ console.log(JSON.stringify([
     assert_eq!(
         result.trim(),
         r#"[[[],[1]],null,{"ok":true,"value":2},[[],null],{"values":[]},null,"text",["text"],[]]"#
+    );
+}
+
+#[test]
+fn correctness_named_spreads_preserve_promise_arguments_and_runtime_identity() {
+    let source = r#"
+export type Row = {
+    value: Promise<number>,
+    values: Array<Promise<string>>,
+    nested: Promise<Array<number>>,
+    callback: (number) -> Promise<number>,
+}
+typealias Alias = Row
+export let copy(row: Row) -> Row = { Row { ..row } }
+export let copyAlias(row: Alias) -> Row = { Row { ..row } }
+"#;
+    let dir = fixture(&[("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import {copy, copyAlias, type Row} from './main';
+const input: Row = {
+    value: Promise.resolve(7),
+    values: [Promise.resolve('ok')],
+    nested: Promise.resolve([3, 4]),
+    callback: async n => n + 1,
+};
+const direct: Row = copy(input);
+const aliased: Row = copyAlias(input);
+Promise.all([direct.value, direct.values[0], direct.nested, direct.callback(5), aliased.value])
+    .then(values => console.log(JSON.stringify([
+        values, direct.value === input.value, direct.values === input.values,
+        direct.callback === input.callback, direct !== input,
+    ])));
+"#,
+    );
+    assert_eq!(result.trim(), r#"[[7,"ok",[3,4],6,7],true,true,true,true]"#);
+
+    assert_record_rejected(
+        r#"
+type Row = { value: Promise<number> }
+type Other = { value: Promise<string> }
+export let bad(row: Other) -> number = {
+    let copy = Row { ..row }
+    0
+}
+"#,
+        "from spread",
     );
 }
