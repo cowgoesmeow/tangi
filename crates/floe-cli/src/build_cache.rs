@@ -359,13 +359,13 @@ impl Standalone {
             for entry in fs::read_dir(dir).ok()? {
                 let entry = entry.ok()?;
                 let name = entry.file_name();
-                if name.to_str()?.starts_with('.')
+                let kind = entry.file_type().ok()?;
+                if (kind.is_dir() && name.to_str()?.starts_with('.'))
                     || matches!(name.to_str()?, "node_modules" | "target")
                     || entry.path() == project.output
                 {
                     continue;
                 }
-                let kind = entry.file_type().ok()?;
                 if kind.is_dir()
                     || matches!(
                         entry.path().extension().and_then(|ext| ext.to_str()),

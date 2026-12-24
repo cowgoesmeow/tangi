@@ -162,6 +162,24 @@ fn standalone_incremental_build_preserves_outputs_and_recovers_from_errors() {
 }
 
 #[test]
+fn standalone_build_rechecks_dot_prefixed_siblings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "src/.api.fl", SOURCE);
+    put(
+        root,
+        "src/main.fl",
+        "import { value } from \"./.api\"\nexport let answer() -> number = { value() }\n",
+    );
+    let args = ["build", "src", "--emit", "js", "--out-dir", "dist"];
+    success(root, &args);
+    put(root, "src/.api.ts", "export const value = () => 2;");
+    let failed = run(root, &args);
+    assert!(!failed.status.success(), "{failed:?}");
+    assert!(String::from_utf8_lossy(&failed.stderr).contains(".api"));
+}
+
+#[test]
 fn standalone_cache_ignores_unrelated_typescript_and_rejects_forged_code() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
