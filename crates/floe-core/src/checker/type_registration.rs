@@ -364,7 +364,6 @@ impl Checker {
         let flattened_def = self.flatten_record_spreads(&decl.def, &decl.name);
 
         let info = TypeInfo {
-            exported: decl.exported,
             def: flattened_def.clone(),
             opaque: decl.opaque,
             complete_record_fields: matches!(&decl.def, TypeDef::Record(entries)

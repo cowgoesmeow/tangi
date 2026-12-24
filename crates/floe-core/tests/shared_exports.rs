@@ -49,36 +49,50 @@ fn shared_exports_compare_public_types_not_internal_values() {
 }
 
 #[test]
-fn annotated_values_keep_private_field_types_through_renamed_exports() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    for (file, ty, literal) in [("a.fl", "string", "\"ok\""), ("b.fl", "number", "1")] {
-        fs::write(
+fn annotated_values_keep_field_types_through_renamed_exports() {
+    for visibility in ["", "export "] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for (file, ty, literal) in [("a.fl", "string", "\"ok\""), ("b.fl", "number", "1")] {
+            fs::write(
             root.join(file),
             format!(
-                "type Data = {{ value: {ty} }}\nexport let item: Data = Data {{ value: {literal} }}"
+                "{visibility}type Data = {{ value: {ty} }}\nexport let item: Data = Data {{ value: {literal} }}"
             ),
         )
         .unwrap();
+        }
+        fs::write(
+            root.join("both.fl"),
+            "export { item as left } from \"./a\"\nexport { item as right } from \"./b\"",
+        )
+        .unwrap();
+        let compiler = PackageCompiler::new(root.to_owned()).in_revision();
+        let path = root.join("main.fl");
+        let source = "import { left as first, right } from \"./both\"\nexport let read() -> (string, number) = { (first.value, right.value) }";
+        let good = compiler.check_file(&path, source);
+        assert!(good.is_empty(), "{good:?}");
+        let bad = compiler.check_file(
+            &path,
+            &source.replace("(string, number)", "(number, string)"),
+        );
+        assert!(
+            bad.iter().any(|d| d.code.as_deref() == Some("E001")),
+            "{bad:?}"
+        );
+        let direct = compiler.check_file(
+            &root.join("direct.fl"),
+            "import { Data, item } from \"./a\"\nexport let read() -> Data = { item }",
+        );
+        if visibility.is_empty() {
+            assert!(
+                direct.iter().any(|d| d.code.as_deref() == Some("E044")),
+                "{direct:?}"
+            );
+        } else {
+            assert!(direct.is_empty(), "{direct:?}");
+        }
     }
-    fs::write(
-        root.join("both.fl"),
-        "export { item as left } from \"./a\"\nexport { item as right } from \"./b\"",
-    )
-    .unwrap();
-    let compiler = PackageCompiler::new(root.to_owned()).in_revision();
-    let path = root.join("main.fl");
-    let source = "import { left as first, right } from \"./both\"\nexport let read() -> (string, number) = { (first.value, right.value) }";
-    let good = compiler.check_file(&path, source);
-    assert!(good.is_empty(), "{good:?}");
-    let bad = compiler.check_file(
-        &path,
-        &source.replace("(string, number)", "(number, string)"),
-    );
-    assert!(
-        bad.iter().any(|d| d.code.as_deref() == Some("E001")),
-        "{bad:?}"
-    );
 }
 
 #[test]

@@ -262,7 +262,10 @@ impl Checker {
         if let Some(ref resolved) = resolved {
             for spec in &decl.specifiers {
                 // Check if this specifier is a type in the resolved module
-                let is_type = resolved.type_decls.iter().any(|d| d.name == spec.name);
+                let is_type = resolved
+                    .type_decls
+                    .iter()
+                    .any(|d| d.exported && d.name == spec.name);
                 if is_type {
                     for block in &resolved.for_blocks {
                         let base_type_name = match &block.type_name.kind {
@@ -415,7 +418,7 @@ impl Checker {
     ) -> Option<Type> {
         // Check type declarations
         for decl in &resolved.type_decls {
-            if decl.name == name {
+            if decl.exported && decl.name == name {
                 // The type was already registered in the pre-registration pass,
                 // so just look it up from the env
                 if let Some(ty) = self.env.lookup(name).cloned() {

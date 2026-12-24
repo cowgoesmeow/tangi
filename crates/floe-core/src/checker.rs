@@ -344,7 +344,7 @@ pub struct Checker {
     active_type_params: HashMap<String, Type>,
     /// Stop at nominal back-edges while expanding generic record fields.
     expanding_types: Vec<String>,
-    resolving_imported_value: bool,
+    shadowed_import_types: HashSet<String>,
     /// Shared by a root annotation and all of its generic substitutions.
     type_resolution_depth: usize,
     type_resolution_budget: Option<usize>,
@@ -601,7 +601,7 @@ impl Checker {
             missing_npm_packages: HashMap::new(),
             active_type_params: HashMap::new(),
             expanding_types: Vec::new(),
-            resolving_imported_value: false,
+            shadowed_import_types: HashSet::new(),
             type_resolution_depth: 0,
             type_resolution_budget: Some(4096),
             type_resolution_span: Span::new(0, 0, 0, 0),
@@ -886,6 +886,21 @@ impl Checker {
         }
         self.registering_types = false;
 
+        // A bare type name cannot identify a record once a different
+        // declaration with the same name replaces it in the type environment.
+        let mut seen = HashMap::new();
+        for module in self.resolved_imports.values() {
+            for decl in &module.type_decls {
+                if self.local_type_names.contains(&decl.name)
+                    || seen
+                        .insert(&decl.name, decl)
+                        .is_some_and(|other| other != decl)
+                {
+                    self.shadowed_import_types.insert(decl.name.clone());
+                }
+            }
+        }
+
         // Register value signatures from resolved imports.
         for (source, resolved) in self
             .resolved_imports
@@ -922,14 +937,12 @@ impl Checker {
             };
             if !resolved.const_annotations.is_empty() {
                 let mut values = HashMap::new();
-                self.resolving_imported_value = true;
                 for name in &resolved.const_names {
                     if let Some(annotation) = resolved.const_annotations.get(name) {
                         activate(self, name);
                         values.insert(name.clone(), self.resolve_type(annotation));
                     }
                 }
-                self.resolving_imported_value = false;
                 self.imported_const_types.insert(source.clone(), values);
             }
             for func in &resolved.function_decls {
@@ -987,6 +1000,7 @@ impl Checker {
                 );
             }
         }
+        self.shadowed_import_types.clear();
 
         // First pass: register all type declarations and traits
         self.registering_types = true;

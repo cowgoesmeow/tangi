@@ -388,11 +388,9 @@ impl Checker {
                 } else if let Some(info) = self.env.lookup_type(name)
                     // Capture nested structural fields while specializing in the
                     // declaration's scope, before a consumer can shadow their names.
-                    // Private names cannot be looked up reliably after the
-                    // consumer registers another producer's declarations.
                     && (!info.type_params.is_empty()
                         || !self.expanding_types.is_empty()
-                        || (self.resolving_imported_value && !info.exported))
+                        || self.shadowed_import_types.contains(name))
                     && !info.opaque
                     && !self.registering_types
                     && !self.expanding_types.iter().any(|active| active == name)
