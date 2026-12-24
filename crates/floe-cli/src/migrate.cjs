@@ -132,7 +132,7 @@ function typ(n, nullableInput = false) {
   if (ts.isLiteralTypeNode(n) && ts.isStringLiteral(n.literal)) return string(n.literal);
   if (ts.isArrayTypeNode(n)) return `Array<${typ(n.elementType)}>`;
   if (ts.isTypeReferenceNode(n) && ts.isIdentifier(n.typeName)) return id(n.typeName) + (n.typeArguments ? `<${n.typeArguments.map(typ).join(', ')}>` : '');
-  if (ts.isTypeLiteralNode(n)) return `{ ${n.members.map(member).join(', ')} }`;
+  if (ts.isTypeLiteralNode(n)) return members(n.members);
   if (ts.isUnionTypeNode(n)) {
     const nullish = n.types.filter(t => t.kind === ts.SyntaxKind.UndefinedKeyword || (ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword));
     if (nullish.length) {
@@ -156,10 +156,45 @@ function typ(n, nullableInput = false) {
   }
   fail(n, 'Unsupported TypeScript type; conversion refused');
 }
+const generatedTypes = [];
+let generatedTypeIndex = 0;
+const sourceNames = new Set();
+function collectNames(n) {
+  if (ts.isIdentifier(n)) sourceNames.add(n.text);
+  ts.forEachChild(n, collectNames);
+}
+collectNames(source);
+function recordAlias(fields) {
+  let name;
+  do { name = `MigrationFields${generatedTypeIndex++}`; } while (sourceNames.has(name));
+  const parameters = [];
+  for (let parent = fields[0]?.parent; parent; parent = parent.parent) {
+    for (const parameter of parent.typeParameters || []) parameters.push(id(parameter.name));
+  }
+  const args = parameters.length ? `<${parameters.join(', ')}>` : '';
+  generatedTypes.push(`typealias ${name}${args} = { ${fields.map(member).join(', ')} }`);
+  return name + args;
+}
+function members(properties) {
+  const required = properties.filter(p => !p.questionToken);
+  const optional = properties.filter(p => p.questionToken);
+  const record = fields => `{ ${fields.map(member).join(', ')} }`;
+  // Partial retains the distinction between an omitted key and a required
+  // Option-valued key, including under exactOptionalPropertyTypes.
+  if (!optional.length) return record(required);
+  const partial = `Partial<${recordAlias(optional)}>`;
+  return required.length ? `${recordAlias(required)} & ${partial}` : partial;
+}
 function member(n) {
-  if (!ts.isPropertySignature(n) || n.questionToken || n.initializer) fail(n, 'Only required data properties are supported');
+  if (!ts.isPropertySignature(n) || n.initializer) fail(n, 'Only data property signatures are supported');
   modifiers(n);
+  if (n.questionToken && n.type && absenceKinds(n.type).size) fail(n, 'Optional data properties with explicit null or undefined require manual migration to preserve exact optionality');
   return `${id(n.name)}: ${typ(n.type)}`;
+}
+function mathAccess(n) {
+  if (!ts.isPropertyAccessExpression(n) || !ts.isIdentifier(n.expression) || n.expression.text !== 'Math') return false;
+  const declarations = checker.getSymbolAtLocation(n.expression)?.declarations;
+  return !!declarations?.length && declarations.every(d => program.isSourceFileDefaultLibrary(d.getSourceFile()));
 }
 function expr(n) {
   if (ts.isIdentifier(n)) {
@@ -180,6 +215,7 @@ function expr(n) {
   if (n.kind === ts.SyntaxKind.NullKeyword) fail(n, 'null cannot be preserved by canonical None; use an explicit adapter');
   if (ts.isParenthesizedExpression(n)) return `(${expr(n.expression)})`;
   if (ts.isArrayLiteralExpression(n)) return `[${n.elements.map(expr).join(', ')}]`;
+  if (ts.isObjectLiteralExpression(n) && !n.properties.length) fail(n, 'Empty object literals require a reviewed named record construction');
   if (ts.isObjectLiteralExpression(n)) return `{ ${n.properties.map(p => {
     if (ts.isPropertyAssignment(p)) return `${id(p.name)}: ${expr(p.initializer)}`;
     if (ts.isShorthandPropertyAssignment(p) && !p.objectAssignmentInitializer) {
@@ -188,7 +224,12 @@ function expr(n) {
     }
     fail(p, 'Only data object properties are supported');
   }).join(', ')} }`;
-  if (ts.isPropertyAccessExpression(n) && !n.questionDotToken) return `${expr(n.expression)}.${id(n.name)}`;
+  if (ts.isPropertyAccessExpression(n) && !n.questionDotToken) {
+    // Floe's Math module emits the same JS Math member access. Do not admit
+    // ambient overrides or a local binding merely because it has this spelling.
+    if (mathAccess(n)) return `Math.${id(n.name)}`;
+    return `${expr(n.expression)}.${id(n.name)}`;
+  }
   if (ts.isCallExpression(n) && !n.questionDotToken) return `${expr(n.expression)}${n.typeArguments ? `<${n.typeArguments.map(t => typ(t)).join(', ')}>` : ''}(${n.arguments.map(expr).join(', ')})`;
   if (ts.isAwaitExpression(n)) return `(${expr(n.expression)} |> await)`;
   if (ts.isConditionalExpression(n)) return choose(n.condition, () => expr(n.whenTrue), () => expr(n.whenFalse), [n.whenTrue, n.whenFalse]);
@@ -208,10 +249,10 @@ function expr(n) {
   }
   fail(n, 'Unsupported expression; conversion refused');
 }
-function variables(n) {
+function variables(n, declarations = n.declarationList.declarations) {
   const prefix = modifiers(n, [ts.SyntaxKind.ExportKeyword]);
   if (!(n.declarationList.flags & ts.NodeFlags.Const)) fail(n, 'Mutable bindings are not supported');
-  return n.declarationList.declarations.map(d => {
+  return declarations.map(d => {
     if (!d.initializer || d.exclamationToken) fail(d, 'Constant requires an initializer');
     return `${prefix}let ${id(d.name)}${d.type ? ': ' + typ(d.type) : ''} = ${expr(d.initializer)}`;
   }).join('\n');
@@ -287,7 +328,7 @@ function statement(n) {
   }
   if (ts.isInterfaceDeclaration(n)) {
     if (n.heritageClauses) fail(n, 'Interface inheritance requires manual migration');
-    return `${prefix}typealias ${id(n.name)}${generics(n)} = { ${n.members.map(member).join(', ')} }`;
+    return `${prefix}typealias ${id(n.name)}${generics(n)} = ${members(n.members)}`;
   }
   if (ts.isFunctionDeclaration(n) && n.body && !n.asteriskToken) {
     const params = n.parameters.map(p => {
@@ -309,17 +350,92 @@ try {
     const d = source.parseDiagnostics[0];
     fail({ getStart: () => d.start, end: d.start + d.length }, ts.flattenDiagnosticMessageText(d.messageText, '\n'));
   }
-  for (const statement of source.statements) {
-    if (!ts.isVariableStatement(statement)) continue;
+  // Named Floe functions emit hoisted JS function declarations. Schedule them
+  // for Floe's lexical checker without moving any runtime initializer; their
+  // definitions and type aliases are effect-free.
+  const owners = new Map();
+  for (const n of source.statements) {
+    if (ts.isFunctionDeclaration(n) && n.name) owners.set(checker.getSymbolAtLocation(n.name), n);
+    if (ts.isTypeAliasDeclaration(n) || ts.isInterfaceDeclaration(n)) owners.set(checker.getSymbolAtLocation(n.name), n);
+    if (ts.isVariableStatement(n)) for (const d of n.declarationList.declarations) {
+      if (ts.isIdentifier(d.name)) owners.set(checker.getSymbolAtLocation(d.name), d);
+    }
+  }
+  const emitted = new Set();
+  const visiting = new Set();
+  const output = [];
+  function dependencies(node, owner) {
     const visit = n => {
-      if (ts.isCallExpression(n) || ts.isAwaitExpression(n)) fail(n, 'Module initializers invoking functions require manual migration to preserve hoisting');
       if (ts.isIdentifier(n)) {
-        const declarations = checker.getSymbolAtLocation(n)?.declarations || [];
-        if (declarations.some(d => ts.isFunctionDeclaration(d) && d.pos > statement.pos)) fail(n, 'Forward function reference would lose TypeScript hoisting');
+        const dependency = owners.get(checker.getSymbolAtLocation(n));
+        if (dependency === owner && ts.isVariableDeclaration(owner)) fail(n, 'Self-referential constant initializer requires manual migration');
+        if (dependency && dependency !== owner && !emitted.has(dependency)) {
+          if (ts.isFunctionDeclaration(dependency)) emitFunction(dependency);
+          else if (ts.isTypeAliasDeclaration(dependency) || ts.isInterfaceDeclaration(dependency)) emitType(dependency);
+          else fail(n, 'Forward constant dependency cannot preserve module initialization and hoisting safely');
+        }
       }
       ts.forEachChild(n, visit);
     };
-    for (const declaration of statement.declarationList.declarations) if (declaration.initializer) visit(declaration.initializer);
+    visit(node);
   }
-  process.stdout.write(source.statements.map(statement).join('\n\n') + '\n');
+  function emitFunction(n) {
+    if (emitted.has(n)) return;
+    if (visiting.has(n)) fail(n, 'Mutually recursive functions require manual migration to preserve hoisting');
+    visiting.add(n);
+    dependencies(n, n);
+    visiting.delete(n);
+    output.push(render(n));
+    emitted.add(n);
+  }
+  function emitType(n) {
+    if (emitted.has(n)) return;
+    if (visiting.has(n)) fail(n, 'Recursive type dependencies require manual migration');
+    visiting.add(n);
+    dependencies(n, n);
+    visiting.delete(n);
+    output.push(render(n));
+    emitted.add(n);
+  }
+  function render(n, declaration) {
+    const text = declaration ? variables(n, [declaration]) : statement(n);
+    return [...generatedTypes.splice(0), text].join('\n\n');
+  }
+  function validateInitializer(node, seen = new Set(), topLevel = true) {
+    if (topLevel && ts.isAwaitExpression(node)) fail(node, 'Top-level await initializers require manual migration to preserve suspension timing');
+    if (ts.isCallExpression(node) && !mathAccess(node.expression)) {
+      const callee = owners.get(checker.getSymbolAtLocation(node.expression));
+      if (!callee || !ts.isFunctionDeclaration(callee) || !callee.body) {
+        fail(node, 'Module initializer calls through foreign or indirect functions require manual migration to preserve thrown exceptions and module evaluation');
+      }
+      if (!seen.has(callee)) {
+        seen.add(callee);
+        validateInitializer(callee.body, seen, false);
+      }
+    }
+    ts.forEachChild(node, child => validateInitializer(child, seen, topLevel));
+  }
+  for (const n of source.statements) {
+    if (ts.isFunctionDeclaration(n)) continue;
+    if (ts.isTypeAliasDeclaration(n) || ts.isInterfaceDeclaration(n)) {
+      emitType(n);
+      continue;
+    }
+    if (ts.isVariableStatement(n)) {
+      for (const d of n.declarationList.declarations) {
+        if (d.type) dependencies(d.type, d);
+        if (d.initializer) {
+          validateInitializer(d.initializer);
+          dependencies(d.initializer, d);
+        }
+        output.push(render(n, d));
+        emitted.add(d);
+      }
+      continue;
+    }
+    output.push(render(n));
+    emitted.add(n);
+  }
+  for (const n of source.statements) if (ts.isFunctionDeclaration(n)) emitFunction(n);
+  process.stdout.write(output.join('\n\n') + '\n');
 } catch (e) { console.error(e.message); process.exitCode = 1; }

@@ -126,7 +126,7 @@ impl Checker {
             let ty = if package_missing || (self.foreign_query_failed && resolved.is_none()) {
                 Type::Error
             } else if let Some(ref resolved) = resolved {
-                if let Some(ty) = self.lookup_resolved_symbol(&spec.name, resolved) {
+                if let Some(ty) = self.lookup_resolved_symbol(&decl.source, &spec.name, resolved) {
                     if let Some(params) = self.imported_fn_type_params.get(&spec.name).cloned() {
                         self.imported_fn_type_params
                             .insert(effective_name.to_string(), params);
@@ -262,7 +262,10 @@ impl Checker {
         if let Some(ref resolved) = resolved {
             for spec in &decl.specifiers {
                 // Check if this specifier is a type in the resolved module
-                let is_type = resolved.type_decls.iter().any(|d| d.name == spec.name);
+                let is_type = resolved
+                    .type_decls
+                    .iter()
+                    .any(|d| d.exported && d.name == spec.name);
                 if is_type {
                     for block in &resolved.for_blocks {
                         let base_type_name = match &block.type_name.kind {
@@ -409,12 +412,13 @@ impl Checker {
     /// Returns `None` if the name is not exported by the module.
     pub(crate) fn lookup_resolved_symbol(
         &mut self,
+        source: &str,
         name: &str,
         resolved: &ResolvedImports,
     ) -> Option<Type> {
         // Check type declarations
         for decl in &resolved.type_decls {
-            if decl.name == name {
+            if decl.exported && decl.name == name {
                 // The type was already registered in the pre-registration pass,
                 // so just look it up from the env
                 if let Some(ty) = self.env.lookup(name).cloned() {
@@ -434,11 +438,14 @@ impl Checker {
             }
         }
 
-        // Check const names
-        for const_name in &resolved.const_names {
-            if const_name == name {
-                return Some(Type::Unknown);
-            }
+        if resolved.const_names.iter().any(|export| export == name) {
+            return Some(
+                self.imported_const_types
+                    .get(source)
+                    .and_then(|values| values.get(name))
+                    .cloned()
+                    .unwrap_or(Type::Unknown),
+            );
         }
 
         // Check trait declarations (traits are registered during pre-registration,

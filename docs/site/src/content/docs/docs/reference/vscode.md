@@ -47,6 +47,11 @@ Full IDE features powered by `floe lsp`:
 
 Enable `"[floe]": { "editor.formatOnSave": true }` in VS Code settings for comment-preserving formatting. Save TypeScript changes before checking them from a Floe buffer.
 
+The language server checks independent projects concurrently. Rapid edits discard
+superseded results, while imported Floe changes refresh dependent diagnostics.
+Requests following an edit wait for that document's current analysis, not for
+unrelated projects.
+
 ### Snippets
 
 | Prefix | Description |

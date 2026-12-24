@@ -388,6 +388,12 @@ struct Project {
     >,
 }
 
+#[derive(Default)]
+struct AnalysisRequests {
+    requested: std::sync::atomic::AtomicU64,
+    completed: std::sync::atomic::AtomicU64,
+}
+
 #[derive(Clone)]
 struct Input {
     source: Arc<str>,
@@ -396,12 +402,13 @@ struct Input {
     root: PathBuf,
     // Wake every queued analysis as soon as its input is superseded.
     cancelled: tokio::sync::watch::Sender<bool>,
+    requests: Arc<AnalysisRequests>,
 }
 
+type AnalysisGuard = tokio::sync::OwnedMutexGuard<Option<(AmbientFingerprint, PackageCompiler)>>;
+
 impl Input {
-    async fn compiler(
-        &self,
-    ) -> Option<tokio::sync::OwnedMutexGuard<Option<(AmbientFingerprint, PackageCompiler)>>> {
+    async fn compiler(&self) -> Option<AnalysisGuard> {
         let mut cancelled = self.cancelled.subscribe();
         tokio::select! {
             biased;
@@ -897,10 +904,51 @@ impl FloeLsp {
             .unwrap_or_default()
     }
 
+    fn dependency_overlays(
+        mut overlays: HashMap<Url, Arc<str>>,
+        dependencies: &HashSet<PathBuf>,
+    ) -> HashMap<Url, Arc<str>> {
+        // Use the resolver/validation direction. On Windows canonical paths
+        // can have a verbatim prefix which file-URL-to-path removes.
+        dependencies
+            .iter()
+            .filter_map(|path| Url::from_file_path(path).ok())
+            .filter_map(|uri| overlays.remove_entry(&uri))
+            .collect()
+    }
+
     async fn recheck(&self, urls: impl IntoIterator<Item = Url>) {
-        for uri in urls {
-            self.update_document(uri).await;
+        // Queue one compiler acquisition per project at a time. This lets
+        // independent projects progress without putting an entire background
+        // batch ahead of a foreground edit on the same FIFO compiler mutex.
+        let mut batches: HashMap<PathBuf, Vec<Url>> = HashMap::new();
+        {
+            let inputs = self.inputs.lock().await;
+            for uri in urls {
+                if let Some(input) = inputs.open.get(&uri) {
+                    batches.entry(input.root.clone()).or_default().push(uri);
+                }
+            }
         }
+        let mut work: Vec<_> = batches
+            .into_values()
+            .map(|batch| {
+                Box::pin(async move {
+                    for uri in batch {
+                        self.update_document(uri).await;
+                    }
+                })
+            })
+            .collect();
+        std::future::poll_fn(|cx| {
+            work.retain_mut(|future| future.as_mut().poll(cx).is_pending());
+            if work.is_empty() {
+                std::task::Poll::Ready(())
+            } else {
+                std::task::Poll::Pending
+            }
+        })
+        .await;
     }
 
     // A request immediately following didOpen/didChange must not read an
@@ -942,20 +990,95 @@ impl FloeLsp {
         retired
     }
 
+    async fn run_analysis(
+        uri: &Url,
+        input: &Input,
+        cache: AnalysisGuard,
+        overlays: HashMap<Url, Arc<str>>,
+    ) -> (
+        AnalysisGuard,
+        Option<(Document, Vec<Diagnostic>)>,
+        HashMap<Url, Arc<str>>,
+    ) {
+        let worker_uri = uri.clone();
+        let source = input.source.clone();
+        let version = input.version;
+        let input_project = input.project.clone();
+        let cancellation = input.cancelled.clone();
+        let (cache, result, overlays) = tokio::task::spawn_blocking(move || {
+            let mut cache = cache;
+            let mut overlays = overlays;
+            #[cfg(test)]
+            input_project
+                .analyses
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if input_project
+                .invalidate
+                .swap(false, std::sync::atomic::Ordering::Relaxed)
+            {
+                *cache = None;
+            }
+            let result = Self::analyse_document(
+                &mut cache,
+                &overlays,
+                &worker_uri,
+                &source,
+                version,
+                || *cancellation.borrow(),
+            );
+            // Only imported overlays can affect publication validation.
+            // Release unrelated buffers before waiting for the input gate.
+            if let Some((document, _)) = &result {
+                overlays = Self::dependency_overlays(overlays, &document.dep_paths);
+            } else {
+                overlays.clear();
+            }
+            (cache, result, overlays)
+        })
+        .await
+        .expect("LSP analysis worker panicked");
+        #[cfg(test)]
+        if let Some((reached, resume)) = input.project.before_commit.lock().await.take() {
+            let _ = reached.send(());
+            let _ = resume.await;
+        }
+        (cache, result, overlays)
+    }
+
     async fn update_document(&self, uri: Url) {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let Some(requests) = self
+            .inputs
+            .lock()
+            .await
+            .open
+            .get(&uri)
+            .map(|input| input.requests.clone())
+        else {
+            return;
+        };
+        let request = requests.requested.fetch_add(1, Relaxed) + 1;
         loop {
             let Some(input) = self.inputs.lock().await.open.get(&uri).cloned() else {
                 return;
             };
+            if !Arc::ptr_eq(&requests, &input.requests) {
+                return;
+            }
             let Some(cache) = input.compiler().await else {
                 return;
             };
+            if requests.completed.load(Relaxed) >= request {
+                input.project.finish_analysis(cache, false);
+                return;
+            }
             #[cfg(test)]
             if let Some((reached, resume)) = input.project.after_acquire.lock().await.take() {
                 let _ = reached.send(());
                 let _ = resume.await;
             }
-            let (epoch, analysis, overlays) = {
+            let (epoch, analysis, covered, overlays) = {
                 let mut inputs = self.inputs.lock().await;
                 if !inputs.current(&uri, &input) {
                     drop(inputs);
@@ -965,42 +1088,14 @@ impl FloeLsp {
                 let analysis = inputs.next_analysis;
                 inputs.next_analysis += 1;
                 inputs.in_flight.insert(analysis, HashSet::new());
-                (input.project.epoch(), analysis, inputs.overlays())
+                (
+                    input.project.epoch(),
+                    analysis,
+                    requests.requested.load(Relaxed),
+                    inputs.overlays(),
+                )
             };
-            let worker_uri = uri.clone();
-            let source = input.source.clone();
-            let version = input.version;
-            let input_project = input.project.clone();
-            let cancellation = input.cancelled.clone();
-            let (cache, result, overlays) = tokio::task::spawn_blocking(move || {
-                let mut cache = cache;
-                #[cfg(test)]
-                input_project
-                    .analyses
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if input_project
-                    .invalidate
-                    .swap(false, std::sync::atomic::Ordering::Relaxed)
-                {
-                    *cache = None;
-                }
-                let result = Self::analyse_document(
-                    &mut cache,
-                    &overlays,
-                    &worker_uri,
-                    &source,
-                    version,
-                    || *cancellation.borrow(),
-                );
-                (cache, result, overlays)
-            })
-            .await
-            .expect("LSP analysis worker panicked");
-            #[cfg(test)]
-            if let Some((reached, resume)) = input.project.before_commit.lock().await.take() {
-                let _ = reached.send(());
-                let _ = resume.await;
-            }
+            let (cache, result, overlays) = Self::run_analysis(&uri, &input, cache, overlays).await;
             let mut inputs = self.inputs.lock().await;
             let changed = inputs
                 .in_flight
@@ -1028,6 +1123,7 @@ impl FloeLsp {
             let retired = self
                 .publish_document(&mut inputs, &uri, &input.project, document, diagnostics)
                 .await;
+            requests.completed.store(covered, Relaxed);
             drop(inputs);
             input.project.finish_analysis(cache, false);
             if let Some(retired) = retired {
@@ -1178,6 +1274,7 @@ impl FloeLsp {
                     project,
                     root,
                     cancelled: tokio::sync::watch::channel(false).0,
+                    requests: Arc::default(),
                 },
             );
             overlapping.then(|| inputs.open[&uri].cancelled.subscribe())

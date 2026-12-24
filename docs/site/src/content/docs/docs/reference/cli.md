@@ -9,11 +9,11 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.11.0-privfloe.1.tgz
+bun add -d ./linux-x64/cli-0.12.0-privfloe.1.tgz
 bunx --no-install floe --version
 ```
 
-The fork version in this checkout is `0.11.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The fork version in this checkout is `0.12.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
@@ -102,8 +102,8 @@ floe migrate src --interactive
 Requires Node.js on `PATH` and TypeScript installed in the consuming package.
 The standalone binary embeds the converter; no Floe helper files or global npm installs are needed.
 Migration parses a real TypeScript AST without executing the module. It supports a conservative
-subset: structural aliases and required-field interfaces, explicitly typed functions and async
-functions, constants, data objects, arrays and exhaustive returning conditionals.
+subset: structural aliases and data-property interfaces (including optional fields), explicitly typed
+functions and async functions, constants, data objects, arrays and exhaustive returning conditionals.
 
 The proposed Floe module is type-checked without writing it, then declaration compatibility is
 checked against the original using an in-memory replacement. Both checks must succeed, even for
@@ -136,6 +136,30 @@ runtime import emission under the nearest `tsconfig.json`, including `verbatimMo
 Conversions that would change module evaluation or runtime value/type bindings are rejected,
 including an inline type-only import that TypeScript retains as an empty side-effect import.
 
+#### Optional data and module initializers
+
+Optional data fields retain omission semantics through private structural helpers and `Partial`;
+they are not converted into required Option fields, and missing keys are not filled with defaults.
+Generic optional shapes and mixed required/optional records can preserve their public contracts.
+Readonly fields, methods and optional fields explicitly containing null or undefined require manual
+migration. Current utility-type checking can also reject optional-field reads and fresh optional
+record construction; no candidate is written unless Floe checking and declaration comparison pass.
+Empty object literals require a reviewed named record construction, rather than becoming empty blocks.
+
+Module initializer calls and function references are supported when local dependencies can be ordered
+for Floe checking without moving constant initializers. Named functions remain hoisted JavaScript
+function declarations; initializer expression order and multi-declaration order are preserved.
+Mutually recursive functions, forward/self constant dependencies and top-level await initializers
+are rejected with source ranges. Direct standard-library `Math` members supported by Floe retain
+their JavaScript calls; local or ambient overrides and other global runtime APIs require review.
+Foreign or indirect initializer calls, including calls reached through local helper functions,
+require manual migration: a generated foreign-call guard could otherwise catch an exception
+that originally aborted module evaluation, even when the initializer result is private.
+
+The isolated `experiments/date-fns` fixture migrates the complete date-fns 3.6.0 `constants` public
+subpath automatically and checks the published API bidirectionally, a TypeScript consumer, every
+runtime export and initializer call parity. It does not claim migration of the entire package.
+
 #### Async functions
 
 Explicit `Promise<T>` returns support await in expressions, local constants and standalone
@@ -164,8 +188,7 @@ An input parameter `T | null` or `T | undefined` can widen to Option when its on
 are inside explicit `===`/`!==` absence-check branches, translated to Floe match:
 `return s === null ? "unknown" : s` preserves null and present strings, including `""`.
 The original API must not distinguish null and undefined; unions containing both are rejected.
-Nullable returns cannot silently widen and must pass declaration comparison. Calls in module
-initializers and forward function references are rejected to preserve TypeScript hoisting.
+Nullable returns cannot silently widen and must pass declaration comparison.
 Bindings that collide with Floe builtins also require manual migration.
 Review the preview and run the same consumer tests before switching callers to the migrated module.
 While both files exist, use an explicit import such as `import { lookup } from "./users.fl"` in the consumer. An extensionless import is ambiguous for deployment. Test the original and the replacement separately: a single JavaScript build cannot emit both to `users.js`.
@@ -284,6 +307,13 @@ floe check src/ --watch
 ```
 
 `floe check`, `floe doctor`, `floe build` and `floe test` print compiler warnings to stderr even when there are no errors. Warnings alone do not fail the command.
+
+Standalone checks reuse clean results for closed Floe-only graphs after verifying
+the current source, every dependency and the compiler/project context. Source or
+dependency edits, missing inputs and damaged cache records trigger fresh checking;
+warnings are always reported again. Ambient declarations and configured
+environments continue to use fresh checks. Build and test caches do not replace
+these validations or suppress diagnostics.
 
 For type mismatches, compare the expected type with the type of the highlighted value. Check the argument, binding annotation or return type named in the message. Editors also display the compiler's help when a fix is available.
 

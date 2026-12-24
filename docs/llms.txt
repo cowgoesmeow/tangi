@@ -46,6 +46,11 @@ Failures report per-file incompatibility and actionable source ranges; other can
 Any failed candidate or cycle produces an unsuccessful exit; successful candidates may already be created.
 Supported forms include structural aliases/interfaces, explicitly typed functions (including async),
 constants, data objects/arrays and exhaustive returning conditionals.
+Optional data properties preserve omission with structural helpers and `Partial`. Explicitly nullable
+optional payloads, readonly fields and methods still need manual review. Some optional reads and
+fresh objects cannot be checked. Initializers can call local functions when dependency ordering
+preserves constant evaluation. Forward constant reads, mutual recursion, top-level await and
+foreign or indirect calls during initialization require manual migration.
 
 Migration imports: named value/type imports retain their module specifier and local `as` aliases;
 dependencies stay TypeScript until explicitly migrated. Default, namespace, side-effect and attributed
@@ -74,7 +79,7 @@ Preview is not a consumer-test substitute: run the same consumer tests before re
 ## Core Syntax
 
 ```floe
-// Named functions use let with -> return type.
+// Named functions use let. The -> return type is optional, even on exports.
 // Match arms use ->. Every other type-position arrow uses ->.
 let add(a: number, b: number) -> number = {
     a + b
@@ -172,7 +177,8 @@ type UpdateUser = {
     name: Settable<string> = Unchanged,
     email: Settable<string> = Unchanged,
 }
-// Value(x) = set, Clear = null, Unchanged = omit key
+// Value(x) = set, Clear = null. Explicit Unchanged omits a defaulted
+// field as above; a required Settable<T> keeps its key with value undefined.
 // UpdateUser { name: Value("Ryan"), email: Clear }  → { name: "Ryan", email: null }
 // UpdateUser { name: Value("Ryan") }                → { name: "Ryan" }
 
@@ -511,6 +517,8 @@ match user.nickname {
 
 // Option helpers
 user.nickname |> Option.unwrapOr(user.name)
+user.nickname |> Option.unwrapOrElse(() -> computeName())  // None only
+count |> Result.unwrapOrElse((e) -> recover(e))             // Err only
 user.nickname |> Option.map((n) -> toUpperCase(n))
 user.nickname |> Option.filter((n) -> String.length(n) > 3)
 user.nickname |> Option.inspect((n) -> Console.log(n))
@@ -518,6 +526,12 @@ Option.zip(firstName, lastName)        // Option<(string, string)>
 Option.all([Some(1), Some(2), None])   // None
 Option.any([None, Some(1), None])      // Some(1)
 maybeUser |> Option.orElse(() -> fetchDefaultUser())  // lazy fallback
+// Annotate collections with Map<K, V> and Set<T>.
+scores |> Map.mapValues((value, key) -> value + 1) // Map.filter also receives value, key
+ids |> Set.filter((n) -> n > 0) |> Set.map((n) -> n + 1)
+text |> String.toArray |> Array.from((ch, index) -> ch) // code points; Array.from requires arrays
+text |> String.replaceAll("-", "") |> String.isEmpty
+// Array.zip stops at the shorter input. Array.chunk returns [] for invalid sizes.
 
 // Option.toErr — for { data, error } patterns (Supabase, TanStack Query, etc.)
 let { data, error } = supabase.rpc("get_entries", { query }) |> Promise.await
@@ -1387,7 +1401,7 @@ Mappings do not bypass runtime checks. Shared declarations must agree across tar
 ## Key Rules
 
 1. **No semicolons** in Floe source
-2. **Exported functions must have explicit return types** with `->`
+2. **Return types can be inferred**, including on exports. Use `->` to fix a public result type. Each generic call infers its own type arguments; repeated occurrences of a type parameter must agree. Imported signatures retain the producer's type bindings.
 3. **match is exhaustive** — all variants must be handled
 4. **`?` only works** inside functions returning `Result` or `Option`; **`|> await` requires** return type `Promise<T>` (or `async let`)
 5. **`==` is structural equality** — only between same types. `null` and `undefined` both mean `None` for Option, not for Settable.

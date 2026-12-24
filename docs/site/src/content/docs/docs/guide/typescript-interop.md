@@ -57,6 +57,12 @@ not need to be representable in Floe; parameters you declare still do. Argument
 and callback mismatches point at the offending expression and retain TypeScript's
 expected-type details.
 
+Standard libraries follow the effective tsconfig, including when `target` and
+`lib` are omitted under `NodeNext`. Floe uses installed TypeScript libraries when
+they contain the native compiler's required default library; otherwise it uses
+its bundled libraries. A launcher-only TypeScript installation does not hide
+usable libraries in an ancestor package.
+
 A direct call can also initialize a module binding, such as `export let width = stringWidth("Floe")` after `import trusted { stringWidth } from "bun"`. If a function returns `any` or `unknown`, validate the value in TypeScript before exporting it to Floe. Adding `trusted` does not validate the return type.
 
 ## Fluent methods and schemas

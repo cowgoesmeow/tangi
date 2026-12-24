@@ -49,6 +49,139 @@ fn shared_exports_compare_public_types_not_internal_values() {
 }
 
 #[test]
+fn signatures_ignore_incidental_transitive_names_in_either_import_order() {
+    let types = "import { Data } from \"./types\"";
+    let values = "import { other } from \"./b\"";
+    for (first, second) in [(types, values), (values, types)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let data = "export type Data = { value: string }";
+        fs::write(root.join("types.fl"), data).unwrap();
+        fs::write(
+            root.join("b.fl"),
+            format!("{data}\nexport let other() -> Data = {{ Data {{ value: \"other\" }} }}"),
+        )
+        .unwrap();
+        fs::write(root.join("a.fl"), format!("{first}\n{second}\nexport let make() -> Data = {{ Data {{ value: \"ok\" }} }}\nexport let text() -> string = {{ other().value }}")).unwrap();
+        let errors = PackageCompiler::new(root.to_owned()).in_revision().check_file(&root.join("main.fl"),
+            "import { Data } from \"./types\"\nimport { make } from \"./a\"\nexport let read() -> Data = { make() }");
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+}
+
+#[test]
+fn nested_and_forwarded_signatures_use_type_origins_not_syntax_or_function_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let data = "export type Data = { value: string }";
+    fs::write(root.join("types.fl"), data).unwrap();
+    fs::write(root.join("a.fl"), "import { Data } from \"./types\"\ntype Wrapper = { child: Data }\nexport let make() -> Data = { Data { value: \"ok\" } }\nexport let wrap() -> Wrapper = { Wrapper { child: make() } }").unwrap();
+    fs::write(
+        root.join("b.fl"),
+        format!("{data}\nexport let other() -> Data = {{ Data {{ value: \"other\" }} }}"),
+    )
+    .unwrap();
+    let compiler = PackageCompiler::new(root.to_owned()).in_revision();
+    let path = root.join("main.fl");
+    let source = "import { Data } from \"./types\"\nimport { make, wrap } from \"./a\"\nimport { other } from \"./b\"\nexport let read() -> Data = { make() }\nexport let nested() -> Data = { wrap().child }\nexport let text() -> string = { other().value }";
+    let good = compiler.check_file(&path, source);
+    assert!(good.is_empty(), "{good:?}");
+    let bad = compiler.check_file(&path, &source.replace("{ make() }", "{ other() }"));
+    assert!(
+        bad.iter().any(|d| d.code.as_deref() == Some("E001")),
+        "{bad:?}"
+    );
+}
+
+#[test]
+fn selected_record_stays_nominal_when_another_producer_shadows_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("a.fl"), "export type Data = { value: string }\nexport let make() -> Data = { Data { value: \"ok\" } }\nexport let item: Data = Data { value: \"ok\" }").unwrap();
+    fs::write(
+        root.join("b.fl"),
+        "type Data = { value: number }\nexport let other() -> Data = { Data { value: 1 } }",
+    )
+    .unwrap();
+    let compiler = PackageCompiler::new(root.to_owned()).in_revision();
+    let path = root.join("main.fl");
+    let source = "import { Data, make, item } from \"./a\"\nimport { other } from \"./b\"\nexport let read() -> Data = { make() }\nexport let constant() -> Data = { item }\nexport let pair() -> (string, number) = { (make().value, other().value) }";
+    let good = compiler.check_file(&path, source);
+    assert!(good.is_empty(), "{good:?}");
+    let bad = compiler.check_file(&path, &source.replace("{ make() }", "{ other() }"));
+    assert!(
+        bad.iter().any(|d| d.code.as_deref() == Some("E001")),
+        "{bad:?}"
+    );
+}
+
+#[test]
+fn nested_annotations_keep_each_producers_inner_type() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (name, ty, literal) in [("Left", "string", "\"ok\""), ("Right", "number", "1")] {
+        fs::write(root.join(format!("{name}.fl")), format!(
+            "type Inner = {{ value: {ty} }}\ntype {name} = {{ child: Inner }}\nexport let item: {name} = {name} {{ child: Inner {{ value: {literal} }} }}"
+        )).unwrap();
+    }
+    fs::write(
+        root.join("both.fl"),
+        "export { item as left } from \"./Left\"\nexport { item as right } from \"./Right\"",
+    )
+    .unwrap();
+    let errors = PackageCompiler::new(root.to_owned()).in_revision().check_file(&root.join("main.fl"),
+        "import { left, right } from \"./both\"\nexport let pair() -> (string, number) = { (left.child.value, right.child.value) }");
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn annotated_values_keep_field_types_through_renamed_exports() {
+    for visibility in ["", "export "] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for (file, ty, literal) in [("a.fl", "string", "\"ok\""), ("b.fl", "number", "1")] {
+            fs::write(
+            root.join(file),
+            format!(
+                "{visibility}type Data = {{ value: {ty} }}\nexport let item: Data = Data {{ value: {literal} }}"
+            ),
+        )
+        .unwrap();
+        }
+        fs::write(
+            root.join("both.fl"),
+            "export { item as left } from \"./a\"\nexport { item as right } from \"./b\"",
+        )
+        .unwrap();
+        let compiler = PackageCompiler::new(root.to_owned()).in_revision();
+        let path = root.join("main.fl");
+        let source = "import { left as first, right } from \"./both\"\nexport let read() -> (string, number) = { (first.value, right.value) }";
+        let good = compiler.check_file(&path, source);
+        assert!(good.is_empty(), "{good:?}");
+        let bad = compiler.check_file(
+            &path,
+            &source.replace("(string, number)", "(number, string)"),
+        );
+        assert!(
+            bad.iter().any(|d| d.code.as_deref() == Some("E001")),
+            "{bad:?}"
+        );
+        let direct = compiler.check_file(
+            &root.join("direct.fl"),
+            "import { Data, item } from \"./a\"\nexport let read() -> Data = { item }",
+        );
+        if visibility.is_empty() {
+            assert!(
+                direct.iter().any(|d| d.code.as_deref() == Some("E044")),
+                "{direct:?}"
+            );
+        } else {
+            assert!(direct.is_empty(), "{direct:?}");
+        }
+    }
+}
+
+#[test]
 fn imported_generic_records_keep_transitive_private_fields_in_producer_scope() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(

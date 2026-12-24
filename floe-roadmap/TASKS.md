@@ -1,13 +1,13 @@
 # Release tasks
 
-[Roadmap](README.md) · [Previous tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.10.0-privfloe.1/floe-roadmap/TASKS.md)
+[Roadmap](README.md) · [Previous tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.11.0-privfloe.1/floe-roadmap/TASKS.md)
 
-## 0.11.0-privfloe.1 — language ergonomics and compiler hardening
+## 0.12.0-privfloe.1 — preparing the 1.0 contracts
 
-- [x] 47. [Pipe field projections](https://github.com/cowgoesmeow/privfloe/pull/156) ([#145](https://github.com/cowgoesmeow/privfloe/issues/145)). Single evaluation, nested and repeated fields, editor tooling.
-- [x] 48. [Compiler correctness](https://github.com/cowgoesmeow/privfloe/pull/154). Reproducible differential inference checks, strict TypeScript and Node runtime comparisons.
-- [x] 49. [Incremental builds](https://github.com/cowgoesmeow/privfloe/pull/155). Reuse unchanged output and rebuild eligible body edits without a service.
-- [x] 50. [TypeScript interop](https://github.com/cowgoesmeow/privfloe/pull/153). Check overloads and generic calls against real npm declarations and locate argument errors.
-- [x] 51. [Language server memory](https://github.com/cowgoesmeow/privfloe/pull/152). Release unused dependency trees and bound protocol workers during edit bursts.
-- [x] 52. [Diagnostics and corrections](https://github.com/cowgoesmeow/privfloe/pull/151). Offer checked field spelling corrections through CLI and editor actions.
-- [x] 53. [Package migration](https://github.com/cowgoesmeow/privfloe/pull/150). Compare a mixed port of `fast-string-truncated-width` against upstream and an unchanged downstream consumer.
+- [x] 54. [Language specification](https://github.com/cowgoesmeow/privfloe/pull/171). Checked examples for inference, generics, pipes, pattern matching, propagation and module boundaries.
+- [x] 55. [Compiler correctness](https://github.com/cowgoesmeow/privfloe/pull/168). Required `Settable` keys, inherited defaults and differential declaration, TypeScript and runtime checks (#157).
+- [x] 56. [TypeScript compatibility](https://github.com/cowgoesmeow/privfloe/pull/170). Implicit NodeNext libraries, Zod callbacks and Vite CSS imports (#162, #163).
+- [x] 57. [Standard library consistency](https://github.com/cowgoesmeow/privfloe/pull/173). Collection, string, Option and Result contracts, editor support and [emission snapshots](https://github.com/cowgoesmeow/privfloe/pull/177).
+- [x] 58. [Compiler performance](https://github.com/cowgoesmeow/privfloe/pull/172). Skip redundant work during cache validation, ineligible builds and warm suite setup.
+- [x] 59. [Language server performance](https://github.com/cowgoesmeow/privfloe/pull/169). Concurrent projects, foreground scheduling and shared analysis for queued rechecks.
+- [x] 60. [Migration and adoption](https://github.com/cowgoesmeow/privfloe/pull/176). Optional data properties, safe local initialization and [date-fns/constants parity](../experiments/date-fns/README.md).
