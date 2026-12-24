@@ -2886,6 +2886,7 @@ async fn pipe_projections_offer_typed_fields_hover_and_definition() {
             ("user |> greet(_.pro)", "_.pro", "profile"),
             ("user |> _.profile.", "_.profile.", "name"),
             ("user |> greet(_.profile.na)", "_.profile.na", "name"),
+            ("<input onChange={(e) -> e.} />", "e.", "target"),
         ] {
             let content: Arc<str> = format!("{prelude}let _result = {stage}").into();
             let offset = content.rfind(suffix).unwrap() + suffix.len();
@@ -2919,55 +2920,59 @@ async fn pipe_projections_offer_typed_fields_hover_and_definition() {
                 "{stage}: {items:?}"
             );
         }
-        let content: Arc<str> =
-            format!("{prelude}let _result = user |> greet(_.profile.name)").into();
-        let offset = content.rfind("name").unwrap() + 1;
-        let (doc, diagnostics) =
-            FloeLsp::analyse_document(&mut None, &HashMap::new(), &uri, &content, 2, || false)
+        for statement in [
+            "let _result = user |> greet(_.profile.name)",
+            "test \"projection\" { let _result = user |> greet(_.profile.name)\nassert _result == \"Ada\" }",
+        ] {
+            let content: Arc<str> = format!("{prelude}{statement}").into();
+            let offset = content.rfind("name").unwrap() + 1;
+            let (doc, diagnostics) =
+                FloeLsp::analyse_document(&mut None, &HashMap::new(), &uri, &content, 2, || false)
+                    .unwrap();
+            assert!(
+                !diagnostics
+                    .iter()
+                    .any(|d| d.severity == Some(DiagnosticSeverity::ERROR)),
+                "{diagnostics:?}"
+            );
+            server.documents.write().await.insert(uri.clone(), doc);
+            let params = TextDocumentPositionParams::new(
+                TextDocumentIdentifier::new(uri.clone()),
+                offset_to_position(&content, offset),
+            );
+            let hover = server
+                .handle_hover(HoverParams {
+                    text_document_position_params: params.clone(),
+                    work_done_progress_params: Default::default(),
+                })
+                .await
+                .unwrap()
                 .unwrap();
-        assert!(
-            !diagnostics
-                .iter()
-                .any(|d| d.severity == Some(DiagnosticSeverity::ERROR)),
-            "{diagnostics:?}"
-        );
-        server.documents.write().await.insert(uri.clone(), doc);
-        let params = TextDocumentPositionParams::new(
-            TextDocumentIdentifier::new(uri.clone()),
-            offset_to_position(&content, offset),
-        );
-        let hover = server
-            .handle_hover(HoverParams {
-                text_document_position_params: params.clone(),
-                work_done_progress_params: Default::default(),
-            })
-            .await
-            .unwrap()
-            .unwrap();
-        let HoverContents::Markup(markup) = hover.contents else {
-            panic!("expected markdown")
-        };
-        assert!(markup.value.contains("name: string"), "{}", markup.value);
-        let definition = server
-            .handle_goto_definition(GotoDefinitionParams {
-                text_document_position_params: params,
-                work_done_progress_params: Default::default(),
-                partial_result_params: Default::default(),
-            })
-            .await
-            .unwrap()
-            .unwrap();
-        let GotoDefinitionResponse::Scalar(location) = definition else {
-            panic!("expected field location")
-        };
-        assert_eq!(location.uri, uri);
-        assert_eq!(location.range.start.line, 0);
-        assert_eq!(
-            content[position_to_offset(&content, location.range.start)
-                ..position_to_offset(&content, location.range.end)]
-                .trim(),
-            "name: string",
-        );
+            let HoverContents::Markup(markup) = hover.contents else {
+                panic!("expected markdown")
+            };
+            assert!(markup.value.contains("name: string"), "{}", markup.value);
+            let definition = server
+                .handle_goto_definition(GotoDefinitionParams {
+                    text_document_position_params: params,
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            let GotoDefinitionResponse::Scalar(location) = definition else {
+                panic!("expected field location")
+            };
+            assert_eq!(location.uri, uri);
+            assert_eq!(location.range.start.line, 0);
+            assert_eq!(
+                content[position_to_offset(&content, location.range.start)
+                    ..position_to_offset(&content, location.range.end)]
+                    .trim(),
+                "name: string",
+            );
+        }
     }
     transport.abort();
 }

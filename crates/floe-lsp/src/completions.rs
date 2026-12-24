@@ -92,7 +92,9 @@ impl FloeLsp {
                 &doc.index,
                 |name| doc.foreign.get(name).map(|s| &s.ts_type),
             );
-            return Ok(Some(CompletionResponse::Array(items)));
+            if !items.is_empty() {
+                return Ok(Some(CompletionResponse::Array(items)));
+            }
         }
         if let Some(obj_name) = identifier_before_dot(&doc.content, offset)
             && !registry.is_module(obj_name)

@@ -12,11 +12,11 @@
     { "include": "#reserved-properties" },
     { "include": "#keywords" },
     { "include": "#storage" },
+    { "include": "#pipe-projections" },
     { "include": "#constants" },
     { "include": "#types" },
     { "include": "#functions" },
     { "include": "#lambda" },
-    { "include": "#pipe-projections" },
     { "include": "#operators" },
     { "include": "#numbers" },
     { "include": "#identifiers" }

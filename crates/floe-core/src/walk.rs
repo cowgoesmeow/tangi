@@ -344,6 +344,16 @@ pub fn walk_item<'a, T>(item: &'a Item<T>, f: &mut impl FnMut(&'a Expr<T>)) {
                 walk_expr(&func.body, f);
             }
         }
+        ItemKind::TestBlock(test) => {
+            for stmt in &test.body {
+                match stmt {
+                    TestStatement::Assert(expr, _) | TestStatement::Expr(expr) => {
+                        walk_expr(expr, f)
+                    }
+                    TestStatement::Let(decl) => walk_expr(&decl.value, f),
+                }
+            }
+        }
         ItemKind::Expr(expr) => {
             walk_expr(expr, f);
         }
