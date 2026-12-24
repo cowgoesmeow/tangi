@@ -403,7 +403,9 @@ mod tests {
         };
         std::fs::write(&file, bytes).unwrap();
         assert!(!other_context.check(path, source));
-        store.write(path, &iface(source, HashMap::new(), true)).unwrap();
+        store
+            .write(path, &iface(source, HashMap::new(), true))
+            .unwrap();
         assert!(!store.check(path, source));
     }
 }

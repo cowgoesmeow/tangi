@@ -33,11 +33,16 @@ fn ordered_fields(fields: [&str; 3], order: [usize; 3]) -> String {
 #[test]
 fn correctness_settable_inherited_defaults_and_required_keys() {
     let dir = fixture(&[
-        ("dep.fl", r#"
+        (
+            "dep.fl",
+            r#"
 export type ImportedBase = { required: Settable<string>, optional: Settable<string> = Unchanged }
 export type ImportedUpdate = { ...ImportedBase, id: number }
-"#),
-        ("main.fl", r#"
+"#,
+        ),
+        (
+            "main.fl",
+            r#"
 import { ImportedUpdate } from "./dep"
 type Base = { required: Settable<string>, optional: Settable<string> = Unchanged }
 type Middle = { ...Base, middle: number }
@@ -56,11 +61,14 @@ export let spread() -> Update = {
     let original = Update { optional: Value("before"), required: Value("before"), middle: 2, id: 1 }
     Update { optional: Unchanged, required: Unchanged, ..original }
 }
-"#),
+"#,
+        ),
     ]);
     compile(dir.path(), "dep.fl");
     compile(dir.path(), "main.fl");
-    let result = run_checked(dir.path(), r#"
+    let result = run_checked(
+        dir.path(),
+        r#"
 import { local, aliased, imported, spread, type Update } from './main';
 const checked: Update = local();
 for (const value of [checked, aliased(), imported()]) {
@@ -71,7 +79,8 @@ const copied = spread();
 if (copied.optional !== 'before') throw new Error('omitted override must preserve spread');
 if (!Object.hasOwn(copied, 'required') || copied.required !== undefined) throw new Error('required override');
 console.log('ok');
-"#);
+"#,
+    );
     assert_eq!(result.trim(), "ok");
 }
 
@@ -106,7 +115,11 @@ fn correctness_settable_required_keys_survive_nested_generic_inference() {
         for (permutation, order) in FIELD_ORDERS.into_iter().enumerate() {
             let name = format!("case{case}_{permutation}");
             let fields = ordered_fields(
-                [&format!("seed: {seed}"), "value: Unchanged", "optional: Unchanged"],
+                [
+                    &format!("seed: {seed}"),
+                    "value: Unchanged",
+                    "optional: Unchanged",
+                ],
                 order,
             );
             source.push_str(&format!(

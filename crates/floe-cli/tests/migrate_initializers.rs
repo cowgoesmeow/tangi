@@ -28,34 +28,84 @@ fn optional_data_properties_preserve_exact_optional_contracts() {
         "export type Data<T> = { nested: { value?: T }; count: number }; export function read<T>(data: Data<T>): number { return data.count; }",
     ] {
         let (dir, output) = migrate(source);
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         assert!(!dir.path().join("input.fl").exists());
-        assert_eq!(std::fs::read_to_string(dir.path().join("input.ts")).unwrap(), source);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("input.ts")).unwrap(),
+            source
+        );
     }
 }
 
 #[test]
 fn unsafe_optional_members_and_initializers_keep_specific_rejections() {
     for (source, message) in [
-        ("export interface Data { readonly value?: string }", "Unsupported modifier"),
-        ("export interface Data { value?(): string }", "Only data property signatures"),
-        ("export interface Data { value?: string | null }", "preserve exact optionality"),
-        ("export interface Data { value?: string | undefined }", "preserve exact optionality"),
-        ("export const value = Date.now();", "foreign or indirect functions"),
-        ("export const value = (() => 1)();", "foreign or indirect functions"),
+        (
+            "export interface Data { readonly value?: string }",
+            "Unsupported modifier",
+        ),
+        (
+            "export interface Data { value?(): string }",
+            "Only data property signatures",
+        ),
+        (
+            "export interface Data { value?: string | null }",
+            "preserve exact optionality",
+        ),
+        (
+            "export interface Data { value?: string | undefined }",
+            "preserve exact optionality",
+        ),
+        (
+            "export const value = Date.now();",
+            "foreign or indirect functions",
+        ),
+        (
+            "export const value = (() => 1)();",
+            "foreign or indirect functions",
+        ),
         ("export let value = 1;", "Mutable bindings"),
-        ("export function first(): number { return second(); } export function second(): number { return first(); }", "Mutually recursive functions"),
-        ("export const value: number = read(); const later: number = 1; function read(): number { return later; }", "Forward constant dependency"),
-        ("export const first: number = second, second: number = 1;", "Forward constant dependency"),
-        ("export const first: number = first;", "Self-referential constant"),
-        ("type Missing = string | undefined; export interface Data { value?: Missing }", "preserve exact optionality"),
-        ("export const Math = { pow: 1 };", "Binding collides with a Floe builtin"),
-        ("export const value = await Promise.resolve(1);", "Top-level await initializers"),
+        (
+            "export function first(): number { return second(); } export function second(): number { return first(); }",
+            "Mutually recursive functions",
+        ),
+        (
+            "export const value: number = read(); const later: number = 1; function read(): number { return later; }",
+            "Forward constant dependency",
+        ),
+        (
+            "export const first: number = second, second: number = 1;",
+            "Forward constant dependency",
+        ),
+        (
+            "export const first: number = first;",
+            "Self-referential constant",
+        ),
+        (
+            "type Missing = string | undefined; export interface Data { value?: Missing }",
+            "preserve exact optionality",
+        ),
+        (
+            "export const Math = { pow: 1 };",
+            "Binding collides with a Floe builtin",
+        ),
+        (
+            "export const value = await Promise.resolve(1);",
+            "Top-level await initializers",
+        ),
         ("export const value = {};", "Empty object literals"),
     ] {
         let (dir, output) = migrate(source);
         assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains(message), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(message),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         assert!(!dir.path().join("input.fl").exists());
     }
 }
@@ -92,8 +142,15 @@ await assert.rejects(import('./original.mjs'), {message: 'initializer exploded'}
 "#])
             .output()
             .unwrap();
-        assert!(original.status.success(), "{}", String::from_utf8_lossy(&original.stderr));
-        for args in [vec!["migrate", "input.ts", "--dry-run"], vec!["migrate", "input.ts"]] {
+        assert!(
+            original.status.success(),
+            "{}",
+            String::from_utf8_lossy(&original.stderr)
+        );
+        for args in [
+            vec!["migrate", "input.ts", "--dry-run"],
+            vec!["migrate", "input.ts"],
+        ] {
             let output = Command::new(env!("CARGO_BIN_EXE_floe"))
                 .current_dir(dir.path())
                 .args(args)
@@ -101,10 +158,17 @@ await assert.rejects(import('./original.mjs'), {message: 'initializer exploded'}
                 .unwrap();
             assert!(!output.status.success());
             let diagnostics = String::from_utf8_lossy(&output.stderr);
-            assert!(diagnostics.contains("input.ts:") && diagnostics.contains("preserve thrown exceptions and module evaluation"), "{diagnostics}");
+            assert!(
+                diagnostics.contains("input.ts:")
+                    && diagnostics.contains("preserve thrown exceptions and module evaluation"),
+                "{diagnostics}"
+            );
             assert!(output.stdout.is_empty());
             assert!(!dir.path().join("input.fl").exists());
-            assert_eq!(std::fs::read_to_string(dir.path().join("input.ts")).unwrap(), source);
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("input.ts")).unwrap(),
+                source
+            );
         }
     }
 }
