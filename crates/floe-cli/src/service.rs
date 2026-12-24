@@ -104,6 +104,9 @@ impl Worker {
         );
         let mut files = 0;
         let mut resumed = false;
+        // Discovery is stable within one client invocation, not across revisions.
+        // Sibling modules need not canonicalize and probe the same ancestors.
+        let mut directory_package: Option<(PathBuf, PathBuf)> = None;
         loop {
             line.clear();
             if stream.read_line(&mut line)? == 0 {
@@ -118,7 +121,16 @@ impl Worker {
                     && path.is_file(),
                 "outside project"
             );
-            let package = source_project(if build { &canonical } else { &path });
+            let source = if build { &canonical } else { &path };
+            let directory = source.parent().context("missing source directory")?;
+            let package = match &directory_package {
+                Some((previous, package)) if previous == directory => package.clone(),
+                _ => {
+                    let package = source_project(source);
+                    directory_package = Some((directory.to_owned(), package.clone()));
+                    package
+                }
+            };
             if self
                 .package
                 .as_ref()

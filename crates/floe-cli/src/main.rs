@@ -642,10 +642,9 @@ fn compile_project_inputs(
             inputs.as_ref().unwrap().checked(file);
             continue;
         }
-        let compiler = package(&mut compilers, &canonical, &mut inputs, false)?;
         let output = match service::request(&mut service, file, true) {
             Some(output) => output,
-            None => compiler.compile_file(
+            None => package(&mut compilers, &canonical, &mut inputs, false)?.compile_file(
                 file,
                 standalone
                     .as_mut()
@@ -668,7 +667,8 @@ fn compile_project_inputs(
                     inputs.remember_source(file, &output.source);
                     inputs.remember_dependencies(
                         file,
-                        compiler.dependency_signatures(&output.dependencies),
+                        package(&mut compilers, &canonical, &mut None, false)?
+                            .dependency_signatures(&output.dependencies),
                     );
                 }
                 pending.push(output);
@@ -800,9 +800,10 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
             checked += 1;
             continue;
         }
-        let compiler = package(&mut compilers, file, &mut inputs, cache)?;
         if floe_core::environment::is_config_file(file) {
-            compiler.config().map_err(|error| anyhow!("{error}"))?;
+            package(&mut compilers, file, &mut inputs, cache)?
+                .config()
+                .map_err(|error| anyhow!("{error}"))?;
             if let Some(inputs) = &mut inputs {
                 inputs.observe(&floe_core::environment::inputs(file))?;
             }
@@ -817,6 +818,7 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
             }
             continue;
         }
+        let compiler = package(&mut compilers, file, &mut inputs, cache)?;
         let source = read_fl_file(file)?;
         let filename = file.to_string_lossy();
         let diagnostics = if let Some(inputs) = &mut inputs {
