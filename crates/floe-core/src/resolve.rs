@@ -513,6 +513,7 @@ pub fn project_inputs(dir: &Path) -> Vec<PathBuf> {
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ImportTypeScope {
     pub type_decls: Vec<TypeDecl>,
+    pub type_origins: HashMap<String, PathBuf>,
     pub foreign_type_names: Vec<String>,
 }
 
@@ -1212,6 +1213,14 @@ fn resolve_from_source<'a>(
             resolved_path.to_owned(),
             ImportTypeScope {
                 type_decls: imports.type_decls.clone(),
+                type_origins: imports
+                    .type_decls
+                    .iter()
+                    .filter_map(|decl| {
+                        let (origin, _) = imports.origins.get(&decl.name)?;
+                        Some((decl.name.clone(), origin.clone()))
+                    })
+                    .collect(),
                 foreign_type_names: imports.foreign_type_names.clone(),
             },
         );

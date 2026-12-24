@@ -49,6 +49,30 @@ fn shared_exports_compare_public_types_not_internal_values() {
 }
 
 #[test]
+fn nested_and_forwarded_signatures_use_type_origins_not_syntax_or_function_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let data = "export type Data = { value: string }";
+    fs::write(root.join("types.fl"), data).unwrap();
+    fs::write(root.join("a.fl"), "import { Data } from \"./types\"\ntype Wrapper = { child: Data }\nexport let make() -> Data = { Data { value: \"ok\" } }\nexport let wrap() -> Wrapper = { Wrapper { child: make() } }").unwrap();
+    fs::write(
+        root.join("b.fl"),
+        format!("{data}\nexport let other() -> Data = {{ Data {{ value: \"other\" }} }}"),
+    )
+    .unwrap();
+    let compiler = PackageCompiler::new(root.to_owned()).in_revision();
+    let path = root.join("main.fl");
+    let source = "import { Data } from \"./types\"\nimport { make, wrap } from \"./a\"\nimport { other } from \"./b\"\nexport let read() -> Data = { make() }\nexport let nested() -> Data = { wrap().child }\nexport let text() -> string = { other().value }";
+    let good = compiler.check_file(&path, source);
+    assert!(good.is_empty(), "{good:?}");
+    let bad = compiler.check_file(&path, &source.replace("{ make() }", "{ other() }"));
+    assert!(
+        bad.iter().any(|d| d.code.as_deref() == Some("E001")),
+        "{bad:?}"
+    );
+}
+
+#[test]
 fn selected_record_stays_nominal_when_another_producer_shadows_it() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

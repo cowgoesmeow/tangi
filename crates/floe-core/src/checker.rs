@@ -345,6 +345,7 @@ pub struct Checker {
     /// Stop at nominal back-edges while expanding generic record fields.
     expanding_types: Vec<String>,
     shadowed_import_types: HashSet<String>,
+    nominal_import_types: HashSet<String>,
     /// Shared by a root annotation and all of its generic substitutions.
     type_resolution_depth: usize,
     type_resolution_budget: Option<usize>,
@@ -602,6 +603,7 @@ impl Checker {
             active_type_params: HashMap::new(),
             expanding_types: Vec::new(),
             shadowed_import_types: HashSet::new(),
+            nominal_import_types: HashSet::new(),
             type_resolution_depth: 0,
             type_resolution_budget: Some(4096),
             type_resolution_span: Span::new(0, 0, 0, 0),
@@ -891,10 +893,11 @@ impl Checker {
         let mut seen = HashMap::new();
         for module in self.resolved_imports.values() {
             for decl in &module.type_decls {
+                let origin = module.origins.get(&decl.name).map(|(path, _)| path);
                 if self.local_type_names.contains(&decl.name)
                     || seen
-                        .insert(&decl.name, decl)
-                        .is_some_and(|other| other != decl)
+                        .insert(&decl.name, (origin, decl))
+                        .is_some_and(|(previous, other)| previous != origin || other != decl)
                 {
                     self.shadowed_import_types.insert(decl.name.clone());
                 }
@@ -904,7 +907,7 @@ impl Checker {
             // A unique outer name can still reach a shadowed inner record.
             let mut parents = HashMap::<String, Vec<&String>>::new();
             let mut dependencies = HashSet::new();
-            for decl in seen.values() {
+            for (_, decl) in seen.values() {
                 crate::resolve::collect_type_decl_type_names(decl, &mut dependencies);
                 for dependency in dependencies.drain() {
                     parents.entry(dependency).or_default().push(&decl.name);
@@ -970,11 +973,10 @@ impl Checker {
                     && active_scope != Some(origin)
                     && let Some(scope) = resolved.type_scopes.get(origin)
                 {
+                    checker.nominal_import_types.clear();
                     for (&name, (producer, _)) in &selected {
-                        if producer == origin {
-                            checker.shadowed_import_types.remove(name);
-                        } else {
-                            checker.shadowed_import_types.insert(name.clone());
+                        if scope.type_origins.get(name) == Some(producer) {
+                            checker.nominal_import_types.insert(name.clone());
                         }
                     }
                     checker.registering_types = true;
@@ -1054,6 +1056,7 @@ impl Checker {
             }
         }
         self.shadowed_import_types.clear();
+        self.nominal_import_types.clear();
 
         // First pass: register all type declarations and traits
         self.registering_types = true;
