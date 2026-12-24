@@ -416,16 +416,13 @@ fn prepare_suite(
         inputs.observe(&floe_core::resolve::project_inputs(&root))?;
     }
     let relative = source_relative_to_cwd(file, &root)?;
-    let cache = if environment.is_none()
+    let cache = (environment.is_none()
         && host == "bun"
         && !options.emit_only
         && !options.reporting.coverage
-        && cache::closed_program(&parsed.1)
-    {
-        cache::Cache::new(&root, file, &parsed.0, cases)
-    } else {
-        None
-    };
+        && cache::closed_program(&parsed.1))
+    .then(|| cache::Cache::new(&root, file, &parsed.0, cases))
+    .flatten();
     if let Some(artifacts) = cache.as_ref().and_then(cache::Cache::load) {
         return Ok(Some(Suite::cached(root, file, relative, artifacts)));
     }

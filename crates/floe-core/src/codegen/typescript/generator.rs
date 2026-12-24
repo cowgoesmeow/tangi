@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::parser::ast::{
-    ExprId, ForBlock, ItemKind, RecordEntry, TypeDef, TypeExprKind, TypedForBlock, TypedProgram, TypedTraitDecl,
-    TypedTypeDecl, TypedTypeDef, TypedTypeExpr, file_scope_names,
+    ExprId, ForBlock, ItemKind, RecordEntry, TypeDef, TypeExprKind, TypedForBlock, TypedProgram,
+    TypedTraitDecl, TypedTypeDecl, TypedTypeDef, TypedTypeExpr, file_scope_names,
 };
 use crate::pretty::{self, Document};
 use crate::resolve::ResolvedImports;
