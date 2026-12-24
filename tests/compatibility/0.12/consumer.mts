@@ -4,7 +4,7 @@ type Reading = { ok: true; value: number } | { ok: false; error: string };
 const read: (value: number, offset: number) => Reading = reading;
 const good = read(3, -1);
 const bad = read(1, -2);
-if (!good.ok || good.value !== 4 || bad.ok || bad.error !== "negative") {
+if (good.ok !== true || good.value !== 4 || bad.ok !== false || bad.error !== "negative") {
   throw new Error("Result layout or early return changed");
 }
 const show: (name: string | undefined) => string = label;
