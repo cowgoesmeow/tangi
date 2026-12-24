@@ -29,5 +29,5 @@ expression: output
  [38;5;240m  │[0m     [31m─[0m[31m─[0m[31m─[0m[31m┬[0m[31m─[0m[31m─[0m  
  [38;5;240m  │[0m        [31m╰[0m[31m─[0m[31m─[0m[31m─[0m[31m─[0m expected `string`
  [38;5;240m  │[0m 
- [38;5;240m  │[0m [38;5;115mHelp[0m: return a value matching the declared return type, or change the return annotation
+ [38;5;240m  │[0m [38;5;115mHelp[0m: the body returns `Result<<error>, Error>`, but the contract requires `string`: match Ok(value) and Err(error) explicitly; use ? only in a function returning a compatible Result; changing the annotation changes the API
 [38;5;246m───╯[0m
