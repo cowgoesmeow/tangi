@@ -1,0 +1,6 @@
+export type Sample = { value: number, offset: number }
+
+export let adjust(sample: Sample) -> Result<number, string> = {
+    let n = sample.value + sample.offset
+    if n < 0 { Err("negative") } else { Ok(n) }
+}

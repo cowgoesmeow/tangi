@@ -25,6 +25,7 @@ gh api "repos/$source_repo/tarball/refs/tags/$tag" | tar -xz --strip-components=
   export RUSTFLAGS="--remap-path-prefix=$HOME=/build/home --remap-path-prefix=$work=/build/floe"
   bun install --frozen-lockfile
   bun run dist:matrix
+  bun run verify:compatibility
 )
 
 cd "$work/source/dist/release"
