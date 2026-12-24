@@ -24,7 +24,7 @@ pub enum Spelling {
     Ambiguous,
 }
 
-/// Require a single one-character correction; ties are deliberately not ranked.
+/// Require a single-character edit or adjacent transposition; never rank ties.
 pub fn spelling<'a>(name: &str, names: impl Iterator<Item = &'a str>) -> Spelling {
     if name.chars().count() < 3 {
         return Spelling::Absent;
@@ -58,8 +58,12 @@ fn one_edit(a: &str, b: &str) -> bool {
     let right = b.clone().count();
     match left.cmp(&right) {
         std::cmp::Ordering::Equal => {
-            a.next();
-            b.next();
+            let first_a = a.next();
+            let first_b = b.next();
+            if a.clone().eq(b.clone()) {
+                return true;
+            }
+            return first_a == b.next() && first_b == a.next() && a.eq(b);
         }
         std::cmp::Ordering::Greater => {
             a.next();
@@ -179,6 +183,12 @@ pub fn suggest(source: &str, span: Span, message: &str, imports: &[String]) -> O
                 "Check the spelling or add an explicit import from the module exporting this value; multiple candidates require a choice.",
             ));
         }
+    } else if let Some((_, field)) = headline
+        .strip_prefix("type `")
+        .and_then(|message| message.strip_suffix('`'))
+        .and_then(|message| message.rsplit_once("` has no field `"))
+    {
+        return field_suggestion(source, span, message, field);
     } else if headline.starts_with("`?` can only be used on `Result` or `Option`, found `")
         && !headline.contains("`unknown`")
         && !headline.contains("`any`")
@@ -232,6 +242,48 @@ pub fn suggest(source: &str, span: Span, message: &str, imports: &[String]) -> O
     } else {
         None
     }
+}
+
+fn field_suggestion(source: &str, span: Span, message: &str, field: &str) -> Option<Suggestion> {
+    source.get(span.start..span.end)?.strip_suffix(field)?;
+    let start = span.end - field.len();
+    if !source.get(..start)?.trim_end().ends_with('.') {
+        return None;
+    }
+    let Some(name) = message.lines().find_map(|line| {
+        line.strip_prefix("help: did you mean field `")?
+            .strip_suffix("`?")
+    }) else {
+        return Some(manual(
+            "Choose a record field",
+            "Use a field declared on this receiver; similarly spelled fields require an explicit choice.",
+        ));
+    };
+    // Foreign keys are arbitrary strings. A spelling replacement must
+    // remain one member token, never turn access into an expression.
+    let mut lexer = crate::lexer::Lexer::new(name);
+    let token = lexer.next_token_with_trivia();
+    if !matches!(&token.kind, crate::lexer::token::TokenKind::Identifier(value) if value == name)
+        || !name.bytes().enumerate().all(|(index, byte)| {
+            byte.is_ascii_alphabetic()
+                || byte == b'_'
+                || byte == b'$'
+                || (index > 0 && byte.is_ascii_digit())
+        })
+        || lexer.next_token_with_trivia().kind != crate::lexer::token::TokenKind::Eof
+    {
+        return None;
+    }
+    Some(Suggestion {
+        title: format!("Replace field with `{name}`"),
+        edit: Some(Edit {
+            start,
+            end: span.end,
+            expected: field.into(),
+            replacement: name.into(),
+        }),
+        reason: None,
+    })
 }
 
 fn manual(title: &str, reason: &str) -> Suggestion {
@@ -326,6 +378,15 @@ mod tests {
             Spelling::Ambiguous
         );
         assert_eq!(spelling("x", ["y"].into_iter()), Spelling::Absent);
+        assert_eq!(
+            spelling("coutn", ["count"].into_iter()),
+            Spelling::Unique("count".into())
+        );
+        assert_eq!(
+            spelling("coutn", ["count", "couth"].into_iter()),
+            Spelling::Ambiguous
+        );
+        assert_eq!(spelling("ctoun", ["count"].into_iter()), Spelling::Absent);
     }
 
     #[test]
@@ -344,6 +405,18 @@ mod tests {
         );
         assert!(apply("// λ\ncount!", std::slice::from_ref(&edit)).is_none());
         assert!(apply(source, &[edit.clone(), edit]).is_none());
+    }
+
+    #[test]
+    fn field_replacements_cannot_change_expression_structure() {
+        let source = "stats.rate2024";
+        let span = Span::new(0, source.len(), 1, 1);
+        for field in ["rate-2024", "rate 2024", "123", "return", "@", "rate/*x*/"] {
+            let message = format!(
+                "type `Stats` has no field `rate2024`\nhelp: did you mean field `{field}`?"
+            );
+            assert!(suggest(source, span, &message, &[]).is_none());
+        }
     }
 
     #[test]

@@ -13,6 +13,17 @@ local compat = require("floe.compat")
 local function check()
   local result = compat.parser()
   assert(result.status == "compatible", vim.inspect(result))
+  local source = "let address = user |> send(_.profile.name, _.email)"
+  local tree = vim.treesitter.get_string_parser(source, "floe"):parse()[1]
+  assert(not tree:root():has_error(), "installed parser rejected pipe projections")
+  local query = assert(vim.treesitter.query.get("floe", "highlights"))
+  local projections = 0
+  for id, node in query:iter_captures(tree:root(), source) do
+    if query.captures[id] == "variable.parameter" and vim.treesitter.get_node_text(node, source) == "_" then
+      projections = projections + 1
+    end
+  end
+  assert(projections == 2, "installed query missed pipe projections")
 end
 if arg[1] == "first" then
   assert(vim.fn.isdirectory(vim.fn.stdpath("data") .. "/site") == 0)

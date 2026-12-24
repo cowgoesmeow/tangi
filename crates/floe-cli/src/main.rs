@@ -365,7 +365,13 @@ fn run(command: Command) -> Result<()> {
         ),
         Command::Add { targets, dry_run } => scaffold::add(&targets, dry_run),
         Command::Lsp => {
-            tokio::runtime::Runtime::new()?.block_on(floe_lsp::run_lsp());
+            // Analysis already uses the blocking pool. Keep protocol traffic on
+            // two workers so bursts don't retain large buffers on every core.
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()?
+                .block_on(floe_lsp::run_lsp());
             Ok(())
         }
     }
@@ -595,31 +601,26 @@ fn cmd_build_stdin() -> Result<()> {
 
 // ── Build ────────────────────────────────────────────────────────
 
-fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Result<()> {
-    let path = &project.source;
-    let mut skipped = Vec::new();
-    let files = discover_fl_files(path, project.implicit, &mut |dir| {
-        skipped.push(dir.strip_prefix(&project.root)?.to_owned());
-        Ok(())
-    })?;
-    let files: Vec<_> = files
-        .into_iter()
-        .filter(|file| !is_test_module(file))
-        .collect();
-    if project.implicit && files.is_empty() && inputs.is_none() {
-        bail!("no .fl files found in {}", path.display());
-    }
-    let cwd = &project.root;
+fn cmd_build(project: &Project, inputs: Option<&mut watch::Inputs>) -> Result<()> {
+    build_project(project, inputs, true)
+}
+
+fn compile_project_inputs(
+    cwd: &Path,
+    files: &[PathBuf],
+    mut inputs: Option<&mut watch::Inputs>,
+    mut standalone: Option<&mut build_cache::Standalone>,
+) -> Result<Vec<CompiledFile>> {
     let mut compilers = Compilers::default();
     let mut service = service::Client::connect(inputs.is_none());
     // Validate the entire input before publishing even the first module.
     let mut pending = Vec::with_capacity(files.len());
     let mut errors = 0;
     if let Some(inputs) = &mut inputs {
-        inputs.retain(&files);
+        inputs.retain(files);
     }
 
-    for file in &files {
+    for (index, file) in files.iter().enumerate() {
         let canonical = file.canonicalize()?;
         if floe_core::environment::is_config_file(file) {
             let compiler = package(&mut compilers, &canonical, &mut inputs, false)?;
@@ -630,6 +631,10 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
             continue;
         }
         source_relative_to_cwd(&canonical, cwd)?;
+        if let Some(output) = standalone.as_ref().and_then(|cache| cache.cached(index)) {
+            pending.push(output);
+            continue;
+        }
         if inputs
             .as_ref()
             .is_some_and(|inputs| inputs.cached(file).is_some())
@@ -640,7 +645,14 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
         let compiler = package(&mut compilers, &canonical, &mut inputs, false)?;
         let output = match service::request(&mut service, file, true) {
             Some(output) => output,
-            None => compiler.compile_file(file, read_fl_file(file)?),
+            None => compiler.compile_file(
+                file,
+                standalone
+                    .as_mut()
+                    .and_then(|cache| cache.source(index))
+                    .map(Ok)
+                    .unwrap_or_else(|| read_fl_file(file))?,
+            ),
         };
         if let Some(inputs) = &mut inputs {
             inputs.observe(&output.dependencies)?;
@@ -669,27 +681,100 @@ fn cmd_build(project: &Project, mut inputs: Option<&mut watch::Inputs>) -> Resul
     }
 
     if errors > 0 {
+        if let Some(cache) = &standalone {
+            cache.remove();
+        }
         bail!("no output written, {errors} failed");
     }
+    Ok(pending)
+}
+
+fn build_project(
+    project: &Project,
+    mut inputs: Option<&mut watch::Inputs>,
+    allow_standalone: bool,
+) -> Result<()> {
+    let path = &project.source;
+    let mut skipped = Vec::new();
+    let files = discover_fl_files(path, project.implicit, &mut |dir| {
+        skipped.push(dir.strip_prefix(&project.root)?.to_owned());
+        Ok(())
+    })?;
+    let files: Vec<_> = files
+        .into_iter()
+        .filter(|file| !is_test_module(file))
+        .collect();
+    if project.implicit && files.is_empty() && inputs.is_none() {
+        bail!("no .fl files found in {}", path.display());
+    }
+    let mut standalone = (allow_standalone && inputs.is_none())
+        .then(|| build_cache::Standalone::new(project, &files))
+        .flatten();
+    if let Some(cache) = &mut standalone
+        && cache.unchanged()
+    {
+        let source = path.canonicalize()?;
+        let scope = source_relative_to_cwd(&source, &project.root)?;
+        publish::publish_excluding(
+            &project.output,
+            scope,
+            cache.take_artifacts(),
+            &skipped,
+            &project.prefix,
+        )?;
+        println!("\n{} file(s) compiled successfully", files.len());
+        return Ok(());
+    }
+    let cwd = &project.root;
+    let pending = compile_project_inputs(cwd, &files, inputs.as_deref_mut(), standalone.as_mut())?;
     let source = path.canonicalize()?;
     let scope = source_relative_to_cwd(&source, cwd)?;
     let compiled = files.len();
     let mut stamp = None;
     let artifacts = if let Some(inputs) = &mut inputs {
         inputs.artifacts(project, &files)?
+    } else if let Some(cache) = standalone.as_mut().filter(|cache| cache.reusing()) {
+        if !cache.validate_changed(
+            &pending,
+            build_cache::Receipt::new(project, &pending).is_some(),
+        ) {
+            cache.remove();
+            // A read-only cache may still contain this stamp. Never retry
+            // a rejected partial build with the same cached inputs.
+            return build_project(project, None, false);
+        }
+        emit::artifacts_reusing(
+            cwd,
+            pending,
+            project.emit,
+            &project.prefix,
+            cache.changed(),
+            cache.take_artifacts(),
+        )?
     } else {
         let receipt = build_cache::Receipt::new(project, &pending);
+        if let Some(cache) = &mut standalone {
+            cache.finish(&pending, receipt.is_some());
+        }
         if let Some(files) = receipt.as_ref().and_then(|r| r.reuse(&project.output)) {
             files
         } else {
             let files = emit::artifacts(cwd, pending, project.emit, &project.prefix)?;
-            stamp = receipt.map(|r| (r.digest(&files), r));
+            stamp = receipt
+                .filter(|_| !standalone.as_ref().is_some_and(|cache| cache.complete()))
+                .map(|r| (r.digest(&files), r));
             files
         }
     };
+    if let Some(cache) = &mut standalone {
+        cache.fingerprint_outputs(&artifacts);
+    }
     publish::publish_excluding(&project.output, scope, artifacts, &skipped, &project.prefix)?;
     if let Some((digest, receipt)) = stamp {
         let _ = receipt.save(digest);
+    }
+    if let Some(cache) = standalone {
+        cache.save(project);
     }
     println!("\n{compiled} file(s) compiled successfully");
     Ok(())

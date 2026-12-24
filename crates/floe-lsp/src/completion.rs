@@ -116,13 +116,20 @@ pub(super) fn dot_access_completions<'a>(
     index: &SymbolIndex,
     imported_type: impl Fn(&str) -> Option<&'a TsType>,
 ) -> Vec<CompletionItem> {
-    let mut items = Vec::new();
-
-    // Look up the object's type in the type_map
-    let obj_type = match type_map.get(obj_name) {
-        Some(ty) => ty.as_str(),
-        None => return items,
+    let Some(obj_type) = type_map.get(obj_name) else {
+        return Vec::new();
     };
+    type_field_completions(obj_type, prefix, type_map, index, imported_type)
+}
+
+pub(super) fn type_field_completions<'a>(
+    obj_type: &str,
+    prefix: &str,
+    type_map: &HashMap<String, String>,
+    index: &SymbolIndex,
+    imported_type: impl Fn(&str) -> Option<&'a TsType>,
+) -> Vec<CompletionItem> {
+    let mut items = Vec::new();
 
     // Strategy 1: If the type matches a known type name, look up its fields in the symbol index
     for sym in &index.symbols {

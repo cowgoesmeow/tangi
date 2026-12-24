@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use crate::checker::Type;
 use crate::parser::ast::{
     BinOp, ConstBinding, ExprKind, ImportDecl, ImportSpecifier, ItemKind, ObjectDestructureField,
     ParamDestructure, ReExportDecl, TestStatement, TypeDef, TypeExprKind, TypeParam,
@@ -219,12 +220,33 @@ impl<'a> TypeScriptGenerator<'a> {
         }
         docs.push(pretty::str("const "));
         docs.push(self.emit_binding(&decl.binding));
-        if let Some(type_ann) = &decl.type_ann {
+        // TS narrows even explicitly annotated consts to their initializer arm.
+        // Floe keeps the declared union, including absent generic payloads.
+        // Check the initializer with `satisfies`, then widen without a runtime
+        // wrapper so downstream generic calls infer the same type as Floe.
+        let widen_union = decl.type_ann.is_some()
+            && matches!(
+                decl.value.ty.as_ref(),
+                Type::Union { .. } | Type::TsUnion(_)
+            );
+        if let Some(type_ann) = &decl.type_ann
+            && !widen_union
+        {
             docs.push(pretty::str(": "));
             docs.push(self.emit_type_expr(type_ann));
         }
         docs.push(pretty::str(" = "));
-        docs.push(self.emit_expr(&decl.value));
+        if widen_union {
+            let annotation = self.emit_type_expr(decl.type_ann.as_ref().expect("annotated union"));
+            docs.push(pretty::str("(("));
+            docs.push(self.emit_expr(&decl.value));
+            docs.push(pretty::str(") satisfies "));
+            docs.push(annotation.clone());
+            docs.push(pretty::str(") as "));
+            docs.push(annotation);
+        } else {
+            docs.push(self.emit_expr(&decl.value));
+        }
         docs.push(pretty::str(";"));
         pretty::concat(docs)
     }
@@ -392,7 +414,7 @@ impl<'a> TypeScriptGenerator<'a> {
         }
         if let Some(default) = &param.default {
             docs.push(pretty::str(" = "));
-            docs.push(self.emit_expr(default));
+            docs.push(self.emit_parameter_default(default));
         }
         pretty::concat(docs)
     }
@@ -574,7 +596,7 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             if let Some(default) = &param.default {
                 param_docs.push(pretty::str(" = "));
-                param_docs.push(self.emit_expr(default));
+                param_docs.push(self.emit_parameter_default(default));
             }
         }
         docs.push(pretty::concat(param_docs));
@@ -614,6 +636,7 @@ impl<'a> TypeScriptGenerator<'a> {
             return pretty::nil();
         }
 
+        let outer_bindings = std::mem::take(&mut self.projection_bindings);
         let mut inner = Vec::new();
         for stmt in &block.body {
             match stmt {
@@ -670,13 +693,20 @@ impl<'a> TypeScriptGenerator<'a> {
                 }
             }
         }
+        let declarations = self.take_projection_declarations();
+        self.projection_bindings = outer_bindings;
+        let inner = if let Some(declarations) = declarations {
+            pretty::concat([pretty::line(), declarations, pretty::concat(inner)])
+        } else {
+            pretty::concat(inner)
+        };
 
         pretty::concat([
             pretty::str(format!(
                 "(globalThis as unknown as {{ __floe_register: (name: string, callback: () => Promise<void>) => void }}).__floe_register(\"{}\", async () => {{",
                 escape_string(&block.name)
             )),
-            pretty::nest(2, pretty::concat(inner)),
+            pretty::nest(2, inner),
             pretty::line(),
             pretty::str("});"),
         ])

@@ -1,52 +1,67 @@
 use std::sync::Arc;
 
-use super::{Checker, ErrorCode, Span, Type, TypeExpr, TypeExprKind, expr, type_layout, type_var};
+use super::{
+    Checker, ErrorCode, HashMap, Span, Type, TypeExpr, TypeExprKind, expr, type_layout, type_var,
+};
 
-// Charge logical structure, including shared Arc children: downstream checking and
-// rendering traverse each occurrence even when cloning an Arc itself is cheap.
+pub(super) const TYPE_STRUCTURE_BUDGET: usize = 4096;
+const TYPE_STRUCTURE_DEPTH: usize = 64;
+
+// Charge logical structure, including shared Arc children and pending
+// substitutions, before any expanded record is allocated.
 fn charge_type_structure(ty: &Type, remaining: &mut usize) -> bool {
+    charge_substituted_type_structure(ty, remaining, &HashMap::new(), 0)
+}
+
+pub(super) fn charge_substituted_type_structure(
+    ty: &Type,
+    remaining: &mut usize,
+    substitutions: &HashMap<String, Type>,
+    depth: usize,
+) -> bool {
+    if depth >= TYPE_STRUCTURE_DEPTH {
+        return false;
+    }
+    if let Type::Named(name) = ty
+        && let Some(replacement) = substitutions.get(name)
+    {
+        // A replacement is in caller scope; do not substitute its names again.
+        return charge_substituted_type_structure(replacement, remaining, &HashMap::new(), depth);
+    }
     let Some(next) = remaining.checked_sub(1) else {
         return false;
     };
     *remaining = next;
+    let mut child =
+        |ty: &Type| charge_substituted_type_structure(ty, remaining, substitutions, depth + 1);
     match ty {
         Type::Array(inner)
         | Type::Promise(inner)
         | Type::Settable(inner)
         | Type::Opaque { base: inner, .. }
-        | Type::Set { element: inner } => charge_type_structure(inner, remaining),
-        Type::Map { key, value } | Type::RecordMap { key, value } => {
-            charge_type_structure(key, remaining) && charge_type_structure(value, remaining)
-        }
-        Type::Tuple(parts) | Type::TsUnion(parts) => parts
+        | Type::Set { element: inner } => child(inner),
+        Type::Map { key, value } | Type::RecordMap { key, value } => child(key) && child(value),
+        Type::Tuple(parts) | Type::TsUnion(parts) => parts.iter().all(child),
+        Type::Record(fields) => fields.iter().all(|(_, field)| child(field)),
+        Type::Union { variants, .. } => variants
             .iter()
-            .all(|part| charge_type_structure(part, remaining)),
-        Type::Record(fields) => fields
-            .iter()
-            .all(|(_, field)| charge_type_structure(field, remaining)),
-        Type::Union { variants, .. } => variants.iter().all(|(_, fields)| {
-            fields
-                .iter()
-                .all(|field| charge_type_structure(field, remaining))
-        }),
+            .all(|(_, fields)| fields.iter().all(&mut child)),
         Type::Function {
             params,
             return_type,
             ..
-        } => {
-            params
-                .iter()
-                .all(|param| charge_type_structure(param, remaining))
-                && charge_type_structure(return_type, remaining)
-        }
-        Type::Foreign { args, .. } => args.iter().all(|arg| charge_type_structure(arg, remaining)),
+        } => params.iter().all(&mut child) && child(return_type),
+        Type::Foreign { args, .. } => args.iter().all(child),
+        Type::Var(var) => match type_var::snapshot(var) {
+            type_var::TypeVar::Link { type_ } => child(&type_),
+            type_var::TypeVar::Unbound { .. } | type_var::TypeVar::Generic { .. } => true,
+        },
         Type::Number
         | Type::String
         | Type::Bool
         | Type::Undefined
         | Type::Named(_)
         | Type::StringLiteral(_)
-        | Type::Var(_)
         | Type::Unknown
         | Type::Error
         | Type::Unit
@@ -57,13 +72,13 @@ fn charge_type_structure(ty: &Type, remaining: &mut usize) -> bool {
 impl Checker {
     pub(crate) fn resolve_type(&mut self, type_expr: &TypeExpr) -> Type {
         if self.type_resolution_depth == 0 {
-            self.type_resolution_budget = Some(4096);
+            self.type_resolution_budget = Some(TYPE_STRUCTURE_BUDGET);
             self.type_resolution_span = type_expr.span;
         }
         let Some(remaining) = self.type_resolution_budget.as_mut() else {
             return Type::Error;
         };
-        if *remaining == 0 || self.type_resolution_depth >= 64 {
+        if *remaining == 0 || self.type_resolution_depth >= TYPE_STRUCTURE_DEPTH {
             return self.type_expansion_error(type_expr.span);
         }
         *remaining -= 1;
@@ -80,13 +95,18 @@ impl Checker {
             } else {
                 self.type_resolution_span
             };
-            self.emit_error(
-                "type expansion exceeds the structural complexity budget",
-                span,
-                ErrorCode::TypeMismatch,
-                "reduce nested or branching generic type expansion",
-            );
+            self.report_type_expansion_error(span);
         }
+        Type::Error
+    }
+
+    pub(super) fn report_type_expansion_error(&mut self, span: Span) -> Type {
+        self.emit_error(
+            "type expansion exceeds the structural complexity budget",
+            span,
+            ErrorCode::TypeMismatch,
+            "reduce nested or branching generic type expansion",
+        );
         Type::Error
     }
 

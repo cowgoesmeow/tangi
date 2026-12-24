@@ -15,8 +15,8 @@ await assert.rejects(api.greeting("Ada", -1), { code: "BAD_REQUEST" });
 await assert.rejects(api.forbidden(), { code: "FORBIDDEN", message: "blocked" });
 reject([
   ["parseISO(date)", "parseISO(42)"],
-  ["event.success", "event.missing", "E021", 0],
-  ["person.assert({ name: name, age: age }).name", "person.assert({ name: name, age: age }).missing", "E021", 0],
+  ["event.success", "event.missing", "E021", "event.".length],
+  ["person.assert({ name: name, age: age }).name", "person.assert({ name: name, age: age }).missing", "E021", "person.assert({ name: name, age: age }).".length],
   ["greet(name, age)", "greet(1, age)"],
   ["greet(name, age)", 'greet(name, "bad")', "TS2345", 'greet(name, '.length],
 ]);

@@ -163,7 +163,6 @@ fn expand_construct_defaults(expr: &mut Expr, type_defs: &HashMap<String, TypeDe
 
     let defaults: Vec<Arg> = type_def
         .record_fields()
-        .iter()
         .filter(|f| !provided.contains(&f.name) && f.default.is_some())
         .map(|f| {
             let mut value = f.default.clone().unwrap();

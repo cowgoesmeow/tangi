@@ -46,6 +46,33 @@ let result = value
   |> toString
 ```
 
+## Projecting the Pipe Input
+
+Use `_.field` to read a field of the current pipe input, or chain fields:
+
+```floe
+user |> greet(_.name)
+user |> greet(_.profile.name)
+user |> sendEmail(_.email, "Welcome")
+user |> sendEmail(_.email, _.name)
+user |> _.profile.name
+```
+
+These mean `greet(user.name)`, `greet(user.profile.name)`,
+`sendEmail(user.email, "Welcome")`, `sendEmail(user.email, user.name)` and
+`user.profile.name`. An explicit projection suppresses implicit first-argument
+insertion. A bare `_` in the same call still refers to the whole input.
+
+The input is evaluated exactly once, before any stage arguments. Arguments are
+evaluated left-to-right as written, even when named arguments change their final
+parameter order. Each field is checked against its receiver's type; editors offer
+field completions, hover types and jumps to field declarations.
+
+`_.name` reads the **piped value**. In contrast, `.name` in `users |> map(.name)`
+is a callback that reads each **item**. Nested pipes and closures have their own
+placeholder scope; an outer pipe does not capture their placeholders. Bare `_`
+outside a pipe continues to create partial applications.
+
 ## Dot Shorthand
 
 For simple field access or comparisons, use `.field`:

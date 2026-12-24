@@ -205,11 +205,426 @@ impl Receipt {
     }
 
     pub fn save(&self, digest: [u8; 8]) -> std::io::Result<()> {
+        publish::inspect(&self.path).map_err(std::io::Error::other)?;
         let dir = self.path.parent().expect("cache file has a parent");
         fs::create_dir_all(dir)?;
+        publish::inspect(&self.path).map_err(std::io::Error::other)?;
         let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
         tmp.write_all(&digest)?;
         tmp.persist(&self.path)?;
         Ok(())
+    }
+}
+
+// Persist only fingerprints. Names come from fresh input discovery, never
+// from cache data. Code remains in publication-owned output files.
+struct Module {
+    path: PathBuf,
+    source: Option<String>,
+    hash: u64,
+    signature: Option<u64>,
+    changed: bool,
+}
+
+pub(super) struct Standalone {
+    path: PathBuf,
+    context: u64,
+    slot: u64,
+    directories: BTreeSet<PathBuf>,
+    modules: Vec<Module>,
+    outputs: Vec<PathBuf>,
+    artifacts: Option<Files>,
+    output_hash: u64,
+    javascript: bool,
+    complete: bool,
+}
+
+fn hash(value: impl Hash) -> u64 {
+    let mut hash = DefaultHasher::new();
+    value.hash(&mut hash);
+    hash.finish()
+}
+
+impl Standalone {
+    pub fn new(project: &Project, files: &[PathBuf]) -> Option<Self> {
+        if files.is_empty() {
+            return None;
+        }
+        let slot = hash((
+            &project.source,
+            &project.output,
+            &project.prefix,
+            project.emit == Emit::Js,
+        ));
+        let path = project
+            .root
+            .join(".floe/cache")
+            .join(format!("standalone-{slot:016x}.stamp"));
+        publish::inspect(&path).ok()?;
+        let mut directories = BTreeSet::new();
+        let mut modules = Vec::with_capacity(files.len());
+        let mut outputs = Vec::new();
+        for file in files {
+            publish::inspect(file).ok()?;
+            let canonical = file.canonicalize().ok()?;
+            if project.root.join(file) != canonical {
+                return None;
+            }
+            let relative = canonical
+                .strip_prefix(&project.root)
+                .ok()?
+                .strip_prefix(&project.prefix)
+                .ok()?;
+            let source = fs::read_to_string(file).ok()?;
+            modules.push(Module {
+                path: canonical.clone(),
+                hash: hash(&source),
+                signature: None,
+                source: Some(source),
+                changed: true,
+            });
+            let extensions: &[&str] = match project.emit {
+                Emit::Ts => &["ts", "d.fl.ts"],
+                Emit::Js => &["js", "d.ts", "js.map"],
+            };
+            outputs.extend(extensions.iter().map(|ext| relative.with_extension(ext)));
+            directories.extend(
+                canonical
+                    .parent()?
+                    .ancestors()
+                    .take_while(|dir| dir.starts_with(&project.root))
+                    .map(Path::to_owned),
+            );
+        }
+        if project.emit == Emit::Js && crate::helpers::enabled(project.manifest.as_ref()).ok()? {
+            outputs.extend(crate::helpers::NAMES.map(PathBuf::from));
+        }
+        let context = Self::context(project, slot, &modules, &directories)?;
+        let mut cache = Self {
+            path,
+            context,
+            slot,
+            directories,
+            modules,
+            outputs,
+            artifacts: None,
+            output_hash: 0,
+            javascript: project.emit == Emit::Js,
+            complete: false,
+        };
+        cache.restore(project);
+        Some(cache)
+    }
+
+    fn context(
+        project: &Project,
+        slot: u64,
+        modules: &[Module],
+        directories: &BTreeSet<PathBuf>,
+    ) -> Option<u64> {
+        let mut key = DefaultHasher::new();
+        CacheStore::project_fingerprint(&project.root)?.hash(&mut key);
+        slot.hash(&mut key);
+        for module in modules {
+            module.path.hash(&mut key);
+            // A sibling implementation can compete with directory-index
+            // resolution even when the directory already existed at build time.
+            // Probe only selected module stems, not unrelated child trees.
+            let directory = module.path.with_extension("");
+            match fs::symlink_metadata(&directory) {
+                Ok(metadata) if metadata.is_dir() || metadata.is_symlink() => {
+                    for index in [
+                        "index.fl",
+                        "index.ts",
+                        "index.tsx",
+                        "index.js",
+                        "index.mjs",
+                        "index.cjs",
+                    ] {
+                        directory.join(index).is_file().hash(&mut key);
+                    }
+                }
+                Ok(_) => false.hash(&mut key),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    false.hash(&mut key);
+                }
+                Err(_) => return None,
+            }
+        }
+        for dir in directories {
+            fingerprint_directory(&project.root, dir, &mut key)?;
+            // Only resolution candidates beside selected sources matter.
+            // Do not recursively inventory fixtures or read unrelated TS.
+            let mut candidates = Vec::new();
+            for entry in fs::read_dir(dir).ok()? {
+                let entry = entry.ok()?;
+                let name = entry.file_name();
+                let kind = entry.file_type().ok()?;
+                if (kind.is_dir() && name.to_str()?.starts_with('.'))
+                    || matches!(name.to_str()?, "node_modules" | "target")
+                    || entry.path() == project.output
+                {
+                    continue;
+                }
+                if kind.is_dir()
+                    || kind.is_symlink()
+                    || matches!(
+                        entry.path().extension().and_then(|ext| ext.to_str()),
+                        Some(
+                            "fl" | "ts"
+                                | "tsx"
+                                | "js"
+                                | "jsx"
+                                | "mts"
+                                | "cts"
+                                | "mjs"
+                                | "cjs"
+                                | "json"
+                                | "jsonc"
+                        )
+                    )
+                {
+                    let target = kind.is_symlink().then(|| {
+                        let path = entry.path();
+                        (path.is_file(), path.is_dir(), path.canonicalize().ok())
+                    });
+                    candidates.push((name, kind.is_dir(), target));
+                }
+            }
+            candidates.sort();
+            dir.hash(&mut key);
+            candidates.hash(&mut key);
+        }
+        Some(key.finish())
+    }
+
+    fn restore(&mut self, project: &Project) {
+        if publish::inspect(&self.path).is_err() {
+            return;
+        }
+        let Ok(mut file) = fs::File::open(&self.path) else {
+            return;
+        };
+        let mut bytes = vec![0; 16 + self.modules.len() * 17];
+        if file.read_exact(&mut bytes).is_err() || file.read(&mut [0]).ok() != Some(0) {
+            return;
+        }
+        // Fixed-width metadata cannot supply code, paths or allocation sizes.
+        let number = |bytes: &[u8]| u64::from_le_bytes(bytes.try_into().unwrap());
+        if number(&bytes[..8]) != self.context {
+            return;
+        }
+        let mut compatible = true;
+        for (module, saved) in self.modules.iter_mut().zip(bytes[16..].as_chunks::<17>().0) {
+            module.changed = module.hash != number(&saved[..8]);
+            let previous = match saved[8] {
+                0 => None,
+                1 => Some(number(&saved[9..17])),
+                _ => return,
+            };
+            module.signature = if module.changed {
+                floe_core::build::watch_signature(module.source.as_ref().unwrap()).map(hash)
+            } else {
+                previous
+            };
+            compatible &=
+                !module.changed || module.signature.is_some() && module.signature == previous;
+        }
+        if !compatible {
+            return;
+        }
+        let mut artifacts = Files::new();
+        for relative in &self.outputs {
+            let path = project.output.join(relative);
+            if publish::inspect(&path).is_err() {
+                return;
+            }
+            let Ok(code) = fs::read_to_string(path) else {
+                return;
+            };
+            artifacts.insert(relative.clone(), code);
+        }
+        if hash((&bytes[..8], &bytes[16..], hash(&artifacts))) != number(&bytes[8..16]) {
+            return;
+        }
+        self.artifacts = Some(artifacts);
+        self.complete = true;
+    }
+
+    pub fn reusing(&self) -> bool {
+        self.artifacts.is_some()
+    }
+
+    pub fn unchanged(&self) -> bool {
+        self.reusing() && self.modules.iter().all(|module| !module.changed)
+    }
+
+    pub fn complete(&self) -> bool {
+        self.complete
+    }
+
+    pub fn source(&mut self, index: usize) -> Option<String> {
+        self.modules[index].source.take()
+    }
+
+    pub fn cached(&self, index: usize) -> Option<CompiledFile> {
+        let artifacts = self.artifacts.as_ref()?;
+        let module = &self.modules[index];
+        if module.changed {
+            return None;
+        }
+        // Declarations suffice for native checking of changed JS modules.
+        // These stand-ins are never selected for emission.
+        let code_path = &self.outputs
+            [index * if self.javascript { 3 } else { 2 } + usize::from(self.javascript)];
+        Some(CompiledFile {
+            source_path: module.path.clone(),
+            dependencies: Default::default(),
+            code: artifacts.get(code_path)?.clone(),
+            has_jsx: false,
+            source: String::new(),
+            diagnostics: Vec::new(),
+        })
+    }
+
+    pub fn changed(&self) -> BTreeSet<PathBuf> {
+        self.modules
+            .iter()
+            .filter(|module| module.changed)
+            .map(|module| module.path.clone())
+            .collect()
+    }
+
+    pub fn take_artifacts(&mut self) -> Files {
+        self.artifacts.take().unwrap()
+    }
+
+    pub fn finish(&mut self, inputs: &[CompiledFile], eligible: bool) {
+        self.complete = eligible && self.valid_inputs(inputs);
+        if !self.complete {
+            return;
+        }
+        for (index, input) in inputs.iter().enumerate() {
+            use floe_core::parser::{Parser, ast::ItemKind};
+            let Ok(program) = Parser::parse(&input.source) else {
+                self.complete = false;
+                return;
+            };
+            // Canonical dependencies hide aliases. Require a direct lexical
+            // path to a selected module, including directory-index imports.
+            let parent = self.modules[index].path.parent().unwrap();
+            for item in &program.items {
+                let source = match &item.kind {
+                    ItemKind::Import(decl) => &decl.source,
+                    ItemKind::ReExport(decl) => &decl.source,
+                    _ => continue,
+                };
+                let path = parent.join(source);
+                let selected = |path: &Path| {
+                    self.modules
+                        .binary_search_by(|module| module.path.as_path().cmp(path))
+                        .is_ok()
+                };
+                if !source.starts_with("./")
+                    || !(selected(&path.with_extension("fl")) || selected(&path.join("index.fl")))
+                {
+                    self.complete = false;
+                    return;
+                }
+            }
+            self.modules[index].signature =
+                floe_core::build::watch_program_signature(&program).map(hash);
+        }
+    }
+
+    pub fn validate_changed(&mut self, inputs: &[CompiledFile], eligible: bool) -> bool {
+        let closed = eligible
+            && inputs.iter().all(|input| {
+                !input.has_jsx
+                    && input.dependencies.iter().all(|dependency| {
+                        self.modules
+                            .binary_search_by(|module| module.path.cmp(dependency))
+                            .is_ok()
+                    })
+            });
+        self.complete &= closed && inputs.iter().all(|input| input.diagnostics.is_empty());
+        closed
+    }
+
+    fn valid_inputs(&self, inputs: &[CompiledFile]) -> bool {
+        inputs.iter().all(|input| {
+            input.diagnostics.is_empty()
+                && input.dependencies.iter().all(|dependency| {
+                    self.modules
+                        .binary_search_by(|module| module.path.cmp(dependency))
+                        .is_ok()
+                })
+        })
+    }
+
+    pub fn fingerprint_outputs(&mut self, files: &Files) {
+        self.output_hash = hash(files);
+    }
+
+    pub fn save(self, project: &Project) {
+        if !self.complete || !self.fresh(project) {
+            self.remove();
+            return;
+        }
+        let mut bytes = Vec::with_capacity(16 + self.modules.len() * 17);
+        bytes.extend(self.context.to_le_bytes());
+        bytes.extend([0; 8]);
+        for module in self.modules {
+            bytes.extend(module.hash.to_le_bytes());
+            bytes.push(u8::from(module.signature.is_some()));
+            bytes.extend(module.signature.unwrap_or_default().to_le_bytes());
+        }
+        let digest = hash((&bytes[..8], &bytes[16..], self.output_hash));
+        bytes[8..16].copy_from_slice(&digest.to_le_bytes());
+        if publish::inspect(&self.path).is_err()
+            || fs::metadata(&self.path).is_ok_and(|metadata| metadata.len() == bytes.len() as u64)
+                && fs::read(&self.path).ok().as_deref() == Some(&bytes)
+        {
+            return;
+        }
+        let _ = (|| -> std::io::Result<()> {
+            let dir = self.path.parent().unwrap();
+            fs::create_dir_all(dir)?;
+            if publish::inspect(&self.path).is_err() {
+                return Ok(());
+            }
+            let mut file = tempfile::NamedTempFile::new_in(dir)?;
+            file.write_all(&bytes)?;
+            file.persist(&self.path)?;
+            Ok(())
+        })();
+    }
+
+    fn fresh(&self, project: &Project) -> bool {
+        if Self::context(project, self.slot, &self.modules, &self.directories) != Some(self.context)
+        {
+            return false;
+        }
+        // A compiler can observe a dependency after input discovery. Never
+        // persist output against an earlier revision of that dependency.
+        let mut source = String::new();
+        for module in &self.modules {
+            source.clear();
+            if publish::inspect(&module.path).is_err()
+                || fs::File::open(&module.path)
+                    .and_then(|mut file| file.read_to_string(&mut source))
+                    .is_err()
+                || hash(&source) != module.hash
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn remove(&self) {
+        if publish::inspect(&self.path).is_ok() {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }

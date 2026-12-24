@@ -17,7 +17,7 @@ export let HomePage() -> JSX.Element = {
             Empty -> setError("Please enter a todo"),
             TooShort -> setError("Todo must be at least 2 characters"),
             TooLong -> setError("Todo must be under 100 characters"),
-            Valid(text) -> {
+            Valid { text } -> {
                 setTodos(todos |> Array.append(Todo { id: v4(), text, done: false }))
                 setInput("")
 

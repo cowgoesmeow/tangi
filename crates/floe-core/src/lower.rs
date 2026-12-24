@@ -38,7 +38,10 @@ pub fn lower_program_lossy(root: &SyntaxNode, source: &str) -> (Program, Vec<Par
         errors: Vec::new(),
         id_gen: &id_gen,
     };
-    let program = lowerer.lower_root(root);
+    let mut program = lowerer.lower_root(root);
+    for item in &mut program.items {
+        crate::walk::walk_item_mut(item, &mut Lowerer::lower_pipe_projections);
+    }
     (program, lowerer.errors)
 }
 

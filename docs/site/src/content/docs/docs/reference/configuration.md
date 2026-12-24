@@ -27,6 +27,16 @@ Package paths must stay inside the package and cannot contain `..`. The configur
 
 Only a directly declared local `rootDir` selects sources. Shared configs still supply type information and aliases. TypeScript’s `outDir` and `noEmit` apply to `tsc` only. Restart watch to change the selected source, output or emit mode. Use `floe doctor` to inspect these choices without writing files.
 
+Repeated standalone builds reuse checked modules and emission for selected closed
+Floe-only graphs, even alongside unrelated TypeScript files. A fully annotated
+function-body edit rebuilds that module without rechecking its importers;
+interface changes invalidate dependent modules.
+Configuration, package metadata and resolution changes invalidate reuse.
+Mixed TypeScript, ambient declarations and uncertain graphs use conservative
+rebuilding. Unchanged generated files retain their timestamps, missing owned
+outputs are restored, and failed builds preserve the last successful output.
+Delete `.floe/cache` to discard incremental state.
+
 ## Generated interop helpers
 
 Helpers are opt-in compiler output, not an installed runtime package. Set
