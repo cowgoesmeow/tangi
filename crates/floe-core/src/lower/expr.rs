@@ -6,7 +6,7 @@ use super::{
 impl Lowerer<'_> {
     /// Run after `use` has attached continuations to their stage calls. A
     /// projection then lowers to an ordinary irrefutable match binding.
-    pub(super) fn lower_pipe_projections(&self, expr: &mut Expr) {
+    pub(super) fn lower_pipe_projections(expr: &mut Expr) {
         let ExprKind::Pipe { left, right } = &mut expr.kind else {
             return;
         };

@@ -485,6 +485,39 @@ pub(super) fn artifacts_incremental(
     artifacts_with_selection(cwd, inputs, mode, prefix, cache, dirty, None)
 }
 
+fn selected_sources(graph: &SourceGraph, selected: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
+    graph
+        .sources
+        .keys()
+        .filter(|path| {
+            graph
+                .originals
+                .get(*path)
+                .is_some_and(|path| selected.contains(path))
+        })
+        .cloned()
+        .collect()
+}
+
+fn expected_outputs(sources: &Files, prefix: &Path, mode: Emit) -> Result<BTreeSet<PathBuf>> {
+    let mut expected = BTreeSet::new();
+    for path in sources.keys() {
+        let path = output_path(path, prefix)?;
+        match mode {
+            Emit::Ts => {
+                expected.insert(path.to_owned());
+                expected.insert(path.with_extension("d.fl.ts"));
+            }
+            Emit::Js => {
+                for extension in ["js", "js.map", "d.ts"] {
+                    expected.insert(path.with_extension(extension));
+                }
+            }
+        }
+    }
+    Ok(expected)
+}
+
 fn artifacts_with_selection(
     cwd: &Path,
     inputs: Vec<CompiledFile>,
@@ -505,19 +538,7 @@ fn artifacts_with_selection(
     let graph = source_graph(cwd, inputs, traverse, prefix, None)?;
     let standalone = selected.is_some();
     let selected = match selected {
-        Some(selected) => Some(
-            graph
-                .sources
-                .keys()
-                .filter(|path| {
-                    graph
-                        .originals
-                        .get(*path)
-                        .is_some_and(|path| selected.contains(path))
-                })
-                .cloned()
-                .collect(),
-        ),
+        Some(selected) => Some(selected_sources(&graph, &selected)),
         None => cache
             .as_ref()
             .map(|cache| graph.selected(cwd, cache, dirty)),
@@ -581,21 +602,7 @@ fn artifacts_with_selection(
         emitted.keys()
     );
     if let Some(cache) = cache {
-        let mut expected = BTreeSet::new();
-        for path in sources.keys() {
-            let path = output_path(path, prefix)?;
-            match mode {
-                Emit::Ts => {
-                    expected.insert(path.to_owned());
-                    expected.insert(path.with_extension("d.fl.ts"));
-                }
-                Emit::Js => {
-                    for extension in ["js", "js.map", "d.ts"] {
-                        expected.insert(path.with_extension(extension));
-                    }
-                }
-            }
-        }
+        let mut expected = expected_outputs(&sources, prefix, mode)?;
         crate::helpers::emit(helpers, &mut outputs)?;
         expected.extend(outputs.keys().cloned());
         cache.outputs.retain(|path, _| expected.contains(path));

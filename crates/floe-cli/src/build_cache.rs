@@ -367,6 +367,7 @@ impl Standalone {
                     continue;
                 }
                 if kind.is_dir()
+                    || kind.is_symlink()
                     || matches!(
                         entry.path().extension().and_then(|ext| ext.to_str()),
                         Some(
@@ -414,7 +415,7 @@ impl Standalone {
             return;
         }
         let mut compatible = true;
-        for (module, saved) in self.modules.iter_mut().zip(bytes[16..].chunks_exact(17)) {
+        for (module, saved) in self.modules.iter_mut().zip(bytes[16..].as_chunks::<17>().0) {
             module.changed = module.hash != number(&saved[..8]);
             let previous = match saved[8] {
                 0 => None,
@@ -503,8 +504,36 @@ impl Standalone {
         if !self.complete {
             return;
         }
-        for (module, input) in self.modules.iter_mut().zip(inputs) {
-            module.signature = floe_core::build::watch_signature(&input.source).map(hash);
+        for (index, input) in inputs.iter().enumerate() {
+            use floe_core::parser::{Parser, ast::ItemKind};
+            let Ok(program) = Parser::parse(&input.source) else {
+                self.complete = false;
+                return;
+            };
+            // Canonical dependencies hide aliases. Require a direct lexical
+            // path to a selected module, including directory-index imports.
+            let parent = self.modules[index].path.parent().unwrap();
+            for item in &program.items {
+                let source = match &item.kind {
+                    ItemKind::Import(decl) => &decl.source,
+                    ItemKind::ReExport(decl) => &decl.source,
+                    _ => continue,
+                };
+                let path = parent.join(source);
+                let selected = |path: &Path| {
+                    self.modules
+                        .binary_search_by(|module| module.path.as_path().cmp(path))
+                        .is_ok()
+                };
+                if !source.starts_with("./")
+                    || !(selected(&path.with_extension("fl")) || selected(&path.join("index.fl")))
+                {
+                    self.complete = false;
+                    return;
+                }
+            }
+            self.modules[index].signature =
+                floe_core::build::watch_program_signature(&program).map(hash);
         }
     }
 

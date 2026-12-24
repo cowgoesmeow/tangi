@@ -605,50 +605,19 @@ fn cmd_build(project: &Project, inputs: Option<&mut watch::Inputs>) -> Result<()
     build_project(project, inputs, true)
 }
 
-fn build_project(
-    project: &Project,
+fn compile_project_inputs(
+    cwd: &Path,
+    files: &[PathBuf],
     mut inputs: Option<&mut watch::Inputs>,
-    allow_standalone: bool,
-) -> Result<()> {
-    let path = &project.source;
-    let mut skipped = Vec::new();
-    let files = discover_fl_files(path, project.implicit, &mut |dir| {
-        skipped.push(dir.strip_prefix(&project.root)?.to_owned());
-        Ok(())
-    })?;
-    let files: Vec<_> = files
-        .into_iter()
-        .filter(|file| !is_test_module(file))
-        .collect();
-    if project.implicit && files.is_empty() && inputs.is_none() {
-        bail!("no .fl files found in {}", path.display());
-    }
-    let mut standalone = (allow_standalone && inputs.is_none())
-        .then(|| build_cache::Standalone::new(project, &files))
-        .flatten();
-    if let Some(cache) = &mut standalone
-        && cache.unchanged()
-    {
-        let source = path.canonicalize()?;
-        let scope = source_relative_to_cwd(&source, &project.root)?;
-        publish::publish_excluding(
-            &project.output,
-            scope,
-            cache.take_artifacts(),
-            &skipped,
-            &project.prefix,
-        )?;
-        println!("\n{} file(s) compiled successfully", files.len());
-        return Ok(());
-    }
-    let cwd = &project.root;
+    mut standalone: Option<&mut build_cache::Standalone>,
+) -> Result<Vec<CompiledFile>> {
     let mut compilers = Compilers::default();
     let mut service = service::Client::connect(inputs.is_none());
     // Validate the entire input before publishing even the first module.
     let mut pending = Vec::with_capacity(files.len());
     let mut errors = 0;
     if let Some(inputs) = &mut inputs {
-        inputs.retain(&files);
+        inputs.retain(files);
     }
 
     for (index, file) in files.iter().enumerate() {
@@ -717,6 +686,47 @@ fn build_project(
         }
         bail!("no output written, {errors} failed");
     }
+    Ok(pending)
+}
+
+fn build_project(
+    project: &Project,
+    mut inputs: Option<&mut watch::Inputs>,
+    allow_standalone: bool,
+) -> Result<()> {
+    let path = &project.source;
+    let mut skipped = Vec::new();
+    let files = discover_fl_files(path, project.implicit, &mut |dir| {
+        skipped.push(dir.strip_prefix(&project.root)?.to_owned());
+        Ok(())
+    })?;
+    let files: Vec<_> = files
+        .into_iter()
+        .filter(|file| !is_test_module(file))
+        .collect();
+    if project.implicit && files.is_empty() && inputs.is_none() {
+        bail!("no .fl files found in {}", path.display());
+    }
+    let mut standalone = (allow_standalone && inputs.is_none())
+        .then(|| build_cache::Standalone::new(project, &files))
+        .flatten();
+    if let Some(cache) = &mut standalone
+        && cache.unchanged()
+    {
+        let source = path.canonicalize()?;
+        let scope = source_relative_to_cwd(&source, &project.root)?;
+        publish::publish_excluding(
+            &project.output,
+            scope,
+            cache.take_artifacts(),
+            &skipped,
+            &project.prefix,
+        )?;
+        println!("\n{} file(s) compiled successfully", files.len());
+        return Ok(());
+    }
+    let cwd = &project.root;
+    let pending = compile_project_inputs(cwd, &files, inputs.as_deref_mut(), standalone.as_mut())?;
     let source = path.canonicalize()?;
     let scope = source_relative_to_cwd(&source, cwd)?;
     let compiled = files.len();

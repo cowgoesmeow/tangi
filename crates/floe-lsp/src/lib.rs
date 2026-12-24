@@ -296,7 +296,7 @@ impl Document {
     fn member_at_offset(&self, offset: usize) -> Option<&analyse::MemberAccess> {
         self.members
             .iter()
-            .filter(|member| member.receiver_span.end <= offset && offset <= member.span.end)
+            .filter(|member| member.receiver_span.end < offset && offset <= member.span.end)
             .min_by_key(|member| member.span.len())
     }
 }
@@ -680,6 +680,25 @@ impl FloeLsp {
             .await;
     }
 
+    fn imported_fields(
+        imports: &HashMap<String, floe_core::resolve::ResolvedImports>,
+    ) -> ImportedFields {
+        imports
+            .values()
+            .flat_map(|imports| {
+                imports.type_decls.iter().filter_map(|decl| {
+                    let (path, _) = imports.origins.get(&decl.name)?;
+                    let fields: HashMap<_, _> = decl
+                        .def
+                        .record_fields()
+                        .map(|field| (field.name.clone(), field.span))
+                        .collect();
+                    (!fields.is_empty()).then(|| (decl.name.clone(), (path.clone(), fields)))
+                })
+            })
+            .collect()
+    }
+
     fn analyse_document(
         compiler_cache: &mut Option<(AmbientFingerprint, PackageCompiler)>,
         overlays: &HashMap<Url, Arc<str>>,
@@ -755,21 +774,7 @@ impl FloeLsp {
 
         // Add imported for-block functions to the symbol index.
         index.add_imported_for_blocks(&analysed.resolved_imports);
-        let imported_fields = analysed
-            .resolved_imports
-            .values()
-            .flat_map(|imports| {
-                imports.type_decls.iter().filter_map(|decl| {
-                    let (path, _) = imports.origins.get(&decl.name)?;
-                    let fields: HashMap<_, _> = decl
-                        .def
-                        .record_fields()
-                        .map(|field| (field.name.clone(), field.span))
-                        .collect();
-                    (!fields.is_empty()).then(|| (decl.name.clone(), (path.clone(), fields)))
-                })
-            })
-            .collect();
+        let imported_fields = Self::imported_fields(&analysed.resolved_imports);
 
         let combined = if !full_parse_ok {
             parse_diags
@@ -913,6 +918,30 @@ impl FloeLsp {
         }
     }
 
+    /// Called under the input gate so edits cannot race a version's publication.
+    async fn publish_document(
+        &self,
+        inputs: &mut Inputs,
+        uri: &Url,
+        project: &Arc<Project>,
+        mut document: Document,
+        diagnostics: Vec<Diagnostic>,
+    ) -> Option<Arc<Project>> {
+        let retired = self
+            .update_reverse_deps(uri, &document.dep_paths, project)
+            .await;
+        document.owner = Some(project.clone());
+        let version = document.version;
+        self.documents.write().await.insert(uri.clone(), document);
+        if let Some(ready) = inputs.pending.remove(uri) {
+            ready.notify_waiters();
+        }
+        self.client
+            .publish_diagnostics(uri.clone(), diagnostics, Some(version))
+            .await;
+        retired
+    }
+
     async fn update_document(&self, uri: Url) {
         loop {
             let Some(input) = self.inputs.lock().await.open.get(&uri).cloned() else {
@@ -978,12 +1007,8 @@ impl FloeLsp {
                 .remove(&analysis)
                 .expect("registered analysis");
             // Obsolete workers may have populated trees without publishing edges.
-            if !inputs.current(&uri, &input) {
-                drop(inputs);
-                input.project.finish_analysis(cache, true);
-                return;
-            }
-            let Some((mut document, diagnostics)) = result else {
+            let Some((document, diagnostics)) = result.filter(|_| inputs.current(&uri, &input))
+            else {
                 drop(inputs);
                 input.project.finish_analysis(cache, true);
                 return;
@@ -1001,16 +1026,7 @@ impl FloeLsp {
                 continue;
             }
             let retired = self
-                .update_reverse_deps(&uri, &document.dep_paths, &input.project)
-                .await;
-            document.owner = Some(input.project.clone());
-            let version = document.version;
-            self.documents.write().await.insert(uri.clone(), document);
-            if let Some(ready) = inputs.pending.remove(&uri) {
-                ready.notify_waiters();
-            }
-            self.client
-                .publish_diagnostics(uri.clone(), diagnostics, Some(version))
+                .publish_document(&mut inputs, &uri, &input.project, document, diagnostics)
                 .await;
             drop(inputs);
             input.project.finish_analysis(cache, false);
