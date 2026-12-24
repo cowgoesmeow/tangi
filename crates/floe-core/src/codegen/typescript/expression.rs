@@ -614,9 +614,7 @@ impl<'a> TypeScriptGenerator<'a> {
         for arg in args {
             if matches!(arg, Arg::Named { label, value }
                 if matches!(value.kind, ExprKind::Unchanged)
-                    && self.ctx.type_defs.get(type_name).is_some_and(|definition|
-                        definition.record_fields().any(|field|
-                            field.name == *label && field.default.is_some())))
+                    && self.ctx.field_has_default(type_name, label))
             {
                 continue;
             }

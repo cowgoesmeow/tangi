@@ -31,6 +31,51 @@ fn ordered_fields(fields: [&str; 3], order: [usize; 3]) -> String {
 }
 
 #[test]
+fn correctness_settable_inherited_defaults_and_required_keys() {
+    let dir = fixture(&[
+        ("dep.fl", r#"
+export type ImportedBase = { required: Settable<string>, optional: Settable<string> = Unchanged }
+export type ImportedUpdate = { ...ImportedBase, id: number }
+"#),
+        ("main.fl", r#"
+import { ImportedUpdate } from "./dep"
+type Base = { required: Settable<string>, optional: Settable<string> = Unchanged }
+type Middle = { ...Base, middle: number }
+export type Update = { ...Middle, id: number }
+typealias Alias = Update
+export let local() -> Update = {
+    Update { optional: Unchanged, required: Unchanged, middle: 2, id: 1 }
+}
+export let aliased() -> Alias = {
+    Update { optional: Unchanged, required: Unchanged, middle: 2, id: 1 }
+}
+export let imported() -> ImportedUpdate = {
+    ImportedUpdate { optional: Unchanged, required: Unchanged, id: 3 }
+}
+export let spread() -> Update = {
+    let original = Update { optional: Value("before"), required: Value("before"), middle: 2, id: 1 }
+    Update { optional: Unchanged, required: Unchanged, ..original }
+}
+"#),
+    ]);
+    compile(dir.path(), "dep.fl");
+    compile(dir.path(), "main.fl");
+    let result = run_checked(dir.path(), r#"
+import { local, aliased, imported, spread, type Update } from './main';
+const checked: Update = local();
+for (const value of [checked, aliased(), imported()]) {
+    if (Object.hasOwn(value, 'optional')) throw new Error('inherited default must omit');
+    if (!Object.hasOwn(value, 'required') || value.required !== undefined) throw new Error('inherited required key');
+}
+const copied = spread();
+if (copied.optional !== 'before') throw new Error('omitted override must preserve spread');
+if (!Object.hasOwn(copied, 'required') || copied.required !== undefined) throw new Error('required override');
+console.log('ok');
+"#);
+    assert_eq!(result.trim(), "ok");
+}
+
+#[test]
 fn correctness_settable_required_keys_survive_nested_generic_inference() {
     let mut source = String::from(
         "export type Slot<T> = { seed: T, value: Settable<T>, optional: Settable<T> = Unchanged }\n\
