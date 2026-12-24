@@ -38,6 +38,14 @@ impl<'a> TypeScriptGenerator<'a> {
                         pretty::str(" }"),
                     ]);
                 }
+                // Collection annotations use the checker's unknown defaults too.
+                if type_args.is_empty() {
+                    match name.as_str() {
+                        type_layout::TYPE_MAP => return pretty::str("Map<unknown, unknown>"),
+                        type_layout::TYPE_SET => return pretty::str("Set<unknown>"),
+                        _ => {}
+                    }
+                }
                 if name == type_layout::TYPE_UNIT {
                     return pretty::str("void");
                 }

@@ -4297,6 +4297,28 @@ pub fn simple_resolve_type_expr<T>(type_expr: &crate::parser::ast::TypeExpr<T>) 
                     .unwrap_or(Type::Unknown);
                 Type::Array(Arc::new(inner))
             }
+            type_layout::TYPE_MAP => Type::Map {
+                key: Arc::new(
+                    type_args
+                        .first()
+                        .map(simple_resolve_type_expr)
+                        .unwrap_or(Type::Unknown),
+                ),
+                value: Arc::new(
+                    type_args
+                        .get(1)
+                        .map(simple_resolve_type_expr)
+                        .unwrap_or(Type::Unknown),
+                ),
+            },
+            type_layout::TYPE_SET => Type::Set {
+                element: Arc::new(
+                    type_args
+                        .first()
+                        .map(simple_resolve_type_expr)
+                        .unwrap_or(Type::Unknown),
+                ),
+            },
             type_layout::TYPE_OPTION => {
                 let inner = type_args
                     .first()

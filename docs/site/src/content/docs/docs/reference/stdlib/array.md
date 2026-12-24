@@ -4,9 +4,9 @@ sidebar:
   order: 1
 ---
 
-All array functions return new arrays. They never mutate the original.
+Array operations never mutate the original; operations that produce arrays return new arrays.
 
-All stdlib functions are **pipe-friendly**: the first argument is the data, so they work naturally with `|>`.
+Collection and value-transforming stdlib functions are **data-first**, so `Array.map(xs, f)` and `xs |> Array.map(f)` are equivalent. Zero-input constructors such as `Map.empty()` are ordinary calls.
 
 ```floe
 [3, 1, 2]
@@ -47,16 +47,16 @@ All stdlib functions are **pipe-friendly**: the first argument is the data, so t
 | `Array.sum` | `(Array<number>) -> number` | Sum all elements |
 | `Array.join` | `(Array<string>, string) -> string` | Join elements with separator |
 | `Array.isEmpty` | `(Array<T>) -> boolean` | True if array has no elements |
-| `Array.chunk` | `(Array<T>, number) -> Array<Array<T>>` | Split into chunks of given size |
+| `Array.chunk` | `(Array<T>, number) -> Array<Array<T>>` | Split into positive-integer-sized chunks; invalid sizes return `[]` |
 | `Array.unique` | `(Array<T>) -> Array<T>` | Remove duplicate elements |
 | `Array.uniqueBy` | `(Array<T>, (T) -> U) -> Array<T>` | Deduplicate by key function (keeps first) |
-| `Array.indexOf` | `(Array<T>, T) -> Option<number>` | Find index of element (None if not found) |
-| `Array.groupBy` | `(Array<T>, (T) -> string) -> Record` | Group elements by key function |
-| `Array.zip` | `(Array<T>, Array<U>) -> Array<(T, U)>` | Pair elements by index from two arrays |
+| `Array.indexOf` | `(Array<T>, T) -> Option<number>` | First index using JavaScript strict equality; None if not found |
+| `Array.groupBy` | `(Array<T>, (T) -> string) -> Record<string, Array<T>>` | Group elements by key function |
+| `Array.zip` | `(Array<T>, Array<U>) -> Array<(T, U)>` | Pair elements by index, stopping at the shorter array |
 | `Array.concat` | `(Array<T>, Array<T>) -> Array<T>` | Concatenate two arrays |
 | `Array.append` | `(Array<T>, T) -> Array<T>` | Append an element to the end |
 | `Array.prepend` | `(Array<T>, T) -> Array<T>` | Prepend an element to the start |
-| `Array.from` | `(T, (T, number) -> U) -> Array<U>` | Create array from iterable with mapping |
+| `Array.from` | `(Array<T>, (T, number) -> U) -> Array<U>` | Map array elements with their zero-based index |
 | `Array.partition` | `(Array<T>, (T) -> boolean) -> (Array<T>, Array<T>)` | Split into (matching, non-matching) |
 | `Array.intersperse` | `(Array<T>, T) -> Array<T>` | Insert element between every pair |
 | `Array.mapResult` | `(Array<T>, (T) -> Result<U, E>) -> Result<Array<U>, E>` | Map fallible function, short-circuit on first Err |
@@ -86,7 +86,7 @@ let found = Array.contains(users, user1)  // true if any user matches by value
 // Pipe chains with dot shorthand
 let result = users
   |> Array.filter(.active)
-  |> Array.sortBy(.name)
+  |> Array.sortWith((a, b) -> a.name |> String.localeCompare(b.name))
   |> Array.take(10)
   |> Array.map(.email)
 
@@ -116,4 +116,26 @@ let deduped = [1, 2, 2, 3] |> Array.unique        // [1, 2, 3]
 let dedupedBy = users |> Array.uniqueBy(.email)   // keeps first per unique email
 let idx = ["a", "b", "c"] |> Array.indexOf("b")  // Some(1)
 let grouped = users |> Array.groupBy(.role)        // { admin: [...], user: [...] }
+```
+
+## Naming, argument order and compatibility
+
+The 0.12 audit keeps established names and argument order rather than adding aliases:
+
+- Arrays and strings use `length`; maps and sets use `size`. Membership is `Array.contains` / `String.contains`, but `Map.has` / `Set.has`, matching their existing APIs.
+- `Array.reduce(xs, reducer, initial)` keeps the reducer before the initial value; the reducer receives `(accumulator, element)`. Use `xs |> Array.reduce(reducer, initial)`.
+- Value callbacks follow the data argument. Indexed mapping is `xs |> Array.from((element, index) -> ...)`. Map callbacks receive `(value, key)`; set callbacks receive the element.
+- `Array.contains` uses structural equality. `indexOf` retains JavaScript strict equality (objects by identity; NaN is not found). `unique` and `uniqueBy` retain JavaScript Set equality (objects/keys by identity; NaN deduplicates). Use a primitive key with `uniqueBy` when deduplicating records by a field.
+- `Array.at` retains zero-based bracket indexing: negative and fractional indices return None, not end-relative access. `take` and `drop` retain JavaScript slice count conversion, including negative counts relative to the end.
+
+Safety corrections in 0.12:
+
+- `zip` truncates to the shorter input instead of producing an undefined second element under a non-optional tuple type. Code relying on left-array-length padding must handle that explicitly.
+- `chunk` accepts only positive finite integers. Zero, negative, fractional, NaN and infinite sizes return `[]`, rather than hanging or producing overlapping/empty chunks.
+- `from` now checks an `Array<T>` input and an element-typed callback. Its former unconstrained input signature accepted non-iterables and gave array callbacks the wrong type. Migrate string input with `text |> String.toArray |> Array.from(mapper)`; this preserves Unicode code points and their indices. For other iterables, provide a typed TypeScript adapter such as `export const iterableToArray = <T>(xs: Iterable<T>): T[] => Array.from(xs)` and pipe its array result into `Array.from(mapper)`. This makes iterable conversion explicit without admitting non-iterable values.
+
+```floe
+let pairs = [1, 2, 3] |> Array.zip(["a"]) // [(1, "a")]
+let indexed = [10, 10] |> Array.from((n, i) -> n + i) // [10, 11]
+let invalidChunks = [1, 2] |> Array.chunk(0) // []
 ```
