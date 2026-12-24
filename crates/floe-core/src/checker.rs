@@ -900,6 +900,25 @@ impl Checker {
                 }
             }
         }
+        if !self.shadowed_import_types.is_empty() {
+            // A unique outer name can still reach a shadowed inner record.
+            let mut parents = HashMap::<String, Vec<&String>>::new();
+            let mut dependencies = HashSet::new();
+            for decl in seen.values() {
+                crate::resolve::collect_type_decl_type_names(decl, &mut dependencies);
+                for dependency in dependencies.drain() {
+                    parents.entry(dependency).or_default().push(&decl.name);
+                }
+            }
+            let mut pending: Vec<_> = self.shadowed_import_types.iter().cloned().collect();
+            while let Some(name) = pending.pop() {
+                for parent in parents.remove(&name).unwrap_or_default() {
+                    if self.shadowed_import_types.insert(parent.clone()) {
+                        pending.push(parent.clone());
+                    }
+                }
+            }
+        }
 
         // Register value signatures from resolved imports.
         for (source, resolved) in self

@@ -49,6 +49,25 @@ fn shared_exports_compare_public_types_not_internal_values() {
 }
 
 #[test]
+fn nested_annotations_keep_each_producers_inner_type() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (name, ty, literal) in [("Left", "string", "\"ok\""), ("Right", "number", "1")] {
+        fs::write(root.join(format!("{name}.fl")), format!(
+            "type Inner = {{ value: {ty} }}\ntype {name} = {{ child: Inner }}\nexport let item: {name} = {name} {{ child: Inner {{ value: {literal} }} }}"
+        )).unwrap();
+    }
+    fs::write(
+        root.join("both.fl"),
+        "export { item as left } from \"./Left\"\nexport { item as right } from \"./Right\"",
+    )
+    .unwrap();
+    let errors = PackageCompiler::new(root.to_owned()).in_revision().check_file(&root.join("main.fl"),
+        "import { left, right } from \"./both\"\nexport let pair() -> (string, number) = { (left.child.value, right.child.value) }");
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
 fn annotated_values_keep_field_types_through_renamed_exports() {
     for visibility in ["", "export "] {
         let tmp = tempfile::tempdir().unwrap();

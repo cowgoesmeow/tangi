@@ -1448,13 +1448,19 @@ fn resolve_path_if(
     None
 }
 
-/// Collect type names from a function's parameter and return type annotations.
-fn collect_type_decl_type_names(decl: &TypeDecl, names: &mut HashSet<String>) {
+/// Direct type dependencies, including private names needed for hydration.
+pub(crate) fn collect_type_decl_type_names(decl: &TypeDecl, names: &mut HashSet<String>) {
     match &decl.def {
         TypeDef::Record(fields) => {
             for entry in fields {
-                if let RecordEntry::Field(field) = entry {
-                    collect_type_names(&field.type_ann, names);
+                match entry {
+                    RecordEntry::Field(field) => collect_type_names(&field.type_ann, names),
+                    RecordEntry::Spread(spread) => {
+                        names.insert(spread.type_name.clone());
+                        if let Some(ty) = &spread.type_expr {
+                            collect_type_names(ty, names);
+                        }
+                    }
                 }
             }
         }
