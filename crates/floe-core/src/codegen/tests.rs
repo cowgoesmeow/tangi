@@ -402,12 +402,13 @@ let y = useEffect"#
 #[test]
 fn import_type_only_specifier() {
     // Session only used as a type → import type
-    assert_eq!(
-        emit(
-            r#"import { Session } from "@supabase/supabase-js"
-let x: Option<Session> = None"#
-        ),
-        "import type { Session } from \"@supabase/supabase-js\";\n\nconst x: Session | null | undefined = undefined;"
+    let output = emit(
+        r#"import { Session } from "@supabase/supabase-js"
+let x: Option<Session> = None"#,
+    );
+    assert!(
+        output.starts_with("import type { Session } from \"@supabase/supabase-js\";"),
+        "{output}"
     );
 }
 

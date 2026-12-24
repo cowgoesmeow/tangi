@@ -126,7 +126,7 @@ fn installed_npm_inference_and_mismatch_origins() {
         "run bun install --frozen-lockfile in experiments/tsrs-interop"
     );
     let dir = tempfile::tempdir_in(&experiment).unwrap();
-    fs::write(dir.path().join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"types":[],"module":"NodeNext","moduleResolution":"NodeNext","skipLibCheck":true}}"#).unwrap();
+    fs::write(dir.path().join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"target":"ES2022","lib":["ES2022"],"types":[],"module":"NodeNext","moduleResolution":"NodeNext","skipLibCheck":true}}"#).unwrap();
     let source = r#"import trusted { z } from "zod"
 import trusted { format, getUnixTime } from "date-fns"
 let count() = { z.string().transform((value) -> value.length).parse("hello") }
