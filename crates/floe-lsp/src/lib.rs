@@ -343,10 +343,18 @@ struct Projects {
 #[derive(Default)]
 struct Project {
     analysis: Arc<Mutex<Option<(AmbientFingerprint, PackageCompiler)>>>,
+    syntax: std::sync::Mutex<SyntaxLiveness>,
     epoch: std::sync::atomic::AtomicU64,
     invalidate: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     analyses: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    after_acquire: Mutex<
+        Option<(
+            tokio::sync::oneshot::Sender<()>,
+            tokio::sync::oneshot::Receiver<()>,
+        )>,
+    >,
     #[cfg(test)]
     before_commit: Mutex<
         Option<(
@@ -435,9 +443,48 @@ impl Inputs {
     }
 }
 
+#[derive(Default)]
+struct SyntaxLiveness {
+    dependencies: HashMap<PathBuf, usize>,
+    dirty: bool,
+}
+
+impl SyntaxLiveness {
+    fn remove(&mut self, path: &Path) {
+        let count = self.dependencies.get_mut(path).expect("live dependency");
+        *count -= 1;
+        if *count == 0 {
+            self.dependencies.remove(path);
+            self.dirty = true;
+        }
+    }
+
+    fn prune(&mut self, cache: &Option<(AmbientFingerprint, PackageCompiler)>) {
+        if self.dirty {
+            if let Some((_, compiler)) = cache {
+                compiler.retain_editor_syntax(|path| self.dependencies.contains_key(path));
+            }
+            self.dirty = false;
+        }
+    }
+}
+
 impl Project {
     fn epoch(&self) -> u64 {
         self.epoch.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn finish_analysis(
+        &self,
+        cache: tokio::sync::OwnedMutexGuard<Option<(AmbientFingerprint, PackageCompiler)>>,
+        obsolete: bool,
+    ) {
+        let mut syntax = self.syntax.lock().unwrap();
+        syntax.dirty |= obsolete;
+        syntax.prune(&cache);
+        // A close either updates liveness before this prune, or obtains the
+        // compiler itself afterwards. Do not leave a gap between prune and unlock.
+        drop(cache);
     }
 }
 
@@ -718,7 +765,7 @@ impl FloeLsp {
     /// Update the reverse-dependency index so that `uri` is listed as a
     /// dependent for every path in `new_deps`, and removed from paths it
     /// no longer imports.
-    async fn update_reverse_deps(&self, uri: &Url, new_deps: &HashSet<PathBuf>) {
+    async fn update_reverse_deps(&self, uri: &Url, new_deps: &HashSet<PathBuf>, project: &Project) {
         let old_deps = {
             let documents = self.documents.read().await;
             let old = documents.get(uri).map(|document| &document.dep_paths);
@@ -729,6 +776,15 @@ impl FloeLsp {
             }
             old.cloned().unwrap_or_default()
         };
+        {
+            let mut syntax = project.syntax.lock().unwrap();
+            for path in old_deps.difference(new_deps) {
+                syntax.remove(path);
+            }
+            for path in new_deps.difference(&old_deps) {
+                *syntax.dependencies.entry(path.clone()).or_default() += 1;
+            }
+        }
         let mut reverse = self.reverse_deps.write().await;
         for path in old_deps.difference(new_deps) {
             if let Some(set) = reverse.get_mut(path) {
@@ -787,9 +843,16 @@ impl FloeLsp {
             let Some(cache) = input.compiler().await else {
                 return;
             };
+            #[cfg(test)]
+            if let Some((reached, resume)) = input.project.after_acquire.lock().await.take() {
+                let _ = reached.send(());
+                let _ = resume.await;
+            }
             let (epoch, analysis, overlays) = {
                 let mut inputs = self.inputs.lock().await;
                 if !inputs.current(&uri, &input) {
+                    drop(inputs);
+                    input.project.finish_analysis(cache, false);
                     return;
                 }
                 let analysis = inputs.next_analysis;
@@ -802,7 +865,7 @@ impl FloeLsp {
             let version = input.version;
             let input_project = input.project.clone();
             let cancellation = input.cancelled.clone();
-            let (mut cache, result, overlays) = tokio::task::spawn_blocking(move || {
+            let (cache, result, overlays) = tokio::task::spawn_blocking(move || {
                 let mut cache = cache;
                 #[cfg(test)]
                 input_project
@@ -836,14 +899,15 @@ impl FloeLsp {
                 .in_flight
                 .remove(&analysis)
                 .expect("registered analysis");
-            // Obsolete workers may have populated the cache too. Prune against
-            // published reverse edges, adding the new edges only on commit.
+            // Obsolete workers may have populated trees without publishing edges.
             if !inputs.current(&uri, &input) {
-                self.prune_syntax(&mut cache).await;
+                drop(inputs);
+                input.project.finish_analysis(cache, true);
                 return;
             }
             let Some((document, diagnostics)) = result else {
-                self.prune_syntax(&mut cache).await;
+                drop(inputs);
+                input.project.finish_analysis(cache, true);
                 return;
             };
             let dependency_changed = inputs.dependencies_changed(&document, &overlays, &changed);
@@ -855,14 +919,14 @@ impl FloeLsp {
                         .store(true, std::sync::atomic::Ordering::Relaxed);
                 }
                 drop(inputs);
-                drop(cache);
+                input.project.finish_analysis(cache, true);
                 continue;
             }
-            self.update_reverse_deps(&uri, &document.dep_paths).await;
+            self.update_reverse_deps(&uri, &document.dep_paths, &input.project)
+                .await;
             let project = document.project.clone();
             let version = document.version;
             self.documents.write().await.insert(uri.clone(), document);
-            self.prune_syntax(&mut cache).await;
             if let Some(ready) = inputs.pending.remove(&uri) {
                 ready.notify_waiters();
             }
@@ -870,7 +934,7 @@ impl FloeLsp {
                 .publish_diagnostics(uri.clone(), diagnostics, Some(version))
                 .await;
             drop(inputs);
-            drop(cache);
+            input.project.finish_analysis(cache, false);
             if let Some(root) = project {
                 self.log_project_info(&root).await;
             }
@@ -976,13 +1040,6 @@ impl FloeLsp {
         affected
     }
 
-    async fn prune_syntax(&self, cache: &mut Option<(AmbientFingerprint, PackageCompiler)>) {
-        if let Some((_, compiler)) = cache {
-            let reverse = self.reverse_deps.read().await;
-            compiler.retain_editor_syntax(|path| reverse.contains_key(path));
-        }
-    }
-
     async fn edit_document(
         &self,
         uri: Url,
@@ -1057,6 +1114,12 @@ impl FloeLsp {
         });
         let removed = self.documents.write().await.remove(uri);
         if let Some(doc) = removed {
+            if let Some(project) = &project {
+                let mut syntax = project.syntax.lock().unwrap();
+                for path in &doc.dep_paths {
+                    syntax.remove(path);
+                }
+            }
             let mut reverse = self.reverse_deps.write().await;
             for path in &doc.dep_paths {
                 if let Some(set) = reverse.get_mut(path) {
@@ -1072,10 +1135,11 @@ impl FloeLsp {
             .await;
         drop(inputs);
         if let Some(project) = project {
-            // Never delay close behind synchronous analysis. An active worker
-            // prunes on completion; an idle compiler can release trees now.
-            if let Ok(mut cache) = project.analysis.try_lock() {
-                self.prune_syntax(&mut cache).await;
+            // Serialize liveness changes with the worker's prune-and-unlock.
+            // Never delay close behind synchronous analysis.
+            let mut syntax = project.syntax.lock().unwrap();
+            if let Ok(cache) = project.analysis.try_lock() {
+                syntax.prune(&cache);
             }
         }
         {

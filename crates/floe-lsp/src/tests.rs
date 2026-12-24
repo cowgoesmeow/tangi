@@ -2019,6 +2019,98 @@ fn scheduling_syntax_paths(
 }
 
 #[tokio::test]
+async fn scheduling_close_prunes_after_compiler_acquisition_before_analysis() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    let keeper = Url::from_file_path(dir.path().join("keeper.fl")).unwrap();
+    std::fs::write(
+        dir.path().join("dep.fl"),
+        "export let value() -> number = { 42 }",
+    )
+    .unwrap();
+    let source = "import { value } from \"./dep\"\nlet answer = value()";
+    server.edit_document(uri.clone(), source, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    server
+        .edit_document(keeper, "let keep_project = true", 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let project = server.inputs.lock().await.open[&uri].project.clone();
+    let (reached, waiting) = tokio::sync::oneshot::channel();
+    let (resume, paused) = tokio::sync::oneshot::channel();
+    *project.after_acquire.lock().await = Some((reached, paused));
+    let editing = {
+        let server = server.clone();
+        let uri = uri.clone();
+        tokio::spawn(async move { server.edit_document(uri, source, 2, false).await })
+    };
+    waiting.await.unwrap();
+    server.forget_document(&uri).await;
+    let close = scheduling_diagnostic(&mut wire).await;
+    assert!(close["version"].is_null());
+    resume.send(()).unwrap();
+    editing.await.unwrap();
+    assert!(!server.documents.read().await.contains_key(&uri));
+    assert!(scheduling_syntax_paths(&*project.analysis.lock().await).is_empty());
+    assert_eq!(
+        project.analyses.load(std::sync::atomic::Ordering::Relaxed),
+        2
+    );
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_shared_dependency_cache_lifetime_is_project_local() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("shared.fl"),
+        "export let value() -> number = { 42 }",
+    )
+    .unwrap();
+    let mut uris = Vec::new();
+    for name in ["a", "b"] {
+        let root = dir.path().join(name);
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("package.json"), "{}").unwrap();
+        let uri = Url::from_file_path(root.join("main.fl")).unwrap();
+        server
+            .edit_document(
+                uri.clone(),
+                "import { value } from \"../shared\"\nlet answer = value()",
+                1,
+                true,
+            )
+            .await;
+        let diagnostic = scheduling_diagnostic(&mut wire).await;
+        assert!(
+            diagnostic["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|d| d["severity"] != 1)
+        );
+        uris.push(uri);
+    }
+    let a = server.inputs.lock().await.open[&uris[0]].project.clone();
+    let b = server.inputs.lock().await.open[&uris[1]].project.clone();
+    let shared = HashSet::from([dir.path().join("shared.fl").canonicalize().unwrap()]);
+    assert_eq!(scheduling_syntax_paths(&*a.analysis.lock().await), shared);
+    assert_eq!(scheduling_syntax_paths(&*b.analysis.lock().await), shared);
+    server
+        .edit_document(uris[0].clone(), "let detached = true", 2, false)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    assert!(scheduling_syntax_paths(&*a.analysis.lock().await).is_empty());
+    assert_eq!(scheduling_syntax_paths(&*b.analysis.lock().await), shared);
+    server.forget_document(&uris[1]).await;
+    scheduling_diagnostic(&mut wire).await;
+    assert!(scheduling_syntax_paths(&*a.analysis.lock().await).is_empty());
+    assert!(scheduling_syntax_paths(&*b.analysis.lock().await).is_empty());
+    transport.abort();
+}
+
+#[tokio::test]
 async fn scheduling_syntax_lifetime_tracks_live_imports_and_revalidates_reopened_graphs() {
     use tower_lsp::LanguageServer;
     let (server, mut wire, transport) = scheduling_server().await;
@@ -2066,7 +2158,10 @@ async fn scheduling_syntax_lifetime_tracks_live_imports_and_revalidates_reopened
         retained.len()
     );
     assert_eq!(baseline.len(), 8);
-    assert_eq!(retained, HashSet::from([dir.path().join("dep8.fl")]));
+    assert_eq!(
+        retained,
+        HashSet::from([dir.path().join("dep8.fl").canonicalize().unwrap()])
+    );
 
     // A second document keeps the same dependency alive when the first closes.
     let other = Url::from_file_path(dir.path().join("other.fl")).unwrap();
