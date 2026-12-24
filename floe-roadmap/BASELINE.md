@@ -37,6 +37,8 @@ Builds and tests use five `bench:local` rounds and report medians. On the shared
 
 The six-pair gate measured 50-suite tests at 63.43 → 64.19 ms and peak RSS at 29,922 → 29,924 KiB. Warm edits use 180 observations per binary. TypeScript-backed edit p95 fell from 2.50 to 2.11 ms, hover p95 from 1.67 to 0.69 ms. Paired server peak RSS was nearly flat (48,798 → 48,842 KiB).
 
+Outside those budgets, `bench:local` recorded slower foreground diagnostics while a second, larger project was active. Across 20 observations per binary, the median rose from 0.33 to 1.38 ms and p95 from 1.16 to 2.43 ms. Warm standalone checks also took about 24% longer at 10 files (8.54 → 10.60 ms) and 50 files (8.82 → 10.96 ms). The one-file repeat build rose from 9.96 to 10.49 ms; Vite HMR rose from 3.10 to 3.42 ms.
+
 The larger `tests/lsp/bench_edits.ts` workload varied enough to extend the original three pairs to twelve, alternating order for the additional runs. Peak RSS ranged from 44.67–81.19 MiB on 0.10 and 44.90–103.73 MiB on the candidate. Median peak increased 12%, and the median slowest publication per run rose from 30.74 to 37.55 ms. Releasing unused dependency trees helps when imports change; the burst fixture edits one 1,800-function document without imports.
 
 For a single module calling a local TypeScript function with explicit ES2022 libraries, the candidate’s warm service resumed 15 of 16 requests. After one warmup pair per command, seven alternating pairs measured median standalone → service times of 9.61 → 11.54 ms for check and 36.54 → 31.89 ms for build. The separate worker peaked at 28.05 MiB.
