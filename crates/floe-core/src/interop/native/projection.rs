@@ -61,6 +61,64 @@ impl ForeignType<'_> {
                 return part.project();
             }
         }
+        if let ExprKind::Array(elements) = &expr.kind
+            && self.tuple
+        {
+            let projected = self.project()?;
+            if let TsType::Tuple(parts) = &projected
+                && let Some(first) = parts.first()
+                && parts.len() == elements.len()
+                && parts.iter().all(|part| part == first)
+            {
+                // Const generic inference contextualizes an array literal as a
+                // tuple in TS. Floe keeps that expression as an array; retain
+                // its homogeneous element contract after TS checked positions.
+                return Ok(TsType::Array(Box::new(first.clone())));
+            }
+            return Ok(projected);
+        }
+        // A callback may ignore trailing library context parameters. They never
+        // cross the boundary, and expanding them can pull in the entire SDK.
+        // Keep all declared inputs and the resolved return contract.
+        if let ExprKind::Arrow { params, .. } = &expr.kind
+            && self.can_select_fields()
+        {
+            let signatures = self
+                .snapshot
+                .query("getSignaturesOfType", json!({"type":self.id,"kind":0}))?;
+            if let Some([signature]) = signatures.as_array().map(Vec::as_slice) {
+                let symbols = self.snapshot.query(
+                    "getParametersOfSignature",
+                    json!({"objectId":signature["id"]}),
+                )?;
+                let declared = symbols
+                    .as_array()
+                    .ok_or("TSRS: missing callback parameters")?;
+                if params.len() > declared.len() {
+                    return self.project();
+                }
+                let mut inputs = Vec::with_capacity(params.len());
+                for symbol in declared.iter().take(params.len()) {
+                    // Optional/rest formals need the full existing projection:
+                    // truncation must not turn them into required plain inputs.
+                    if self.snapshot.parameter_modifiers(symbol)? != Some((false, false)) {
+                        return self.project();
+                    }
+                    inputs.push(FunctionParam {
+                        ty: self.snapshot.symbol_type(&symbol["reference"])?.project()?,
+                        optional: false,
+                    });
+                }
+                let returned = self.snapshot.query(
+                    "getReturnTypeOfSignature",
+                    json!({"objectId":signature["id"]}),
+                )?;
+                return Ok(TsType::Function {
+                    params: inputs,
+                    return_type: Box::new(self.snapshot.foreign(&returned)?.project()?),
+                });
+            }
+        }
         if let ExprKind::Object(fields) = &expr.kind
             && self.can_select_fields()
         {

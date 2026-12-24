@@ -238,26 +238,76 @@ def test_stale_return_mismatch_does_not_replace_valid_alias(lsp):
     assert actions_for(lsp, URI, diagnostic) == []
 
 
-def test_spelling_correction_is_versioned_and_rechecks(lsp):
-    source = '// keep λ😀\nlet count = 1\nlet answer = coun + 1\n'
+@pytest.mark.parametrize("typo", ["coun", "coutn"])
+def test_spelling_correction_is_versioned_and_rechecks(lsp, typo):
+    source = f'// keep λ😀\nlet count = 1\nlet answer = {typo} + 1\n'
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "is not defined" in d["message"])
     action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Replace with `count`")
     fixed = apply_action(source, URI, action)
-    assert fixed == source.replace("coun +", "count +")
+    assert fixed == source.replace(f"{typo} +", "count +")
     assert not open_doc(lsp, URI, fixed).errors
     assert actions_for(lsp, URI, diagnostic) == []
 
 
-def test_ambiguous_spelling_is_not_automated(lsp):
-    source = 'let count = 1\nlet coin = 2\nlet answer = coun\n'
+@pytest.mark.parametrize("source", [
+    'let count = 1\nlet coin = 2\nlet answer = coun\n',
+    'let count = 1\nlet couth = 2\nlet answer = coutn\n',
+])
+def test_ambiguous_spelling_is_not_automated(lsp, source):
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "is not defined" in d["message"])
     assert not any(a["title"].startswith("Replace with") for a in actions_for(lsp, URI, diagnostic))
 
 
-def test_invalid_spelling_correction_is_withheld(lsp):
-    source = 'let count = 1\nlet answer = coun("wrong")\n'
+@pytest.mark.parametrize("typo", ["coun", "coutn"])
+def test_invalid_spelling_correction_is_withheld(lsp, typo):
+    source = f'let count = 1\nlet answer = {typo}("wrong")\n'
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "is not defined" in d["message"])
     assert actions_for(lsp, URI, diagnostic) == []
+
+
+@pytest.mark.parametrize("typo", ["coun", "coutn"])
+def test_record_field_correction_applies_and_rechecks(lsp, typo):
+    source = f'// λ😀 keep\ntype Stats = {{ count: number }}\nlet stats = Stats {{ count: 1 }}\nlet answer = stats.{typo} + 1\n'
+    diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "has no field" in d["message"])
+    assert "did you mean field `count`?" in diagnostic["message"]
+    action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Replace field with `count`")
+    fixed = apply_action(source, URI, action)
+    assert fixed == source.replace(f".{typo}", ".count")
+    assert not open_doc(lsp, URI, fixed).errors
+    assert actions_for(lsp, URI, diagnostic) == []
+
+
+@pytest.mark.parametrize("source", [
+    "type Stats = { count: number, couth: number }\nlet stats = Stats { count: 1, couth: 2 }\nlet answer = stats.coutn\n",
+    "type Stats = { total: number }\ntype Other = { count: number }\nlet stats = Stats { total: 1 }\nlet answer = stats.coutn\n",
+    "type Stats = { count: number }\nlet stats = Stats { count: 1 }\nlet answer = stats.coutn(1)\n",
+])
+def test_record_field_correction_refuses_ambiguous_wrong_receiver_or_invalid_use(lsp, source):
+    diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "has no field" in d["message"])
+    assert not any(a["title"].startswith("Replace field") for a in actions_for(lsp, URI, diagnostic))
+
+
+def test_stale_record_field_correction_rechecks_receiver(lsp, tmp_path):
+    dependency = tmp_path / "stats.fl"
+    dependency.write_text("export type Stats = { count: number }\n")
+    uri = (tmp_path / "main.fl").as_uri()
+    source = 'import { Stats } from "./stats.fl"\nlet read(stats: Stats) -> number = { stats.coutn }\n'
+    diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "has no field" in d["message"])
+    dependency.write_text("export type Stats = { couth: number }\n")
+    assert actions_for(lsp, uri, diagnostic) == []
+
+
+@pytest.mark.parametrize("definition,expression", [
+    ("export function stats(): { rate: number; 'rate-2024': number } { return { rate: 1, 'rate-2024': 2 }; }", "value.rate + value.rate2024"),
+    ("export function stats(): { count: number; couth: number } { return { count: 1, couth: 2 }; }", "value.count + value.coutn"),
+])
+def test_foreign_record_keys_and_partial_projections_are_not_fixed(lsp, tmp_path, definition, expression):
+    (tmp_path / "stats.ts").write_text(definition)
+    uri = (tmp_path / "main.fl").as_uri()
+    source = f'import {{ stats }} from "./stats.ts"\nlet run() -> number = {{ let value = stats()\n{expression} }}\n'
+    diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "has no field" in d["message"])
+    assert "did you mean field" not in diagnostic["message"]
+    assert not any(a["title"].startswith("Replace field") for a in actions_for(lsp, uri, diagnostic))
 
 
 def test_redundant_try_operator_rechecks(lsp):

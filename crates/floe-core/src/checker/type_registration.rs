@@ -366,6 +366,8 @@ impl Checker {
         let info = TypeInfo {
             def: flattened_def.clone(),
             opaque: decl.opaque,
+            complete_record_fields: matches!(&decl.def, TypeDef::Record(entries)
+                if entries.iter().all(|entry| matches!(entry, RecordEntry::Field(_)))),
             type_params: decl.type_params.clone(),
         };
         self.env.define_type(&decl.name, info);

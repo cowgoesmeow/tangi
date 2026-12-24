@@ -7,6 +7,8 @@
         "bunup": "0.16.32",
         "dequal": "2.0.3",
         "esbuild": "0.28.2",
+        "fast-string-truncated-width": "3.0.3",
+        "fast-string-width": "3.0.2",
         "rolldown": "1.4.0",
         "tsdown": "0.23.9",
         "typescript": "6.0.3",

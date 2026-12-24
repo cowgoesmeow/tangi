@@ -3637,19 +3637,48 @@ impl Checker {
             );
             return Type::Error;
         }
+        let available = || {
+            format!(
+                "available fields: {}",
+                fields
+                    .iter()
+                    .map(|(name, _)| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        // Structural records can be partial projections of foreign values. Only
+        // a complete, explicitly declared Floe record establishes uniqueness.
+        let complete = matches!(obj_ty, Type::Named(name)
+        if self.env.lookup_type(name).is_some_and(|info| {
+            info.complete_record_fields && matches!(&info.def, TypeDef::Record(entries)
+                if entries.len() == fields.len()
+                    && entries.iter().all(|entry| entry.as_field().is_some_and(|declared| {
+                        fields.iter().any(|(name, _)| name == &declared.name)
+                    })))
+        }));
+        let help = match crate::suggestions::spelling(
+            field,
+            fields
+                .iter()
+                .filter(|_| complete)
+                .map(|(name, _)| name.as_str()),
+        ) {
+            crate::suggestions::Spelling::Unique(name) => {
+                format!("did you mean field `{name}`?")
+            }
+            crate::suggestions::Spelling::Ambiguous => format!(
+                "multiple similarly spelled fields exist on this receiver; choose the intended field. {}",
+                available()
+            ),
+            crate::suggestions::Spelling::Absent => available(),
+        };
         self.emit_error_with_help(
             format!("type `{obj_ty}` has no field `{field}`"),
             span,
             ErrorCode::InvalidFieldAccess,
             "unknown field",
-            format!(
-                "available fields: {}",
-                fields
-                    .iter()
-                    .map(|(n, _)| format!("`{n}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+            help,
         );
         Type::Error
     }
