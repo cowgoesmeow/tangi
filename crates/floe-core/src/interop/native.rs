@@ -298,12 +298,31 @@ impl Project {
         #[cfg(windows)]
         let root = crate::environment::absolute(&root);
         let inputs = Arc::new(inputs::Inputs::new(osvfs::fs()));
+        // The native compiler may be newer than the installed TypeScript.
+        // Having lib.es5.d.ts is not sufficient: an omitted target uses the
+        // native compiler's latest standard library (for example ES2026).
+        let default_lib = if crate::resolve::find_tsconfig_from(&root).is_some() {
+            crate::resolve::with_compiler_options(&root, |options| {
+                options
+                    .lib
+                    .is_none()
+                    .then(|| tsrs_tsoptions::get_default_lib_file_name(options))
+                    .filter(|_| !options.no_lib.is_true())
+            })?
+        } else {
+            Some("lib.es2022.full.d.ts")
+        };
         let options = SessionOptions::new(
             root.to_str().ok_or("non-UTF8 project root")?.into(),
             root.ancestors()
                 .map(|dir| dir.join("node_modules/typescript/lib"))
                 // TypeScript 7 also ships a launcher-only lib/ directory.
-                .find(|dir| inputs.file_exists(&dir.join("lib.es5.d.ts").to_string_lossy()))
+                .find(|dir| {
+                    inputs.file_exists(&dir.join("lib.es5.d.ts").to_string_lossy())
+                        && default_lib.is_none_or(|name| {
+                            inputs.file_exists(&dir.join(name).to_string_lossy())
+                        })
+                })
                 .and_then(|dir| dir.into_os_string().into_string().ok())
                 .unwrap_or_else(bundled::lib_path),
             Arc::new(bundled::wrap_fs(inputs.clone())),
@@ -774,6 +793,85 @@ mod profile;
 mod tests {
     use super::Project;
     use crate::interop::TsType;
+
+    #[test]
+    fn implicit_nodenext_libraries_preserve_primitive_properties() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("tsconfig.json"),
+            r#"{"compilerOptions":{"module":"NodeNext","moduleResolution":"NodeNext","types":[]}}"#,
+        )
+        .unwrap();
+        let mut project = Project::open(dir.path()).unwrap();
+        let file = dir.path().join("query.ts");
+        let snapshot = project
+            .snapshot(
+                &file,
+                "const size = 'hello'.length; const bad = 'hello'.missing;",
+            )
+            .unwrap();
+        let problems = snapshot.diagnostics().unwrap();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].code, 2339);
+        assert!(problems[0].message.contains("missing"), "{problems:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires the frozen workspace TypeScript 6 installation"]
+    fn implicit_libraries_survive_launcher_and_older_ancestor_typescript() {
+        let installed = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../node_modules/typescript/lib")
+            .canonicalize()
+            .expect("install the frozen workspace TypeScript");
+        let tmp = tempfile::tempdir().unwrap();
+        let ancestor = tmp.path().join("node_modules/typescript");
+        std::fs::create_dir_all(&ancestor).unwrap();
+        std::os::unix::fs::symlink(installed, ancestor.join("lib")).unwrap();
+        let root = tmp.path().join("app");
+        std::fs::create_dir_all(root.join("node_modules/typescript/lib")).unwrap();
+        std::fs::write(
+            root.join("node_modules/typescript/lib/tsc.js"),
+            "// launcher",
+        )
+        .unwrap();
+        let source = "const size = 'hello'.length; const wrong = 'hello'.missing;";
+        for options in [
+            r#""module":"NodeNext","moduleResolution":"NodeNext""#,
+            r#""module":"NodeNext","moduleResolution":"NodeNext","target":"ES2022""#,
+            r#""module":"NodeNext","moduleResolution":"NodeNext","lib":["ES2022"]"#,
+        ] {
+            std::fs::write(
+                root.join("tsconfig.json"),
+                format!(r#"{{"compilerOptions":{{"strict":true,"types":[],{options}}}}}"#),
+            )
+            .unwrap();
+            let mut project = Project::open(&root).unwrap();
+            let file = root.join("query.ts");
+            let snapshot = project.snapshot(&file, source).unwrap();
+            let problems = snapshot.diagnostics().unwrap();
+            assert_eq!(problems.len(), 1, "{options}: {problems:?}");
+            assert_eq!(problems[0].code, 2339);
+            assert!(problems[0].message.contains("missing"), "{problems:?}");
+        }
+        for option in [r#""lib":[]"#, r#""noLib":true"#] {
+            std::fs::write(
+                root.join("tsconfig.json"),
+                format!(r#"{{"compilerOptions":{{"types":[],{option}}}}}"#),
+            )
+            .unwrap();
+            let mut project = Project::open(&root).unwrap();
+            let file = root.join("query.ts");
+            let snapshot = project.snapshot(&file, source).unwrap();
+            let problems = snapshot.diagnostics().unwrap();
+            assert!(
+                problems
+                    .iter()
+                    .any(|p| p.code == 2339 && p.message.contains("length")),
+                "{option}: {problems:?}"
+            );
+        }
+    }
 
     #[test]
     fn projects_only_requested_fields_and_bounds_recursive_types() {

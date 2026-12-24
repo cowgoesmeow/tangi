@@ -692,8 +692,10 @@ impl Checker {
 
         let obj_ty = self.check_expr(object);
         // A selected foreign member belongs to this receiver occurrence only.
-        if matches!(object.kind, ExprKind::Call { .. } | ExprKind::Member { .. })
-            && !obj_ty.is_result()
+        if matches!(
+            object.kind,
+            ExprKind::Call { .. } | ExprKind::Member { .. } | ExprKind::Identifier(_)
+        ) && !obj_ty.is_result()
             && let Some(raw) = self.foreign_calls.get(&object.id).cloned()
         {
             let receiver = interop::wrap_boundary_type(&raw);
