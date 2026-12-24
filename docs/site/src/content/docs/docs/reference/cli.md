@@ -152,6 +152,9 @@ function declarations; initializer expression order and multi-declaration order 
 Mutually recursive functions, forward/self constant dependencies and top-level await initializers
 are rejected with source ranges. Direct standard-library `Math` members supported by Floe retain
 their JavaScript calls; local or ambient overrides and other global runtime APIs require review.
+Foreign or indirect initializer calls, including calls reached through local helper functions,
+require manual migration: a generated foreign-call guard could otherwise catch an exception
+that originally aborted module evaluation, even when the initializer result is private.
 
 The isolated `experiments/date-fns` fixture migrates the complete date-fns 3.6.0 `constants` public
 subpath automatically and checks the published API bidirectionally, a TypeScript consumer, every

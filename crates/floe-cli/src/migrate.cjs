@@ -401,9 +401,19 @@ try {
     const text = declaration ? variables(n, [declaration]) : statement(n);
     return [...generatedTypes.splice(0), text].join('\n\n');
   }
-  function validateInitializer(node) {
-    if (ts.isAwaitExpression(node)) fail(node, 'Top-level await initializers require manual migration to preserve suspension timing');
-    ts.forEachChild(node, validateInitializer);
+  function validateInitializer(node, seen = new Set(), topLevel = true) {
+    if (topLevel && ts.isAwaitExpression(node)) fail(node, 'Top-level await initializers require manual migration to preserve suspension timing');
+    if (ts.isCallExpression(node) && !mathAccess(node.expression)) {
+      const callee = owners.get(checker.getSymbolAtLocation(node.expression));
+      if (!callee || !ts.isFunctionDeclaration(callee) || !callee.body) {
+        fail(node, 'Module initializer calls through foreign or indirect functions require manual migration to preserve thrown exceptions and module evaluation');
+      }
+      if (!seen.has(callee)) {
+        seen.add(callee);
+        validateInitializer(callee.body, seen, false);
+      }
+    }
+    ts.forEachChild(node, child => validateInitializer(child, seen, topLevel));
   }
   for (const n of source.statements) {
     if (ts.isFunctionDeclaration(n)) continue;
