@@ -302,6 +302,7 @@ pub struct Checker {
     /// Functions not in this map require all parameters.
     fn_required_params: HashMap<String, usize>,
     imported_fn_type_params: HashMap<String, Vec<Type>>,
+    imported_const_types: HashMap<String, HashMap<String, Type>>,
     /// Maps function names to their parameter names (for validating named arguments).
     fn_param_names: HashMap<String, Vec<String>>,
     /// Maps for-block function names to all overloads: (receiver_type_name, fn_type).
@@ -343,6 +344,7 @@ pub struct Checker {
     active_type_params: HashMap<String, Type>,
     /// Stop at nominal back-edges while expanding generic record fields.
     expanding_types: Vec<String>,
+    shadowed_import_types: HashSet<String>,
     /// Shared by a root annotation and all of its generic substitutions.
     type_resolution_depth: usize,
     type_resolution_budget: Option<usize>,
@@ -588,6 +590,7 @@ impl Checker {
             ambiguous_variants: HashMap::new(),
             fn_required_params: HashMap::new(),
             imported_fn_type_params: HashMap::new(),
+            imported_const_types: HashMap::new(),
             fn_param_names: HashMap::new(),
             for_block_overloads: HashMap::new(),
             jsx_callback_hints: HashMap::new(),
@@ -598,6 +601,7 @@ impl Checker {
             missing_npm_packages: HashMap::new(),
             active_type_params: HashMap::new(),
             expanding_types: Vec::new(),
+            shadowed_import_types: HashSet::new(),
             type_resolution_depth: 0,
             type_resolution_budget: Some(4096),
             type_resolution_span: Span::new(0, 0, 0, 0),
@@ -882,7 +886,41 @@ impl Checker {
         }
         self.registering_types = false;
 
-        // Register functions from resolved imports
+        // A bare type name cannot identify a record once a different
+        // declaration with the same name replaces it in the type environment.
+        let mut seen = HashMap::new();
+        for module in self.resolved_imports.values() {
+            for decl in &module.type_decls {
+                if self.local_type_names.contains(&decl.name)
+                    || seen
+                        .insert(&decl.name, decl)
+                        .is_some_and(|other| other != decl)
+                {
+                    self.shadowed_import_types.insert(decl.name.clone());
+                }
+            }
+        }
+        if !self.shadowed_import_types.is_empty() {
+            // A unique outer name can still reach a shadowed inner record.
+            let mut parents = HashMap::<String, Vec<&String>>::new();
+            let mut dependencies = HashSet::new();
+            for decl in seen.values() {
+                crate::resolve::collect_type_decl_type_names(decl, &mut dependencies);
+                for dependency in dependencies.drain() {
+                    parents.entry(dependency).or_default().push(&decl.name);
+                }
+            }
+            let mut pending: Vec<_> = self.shadowed_import_types.iter().cloned().collect();
+            while let Some(name) = pending.pop() {
+                for parent in parents.remove(&name).unwrap_or_default() {
+                    if self.shadowed_import_types.insert(parent.clone()) {
+                        pending.push(parent.clone());
+                    }
+                }
+            }
+        }
+
+        // Register value signatures from resolved imports.
         for (source, resolved) in self
             .resolved_imports
             .iter()
@@ -900,21 +938,34 @@ impl Checker {
             }
             self.registering_types = false;
             let mut active_scope = None;
-            for func in &resolved.function_decls {
-                if let Some(origin) = resolved.function_type_scopes.get(&func.name)
+            let mut activate = |checker: &mut Self, name: &str| {
+                if let Some(origin) = resolved.value_type_scopes.get(name)
                     && active_scope != Some(origin)
                     && let Some(scope) = resolved.type_scopes.get(origin)
                 {
-                    self.registering_types = true;
+                    checker.registering_types = true;
                     for name in &scope.foreign_type_names {
-                        self.env.define(name, Type::foreign(name.clone()));
+                        checker.env.define(name, Type::foreign(name.clone()));
                     }
                     for decl in &scope.type_decls {
-                        self.register_type_decl(decl, Span::new(0, 0, 0, 0));
+                        checker.register_type_decl(decl, Span::new(0, 0, 0, 0));
                     }
-                    self.registering_types = false;
+                    checker.registering_types = false;
                     active_scope = Some(origin);
                 }
+            };
+            if !resolved.const_annotations.is_empty() {
+                let mut values = HashMap::new();
+                for name in &resolved.const_names {
+                    if let Some(annotation) = resolved.const_annotations.get(name) {
+                        activate(self, name);
+                        values.insert(name.clone(), self.resolve_type(annotation));
+                    }
+                }
+                self.imported_const_types.insert(source.clone(), values);
+            }
+            for func in &resolved.function_decls {
+                activate(self, &func.name);
                 let previous = std::mem::take(&mut self.active_type_params);
                 let mut hydrator = hydrator::Hydrator::new();
                 let type_params = func
@@ -968,6 +1019,7 @@ impl Checker {
                 );
             }
         }
+        self.shadowed_import_types.clear();
 
         // First pass: register all type declarations and traits
         self.registering_types = true;

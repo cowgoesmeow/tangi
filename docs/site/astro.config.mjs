@@ -84,6 +84,7 @@ export default defineConfig({
             { label: "Configuration", slug: "docs/reference/configuration" },
             { label: "Operators", slug: "docs/reference/operators" },
             { label: "Syntax", slug: "docs/reference/syntax" },
+            { label: "Language semantics", slug: "docs/reference/semantics" },
             { label: "Types", slug: "docs/reference/types" },
             {
               label: "Standard Library",

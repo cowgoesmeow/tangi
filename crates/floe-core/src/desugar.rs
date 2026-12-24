@@ -104,7 +104,7 @@ fn desugar_expr(expr: &mut Expr, resolution: &crate::hir::Resolution) {
         // `attach_types` reads `shadowed_keyword_exprs` by id and rewrites
         // a shadowed `Clear` back into the local binding it names, which a
         // synthetic id would throw away.
-        // Unchanged is NOT desugared — codegen detects it and omits the field
+        // Unchanged is NOT desugared — codegen omits it only for defaulted fields.
         // Ok/Err are now regular Construct expressions — codegen handles them
         // in the Construct branch (emitting `as const` for TS discriminated unions).
         _ => {}

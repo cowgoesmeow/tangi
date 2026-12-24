@@ -31,6 +31,131 @@ fn ordered_fields(fields: [&str; 3], order: [usize; 3]) -> String {
 }
 
 #[test]
+fn correctness_settable_inherited_defaults_and_required_keys() {
+    let dir = fixture(&[
+        ("dep.fl", r#"
+export type ImportedBase = { required: Settable<string>, optional: Settable<string> = Unchanged }
+export type ImportedUpdate = { ...ImportedBase, id: number }
+"#),
+        ("main.fl", r#"
+import { ImportedUpdate } from "./dep"
+type Base = { required: Settable<string>, optional: Settable<string> = Unchanged }
+type Middle = { ...Base, middle: number }
+export type Update = { ...Middle, id: number }
+typealias Alias = Update
+export let local() -> Update = {
+    Update { optional: Unchanged, required: Unchanged, middle: 2, id: 1 }
+}
+export let aliased() -> Alias = {
+    Update { optional: Unchanged, required: Unchanged, middle: 2, id: 1 }
+}
+export let imported() -> ImportedUpdate = {
+    ImportedUpdate { optional: Unchanged, required: Unchanged, id: 3 }
+}
+export let spread() -> Update = {
+    let original = Update { optional: Value("before"), required: Value("before"), middle: 2, id: 1 }
+    Update { optional: Unchanged, required: Unchanged, ..original }
+}
+"#),
+    ]);
+    compile(dir.path(), "dep.fl");
+    compile(dir.path(), "main.fl");
+    let result = run_checked(dir.path(), r#"
+import { local, aliased, imported, spread, type Update } from './main';
+const checked: Update = local();
+for (const value of [checked, aliased(), imported()]) {
+    if (Object.hasOwn(value, 'optional')) throw new Error('inherited default must omit');
+    if (!Object.hasOwn(value, 'required') || value.required !== undefined) throw new Error('inherited required key');
+}
+const copied = spread();
+if (copied.optional !== 'before') throw new Error('omitted override must preserve spread');
+if (!Object.hasOwn(copied, 'required') || copied.required !== undefined) throw new Error('required override');
+console.log('ok');
+"#);
+    assert_eq!(result.trim(), "ok");
+}
+
+#[test]
+fn correctness_settable_required_keys_survive_nested_generic_inference() {
+    let mut source = String::from(
+        "export type Slot<T> = { seed: T, value: Settable<T>, optional: Settable<T> = Unchanged }\n\
+         export type Envelope<T> = { slot: Slot<T>, history: Array<Slot<T>> }\n\
+         let identity<T>(value: T) -> T = { value }\n",
+    );
+    source.push_str(
+        "export type RequiredUpdate = { name: Settable<string> }\n\
+         export let required() -> RequiredUpdate = { RequiredUpdate { name: Unchanged } }\n\
+         export let cleared() -> RequiredUpdate = { RequiredUpdate { name: Clear } }\n\
+         export let valued() -> RequiredUpdate = { RequiredUpdate { name: Value(\"set\") } }\n",
+    );
+    let mut consumer = String::from("import * as api from './main';\n");
+    consumer.push_str(
+        "const required: api.RequiredUpdate = api.required();\n\
+         if (!Object.hasOwn(required, 'name') || required.name !== undefined) throw new Error('required key');\n\
+         if (api.cleared().name !== null || api.valued().name !== 'set') throw new Error('other states');\n",
+    );
+    for (case, (ty, seed)) in [
+        ("string", "\"text\""),
+        ("number", "7"),
+        ("Array<number>", "[1, 2]"),
+        ("Array<Array<number>>", "[[1], []]"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (permutation, order) in FIELD_ORDERS.into_iter().enumerate() {
+            let name = format!("case{case}_{permutation}");
+            let fields = ordered_fields(
+                [&format!("seed: {seed}"), "value: Unchanged", "optional: Unchanged"],
+                order,
+            );
+            source.push_str(&format!(
+                "export let {name}() -> Envelope<{ty}> = {{\n\
+                 let slot = identity(Slot {{ {fields} }})\n\
+                 Envelope {{ slot, history: [Slot {{ value: Unchanged, ..slot }}] }}\n}}\n"
+            ));
+            consumer.push_str(&format!(
+                "const {name}: api.Envelope<{ty}> = api.{name}();\n\
+                 for (const slot of [{name}.slot, ...{name}.history]) {{\n\
+                 if (!Object.hasOwn(slot, 'value') || slot.value !== undefined) throw new Error('{name}: required');\n\
+                 if (Object.hasOwn(slot, 'optional')) throw new Error('{name}: optional');\n\
+                 }}\n"
+            ));
+        }
+    }
+    consumer.push_str("console.log('ok');\n");
+    let dir = fixture(&[("main.fl", &source)]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(run_checked(dir.path(), &consumer).trim(), "ok");
+    let declarations = std::process::Command::new("node")
+        .current_dir(dir.path())
+        .arg(super::modules().join("typescript/bin/tsc"))
+        .args([
+            "--strict",
+            "--exactOptionalPropertyTypes",
+            "--declaration",
+            "--emitDeclarationOnly",
+            "--target",
+            "es2022",
+            "--module",
+            "node16",
+            "--outDir",
+            "declarations",
+            "main.ts",
+        ])
+        .output()
+        .expect("emit strict TypeScript declarations");
+    assert!(declarations.status.success(), "{declarations:?}");
+    std::fs::write(
+        dir.path().join("declaration-driver.ts"),
+        consumer.replace("'./main'", "'./declarations/main'"),
+    )
+    .expect("write declaration consumer");
+    let checked = super::typecheck(dir.path(), "declaration-driver.ts");
+    assert!(checked.status.success(), "{checked:?}");
+}
+
+#[test]
 fn correctness_generic_records_infer_nested_fields_and_preserve_defaults() {
     let source = r#"
 export type Box<T> = { value: T, extra: number = 3 }

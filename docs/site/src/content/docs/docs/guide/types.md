@@ -261,7 +261,7 @@ let patch = UpdateUser { name: Value("Ryan"), avatar: Clear }
 
 #### What it compiles to
 
-`Settable` fields have special codegen. `Unchanged` fields are **omitted entirely** from the output object:
+Defaulted `Settable` fields have special codegen. A literal `Unchanged` supplied to a field with a default is **omitted entirely** from the output object:
 
 | Floe | TypeScript output |
 |------|-------------------|
@@ -270,6 +270,8 @@ let patch = UpdateUser { name: Value("Ryan"), avatar: Clear }
 | `Unchanged` | *(key omitted)* |
 
 So `UpdateUser { name: Value("Ryan"), avatar: Clear }` compiles to `{ name: "Ryan", avatar: null }` -- no `email` key at all.
+
+A required field (without a default) keeps its key: `type RequiredUpdate = { name: Settable<string> }` and `RequiredUpdate { name: Unchanged }` emit `{ name: undefined }`. The generated TypeScript key remains required, even though its value can be `undefined`. JSON serialization omits that value, but `Object.hasOwn` still sees the key.
 
 ### The `?` Operator
 
