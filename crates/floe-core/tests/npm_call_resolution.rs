@@ -28,6 +28,62 @@ fn check(root: &std::path::Path, source: &str) -> floe_core::analyse::AnalysedMo
 }
 
 #[test]
+fn contextual_primitive_fields_use_native_member_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"module":"NodeNext","moduleResolution":"NodeNext","strict":true,"types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("sdk.d.ts"),
+        "export function transform<T>(callback: (value: string) => T): T;",
+    )
+    .unwrap();
+    let source = r#"import trusted { transform } from "./sdk"
+export let count() -> number = { transform((value) -> value.length) }
+"#;
+    let analysed = check(dir.path(), source);
+    assert!(
+        analysed.diagnostics.is_empty(),
+        "{:?}",
+        analysed.diagnostics
+    );
+    let wrong = source.replace("value.length", "value.missing");
+    let analysed = check(dir.path(), &wrong);
+    assert!(
+        analysed
+            .diagnostics
+            .iter()
+            .any(|d| d.code.as_deref() == Some("TS2339") && d.message.contains("missing")),
+        "{:?}",
+        analysed.diagnostics
+    );
+    let wrong_return = source.replace("count() -> number", "count() -> string");
+    let analysed = check(dir.path(), &wrong_return);
+    assert!(
+        analysed
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("number") && d.message.contains("string")),
+        "{:?}",
+        analysed.diagnostics
+    );
+    let ordinary = check(
+        dir.path(),
+        "export let count(value: string) -> number = { value.length }",
+    );
+    assert!(
+        ordinary
+            .diagnostics
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E021")),
+        "{:?}",
+        ordinary.diagnostics
+    );
+}
+
+#[test]
 fn contextual_callback_returns_preserve_discriminants() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
@@ -126,7 +182,7 @@ fn installed_npm_inference_and_mismatch_origins() {
         "run bun install --frozen-lockfile in experiments/tsrs-interop"
     );
     let dir = tempfile::tempdir_in(&experiment).unwrap();
-    fs::write(dir.path().join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"target":"ES2022","lib":["ES2022"],"types":[],"module":"NodeNext","moduleResolution":"NodeNext","skipLibCheck":true}}"#).unwrap();
+    fs::write(dir.path().join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"types":[],"module":"NodeNext","moduleResolution":"NodeNext","skipLibCheck":true}}"#).unwrap();
     let source = r#"import trusted { z } from "zod"
 import trusted { format, getUnixTime } from "date-fns"
 let count() = { z.string().transform((value) -> value.length).parse("hello") }
@@ -202,6 +258,7 @@ let bad() = { z.literal({ invalid: true }) }
 export let scalar() -> string = { z.literal("ready").parse("ready") }
 export let alternatives() -> string = { z.literal(["ready", "failed"]).parse("failed") }
 export let transformed() -> number = { z.number().transform((value) -> value + 1).parse(42) }
+export let count() -> number = { z.string().transform((value) -> value.length).parse("hello") }
 "#;
     let analysed = check(dir.path(), consumer);
     assert!(
