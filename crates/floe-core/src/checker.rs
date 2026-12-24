@@ -345,6 +345,7 @@ pub struct Checker {
     /// Stop at nominal back-edges while expanding generic record fields.
     expanding_types: Vec<String>,
     shadowed_import_types: HashSet<String>,
+    nominal_import_types: HashSet<String>,
     /// Shared by a root annotation and all of its generic substitutions.
     type_resolution_depth: usize,
     type_resolution_budget: Option<usize>,
@@ -602,6 +603,7 @@ impl Checker {
             active_type_params: HashMap::new(),
             expanding_types: Vec::new(),
             shadowed_import_types: HashSet::new(),
+            nominal_import_types: HashSet::new(),
             type_resolution_depth: 0,
             type_resolution_budget: Some(4096),
             type_resolution_span: Span::new(0, 0, 0, 0),
@@ -891,12 +893,26 @@ impl Checker {
         let mut seen = HashMap::new();
         for module in self.resolved_imports.values() {
             for decl in &module.type_decls {
+                let origin = module.origins.get(&decl.name).map(|(path, _)| path);
                 if self.local_type_names.contains(&decl.name)
                     || seen
-                        .insert(&decl.name, decl)
-                        .is_some_and(|other| other != decl)
+                        .insert(&decl.name, (origin, decl))
+                        .is_some_and(|(previous, other)| previous != origin || other != decl)
                 {
                     self.shadowed_import_types.insert(decl.name.clone());
+                }
+            }
+            // A barrel can carry two identical declarations in a single
+            // import. Its flat origin map has only one entry per name.
+            for scope in module.type_scopes.values() {
+                for (name, origin) in &scope.type_origins {
+                    if module
+                        .origins
+                        .get(name)
+                        .is_some_and(|(path, _)| path != origin)
+                    {
+                        self.shadowed_import_types.insert(name.clone());
+                    }
                 }
             }
         }
@@ -904,7 +920,7 @@ impl Checker {
             // A unique outer name can still reach a shadowed inner record.
             let mut parents = HashMap::<String, Vec<&String>>::new();
             let mut dependencies = HashSet::new();
-            for decl in seen.values() {
+            for (_, decl) in seen.values() {
                 crate::resolve::collect_type_decl_type_names(decl, &mut dependencies);
                 for dependency in dependencies.drain() {
                     parents.entry(dependency).or_default().push(&decl.name);
@@ -915,6 +931,33 @@ impl Checker {
                 for parent in parents.remove(&name).unwrap_or_default() {
                     if self.shadowed_import_types.insert(parent.clone()) {
                         pending.push(parent.clone());
+                    }
+                }
+            }
+        }
+
+        // An explicitly imported record must stay nominal in signatures
+        // from its producer. Only the competing declarations need expansion.
+        let mut selected = HashMap::new();
+        if !self.shadowed_import_types.is_empty() {
+            for item in &program.items {
+                let ItemKind::Import(import) = &item.kind else {
+                    continue;
+                };
+                let Some(module) = self.resolved_imports.get(&import.source) else {
+                    continue;
+                };
+                for spec in &import.specifiers {
+                    if spec.alias.is_none()
+                        && self.shadowed_import_types.contains(&spec.name)
+                        && let Some(decl) = module
+                            .type_decls
+                            .iter()
+                            .rev()
+                            .find(|decl| decl.exported && decl.name == spec.name)
+                        && let Some((origin, _)) = module.origins.get(&spec.name)
+                    {
+                        selected.insert(&spec.name, (origin.clone(), decl.clone()));
                     }
                 }
             }
@@ -943,6 +986,12 @@ impl Checker {
                     && active_scope != Some(origin)
                     && let Some(scope) = resolved.type_scopes.get(origin)
                 {
+                    checker.nominal_import_types.clear();
+                    for (&name, (producer, _)) in &selected {
+                        if scope.type_origins.get(name) == Some(producer) {
+                            checker.nominal_import_types.insert(name.clone());
+                        }
+                    }
                     checker.registering_types = true;
                     for name in &scope.foreign_type_names {
                         checker.env.define(name, Type::foreign(name.clone()));
@@ -1020,9 +1069,13 @@ impl Checker {
             }
         }
         self.shadowed_import_types.clear();
+        self.nominal_import_types.clear();
 
         // First pass: register all type declarations and traits
         self.registering_types = true;
+        for (_, decl) in selected.into_values() {
+            self.register_type_decl(&decl, Span::new(0, 0, 0, 0));
+        }
         for item in &program.items {
             match &item.kind {
                 ItemKind::TypeDecl(decl) => {

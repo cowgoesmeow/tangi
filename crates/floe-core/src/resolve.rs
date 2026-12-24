@@ -513,6 +513,7 @@ pub fn project_inputs(dir: &Path) -> Vec<PathBuf> {
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ImportTypeScope {
     pub type_decls: Vec<TypeDecl>,
+    pub type_origins: HashMap<String, PathBuf>,
     pub foreign_type_names: Vec<String>,
 }
 
@@ -980,10 +981,13 @@ fn resolve_from_source<'a>(
     // Transitive declarations are needed to expand records, but do not
     // introduce bindings into this module's exported signatures.
     let mut native_names = HashSet::new();
+    let mut type_origins = HashMap::new();
+    let mut type_sources = HashMap::new();
     for item in &program.items {
         match &item.kind {
             ItemKind::TypeDecl(decl) => {
                 native_names.insert(&decl.name);
+                type_origins.insert(decl.name.clone(), resolved_path.to_owned());
             }
             ItemKind::Import(decl) => {
                 let Some(module) = transitive.get(&decl.source) else {
@@ -994,9 +998,16 @@ fn resolve_from_source<'a>(
                     // existing opaque fallback for renamed imports rather
                     // than creating a second nominal type under the alias.
                     if spec.alias.is_none()
-                        && module.type_decls.iter().any(|ty| ty.name == spec.name)
+                        && module
+                            .type_decls
+                            .iter()
+                            .any(|ty| ty.exported && ty.name == spec.name)
                     {
                         native_names.insert(&spec.name);
+                        if let Some((origin, _)) = module.origins.get(&spec.name) {
+                            type_origins.insert(spec.name.clone(), origin.clone());
+                            type_sources.insert(&spec.name, &decl.source);
+                        }
                     }
                 }
             }
@@ -1005,6 +1016,8 @@ fn resolve_from_source<'a>(
     }
 
     // Merge in source order. The same source can occur in multiple imports.
+    let mut bound_types = Vec::new();
+    let mut bound_origins = Vec::new();
     for item in &program.items {
         let source = match &item.kind {
             ItemKind::Import(decl) => &decl.source,
@@ -1014,8 +1027,19 @@ fn resolve_from_source<'a>(
         let Some(mut resolved) = transitive.remove(source) else {
             continue;
         };
+        // Keep the actual type binding ahead of incidental dependencies,
+        // even when an unrelated imported value also uses this type name.
+        for decl in resolved.type_decls {
+            if decl.exported && type_sources.get(&decl.name) == Some(&source) {
+                if let Some(entry) = resolved.origins.remove_entry(&decl.name) {
+                    bound_origins.push(entry);
+                }
+                bound_types.push(decl);
+            } else {
+                imports.type_decls.push(decl);
+            }
+        }
         imports.origins.extend(resolved.origins);
-        imports.type_decls.append(&mut resolved.type_decls);
         imports.type_scopes.extend(resolved.type_scopes);
         imports
             .inherited_impls
@@ -1028,6 +1052,8 @@ fn resolve_from_source<'a>(
         );
         imports.trait_decls.append(&mut resolved.trait_decls);
     }
+    imports.origins.extend(bound_origins);
+    imports.type_decls.extend(bound_types);
 
     // Collect ALL type decls (exported and non-exported) to build a type map
     // for resolving spreads within this file's scope.
@@ -1212,6 +1238,7 @@ fn resolve_from_source<'a>(
             resolved_path.to_owned(),
             ImportTypeScope {
                 type_decls: imports.type_decls.clone(),
+                type_origins,
                 foreign_type_names: imports.foreign_type_names.clone(),
             },
         );
