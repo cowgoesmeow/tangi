@@ -4284,68 +4284,33 @@ pub fn simple_resolve_type_expr<T>(type_expr: &crate::parser::ast::TypeExpr<T>) 
     match &type_expr.kind {
         TypeExprKind::Named {
             name, type_args, ..
-        } => match name.as_str() {
-            type_layout::TYPE_NUMBER => Type::Number,
-            type_layout::TYPE_STRING => Type::String,
-            type_layout::TYPE_BOOLEAN => Type::Bool,
-            type_layout::TYPE_UNIT => Type::Unit,
-            type_layout::TYPE_UNDEFINED => Type::Undefined,
-            type_layout::TYPE_ARRAY => {
-                let inner = type_args
-                    .first()
+        } => {
+            let arg = |index: usize| {
+                type_args
+                    .get(index)
                     .map(simple_resolve_type_expr)
-                    .unwrap_or(Type::Unknown);
-                Type::Array(Arc::new(inner))
+                    .unwrap_or(Type::Unknown)
+            };
+            match name.as_str() {
+                type_layout::TYPE_NUMBER => Type::Number,
+                type_layout::TYPE_STRING => Type::String,
+                type_layout::TYPE_BOOLEAN => Type::Bool,
+                type_layout::TYPE_UNIT => Type::Unit,
+                type_layout::TYPE_UNDEFINED => Type::Undefined,
+                type_layout::TYPE_ARRAY => Type::Array(Arc::new(arg(0))),
+                type_layout::TYPE_MAP => Type::Map {
+                    key: Arc::new(arg(0)),
+                    value: Arc::new(arg(1)),
+                },
+                type_layout::TYPE_SET => Type::Set {
+                    element: Arc::new(arg(0)),
+                },
+                type_layout::TYPE_OPTION => Type::option_of(arg(0)),
+                type_layout::TYPE_SETTABLE => Type::Settable(Arc::new(arg(0))),
+                type_layout::TYPE_RESULT => Type::result_of(arg(0), arg(1)),
+                _ => Type::Named(name.to_string()),
             }
-            type_layout::TYPE_MAP => Type::Map {
-                key: Arc::new(
-                    type_args
-                        .first()
-                        .map(simple_resolve_type_expr)
-                        .unwrap_or(Type::Unknown),
-                ),
-                value: Arc::new(
-                    type_args
-                        .get(1)
-                        .map(simple_resolve_type_expr)
-                        .unwrap_or(Type::Unknown),
-                ),
-            },
-            type_layout::TYPE_SET => Type::Set {
-                element: Arc::new(
-                    type_args
-                        .first()
-                        .map(simple_resolve_type_expr)
-                        .unwrap_or(Type::Unknown),
-                ),
-            },
-            type_layout::TYPE_OPTION => {
-                let inner = type_args
-                    .first()
-                    .map(simple_resolve_type_expr)
-                    .unwrap_or(Type::Unknown);
-                Type::option_of(inner)
-            }
-            type_layout::TYPE_SETTABLE => {
-                let inner = type_args
-                    .first()
-                    .map(simple_resolve_type_expr)
-                    .unwrap_or(Type::Unknown);
-                Type::Settable(Arc::new(inner))
-            }
-            type_layout::TYPE_RESULT => {
-                let ok = type_args
-                    .first()
-                    .map(simple_resolve_type_expr)
-                    .unwrap_or(Type::Unknown);
-                let err = type_args
-                    .get(1)
-                    .map(simple_resolve_type_expr)
-                    .unwrap_or(Type::Unknown);
-                Type::result_of(ok, err)
-            }
-            _ => Type::Named(name.to_string()),
-        },
+        }
         TypeExprKind::Array(inner) => Type::Array(Arc::new(simple_resolve_type_expr(inner))),
         TypeExprKind::Record(fields) => {
             let field_types: Vec<_> = fields

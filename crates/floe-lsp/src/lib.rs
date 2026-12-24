@@ -405,10 +405,10 @@ struct Input {
     requests: Arc<AnalysisRequests>,
 }
 
+type AnalysisGuard = tokio::sync::OwnedMutexGuard<Option<(AmbientFingerprint, PackageCompiler)>>;
+
 impl Input {
-    async fn compiler(
-        &self,
-    ) -> Option<tokio::sync::OwnedMutexGuard<Option<(AmbientFingerprint, PackageCompiler)>>> {
+    async fn compiler(&self) -> Option<AnalysisGuard> {
         let mut cancelled = self.cancelled.subscribe();
         tokio::select! {
             biased;
@@ -990,7 +990,64 @@ impl FloeLsp {
         retired
     }
 
+    async fn run_analysis(
+        uri: &Url,
+        input: &Input,
+        cache: AnalysisGuard,
+        overlays: HashMap<Url, Arc<str>>,
+    ) -> (
+        AnalysisGuard,
+        Option<(Document, Vec<Diagnostic>)>,
+        HashMap<Url, Arc<str>>,
+    ) {
+        let worker_uri = uri.clone();
+        let source = input.source.clone();
+        let version = input.version;
+        let input_project = input.project.clone();
+        let cancellation = input.cancelled.clone();
+        let (cache, result, overlays) = tokio::task::spawn_blocking(move || {
+            let mut cache = cache;
+            let mut overlays = overlays;
+            #[cfg(test)]
+            input_project
+                .analyses
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if input_project
+                .invalidate
+                .swap(false, std::sync::atomic::Ordering::Relaxed)
+            {
+                *cache = None;
+            }
+            let result = Self::analyse_document(
+                &mut cache,
+                &overlays,
+                &worker_uri,
+                &source,
+                version,
+                || *cancellation.borrow(),
+            );
+            // Only imported overlays can affect publication validation.
+            // Release unrelated buffers before waiting for the input gate.
+            if let Some((document, _)) = &result {
+                overlays = Self::dependency_overlays(overlays, &document.dep_paths);
+            } else {
+                overlays.clear();
+            }
+            (cache, result, overlays)
+        })
+        .await
+        .expect("LSP analysis worker panicked");
+        #[cfg(test)]
+        if let Some((reached, resume)) = input.project.before_commit.lock().await.take() {
+            let _ = reached.send(());
+            let _ = resume.await;
+        }
+        (cache, result, overlays)
+    }
+
     async fn update_document(&self, uri: Url) {
+        use std::sync::atomic::Ordering::Relaxed;
+
         let Some(requests) = self
             .inputs
             .lock()
@@ -1001,10 +1058,7 @@ impl FloeLsp {
         else {
             return;
         };
-        let request = requests
-            .requested
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            + 1;
+        let request = requests.requested.fetch_add(1, Relaxed) + 1;
         loop {
             let Some(input) = self.inputs.lock().await.open.get(&uri).cloned() else {
                 return;
@@ -1015,11 +1069,7 @@ impl FloeLsp {
             let Some(cache) = input.compiler().await else {
                 return;
             };
-            if requests
-                .completed
-                .load(std::sync::atomic::Ordering::Relaxed)
-                >= request
-            {
+            if requests.completed.load(Relaxed) >= request {
                 input.project.finish_analysis(cache, false);
                 return;
             }
@@ -1041,54 +1091,11 @@ impl FloeLsp {
                 (
                     input.project.epoch(),
                     analysis,
-                    requests
-                        .requested
-                        .load(std::sync::atomic::Ordering::Relaxed),
+                    requests.requested.load(Relaxed),
                     inputs.overlays(),
                 )
             };
-            let worker_uri = uri.clone();
-            let source = input.source.clone();
-            let version = input.version;
-            let input_project = input.project.clone();
-            let cancellation = input.cancelled.clone();
-            let (cache, result, overlays) = tokio::task::spawn_blocking(move || {
-                let mut cache = cache;
-                let mut overlays = overlays;
-                #[cfg(test)]
-                input_project
-                    .analyses
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if input_project
-                    .invalidate
-                    .swap(false, std::sync::atomic::Ordering::Relaxed)
-                {
-                    *cache = None;
-                }
-                let result = Self::analyse_document(
-                    &mut cache,
-                    &overlays,
-                    &worker_uri,
-                    &source,
-                    version,
-                    || *cancellation.borrow(),
-                );
-                // Only imported overlays can affect publication validation.
-                // Release unrelated buffers before waiting for the input gate.
-                if let Some((document, _)) = &result {
-                    overlays = Self::dependency_overlays(overlays, &document.dep_paths);
-                } else {
-                    overlays.clear();
-                }
-                (cache, result, overlays)
-            })
-            .await
-            .expect("LSP analysis worker panicked");
-            #[cfg(test)]
-            if let Some((reached, resume)) = input.project.before_commit.lock().await.take() {
-                let _ = reached.send(());
-                let _ = resume.await;
-            }
+            let (cache, result, overlays) = Self::run_analysis(&uri, &input, cache, overlays).await;
             let mut inputs = self.inputs.lock().await;
             let changed = inputs
                 .in_flight
@@ -1116,9 +1123,7 @@ impl FloeLsp {
             let retired = self
                 .publish_document(&mut inputs, &uri, &input.project, document, diagnostics)
                 .await;
-            requests
-                .completed
-                .store(covered, std::sync::atomic::Ordering::Relaxed);
+            requests.completed.store(covered, Relaxed);
             drop(inputs);
             input.project.finish_analysis(cache, false);
             if let Some(retired) = retired {
