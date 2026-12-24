@@ -201,9 +201,13 @@ impl ForeignType<'_> {
                 );
             }
             _ => {
+                let display = self.snapshot.query(
+                    "typeToString",
+                    json!({"type": self.id, "flags": 0}),
+                )?;
                 return Err(format!(
-                    "unsupported foreign type (flags {}); use a typed wrapper",
-                    self.flags
+                    "unsupported TypeScript type `{}`; expose a concrete string, number, boolean, record or array from a typed TypeScript wrapper",
+                    display.as_str().unwrap_or("<unavailable>")
                 ));
             }
         };
