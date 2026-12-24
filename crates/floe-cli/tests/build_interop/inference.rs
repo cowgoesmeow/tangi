@@ -277,3 +277,224 @@ fn correctness_inferred_record_expansion_has_a_structural_budget() {
         assert_record_rejected(&program(levels, branching), "structural complexity budget");
     }
 }
+
+#[test]
+fn correctness_named_record_spreads_constrain_generic_and_concrete_fields() {
+    for (definition, source, explicit) in [
+        (
+            "type Head = { first: number }",
+            "Head { first: 1 }",
+            "second: \"wrong\"",
+        ),
+        (
+            "type Head = { second: number }",
+            "Head { second: 1 }",
+            "first: \"wrong\"",
+        ),
+        (
+            "type Head = { first: number }\ntypealias Alias = Head",
+            "makeHead()",
+            "second: \"wrong\"",
+        ),
+    ] {
+        let helper = if source == "makeHead()" {
+            "let makeHead() -> Alias = { Head { first: 1 } }"
+        } else {
+            ""
+        };
+        assert_record_rejected(
+            &format!(
+                r#"
+{definition}
+type Pair<T> = {{ first: T, second: T }}
+{helper}
+export let bad() -> number = {{
+    let head = {source}
+    let pair = Pair {{ {explicit}, ..head }}
+    0
+}}
+"#
+            ),
+            "field `",
+        );
+    }
+    for field_type in ["unknown", "Array<unknown>", "Array<Array<unknown>>"] {
+        let value = match field_type {
+            "unknown" => "1",
+            "Array<unknown>" => "[1]",
+            _ => "[[1]]",
+        };
+        let expected = field_type.replace("unknown", "number");
+        assert_record_rejected(
+            &format!(
+                r#"
+type Head = {{ first: {field_type} }}
+type Pair = {{ first: {expected}, second: number }}
+export let bad(x: {field_type}) -> number = {{
+    let head = Head {{ first: x }}
+    let pair = Pair {{ second: 1, ..head }}
+    0
+}}
+"#
+            ),
+            "from spread",
+        );
+        // The literal is deliberately stored behind the declared unknown
+        // contract; a spread cannot silently narrow that contract either.
+        assert_record_rejected(
+            &format!(
+                r#"
+type Head = {{ first: {field_type} }}
+type Pair<T> = {{ first: T, second: T }}
+export let bad(x: {field_type}) -> number = {{
+    let head = Head {{ first: x }}
+    let pair = Pair {{ second: {value}, ..head }}
+    0
+}}
+"#
+            ),
+            "field `",
+        );
+    }
+    let source = r#"
+type Head = { first: number }
+typealias Alias = Head
+type Pair<T> = { first: T, second: T }
+let head() -> Alias = { Head { first: 20 } }
+export let run() -> number = {
+    let original = head()
+    let pair = Pair { second: 22, ..original }
+    let updated = Pair { first: 1, ..pair }
+    pair.first + pair.second + updated.first
+}
+"#;
+    let dir = fixture(&[("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    assert_eq!(
+        run_checked(
+            dir.path(),
+            "import {run} from './main'; console.log(run());"
+        )
+        .trim(),
+        "43"
+    );
+}
+
+#[test]
+fn correctness_genuine_unknown_record_inputs_cannot_be_narrowed_by_other_fields() {
+    for (parameter, first, second) in [
+        ("unknown", "x", "1"),
+        ("Array<unknown>", "x", "[1]"),
+        ("Array<Array<unknown>>", "x", "[[1]]"),
+        ("(unknown, number)", "x", "(1, 2)"),
+        ("Result<unknown, string>", "x", "Ok(1)"),
+        ("Array<Result<unknown, string>>", "x", "[Ok(1)]"),
+        ("Settable<unknown>", "x", "Value(1)"),
+        ("unknown", "[x]", "[1]"),
+        ("unknown", "[[x]]", "[[1]]"),
+        ("unknown", "[[], [x]]", "[[1]]"),
+        ("unknown", "{ values: [x] }", "{ values: [1] }"),
+        ("unknown", "(x, 1)", "(1, 2)"),
+        ("unknown", "[1, \"wrong\"]", "[1]"),
+        ("unknown", "[x, 1]", "[1]"),
+    ] {
+        for fields in [
+            format!("first: {first}, second: {second}"),
+            format!("second: {second}, first: {first}"),
+        ] {
+            assert_record_rejected(
+                &format!(
+                    "type Pair<T> = {{ first: T, second: T }}\n\
+                 export let bad(x: {parameter}) -> number = {{ let pair = Pair {{ {fields} }}\n0 }}"
+                ),
+                "field `",
+            );
+        }
+    }
+    for parameters in [
+        "x: U, y: unknown",
+        "x: Array<U>, y: Array<unknown>",
+        "x: (U, number), y: (unknown, number)",
+    ] {
+        for fields in ["first: x, second: y", "second: y, first: x"] {
+            assert_record_rejected(
+                &format!(
+                    "type Pair<T> = {{ first: T, second: T }}\n\
+                 export let bad<U>({parameters}) -> number = {{ let pair = Pair {{ {fields} }}\n0 }}"
+                ),
+                "field `",
+            );
+        }
+    }
+    for (parameter, value, field) in [
+        ("unknown", "x", "number"),
+        ("Array<unknown>", "x", "Array<number>"),
+        ("unknown", "[x]", "Array<number>"),
+        ("unknown", "{ values: [x] }", "Row"),
+    ] {
+        assert_record_rejected(
+            &format!(
+                "typealias Row = {{ values: Array<number> }}\n\
+             type Target = {{ value: {field} }}\n\
+             export let bad(x: {parameter}) -> number = {{ let target = Target {{ value: {value} }}\n0 }}"
+            ),
+            "field `",
+        );
+    }
+}
+
+#[test]
+fn correctness_literal_absence_is_safe_without_narrowing_unknown_contracts() {
+    let source = r#"
+typealias Row = { values: Array<number> }
+export type Data = {
+    values: Array<Array<number>>,
+    maybe: Option<number>,
+    status: Result<number, string>,
+    pair: (Array<number>, Option<string>),
+    row: Row,
+    update: Settable<string> = Unchanged,
+}
+export type Pair<T> = { first: T, second: T }
+export let run() -> Data = {
+    Data {
+        values: [[], [1]],
+        maybe: None,
+        status: Ok(2),
+        update: Unchanged,
+        pair: ([], None),
+        row: { values: [] },
+    }
+}
+export let retain(x: unknown) -> Pair<unknown> = {
+    Pair { first: x, second: x }
+}
+export let arrays(x: unknown) -> Pair<Array<unknown>> = {
+    Pair { first: [x], second: [x] }
+}
+export let annotated() -> Row = {
+    let values: Array<number> = []
+    { values }
+}
+"#;
+    let dir = fixture(&[("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import {run, retain, arrays, annotated, type Data, type Pair} from './main';
+const value: Data = run();
+const update: string|null|undefined = value.update;
+const unknown: Pair<unknown> = retain('text');
+const nested: Pair<readonly unknown[]> = arrays('text');
+console.log(JSON.stringify([
+    value.values, value.maybe, value.status, value.pair, value.row, update,
+    unknown.first, nested.second, annotated().values,
+]));
+"#,
+    );
+    assert_eq!(
+        result.trim(),
+        r#"[[[],[1]],null,{"ok":true,"value":2},[[],null],{"values":[]},null,"text",["text"],[]]"#
+    );
+}

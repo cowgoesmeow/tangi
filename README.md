@@ -98,6 +98,14 @@ must be rejected without publishing output; equivalent strict TS programs must
 also fail. Focused regressions cover mixed runtime branches and strict consumers.
 This is not exhaustive fuzzing and does not cover pipes or npm interop.
 
+Record regressions distinguish literal absence (`[]`, `None`) from genuine
+`unknown` inputs, including nested containers and named spreads. Unknown data
+must be validated before it can fill concrete fields; another field cannot prove
+its type. For aliased empty arrays, annotate the intended element type, for
+example `let values: Array<number> = []`, rather than asking construction to
+assume an `Array<unknown>` contains numbers. Records that preserve `unknown`
+without narrowing it remain valid.
+
 Replay or explore one deterministic unsigned 64-bit seed:
 
 ```sh

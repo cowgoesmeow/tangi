@@ -232,7 +232,12 @@ impl Checker {
 
     /// Check if an actual record is compatible with an expected record.
     /// Fields with Settable or Option types can be omitted (default to Unchanged/None).
-    fn records_compatible(&self, expected: &[(String, Type)], actual: &[(String, Type)]) -> bool {
+    fn records_compatible(
+        &self,
+        expected: &[(String, Type)],
+        actual: &[(String, Type)],
+        unknown_is_absence: bool,
+    ) -> bool {
         // Empty expected record (from unresolved generics in npm types) accepts any record
         if expected.is_empty() && !actual.is_empty() {
             return true;
@@ -240,11 +245,11 @@ impl Checker {
         // Every expected field must either match an actual field or be omittable
         expected.iter().all(|(name, ty)| {
             if let Some((_, act_ty)) = actual.iter().find(|(n, _)| n == name) {
-                if self.types_compatible(ty, act_ty) {
+                if self.types_compatible_inner(ty, act_ty, unknown_is_absence) {
                     true
                 } else if let Type::Settable(inner) = ty {
                     // Settable<T> accepts T directly (user provides value, not Settable wrapper)
-                    self.types_compatible(inner, act_ty)
+                    self.types_compatible_inner(inner, act_ty, unknown_is_absence)
                 } else {
                     false
                 }
@@ -263,9 +268,42 @@ impl Checker {
         })
     }
 
+    pub(crate) fn types_compatible(&self, expected: &Type, actual: &Type) -> bool {
+        self.types_compatible_inner(expected, actual, true)
+    }
+
+    /// Record inputs must prove that unknown payloads fit the final solution.
+    /// Literal absence is represented separately by the record input checker.
+    pub(super) fn record_types_compatible(&self, expected: &Type, actual: &Type) -> bool {
+        self.types_compatible_inner(expected, actual, false)
+    }
+
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::cognitive_complexity)]
-    pub(crate) fn types_compatible(&self, expected: &Type, actual: &Type) -> bool {
+    fn types_compatible_inner(
+        &self,
+        expected: &Type,
+        actual: &Type,
+        unknown_is_absence: bool,
+    ) -> bool {
+        if !unknown_is_absence {
+            use super::type_var::{self, TypeVar};
+            if let Type::Var(var) = expected
+                && let TypeVar::Link { type_ } = type_var::snapshot(var)
+            {
+                return self.types_compatible_inner(&type_, actual, false);
+            }
+            if let Type::Var(var) = actual
+                && let TypeVar::Link { type_ } = type_var::snapshot(var)
+            {
+                return self.types_compatible_inner(expected, &type_, false);
+            }
+            // A rigid caller generic is not evidence that an unknown input
+            // has that type. Keep unknown widening only for an unknown target.
+            if matches!(actual, Type::Unknown) && !matches!(expected, Type::Unknown | Type::Error) {
+                return false;
+            }
+        }
         // Error in either position: suppress cascading errors by accepting any type
         if matches!(expected, Type::Error) || matches!(actual, Type::Error) {
             return true;
@@ -293,10 +331,10 @@ impl Checker {
         // comparison. Nominal types (record defs, tagged unions, newtypes,
         // opaque) stay nominal — only `TypeDef::Alias` unfolds.
         if let Some(unfolded) = self.unfold_structural_alias(expected) {
-            return self.types_compatible(&unfolded, actual);
+            return self.types_compatible_inner(&unfolded, actual, unknown_is_absence);
         }
         if let Some(unfolded) = self.unfold_structural_alias(actual) {
-            return self.types_compatible(expected, &unfolded);
+            return self.types_compatible_inner(expected, &unfolded, unknown_is_absence);
         }
 
         // Result<T, E> is never compatible with a non-Result expected type.
@@ -383,7 +421,7 @@ impl Checker {
                 _ => None,
             };
             if let Some(underlying) = underlying
-                && self.types_compatible(&underlying, actual)
+                && self.types_compatible_inner(&underlying, actual, unknown_is_absence)
             {
                 return true;
             }
@@ -398,13 +436,15 @@ impl Checker {
         if let Some(Type::Record(ref act_fields)) = actual_concrete
             && let Type::Record(exp_fields) = expected
         {
-            return self.records_compatible(exp_fields, act_fields);
+            return self.records_compatible(exp_fields, act_fields, unknown_is_absence);
         }
 
         // TsUnion as actual: every member must be compatible with expected.
         // Pulled out as an early exit so the match below doesn't need to repeat this in every arm.
         if let Type::TsUnion(members) = actual {
-            return members.iter().all(|m| self.types_compatible(expected, m));
+            return members
+                .iter()
+                .all(|m| self.types_compatible_inner(expected, m, unknown_is_absence));
         }
 
         // Match on `expected` explicitly so that adding a new Type variant causes a compile
@@ -434,57 +474,80 @@ impl Checker {
                     return false; // already enforced by the early guard above
                 }
                 let ok_compat = match (expected.result_ok(), actual.result_ok()) {
-                    (Some(e), Some(a)) => self.types_compatible(e, a),
+                    (Some(e), Some(a)) => self.types_compatible_inner(e, a, unknown_is_absence),
                     _ => true,
                 };
                 let err_compat = match (expected.result_err(), actual.result_err()) {
-                    (Some(e), Some(a)) => self.types_compatible(e, a),
+                    (Some(e), Some(a)) => self.types_compatible_inner(e, a, unknown_is_absence),
                     _ => true,
                 };
                 ok_compat && err_compat
             }
             Type::Union { .. } if expected.is_option() && actual.is_option() => {
                 // None (Option<Unknown>) is compatible with any Option<T>
-                if matches!(actual.option_inner(), Some(Type::Unknown)) {
+                if unknown_is_absence && matches!(actual.option_inner(), Some(Type::Unknown)) {
                     return true;
                 }
                 match (expected.option_inner(), actual.option_inner()) {
-                    (Some(e), Some(a)) => self.types_compatible(e, a),
+                    (Some(e), Some(a)) => self.types_compatible_inner(e, a, unknown_is_absence),
                     _ => true,
                 }
             }
-            Type::Union { name: exp_name, .. } => match actual {
+            Type::Union {
+                name: exp_name,
+                variants: expected_variants,
+            } => match actual {
+                Type::Union { name, variants } if !unknown_is_absence => {
+                    name == exp_name
+                        && expected_variants.len() == variants.len()
+                        && expected_variants.iter().all(|(name, fields)| {
+                            variants
+                                .iter()
+                                .find(|(actual, _)| actual == name)
+                                .is_some_and(|(_, actual)| {
+                                    fields.len() == actual.len()
+                                        && fields.iter().zip(actual).all(|(expected, actual)| {
+                                            self.types_compatible_inner(expected, actual, false)
+                                        })
+                                })
+                        })
+                }
                 Type::Named(n) | Type::Union { name: n, .. } => n == exp_name,
                 _ => false,
             },
 
-            Type::Promise(a) => matches!(actual, Type::Promise(b) if self.types_compatible(a, b)),
+            Type::Promise(a) => {
+                matches!(actual, Type::Promise(b) if self.types_compatible_inner(a, b, unknown_is_absence))
+            }
 
             Type::Settable(a) => match actual {
                 // Clear/Unchanged (Settable<Unknown>) is compatible with any Settable<T>
-                Type::Settable(b) if matches!(**b, Type::Unknown) => true,
-                Type::Settable(b) => self.types_compatible(a, b),
+                Type::Settable(b) if unknown_is_absence && matches!(**b, Type::Unknown) => true,
+                Type::Settable(b) => self.types_compatible_inner(a, b, unknown_is_absence),
                 _ => false,
             },
 
             Type::Array(a) => match actual {
                 // Empty array [] (Array<Unknown>) is compatible with any Array<T>
-                Type::Array(b) if matches!(**b, Type::Unknown) => true,
-                Type::Array(b) => self.types_compatible(a, b),
+                Type::Array(b) if unknown_is_absence && matches!(**b, Type::Unknown) => true,
+                Type::Array(b) => self.types_compatible_inner(a, b, unknown_is_absence),
                 _ => false,
             },
 
             Type::Map { key: k1, value: v1 } | Type::RecordMap { key: k1, value: v1 } => {
                 match actual {
                     Type::Map { key: k2, value: v2 } | Type::RecordMap { key: k2, value: v2 } => {
-                        self.types_compatible(k1, k2) && self.types_compatible(v1, v2)
+                        self.types_compatible_inner(k1, k2, unknown_is_absence)
+                            && self.types_compatible_inner(v1, v2, unknown_is_absence)
                     }
                     _ => false,
                 }
             }
 
             Type::Set { element: e1 } => match actual {
-                Type::Set { element: e2 } => self.types_compatible(e1, e2),
+                Type::Set { element: e2 } => {
+                    self.types_compatible_inner(e1, e2, unknown_is_absence)
+                }
                 _ => false,
             },
 
@@ -493,7 +556,7 @@ impl Checker {
                     a.len() == b.len()
                         && a.iter()
                             .zip(b.iter())
-                            .all(|(x, y)| self.types_compatible(x, y))
+                            .all(|(x, y)| self.types_compatible_inner(x, y, unknown_is_absence))
                 }
                 _ => false,
             },
@@ -512,8 +575,8 @@ impl Checker {
                         && p1
                             .iter()
                             .zip(p2.iter())
-                            .all(|(x, y)| self.types_compatible(x, y))
-                        && self.types_compatible(r1, r2)
+                            .all(|(x, y)| self.types_compatible_inner(x, y, unknown_is_absence))
+                        && self.types_compatible_inner(r1, r2, unknown_is_absence)
                 }
                 _ => false,
             },
@@ -521,14 +584,20 @@ impl Checker {
             // TsUnion as expected: actual must match at least one member.
             // TsUnion as actual is handled by the early exit above.
             Type::TsUnion(exp_members) => match actual {
-                Type::TsUnion(act_members) => act_members
+                Type::TsUnion(act_members) => act_members.iter().all(|a| {
+                    exp_members
+                        .iter()
+                        .any(|e| self.types_compatible_inner(e, a, unknown_is_absence))
+                }),
+                _ => exp_members
                     .iter()
-                    .all(|a| exp_members.iter().any(|e| self.types_compatible(e, a))),
-                _ => exp_members.iter().any(|m| self.types_compatible(m, actual)),
+                    .any(|m| self.types_compatible_inner(m, actual, unknown_is_absence)),
             },
 
             Type::Record(fields_a) => match actual {
-                Type::Record(fields_b) => self.records_compatible(fields_a, fields_b),
+                Type::Record(fields_b) => {
+                    self.records_compatible(fields_a, fields_b, unknown_is_absence)
+                }
                 _ => false,
             },
 

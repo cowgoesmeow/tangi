@@ -7,11 +7,11 @@ use super::{
 };
 use crate::type_layout;
 
-struct RecordFieldInput {
+struct RecordFieldInput<'a> {
     name: String,
     ty: Type,
     span: Span,
-    expr: Option<ExprId>,
+    expr: Option<&'a Expr>,
 }
 
 pub(super) fn is_hole(arg: &Arg) -> bool {
@@ -1848,7 +1848,7 @@ impl Checker {
         &mut self,
         fields: &[(String, Type)],
         params: &[String],
-        inputs: &[RecordFieldInput],
+        inputs: &[RecordFieldInput<'_>],
         span: Span,
     ) -> Option<Type> {
         use super::{type_resolve, type_var};
@@ -1927,16 +1927,14 @@ impl Checker {
                 .iter()
                 .find(|(name, _)| name == &input.name)
                 .expect("known constructor field");
-            if let Some(id) = input.expr
-                && input.ty.is_option()
-                && matches!(input.ty.option_inner(), Some(Type::Unknown))
+            let actual = self.record_input_validation_type(input.expr, &input.ty);
+            if let Some(expr) = input.expr
+                && matches!(actual.option_inner(), Some(Type::Never))
                 && expected.is_option()
             {
-                self.expr_types.insert(id, Arc::new(expected.clone()));
+                self.expr_types.insert(expr.id, Arc::new(expected.clone()));
             }
-            if conflicts[index]
-                || (!self.types_compatible(expected, &input.ty) && !input.ty.is_undetermined())
-            {
+            if conflicts[index] || !self.record_types_compatible(expected, &actual) {
                 let origin = if input.expr.is_none() {
                     " from spread"
                 } else {
@@ -1954,6 +1952,129 @@ impl Checker {
             }
         }
         (!params.is_empty()).then(|| Type::Record(resolved_fields.into_owned()))
+    }
+
+    /// Only literal syntax proves that an unknown payload is absent. Do not
+    /// infer that an arbitrary `Array<unknown>` variable is an empty array.
+    /// These bottom types are local validation evidence, not inferred exports.
+    fn record_input_validation_type<'a>(
+        &self,
+        expression: Option<&Expr>,
+        ty: &'a Type,
+    ) -> std::borrow::Cow<'a, Type> {
+        use super::type_var;
+        use crate::hir::Constructor;
+
+        let Some(expression) = expression else {
+            return std::borrow::Cow::Borrowed(ty);
+        };
+        if !type_var::any_nested(ty, &|ty| matches!(ty, Type::Unknown)) {
+            return std::borrow::Cow::Borrowed(ty);
+        }
+        let constructor = self
+            .expr_types
+            .resolution()
+            .constructors
+            .get(&expression.id);
+        if constructor == Some(&Constructor::None) && ty.is_option() {
+            return std::borrow::Cow::Owned(Type::option_of(Type::Never));
+        }
+        if let ExprKind::Construct { args, .. } = &expression.kind
+            && let Some(value) = args.iter().find_map(|arg| match arg {
+                Arg::Positional(value) => Some(value),
+                Arg::Named { .. } => None,
+            })
+        {
+            let payload = match constructor {
+                Some(Constructor::Some) => ty.option_inner(),
+                Some(Constructor::Ok) => ty.result_ok(),
+                Some(Constructor::Err) => ty.result_err(),
+                _ => None,
+            };
+            if let Some(payload) = payload {
+                let payload = self
+                    .record_input_validation_type(Some(value), payload)
+                    .into_owned();
+                return std::borrow::Cow::Owned(match constructor {
+                    Some(Constructor::Some) => Type::option_of(payload),
+                    Some(Constructor::Ok) => Type::result_of(payload, Type::Never),
+                    Some(Constructor::Err) => Type::result_of(Type::Never, payload),
+                    _ => unreachable!("checked builtin constructor"),
+                });
+            }
+        }
+        let normalized = match (&expression.kind, ty) {
+            (ExprKind::Grouped(inner), _) => {
+                return self.record_input_validation_type(Some(inner), ty);
+            }
+            (ExprKind::Array(elements), Type::Array(_)) => {
+                let element = if elements.is_empty() {
+                    Type::Never
+                } else if elements.len() == 1 {
+                    let element = &elements[0];
+                    let ty = self
+                        .expr_types
+                        .get(&element.id)
+                        .expect("checked array element");
+                    self.record_input_validation_type(Some(element), ty)
+                        .into_owned()
+                } else {
+                    // Preserve every possible element, including genuine
+                    // unknowns and heterogeneous literals hidden by Array<?>.
+                    Type::TsUnion(
+                        elements
+                            .iter()
+                            .map(|element| {
+                                let ty = self
+                                    .expr_types
+                                    .get(&element.id)
+                                    .expect("checked array element");
+                                self.record_input_validation_type(Some(element), ty)
+                                    .into_owned()
+                            })
+                            .collect(),
+                    )
+                };
+                Type::Array(Arc::new(element))
+            }
+            (ExprKind::Tuple(elements), Type::Tuple(types)) => Type::Tuple(
+                elements
+                    .iter()
+                    .zip(types)
+                    .map(|(element, ty)| {
+                        self.record_input_validation_type(Some(element), ty)
+                            .into_owned()
+                    })
+                    .collect(),
+            ),
+            (ExprKind::Object(elements), Type::Record(fields)) => Type::Record(
+                fields
+                    .iter()
+                    .map(|(name, ty)| {
+                        let expression = elements
+                            .iter()
+                            .find(|(field, _)| field == name)
+                            .map(|(_, value)| value);
+                        (
+                            name.clone(),
+                            self.record_input_validation_type(expression, ty)
+                                .into_owned(),
+                        )
+                    })
+                    .collect(),
+            ),
+            (ExprKind::Value(value), Type::Settable(inner)) => Type::Settable(Arc::new(
+                self.record_input_validation_type(Some(value), inner)
+                    .into_owned(),
+            )),
+            (ExprKind::Clear | ExprKind::Unchanged, Type::Settable(_))
+                if !self.shadowed_keyword_exprs.contains_key(&expression.id) =>
+            {
+                Type::Settable(Arc::new(Type::Never))
+            }
+            _ => return std::borrow::Cow::Borrowed(ty),
+        };
+        std::borrow::Cow::Owned(normalized)
     }
 
     fn fresh_record_evidence(&mut self, ty: &Type) -> Type {
@@ -2245,6 +2366,11 @@ impl Checker {
 
         if let Some(spread_expr) = spread {
             let spread_type = self.check_expr(spread_expr);
+            let spread_type = if matches!(spread_type, Type::Named(_)) {
+                self.resolve_type_to_concrete(&spread_type)
+            } else {
+                spread_type
+            };
 
             // Reject Result spreads — the Result must be unwrapped first (match or `?`)
             if spread_type.is_result() {
@@ -2343,7 +2469,7 @@ impl Checker {
                             name: label.clone(),
                             ty: arg_ty,
                             span: e.span,
-                            expr: Some(e.id),
+                            expr: Some(e),
                         });
                     }
                 }
