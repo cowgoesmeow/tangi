@@ -197,6 +197,21 @@ pub fn suggest(source: &str, span: Span, message: &str, imports: &[String]) -> O
                 .strip_suffix("`?")
         });
         if let Some(name) = name {
+            // Foreign keys are arbitrary strings. A spelling replacement must
+            // remain one member token, never turn access into an expression.
+            let mut lexer = crate::lexer::Lexer::new(name);
+            let token = lexer.next_token_with_trivia();
+            if !matches!(&token.kind, crate::lexer::token::TokenKind::Identifier(value) if value == name)
+                || !name.bytes().enumerate().all(|(index, byte)| {
+                    byte.is_ascii_alphabetic()
+                        || byte == b'_'
+                        || byte == b'$'
+                        || (index > 0 && byte.is_ascii_digit())
+                })
+                || lexer.next_token_with_trivia().kind != crate::lexer::token::TokenKind::Eof
+            {
+                return None;
+            }
             Some((
                 format!("Replace field with `{name}`"),
                 span.end - field.len(),
@@ -383,6 +398,18 @@ mod tests {
         );
         assert!(apply("// λ\ncount!", std::slice::from_ref(&edit)).is_none());
         assert!(apply(source, &[edit.clone(), edit]).is_none());
+    }
+
+    #[test]
+    fn field_replacements_cannot_change_expression_structure() {
+        let source = "stats.rate2024";
+        let span = Span::new(0, source.len(), 1, 1);
+        for field in ["rate-2024", "rate 2024", "123", "return", "@", "rate/*x*/"] {
+            let message = format!(
+                "type `Stats` has no field `rate2024`\nhelp: did you mean field `{field}`?"
+            );
+            assert!(suggest(source, span, &message, &[]).is_none());
+        }
     }
 
     #[test]

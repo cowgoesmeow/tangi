@@ -308,9 +308,11 @@ rejects the whole plan before any writes. Comments and unrelated text are
 preserved. Changed snapshots, nonregular files and multiply linked files are
 refused. Fix cannot be combined with watch; unresolved errors still fail.
 
-Record field alternatives come only from the receiver's resolved fields, not
-unrelated records or local bindings; a correction that makes a call or annotation
-invalid is withheld.
+Record field alternatives require a complete, explicitly declared Floe record
+without spreads. Structural and foreign projections may omit competing fields,
+so they receive guidance rather than automatic replacements. Replacements must
+be single ASCII identifier tokens; arbitrary foreign keys are never inserted as
+member expressions. A correction that makes a call or annotation invalid is withheld.
 
 Missing match diagnostics list the uncovered cases: supply a result for each
 branch. Return mismatches show actual and expected types: fix the returned

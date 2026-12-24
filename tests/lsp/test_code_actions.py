@@ -297,6 +297,19 @@ def test_stale_record_field_correction_rechecks_receiver(lsp, tmp_path):
     assert actions_for(lsp, uri, diagnostic) == []
 
 
+@pytest.mark.parametrize("definition,expression", [
+    ("export function stats(): { rate: number; 'rate-2024': number } { return { rate: 1, 'rate-2024': 2 }; }", "value.rate + value.rate2024"),
+    ("export function stats(): { count: number; couth: number } { return { count: 1, couth: 2 }; }", "value.count + value.coutn"),
+])
+def test_foreign_record_keys_and_partial_projections_are_not_fixed(lsp, tmp_path, definition, expression):
+    (tmp_path / "stats.ts").write_text(definition)
+    uri = (tmp_path / "main.fl").as_uri()
+    source = f'import {{ stats }} from "./stats.ts"\nlet run() -> number = {{ let value = stats()\n{expression} }}\n'
+    diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "has no field" in d["message"])
+    assert "did you mean field" not in diagnostic["message"]
+    assert not any(a["title"].startswith("Replace field") for a in actions_for(lsp, uri, diagnostic))
+
+
 def test_redundant_try_operator_rechecks(lsp):
     source = 'let count() -> Option<number> = { Some(1?) }\n'
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "can only be used on" in d["message"])

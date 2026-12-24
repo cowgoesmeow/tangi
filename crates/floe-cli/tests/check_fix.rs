@@ -400,3 +400,36 @@ fn valid_option_propagation_is_not_removed_after_dependency_changes() {
     );
     assert_eq!(std::fs::read_to_string(path).unwrap(), source);
 }
+
+#[test]
+fn foreign_record_keys_and_partial_projections_are_not_fixed() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("main.fl");
+    for (definition, source) in [
+        (
+            "export function stats(): { rate: number; 'rate-2024': number } { return { rate: 1, 'rate-2024': 2 }; }\n",
+            "import { stats } from \"./stats.ts\"\nlet run() -> number = { let value = stats()\nvalue.rate + value.rate2024 }\n",
+        ),
+        (
+            "export function stats(): { count: number; couth: number } { return { count: 1, couth: 2 }; }\n",
+            "import { stats } from \"./stats.ts\"\nlet run() -> number = { let value = stats()\nvalue.count + value.coutn }\n",
+        ),
+    ] {
+        std::fs::write(root.path().join("stats.ts"), definition).unwrap();
+        std::fs::write(&path, source).unwrap();
+        for args in [
+            &["main.fl", "--fix", "--dry-run"][..],
+            &["main.fl", "--fix"][..],
+        ] {
+            let output = check(root.path(), args);
+            assert!(!output.status.success());
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("has no field"),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(!String::from_utf8_lossy(&output.stdout).contains("Replace field"));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+        }
+    }
+}
