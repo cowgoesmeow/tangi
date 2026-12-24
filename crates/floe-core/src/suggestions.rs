@@ -26,12 +26,9 @@ pub enum Spelling {
 
 /// Require a single-character edit or adjacent transposition; never rank ties.
 pub fn spelling<'a>(name: &str, names: impl Iterator<Item = &'a str>) -> Spelling {
-    if name.chars().count() < 3 {
-        return Spelling::Absent;
-    }
     let mut candidate = None;
     for other in names {
-        if one_edit(name, other) {
+        if spelling_candidate(name, other) {
             if candidate
                 .as_deref()
                 .is_some_and(|previous| previous != other)
@@ -42,6 +39,11 @@ pub fn spelling<'a>(name: &str, names: impl Iterator<Item = &'a str>) -> Spellin
         }
     }
     candidate.map_or(Spelling::Absent, Spelling::Unique)
+}
+
+/// Check one candidate without allocating a correction or deciding a tie.
+pub(crate) fn spelling_candidate(name: &str, other: &str) -> bool {
+    name.chars().nth(2).is_some() && one_edit(name, other)
 }
 
 fn one_edit(a: &str, b: &str) -> bool {
@@ -230,6 +232,14 @@ pub fn suggest(source: &str, span: Span, message: &str, imports: &[String]) -> O
                 "{headline}. Correct the returned value or deliberately change the API annotation; neither choice is automatic."
             ),
         ))
+    } else if headline.starts_with("missing required argument `")
+        || (headline.starts_with('`') && headline.contains(" expects ") && headline.contains("argument"))
+        || headline.starts_with("unknown argument `")
+    {
+        Some(manual(
+            "Reconcile call arguments",
+            &format!("{message}\nChoose the intended parameter labels and values explicitly; adding values or removing arguments can change behavior and is not automatic."),
+        ))
     } else if (headline.contains("`?`") || headline.contains("expected"))
         && (headline.contains("Option") || headline.contains("Result"))
     {
@@ -313,6 +323,14 @@ pub fn apply(source: &str, edits: &[Edit]) -> Option<String> {
     }
     result.push_str(source.get(previous..)?);
     Some(result)
+}
+
+pub fn arity_help(expected: usize, supplied: usize) -> String {
+    if supplied < expected {
+        format!("provide {} more required argument(s) in declaration order; choose values of the declared parameter types", expected - supplied)
+    } else {
+        format!("remove {} extra argument(s), or call a function whose signature accepts them; preserve any intended side effects explicitly", supplied - expected)
+    }
 }
 
 /// Explain both alternatives without silently changing a function's contract.
@@ -428,6 +446,15 @@ mod tests {
             "`?` cannot propagate `Option<number>` from a function returning `Result<number, string>`",
         ] {
             assert!(suggest("x", span, message, &[]).unwrap().edit.is_none());
+        }
+        for message in [
+            "missing required argument `count` in call to `scale`",
+            "`scale` expects at most 1 argument, found 2",
+            "unknown argument `coutn` in call to `scale`",
+        ] {
+            let suggestion = suggest("x", span, message, &[]).unwrap();
+            assert!(suggestion.edit.is_none());
+            assert!(suggestion.reason.unwrap().contains("not automatic"));
         }
     }
 }
