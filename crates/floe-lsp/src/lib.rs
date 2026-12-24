@@ -904,12 +904,41 @@ impl FloeLsp {
             .unwrap_or_default()
     }
 
+    fn dependency_overlays(
+        mut overlays: HashMap<Url, Arc<str>>,
+        dependencies: &HashSet<PathBuf>,
+    ) -> HashMap<Url, Arc<str>> {
+        // Use the resolver/validation direction. On Windows canonical paths
+        // can have a verbatim prefix which file-URL-to-path removes.
+        dependencies
+            .iter()
+            .filter_map(|path| Url::from_file_path(path).ok())
+            .filter_map(|uri| overlays.remove_entry(&uri))
+            .collect()
+    }
+
     async fn recheck(&self, urls: impl IntoIterator<Item = Url>) {
-        // Poll every project before waiting: a busy compiler must not keep an
-        // independent project's diagnostics behind the first URI in this batch.
-        let mut work: Vec<_> = urls
-            .into_iter()
-            .map(|uri| Box::pin(self.update_document(uri)))
+        // Queue one compiler acquisition per project at a time. This lets
+        // independent projects progress without putting an entire background
+        // batch ahead of a foreground edit on the same FIFO compiler mutex.
+        let mut batches: HashMap<PathBuf, Vec<Url>> = HashMap::new();
+        {
+            let inputs = self.inputs.lock().await;
+            for uri in urls {
+                if let Some(input) = inputs.open.get(&uri) {
+                    batches.entry(input.root.clone()).or_default().push(uri);
+                }
+            }
+        }
+        let mut work: Vec<_> = batches
+            .into_values()
+            .map(|batch| {
+                Box::pin(async move {
+                    for uri in batch {
+                        self.update_document(uri).await;
+                    }
+                })
+            })
             .collect();
         std::future::poll_fn(|cx| {
             work.retain_mut(|future| future.as_mut().poll(cx).is_pending());
@@ -1047,10 +1076,7 @@ impl FloeLsp {
                 // Only imported overlays can affect publication validation.
                 // Release unrelated buffers before waiting for the input gate.
                 if let Some((document, _)) = &result {
-                    overlays.retain(|uri, _| {
-                        uri.to_file_path()
-                            .is_ok_and(|path| document.dep_paths.contains(&path))
-                    });
+                    overlays = Self::dependency_overlays(overlays, &document.dep_paths);
                 } else {
                     overlays.clear();
                 }

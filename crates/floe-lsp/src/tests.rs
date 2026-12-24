@@ -3138,7 +3138,13 @@ async fn scheduling_duplicate_queued_rechecks_share_fresh_analysis() {
     let rechecking = {
         let server = server.clone();
         let uri = uri.clone();
-        tokio::spawn(async move { server.recheck([uri.clone(), uri.clone(), uri]).await })
+        tokio::spawn(async move {
+            tokio::join!(
+                server.update_document(uri.clone()),
+                server.update_document(uri.clone()),
+                server.update_document(uri),
+            );
+        })
     };
     let requests = server.inputs.lock().await.open[&uri].requests.clone();
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
@@ -3167,5 +3173,108 @@ async fn scheduling_duplicate_queued_rechecks_share_fresh_analysis() {
         project.analyses.load(std::sync::atomic::Ordering::Relaxed),
         2
     );
+    transport.abort();
+}
+
+#[test]
+fn scheduling_dependency_overlay_uses_canonical_file_url_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dep.fl");
+    std::fs::write(&path, "export let value = 1").unwrap();
+    let canonical = path.canonicalize().unwrap();
+    let uri = Url::from_file_path(&canonical).unwrap();
+    // On Windows this round trip drops the canonical verbatim prefix.
+    let client_uri = Url::from_file_path(uri.to_file_path().unwrap()).unwrap();
+    let source: Arc<str> = Arc::from("export let value = \"unsaved\"");
+    let unrelated = Url::from_file_path(dir.path().join("other.fl")).unwrap();
+    let retained = FloeLsp::dependency_overlays(
+        HashMap::from([
+            (client_uri.clone(), source.clone()),
+            (unrelated.clone(), Arc::from("let unrelated = true")),
+        ]),
+        &HashSet::from([canonical]),
+    );
+    assert!(Arc::ptr_eq(&retained[&client_uri], &source));
+    assert!(!retained.contains_key(&unrelated));
+}
+
+#[tokio::test]
+async fn scheduling_background_batch_yields_to_same_project_edit() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, foreground) = scheduling_project();
+    server
+        .edit_document(foreground.clone(), "let answer = 1", 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let mut batch = Vec::new();
+    for name in ["a", "b", "c", "d"] {
+        let uri = Url::from_file_path(dir.path().join(format!("{name}.fl"))).unwrap();
+        server
+            .edit_document(uri.clone(), "let background = 1", 1, true)
+            .await;
+        scheduling_diagnostic(&mut wire).await;
+        batch.push(uri);
+    }
+    let first = batch[0].clone();
+    let project = server.inputs.lock().await.open[&foreground].project.clone();
+    let held = project.analysis.lock().await;
+    let rechecking = {
+        let server = server.clone();
+        tokio::spawn(async move { server.recheck(batch).await })
+    };
+    // Wait until the first background acquisition has joined the queue.
+    let requests = server.inputs.lock().await.open[&first].requests.clone();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while requests
+            .requested
+            .load(std::sync::atomic::Ordering::Relaxed)
+            < 2
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let editing = {
+        let server = server.clone();
+        let foreground = foreground.clone();
+        tokio::spawn(async move {
+            server
+                .edit_document(foreground, "let answer: number = \"wrong\"", 2, false)
+                .await;
+        })
+    };
+    scheduling_accepted(&server, &foreground, 2).await;
+    let requests = server.inputs.lock().await.open[&foreground]
+        .requests
+        .clone();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while requests
+            .requested
+            .load(std::sync::atomic::Ordering::Relaxed)
+            < 1
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    drop(held);
+    assert_eq!(
+        scheduling_diagnostic(&mut wire).await["uri"],
+        first.as_str()
+    );
+    let diagnostic = scheduling_diagnostic(&mut wire).await;
+    assert_eq!(diagnostic["uri"], foreground.as_str());
+    assert_eq!(diagnostic["version"], 2);
+    assert!(
+        diagnostic["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["severity"] == 1)
+    );
+    editing.await.unwrap();
+    rechecking.await.unwrap();
     transport.abort();
 }
