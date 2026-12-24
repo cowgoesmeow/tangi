@@ -29,6 +29,6 @@ reject([
   ["title={label}", "title={123}", "TS2322", 0],
   ["ref={buttonRef}", 'ref={"bad"}', "TS2322", 0],
   ["<span>{label}</span>", "{{ nope: true }}", "TS2353", 1],
-  ["event.preventDefault()", "event.notAnEventMethod()", "E021", 0],
+  ["event.preventDefault()", "event.notAnEventMethod()", "E021", "event.".length],
 ]);
 console.log("PASS React 19: props, ref, children, contextual events, typed DOM handler and SSR");
