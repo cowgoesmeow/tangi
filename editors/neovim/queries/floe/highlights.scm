@@ -232,6 +232,10 @@
 (member_expression
   property: [(identifier) (keyword_property) (number)] @property)
 
+; A projected input is a value parameter, not a dot-shorthand callback.
+(member_expression
+  object: (primary_expression (underscore) @variable.parameter))
+
 ; A keyword standing in a property position reads as a property, not as a keyword.
 ; This pattern comes last so it wins over the keyword patterns above.
 (keyword_property) @property

@@ -41,6 +41,11 @@ Compare values of the same type. Equality checks array elements in order and rec
 | `\|>?` | Pipe-unwrap | `x \|>? f` |
 
 The pipe operator passes the left side as the first argument to the right side. Use `_` as a placeholder for non-first-argument positions.
+Use `_.field` (including nested chains) to project the current input. Explicit
+projections suppress first-argument insertion: `user |> greet(_.name)` means
+`greet(user.name)`, while `user |> _.profile.name` directly reads the nested
+field. The input is evaluated once before the stage arguments, which run
+left-to-right. `.field` remains a callback accessor.
 
 ```floe
 let a = x |> f          // f(x)

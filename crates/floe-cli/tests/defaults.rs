@@ -71,6 +71,362 @@ fn repeated_builds_validate_inputs_and_owned_outputs() {
 }
 
 #[test]
+fn standalone_incremental_build_preserves_outputs_and_recovers_from_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "src/leaf.fl", SOURCE);
+    put(
+        root,
+        "src/main.fl",
+        "import { value } from \"./leaf\"\nexport let answer() -> number = { value() }\n",
+    );
+    let args = ["build", "src", "--emit", "js", "--out-dir", "dist"];
+    success(root, &args);
+    let outputs = ["main.js", "main.d.ts", "main.js.map", "leaf.d.ts"];
+    for file in outputs {
+        fs::File::open(root.join("dist").join(file))
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+    }
+    let main = fs::read(root.join("dist/main.js.map")).unwrap();
+    let warm = success(
+        root,
+        &[
+            "build",
+            "src",
+            "--emit",
+            "js",
+            "--out-dir",
+            "dist",
+            "--timings=json",
+        ],
+    );
+    let timings: serde_json::Value = serde_json::from_slice(&warm.stderr).unwrap();
+    for phase in ["parse", "resolve", "check", "codegen", "emit"] {
+        assert_eq!(timings["phases_ms"][phase], 0.0, "{phase}: {timings}");
+    }
+    put(root, "src/leaf.fl", &SOURCE.replace('1', "42"));
+    success(root, &args);
+    for file in outputs {
+        assert_eq!(
+            fs::metadata(root.join("dist").join(file))
+                .unwrap()
+                .modified()
+                .unwrap(),
+            std::time::SystemTime::UNIX_EPOCH,
+            "{file}"
+        );
+    }
+    assert!(
+        fs::read_to_string(root.join("dist/leaf.js"))
+            .unwrap()
+            .contains("42")
+    );
+    assert!(
+        fs::read_to_string(root.join("dist/leaf.js.map"))
+            .unwrap()
+            .contains("42")
+    );
+    assert_eq!(fs::read(root.join("dist/main.js.map")).unwrap(), main);
+    put(
+        root,
+        "src/main.fl",
+        "import { value } from \"./leaf\"\nexport let answer() -> number = { value() + 1 }\n",
+    );
+    success(root, &args);
+    assert!(
+        fs::read_to_string(root.join("dist/main.js"))
+            .unwrap()
+            .contains("value() + 1")
+    );
+    let main = fs::read(root.join("dist/main.js.map")).unwrap();
+    put(root, "src/leaf.fl", INVALID);
+    assert!(!run(root, &args).status.success());
+    assert!(
+        fs::read_to_string(root.join("dist/leaf.js"))
+            .unwrap()
+            .contains("42")
+    );
+    put(
+        root,
+        "src/leaf.fl",
+        "export let value() -> string = { \"changed\" }\n",
+    );
+    assert!(!run(root, &args).status.success());
+    put(root, "src/leaf.fl", SOURCE);
+    success(root, &args);
+    fs::remove_file(root.join("dist/main.js.map")).unwrap();
+    success(root, &args);
+    assert_eq!(fs::read(root.join("dist/main.js.map")).unwrap(), main);
+}
+
+#[test]
+fn standalone_build_rechecks_dot_prefixed_siblings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "src/.api.fl", SOURCE);
+    put(
+        root,
+        "src/main.fl",
+        "import { value } from \"./.api\"\nexport let answer() -> number = { value() }\n",
+    );
+    let args = ["build", "src", "--emit", "js", "--out-dir", "dist"];
+    success(root, &args);
+    put(root, "src/.api.ts", "export const value = () => 2;");
+    let failed = run(root, &args);
+    assert!(!failed.status.success(), "{failed:?}");
+    assert!(String::from_utf8_lossy(&failed.stderr).contains(".api"));
+}
+
+#[test]
+fn standalone_cache_ignores_unrelated_typescript_and_rejects_forged_code() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "src/main.fl", SOURCE);
+    put(root, "main.ts", "this is unrelated TypeScript");
+    put(root, "vite.config.ts", "this is an unrelated config");
+    put(root, "fixtures/deep/broken.fl", INVALID);
+    put(root, "out-other/old.js", "old output");
+    let args = [
+        "build",
+        "src",
+        "--emit",
+        "js",
+        "--out-dir",
+        "dist",
+        "--timings=json",
+    ];
+    success(root, &args);
+    let warm = success(root, &args);
+    let timings: serde_json::Value = serde_json::from_slice(&warm.stderr).unwrap();
+    assert_eq!(timings["phases_ms"]["check"], 0.0);
+    assert_eq!(timings["phases_ms"]["emit"], 0.0);
+    let stamp = fs::read_dir(root.join(".floe/cache"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("standalone-")
+        })
+        .unwrap();
+    let original = fs::read(root.join("dist/main.js")).unwrap();
+    let outside = root.join("not-an-output.js");
+    fs::write(
+        &stamp,
+        serde_json::to_vec(&serde_json::json!({
+            "revision": {"emission": {"outputs": {
+                "../not-an-output.js": "forged code"
+            }}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    success(root, &args);
+    assert!(!outside.exists());
+    assert_eq!(fs::read(root.join("dist/main.js")).unwrap(), original);
+    for file in ["main.js", "main.d.ts", "main.js.map"] {
+        let output = root.join("dist").join(file);
+        let original = fs::read(&output).unwrap();
+        fs::write(&output, "modified output").unwrap();
+        assert!(!run(root, &args).status.success(), "{file}");
+        assert_eq!(fs::read_to_string(&output).unwrap(), "modified output");
+        fs::write(output, original).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn standalone_build_rechecks_imports_when_a_directory_link_moves() {
+    check_retargeted_link("alias", "");
+    check_retargeted_link("links/alias", "../");
+}
+
+#[cfg(unix)]
+fn check_retargeted_link(link: &str, prefix: &str) {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(root, "v1/api.fl", SOURCE);
+    put(
+        root,
+        "v2/api.fl",
+        "export let value() -> string = { \"wrong\" }\n",
+    );
+    put(
+        root,
+        "main.fl",
+        &format!(
+            "import {{ value }} from \"./{link}/api\"\nexport let result() -> number = {{ value() }}\n"
+        ),
+    );
+    let alias = root.join(link);
+    fs::create_dir_all(alias.parent().unwrap()).unwrap();
+    symlink(format!("{prefix}v1"), &alias).unwrap();
+    success(root, &["build"]);
+    success(root, &["build"]);
+    fs::remove_file(&alias).unwrap();
+    symlink(format!("{prefix}v2"), &alias).unwrap();
+    let failed = run(root, &["build"]);
+    assert!(!failed.status.success());
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("string"),
+        "{failed:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn standalone_build_never_replaces_or_unlinks_symlink_cache_paths() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "src/main.fl", SOURCE);
+    let args = ["build", "src", "--emit", "js", "--out-dir", "dist"];
+    success(root, &args);
+    let stamp = fs::read_dir(root.join(".floe/cache"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("standalone-")
+        })
+        .unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let sentinel = outside.path().join("sentinel");
+    fs::write(&sentinel, "untouched").unwrap();
+    fs::remove_file(&stamp).unwrap();
+    symlink(&sentinel, &stamp).unwrap();
+    success(root, &args);
+    put(root, "src/main.fl", INVALID);
+    assert!(!run(root, &args).status.success());
+    assert!(
+        fs::symlink_metadata(&stamp)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read_to_string(&sentinel).unwrap(), "untouched");
+    fs::remove_dir_all(root.join(".floe/cache")).unwrap();
+    symlink(outside.path(), root.join(".floe/cache")).unwrap();
+    put(root, "src/main.fl", SOURCE);
+    success(root, &args);
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 1);
+    assert_eq!(fs::read_to_string(sentinel).unwrap(), "untouched");
+}
+
+#[test]
+fn standalone_implicit_empty_input_remains_an_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    put(tmp.path(), "package.json", "{}");
+    assert!(!run(tmp.path(), &["build"]).status.success());
+    assert!(!tmp.path().join(".floe").exists());
+}
+
+#[test]
+fn standalone_cache_binds_module_records_to_their_outputs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "src/main.fl", SOURCE);
+    let args = ["build", "src", "--emit", "js", "--out-dir", "dist"];
+    success(root, &args);
+    let stamp = fs::read_dir(root.join(".floe/cache"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("standalone-")
+        })
+        .unwrap();
+    let before = fs::read(&stamp).unwrap();
+    let javascript = fs::read(root.join("dist/main.js")).unwrap();
+    let map = fs::read(root.join("dist/main.js.map")).unwrap();
+    put(root, "src/main.fl", &SOURCE.replace('1', "42"));
+    success(root, &args);
+    let mut mixed = fs::read(&stamp).unwrap();
+    assert_eq!(&mixed[..8], &before[..8]);
+    mixed[16..].copy_from_slice(&before[16..]);
+    fs::write(stamp, mixed).unwrap();
+    put(root, "src/main.fl", SOURCE);
+    success(root, &args);
+    assert_eq!(fs::read(root.join("dist/main.js")).unwrap(), javascript);
+    assert_eq!(fs::read(root.join("dist/main.js.map")).unwrap(), map);
+}
+
+#[test]
+fn standalone_cache_rechecks_new_competing_directory_indexes() {
+    #[cfg(unix)]
+    let cases = ["file", "file-symlink", "directory-symlink"];
+    #[cfg(not(unix))]
+    let cases = ["file"];
+    for case in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let external = tempfile::tempdir().unwrap();
+        put(root, "package.json", "{}");
+        put(root, "src/api.fl", SOURCE);
+        put(
+            root,
+            "src/main.fl",
+            "import { value } from \"./api\"\nexport let answer() -> number = { value() }\n",
+        );
+        #[cfg(unix)]
+        if case == "directory-symlink" {
+            std::os::unix::fs::symlink(external.path(), root.join("src/api")).unwrap();
+        }
+        if case != "directory-symlink" {
+            fs::create_dir(root.join("src/api")).unwrap();
+        }
+        #[cfg(unix)]
+        if case == "file-symlink" {
+            std::os::unix::fs::symlink(
+                external.path().join("peer.ts"),
+                root.join("src/api/index.ts"),
+            )
+            .unwrap();
+        }
+        let args = ["build", "--emit", "js", "--out-dir", "dist"];
+        success(root, &args);
+        let warm = success(
+            root,
+            &[
+                "build",
+                "--emit",
+                "js",
+                "--out-dir",
+                "dist",
+                "--timings=json",
+            ],
+        );
+        let timings: serde_json::Value = serde_json::from_slice(&warm.stderr).unwrap();
+        assert_eq!(timings["phases_ms"]["emit"], 0.0, "{case}");
+        let javascript = fs::read(root.join("dist/main.js")).unwrap();
+        let peer = "export function value(): number { return 42; }\n";
+        match case {
+            "file" => put(root, "src/api/index.ts", peer),
+            "directory-symlink" => put(external.path(), "index.ts", peer),
+            #[cfg(unix)]
+            "file-symlink" => put(external.path(), "peer.ts", peer),
+            _ => unreachable!(),
+        }
+        let incremental = run(root, &args);
+        assert!(!incremental.status.success(), "{case}: {incremental:?}");
+        assert_eq!(fs::read(root.join("dist/main.js")).unwrap(), javascript);
+        fs::remove_dir_all(root.join(".floe/cache")).unwrap();
+        let clean = run(root, &args);
+        assert!(!clean.status.success(), "{case}: {clean:?}");
+        assert_eq!(incremental.stderr, clean.stderr, "{case}");
+    }
+}
+
+#[test]
 fn repeated_ts_build_rechecks_directory_declaration_shadowing() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

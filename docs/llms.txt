@@ -329,6 +329,13 @@ let result = value
 5 |> add(3, _)              // add(3, 5) — 5 goes to second arg
 42 |> wrap("[", _, "]")     // wrap("[", 42, "]") — 42 goes to second arg
 
+// Project fields from the current input; no implicit argument is added.
+user |> greet(_.name)                  // greet(user.name)
+user |> sendEmail(_.email, _.name)     // sendEmail(user.email, user.name)
+user |> _.profile.name                 // user.profile.name
+// The input runs once, before left-to-right stage arguments. Nested pipes
+// and closures own their own placeholders; `.name` remains a callback.
+
 // _ outside pipes creates partial application. Multiple _ placeholders
 // become parameters in left-to-right order.
 let addTen = add(10, _)       // (x) -> add(10, x)
@@ -1356,6 +1363,11 @@ Each dependency keeps one syntax snapshot throughout a resolution graph.
 Configured multi-environment graphs conservatively recheck dependency users.
 
 Watch reuses independent Floe output on source edits. Mixed TypeScript dependencies and their importers can refresh together. Resolution or config changes may force a full rebuild.
+Standalone builds also persist source/interface/output fingerprints for selected
+closed Floe-only graphs. Stable annotated body edits reuse importers; metadata
+and resolution changes invalidate reuse. Mixed/ambient graphs rebuild conservatively. Unchanged
+outputs retain timestamps; missing owned files are restored. Delete `.floe/cache`
+to discard persistent state.
 For type mismatches, inspect the highlighted value and the expected and actual types. Compiler help also appears in editor diagnostics.
 
 All file builds use the checked Oxc TypeScript/TSX target, without `@ts-nocheck`.

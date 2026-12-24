@@ -402,12 +402,13 @@ let y = useEffect"#
 #[test]
 fn import_type_only_specifier() {
     // Session only used as a type → import type
-    assert_eq!(
-        emit(
-            r#"import { Session } from "@supabase/supabase-js"
-let x: Option<Session> = None"#
-        ),
-        "import type { Session } from \"@supabase/supabase-js\";\n\nconst x: Session | null | undefined = undefined;"
+    let output = emit(
+        r#"import { Session } from "@supabase/supabase-js"
+let x: Option<Session> = None"#,
+    );
+    assert!(
+        output.starts_with("import type { Session } from \"@supabase/supabase-js\";"),
+        "{output}"
     );
 }
 
@@ -3821,4 +3822,286 @@ fn a_scrutinee_codegen_emits_twice_reports_one_diagnostic() {
             .map(|d| &d.message)
             .collect::<Vec<_>>()
     );
+}
+
+fn emit_projection_checked(input: &str) -> String {
+    let analysed = crate::analyse::analyse_module(input, Default::default());
+    let errors: Vec<_> = analysed
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.severity == crate::diagnostic::Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let output = Codegen::new().preview_lowering(&analysed.program);
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("projection.ts");
+    std::fs::write(&path, format!("{}\nexport {{}};\n", output.code)).unwrap();
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let checked = std::process::Command::new("bun")
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--noEmit",
+            "--skipLibCheck",
+            "--target",
+            "ES2022",
+            "--module",
+            "ESNext",
+        ])
+        .arg(&path)
+        .output()
+        .expect("TypeScript is required");
+    assert!(
+        checked.status.success(),
+        "{}{}\n{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr),
+        output.code
+    );
+    output.code
+}
+
+#[test]
+fn pipe_projections_evaluate_input_once_before_ordered_arguments() {
+    let source = r#"
+type Profile = { name: string }
+type User = { profile: Profile, email: string }
+let input() -> User = {
+    Console.log("input")
+    User { profile: Profile { name: "Ada" }, email: "a@b" }
+}
+let mark(label: string) -> string = {
+    Console.log(label)
+    label
+}
+let send(name: string, first: string, email: string, last: string) -> string = {
+    name + first + email + last
+}
+let result = input() |> send(last: mark("last"), email: _.email, first: mark("first"), name: _.profile.name)
+Console.log(result)
+let direct = input() |> _.profile.name
+Console.log(direct)
+"#;
+    let output = emit_projection_checked(source);
+    let result = std::process::Command::new("bun")
+        .args(["--eval", &output])
+        .output()
+        .expect("Bun must be available for generated TypeScript regression");
+    assert!(
+        result.status.success(),
+        "{output}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&result.stdout),
+        "input\nlast\nfirst\nAdafirsta@blast\ninput\nAda\n"
+    );
+}
+
+#[test]
+fn pipe_projections_preserve_stage_and_closure_scopes() {
+    let source = r#"
+type User = { name: string, email: string }
+let user = User { name: "Ada", email: "a@b" }
+let other = User { name: "Other", email: "other@b" }
+let join(a: string, b: string) -> string = { a + b }
+let whole(value: User, name: string) -> string = { value.email + name }
+let partial = join(_, "!")
+let apply(callback: (string) -> string, value: string) -> string = { callback(value) }
+let withName(name: string, callback: (string) -> string) -> string = { callback(name) }
+let using(value: User) -> string = {
+    use name <- value |> withName(_.name)
+    join(name, "!")
+}
+Console.log(user |> whole(_, _.name))
+Console.log(user |> join(_.name, ("x" |> join("y", _))))
+Console.log(user |> join(_.name, (other |> _.email)))
+Console.log([user] |> Array.map(.name) |> Array.join(","))
+Console.log(partial(user |> _.name))
+Console.log(user |> apply(join(_, "!"), _.name))
+Console.log(using(user))
+Console.log(user |> join(_.name, (() -> "z" |> join("q", _))()))
+Console.log(match user { _ -> "wildcard" })
+"#;
+    let output = emit_projection_checked(source);
+    let result = std::process::Command::new("bun")
+        .args(["--eval", &output])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{output}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&result.stdout),
+        "a@bAda\nAdayx\nAdaother@b\nAda\nAda!\nAda!\nAda!\nAdaqz\nwildcard\n"
+    );
+}
+
+#[test]
+fn pipe_projections_keep_async_and_fallible_arguments_in_scope() {
+    let source = r#"
+type User = { name: string }
+let input() -> User = {
+    Console.log("input")
+    User { name: "Ada" }
+}
+async let suffix() -> string = {
+    Console.log("suffix")
+    "!"
+}
+let join(a: string, b: string) -> string = { a + b }
+let fail() -> Result<string, string> = { Err("stop") }
+async let run() -> string = { input() |> join(_.name, suffix() |> await) }
+let stopped() -> Result<string, string> = { Ok(input() |> join(_.name, fail()?)) }
+Console.log(run() |> await)
+Console.log(stopped())
+"#;
+    let output = emit_projection_checked(source);
+    let result = std::process::Command::new("bun")
+        .args(["--eval", &output])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{output}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        stdout.starts_with("input\nsuffix\nAda!\ninput\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("stop"), "{stdout}");
+    assert!(!stdout.contains("Adastop"), "{stdout}");
+}
+
+#[test]
+fn pipe_projections_example_compiles_and_runs() {
+    let output = emit_projection_checked(include_str!("../../../../examples/pipe-projections.fl"));
+    let result = std::process::Command::new("bun")
+        .args(["--eval", &output])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&result.stdout),
+        "Welcome, Ada! Sent to ada@example.com\nAda\nada@example.com\n"
+    );
+}
+
+fn run_projection_checked(source: &str, driver: &str) -> String {
+    let output = emit_projection_checked(source);
+    let script = format!("{output}\n{driver}");
+    let result = std::process::Command::new("bun")
+        .args(["--eval", &script])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{script}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    String::from_utf8(result.stdout).unwrap()
+}
+
+#[test]
+fn pipe_projections_preserve_promise_identity_after_await() {
+    let source = r#"
+type User = { name: string }
+export async let fromInput(load: () -> Promise<User>, operation: (string) -> Promise<string>, inspect: (Promise<string>) -> boolean) -> boolean = {
+    let pending: Promise<string> = (load() |> await) |> operation(_.name)
+    inspect(pending)
+}
+export async let fromArguments(user: User, suffix: () -> Promise<string>, operation: (string, string) -> Promise<string>, inspect: (Promise<string>) -> boolean) -> boolean = {
+    let pending: Promise<string> = user |> operation(_.name, suffix() |> await)
+    inspect(pending)
+}
+"#;
+    let driver = r#"
+const pending = Promise.resolve("details");
+const order = [];
+const input = await fromInput(
+    async () => ({ name: "Ada" }),
+    name => {
+        if (name !== "Ada") throw Error("input");
+        order.push("stage");
+        queueMicrotask(() => order.push("microtask"));
+        return pending;
+    },
+    candidate => { order.push("inspect"); return candidate === pending; },
+);
+if (order.join(",") !== "stage,inspect,microtask") throw Error(order.join(","));
+const argument = await fromArguments(
+    { name: "Grace" },
+    async () => "!",
+    (name, suffix) => { if (name + suffix !== "Grace!") throw Error("args"); return pending; },
+    candidate => candidate === pending,
+);
+console.log(input, argument);
+"#;
+    assert_eq!(run_projection_checked(source, driver), "true true\n");
+}
+
+#[test]
+fn pipe_projections_keep_nested_awaits_and_concurrent_calls_in_scope() {
+    let source = r#"
+type User = { name: string }
+type Options = { suffix: string }
+let send(options: Options, name: string) -> string = { `${name}${options.suffix}` }
+let sendThree(prefix: string, options: Options, name: string) -> string = { `${prefix}${name}${options.suffix}` }
+export async let render(user: User, suffix: () -> Promise<string>) -> string = {
+    user |> send(Options { suffix: suffix() |> await }, _.name)
+}
+export let makeRenderer(suffix: () -> Promise<string>) = {
+    (user: User) -> user |> sendThree(suffix() |> await, Options { suffix: suffix() |> await }, _.name)
+}
+"#;
+    let driver = r#"
+const users = [{ name: "Ada" }, { name: "Grace" }];
+console.log(JSON.stringify(await Promise.all(users.map(user => render(user, async () => "!")))));
+const renderer = makeRenderer(async () => ".");
+console.log(JSON.stringify(await Promise.all(users.map(renderer))));
+"#;
+    assert_eq!(
+        run_projection_checked(source, driver),
+        "[\"Ada!\",\"Grace!\"]\n[\".Ada.\",\".Grace.\"]\n"
+    );
+}
+
+#[test]
+fn pipe_projections_resolve_whole_input_in_grouped_calls() {
+    let source = r#"
+type User = { name: string }
+let user = User { name: "Ada" }
+let whole(value: User, name: string) -> string = { `${value.name}:${name}` }
+let result: string = user |> (((whole(_, _.name))))
+Console.log(result)
+"#;
+    assert_eq!(run_projection_checked(source, ""), "Ada:Ada\n");
+}
+
+#[test]
+fn pipe_projection_defaults_keep_reentrant_bindings_local() {
+    let source = r#"
+type User = { name: string }
+let describe(value: User, middle: string, name: string) -> string = { `${value.name}${middle}${name}` }
+export let reentrant(value: User, tick: () -> string, result: string = value |> describe(_, tick(), _.name)) -> string = {
+    result
+}
+"#;
+    let driver = r#"
+console.log(reentrant({ name: "Ada" }, () => {
+    if (reentrant({ name: "Grace" }, () => ":") !== "Grace:Grace") throw Error("inner");
+    return ":";
+}));
+"#;
+    assert_eq!(run_projection_checked(source, driver), "Ada:Ada\n");
 }

@@ -167,14 +167,14 @@ impl LanguageServer for FloeLsp {
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
         let doc = params.text_document;
-        self.edit_document(doc.uri, &doc.text, doc.version, true)
+        self.edit_document(doc.uri, doc.text, doc.version, true)
             .await;
     }
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
         let uri = params.text_document.uri;
         if let Some(change) = params.content_changes.into_iter().next_back() {
-            self.edit_document(uri, &change.text, params.text_document.version, false)
+            self.edit_document(uri, change.text, params.text_document.version, false)
                 .await;
         }
     }

@@ -1,0 +1,23 @@
+type Profile = {
+    name: string,
+}
+
+type User = {
+    profile: Profile,
+    email: string,
+}
+
+let user = User { profile: Profile { name: "Ada" }, email: "ada@example.com" }
+
+let sendEmail(email: string, name: string) -> string = {
+    `Welcome, ${name}! Sent to ${email}`
+}
+
+// Both arguments project the same input; no extra first argument is inserted.
+Console.log(user |> sendEmail(_.email, _.profile.name))
+
+// A projection can also be the entire stage.
+Console.log(user |> _.profile.name)
+
+// Dot shorthand is still an item callback, not a projection of the array.
+Console.log([user] |> Array.map(.email) |> Array.join(", "))

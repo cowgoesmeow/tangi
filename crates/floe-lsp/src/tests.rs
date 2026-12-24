@@ -2005,6 +2005,414 @@ fn scheduling_project() -> (tempfile::TempDir, Url) {
     (dir, uri)
 }
 
+fn scheduling_syntax_paths(
+    cache: &Option<(AmbientFingerprint, PackageCompiler)>,
+) -> HashSet<PathBuf> {
+    let mut paths = HashSet::new();
+    if let Some((_, compiler)) = cache {
+        compiler.retain_editor_syntax(|path| {
+            paths.insert(path.to_owned());
+            true
+        });
+    }
+    paths
+}
+
+#[tokio::test]
+async fn scheduling_project_discovery_transfers_published_dependency_ownership() {
+    for keep_import in [true, false] {
+        let (server, mut wire, transport) = scheduling_server().await;
+        let (dir, keeper) = scheduling_project();
+        let nested = dir.path().join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        std::fs::write(
+            dir.path().join("dep.fl"),
+            "export let value() -> number = { 42 }",
+        )
+        .unwrap();
+        let uri = Url::from_file_path(nested.join("main.fl")).unwrap();
+        let source = "import { value } from \"../dep\"\nlet answer = value()";
+        server
+            .edit_document(keeper, "let keep_parent = true", 1, true)
+            .await;
+        scheduling_diagnostic(&mut wire).await;
+        server.edit_document(uri.clone(), source, 1, true).await;
+        scheduling_diagnostic(&mut wire).await;
+        let parent = server.inputs.lock().await.open[&uri].project.clone();
+        let dependency = HashSet::from([dir.path().join("dep.fl").canonicalize().unwrap()]);
+        assert_eq!(
+            scheduling_syntax_paths(&*parent.analysis.lock().await),
+            dependency
+        );
+
+        std::fs::write(nested.join("tsconfig.json"), "{}").unwrap();
+        server
+            .edit_document(
+                uri.clone(),
+                if keep_import {
+                    source
+                } else {
+                    "let detached = true"
+                },
+                2,
+                false,
+            )
+            .await;
+        assert_eq!(scheduling_diagnostic(&mut wire).await["version"], 2);
+        let child = server.inputs.lock().await.open[&uri].project.clone();
+        assert!(!Arc::ptr_eq(&parent, &child));
+        assert!(scheduling_syntax_paths(&*parent.analysis.lock().await).is_empty());
+        let retained = scheduling_syntax_paths(&*child.analysis.lock().await);
+        if keep_import {
+            assert_eq!(retained, dependency);
+        } else {
+            assert!(retained.is_empty());
+        }
+        server.forget_document(&uri).await;
+        assert!(scheduling_diagnostic(&mut wire).await["version"].is_null());
+        assert!(scheduling_syntax_paths(&*child.analysis.lock().await).is_empty());
+        transport.abort();
+    }
+}
+
+#[tokio::test]
+async fn scheduling_close_during_project_transfer_releases_published_owner() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, keeper) = scheduling_project();
+    let nested = dir.path().join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    std::fs::write(
+        dir.path().join("dep.fl"),
+        "export let value() -> number = { 42 }",
+    )
+    .unwrap();
+    let uri = Url::from_file_path(nested.join("main.fl")).unwrap();
+    let source = "import { value } from \"../dep\"\nlet answer = value()";
+    server
+        .edit_document(keeper, "let keep_parent = true", 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    server.edit_document(uri.clone(), source, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    let parent = server.inputs.lock().await.open[&uri].project.clone();
+    std::fs::write(nested.join("tsconfig.json"), "{}").unwrap();
+    let child_uri = Url::from_file_path(nested.join("keeper.fl")).unwrap();
+    server
+        .edit_document(child_uri.clone(), "let keep_child = true", 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let child = server.inputs.lock().await.open[&child_uri].project.clone();
+    let (reached, resume) = scheduling_pause(&child).await;
+    let editing = {
+        let server = server.clone();
+        let uri = uri.clone();
+        tokio::spawn(async move { server.edit_document(uri, source, 2, false).await })
+    };
+    reached.await.unwrap();
+    server.forget_document(&uri).await;
+    assert!(scheduling_diagnostic(&mut wire).await["version"].is_null());
+    resume.send(()).unwrap();
+    editing.await.unwrap();
+    assert!(!server.documents.read().await.contains_key(&uri));
+    assert!(scheduling_syntax_paths(&*parent.analysis.lock().await).is_empty());
+    assert!(scheduling_syntax_paths(&*child.analysis.lock().await).is_empty());
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_failed_resolver_retains_only_current_dependency_graph() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    std::fs::write(
+        dir.path().join("floe.jsonc"),
+        r#"{"environments":{"core":{"runtime":"es","types":["missing-editor-types"]}}}"#,
+    )
+    .unwrap();
+    for version in 1..=4 {
+        let dependency = dir.path().join(format!("dep{version}.fl"));
+        std::fs::write(&dependency, "export let value() -> number = { 42 }").unwrap();
+        server
+            .edit_document(
+                uri.clone(),
+                format!("import {{ value }} from \"./dep{version}\"\nlet answer = value()"),
+                version,
+                version == 1,
+            )
+            .await;
+        let diagnostic = scheduling_diagnostic(&mut wire).await;
+        assert_eq!(diagnostic["version"], version);
+        assert!(
+            diagnostic["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| {
+                    d["severity"] == 1
+                        && d["message"]
+                            .as_str()
+                            .unwrap()
+                            .contains("missing-editor-types")
+                }),
+            "{diagnostic}"
+        );
+        let project = server.inputs.lock().await.open[&uri].project.clone();
+        assert_eq!(
+            scheduling_syntax_paths(&*project.analysis.lock().await),
+            HashSet::from([dependency.canonicalize().unwrap()])
+        );
+    }
+    let project = server.inputs.lock().await.open[&uri].project.clone();
+    server
+        .edit_document(uri.clone(), "let detached = true", 5, false)
+        .await;
+    assert_eq!(scheduling_diagnostic(&mut wire).await["version"], 5);
+    assert!(scheduling_syntax_paths(&*project.analysis.lock().await).is_empty());
+    server.forget_document(&uri).await;
+    scheduling_diagnostic(&mut wire).await;
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_close_prunes_after_compiler_acquisition_before_analysis() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    let keeper = Url::from_file_path(dir.path().join("keeper.fl")).unwrap();
+    std::fs::write(
+        dir.path().join("dep.fl"),
+        "export let value() -> number = { 42 }",
+    )
+    .unwrap();
+    let source = "import { value } from \"./dep\"\nlet answer = value()";
+    server.edit_document(uri.clone(), source, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    server
+        .edit_document(keeper, "let keep_project = true", 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let project = server.inputs.lock().await.open[&uri].project.clone();
+    let (reached, waiting) = tokio::sync::oneshot::channel();
+    let (resume, paused) = tokio::sync::oneshot::channel();
+    *project.after_acquire.lock().await = Some((reached, paused));
+    let editing = {
+        let server = server.clone();
+        let uri = uri.clone();
+        tokio::spawn(async move { server.edit_document(uri, source, 2, false).await })
+    };
+    waiting.await.unwrap();
+    server.forget_document(&uri).await;
+    let close = scheduling_diagnostic(&mut wire).await;
+    assert!(close["version"].is_null());
+    resume.send(()).unwrap();
+    editing.await.unwrap();
+    assert!(!server.documents.read().await.contains_key(&uri));
+    assert!(scheduling_syntax_paths(&*project.analysis.lock().await).is_empty());
+    assert_eq!(
+        project.analyses.load(std::sync::atomic::Ordering::Relaxed),
+        2
+    );
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_shared_dependency_cache_lifetime_is_project_local() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("shared.fl"),
+        "export let value() -> number = { 42 }",
+    )
+    .unwrap();
+    let mut uris = Vec::new();
+    for name in ["a", "b"] {
+        let root = dir.path().join(name);
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("package.json"), "{}").unwrap();
+        let uri = Url::from_file_path(root.join("main.fl")).unwrap();
+        server
+            .edit_document(
+                uri.clone(),
+                "import { value } from \"../shared\"\nlet answer = value()",
+                1,
+                true,
+            )
+            .await;
+        let diagnostic = scheduling_diagnostic(&mut wire).await;
+        assert!(
+            diagnostic["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|d| d["severity"] != 1)
+        );
+        uris.push(uri);
+    }
+    let a = server.inputs.lock().await.open[&uris[0]].project.clone();
+    let b = server.inputs.lock().await.open[&uris[1]].project.clone();
+    let shared = HashSet::from([dir.path().join("shared.fl").canonicalize().unwrap()]);
+    assert_eq!(scheduling_syntax_paths(&*a.analysis.lock().await), shared);
+    assert_eq!(scheduling_syntax_paths(&*b.analysis.lock().await), shared);
+    server
+        .edit_document(uris[0].clone(), "let detached = true", 2, false)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    assert!(scheduling_syntax_paths(&*a.analysis.lock().await).is_empty());
+    assert_eq!(scheduling_syntax_paths(&*b.analysis.lock().await), shared);
+    server.forget_document(&uris[1]).await;
+    scheduling_diagnostic(&mut wire).await;
+    assert!(scheduling_syntax_paths(&*a.analysis.lock().await).is_empty());
+    assert!(scheduling_syntax_paths(&*b.analysis.lock().await).is_empty());
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_syntax_lifetime_tracks_live_imports_and_revalidates_reopened_graphs() {
+    use tower_lsp::LanguageServer;
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    let mut unpruned = None;
+    for version in 1..=8 {
+        let name = format!("dep{version}");
+        std::fs::write(
+            dir.path().join(format!("{name}.fl")),
+            "export let value() -> number = { 42 }",
+        )
+        .unwrap();
+        let source = format!("import {{ value }} from \"./{name}\"\nlet answer: number = value()");
+        // Same compiler and input sequence without editor lifetime pruning.
+        // This is a retained-tree comparison, not an allocator/RSS estimate.
+        FloeLsp::analyse_document(
+            &mut unpruned,
+            &HashMap::new(),
+            &uri,
+            &Arc::from(source.as_str()),
+            version,
+            || false,
+        )
+        .unwrap();
+        server
+            .edit_document(uri.clone(), source, version, version == 1)
+            .await;
+        let diagnostic = scheduling_diagnostic(&mut wire).await;
+        assert_eq!(diagnostic["version"], version);
+        assert!(
+            diagnostic["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|d| d["severity"] != 1),
+            "{diagnostic}"
+        );
+    }
+    let project = server.inputs.lock().await.open[&uri].project.clone();
+    let retained = scheduling_syntax_paths(&*project.analysis.lock().await);
+    let baseline = scheduling_syntax_paths(&unpruned);
+    eprintln!(
+        "rotating 8 imports: retained dependency trees, unpruned={} live={}",
+        baseline.len(),
+        retained.len()
+    );
+    assert_eq!(baseline.len(), 8);
+    assert_eq!(
+        retained,
+        HashSet::from([dir.path().join("dep8.fl").canonicalize().unwrap()])
+    );
+
+    // A second document keeps the same dependency alive when the first closes.
+    let other = Url::from_file_path(dir.path().join("other.fl")).unwrap();
+    let source = "import { value } from \"./dep8\"\nlet answer: number = value()";
+    server.edit_document(other.clone(), source, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    server.forget_document(&uri).await;
+    scheduling_diagnostic(&mut wire).await;
+    assert_eq!(
+        scheduling_syntax_paths(&*project.analysis.lock().await),
+        retained
+    );
+    server
+        .edit_document(other.clone(), "let detached = true", 2, false)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    assert!(scheduling_syntax_paths(&*project.analysis.lock().await).is_empty());
+
+    // The released tree must not supply stale signatures after reopening.
+    std::fs::write(
+        dir.path().join("dep8.fl"),
+        "export let value() -> string = { \"fresh\" }",
+    )
+    .unwrap();
+    server.edit_document(other.clone(), source, 3, false).await;
+    let diagnostic = scheduling_diagnostic(&mut wire).await;
+    assert!(
+        diagnostic["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["severity"] == 1)
+    );
+    let hover = server
+        .hover(tower_lsp::lsp_types::HoverParams {
+            text_document_position_params: tower_lsp::lsp_types::TextDocumentPositionParams {
+                text_document: tower_lsp::lsp_types::TextDocumentIdentifier { uri: other.clone() },
+                position: Position::new(1, 23),
+            },
+            work_done_progress_params: Default::default(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(serde_json::to_string(&hover).unwrap().contains("string"));
+    server.forget_document(&other).await;
+    scheduling_diagnostic(&mut wire).await;
+    assert!(scheduling_syntax_paths(&*project.analysis.lock().await).is_empty());
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_close_prunes_trees_populated_by_obsolete_worker() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    let other = Url::from_file_path(dir.path().join("other.fl")).unwrap();
+    std::fs::write(
+        dir.path().join("dep.fl"),
+        "export let value() -> number = { 42 }",
+    )
+    .unwrap();
+    server
+        .edit_document(other, "let keep_project = true", 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    server
+        .edit_document(uri.clone(), "let answer = 1", 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let project = server.inputs.lock().await.open[&uri].project.clone();
+    let (reached, resume) = scheduling_pause(&project).await;
+    let editing = {
+        let server = server.clone();
+        let uri = uri.clone();
+        tokio::spawn(async move {
+            server
+                .edit_document(
+                    uri,
+                    "import { value } from \"./dep\"\nlet answer = value()",
+                    2,
+                    false,
+                )
+                .await;
+        })
+    };
+    reached.await.unwrap();
+    // Close must complete while the worker still owns the compiler.
+    server.forget_document(&uri).await;
+    let close = scheduling_diagnostic(&mut wire).await;
+    assert!(close["version"].is_null());
+    resume.send(()).unwrap();
+    editing.await.unwrap();
+    assert!(!server.documents.read().await.contains_key(&uri));
+    assert!(scheduling_syntax_paths(&*project.analysis.lock().await).is_empty());
+    transport.abort();
+}
+
 #[tokio::test]
 async fn scheduling_idle_compiler_has_no_debounce_timer() {
     let input = Input {
@@ -2095,7 +2503,7 @@ async fn scheduling_rapid_edits_discard_inflight_and_queued_versions() {
         let uri = uri.clone();
         tokio::spawn(async move {
             server
-                .edit_document(uri, &format!("let answer = {version}"), version, false)
+                .edit_document(uri, format!("let answer = {version}"), version, false)
                 .await;
         })
     };
@@ -2317,7 +2725,7 @@ async fn scheduling_edit_diagnostics_p95_probe() {
         server
             .edit_document(
                 uri.clone(),
-                &format!("let answer = {version}"),
+                format!("let answer = {version}"),
                 version,
                 false,
             )
@@ -2453,5 +2861,209 @@ async fn scheduling_watch_during_first_analysis_rechecks_unindexed_dependency() 
     let diagnostics = scheduling_diagnostic(&mut wire).await;
     assert_eq!(diagnostics["version"], 1);
     assert!(!diagnostics["diagnostics"].as_array().unwrap().is_empty());
+    transport.abort();
+}
+
+#[tokio::test]
+async fn pipe_projections_offer_typed_fields_hover_and_definition() {
+    use tower_lsp::lsp_types::{
+        CompletionParams, CompletionResponse, GotoDefinitionParams, GotoDefinitionResponse,
+        HoverContents, HoverParams, TextDocumentIdentifier, TextDocumentPositionParams,
+    };
+    let (server, _wire, transport) = scheduling_server().await;
+    let uri = Url::parse("untitled:pipe-projections").unwrap();
+    for keyword in ["type", "typealias"] {
+        let value = if keyword == "type" {
+            "User { profile: Profile { name: \"Ada\" }, email: \"a@b\" }"
+        } else {
+            "{ profile: { name: \"Ada\" }, email: \"a@b\" }"
+        };
+        let prelude = format!(
+            "{keyword} Profile = {{ name: string }}\n{keyword} User = {{ profile: Profile, email: string }}\nlet user: User = {value}\nlet greet(name: string) -> string = {{ name }}\ntype Other = {{ name: number, age: number }}\nlet profile = Other {{ name: 7, age: 8 }}\n"
+        );
+        for (stage, suffix, expected) in [
+            ("user |> _.", "_.", "profile"),
+            ("user |> greet(_.pro)", "_.pro", "profile"),
+            ("user |> _.profile.", "_.profile.", "name"),
+            ("user |> greet(_.profile.na)", "_.profile.na", "name"),
+            ("user |> _.profile.ag", "_.profile.ag", ""),
+            ("<input onChange={(e) -> e.} />", "e.", "target"),
+        ] {
+            let content: Arc<str> = format!("{prelude}let _result = {stage}").into();
+            let offset = content.rfind(suffix).unwrap() + suffix.len();
+            let (doc, _) =
+                FloeLsp::analyse_document(&mut None, &HashMap::new(), &uri, &content, 1, || false)
+                    .unwrap();
+            server.documents.write().await.insert(uri.clone(), doc);
+            let params = TextDocumentPositionParams::new(
+                TextDocumentIdentifier::new(uri.clone()),
+                offset_to_position(&content, offset),
+            );
+            let result = server
+                .handle_completion(CompletionParams {
+                    text_document_position: params,
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                    context: None,
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            let CompletionResponse::Array(items) = result else {
+                panic!("expected completion array")
+            };
+            assert!(
+                if expected.is_empty() {
+                    items.is_empty()
+                } else {
+                    items.iter().any(|item| item.label == expected)
+                },
+                "{keyword} {stage}: {items:?}"
+            );
+            assert!(
+                !items.iter().any(|item| item.label == "greet"),
+                "{stage}: {items:?}"
+            );
+        }
+        for statement in [
+            "let _result = user |> greet(_.profile.name)",
+            "test \"projection\" { let _result = user |> greet(_.profile.name)\nassert _result == \"Ada\" }",
+        ] {
+            let content: Arc<str> = format!("{prelude}{statement}").into();
+            let offset = content.rfind("name").unwrap() + 1;
+            let (doc, diagnostics) =
+                FloeLsp::analyse_document(&mut None, &HashMap::new(), &uri, &content, 2, || false)
+                    .unwrap();
+            assert!(
+                !diagnostics
+                    .iter()
+                    .any(|d| d.severity == Some(DiagnosticSeverity::ERROR)),
+                "{diagnostics:?}"
+            );
+            server.documents.write().await.insert(uri.clone(), doc);
+            let params = TextDocumentPositionParams::new(
+                TextDocumentIdentifier::new(uri.clone()),
+                offset_to_position(&content, offset),
+            );
+            let hover = server
+                .handle_hover(HoverParams {
+                    text_document_position_params: params.clone(),
+                    work_done_progress_params: Default::default(),
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            let HoverContents::Markup(markup) = hover.contents else {
+                panic!("expected markdown")
+            };
+            assert!(markup.value.contains("name: string"), "{}", markup.value);
+            let definition = server
+                .handle_goto_definition(GotoDefinitionParams {
+                    text_document_position_params: params,
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            let GotoDefinitionResponse::Scalar(location) = definition else {
+                panic!("expected field location")
+            };
+            assert_eq!(location.uri, uri);
+            assert_eq!(location.range.start.line, 0);
+            assert_eq!(
+                content[position_to_offset(&content, location.range.start)
+                    ..position_to_offset(&content, location.range.end)]
+                    .trim(),
+                "name: string",
+            );
+        }
+    }
+    transport.abort();
+}
+
+#[tokio::test]
+async fn definition_at_receiver_end_still_targets_the_binding() {
+    use tower_lsp::lsp_types::{
+        GotoDefinitionParams, GotoDefinitionResponse, TextDocumentIdentifier,
+        TextDocumentPositionParams,
+    };
+    let (server, _wire, transport) = scheduling_server().await;
+    let uri = Url::parse("untitled:receiver.fl").unwrap();
+    let content: Arc<str> =
+        "type User = { name: string }\nlet user = User { name: \"Ada\" }\nlet _name = user.name"
+            .into();
+    let offset = content.rfind(".name").unwrap();
+    let (doc, _) =
+        FloeLsp::analyse_document(&mut None, &HashMap::new(), &uri, &content, 1, || false).unwrap();
+    assert!(doc.member_at_offset(offset + 1).is_some());
+    server.documents.write().await.insert(uri.clone(), doc);
+    let definition = server
+        .handle_goto_definition(GotoDefinitionParams {
+            text_document_position_params: TextDocumentPositionParams::new(
+                TextDocumentIdentifier::new(uri.clone()),
+                offset_to_position(&content, offset),
+            ),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let GotoDefinitionResponse::Scalar(location) = definition else {
+        panic!("expected binding")
+    };
+    assert_eq!(location.uri, uri);
+    assert_eq!(location.range.start.line, 1);
+    transport.abort();
+}
+
+#[tokio::test]
+async fn pipe_projections_resolve_fields_from_imported_return_types() {
+    use tower_lsp::lsp_types::{
+        GotoDefinitionParams, GotoDefinitionResponse, TextDocumentIdentifier,
+        TextDocumentPositionParams,
+    };
+    let (server, _wire, transport) = scheduling_server().await;
+    let directory = tempfile::tempdir().unwrap();
+    let producer_path = directory.path().join("producer.fl");
+    let producer = "type Profile = { name: string }\ntype User = { profile: Profile }\nexport let getUser() -> User = { User { profile: Profile { name: \"Ada\" } } }\n";
+    std::fs::write(&producer_path, producer).unwrap();
+    let uri = Url::from_file_path(directory.path().join("consumer.fl")).unwrap();
+    let content: Arc<str> =
+        "import { getUser } from \"./producer\"\nlet _name = getUser() |> _.profile.name".into();
+    let (doc, diagnostics) =
+        FloeLsp::analyse_document(&mut None, &HashMap::new(), &uri, &content, 1, || false).unwrap();
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|d| d.severity == Some(DiagnosticSeverity::ERROR)),
+        "{diagnostics:?}"
+    );
+    server.documents.write().await.insert(uri.clone(), doc);
+    let offset = content.rfind("name").unwrap() + 1;
+    let definition = server
+        .handle_goto_definition(GotoDefinitionParams {
+            text_document_position_params: TextDocumentPositionParams::new(
+                TextDocumentIdentifier::new(uri),
+                offset_to_position(&content, offset),
+            ),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let GotoDefinitionResponse::Scalar(location) = definition else {
+        panic!("expected field location")
+    };
+    assert_eq!(location.uri, Url::from_file_path(producer_path).unwrap());
+    assert_eq!(location.range.start.line, 0);
+    assert_eq!(
+        producer[position_to_offset(producer, location.range.start)
+            ..position_to_offset(producer, location.range.end)]
+            .trim(),
+        "name: string",
+    );
     transport.abort();
 }

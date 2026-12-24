@@ -1329,3 +1329,16 @@ fn conditional_formatting_round_trips_nested_contexts() {
         assert_idempotent(source);
     }
 }
+
+#[test]
+fn pipe_projections_format_without_changing_scope() {
+    assert_fmt(
+        "let result=user|>send(_.profile.name,_.email)",
+        "let result = user |> send(_.profile.name, _.email)",
+    );
+    assert_fmt("user|>_.profile.name", "user |> _.profile.name");
+    assert_fmt(
+        "user|>send(_.name,(other|>send(_.name)))",
+        "user |> send(_.name, (other |> send(_.name)))",
+    );
+}

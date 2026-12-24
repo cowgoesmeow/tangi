@@ -205,9 +205,12 @@ impl FloeLsp {
                 ))));
             }
 
-            // Resolve field type from type_map: look for __field_{type}_{field}
-            // or fall back to showing the object type
-            if let Some(obj_ty) = doc.type_map.get(obj_name) {
+            // In a chain, the token before the dot can also name an unrelated
+            // local. Prefer the receiver checked at this exact source location.
+            let receiver = doc
+                .member_at_offset(offset)
+                .map(|m| m.receiver_type.to_string());
+            if let Some(obj_ty) = receiver.as_ref().or_else(|| doc.type_map.get(obj_name)) {
                 // Try to find the specific field type
                 if let Some(field_ty) = doc.type_map.get(&format!("__field_{obj_ty}_{word}")) {
                     return Ok(Some(markdown_hover(format!(

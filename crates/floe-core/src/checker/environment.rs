@@ -34,6 +34,8 @@ pub(crate) struct TypeInfo {
     #[allow(dead_code)]
     pub(crate) def: TypeDef,
     pub(crate) opaque: bool,
+    /// Explicit field set before spread flattening; safe for spelling choices.
+    pub(crate) complete_record_fields: bool,
     #[allow(dead_code)]
     pub(crate) type_params: Vec<String>,
 }

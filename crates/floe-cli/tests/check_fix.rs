@@ -39,6 +39,79 @@ fn preview_preserves_source_then_applies_checked_spelling_and_plain_try() {
 }
 
 #[test]
+fn transposed_spelling_is_actionable_but_ties_and_invalid_calls_are_not() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("main.fl");
+    let source = "// λ😀 keep\nlet count = 1\nlet answer = coutn + 1\n";
+    std::fs::write(&path, source).unwrap();
+    let diagnostic = check(root.path(), &["main.fl"]);
+    assert!(!diagnostic.status.success());
+    assert!(String::from_utf8_lossy(&diagnostic.stderr).contains("did you mean `count`?"));
+    let preview = check(root.path(), &["main.fl", "--fix", "--dry-run"]);
+    assert!(
+        preview.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    assert!(String::from_utf8_lossy(&preview.stdout).contains("Replace with `count`"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    let applied = check(root.path(), &["main.fl", "--fix"]);
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        source.replace("coutn", "count")
+    );
+    for source in [
+        "let count = 1\nlet couth = 2\nlet answer = coutn\n",
+        "let count = 1\nlet answer = coutn(1)\n",
+    ] {
+        std::fs::write(&path, source).unwrap();
+        assert!(!check(root.path(), &["main.fl", "--fix"]).status.success());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    }
+}
+
+#[test]
+fn record_field_corrections_are_receiver_scoped_and_checked() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("main.fl");
+    let source = "// λ😀 keep\ntype Stats = { count: number }\nlet stats = Stats { count: 1 }\nlet answer = stats.coutn + 1\n";
+    std::fs::write(&path, source).unwrap();
+    let diagnostic = check(root.path(), &["main.fl"]);
+    assert!(String::from_utf8_lossy(&diagnostic.stderr).contains("did you mean field `count`?"));
+    let preview = check(root.path(), &["main.fl", "--fix", "--dry-run"]);
+    assert!(
+        preview.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    let applied = check(root.path(), &["main.fl", "--fix"]);
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        source.replace(".coutn", ".count")
+    );
+    for source in [
+        "type Stats = { count: number, couth: number }\nlet stats = Stats { count: 1, couth: 2 }\nlet answer = stats.coutn\n",
+        "type Stats = { total: number }\ntype Other = { count: number }\nlet stats = Stats { total: 1 }\nlet answer = stats.coutn\n",
+        "type Stats = { count: number }\nlet stats = Stats { count: 1 }\nlet answer = stats.coutn(1)\n",
+    ] {
+        std::fs::write(&path, source).unwrap();
+        assert!(!check(root.path(), &["main.fl", "--fix"]).status.success());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+    }
+}
+
+#[test]
 fn unique_import_is_added_but_ambiguous_imports_are_not() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -326,4 +399,37 @@ fn valid_option_propagation_is_not_removed_after_dependency_changes() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+}
+
+#[test]
+fn foreign_record_keys_and_partial_projections_are_not_fixed() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("main.fl");
+    for (definition, source) in [
+        (
+            "export function stats(): { rate: number; 'rate-2024': number } { return { rate: 1, 'rate-2024': 2 }; }\n",
+            "import { stats } from \"./stats.ts\"\nlet run() -> number = { let value = stats()\nvalue.rate + value.rate2024 }\n",
+        ),
+        (
+            "export function stats(): { count: number; couth: number } { return { count: 1, couth: 2 }; }\n",
+            "import { stats } from \"./stats.ts\"\nlet run() -> number = { let value = stats()\nvalue.count + value.coutn }\n",
+        ),
+    ] {
+        std::fs::write(root.path().join("stats.ts"), definition).unwrap();
+        std::fs::write(&path, source).unwrap();
+        for args in [
+            &["main.fl", "--fix", "--dry-run"][..],
+            &["main.fl", "--fix"][..],
+        ] {
+            let output = check(root.path(), args);
+            assert!(!output.status.success());
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("has no field"),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(!String::from_utf8_lossy(&output.stdout).contains("Replace field"));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+        }
+    }
 }
