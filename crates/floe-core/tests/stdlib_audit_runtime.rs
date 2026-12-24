@@ -314,3 +314,139 @@ equal(containerSizes({map: m, set: s}), [1, 2]);
 "#,
     );
 }
+
+#[test]
+fn stdlib_audit_map_callbacks_can_ignore_key_in_direct_and_piped_calls() {
+    strict_run(
+        r#"
+export let mapDirect(xs: Map<string, number>) -> Map<string, string> = {
+    Map.mapValues(xs, (value: number) -> `${value}`)
+}
+export let mapPipe(xs: Map<string, number>) -> Map<string, string> = {
+    xs |> Map.mapValues((value) -> `${value}`)
+}
+export let filterDirect(xs: Map<string, number>) -> Map<string, number> = {
+    Map.filter(xs, (value) -> value > 0)
+}
+export let filterPipe(xs: Map<string, number>) -> Map<string, number> = {
+    xs |> Map.filter((value: number) -> value > 0)
+}
+export let mapNamed(xs: Map<string, number>, callback: (number) -> string) = {
+    xs |> Map.mapValues(callback)
+}
+export let filterNamed(xs: Map<string, number>, callback: (number) -> boolean) = {
+    Map.filter(xs, callback)
+}
+export let mapConstant(xs: Map<string, number>) = { Map.mapValues(xs, () -> "constant") }
+export let filterConstant(xs: Map<string, number>) = { xs |> Map.filter(() -> true) }
+"#,
+        r#"
+const xs = new Map([["negative", -1], ["zero", 0], ["positive", 2]]);
+for (const map of [mapDirect, mapPipe]) {
+    equal([...map(xs)], [["negative", "-1"], ["zero", "0"], ["positive", "2"]]);
+    equal([...map(new Map())], []);
+}
+for (const filter of [filterDirect, filterPipe]) {
+    equal([...filter(xs)], [["positive", 2]]);
+    equal([...filter(new Map())], []);
+}
+const mappedValues: number[] = [];
+equal([...mapNamed(xs, value => { mappedValues.push(value); return `${value}`; })], [...mapPipe(xs)]);
+equal(mappedValues, [-1, 0, 2]);
+const filteredValues: number[] = [];
+equal([...filterNamed(xs, value => { filteredValues.push(value); return value > 0; })], [["positive", 2]]);
+equal(filteredValues, [-1, 0, 2]);
+equal([...mapConstant(xs)], [["negative", "constant"], ["zero", "constant"], ["positive", "constant"]]);
+equal([...filterConstant(xs)], [...xs]);
+equal([...xs], [["negative", -1], ["zero", 0], ["positive", 2]]);
+"#,
+    );
+}
+
+#[test]
+fn stdlib_audit_set_and_array_callbacks_can_omit_unused_parameters() {
+    strict_run(
+        r#"
+export let setMapDirect(xs: Set<number>) = { Set.map(xs, () -> "same") }
+export let setMapPipe(xs: Set<number>) = { xs |> Set.map(() -> "same") }
+export let setFilterDirect(xs: Set<number>) = { Set.filter(xs, () -> true) }
+export let setFilterPipe(xs: Set<number>) = { xs |> Set.filter(() -> true) }
+export let fromDirect(xs: Array<number>) = { Array.from(xs, (value: number) -> value * 2) }
+export let fromPipe(xs: Array<number>) = { xs |> Array.from((value) -> value * 2) }
+export let fromConstantDirect(xs: Array<number>) = { Array.from(xs, () -> 9) }
+export let fromConstantPipe(xs: Array<number>) = { xs |> Array.from(() -> 9) }
+"#,
+        r#"
+for (const map of [setMapDirect, setMapPipe]) {
+    equal([...map(new Set([1, 2, 3]))], ["same"]);
+    equal([...map(new Set())], []);
+}
+for (const filter of [setFilterDirect, setFilterPipe]) {
+    equal([...filter(new Set([1, 2, 3]))], [1, 2, 3]);
+    equal([...filter(new Set())], []);
+}
+for (const from of [fromDirect, fromPipe]) {
+    equal(from([1, 2, 3]), [2, 4, 6]);
+    equal(from([]), []);
+}
+for (const from of [fromConstantDirect, fromConstantPipe]) {
+    equal(from([1, 2, 3]), [9, 9, 9]);
+    equal(from([]), []);
+}
+"#,
+    );
+}
+
+#[test]
+fn stdlib_audit_map_callbacks_visit_an_entry_snapshot() {
+    strict_run(
+        r#"
+export let mapDirect(xs: Map<string, number>, callback: (number, string) -> number) = {
+    Map.mapValues(xs, callback)
+}
+export let mapPipe(xs: Map<string, number>, callback: (number, string) -> number) = {
+    xs |> Map.mapValues(callback)
+}
+export let filterDirect(xs: Map<string, number>, callback: (number, string) -> boolean) = {
+    Map.filter(xs, callback)
+}
+export let filterPipe(xs: Map<string, number>, callback: (number, string) -> boolean) = {
+    xs |> Map.filter(callback)
+}
+"#,
+        r#"
+for (const map of [mapDirect, mapPipe]) {
+    const xs = new Map([["a", 1], ["b", 2], ["c", 3]]);
+    const visited: [string, number][] = [];
+    const result = map(xs, (value, key) => {
+        visited.push([key, value]);
+        if (visited.length === 1) {
+            xs.set("inserted", 99);
+            xs.delete("b");
+            xs.set("c", 30);
+        }
+        return value * 10;
+    });
+    equal(visited, [["a", 1], ["b", 2], ["c", 3]]);
+    equal([...result], [["a", 10], ["b", 20], ["c", 30]]);
+    equal([...xs], [["a", 1], ["c", 30], ["inserted", 99]]);
+}
+for (const filter of [filterDirect, filterPipe]) {
+    const xs = new Map([["a", 1], ["b", 2], ["c", 3]]);
+    const visited: [string, number][] = [];
+    const result = filter(xs, (value, key) => {
+        visited.push([key, value]);
+        if (visited.length === 1) {
+            xs.set("inserted", 99);
+            xs.delete("b");
+            xs.set("c", 30);
+        }
+        return value > 1;
+    });
+    equal(visited, [["a", 1], ["b", 2], ["c", 3]]);
+    equal([...result], [["b", 2], ["c", 3]]);
+    equal([...xs], [["a", 1], ["c", 30], ["inserted", 99]]);
+}
+"#,
+    );
+}
