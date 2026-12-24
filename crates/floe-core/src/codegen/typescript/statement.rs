@@ -392,7 +392,7 @@ impl<'a> TypeScriptGenerator<'a> {
         }
         if let Some(default) = &param.default {
             docs.push(pretty::str(" = "));
-            docs.push(self.emit_expr(default));
+            docs.push(self.emit_parameter_default(default));
         }
         pretty::concat(docs)
     }
@@ -574,7 +574,7 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             if let Some(default) = &param.default {
                 param_docs.push(pretty::str(" = "));
-                param_docs.push(self.emit_expr(default));
+                param_docs.push(self.emit_parameter_default(default));
             }
         }
         docs.push(pretty::concat(param_docs));
@@ -614,6 +614,7 @@ impl<'a> TypeScriptGenerator<'a> {
             return pretty::nil();
         }
 
+        let outer_bindings = std::mem::take(&mut self.projection_bindings);
         let mut inner = Vec::new();
         for stmt in &block.body {
             match stmt {
@@ -670,13 +671,20 @@ impl<'a> TypeScriptGenerator<'a> {
                 }
             }
         }
+        let declarations = self.take_projection_declarations();
+        self.projection_bindings = outer_bindings;
+        let inner = if let Some(declarations) = declarations {
+            pretty::concat([pretty::line(), declarations, pretty::concat(inner)])
+        } else {
+            pretty::concat(inner)
+        };
 
         pretty::concat([
             pretty::str(format!(
                 "(globalThis as unknown as {{ __floe_register: (name: string, callback: () => Promise<void>) => void }}).__floe_register(\"{}\", async () => {{",
                 escape_string(&block.name)
             )),
-            pretty::nest(2, pretty::concat(inner)),
+            pretty::nest(2, inner),
             pretty::line(),
             pretty::str("});"),
         ])

@@ -18,14 +18,7 @@ impl Lowerer<'_> {
         let Some(name) = name else { return };
         // A bare slot in the same stage still denotes the whole pipe input.
         // Holes in nested calls remain partial-application parameters.
-        if let ExprKind::Call { args, .. } = &mut right.kind {
-            for arg in args {
-                let (Arg::Positional(value) | Arg::Named { value, .. }) = arg;
-                if matches!(value.kind, ExprKind::Placeholder) {
-                    value.kind = ExprKind::Identifier(name.clone());
-                }
-            }
-        }
+        bind_whole_pipe_input(right, &name);
         let binding_span = Span {
             end: left.span.start,
             ..left.span
@@ -1140,4 +1133,19 @@ fn visit_pipe_projections(expr: &mut Expr, visit: &mut impl FnMut(&mut Expr)) {
         }
         _ => true,
     });
+}
+
+fn bind_whole_pipe_input(stage: &mut Expr, name: &str) {
+    match &mut stage.kind {
+        ExprKind::Grouped(inner) => bind_whole_pipe_input(inner, name),
+        ExprKind::Call { args, .. } => {
+            for arg in args {
+                let (Arg::Positional(value) | Arg::Named { value, .. }) = arg;
+                if matches!(value.kind, ExprKind::Placeholder) {
+                    value.kind = ExprKind::Identifier(name.to_owned());
+                }
+            }
+        }
+        _ => {}
+    }
 }

@@ -3995,3 +3995,112 @@ fn pipe_projections_example_compiles_and_runs() {
         "Welcome, Ada! Sent to ada@example.com\nAda\nada@example.com\n"
     );
 }
+
+fn run_projection_checked(source: &str, driver: &str) -> String {
+    let output = emit_projection_checked(source);
+    let script = format!("{output}\n{driver}");
+    let result = std::process::Command::new("bun")
+        .args(["--eval", &script])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{script}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    String::from_utf8(result.stdout).unwrap()
+}
+
+#[test]
+fn pipe_projections_preserve_promise_identity_after_await() {
+    let source = r#"
+type User = { name: string }
+export async let fromInput(load: () -> Promise<User>, operation: (string) -> Promise<string>, inspect: (Promise<string>) -> boolean) -> boolean = {
+    let pending: Promise<string> = (load() |> await) |> operation(_.name)
+    inspect(pending)
+}
+export async let fromArguments(user: User, suffix: () -> Promise<string>, operation: (string, string) -> Promise<string>, inspect: (Promise<string>) -> boolean) -> boolean = {
+    let pending: Promise<string> = user |> operation(_.name, suffix() |> await)
+    inspect(pending)
+}
+"#;
+    let driver = r#"
+const pending = Promise.resolve("details");
+const order = [];
+const input = await fromInput(
+    async () => ({ name: "Ada" }),
+    name => {
+        if (name !== "Ada") throw Error("input");
+        order.push("stage");
+        queueMicrotask(() => order.push("microtask"));
+        return pending;
+    },
+    candidate => { order.push("inspect"); return candidate === pending; },
+);
+if (order.join(",") !== "stage,inspect,microtask") throw Error(order.join(","));
+const argument = await fromArguments(
+    { name: "Grace" },
+    async () => "!",
+    (name, suffix) => { if (name + suffix !== "Grace!") throw Error("args"); return pending; },
+    candidate => candidate === pending,
+);
+console.log(input, argument);
+"#;
+    assert_eq!(run_projection_checked(source, driver), "true true\n");
+}
+
+#[test]
+fn pipe_projections_keep_nested_awaits_and_concurrent_calls_in_scope() {
+    let source = r#"
+type User = { name: string }
+type Options = { suffix: string }
+let send(options: Options, name: string) -> string = { `${name}${options.suffix}` }
+let sendThree(prefix: string, options: Options, name: string) -> string = { `${prefix}${name}${options.suffix}` }
+export async let render(user: User, suffix: () -> Promise<string>) -> string = {
+    user |> send(Options { suffix: suffix() |> await }, _.name)
+}
+export let makeRenderer(suffix: () -> Promise<string>) = {
+    (user: User) -> user |> sendThree(suffix() |> await, Options { suffix: suffix() |> await }, _.name)
+}
+"#;
+    let driver = r#"
+const users = [{ name: "Ada" }, { name: "Grace" }];
+console.log(JSON.stringify(await Promise.all(users.map(user => render(user, async () => "!")))));
+const renderer = makeRenderer(async () => ".");
+console.log(JSON.stringify(await Promise.all(users.map(renderer))));
+"#;
+    assert_eq!(
+        run_projection_checked(source, driver),
+        "[\"Ada!\",\"Grace!\"]\n[\".Ada.\",\".Grace.\"]\n"
+    );
+}
+
+#[test]
+fn pipe_projections_resolve_whole_input_in_grouped_calls() {
+    let source = r#"
+type User = { name: string }
+let user = User { name: "Ada" }
+let whole(value: User, name: string) -> string = { `${value.name}:${name}` }
+let result: string = user |> (((whole(_, _.name))))
+Console.log(result)
+"#;
+    assert_eq!(run_projection_checked(source, ""), "Ada:Ada\n");
+}
+
+#[test]
+fn pipe_projection_defaults_keep_reentrant_bindings_local() {
+    let source = r#"
+type User = { name: string }
+let describe(value: User, middle: string, name: string) -> string = { `${value.name}${middle}${name}` }
+export let reentrant(value: User, tick: () -> string, result: string = value |> describe(_, tick(), _.name)) -> string = {
+    result
+}
+"#;
+    let driver = r#"
+console.log(reentrant({ name: "Ada" }, () => {
+    if (reentrant({ name: "Grace" }, () => ":") !== "Grace:Grace") throw Error("inner");
+    return ":";
+}));
+"#;
+    assert_eq!(run_projection_checked(source, driver), "Ada:Ada\n");
+}
