@@ -1,0 +1,43 @@
+---
+title: Editor setup
+---
+
+## Install from Open VSX
+
+Install [Floe (Private Fork)](https://open-vsx.org/extension/cowgoesmoo/floe) (`cowgoesmoo.floe`) for this fork. It is independent of the [official Floe extension](https://open-vsx.org/extension/floeorg/floe) (`floeorg.floe`). The original 0.26 GitHub VSIX uses `cowgoesmeow.privfloe`. Enable only one extension to avoid competing language servers.
+
+Open a `.fl` file in a trusted folder. Starting with Open VSX **0.26.3**, choose **Install compiler** if prompted. The extension verifies both the archive and executable, and stores the compiler privately without modifying `PATH`. Managed downloads require system `tar` and support Linux x64 and ARM64 (glibc) and Windows x64. Highlighting and snippets also work in Restricted Mode.
+
+Click **Floe** in the status bar to see the compiler version, path, source and language server status. Automatic discovery checks `floe.serverPath`, your project’s mise pin, a compatible `PATH` compiler, then the managed cache. Install missing project pins with `mise install` after reviewing the project configuration. For shell builds and CI, [pin the CLI separately](/start/).
+
+Use **Floe: Select Compiler** to choose an existing executable or return to automatic discovery. **Floe: Install Compiler** and **Floe: Update Compiler** target the verified release matched to the extension, without overriding other selections. `floe.compiler.autoInstall` accepts `prompt` (default), `always` or `never`. `floe.compiler.version` defaults to `bundled` or accepts an exact fork version. `floe.compiler.useMise` defaults to `true`. For debugging, set `floe.trace.server` to `messages` or `verbose`.
+
+Run **Floe: Create Project** to choose a starter and a new folder. **Floe: Open Playground** and **Floe: Open Documentation** open the browser.
+
+## Install the VSIX
+
+Download `floe-vscode-0.26.0-privfloe.1.vsix` and `SHA256SUMS` from the [0.26 release](https://github.com/cowgoesmeow/floe-releases/releases/tag/v0.26.0-privfloe.1). Verify the asset against its entry in `SHA256SUMS` before installing (for example `sha256sum floe-vscode-0.26.0-privfloe.1.vsix` on Linux). Then run:
+
+```sh
+code --install-extension ./floe-vscode-0.26.0-privfloe.1.vsix --force
+```
+
+The original GitHub VSIX is `0.26.1` and needs a separately installed compiler. Open VSX `0.26.3` targets the same `0.26.0-privfloe.1` CLI.
+
+Install the matching CLI with the [project pin](/start/). Make it available on the editor's `PATH`, or set `floe.serverPath` to the absolute path of that executable. Run **Developer: Reload Window** or **Floe: Restart Language Server** after upgrades. To roll back to a release with a VSIX, install that verified VSIX with `--force`, restore its matching CLI and project artifact, and restart again. There is no 0.25 VSIX: for rollback to 0.25, disable or uninstall the 0.26 extension and restore your previous editor configuration with the matching CLI and project artifact.
+
+## Connect the language server
+
+Run `floe --version` in the environment your editor inherits. If the editor can't find the project pin, start it from a mise-enabled shell or configure its language client to launch `mise exec -- floe lsp` from the package directory.
+
+Associate `*.fl` with the `floe` language ID and use standard input and output for the server. Open the [temperature example](/start/) and hover over `aboveZero` to inspect its signature. Go to definition follows a reference to its binding. The server also provides completion, diagnostics, rename and import organization.
+
+After a dependency changes on disk, hover and completion can briefly wait for the refreshed analysis instead of showing the old types. If you edit the open file immediately after the dependency changes, the language server can check both changes together. Version 0.17 can reuse loaded TypeScript libraries when a dependency is edited; package discovery and configuration changes still invalidate the session.
+
+After upgrading the compiler, restart the language server so the editor uses the new version. In 0.17, conflicting `if` branch diagnostics highlight the result expression. Quick fixes can unquote `"true"` or `"false"` used directly as conditions, but do not convert arbitrary strings or numbers. Preview the same corrections with [the CLI](/reference/cli/#condition-diagnostics).
+
+## Highlighting and formatting
+
+The release VSIX provides VS Code support separately from the CLI archives. The private checkout also includes a Neovim plugin with tree-sitter queries. With checkout access, load `editors/neovim` on the runtime path and call `require("floe").setup({})`. Keep the parser and queries from the same revision.
+
+Use `floe fmt src/` to rewrite files. Run `floe fmt --check src/` in automation to report formatting problems without changing the working tree. See the [CLI reference](/reference/cli/).
