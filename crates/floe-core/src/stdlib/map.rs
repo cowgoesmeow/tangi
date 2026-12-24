@@ -10,7 +10,7 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
         stdlib_fn!("Map", "fromArray", [array_of(Type::Tuple(vec![t.clone(), u.clone()]))], map_of(t.clone(), u.clone()), "new Map($0)"),
         stdlib_fn!("Map", "get", [map_of(t.clone(), u.clone()), t.clone()], option_of(u.clone()), "$0.has($1) ? $0.get($1) : undefined"),
         stdlib_fn!("Map", "set", [map_of(t.clone(), u.clone()), t.clone(), u.clone()], map_of(t.clone(), u.clone()), "new Map([...$0, [$1, $2]])"),
-        stdlib_fn!("Map", "remove", [map_of(t.clone(), u.clone()), t.clone()], map_of(t.clone(), u.clone()), "(() => { const _m = new Map($0); _m.delete($1); return _m; })()"),
+        stdlib_fn!("Map", "remove", [map_of(t.clone(), u.clone()), t.clone()], map_of(t.clone(), u.clone()), "(() => { const $map = new Map($0); $map.delete($1); return $map; })()"),
         stdlib_fn!("Map", "has", [map_of(t.clone(), u.clone()), t.clone()], Type::Bool, "$0.has($1)"),
         stdlib_fn!("Map", "keys", [map_of(t.clone(), u.clone())], array_of(t.clone()), "[...$0.keys()]"),
         stdlib_fn!("Map", "values", [map_of(t.clone(), u.clone())], array_of(u.clone()), "[...$0.values()]"),
@@ -18,7 +18,7 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
         stdlib_fn!("Map", "size", [map_of(t.clone(), u.clone())], Type::Number, "$0.size"),
         stdlib_fn!("Map", "isEmpty", [map_of(t.clone(), u.clone())], Type::Bool, "$0.size === 0"),
         stdlib_fn!("Map", "merge", [map_of(t.clone(), u.clone()), map_of(t.clone(), u.clone())], map_of(t.clone(), u.clone()), "new Map([...$0, ...$1])"),
-        stdlib_fn!("Map", "mapValues", [map_of(t.clone(), u.clone()), fun(vec![u.clone(), t.clone()], tv(2))], map_of(t.clone(), tv(2)), "new Map([...$0].map(([_k, _v]) => [_k, ($1)(_v, _k)] as const))"),
-        stdlib_fn!("Map", "filter", [map_of(t.clone(), u.clone()), fun(vec![u.clone(), t.clone()], Type::Bool)], map_of(t.clone(), u.clone()), "new Map([...$0].filter(([_k, _v]) => ($1)(_v, _k)))"),
+        stdlib_fn!("Map", "mapValues", [map_of(t.clone(), u.clone()), fun(vec![u.clone(), t.clone()], tv(2))], map_of(t.clone(), tv(2)), "new Map([...$0].map(([$key, $value]) => [$key, ($1)($value, $key)] as const))"),
+        stdlib_fn!("Map", "filter", [map_of(t.clone(), u.clone()), fun(vec![u.clone(), t.clone()], Type::Bool)], map_of(t.clone(), u.clone()), "new Map([...$0].filter(([$key, $value]) => ($1)($value, $key)))"),
     ]);
 }

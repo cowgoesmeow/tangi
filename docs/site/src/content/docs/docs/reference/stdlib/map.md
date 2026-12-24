@@ -5,6 +5,7 @@ sidebar:
 ---
 
 Immutable key-value map operations. Operations that produce maps return new maps; inputs are never mutated. `Map<K, V>` can be used in annotations without a TypeScript import.
+Omitting the parameters (`Map`) means `Map<unknown, unknown>`; write explicit key/value types when those types are known.
 
 Data comes first: `Map.set(config, key, value)` is equivalent to `config |> Map.set(key, value)`.
 

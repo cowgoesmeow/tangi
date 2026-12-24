@@ -5,6 +5,7 @@ sidebar:
 ---
 
 Immutable unique collection operations. Operations that produce sets return new sets; inputs are never mutated. `Set<T>` can be used in annotations without a TypeScript import.
+Omitting the parameter (`Set`) means `Set<unknown>`; write an explicit element type when it is known.
 
 Data comes first: `Set.diff(a, b)` is equivalent to `a |> Set.diff(b)`.
 

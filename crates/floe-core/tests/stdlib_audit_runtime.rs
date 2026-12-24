@@ -225,3 +225,92 @@ fn stdlib_audit_rejects_invalid_input_and_callback_types() {
         );
     }
 }
+
+#[test]
+fn stdlib_audit_expressions_preserve_precedence_and_concrete_result_branches() {
+    strict_run(
+        r#"
+export let optionPlus(value: Option<number>) -> number = { Option.unwrapOrElse(value, () -> 4) + 1 }
+export let optionProduct(value: Option<number>) -> number = { 2 * (value |> Option.unwrapOrElse(() -> 4)) }
+export let resultPlus(value: Result<number, string>) -> number = { Result.unwrapOrElse(value, (error) -> String.length(error)) + 1 }
+export let replaceSum(a: string, b: string) -> string = { String.replaceAll(a + b, "a", "x") }
+export let nonempty(value: string) -> boolean = { !String.isEmpty(value) }
+export let concreteErr(fallback: (string) -> number) -> number = { Result.unwrapOrElse(Err("bad"), fallback) + 1 }
+export let concreteOk(fallback: (string) -> number) -> number = { Result.unwrapOrElse(Ok(3), fallback) + 1 }
+export let literalErr = Result.unwrapOrElse(Err("bad"), (error: string) -> String.length(error))
+export let literalOk = Result.unwrapOrElse(Ok(3), (error: string) -> String.length(error))
+"#,
+        r#"
+equal(optionPlus(3), 4);
+equal(optionPlus(undefined), 5);
+equal(optionProduct(3), 6);
+equal(optionProduct(undefined), 8);
+equal(resultPlus({ok: true, value: 3}), 4);
+equal(resultPlus({ok: false, error: "bad"}), 4);
+equal(replaceSum("aba", "a"), "xbxx");
+assert(!nonempty("") && nonempty("text"));
+const calls: string[] = [];
+const fallback = (error: string) => { calls.push(error); return error.length; };
+equal(concreteErr(fallback), 4);
+equal(calls, ["bad"]);
+equal(concreteOk(fallback), 4);
+equal(calls, ["bad"]);
+equal(literalErr, 3);
+equal(literalOk, 3);
+"#,
+    );
+}
+
+#[test]
+fn stdlib_audit_collection_templates_do_not_capture_source_names() {
+    strict_run(
+        r#"
+export let zipNames(_a: Array<number>, _b: Array<string>) = { Array.zip(_a, _b) }
+export let chunkNames(_a: Array<number>, _n: number) = { Array.chunk(_a, _n) }
+export let removeMapName(_m: Map<string, number>, key: string) = { Map.remove(_m, key) }
+export let removeSetName(_s: Set<number>, value: number) = { Set.remove(_s, value) }
+export let mappedCapture(xs: Map<string, number>, _k: string, _v: number) = {
+    xs |> Map.mapValues((value, key) -> `${_k}:${_v}:${key}:${value}`)
+}
+export let filteredCapture(xs: Map<string, number>, _k: string, _v: number) = {
+    xs |> Map.filter((value, key) -> value > _v && key != _k)
+}
+"#,
+        r#"
+equal(zipNames([1, 2], ["a"]), [[1, "a"]]);
+equal(chunkNames([1, 2, 3], 2), [[1, 2], [3]]);
+const m = new Map([["a", 1], ["b", 3], ["c", 4]]);
+equal([...removeMapName(m, "a")], [["b", 3], ["c", 4]]);
+equal([...removeSetName(new Set([1, 2, 3]), 2)], [1, 3]);
+equal([...mappedCapture(m, "outer", 9)], [
+    ["a", "outer:9:a:1"], ["b", "outer:9:b:3"], ["c", "outer:9:c:4"]
+]);
+equal([...filteredCapture(m, "b", 2)], [["c", 4]]);
+"#,
+    );
+}
+
+#[test]
+fn stdlib_audit_bare_collection_annotations_emit_explicit_unknown_arguments() {
+    strict_run(
+        r#"
+export let mapIdentity(xs: Map) -> Map = { xs }
+export let setIdentity(xs: Set) -> Set = { xs }
+typealias BareMap = Map
+typealias BareSet = Set
+export let mapAlias(xs: BareMap) -> BareMap = { xs }
+export let setAlias(xs: BareSet) -> BareSet = { xs }
+typealias Containers = { map: Map, set: Set }
+export let containerSizes(xs: Containers) -> (number, number) = {
+    (xs.map |> Map.size, xs.set |> Set.size)
+}
+"#,
+        r#"
+const m = new Map([["a", 1]]);
+const s = new Set([1, 2]);
+assert(mapIdentity(m) === m && mapAlias(m) === m);
+assert(setIdentity(s) === s && setAlias(s) === s);
+equal(containerSizes({map: m, set: s}), [1, 2]);
+"#,
+    );
+}
