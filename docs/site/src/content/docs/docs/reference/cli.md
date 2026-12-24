@@ -285,6 +285,13 @@ floe check src/ --watch
 
 `floe check`, `floe doctor`, `floe build` and `floe test` print compiler warnings to stderr even when there are no errors. Warnings alone do not fail the command.
 
+Standalone checks reuse clean results for closed Floe-only graphs after verifying
+the current source, every dependency and the compiler/project context. Source or
+dependency edits, missing inputs and damaged cache records trigger fresh checking;
+warnings are always reported again. Ambient declarations and configured
+environments continue to use fresh checks. Build and test caches do not replace
+these validations or suppress diagnostics.
+
 For type mismatches, compare the expected type with the type of the highlighted value. Check the argument, binding annotation or return type named in the message. Editors also display the compiler's help when a fix is available.
 
 #### Preview and apply safe corrections

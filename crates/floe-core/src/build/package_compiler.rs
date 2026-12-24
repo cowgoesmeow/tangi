@@ -214,7 +214,10 @@ impl PackageCompiler {
     /// the last clean analyse, skips the full pipeline and returns an
     /// empty diagnostic list.
     pub fn check_file(&self, path: &Path, source: &str) -> Vec<Diagnostic> {
-        if self.cached_imports(path, source).is_some() {
+        if self.cache.as_ref().is_some_and(|cache| {
+            self.relative_source(path)
+                .is_some_and(|relative| cache.check(&relative, source))
+        }) {
             return Vec::new();
         }
         match self.analyse_path(path, source) {

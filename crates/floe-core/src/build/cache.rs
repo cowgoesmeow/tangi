@@ -126,7 +126,7 @@ impl CacheStore {
     fn cache_path(&self, relative_source: &Path) -> PathBuf {
         let mut out = self.cache_dir.clone();
         out.push(relative_source);
-        out.set_extension("v4.cache");
+        out.set_extension("v5.cache");
         out
     }
 
@@ -134,15 +134,46 @@ impl CacheStore {
     /// missing or corrupt file — corruption is recoverable because the
     /// next write overwrites it.
     pub fn read(&self, relative_source: &Path) -> Option<ModuleInterface> {
-        let path = self.cache_path(relative_source);
-        let bytes = std::fs::read(&path).ok()?;
-        let (context, data) = bytes.split_at_checked(8)?;
-        if context != self.context.to_le_bytes() {
+        let bytes = self.read_data(relative_source)?;
+        let data = &bytes[16..];
+        let (interface, consumed) =
+            bincode::serde::decode_from_slice(data, bincode::config::standard()).ok()?;
+        (consumed == data.len()).then_some(interface)
+    }
+
+    fn read_data(&self, relative_source: &Path) -> Option<Vec<u8>> {
+        let bytes = std::fs::read(self.cache_path(relative_source)).ok()?;
+        let (header, data) = bytes.split_at_checked(16)?;
+        if header[..8] != self.context.to_le_bytes()
+            || header[8..] != ModuleInterface::fingerprint(data).to_le_bytes()
+        {
             return None;
         }
-        bincode::serde::decode_from_slice(data, bincode::config::standard())
-            .ok()
-            .map(|(iface, _)| iface)
+        Some(bytes)
+    }
+
+    /// A check only needs source fingerprints, not allocated export trees.
+    /// Validate the complete payload before decoding its fixed field prefix.
+    pub(super) fn check(&self, relative_source: &Path, source: &str) -> bool {
+        let Some(bytes) = self.read_data(relative_source) else {
+            return false;
+        };
+        // Bincode encodes structs in field order. Keep this prefix in sync
+        // with ModuleInterface; the full-interface round-trip test covers it.
+        let Ok(((source_hash, dependencies, had_errors), _)) =
+            bincode::serde::decode_from_slice::<(u64, HashMap<PathBuf, u64>, bool), _>(
+                &bytes[16..],
+                bincode::config::standard(),
+            )
+        else {
+            return false;
+        };
+        !had_errors
+            && source_hash == ModuleInterface::fingerprint(source.as_bytes())
+            && dependencies.iter().all(|(path, expected)| {
+                std::fs::read(path)
+                    .is_ok_and(|bytes| ModuleInterface::fingerprint(&bytes) == *expected)
+            })
     }
 
     /// Write an interface, creating parent directories as needed.
@@ -155,11 +186,13 @@ impl CacheStore {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let bytes = bincode::serde::encode_to_vec(
-            (self.context.to_le_bytes(), interface),
-            bincode::config::standard(),
-        )
-        .map_err(|e| std::io::Error::other(format!("bincode encode: {e}")))?;
+        let mut bytes = Vec::new();
+        bytes.extend(self.context.to_le_bytes());
+        bytes.extend([0; 8]);
+        bincode::serde::encode_into_std_write(interface, &mut bytes, bincode::config::standard())
+            .map_err(|e| std::io::Error::other(format!("bincode encode: {e}")))?;
+        let checksum = ModuleInterface::fingerprint(&bytes[16..]);
+        bytes[8..16].copy_from_slice(&checksum.to_le_bytes());
         std::fs::write(&path, bytes)
     }
 
@@ -311,6 +344,7 @@ mod tests {
             resolved_imports: resolved.clone(),
         };
         store.write(Path::new("app.fl"), &interface).unwrap();
+        assert!(store.check(Path::new("app.fl"), &src));
         let read = store.read(Path::new("app.fl")).unwrap();
 
         // The deserialized imports should contain the same entries we
@@ -325,5 +359,51 @@ mod tests {
         assert_eq!(lib.function_decls.len(), 1);
         assert_eq!(lib.function_decls[0].name, "greet");
         assert!(lib.const_names.iter().any(|n| n == "MAX"));
+    }
+
+    #[test]
+    fn check_receipt_validates_source_dependencies_and_complete_payload() {
+        let tmp = TempDir::new().unwrap();
+        let store = CacheStore::new(tmp.path().join("cache"));
+        let source = "let answer = 42";
+        let dependency = tmp.path().join("dependency.fl");
+        std::fs::write(&dependency, "export let value = 42").unwrap();
+        let interface = iface(
+            source,
+            HashMap::from([(
+                dependency.clone(),
+                ModuleInterface::fingerprint(b"export let value = 42"),
+            )]),
+            false,
+        );
+        let path = Path::new("answer.fl");
+        store.write(path, &interface).unwrap();
+        assert!(store.check(path, source));
+        assert!(!store.check(path, "let answer = 43"));
+        std::fs::write(&dependency, "export let value = 43").unwrap();
+        assert!(!store.check(path, source));
+        std::fs::remove_file(&dependency).unwrap();
+        assert!(!store.check(path, source));
+        std::fs::write(&dependency, "export let value = 42").unwrap();
+        assert!(store.check(path, source));
+
+        let file = store.cache_path(path);
+        let bytes = std::fs::read(&file).unwrap();
+        // Even damage after the fingerprints must invalidate a check.
+        let mut corrupt = bytes.clone();
+        *corrupt.last_mut().unwrap() ^= 1;
+        std::fs::write(&file, corrupt).unwrap();
+        assert!(!store.check(path, source));
+        assert!(store.read(path).is_none());
+        std::fs::write(&file, &bytes[..bytes.len() - 1]).unwrap();
+        assert!(!store.check(path, source));
+        let other_context = CacheStore {
+            cache_dir: store.cache_dir.clone(),
+            context: 1,
+        };
+        std::fs::write(&file, bytes).unwrap();
+        assert!(!other_context.check(path, source));
+        store.write(path, &iface(source, HashMap::new(), true)).unwrap();
+        assert!(!store.check(path, source));
     }
 }
