@@ -298,6 +298,41 @@ impl Checker {
             {
                 return self.types_compatible_inner(expected, &type_, false);
             }
+            if matches!(expected, Type::Unknown | Type::Error | Type::Never)
+                || matches!(actual, Type::Error | Type::Never)
+            {
+                return true;
+            }
+            if let Type::TsUnion(members) = actual {
+                return members
+                    .iter()
+                    .all(|member| self.types_compatible_inner(expected, member, false));
+            }
+            if let Type::TsUnion(members) = expected {
+                return members
+                    .iter()
+                    .any(|member| self.types_compatible_inner(member, actual, false));
+            }
+            let generic_id = |ty: &Type| match ty {
+                Type::Var(var) => match type_var::snapshot(var) {
+                    TypeVar::Generic { id } => Some(id),
+                    TypeVar::Unbound { .. } | TypeVar::Link { .. } => None,
+                },
+                _ => None,
+            };
+            let expected_generic = generic_id(expected);
+            let actual_generic = generic_id(actual);
+            if expected_generic.is_some() || actual_generic.is_some() {
+                if let Some(unfolded) = self.unfold_structural_alias(expected) {
+                    return self.types_compatible_inner(&unfolded, actual, false);
+                }
+                if let Some(unfolded) = self.unfold_structural_alias(actual) {
+                    return self.types_compatible_inner(expected, &unfolded, false);
+                }
+                // Caller generics denote fixed, arbitrary types. An inferred
+                // aggregate or a different caller parameter cannot replace one.
+                return expected_generic.is_some() && expected_generic == actual_generic;
+            }
             // A rigid caller generic is not evidence that an unknown input
             // has that type. Keep unknown widening only for an unknown target.
             if matches!(actual, Type::Unknown) && !matches!(expected, Type::Unknown | Type::Error) {

@@ -555,3 +555,123 @@ export let bad(row: Other) -> number = {
         "from spread",
     );
 }
+
+#[test]
+fn correctness_record_literal_validation_preserves_rigid_generic_identities() {
+    for (parameters, first, second) in [
+        ("x: U", "[1, x]", "[1]"),
+        ("x: U", "[x, 1]", "[x]"),
+        ("x: U", "[[1, x]]", "[[1]]"),
+        ("x: U", "{ values: [1, x] }", "{ values: [1] }"),
+        ("x: U", "([1, x], 1)", "([1], 2)"),
+        ("x: U", "Ok([1, x])", "Ok([1])"),
+        ("x: U", "Some([1, x])", "Some([1])"),
+        ("x: U", "Value([1, x])", "Value([1])"),
+        ("x: U, y: V", "[x, y]", "[x]"),
+        ("x: U, y: V", "[x]", "[y]"),
+    ] {
+        for fields in [
+            format!("first: {first}, second: {second}"),
+            format!("second: {second}, first: {first}"),
+        ] {
+            assert_record_rejected(
+                &format!(
+                    "type Pair<T> = {{ first: T, second: T }}\n\
+                     export let bad<U, V>({parameters}) -> number = {{ let pair = Pair {{ {fields} }}\n0 }}"
+                ),
+                "field `",
+            );
+        }
+    }
+    let source = r#"
+export type Pair<T> = { first: T, second: T }
+export let arrays<U>(x: U) -> Pair<Array<U>> = {
+    Pair { first: [x, x], second: [x] }
+}
+export let nested<U>(x: U) -> Pair<Array<Array<U>>> = {
+    Pair { first: [[x, x]], second: [[x]] }
+}
+export let tuples<U>(x: U) -> Pair<(Array<U>, number)> = {
+    Pair { first: ([x, x], 1), second: ([x], 2) }
+}
+export let options<U>(x: U) -> Pair<Option<Array<U>>> = {
+    Pair { first: Some([x, x]), second: Some([x]) }
+}
+export let absent<U>(x: U) -> Pair<Option<Array<U>>> = {
+    Pair { first: None, second: Some([x]) }
+}
+"#;
+    let dir = fixture(&[("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import {arrays, nested, tuples, options, absent, type Pair} from './main';
+const a: Pair<readonly string[]> = arrays('a');
+const b: Pair<readonly (readonly number[])[]> = nested(7);
+const c: Pair<readonly [readonly boolean[], number]> = tuples(true);
+const d: Pair<readonly string[]|null|undefined> = options('x');
+const e: Pair<readonly number[]|null|undefined> = absent(1);
+console.log(JSON.stringify([a.first, b.first, c.first, d.second, e.first]));
+"#,
+    );
+    assert_eq!(
+        result.trim(),
+        r#"[["a","a"],[[7,7]],[[true,true],1],["x"],null]"#
+    );
+}
+
+#[test]
+fn correctness_outer_spread_aliases_preserve_nested_nominal_types() {
+    let source = r#"
+export type Child = { value: number }
+export type Row = {
+    child: Child,
+    children: Array<Child>,
+    pending: Promise<Child>,
+}
+typealias Alias = Row
+typealias Chain = Alias
+typealias Shape = {
+    child: Child,
+    children: Array<Child>,
+    pending: Promise<Child>,
+}
+export let copy(row: Row) -> Row = { Row { ..row } }
+export let copyAlias(row: Alias) -> Row = { Row { ..row } }
+export let copyChain(row: Chain) -> Row = { Row { ..row } }
+export let copyShape(row: Shape) -> Row = { Row { ..row } }
+"#;
+    let dir = fixture(&[("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import {copy, copyAlias, copyChain, copyShape, type Child, type Row} from './main';
+const child: Child = {value: 7};
+const row: Row = {child, children: [child], pending: Promise.resolve(child)};
+const copies: Row[] = [copy(row), copyAlias(row), copyChain(row), copyShape(row)];
+Promise.all(copies.map(copy => copy.pending)).then(values => console.log(JSON.stringify([
+    values.map(value => value.value),
+    copies.every(copy => copy.child === child && copy.children === row.children
+        && copy.pending === row.pending && copy !== row),
+])));
+"#,
+    );
+    assert_eq!(result.trim(), "[[7,7,7,7],true]");
+
+    assert_record_rejected(
+        r#"
+type Child = { value: number }
+type OtherChild = { value: number }
+type Row = { child: Child }
+type OtherRow = { child: OtherChild }
+typealias Alias = OtherRow
+export let bad(row: Alias) -> number = {
+    let copy = Row { ..row }
+    0
+}
+"#,
+        "from spread",
+    );
+}

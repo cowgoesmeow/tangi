@@ -2109,21 +2109,28 @@ impl Checker {
             .collect()
     }
 
-    fn resolve_record_spread(&mut self, ty: Type) -> Type {
-        let Type::Named(name) = &ty else {
-            return ty;
-        };
-        match self.env.lookup_type(name).cloned().map(|info| info.def) {
-            Some(TypeDef::Record(entries)) => Type::Record(self.resolve_record_fields(&entries)),
-            Some(TypeDef::Alias(alias)) => {
-                // Resolve aliases in a structural expansion context, so their
-                // record fields use the full resolver (including type args).
-                self.expanding_types.push(name.clone());
-                let resolved = self.resolve_type(&alias);
-                self.expanding_types.pop();
-                resolved
+    fn resolve_record_spread(&mut self, mut ty: Type) -> Type {
+        let mut aliases = std::collections::HashSet::new();
+        loop {
+            let Type::Named(name) = &ty else {
+                return ty;
+            };
+            match self.env.lookup_type(name).cloned().map(|info| info.def) {
+                Some(TypeDef::Record(entries)) => {
+                    return Type::Record(self.resolve_record_fields(&entries));
+                }
+                Some(TypeDef::Alias(alias)) => {
+                    if !aliases.insert(name.clone())
+                        || aliases.len() > super::type_resolve::TYPE_STRUCTURE_BUDGET
+                    {
+                        return self.report_type_expansion_error(alias.span);
+                    }
+                    // Follow only the outer alias chain. A structural expansion
+                    // context here would erase nominal types inside its fields.
+                    ty = self.resolve_type(&alias);
+                }
+                _ => return self.resolve_type_to_concrete(&ty),
             }
-            _ => self.resolve_type_to_concrete(&ty),
         }
     }
 
