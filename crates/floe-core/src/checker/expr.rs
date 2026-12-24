@@ -1419,7 +1419,7 @@ impl Checker {
                 let too_many = arg_types.len() > params.len();
                 let too_few = !slot_check_ran && arg_types.len() < required_params;
                 if too_many {
-                    self.emit_error(
+                    self.emit_error_with_help(
                         format!(
                             "`{callee_name}` expects at most {} argument{}, found {}",
                             params.len(),
@@ -1429,6 +1429,7 @@ impl Checker {
                         span,
                         ErrorCode::TypeMismatch,
                         "too many arguments",
+                        crate::suggestions::arity_help(params.len(), arg_types.len()),
                     );
                 } else if too_few {
                     let expected_msg = if required_params == params.len() {
@@ -1440,7 +1441,7 @@ impl Checker {
                     } else {
                         format!("{} to {} arguments", required_params, params.len())
                     };
-                    self.emit_error(
+                    self.emit_error_with_help(
                         format!(
                             "`{callee_name}` expects {expected_msg}, found {}",
                             arg_types.len()
@@ -1448,6 +1449,7 @@ impl Checker {
                         span,
                         ErrorCode::TypeMismatch,
                         "wrong number of arguments",
+                        crate::suggestions::arity_help(required_params, arg_types.len()),
                     );
                 }
 
@@ -1716,6 +1718,7 @@ impl Checker {
         }
         let mut positional_index = piped_prefix;
         let mut hit_named = false;
+        let mut unknown_label = false;
 
         for (index, arg) in args.iter().enumerate() {
             match arg {
@@ -1758,12 +1761,25 @@ impl Checker {
                 Arg::Named { label, value } => {
                     hit_named = true;
                     let Some(slot) = param_names.iter().position(|n| n == label) else {
+                        unknown_label = true;
+                        let help = match crate::suggestions::spelling(
+                            label,
+                            param_names.iter().map(String::as_str),
+                        ) {
+                            crate::suggestions::Spelling::Unique(name) => {
+                                format!("did you mean argument `{name}`? Rename the label, keeping its value; expected one of: {}", expected_labels())
+                            }
+                            crate::suggestions::Spelling::Ambiguous
+                            | crate::suggestions::Spelling::Absent => {
+                                format!("choose a declared parameter label; expected one of: {}", expected_labels())
+                            }
+                        };
                         self.emit_error_with_help(
                             format!("unknown argument `{label}` in call to `{callee_name}`"),
                             value.span,
                             ErrorCode::UnknownField,
                             format!("`{label}` is not a parameter of `{callee_name}`"),
-                            format!("expected one of: {}", expected_labels()),
+                            help,
                         );
                         continue;
                     };
@@ -1782,12 +1798,15 @@ impl Checker {
         }
 
         for (i, name) in param_names.iter().enumerate() {
-            if covered[i] == Argument::Default && i < required_params {
-                self.emit_error(
+            // An unknown label may be the intended spelling of an uncovered
+            // parameter. Diagnose that primary error before claiming omissions.
+            if !unknown_label && covered[i] == Argument::Default && i < required_params {
+                self.emit_error_with_help(
                     format!("missing required argument `{name}` in call to `{callee_name}`"),
                     call_span,
                     ErrorCode::TypeMismatch,
                     format!("parameter `{name}` was not provided"),
+                    format!("provide `{name}: value` with the parameter's declared type; choose the value explicitly rather than inserting a placeholder"),
                 );
             }
         }
@@ -3301,7 +3320,7 @@ impl Checker {
             return;
         }
 
-        self.emit_error(
+        self.emit_error_with_help(
             format!(
                 "`{display_name}` expects {expected} argument{}, found {supplied}",
                 if expected == 1 { "" } else { "s" }
@@ -3309,6 +3328,7 @@ impl Checker {
             span,
             ErrorCode::TypeMismatch,
             label,
+            crate::suggestions::arity_help(expected, supplied),
         );
     }
 
@@ -4213,6 +4233,19 @@ impl Checker {
                     "expected `{expected}`, found `{found}` — wrap with `Some(...)` or use `None`"
                 ),
                 format!("expected `{expected}`"),
+            ));
+        }
+
+        if expected.is_result()
+            && !found.is_result()
+            && let Some(ok) = expected.result_ok()
+            && !matches!(ok, Type::Unknown | Type::Var(_))
+            && !matches!(found, Type::Unknown | Type::Error | Type::Var(_))
+            && self.types_compatible(ok, found)
+        {
+            return Some((
+                format!("expected `{expected}`, found `{found}` — wrap a successful value with `Ok(...)` or return `Err(error)` for failure"),
+                format!("expected `{expected}`, actual `{found}`"),
             ));
         }
 

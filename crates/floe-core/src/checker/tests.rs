@@ -1005,6 +1005,79 @@ let _r = add("hello", true)
 }
 
 #[test]
+fn diagnostic_named_argument_typo_reports_primary_error_and_recovers() {
+    let source = "let scale(count: number) -> number = { count }\nlet answer = scale(coutn: 2)";
+    let diags = check(source);
+    let errors: Vec<_> = diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].message.contains("unknown argument `coutn`"));
+    assert!(
+        errors[0]
+            .help
+            .as_deref()
+            .unwrap()
+            .contains("did you mean argument `count`?")
+    );
+    assert!(
+        !check(&source.replace("coutn:", "count:"))
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+    );
+}
+
+#[test]
+fn diagnostic_named_argument_typo_does_not_choose_ambiguous_label() {
+    let diags = check("let scale(count: number, coin: number) -> number = { count + coin }\nlet answer = scale(coun: 2)");
+    let error = diags
+        .iter()
+        .find(|d| d.message.contains("unknown argument"))
+        .unwrap();
+    let help = error.help.as_deref().unwrap();
+    assert!(!help.contains("did you mean"));
+    assert!(help.contains("count") && help.contains("coin"));
+    assert!(!has_error_containing(&diags, "missing required argument"));
+}
+
+#[test]
+fn diagnostic_arity_explains_safe_manual_repair() {
+    for (source, explanation) in [
+        (
+            "let f(a: number) = { a }\nlet answer = f()",
+            "provide `a: value`",
+        ),
+        (
+            "let f(a: number) = { a }\nlet answer = f(1, 2)",
+            "preserve any intended side effects",
+        ),
+    ] {
+        let diags = check(source);
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.help.as_deref().is_some_and(|h| h.contains(explanation))),
+            "{diags:?}"
+        );
+    }
+}
+
+#[test]
+fn diagnostic_result_payload_explains_expected_and_actual_without_changing_contract() {
+    let diags =
+        check("let take(value: Result<number, string>) = { value }\nlet answer = take(1)");
+    let error = diags
+        .iter()
+        .find(|d| {
+            d.message
+                .contains("expected `Result<number, string>`, found `number`")
+        })
+        .unwrap();
+    assert!(error.message.contains("Ok(...)") && error.message.contains("Err(error)"));
+}
+
+#[test]
 fn function_call_correct_types_no_error() {
     let diags = check(
         r#"

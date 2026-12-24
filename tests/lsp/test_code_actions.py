@@ -492,3 +492,61 @@ def test_environment_prefixed_correction_actions(lsp, tmp_path, source, needle, 
     action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"] == title)
     fixed = apply_action(source, uri, action)
     assert not open_doc(lsp, uri, fixed).errors
+
+
+@pytest.mark.parametrize("source,needle,guidance", [
+    ("let scale(count: number) = { count }\nlet answer = scale(coutn: 2)\n",
+     "unknown argument `coutn`", "did you mean argument `count`?"),
+    ("let scale(count: number) = { count }\nlet answer = scale()\n",
+     "missing required argument `count`", "provide `count: value`"),
+    ("let scale(count: number) = { count }\nlet answer = scale(1, 2)\n",
+     "expects at most 1 argument, found 2", "preserve any intended side effects"),
+])
+def test_call_guidance_has_cli_editor_parity_without_guessing_values(lsp, request, tmp_path, source, needle, guidance):
+    import subprocess
+
+    path = tmp_path / "main.fl"
+    path.write_text(source)
+    uri = path.as_uri()
+    errors = open_doc(lsp, uri, source).errors
+    assert len(errors) == 1, errors
+    assert needle in errors[0]["message"]
+    assert guidance in errors[0]["message"]
+    actions = actions_for(lsp, uri, errors[0])
+    advice = next(a for a in actions if a["title"] == "Reconcile call arguments")
+    assert advice["disabled"]["reason"]
+    assert "edit" not in advice
+    binary = request.config.getoption("--floe-bin")
+    cli = subprocess.run([binary, "check", str(path)], capture_output=True, text=True)
+    assert cli.returncode != 0
+    assert needle in cli.stderr
+    assert guidance in cli.stderr
+    fixed = subprocess.run([binary, "check", str(path), "--fix"], capture_output=True, text=True)
+    assert fixed.returncode != 0
+    assert path.read_text() == source
+
+
+@pytest.mark.parametrize("source,title,needle", [
+    ("// keep λ😀\nlet answer = useful()\n", "Import `useful` from `./helpers.fl`", "is not defined"),
+    ("// keep λ😀\ntype Stats = { count: number }\nlet stats = Stats { count: 1 }\nlet answer = stats.coutn + 1\n",
+     "Replace field with `count`", "did you mean field `count`?"),
+])
+def test_safe_import_and_field_fixes_have_cli_editor_parity(lsp, request, tmp_path, source, title, needle):
+    import subprocess
+
+    helper = tmp_path / "helpers.fl"
+    helper.write_text("export let useful() -> number = { 1 }\n")
+    open_doc(lsp, helper.as_uri(), helper.read_text())
+    path = tmp_path / "main.fl"
+    path.write_text(source)
+    uri = path.as_uri()
+    diagnostic = next(d for d in open_doc(lsp, uri, source).errors if needle in d["message"])
+    action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"] == title)
+    editor_fixed = apply_action(source, uri, action)
+    cli = subprocess.run(
+        [request.config.getoption("--floe-bin"), "check", str(tmp_path), "--fix"],
+        capture_output=True, text=True,
+    )
+    assert cli.returncode == 0, cli.stderr
+    assert path.read_text() == editor_fixed
+    assert not open_doc(lsp, uri, editor_fixed).errors
