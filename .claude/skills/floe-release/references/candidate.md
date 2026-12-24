@@ -3,7 +3,7 @@
 1. Fetch `main` and `dev` with `jj git fetch --remote origin -b main -b dev`. Compare them with the latest private release. Check open issues against shipped changes before planning. Refresh `floe-roadmap/README.md` and `TASKS.md`; link the previous tag rather than carrying completed tasks forward. Preserve comparable measurements in `BASELINE.md`.
 2. Start `release/privfloe-X.Y.Z` from `dev` in an isolated JJ workspace. Open a draft PR to `dev` in `cowgoesmeow/privfloe`. Use `X.Y.Z-privfloe.N` consistently across Cargo, package manifests, locks and release notes.
 3. Give each task a workspace and bookmark from the current release head. Confirm `pwd`, `jj status` and the parent before editing. Target the release bookmark with the task PR. Have a separate reviewer inspect the exact diff, tests and user-visible behavior. Fix blockers and re-review changed work. Merge only the reviewed SHA; fetch the updated release bookmark before integrating dependent work.
-4. Review the integrated candidate independently. Report the draft PR, exact head, results, regressions and unresolved risks. **Stop for release approval.** A changed candidate needs fresh verification and review.
+4. Review the integrated candidate independently. Report the draft PR, exact head, results, regressions, unresolved risks and website upgrade notes. **Stop for release approval.** Do not deploy the website while preparing a candidate. A changed candidate needs fresh verification and review.
 
 ## Local evidence
 

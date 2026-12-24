@@ -18,9 +18,32 @@ Run `bun run verify:performance /absolute/path/to/previous/floe /absolute/path/t
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+## Language stabilization: 0.12.0-privfloe.1 candidate
+
+Linux x64, Bun 1.4.5, installed 0.11 versus the optimized `8c6a6d55` build on the same host. All nine paired budgets passed. None of the eight [stretch targets](README.md#performance-targets) were reached. The clearest gain was faster editor feedback, not faster large builds.
+
+| Median workload | Fresh 0.11 | Candidate | Target |
+|---|---:|---:|---:|
+| First 50-file build | 53.65 ms | 52.23 ms | ≤ 40 ms |
+| Repeat 50-file build | 11.45 ms | 11.85 ms | ≤ 10 ms |
+| First 1,000-file build | 397.06 ms | 404.58 ms | ≤ 300 ms |
+| Repeat 1,000-file build | 54.90 ms | 55.12 ms | ≤ 50 ms |
+| Warm 50-file check | 10.05 ms | 10.20 ms | ≤ 8 ms |
+| Concurrent editor update | 1.99 ms | 1.04 ms | ≤ 0.50 ms |
+| Editor burst peak RSS | 68.40 MiB | 68.68 MiB | ≤ 45 MiB |
+| Default 50-file tests | 59.51 ms | 57.93 ms | ≤ 45 ms |
+
+Five-round local and scale samples include process startup. A 1,000-file check improved from 21.40 to 20.16 ms, while watch updates to the shared body rose from 149.11 to 152.72 ms. One-file tests rose from 10.42 to 11.60 ms. Vite HMR fell from 3.07 to 2.91 ms. Concurrent diagnostics p95 fell from 2.57 to 2.03 ms over 20 observations per binary.
+
+In the separate six-pair gate, cold build medians fell from 22.02 to 21.47 ms and 25-file checks from 24.66 to 23.87 ms. The 50-suite medians were essentially flat (63.76 → 63.88 ms, 29,932 → 29,880 KiB). TypeScript-backed edit medians fell from 1.14 to 0.61 ms and p95 from 2.33 to 1.75 ms. Warm local edit p95 rose from 1.70 to 2.08 ms. Server peak RSS rose from 48,412 to 49,142 KiB.
+
+Twelve pairs of `bun tests/lsp/bench_edits.ts /path/to/floe` produced wide peak RSS ranges (44.57–80.29 versus 45.14–100.11 MiB). The median slowest publication rose from 32.03 to 33.38 ms. This single-document burst does not demonstrate a memory reduction.
+
+For a module calling a local TypeScript function with explicit ES2022 libraries, the candidate service resumed 15 of 16 requests. Seven alternating pairs after warmup measured standalone → service medians of 9.95 → 10.18 ms for check and 27.27 → 30.30 ms for build. The separate worker peaked at 27.80 MiB.
+
 ## Compiler hardening: 0.11.0-privfloe.1 candidate
 
-Linux x64, Bun 1.4.5, installed 0.10 versus the optimized candidate built from `cd9a2fb0`. All nine paired release budgets passed. Repeat builds at 1,000 files and warm edit p95 met their [stretch targets](README.md#performance-targets).
+Linux x64, Bun 1.4.5, installed 0.10 versus the optimized candidate built from `cd9a2fb0`. All nine paired release budgets passed. Repeat builds at 1,000 files and warm edit p95 met their [stretch targets](https://github.com/cowgoesmeow/privfloe/blob/v0.11.0-privfloe.1/floe-roadmap/README.md#performance-targets).
 
 | Workload | Fresh 0.10 | Candidate | Target |
 |---|---:|---:|---:|

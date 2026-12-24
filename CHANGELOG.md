@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.12.0-privfloe.1`
+
+- The [language reference](docs/site/src/content/docs/docs/reference/semantics.md) covers inference, generics, pattern coverage, pipes, propagation and module boundaries. Annotated constants retain their declared types through renamed re-exports.
+- A required `Settable` field initialized with `Unchanged` now emits an own key with value `undefined`. Defaulted fields still allow omission, including inherited defaults.
+- NodeNext projects without an explicit `lib` can use contextual string methods and properties in Zod callbacks. The TypeScript store example now declares Vite CSS imports.
+- **Breaking:** `Array.from` expects an array. For strings, use `text |> String.toArray |> Array.from(mapper)`. For other iterables see the [adapter example](docs/site/src/content/docs/docs/reference/stdlib/array.md). `zip` stops at the shorter input, and `chunk` returns `[]` for invalid sizes.
+- Map and Set support explicit type arguments, transformation and filtering. Strings gain `toArray`, `replaceAll` and `isEmpty`. `Option.unwrapOrElse` and `Result.unwrapOrElse` compute defaults only on failure.
+- Standalone checks validate cached inputs without decoding entire export trees. Warm test runs skip compiler setup on artifact hits. The editor can check independent projects concurrently and interleave foreground edits with dependency rechecks.
+- `floe migrate` preserves omission for supported optional data properties and can order local functions before calls in module initializers without reordering constants. The [date-fns experiment](experiments/date-fns/README.md) compares the full `date-fns/constants` subpath with the published 3.6.0 declarations and runtime.
+
 ### Private fork release `0.11.0-privfloe.1`
 
 - Project fields directly in a pipe: `user |> _.profile.name` or `user |> send(_.email, _.profile.name)`. The input runs once, before the arguments. `.name` still creates an accessor callback. Editors offer field completions, hover and go-to-definition.
