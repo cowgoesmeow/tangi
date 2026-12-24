@@ -18,7 +18,8 @@ pub fn watch_signature(source: &str) -> Option<String> {
     watch_program_signature(&program)
 }
 
-pub(crate) fn watch_program_signature(program: &crate::parser::ast::Program) -> Option<String> {
+/// Compute the watch interface without parsing a previously inspected module again.
+pub fn watch_program_signature(program: &crate::parser::ast::Program) -> Option<String> {
     use crate::parser::ast::ItemKind;
     use serde_json::Value;
 

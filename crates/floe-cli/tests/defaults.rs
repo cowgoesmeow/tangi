@@ -240,6 +240,12 @@ fn standalone_cache_ignores_unrelated_typescript_and_rejects_forged_code() {
 #[cfg(unix)]
 #[test]
 fn standalone_build_rechecks_imports_when_a_directory_link_moves() {
+    check_retargeted_link("alias", "");
+    check_retargeted_link("links/alias", "../");
+}
+
+#[cfg(unix)]
+fn check_retargeted_link(link: &str, prefix: &str) {
     use std::os::unix::fs::symlink;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -253,14 +259,17 @@ fn standalone_build_rechecks_imports_when_a_directory_link_moves() {
     put(
         root,
         "main.fl",
-        "import { value } from \"./alias/api\"\nexport let result() -> number = { value() }\n",
+        &format!(
+            "import {{ value }} from \"./{link}/api\"\nexport let result() -> number = {{ value() }}\n"
+        ),
     );
-    let alias = root.join("alias");
-    symlink("v1", &alias).unwrap();
+    let alias = root.join(link);
+    fs::create_dir_all(alias.parent().unwrap()).unwrap();
+    symlink(format!("{prefix}v1"), &alias).unwrap();
     success(root, &["build"]);
     success(root, &["build"]);
     fs::remove_file(&alias).unwrap();
-    symlink("v2", &alias).unwrap();
+    symlink(format!("{prefix}v2"), &alias).unwrap();
     let failed = run(root, &["build"]);
     assert!(!failed.status.success());
     assert!(
