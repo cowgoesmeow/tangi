@@ -310,7 +310,7 @@ impl<'a> TypeScriptGenerator<'a> {
                             docs.push(pretty::str(", "));
                         }
                     }
-                    docs.push(self.emit_named_fields(args));
+                    docs.push(self.emit_named_fields(args, type_name));
                     docs.push(pretty::str(if *factory { " })" } else { " }" }));
                     return pretty::concat(docs);
                 }
@@ -407,7 +407,7 @@ impl<'a> TypeScriptGenerator<'a> {
                     docs.push(pretty::str(", "));
                 }
             }
-            docs.push(self.emit_named_fields(args));
+            docs.push(self.emit_named_fields(args, type_name));
             docs.push(pretty::str(" })"));
             return pretty::concat(docs);
         }
@@ -431,7 +431,7 @@ impl<'a> TypeScriptGenerator<'a> {
         if let Some(ref field_names) = variant_field_names {
             docs.push(self.emit_construct_fields(args, field_names));
         } else {
-            docs.push(self.emit_named_fields(args));
+            docs.push(self.emit_named_fields(args, type_name));
         }
         docs.push(pretty::str(" }"));
         pretty::concat(docs)
@@ -608,11 +608,15 @@ impl<'a> TypeScriptGenerator<'a> {
         pretty::concat(docs)
     }
 
-    pub(super) fn emit_named_fields(&mut self, args: &[TypedArg]) -> Document {
+    pub(super) fn emit_named_fields(&mut self, args: &[TypedArg], type_name: &str) -> Document {
         let mut docs = Vec::new();
         let mut first = true;
         for arg in args {
-            if matches!(arg, Arg::Named { value, .. } if matches!(value.kind, ExprKind::Unchanged))
+            if matches!(arg, Arg::Named { label, value }
+                if matches!(value.kind, ExprKind::Unchanged)
+                    && self.ctx.type_defs.get(type_name).is_some_and(|definition|
+                        definition.record_fields().any(|field|
+                            field.name == *label && field.default.is_some())))
             {
                 continue;
             }
