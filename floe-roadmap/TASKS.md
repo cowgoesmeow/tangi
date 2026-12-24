@@ -1,13 +1,13 @@
 # Release tasks
 
-[Roadmap](README.md) · [Previous tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.9.0-privfloe.1/floe-roadmap/TASKS.md)
+[Roadmap](README.md) · [Previous tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.10.0-privfloe.1/floe-roadmap/TASKS.md)
 
-## 0.10.0-privfloe.1 — production adoption
+## 0.11.0-privfloe.1 — language ergonomics and compiler hardening
 
-- [x] 40. [Persistent compiler service](https://github.com/cowgoesmeow/privfloe/pull/131). Opt into session reuse across CLI invocations with standalone fallback.
-- [x] 41. [Incremental compilation](https://github.com/cowgoesmeow/privfloe/pull/132). Reuse unaffected watch results when public signatures stay stable.
-- [x] 42. [Native test performance](https://github.com/cowgoesmeow/privfloe/pull/133). Reduce reporting overhead without sharing suite state or caching results.
-- [x] 43. [TypeScript migration](https://github.com/cowgoesmeow/privfloe/pull/135). Convert supported imports, async functions, generics and discriminated unions with compatibility checks.
-- [x] 44. [Safe refactoring](https://github.com/cowgoesmeow/privfloe/pull/134). Rename across files, organize imports and update relative paths on moves.
-- [x] 45. [Runtime source maps](https://github.com/cowgoesmeow/privfloe/pull/138). Trace test failures to Floe across all four hosts.
-- [x] 46. [Migration benchmark](https://github.com/cowgoesmeow/privfloe/pull/137). Verify consumer compatibility and runtime parity at four stages. [Measure 500- and 1,000-file projects](https://github.com/cowgoesmeow/privfloe/pull/136).
+- [ ] 47. [Pipe field projections](https://github.com/cowgoesmeow/privfloe/issues/145). Support nested and repeated projections with single evaluation and editor tooling.
+- [ ] 48. Compiler correctness. Differentially test complex inference, generated TypeScript and runtime behavior with reproducible fuzz cases.
+- [ ] 49. Incremental builds. Skip unnecessary work and writes on ordinary builds without reusing stale artifacts.
+- [ ] 50. TypeScript interop. Resolve overloads and generic calls against real npm declarations and explain incompatible arguments.
+- [ ] 51. Language server memory. Reduce redundant allocations and retained trees during edit bursts without serving stale diagnostics.
+- [ ] 52. Developer experience. Offer actionable diagnostics and safe corrections across CLI and editors.
+- [ ] 53. Real-world adoption. Migrate a real TypeScript package, compare its public API and runtime behavior and document friction.
