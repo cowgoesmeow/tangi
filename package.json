@@ -35,6 +35,7 @@
     "clean": "rm -rf node_modules {integrations/*,examples/*,docs/site,editors/vscode}/{node_modules,dist,out}"
   },
   "devDependencies": {
+    "@thi.ng/math": "5.15.0",
     "bunup": "0.16.32",
     "dequal": "2.0.3",
     "esbuild": "0.28.2",
