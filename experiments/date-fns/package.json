@@ -1,0 +1,7 @@
+{
+  "name": "floe-date-fns-migration-experiment",
+  "private": true,
+  "type": "module",
+  "scripts": { "verify": "bun verify.ts" },
+  "dependencies": { "date-fns": "3.6.0", "typescript": "5.9.3" }
+}

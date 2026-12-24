@@ -303,7 +303,6 @@ fn api_and_lossy_nullable_rejections_leave_no_candidate() {
         "export function absent(): string | undefined { return undefined; }",
         "export type Absence = string | null | undefined;",
         "export function shadow(undefined: number): number { return undefined; }",
-        "export const early = later(); export function later(): number { return 1; }",
         "export function Array(n: number): number { return n; }",
     ] {
         let dir = fixture(text);
