@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.11.0-privfloe.1`
+
+- Project fields directly in a pipe: `user |> _.profile.name` or `user |> send(_.email, _.profile.name)`. The input runs once, before the arguments. `.name` still creates an accessor callback. Editors offer field completions, hover and go-to-definition.
+- Generic record constructors infer shared field types from supplied values and spreads. Conflicting fields are rejected. Annotated union bindings retain their full type in generated TypeScript, including when initialized with just one variant.
+- Repeated standalone builds can skip checking and emission for unchanged, self-contained Floe modules. Fully annotated body edits can reuse importers. Mixed or uncertain dependency graphs still rebuild conservatively.
+- TypeScript interop preserves literal discriminants in callback returns and handles more generic callbacks and overloads. Argument errors point to the source expression. Imported Floe methods retain their declared variant payloads.
+- The language server releases unused dependency trees as imports change or documents close. `floe check --fix` and editor code actions can correct unambiguous field typos on complete record declarations.
+- Run `bun run verify:migration` to compare a mixed Floe/TypeScript port of `fast-string-truncated-width` with its published API and behavior, including calls from `fast-string-width`.
+
 ### Private fork release `0.10.0-privfloe.1`
 
 - Start `floe serve` and set `FLOE_SERVICE` in a trusted shell to reuse compiler state across checks and builds. Without a service, the CLI still runs standalone.

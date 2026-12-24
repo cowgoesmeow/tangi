@@ -4,7 +4,11 @@
 
 ## 0.11.0-privfloe.1 — language ergonomics and compiler hardening
 
-Make common projections easier to write, exercise inference against TypeScript and reduce repeated work in builds and editing. Verify compatibility by migrating an existing package and running its TypeScript consumers. Use the results to decide which language and interoperability contracts are ready to freeze before 1.0.
+This candidate adds [pipe projections](../docs/site/src/content/docs/docs/guide/pipes.md), strengthens record inference and reuses work across standalone builds and editor updates. The [package migration](../experiments/terminal-width/README.md) shows where TypeScript still needs a handwritten boundary: optional public properties and module initialization. The converter rejected all three original files; the port keeps the scanner and public adapter in TypeScript.
+
+Before freezing the 1.0 contracts, resolve [required Settable fields](https://github.com/cowgoesmeow/privfloe/issues/157) and [implicit NodeNext library selection](https://github.com/cowgoesmeow/privfloe/issues/162), and extend the differential checks beyond the bounded inference corpus. The migration demonstrates compatibility for one package, not general automatic conversion.
+
+The [TypeScript-only store example](https://github.com/cowgoesmeow/privfloe/issues/163) needs Vite’s CSS declarations under TypeScript 6. Until the example includes them, run `bun run tsc --noEmit --types vite/client` and `bun run vite build` in `examples/store-ts`.
 
 ## Performance targets
 
