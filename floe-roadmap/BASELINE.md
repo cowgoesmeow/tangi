@@ -18,6 +18,29 @@ Run `bun run verify:performance /absolute/path/to/previous/floe /absolute/path/t
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+## Compiler hardening: 0.11.0-privfloe.1 candidate
+
+Linux x64, Bun 1.4.5, installed 0.10 versus the optimized candidate built from `cd9a2fb0`. All nine paired release budgets passed. Repeat builds at 1,000 files and warm edit p95 met their [stretch targets](README.md#performance-targets).
+
+| Workload | Fresh 0.10 | Candidate | Target |
+|---|---:|---:|---:|
+| First 50-file build | 50.27 ms | 52.36 ms | ≤ 40 ms |
+| Repeat 50-file build | 22.48 ms | 12.39 ms | ≤ 12 ms |
+| Repeat 1,000-file build | 243.44 ms | 55.73 ms | ≤ 150 ms |
+| Watch shared body, 1,000 files | 146.31 ms | 136.29 ms | ≤ 100 ms |
+| Default 50-file tests | 59.71 ms | 58.05 ms | ≤ 50 ms |
+| Default 50-file tests, peak RSS | 29.21 MiB | 29.25 MiB | ≤ 25 MiB |
+| Warm edit p95 | 2.06 ms | 0.83 ms | ≤ 1 ms |
+| Editor burst, peak RSS | 60.06 MiB | 67.04 MiB | ≤ 50 MiB |
+
+Builds and tests use five `bench:local` rounds and report medians. On the shared-dependency `--scale` fixture, repeat builds were 72% faster at 500 files (138.50 → 38.75 ms) and 77% faster at 1,000. First builds took longer: 205.82 → 218.33 ms and 360.98 → 395.11 ms respectively. The 1,000-file check rose from 20.62 to 22.90 ms. Watch includes debounce.
+
+The six-pair gate measured 50-suite tests at 63.43 → 64.19 ms and peak RSS at 29,922 → 29,924 KiB. Warm edits use 180 observations per binary. TypeScript-backed edit p95 fell from 2.50 to 2.11 ms, hover p95 from 1.67 to 0.69 ms. Paired server peak RSS was nearly flat (48,798 → 48,842 KiB).
+
+The larger `tests/lsp/bench_edits.ts` workload varied enough to extend the original three pairs to twelve, alternating order for the additional runs. Peak RSS ranged from 44.67–81.19 MiB on 0.10 and 44.90–103.73 MiB on the candidate. Median peak increased 12%, and the median slowest publication per run rose from 30.74 to 37.55 ms. Releasing unused dependency trees helps when imports change; the burst fixture edits one 1,800-function document without imports.
+
+For a single module calling a local TypeScript function with explicit ES2022 libraries, the candidate’s warm service resumed 15 of 16 requests. After one warmup pair per command, seven alternating pairs measured median standalone → service times of 9.61 → 11.54 ms for check and 36.54 → 31.89 ms for build. The separate worker peaked at 28.05 MiB.
+
 ## Production adoption: 0.10.0-privfloe.1 candidate
 
 Linux x64, Bun 1.4.5, installed 0.9.0-privfloe.1 versus the optimized Linux x64 archive from `405d09dc`. All nine paired budgets passed. Only warm edit p95 met its [stretch target](README.md#performance-targets).
