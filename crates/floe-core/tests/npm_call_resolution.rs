@@ -84,6 +84,50 @@ export let count() -> number = { transform((value) -> value.length) }
 }
 
 #[test]
+fn uppercase_imported_function_members_use_construct_return_type() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("sdk.d.ts"),
+        "export function Factory(): { name: string };",
+    )
+    .unwrap();
+    let source = r#"import trusted { Factory } from "./sdk"
+export let name() -> string = { Factory().name }
+"#;
+    let analysed = check(dir.path(), source);
+    assert!(
+        analysed.diagnostics.is_empty(),
+        "{:?}",
+        analysed.diagnostics
+    );
+    let wrong_return = source.replace("name() -> string", "name() -> number");
+    let analysed = check(dir.path(), &wrong_return);
+    assert!(
+        analysed
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("number") && d.message.contains("string")),
+        "{:?}",
+        analysed.diagnostics
+    );
+    let missing = source.replace("Factory().name", "Factory().missing");
+    let analysed = check(dir.path(), &missing);
+    assert!(
+        analysed
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("missing")),
+        "{:?}",
+        analysed.diagnostics
+    );
+}
+
+#[test]
 fn contextual_callback_returns_preserve_discriminants() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
