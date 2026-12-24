@@ -283,4 +283,54 @@ mod tests {
         // log exists in Console and Math
         assert!(text.contains("Console.log") || text.contains("Math.log"));
     }
+
+    #[test]
+    fn stdlib_audit_hover_shows_data_first_callback_contracts() {
+        for (module, method, signature) in [
+            (
+                "Array",
+                "from",
+                "Array.from(Array<T>, (T, number) -> U) -> Array<U>",
+            ),
+            (
+                "Map",
+                "mapValues",
+                "Map.mapValues(Map<T, U>, (U, T) -> V) -> Map<T, V>",
+            ),
+            (
+                "Map",
+                "filter",
+                "Map.filter(Map<T, U>, (U, T) -> boolean) -> Map<T, U>",
+            ),
+            ("Set", "map", "Set.map(Set<T>, (T) -> U) -> Set<U>"),
+            (
+                "Set",
+                "filter",
+                "Set.filter(Set<T>, (T) -> boolean) -> Set<T>",
+            ),
+            (
+                "String",
+                "toArray",
+                "String.toArray(string) -> Array<string>",
+            ),
+            (
+                "String",
+                "replaceAll",
+                "String.replaceAll(string, string, string) -> string",
+            ),
+            (
+                "Option",
+                "unwrapOrElse",
+                "Option.unwrapOrElse(Option<T>, () -> T) -> T",
+            ),
+            (
+                "Result",
+                "unwrapOrElse",
+                "Result.unwrapOrElse(Result<T, U>, (U) -> T) -> T",
+            ),
+        ] {
+            let hover = hover_stdlib_method(module, method).expect("stdlib method hover");
+            assert!(hover.contains(signature), "{module}.{method}: {hover}");
+        }
+    }
 }

@@ -3067,3 +3067,51 @@ async fn pipe_projections_resolve_fields_from_imported_return_types() {
     );
     transport.abort();
 }
+
+#[tokio::test]
+async fn stdlib_audit_completions_include_new_pipe_operations() {
+    use tower_lsp::lsp_types::{
+        CompletionParams, CompletionResponse, TextDocumentIdentifier, TextDocumentPositionParams,
+    };
+    let (server, _wire, transport) = scheduling_server().await;
+    let uri = Url::parse("untitled:stdlib-audit").unwrap();
+    for (content, label) in [
+        ("let _value = String.to", "toArray"),
+        ("let _value = String.replace", "replaceAll"),
+        ("let _value = Map.map", "mapValues"),
+        ("let _value = Set.fi", "filter"),
+        ("let _value = Option.unwrap", "unwrapOrElse"),
+        ("let _value = Result.unwrap", "unwrapOrElse"),
+        (
+            "let value = Set.fromArray([1, 2])\nlet _value = value |> ma",
+            "map",
+        ),
+    ] {
+        let content: Arc<str> = content.into();
+        let (doc, _) =
+            FloeLsp::analyse_document(&mut None, &HashMap::new(), &uri, &content, 1, || false)
+                .unwrap();
+        server.documents.write().await.insert(uri.clone(), doc);
+        let result = server
+            .handle_completion(CompletionParams {
+                text_document_position: TextDocumentPositionParams::new(
+                    TextDocumentIdentifier::new(uri.clone()),
+                    offset_to_position(&content, content.len()),
+                ),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+                context: None,
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        let CompletionResponse::Array(items) = result else {
+            panic!("expected completion array")
+        };
+        assert!(
+            items.iter().any(|item| item.label == label),
+            "{content}: {items:?}"
+        );
+    }
+    transport.abort();
+}

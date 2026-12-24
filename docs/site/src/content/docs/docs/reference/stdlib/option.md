@@ -13,6 +13,7 @@ Functions for working with `Option<T>` (`Some(v)` / `None`) values.
 | `Option.map` | `(Option<T>, (T) -> U) -> Option<U>` | Transform the inner value if present |
 | `Option.flatMap` | `(Option<T>, (T) -> Option<U>) -> Option<U>` | Chain option-returning operations |
 | `Option.unwrapOr` | `(Option<T>, T) -> T` | Extract value or use default |
+| `Option.unwrapOrElse` | `(Option<T>, () -> T) -> T` | Extract value or lazily compute a default |
 | `Option.isSome` | `(Option<T>) -> boolean` | Check if value is present |
 | `Option.isNone` | `(Option<T>) -> boolean` | Check if value is absent |
 | `Option.toResult` | `(Option<T>, E) -> Result<T, E>` | Convert to Result with error for None |
@@ -89,3 +90,13 @@ use user <- Option.guard(maybeUser, <LoginPage />)
 ```
 
 See the [Callback Flattening & Guards](/docs/guide/use/) guide for the full pattern.
+
+## Audit and compatibility decisions
+
+All value operations remain data-first. The audit preserves `flatMap` (not `andThen`), `mapOr(option, default, mapper)` and `guard(option, fallback, continuation)`; no argument reorder or synonym aliases are introduced.
+
+`unwrapOr` takes an eagerly evaluated default. `unwrapOrElse` calls its zero-argument fallback only for None, at most once. `orElse` remains the lazy operation when the fallback itself returns an Option. These operations test presence, not truthiness: Some(0), Some(false) and Some("") are present.
+
+```floe
+let display = nickname |> Option.unwrapOrElse(() -> computeDisplayName())
+```

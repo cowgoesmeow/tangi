@@ -1,0 +1,227 @@
+//! Consumer-visible stdlib contracts, checked as strict TypeScript before execution.
+use floe_core::checker::{self, Checker};
+use floe_core::codegen::Codegen;
+use floe_core::diagnostic::Severity;
+use floe_core::parser::Parser;
+use std::process::Command;
+
+fn strict_run(source: &str, driver: &str) {
+    let program = Parser::new(source).parse_program().expect("source parses");
+    let (diagnostics, types, invalid, shadowed) = Checker::new().check_full(&program);
+    assert!(
+        diagnostics.iter().all(|d| d.severity != Severity::Error),
+        "{diagnostics:?}"
+    );
+    let typed = checker::lower_to_typed(program, &types, &invalid, &shadowed, &Default::default());
+    let emitted = Codegen::new().preview_lowering(&typed);
+    assert!(emitted.diagnostics.is_empty(), "{:?}", emitted.diagnostics);
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let file = dir.path().join("audit.ts");
+    let assertions = r#"
+function equal(actual: unknown, expected: unknown): void {
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        throw Error(`expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+    }
+}
+function assert(value: boolean): void { if (!value) throw Error("assertion failed"); }
+"#;
+    std::fs::write(&file, format!("{}\n{assertions}\n{driver}", emitted.code)).unwrap();
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let checked = Command::new("bun")
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--declaration",
+            "--skipLibCheck",
+            "--target",
+            "ES2023",
+            "--module",
+            "commonjs",
+            "--outDir",
+        ])
+        .arg(dir.path().join("js"))
+        .arg(&file)
+        .output()
+        .expect("TypeScript is required");
+    assert!(
+        checked.status.success(),
+        "{}{}\n{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr),
+        emitted.code
+    );
+    let output = Command::new("node")
+        .arg(dir.path().join("js/audit.js"))
+        .output()
+        .expect("Node is required");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn stdlib_audit_arrays_have_total_chunks_and_sound_zip_and_from() {
+    strict_run(
+        r#"
+export let chunks(xs: Array<number>, n: number) -> Array<Array<number>> = { xs |> Array.chunk(n) }
+export let zip(xs: Array<number>, ys: Array<string>) -> Array<(number, string)> = { xs |> Array.zip(ys) }
+export let zipDirect(xs: Array<number>, ys: Array<string>) = { Array.zip(xs, ys) }
+export let indexed(xs: Array<number>) -> Array<number> = { xs |> Array.from((n, i) -> n + i) }
+export let build(left: () -> Array<number>, right: () -> Array<string>) = { left() |> Array.zip(right()) }
+export let literalChunks = [1, 2, 3] |> Array.chunk(2)
+export let emptyChunks = [] |> Array.chunk(2)
+export let literalZip = [1, 2] |> Array.zip(["a"])
+export let emptyZip = [] |> Array.zip([])
+"#,
+        r#"
+const xs = [1, 2, 3, 4, 5];
+equal(chunks(xs, 2), [[1, 2], [3, 4], [5]]);
+for (const n of [0, -1, 1.5, NaN, Infinity, -Infinity]) equal(chunks(xs, n), []);
+equal(chunks([], 2), []);
+equal(chunks(xs, 10), [xs]);
+equal(xs, [1, 2, 3, 4, 5]);
+for (const f of [zip, zipDirect]) {
+    equal(f([1, 2], ["a"]), [[1, "a"]]);
+    equal(f([1], ["a", "b"]), [[1, "a"]]);
+    equal(f([], ["a"]), []);
+    equal(f([1], []), []);
+}
+equal(indexed([10, 10, 10]), [10, 11, 12]);
+const iterableToArray = <T>(xs: Iterable<T>): T[] => Array.from(xs);
+function* numbers(): Generator<number> { yield 10; yield 10; }
+equal(indexed(iterableToArray(numbers())), [10, 11]);
+equal(literalChunks, [[1, 2], [3]]);
+equal(emptyChunks, []);
+equal(literalZip, [[1, "a"]]);
+equal(emptyZip, []);
+const calls: string[] = [];
+equal(build(() => { calls.push("left"); return [1, 2]; }, () => { calls.push("right"); return ["a"]; }), [[1, "a"]]);
+equal(calls, ["left", "right"]);
+"#,
+    );
+}
+
+#[test]
+fn stdlib_audit_maps_and_sets_keep_identity_and_insertion_order() {
+    strict_run(
+        r#"
+export let removeKey(xs: Map<number, string>, key: number) = { xs |> Map.remove(key) }
+export let removeItem(xs: Set<number>, item: number) = { xs |> Set.remove(item) }
+export let values(xs: Map<string, number>) -> Map<string, string> = { xs |> Map.mapValues((v, k) -> `${k}:${v}`) }
+export let selected(xs: Map<string, number>) = { xs |> Map.filter((v, k) -> v > 1 && k != "skip") }
+export let mapped(xs: Set<number>) -> Set<string> = { xs |> Set.map((v) -> if v > 1 { "many" } else { "one" }) }
+export let filtered(xs: Set<number>) = { xs |> Set.filter((v) -> v > 1) }
+export let direct(xs: Map<string, number>) = { Map.mapValues(xs, (v, k) -> `${k}:${v}`) }
+export let bare(xs: Set<number>) = { xs |> map((v) -> v + 1) |> filter((v) -> v > 2) }
+export let removeGeneric<K, V>(xs: Map<K, V>, key: K) -> Map<K, V> = { xs |> Map.remove(key) }
+export let removeGenericItem<T>(xs: Set<T>, item: T) -> Set<T> = { xs |> Set.remove(item) }
+typealias Scores = Map<string, number>
+export let aliasValues(xs: Scores) = { xs |> Map.mapValues((v, k) -> `${k}:${v}`) }
+"#,
+        r#"
+const originalMap = new Map([[NaN, "nan"], [0, "zero"], [1, "one"]]);
+const removedMap = removeKey(originalMap, NaN);
+assert(!removedMap.has(NaN) && originalMap.has(NaN));
+equal([...removedMap], [[0, "zero"], [1, "one"]]);
+assert(!removeKey(originalMap, -0).has(0));
+const originalSet = new Set([NaN, 0, 1]);
+const removedSet = removeItem(originalSet, NaN);
+assert(!removedSet.has(NaN) && originalSet.has(NaN));
+equal([...removedSet], [0, 1]);
+assert(!removeItem(originalSet, -0).has(0));
+const m = new Map([["first", 2], ["second", 1], ["skip", 3]]);
+equal([...values(m)], [["first", "first:2"], ["second", "second:1"], ["skip", "skip:3"]]);
+equal([...direct(m)], [...values(m)]);
+equal([...selected(m)], [["first", 2]]);
+equal([...m], [["first", 2], ["second", 1], ["skip", 3]]);
+const s = new Set([1, 2, 3]);
+equal([...mapped(s)], ["one", "many"]);
+equal([...filtered(s)], [2, 3]);
+equal([...bare(s)], [3, 4]);
+equal([...s], [1, 2, 3]);
+equal([...values(new Map())], []);
+equal([...mapped(new Set())], []);
+equal([...aliasValues(m)], [...values(m)]);
+const key = {id: 1};
+const otherKey = {id: 1};
+const objectMap = new Map([[key, "same"], [otherKey, "distinct"]]);
+equal([...removeGeneric(objectMap, key).values()], ["distinct"]);
+equal([...objectMap.values()], ["same", "distinct"]);
+const objectSet = new Set([key, otherKey]);
+assert(removeGenericItem(objectSet, key).has(otherKey));
+assert(!removeGenericItem(objectSet, key).has(key) && objectSet.has(key));
+"#,
+    );
+}
+
+#[test]
+fn stdlib_audit_strings_and_lazy_unwrap_preserve_existing_contracts() {
+    strict_run(
+        r#"
+export let replace(s: string) = { s |> String.replace("a", "x") }
+export let replaceAll(s: string) = { s |> String.replaceAll("a", "x") }
+export let empty(s: string) = { s |> String.isEmpty }
+export let replacement(s: string, search: string, value: string) = { String.replaceAll(s, search, value) }
+export let optional(value: Option<number>, fallback: () -> number) -> number = { value |> Option.unwrapOrElse(fallback) }
+export let result(value: Result<number, string>, fallback: (string) -> number) -> number = { value |> Result.unwrapOrElse(fallback) }
+export let directOptional(value: Option<number>, fallback: () -> number) = { Option.unwrapOrElse(value, fallback) }
+export let directResult(value: Result<number, string>, fallback: (string) -> number) = { Result.unwrapOrElse(value, fallback) }
+export let bare(value: Option<number>) = { value |> unwrapOrElse(() -> 9) }
+export let characters(s: string) -> Array<string> = { s |> String.toArray }
+export let indexedCharacters(s: string) -> Array<string> = { s |> String.toArray |> Array.from((ch, index) -> `${index}:${ch}`) }
+"#,
+        r#"
+equal(replace("aba"), "xba");
+equal(replaceAll("aba"), "xbx");
+equal(replacement("aba", "", "-"), "-a-b-a-");
+equal(replacement("aa", "a", "$&!"), "a!a!");
+equal(replacement("aa", "z", "x"), "aa");
+assert(empty("") && !empty(" ") && !empty("😀"));
+for (const f of [optional, directOptional]) {
+    let calls = 0;
+    const fallback = () => { calls++; return 7; };
+    equal(f(0, fallback), 0);
+    equal(calls, 0);
+    equal(f(undefined, fallback), 7);
+    equal(calls, 1);
+}
+for (const f of [result, directResult]) {
+    const calls: string[] = [];
+    const fallback = (error: string) => { calls.push(error); return error.length; };
+    equal(f({ok: true, value: 0}, fallback), 0);
+    equal(calls, []);
+    equal(f({ok: false, error: "bad"}, fallback), 3);
+    equal(calls, ["bad"]);
+}
+equal(bare(undefined), 9);
+equal(bare(0), 0);
+equal(characters("a😀é"), ["a", "😀", "é"]);
+equal(characters(""), []);
+equal(indexedCharacters("a😀é"), ["0:a", "1:😀", "2:é"]);
+"#,
+    );
+}
+
+#[test]
+fn stdlib_audit_rejects_invalid_input_and_callback_types() {
+    for source in [
+        "let bad = Array.from(42, (n, i) -> n + i)",
+        "let bad = Array.from([1, 2], (n: string, i: number) -> n)",
+        "let bad(xs: Map<number>) = { xs }",
+        "let bad(xs: Set<number, string>) = { xs }",
+        "let bad = Map.fromArray([(\"a\", 1)]) |> Map.mapValues((v: string, k: number) -> k)",
+        "let bad = Set.fromArray([1]) |> Set.filter((n) -> n + 1)",
+        "let bad(value: Option<number>) = { value |> Option.unwrapOrElse(() -> \"wrong\") }",
+        "let bad(value: Result<number, string>) = { value |> Result.unwrapOrElse((e: number) -> e) }",
+    ] {
+        let program = Parser::new(source).parse_program().expect("source parses");
+        let diagnostics = Checker::new().check_full(&program).0;
+        assert!(
+            diagnostics.iter().any(|d| d.severity == Severity::Error),
+            "{source}"
+        );
+    }
+}
