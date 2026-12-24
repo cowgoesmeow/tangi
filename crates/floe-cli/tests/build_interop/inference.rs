@@ -855,6 +855,29 @@ console.log(JSON.stringify(todos));
 }
 
 #[test]
+fn correctness_imported_native_alias_is_available_in_producer_signatures() {
+    let dir = fixture(&[
+        ("types.fl", "export type Person = { name: string }\n"),
+        (
+            "producer.fl",
+            "import { Person as Contact } from \"./types\"\nexport let identity(value: Contact) -> Contact = { value }\n",
+        ),
+        (
+            "main.fl",
+            "import { identity } from \"./producer\"\nexport let passThrough = identity\n",
+        ),
+    ]);
+    for file in ["types.fl", "producer.fl", "main.fl"] {
+        compile(dir.path(), file);
+    }
+    let output = run_checked(
+        dir.path(),
+        "import {passThrough} from './main';\nconst result: string = passThrough({name: 'Ada'}).name;\nconsole.log(result);",
+    );
+    assert_eq!(output.trim(), "Ada");
+}
+
+#[test]
 fn correctness_foreign_signature_wins_over_unrelated_transitive_type() {
     let dir = fixture(&[
         (

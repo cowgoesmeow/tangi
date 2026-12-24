@@ -982,8 +982,13 @@ fn resolve_from_source<'a>(
                     continue;
                 };
                 for spec in &decl.specifiers {
-                    if module.type_decls.iter().any(|ty| ty.name == spec.name) {
-                        native_names.insert(spec.alias.as_ref().unwrap_or(&spec.name));
+                    // Signatures carry original declaration names. Keep the
+                    // existing opaque fallback for renamed imports rather
+                    // than creating a second nominal type under the alias.
+                    if spec.alias.is_none()
+                        && module.type_decls.iter().any(|ty| ty.name == spec.name)
+                    {
+                        native_names.insert(&spec.name);
                     }
                 }
             }
