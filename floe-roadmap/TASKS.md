@@ -1,13 +1,13 @@
 # Release tasks
 
-[Roadmap](README.md) · [Previous tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.11.0-privfloe.1/floe-roadmap/TASKS.md)
+[Roadmap](README.md) · [Previous tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.12.0-privfloe.1/floe-roadmap/TASKS.md)
 
-## 0.12.0-privfloe.1 — preparing the 1.0 contracts
+## 0.13.0-privfloe.1 — qualify the 1.0 contracts
 
-- [x] 54. [Language specification](https://github.com/cowgoesmeow/privfloe/pull/171). Checked examples for inference, generics, pipes, pattern matching, propagation and module boundaries.
-- [x] 55. [Compiler correctness](https://github.com/cowgoesmeow/privfloe/pull/168). Required `Settable` keys, inherited defaults and differential declaration, TypeScript and runtime checks (#157).
-- [x] 56. [TypeScript compatibility](https://github.com/cowgoesmeow/privfloe/pull/170). Implicit NodeNext libraries, Zod callbacks and Vite CSS imports (#162, #163).
-- [x] 57. [Standard library consistency](https://github.com/cowgoesmeow/privfloe/pull/173). Collection, string, Option and Result contracts, editor support and [emission snapshots](https://github.com/cowgoesmeow/privfloe/pull/177).
-- [x] 58. [Compiler performance](https://github.com/cowgoesmeow/privfloe/pull/172). Skip redundant work during cache validation, ineligible builds and warm suite setup.
-- [x] 59. [Language server performance](https://github.com/cowgoesmeow/privfloe/pull/169). Concurrent projects, foreground scheduling and shared analysis for queued rechecks.
-- [x] 60. [Migration and adoption](https://github.com/cowgoesmeow/privfloe/pull/176). Optional data properties, safe local initialization and [date-fns/constants parity](../experiments/date-fns/README.md).
+- [ ] 61. Compiler correctness. Unify collection resolution (#174); resolve constructors through aliases and renamed imports (#175). Cover generic aliases, defaults, cycles, re-exports, declarations and runtime keys.
+- [ ] 62. TypeScript interop. Exercise exact optionals and unchecked indexing across compiler versions, real overloads, generics and discriminated unions. Diagnose unsupported shapes.
+- [ ] 63. Compiler performance. Profile build, cache and service paths; remove redundant work and compare standalone and repeated requests.
+- [ ] 64. LSP performance. Reduce retained state and document copies; stress repeated edits, cancellation, stale publications and memory stabilization.
+- [ ] 65. Developer experience. Clarify expected and actual types, imports, fields and arity; avoid cascades and offer safe editor fixes. Check CLI/LSP parity.
+- [ ] 66. Adoption. Exercise an isolated Wavelength workload, a further package and terminal-width. Verify declarations, runtime and downstream behavior. Document manual migration paths.
+- [ ] 67. Qualification. Define stable surfaces and an executable compatibility corpus. Audit documentation, clean mise installs and runtime behavior on all three platforms. Record upgrade steps and RC blockers.

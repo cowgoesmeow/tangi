@@ -1,28 +1,23 @@
 # Floe roadmap
 
-[Task list](TASKS.md) · [Measurements](BASELINE.md) · [Previous release](https://github.com/cowgoesmeow/privfloe/tree/v0.11.0-privfloe.1/floe-roadmap)
+[Tasks](TASKS.md) · [Measurements](BASELINE.md) · [Previous release](https://github.com/cowgoesmeow/privfloe/tree/v0.12.0-privfloe.1/floe-roadmap)
 
-## 0.12.0-privfloe.1 — preparing the 1.0 contracts
+## 0.13.0-privfloe.1 — qualify the 1.0 contracts
 
-Specify what Floe programs mean, reconcile the library and TypeScript boundaries with that contract, and exercise the result on a second real package. Document any necessary breaking changes here before an RC freezes features. RC qualification still requires compatibility testing, production validation and resolution of release blockers.
-
-### Upgrading from 0.11
-
-- **Breaking:** `Array.from` takes an array and passes each element and its index to the mapper. For strings, use `text |> String.toArray |> Array.from(mapper)` to preserve code points. Convert other iterables with a [typed adapter](../docs/site/src/content/docs/docs/reference/stdlib/array.md).
-- `Array.zip` stops at the shorter input. `Array.chunk` returns `[]` for invalid sizes. Check code that depended on padding or fractional chunks.
-- A required `Settable` field initialized with `Unchanged` now has an own key with value `undefined`. A defaulted field still permits omission. Check key enumeration and spread overrides, not just JSON output.
+Prioritize soundness at module and TypeScript boundaries, actionable diagnostics and production validation over new syntax. Exercise migration against real packages and an isolated downstream workload. Freeze features for 1.0-rc.1 only when compatibility, installation and production evidence support it. An unresolved correctness or platform gap blocks qualification; a missed stretch goal alone does not.
 
 ## Performance targets
 
-| Workload | 0.11 planning baseline | 0.12 target |
+| Workload | 0.12 median | Stretch goal |
 |---|---:|---:|
-| First 50-file build | 52.36 ms | ≤ 40 ms |
-| Repeat 50-file build | 12.39 ms | ≤ 10 ms |
-| First 1,000-file build | 395.11 ms | ≤ 300 ms |
-| Repeat 1,000-file build | 55.73 ms | ≤ 50 ms |
-| Warm 50-file check | 10.96 ms | ≤ 8 ms |
-| Concurrent editor update | 1.38 ms | ≤ 0.50 ms |
-| Editor burst peak RSS | 67.04 MiB | ≤ 45 MiB |
-| Default 50-file tests | 58.05 ms | ≤ 45 ms |
+| First 50-file build | 52.23 ms | ≤ 45 ms |
+| Repeat 50-file build | 11.85 ms | ≤ 10 ms |
+| First 1,000-file build | 404.58 ms | ≤ 350 ms |
+| Repeat 1,000-file build | 55.12 ms | ≤ 45 ms |
+| Warm 50-file check | 10.20 ms | ≤ 8 ms |
+| Default 50-file tests | 57.93 ms | ≤ 50 ms |
+| Concurrent editor update | 1.04 ms | ≤ 0.75 ms |
+| Editor burst peak RSS | 68.68 MiB | ≤ 55 MiB |
+| Warm local edit (p95) | 2.08 ms | ≤ 1.75 ms |
 
-These are median stretch goals. Compare optimized binaries on the same host for the [release budgets](BASELINE.md#release-budgets); report regressions separately.
+Use a fresh 0.12 control on the same host for [release budgets](BASELINE.md#release-budgets). Compare service and standalone requests separately, including worker memory. Report regressions even when budgets pass.
