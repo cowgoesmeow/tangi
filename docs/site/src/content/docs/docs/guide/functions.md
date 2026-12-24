@@ -59,7 +59,7 @@ let loadProfile(id: string) -> Result<Profile, ApiError> = {
 }
 ```
 
-Exported functions **must** have return type annotations:
+Exported functions can infer their return type. Declare it explicitly to keep the public signature stable when the body changes:
 
 ```floe
 export let greet(name: string) -> string = {
@@ -142,7 +142,7 @@ let placeOrder: Handler = (req) -> req |> validate? |> price |> Ok
 - **Def-form** for top-level functions with several parameters or a meaningful return type — params and return read together as a signature, no closure noise.
 - **Value-binding form** when the function implements a named type alias (the type lives once on the `let`, not duplicated in the parameters) or when the body is a one-liner that already reads well as an expression.
 
-Exported functions **must** have a return type annotation regardless of which form you use.
+In either form, the body must satisfy the declared type. See [inference and generic parameters](/docs/reference/semantics/#inference-and-generic-parameters).
 
 ### Function Types
 
