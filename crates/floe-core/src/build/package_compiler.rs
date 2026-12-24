@@ -110,6 +110,12 @@ impl PackageCompiler {
         next
     }
 
+    /// Release dependency trees no longer reachable from open editor documents.
+    /// This does not affect native sessions or content validation on the next query.
+    pub fn retain_editor_syntax(&self, mut live: impl FnMut(&Path) -> bool) {
+        self.syntax.borrow_mut().retain(|path, _| live(path));
+    }
+
     pub fn config(&self) -> Result<Option<&Config>, &str> {
         self.config
             .as_ref()

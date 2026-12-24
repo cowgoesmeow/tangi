@@ -248,7 +248,7 @@ use floe_core::find_project_dir;
 // ── Document State ──────────────────────────────────────────────
 
 /// State for an open document.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Document {
     content: Arc<str>,
     version: i32,
@@ -719,19 +719,16 @@ impl FloeLsp {
     /// dependent for every path in `new_deps`, and removed from paths it
     /// no longer imports.
     async fn update_reverse_deps(&self, uri: &Url, new_deps: &HashSet<PathBuf>) {
-        let old_deps = self
-            .documents
-            .read()
-            .await
-            .get(uri)
-            .map(|d| d.dep_paths.clone())
-            .unwrap_or_default();
-        // Keystroke edits typically don't change the import set. Skip the
-        // write lock when nothing changed so hover/completion handlers
-        // don't contend with us on every keypress.
-        if old_deps == *new_deps {
-            return;
-        }
+        let old_deps = {
+            let documents = self.documents.read().await;
+            let old = documents.get(uri).map(|document| &document.dep_paths);
+            // Most edits preserve imports. Compare borrowed sets before making
+            // a copy for the uncommon reverse-edge update.
+            if old.is_some_and(|old| old == new_deps) || (old.is_none() && new_deps.is_empty()) {
+                return;
+            }
+            old.cloned().unwrap_or_default()
+        };
         let mut reverse = self.reverse_deps.write().await;
         for path in old_deps.difference(new_deps) {
             if let Some(set) = reverse.get_mut(path) {
@@ -805,7 +802,7 @@ impl FloeLsp {
             let version = input.version;
             let input_project = input.project.clone();
             let cancellation = input.cancelled.clone();
-            let (cache, result, overlays) = tokio::task::spawn_blocking(move || {
+            let (mut cache, result, overlays) = tokio::task::spawn_blocking(move || {
                 let mut cache = cache;
                 #[cfg(test)]
                 input_project
@@ -839,10 +836,14 @@ impl FloeLsp {
                 .in_flight
                 .remove(&analysis)
                 .expect("registered analysis");
+            // Obsolete workers may have populated the cache too. Prune against
+            // published reverse edges, adding the new edges only on commit.
             if !inputs.current(&uri, &input) {
+                self.prune_syntax(&mut cache).await;
                 return;
             }
             let Some((document, diagnostics)) = result else {
+                self.prune_syntax(&mut cache).await;
                 return;
             };
             let dependency_changed = inputs.dependencies_changed(&document, &overlays, &changed);
@@ -861,6 +862,7 @@ impl FloeLsp {
             let project = document.project.clone();
             let version = document.version;
             self.documents.write().await.insert(uri.clone(), document);
+            self.prune_syntax(&mut cache).await;
             if let Some(ready) = inputs.pending.remove(&uri) {
                 ready.notify_waiters();
             }
@@ -974,7 +976,20 @@ impl FloeLsp {
         affected
     }
 
-    async fn edit_document(&self, uri: Url, source: &str, version: i32, opening: bool) {
+    async fn prune_syntax(&self, cache: &mut Option<(AmbientFingerprint, PackageCompiler)>) {
+        if let Some((_, compiler)) = cache {
+            let reverse = self.reverse_deps.read().await;
+            compiler.retain_editor_syntax(|path| reverse.contains_key(path));
+        }
+    }
+
+    async fn edit_document(
+        &self,
+        uri: Url,
+        source: impl Into<Arc<str>>,
+        version: i32,
+        opening: bool,
+    ) {
         let root = uri
             .to_file_path()
             .ok()
@@ -1000,7 +1015,7 @@ impl FloeLsp {
             inputs.open.insert(
                 uri.clone(),
                 Input {
-                    source: Arc::from(source),
+                    source: source.into(),
                     version,
                     project,
                     root,
@@ -1036,9 +1051,10 @@ impl FloeLsp {
         if let Some(ready) = inputs.pending.remove(uri) {
             ready.notify_waiters();
         }
-        if let Some(input) = inputs.open.remove(uri) {
+        let project = inputs.open.remove(uri).map(|input| {
             input.cancelled.send_replace(true);
-        }
+            input.project
+        });
         let removed = self.documents.write().await.remove(uri);
         if let Some(doc) = removed {
             let mut reverse = self.reverse_deps.write().await;
@@ -1055,6 +1071,13 @@ impl FloeLsp {
             .publish_diagnostics(uri.clone(), Vec::new(), None)
             .await;
         drop(inputs);
+        if let Some(project) = project {
+            // Never delay close behind synchronous analysis. An active worker
+            // prunes on completion; an idle compiler can release trees now.
+            if let Ok(mut cache) = project.analysis.try_lock() {
+                self.prune_syntax(&mut cache).await;
+            }
+        }
         {
             let mut projects = self.projects.lock().await;
             let inputs = self.inputs.lock().await;

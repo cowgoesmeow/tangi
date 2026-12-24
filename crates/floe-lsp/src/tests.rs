@@ -2005,6 +2005,165 @@ fn scheduling_project() -> (tempfile::TempDir, Url) {
     (dir, uri)
 }
 
+fn scheduling_syntax_paths(
+    cache: &Option<(AmbientFingerprint, PackageCompiler)>,
+) -> HashSet<PathBuf> {
+    let mut paths = HashSet::new();
+    if let Some((_, compiler)) = cache {
+        compiler.retain_editor_syntax(|path| {
+            paths.insert(path.to_owned());
+            true
+        });
+    }
+    paths
+}
+
+#[tokio::test]
+async fn scheduling_syntax_lifetime_tracks_live_imports_and_revalidates_reopened_graphs() {
+    use tower_lsp::LanguageServer;
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    let mut unpruned = None;
+    for version in 1..=8 {
+        let name = format!("dep{version}");
+        std::fs::write(
+            dir.path().join(format!("{name}.fl")),
+            "export let value() -> number = { 42 }",
+        )
+        .unwrap();
+        let source = format!("import {{ value }} from \"./{name}\"\nlet answer: number = value()");
+        // Same compiler and input sequence without editor lifetime pruning.
+        // This is a retained-tree comparison, not an allocator/RSS estimate.
+        FloeLsp::analyse_document(
+            &mut unpruned,
+            &HashMap::new(),
+            &uri,
+            &Arc::from(source.as_str()),
+            version,
+            || false,
+        )
+        .unwrap();
+        server
+            .edit_document(uri.clone(), source, version, version == 1)
+            .await;
+        let diagnostic = scheduling_diagnostic(&mut wire).await;
+        assert_eq!(diagnostic["version"], version);
+        assert!(
+            diagnostic["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|d| d["severity"] != 1),
+            "{diagnostic}"
+        );
+    }
+    let project = server.inputs.lock().await.open[&uri].project.clone();
+    let retained = scheduling_syntax_paths(&*project.analysis.lock().await);
+    let baseline = scheduling_syntax_paths(&unpruned);
+    eprintln!(
+        "rotating 8 imports: retained dependency trees, unpruned={} live={}",
+        baseline.len(),
+        retained.len()
+    );
+    assert_eq!(baseline.len(), 8);
+    assert_eq!(retained, HashSet::from([dir.path().join("dep8.fl")]));
+
+    // A second document keeps the same dependency alive when the first closes.
+    let other = Url::from_file_path(dir.path().join("other.fl")).unwrap();
+    let source = "import { value } from \"./dep8\"\nlet answer: number = value()";
+    server.edit_document(other.clone(), source, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    server.forget_document(&uri).await;
+    scheduling_diagnostic(&mut wire).await;
+    assert_eq!(
+        scheduling_syntax_paths(&*project.analysis.lock().await),
+        retained
+    );
+    server
+        .edit_document(other.clone(), "let detached = true", 2, false)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    assert!(scheduling_syntax_paths(&*project.analysis.lock().await).is_empty());
+
+    // The released tree must not supply stale signatures after reopening.
+    std::fs::write(
+        dir.path().join("dep8.fl"),
+        "export let value() -> string = { \"fresh\" }",
+    )
+    .unwrap();
+    server.edit_document(other.clone(), source, 3, false).await;
+    let diagnostic = scheduling_diagnostic(&mut wire).await;
+    assert!(
+        diagnostic["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["severity"] == 1)
+    );
+    let hover = server
+        .hover(tower_lsp::lsp_types::HoverParams {
+            text_document_position_params: tower_lsp::lsp_types::TextDocumentPositionParams {
+                text_document: tower_lsp::lsp_types::TextDocumentIdentifier { uri: other.clone() },
+                position: Position::new(1, 23),
+            },
+            work_done_progress_params: Default::default(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(serde_json::to_string(&hover).unwrap().contains("string"));
+    server.forget_document(&other).await;
+    scheduling_diagnostic(&mut wire).await;
+    assert!(scheduling_syntax_paths(&*project.analysis.lock().await).is_empty());
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_close_prunes_trees_populated_by_obsolete_worker() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    let other = Url::from_file_path(dir.path().join("other.fl")).unwrap();
+    std::fs::write(
+        dir.path().join("dep.fl"),
+        "export let value() -> number = { 42 }",
+    )
+    .unwrap();
+    server
+        .edit_document(other, "let keep_project = true", 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    server
+        .edit_document(uri.clone(), "let answer = 1", 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let project = server.inputs.lock().await.open[&uri].project.clone();
+    let (reached, resume) = scheduling_pause(&project).await;
+    let editing = {
+        let server = server.clone();
+        let uri = uri.clone();
+        tokio::spawn(async move {
+            server
+                .edit_document(
+                    uri,
+                    "import { value } from \"./dep\"\nlet answer = value()",
+                    2,
+                    false,
+                )
+                .await;
+        })
+    };
+    reached.await.unwrap();
+    // Close must complete while the worker still owns the compiler.
+    server.forget_document(&uri).await;
+    let close = scheduling_diagnostic(&mut wire).await;
+    assert!(close["version"].is_null());
+    resume.send(()).unwrap();
+    editing.await.unwrap();
+    assert!(!server.documents.read().await.contains_key(&uri));
+    assert!(scheduling_syntax_paths(&*project.analysis.lock().await).is_empty());
+    transport.abort();
+}
+
 #[tokio::test]
 async fn scheduling_idle_compiler_has_no_debounce_timer() {
     let input = Input {
@@ -2095,7 +2254,7 @@ async fn scheduling_rapid_edits_discard_inflight_and_queued_versions() {
         let uri = uri.clone();
         tokio::spawn(async move {
             server
-                .edit_document(uri, &format!("let answer = {version}"), version, false)
+                .edit_document(uri, format!("let answer = {version}"), version, false)
                 .await;
         })
     };
@@ -2317,7 +2476,7 @@ async fn scheduling_edit_diagnostics_p95_probe() {
         server
             .edit_document(
                 uri.clone(),
-                &format!("let answer = {version}"),
+                format!("let answer = {version}"),
                 version,
                 false,
             )
