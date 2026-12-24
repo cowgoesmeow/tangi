@@ -920,6 +920,33 @@ impl Checker {
             }
         }
 
+        // An explicitly imported record must stay nominal in signatures
+        // from its producer. Only the competing declarations need expansion.
+        let mut selected = HashMap::new();
+        if !self.shadowed_import_types.is_empty() {
+            for item in &program.items {
+                let ItemKind::Import(import) = &item.kind else {
+                    continue;
+                };
+                let Some(module) = self.resolved_imports.get(&import.source) else {
+                    continue;
+                };
+                for spec in &import.specifiers {
+                    if spec.alias.is_none()
+                        && self.shadowed_import_types.contains(&spec.name)
+                        && let Some(decl) = module
+                            .type_decls
+                            .iter()
+                            .rev()
+                            .find(|decl| decl.exported && decl.name == spec.name)
+                        && let Some((origin, _)) = module.origins.get(&spec.name)
+                    {
+                        selected.insert(&spec.name, (origin.clone(), decl.clone()));
+                    }
+                }
+            }
+        }
+
         // Register value signatures from resolved imports.
         for (source, resolved) in self
             .resolved_imports
@@ -943,6 +970,13 @@ impl Checker {
                     && active_scope != Some(origin)
                     && let Some(scope) = resolved.type_scopes.get(origin)
                 {
+                    for (&name, (producer, _)) in &selected {
+                        if producer == origin {
+                            checker.shadowed_import_types.remove(name);
+                        } else {
+                            checker.shadowed_import_types.insert(name.clone());
+                        }
+                    }
                     checker.registering_types = true;
                     for name in &scope.foreign_type_names {
                         checker.env.define(name, Type::foreign(name.clone()));
@@ -1023,6 +1057,9 @@ impl Checker {
 
         // First pass: register all type declarations and traits
         self.registering_types = true;
+        for (_, decl) in selected.into_values() {
+            self.register_type_decl(&decl, Span::new(0, 0, 0, 0));
+        }
         for item in &program.items {
             match &item.kind {
                 ItemKind::TypeDecl(decl) => {

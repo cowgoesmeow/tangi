@@ -49,6 +49,28 @@ fn shared_exports_compare_public_types_not_internal_values() {
 }
 
 #[test]
+fn selected_record_stays_nominal_when_another_producer_shadows_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("a.fl"), "export type Data = { value: string }\nexport let make() -> Data = { Data { value: \"ok\" } }\nexport let item: Data = Data { value: \"ok\" }").unwrap();
+    fs::write(
+        root.join("b.fl"),
+        "type Data = { value: number }\nexport let other() -> Data = { Data { value: 1 } }",
+    )
+    .unwrap();
+    let compiler = PackageCompiler::new(root.to_owned()).in_revision();
+    let path = root.join("main.fl");
+    let source = "import { Data, make, item } from \"./a\"\nimport { other } from \"./b\"\nexport let read() -> Data = { make() }\nexport let constant() -> Data = { item }\nexport let pair() -> (string, number) = { (make().value, other().value) }";
+    let good = compiler.check_file(&path, source);
+    assert!(good.is_empty(), "{good:?}");
+    let bad = compiler.check_file(&path, &source.replace("{ make() }", "{ other() }"));
+    assert!(
+        bad.iter().any(|d| d.code.as_deref() == Some("E001")),
+        "{bad:?}"
+    );
+}
+
+#[test]
 fn nested_annotations_keep_each_producers_inner_type() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
