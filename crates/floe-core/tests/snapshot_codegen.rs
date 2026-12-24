@@ -63,6 +63,90 @@ fn compile_fixture(name: &str) -> String {
     compile(&source)
 }
 
+#[test]
+#[ignore = "requires bun and experiments/tsrs-interop npm dependencies"]
+fn declarations_are_consumable_across_typescript_versions() {
+    let experiment = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../experiments/tsrs-interop");
+    let dir = tempfile::tempdir().unwrap();
+    let code = compile(
+        r#"
+export typealias Person = { name: string, age: number }
+export let identity<T>(value: T) -> T = { value }
+export let greet(person: Person) -> string = { person.name }
+export let optional(value: Option<string>) -> Option<string> = { value }
+export type Outcome = Found { person: Person } | Missing
+"#,
+    );
+    std::fs::write(dir.path().join("generated.ts"), code).unwrap();
+    // Compile the actual declarations, then compile a consumer with no access
+    // to the implementation. Bidirectional assignments catch widened returns
+    // and narrowed inputs as well as syntax unsupported by older compilers.
+    std::fs::write(
+        dir.path().join("consumer.ts"),
+        r#"
+import { identity, greet, optional, type Person } from './out/generated.js';
+declare const expectedIdentity: <T>(value: T) => T;
+const identityForward: typeof expectedIdentity = identity;
+const identityBackward: typeof identity = expectedIdentity;
+declare const expectedGreet: (person: { name: string; age: number }) => string;
+import type { Outcome } from './out/generated.js';
+declare const outcome: Outcome;
+if (outcome.__tag === 'Found') {
+  const found: string = outcome.person.name;
+  // @ts-expect-error narrowing must exclude the other arm's shape
+  const missing: 'Missing' = outcome.__tag;
+} else {
+  const missing: 'Missing' = outcome.__tag;
+  // @ts-expect-error payload is only present in the Found arm
+  outcome.person;
+}
+const greetForward: typeof expectedGreet = greet;
+const greetBackward: typeof greet = expectedGreet;
+const person: Person = identity({ name: 'Ada', age: 37 });
+const name: string = greet(person);
+const maybe: string | null | undefined = optional(undefined);
+// @ts-expect-error a generic call must not lose its inferred property types
+const wrong: number = identity({ name: 'Ada' }).name;
+// @ts-expect-error optional data remains nullable to a strict TS consumer
+const required: string = optional(undefined);
+// @ts-expect-error required properties remain required
+greet({ name: 'Ada' });
+"#,
+    )
+    .unwrap();
+    for package in ["typescript-5-9", "typescript-6", "typescript"] {
+        let compiler = experiment.join("node_modules").join(package).join("bin/tsc");
+        assert!(compiler.exists(), "install experiments/tsrs-interop dependencies");
+        for args in [
+            vec!["generated.ts", "--declaration", "--emitDeclarationOnly", "--outDir", "out"],
+            vec!["consumer.ts", "--noEmit"],
+        ] {
+            let output = std::process::Command::new("bun")
+                .arg(&compiler)
+                .args(args)
+                .args([
+                    "--strict",
+                    "--exactOptionalPropertyTypes",
+                    "--noUncheckedIndexedAccess",
+                    "--target", "ES2022",
+                    "--module", "NodeNext",
+                    "--moduleResolution", "NodeNext",
+                    "--skipLibCheck", "false",
+                ])
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{package}: {}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+}
+
 #[cfg(feature = "native")]
 fn declarations(code: String) -> String {
     let dir = tempfile::tempdir().unwrap();

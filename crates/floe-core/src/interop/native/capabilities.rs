@@ -74,3 +74,22 @@ fn selected_fields_survive_an_opaque_recursive_builder() {
     assert!(error.contains("any or unknown"), "{error}");
     assert_eq!(at("chained").project().unwrap(), string);
 }
+
+#[test]
+fn unsupported_types_name_the_construct_and_remediation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut project = Project::open(dir.path()).unwrap();
+    let source = "declare const integer: bigint; declare const token: unique symbol;";
+    let file = dir.path().join("main.ts");
+    let snapshot = project.snapshot(&file, source).unwrap();
+    for (binding, spelling) in [("integer", "bigint"), ("token", "unique symbol")] {
+        let error = snapshot
+            .type_at(source.find(binding).unwrap())
+            .unwrap()
+            .project()
+            .unwrap_err();
+        assert!(error.contains(spelling), "{error}");
+        assert!(error.contains("typed TypeScript wrapper"), "{error}");
+        assert!(!error.contains("flags"), "{error}");
+    }
+}
