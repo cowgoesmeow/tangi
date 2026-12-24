@@ -188,8 +188,9 @@ pub fn suggest(source: &str, span: Span, message: &str, imports: &[String]) -> O
         .and_then(|message| message.strip_suffix('`'))
         .and_then(|message| message.rsplit_once("` has no field `"))
     {
-        let prefix = highlighted.strip_suffix(field)?;
-        if !prefix.trim_end().ends_with('.') {
+        highlighted.strip_suffix(field)?;
+        let start = span.end - field.len();
+        if !source.get(..start)?.trim_end().ends_with('.') {
             return None;
         }
         let name = message.lines().find_map(|line| {
@@ -214,7 +215,7 @@ pub fn suggest(source: &str, span: Span, message: &str, imports: &[String]) -> O
             }
             Some((
                 format!("Replace field with `{name}`"),
-                span.end - field.len(),
+                start,
                 span.end,
                 name.to_owned(),
             ))

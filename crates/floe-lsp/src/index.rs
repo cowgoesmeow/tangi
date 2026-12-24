@@ -398,27 +398,24 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     variant_shape: None,
                 });
 
-                // Index record fields
-                if let TypeDef::Record(entries) = &decl.def {
-                    for entry in entries {
-                        if let Some(field) = entry.as_field() {
-                            symbols.push(Symbol {
-                                name: field.name.clone(),
-                                kind: SymbolKind::PROPERTY,
-                                start: field.span.start,
-                                end: field.span.end,
-                                import_source: None,
-                                detail: format!(
-                                    "(property) {}: {}",
-                                    field.name,
-                                    type_expr_to_string(&field.type_ann)
-                                ),
-                                first_param_type: None,
-                                owner_type: Some(decl.name.clone()),
-                                variant_shape: None,
-                            });
-                        }
-                    }
+                // Both nominal records and structural record aliases own
+                // source-addressable fields.
+                for field in decl.def.record_fields() {
+                    symbols.push(Symbol {
+                        name: field.name.clone(),
+                        kind: SymbolKind::PROPERTY,
+                        start: field.span.start,
+                        end: field.span.end,
+                        import_source: None,
+                        detail: format!(
+                            "(property) {}: {}",
+                            field.name,
+                            type_expr_to_string(&field.type_ann)
+                        ),
+                        first_param_type: None,
+                        owner_type: Some(decl.name.clone()),
+                        variant_shape: None,
+                    });
                 }
 
                 // Index union variants
@@ -673,7 +670,7 @@ fn collect_pattern_bindings(pattern: &floe_core::parser::ast::Pattern, symbols: 
                 variant_shape: None,
             });
         }
-        PatternKind::Binding(name) if name != "_" => {
+        PatternKind::Binding(name) if name != "_" && !pattern.span.is_empty() => {
             symbols.push(Symbol {
                 name: name.clone(),
                 kind: SymbolKind::VARIABLE,

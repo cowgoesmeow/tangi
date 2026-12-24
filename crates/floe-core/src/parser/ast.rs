@@ -404,12 +404,21 @@ impl<T> RecordEntry<T> {
 }
 
 impl<T> TypeDef<T> {
-    /// Returns only the direct fields (excluding spreads) from a record type definition.
-    pub fn record_fields(&self) -> Vec<&RecordField<T>> {
-        match self {
-            TypeDef::Record(entries) => entries.iter().filter_map(RecordEntry::as_field).collect(),
-            _ => Vec::new(),
-        }
+    /// Declared record fields, regardless of nominal or structural syntax.
+    /// Spreads are not declarations at this source location.
+    pub fn record_fields(&self) -> impl Iterator<Item = &RecordField<T>> {
+        let (entries, structural): (&[RecordEntry<T>], &[RecordField<T>]) = match self {
+            Self::Record(entries) => (entries, &[]),
+            Self::Alias(ty) => match &ty.kind {
+                TypeExprKind::Record(fields) => (&[], fields),
+                _ => (&[], &[]),
+            },
+            Self::Union(_) | Self::StringLiteralUnion(_) => (&[], &[]),
+        };
+        entries
+            .iter()
+            .filter_map(RecordEntry::as_field)
+            .chain(structural)
     }
 
     /// Returns the spread entries from a record type definition.

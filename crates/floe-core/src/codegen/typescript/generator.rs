@@ -306,6 +306,11 @@ pub(crate) struct TypeScriptGenerator<'a> {
     /// Expressions that already reported E059. Codegen emits some nodes
     /// more than once, and one expression is one problem.
     pub(super) reported_unemittable: HashSet<ExprId>,
+    /// Projection inputs awaiting expression-local use. Each emitted function
+    /// owns its declarations, so concurrent calls cannot overwrite one another.
+    pub(super) projection_bindings: Vec<String>,
+    pub(super) projection_aliases: HashMap<String, String>,
+    pub(super) next_projection_binding: usize,
 }
 
 impl<'a> TypeScriptGenerator<'a> {
@@ -320,6 +325,9 @@ impl<'a> TypeScriptGenerator<'a> {
             emitted_factories: HashSet::new(),
             diagnostics: Vec::new(),
             reported_unemittable: HashSet::new(),
+            projection_bindings: Vec::new(),
+            projection_aliases: HashMap::new(),
+            next_projection_binding: 0,
         }
     }
 
@@ -352,6 +360,10 @@ impl<'a> TypeScriptGenerator<'a> {
             .map(|item| self.emit_item(item))
             .collect();
         let mut prefix = Vec::new();
+        if let Some(declarations) = self.take_projection_declarations() {
+            prefix.push(declarations);
+            prefix.push(pretty::str("\n\n"));
+        }
         if self.needs_deep_equal {
             prefix.push(deep_equal_doc());
         }
@@ -388,6 +400,54 @@ impl<'a> TypeScriptGenerator<'a> {
             has_jsx: self.has_jsx,
             diagnostics: std::mem::take(&mut self.diagnostics),
         }
+    }
+
+    pub(super) fn in_projection_scope(
+        &mut self,
+        emit: impl FnOnce(&mut Self) -> Document,
+    ) -> (Option<Document>, Document) {
+        let outer = std::mem::take(&mut self.projection_bindings);
+        let body = emit(self);
+        let declarations = self.take_projection_declarations();
+        self.projection_bindings = outer;
+        (declarations, body)
+    }
+
+    pub(super) fn take_projection_declarations(&mut self) -> Option<Document> {
+        if self.projection_bindings.is_empty() {
+            return None;
+        }
+        let mut declaration = String::from("let ");
+        for (index, name) in std::mem::take(&mut self.projection_bindings)
+            .into_iter()
+            .enumerate()
+        {
+            if index != 0 {
+                declaration.push_str(", ");
+            }
+            declaration.push_str(&name);
+        }
+        declaration.push(';');
+        Some(pretty::str(declaration))
+    }
+
+    /// Parameter defaults have their own evaluation scope and cannot await.
+    /// Keep their projection bindings local even when a default reenters itself.
+    pub(super) fn emit_parameter_default(
+        &mut self,
+        expr: &crate::parser::ast::TypedExpr,
+    ) -> Document {
+        let (declarations, body) = self.in_projection_scope(|this| this.emit_expr(expr));
+        let Some(declarations) = declarations else {
+            return body;
+        };
+        pretty::concat([
+            pretty::str("(() => { "),
+            declarations,
+            pretty::str(" return "),
+            body,
+            pretty::str("; })()"),
+        ])
     }
 
     /// Report an expression codegen cannot emit. The checker already

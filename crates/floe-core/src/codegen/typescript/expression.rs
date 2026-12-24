@@ -97,14 +97,28 @@ impl<'a> TypeScriptGenerator<'a> {
                 {
                     docs.push(self.emit_block_expr_with_return(body));
                 } else {
-                    let needs_parens =
-                        matches!(body.kind, ExprKind::Construct { .. } | ExprKind::Object(_));
-                    if needs_parens {
-                        docs.push(pretty::str("("));
-                    }
-                    docs.push(self.emit_expr(body));
-                    if needs_parens {
-                        docs.push(pretty::str(")"));
+                    let (declarations, body_doc) =
+                        self.in_projection_scope(|this| this.emit_expr(body));
+                    if declarations.is_some() {
+                        docs.push(Self::function_block(
+                            declarations,
+                            pretty::concat([
+                                pretty::line(),
+                                pretty::str("return "),
+                                body_doc,
+                                pretty::str(";"),
+                            ]),
+                        ));
+                    } else {
+                        let needs_parens =
+                            matches!(body.kind, ExprKind::Construct { .. } | ExprKind::Object(_));
+                        if needs_parens {
+                            docs.push(pretty::str("("));
+                        }
+                        docs.push(body_doc);
+                        if needs_parens {
+                            docs.push(pretty::str(")"));
+                        }
                     }
                 }
                 pretty::concat(docs)
@@ -432,6 +446,9 @@ impl<'a> TypeScriptGenerator<'a> {
         _ty: &crate::checker::Type,
         id: crate::parser::ast::ExprId,
     ) -> Document {
+        if let Some(emitted_name) = self.projection_aliases.get(name) {
+            return pretty::str(emitted_name);
+        }
         if self.ctx.resolution.constructors.contains_key(&id) {
             return self.emit_construct(name, None, &[], id);
         }
@@ -636,79 +653,68 @@ impl<'a> TypeScriptGenerator<'a> {
     // ── Block ────────────────────────────────────────────────────
 
     pub(super) fn emit_block_expr_with_return(&mut self, expr: &TypedExpr) -> Document {
-        if let Some(plan) = self.ctx.lowering.returns.plan(expr) {
-            let statements = self.emit_return_plan(&plan);
-            let value = self.emit_expr(&plan.value);
-            return pretty::concat([
-                pretty::str("{"),
-                pretty::nest(
-                    2,
-                    pretty::concat([
-                        pretty::line(),
-                        statements,
-                        pretty::line(),
-                        pretty::str("return "),
-                        value,
-                        pretty::str(";"),
-                    ]),
-                ),
-                pretty::line(),
-                pretty::str("}"),
-            ]);
-        }
-        match &expr.kind {
-            ExprKind::Block(items) => {
-                let mut inner = Vec::new();
-                for (i, item) in items.iter().enumerate() {
-                    let is_last = i == items.len() - 1;
-                    inner.push(pretty::line());
-                    if is_last && matches!(item.kind, ItemKind::Expr(_)) {
-                        if let ItemKind::Expr(e) = &item.kind {
-                            inner.push(pretty::str("return "));
-                            inner.push(self.emit_expr(e));
-                            inner.push(pretty::str(";"));
-                        }
-                    } else {
-                        inner.push(self.emit_item(item));
-                    }
-                }
-                pretty::concat([
-                    pretty::str("{"),
-                    pretty::nest(2, pretty::concat(inner)),
-                    pretty::line(),
-                    pretty::str("}"),
-                ])
-            }
-            _ => pretty::concat([
-                pretty::str("{"),
-                pretty::nest(
-                    2,
-                    pretty::concat([
-                        pretty::line(),
-                        pretty::str("return "),
-                        self.emit_expr(expr),
-                        pretty::str(";"),
-                    ]),
-                ),
-                pretty::line(),
-                pretty::str("}"),
-            ]),
-        }
+        self.emit_function_body(expr, true)
     }
 
     pub(super) fn emit_block_expr(&mut self, expr: &TypedExpr) -> Document {
-        match &expr.kind {
-            ExprKind::Block(items) => self.emit_block_items(items),
-            _ => pretty::concat([
-                pretty::str("{"),
-                pretty::nest(
-                    2,
-                    pretty::concat([pretty::line(), self.emit_expr(expr), pretty::str(";")]),
-                ),
-                pretty::line(),
-                pretty::str("}"),
-            ]),
-        }
+        self.emit_function_body(expr, false)
+    }
+
+    fn emit_function_body(&mut self, expr: &TypedExpr, returns: bool) -> Document {
+        let (declarations, contents) = self.in_projection_scope(|this| {
+            if returns && let Some(plan) = this.ctx.lowering.returns.plan(expr) {
+                let statements = this.emit_return_plan(&plan);
+                let value = this.emit_expr(&plan.value);
+                return pretty::concat([
+                    pretty::line(),
+                    statements,
+                    pretty::line(),
+                    pretty::str("return "),
+                    value,
+                    pretty::str(";"),
+                ]);
+            }
+            match &expr.kind {
+                ExprKind::Block(items) => {
+                    let mut inner = Vec::new();
+                    for (i, item) in items.iter().enumerate() {
+                        inner.push(pretty::line());
+                        if returns
+                            && i + 1 == items.len()
+                            && let ItemKind::Expr(value) = &item.kind
+                        {
+                            inner.push(pretty::str("return "));
+                            inner.push(this.emit_expr(value));
+                            inner.push(pretty::str(";"));
+                        } else {
+                            inner.push(this.emit_item(item));
+                        }
+                    }
+                    pretty::concat(inner)
+                }
+                _ => pretty::concat([
+                    pretty::line(),
+                    pretty::str(if returns { "return " } else { "" }),
+                    this.emit_expr(expr),
+                    pretty::str(";"),
+                ]),
+            }
+        });
+        Self::function_block(declarations, contents)
+    }
+
+    fn function_block(declarations: Option<Document>, contents: Document) -> Document {
+        let contents = if let Some(declarations) = declarations {
+            pretty::concat([pretty::line(), declarations, contents])
+        } else {
+            contents
+        };
+        pretty::concat([
+            pretty::str("{"),
+            pretty::nest(2, contents),
+            pretty::line(),
+            pretty::str("}"),
+        ])
     }
 
     pub(super) fn emit_block_items(&mut self, items: &[TypedItem]) -> Document {

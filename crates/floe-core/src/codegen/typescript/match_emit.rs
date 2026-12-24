@@ -37,6 +37,37 @@ impl<'a> TypeScriptGenerator<'a> {
     }
 
     pub(super) fn emit_match(&mut self, subject: &TypedExpr, arms: &[TypedMatchArm]) -> Document {
+        // Projection lowering creates one synthetic irrefutable binding. Keep
+        // its value and all stage arguments in the enclosing await context:
+        // an async IIFE would assimilate a promise returned by the stage.
+        if let [arm] = arms
+            && arm.guard.is_none()
+            && arm.pattern.span.is_empty()
+            && let PatternKind::Binding(name) = &arm.pattern.kind
+        {
+            let subject = self.emit_expr(subject);
+            let emitted_name = format!("$projection{}", self.next_projection_binding);
+            self.next_projection_binding += 1;
+            self.projection_bindings.push(emitted_name.clone());
+            // Defaults can clone a lowered projection. Give each emitted
+            // occurrence its own binding while preserving lexical shadowing.
+            let previous = self
+                .projection_aliases
+                .insert(name.clone(), emitted_name.clone());
+            let body = self.emit_expr(&arm.body);
+            if let Some(previous) = previous {
+                self.projection_aliases.insert(name.clone(), previous);
+            } else {
+                self.projection_aliases.remove(name);
+            }
+            return pretty::concat([
+                pretty::str(format!("({emitted_name} = ")),
+                subject,
+                pretty::str(", "),
+                body,
+                pretty::str(")"),
+            ]);
+        }
         let plan = self.ctx.lowering.matches.plan(subject.id);
         let lowered_subject = plan.and_then(|plan| plan.subject.as_ref());
         let scoped_arms = plan.is_some_and(|plan| plan.scoped_arms);

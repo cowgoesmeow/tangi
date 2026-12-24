@@ -108,6 +108,73 @@ impl FloeLsp {
             return Ok(None);
         }
 
+        if let Some(member) = doc.member_at_offset(offset) {
+            let owner = member.receiver_type.to_string();
+            let owner = owner.split('<').next().unwrap_or(&owner);
+            if let Some(field) = doc.index.symbols.iter().find(|symbol| {
+                symbol.kind == tower_lsp::lsp_types::SymbolKind::PROPERTY
+                    && symbol.owner_type.as_deref() == Some(owner)
+                    && symbol.name == word
+            }) {
+                return Ok(Some(GotoDefinitionResponse::Scalar(Location::new(
+                    uri.clone(),
+                    offset_to_range(&doc.content, field.start, field.end),
+                ))));
+            }
+            if let Some((path, fields)) = doc.imported_fields.get(owner)
+                && let Some(span) = fields.get(word)
+                && let Ok(target_uri) = Url::from_file_path(path)
+            {
+                let source = docs
+                    .get(&target_uri)
+                    .map(|target| std::borrow::Cow::Borrowed(target.content.as_ref()))
+                    .or_else(|| {
+                        std::fs::read_to_string(path)
+                            .ok()
+                            .map(std::borrow::Cow::Owned)
+                    });
+                // Spread flattening can carry a field from a different source
+                // declaration. Never jump to an unrelated range in that case.
+                if let Some(source) = source
+                    && source
+                        .get(span.start..span.end)
+                        .and_then(|field| field.split_once(':'))
+                        .is_some_and(|(name, _)| name.trim() == word)
+                {
+                    return Ok(Some(GotoDefinitionResponse::Scalar(Location::new(
+                        target_uri,
+                        offset_to_range(&source, span.start, span.end),
+                    ))));
+                }
+            }
+            if let Some((binding, specifier)) =
+                doc.index
+                    .find_by_name(owner)
+                    .into_iter()
+                    .find_map(|symbol| {
+                        symbol
+                            .import_source
+                            .as_deref()
+                            .map(|source| (symbol, source))
+                    })
+                && let Some(path) = Self::resolve_editor_import(&docs, &uri, specifier)
+                && let Ok(target_uri) = Url::from_file_path(path)
+                && let Some(target) = docs.get(&target_uri)
+                && let Some(field) = target.index.symbols.iter().find(|symbol| {
+                    symbol.kind == tower_lsp::lsp_types::SymbolKind::PROPERTY
+                        && symbol.owner_type.as_deref()
+                            == Some(imported_name(binding, &doc.content))
+                        && symbol.name == word
+                })
+            {
+                return Ok(Some(GotoDefinitionResponse::Scalar(Location::new(
+                    target_uri.clone(),
+                    offset_to_range(&target.content, field.start, field.end),
+                ))));
+            }
+            // A field is not an unrelated value with the same spelling.
+            return Ok(None);
+        }
         // Imports resolve through to the source file via the index path below;
         // a tracker hit on an import would land on the local rebinding.
         if let Some(def_span) = doc.references.definition_at_offset(offset)

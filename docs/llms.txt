@@ -329,6 +329,13 @@ let result = value
 5 |> add(3, _)              // add(3, 5) — 5 goes to second arg
 42 |> wrap("[", _, "]")     // wrap("[", 42, "]") — 42 goes to second arg
 
+// Project fields from the current input; no implicit argument is added.
+user |> greet(_.name)                  // greet(user.name)
+user |> sendEmail(_.email, _.name)     // sendEmail(user.email, user.name)
+user |> _.profile.name                 // user.profile.name
+// The input runs once, before left-to-right stage arguments. Nested pipes
+// and closures own their own placeholders; `.name` remains a callback.
+
 // _ outside pipes creates partial application. Multiple _ placeholders
 // become parameters in left-to-right order.
 let addTen = add(10, _)       // (x) -> add(10, x)
