@@ -675,3 +675,105 @@ export let bad(row: Alias) -> number = {
         "from spread",
     );
 }
+
+#[test]
+fn correctness_failed_array_inference_keeps_its_diagnostic_without_panicking() {
+    for source in [
+        "type Row = { values: Array<number> }\n\
+         let broken = (x) -> Row { values: [x, [x], 0] }",
+        "type Row = { values: Array<Array<number>> }\n\
+         let broken = (x) -> Row { values: [[x, [x], 0], []] }",
+        "type Box<T> = { value: T }\n\
+         let broken = (x) -> Box { value: ([x, [x], 0]) }",
+    ] {
+        assert_record_rejected(source, "infinite type");
+    }
+}
+
+#[test]
+fn correctness_absent_result_arms_do_not_constrain_generic_record_fields() {
+    let mut source = String::new();
+    let mut calls = Vec::new();
+    let mut index = 0;
+    for (field, value, proof) in [
+        ("Result<number, T>", "Ok(1)", "Result<number, string>"),
+        (
+            "Result<T, string>",
+            "Err(\"bad\")",
+            "Result<string, string>",
+        ),
+        (
+            "Array<Result<number, T>>",
+            "[Ok(1), Ok(2)]",
+            "Array<Result<number, string>>",
+        ),
+        (
+            "Array<Result<number, T>>",
+            "[Ok(1), Err(\"bad\")]",
+            "Array<Result<number, string>>",
+        ),
+        (
+            "(Result<number, T>, number)",
+            "(Ok(1), 2)",
+            "(Result<number, string>, number)",
+        ),
+        (
+            "Option<Result<number, T>>",
+            "Some(Ok(1))",
+            "Option<Result<number, string>>",
+        ),
+    ] {
+        for fields in [
+            format!("first: {value}, second: \"text\""),
+            format!("second: \"text\", first: {value}"),
+        ] {
+            // Give emitted tuple literals a tuple context rather than JS array
+            // widening; construction must still infer its own generic fields.
+            let annotation = if field.starts_with('(') {
+                format!(": Pair{index}<string>")
+            } else {
+                String::new()
+            };
+            source.push_str(&format!(
+                "type Pair{index}<T> = {{ first: {field}, second: T }}\n\
+                 export let run{index}() -> Result<number, number> = {{\n\
+                 let pair{annotation} = Pair{index} {{ {fields} }}\n\
+                 let first: {proof} = pair.first\n\
+                 let second: string = pair.second\n\
+                 Ok({index})\n}}\n"
+            ));
+            calls.push(format!("actual.run{index}()"));
+            index += 1;
+        }
+    }
+    let dir = fixture(&[("main.fl", &source)]);
+    compile(dir.path(), "main.fl");
+    let driver = format!(
+        "import * as actual from './main';\n\
+         const results: ({{ok:true,value:number}}|{{ok:false,error:number}})[] = [{}];\n\
+         for (const [index, result] of results.entries()) {{\n\
+         if (!result.ok || result.value !== index) throw new Error(JSON.stringify(results));\n}}\n\
+         console.log('matched');",
+        calls.join(",")
+    );
+    assert_eq!(run_checked(dir.path(), &driver).trim(), "matched");
+
+    for (field, value) in [
+        ("Result<number, T>", "Err(1)"),
+        ("Result<T, string>", "Ok(1)"),
+    ] {
+        for fields in [
+            format!("first: {value}, second: \"wrong\""),
+            format!("second: \"wrong\", first: {value}"),
+        ] {
+            assert_record_rejected(
+                &format!(
+                    "type Pair<T> = {{ first: {field}, second: T }}\n\
+                 export let bad() -> Result<number, number> = {{\n\
+                 let pair = Pair {{ {fields} }}\nOk(0)\n}}"
+                ),
+                "field `",
+            );
+        }
+    }
+}
