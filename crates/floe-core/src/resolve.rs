@@ -1080,7 +1080,12 @@ fn resolve_from_source<'a>(
                 collect_fn_type_names(func, &mut referenced_types);
             }
             ItemKind::TypeDecl(decl) if decl.exported => {
-                collect_type_decl_type_names(decl, &mut referenced_types);
+                // Follow the fields importers receive, not a private spread
+                // target that has already been flattened out of the export.
+                collect_type_decl_type_names(
+                    flattened_map.get(&decl.name).unwrap_or(decl),
+                    &mut referenced_types,
+                );
             }
             _ => {}
         }
