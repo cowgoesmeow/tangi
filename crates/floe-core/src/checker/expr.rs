@@ -480,7 +480,9 @@ impl Checker {
                     .flat_map(|scope| scope.keys().map(String::as_str)),
             );
             let help = match correction {
-                crate::suggestions::Spelling::Absent => "check the spelling or add an explicit import from the module exporting this value".into(),
+                crate::suggestions::Spelling::Absent => format!(
+                    "check the spelling or add `import {{ {name} }} from \"./module.fl\"` using the actual exporting module's relative path; the value must be exported by that module"
+                ),
                 crate::suggestions::Spelling::Unique(name) => format!("did you mean `{name}`?"),
                 crate::suggestions::Spelling::Ambiguous => "multiple similarly spelled bindings are in scope; choose the intended value or import explicitly".into(),
             };
@@ -1703,13 +1705,6 @@ impl Checker {
         call_span: Span,
     ) {
         let param_names: Vec<String> = self.fn_param_names[callee_name].clone();
-        let expected_labels = || {
-            param_names
-                .iter()
-                .map(|n| format!("`{n}`"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
 
         use crate::hir::Argument;
         let mut covered = vec![Argument::Default; param_names.len()];
@@ -1718,7 +1713,6 @@ impl Checker {
         }
         let mut positional_index = piped_prefix;
         let mut hit_named = false;
-        let mut unknown_label = false;
 
         for (index, arg) in args.iter().enumerate() {
             match arg {
@@ -1761,26 +1755,8 @@ impl Checker {
                 Arg::Named { label, value } => {
                     hit_named = true;
                     let Some(slot) = param_names.iter().position(|n| n == label) else {
-                        unknown_label = true;
-                        let help = match crate::suggestions::spelling(
-                            label,
-                            param_names.iter().map(String::as_str),
-                        ) {
-                            crate::suggestions::Spelling::Unique(name) => {
-                                format!("did you mean argument `{name}`? Rename the label, keeping its value; expected one of: {}", expected_labels())
-                            }
-                            crate::suggestions::Spelling::Ambiguous
-                            | crate::suggestions::Spelling::Absent => {
-                                format!("choose a declared parameter label; expected one of: {}", expected_labels())
-                            }
-                        };
-                        self.emit_error_with_help(
-                            format!("unknown argument `{label}` in call to `{callee_name}`"),
-                            value.span,
-                            ErrorCode::UnknownField,
-                            format!("`{label}` is not a parameter of `{callee_name}`"),
-                            help,
-                        );
+                        // Diagnose after collecting every occupied slot, including
+                        // later named arguments, so a correction cannot duplicate one.
                         continue;
                     };
                     if covered[slot] != Argument::Default {
@@ -1797,10 +1773,57 @@ impl Checker {
             }
         }
 
+        for arg in args {
+            let Arg::Named { label, value } = arg else {
+                continue;
+            };
+            if param_names.iter().any(|name| name == label) {
+                continue;
+            }
+            let available = || {
+                param_names
+                    .iter()
+                    .zip(&covered)
+                    .filter(|(_, slot)| **slot == Argument::Default)
+                    .map(|(name, _)| name.as_str())
+            };
+            let help = match crate::suggestions::spelling(label, available()) {
+                crate::suggestions::Spelling::Unique(name) => {
+                    format!("did you mean argument `{name}`? Rename the label, keeping its value")
+                }
+                crate::suggestions::Spelling::Ambiguous
+                | crate::suggestions::Spelling::Absent => {
+                    let labels = available()
+                        .map(|name| format!("`{name}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    if labels.is_empty() {
+                        "all declared parameters are already supplied; check the callee and remove the extra argument only if its value is not needed".into()
+                    } else {
+                        format!("choose an unfilled parameter label: {labels}")
+                    }
+                }
+            };
+            self.emit_error_with_help(
+                format!("unknown argument `{label}` in call to `{callee_name}`"),
+                value.span,
+                ErrorCode::UnknownField,
+                format!("`{label}` is not a parameter of `{callee_name}`"),
+                help,
+            );
+        }
+
         for (i, name) in param_names.iter().enumerate() {
-            // An unknown label may be the intended spelling of an uncovered
-            // parameter. Diagnose that primary error before claiming omissions.
-            if !unknown_label && covered[i] == Argument::Default && i < required_params {
+            // Only omit a missing-slot diagnostic when an unknown label could
+            // actually be its misspelling. Unrelated omissions remain actionable.
+            let misspelled = covered[i] == Argument::Default
+                && i < required_params
+                && args.iter().any(|arg| {
+                    matches!(arg, Arg::Named { label, .. }
+                        if !param_names.iter().any(|name| name == label)
+                            && crate::suggestions::spelling_candidate(label, name))
+                });
+            if !misspelled && covered[i] == Argument::Default && i < required_params {
                 self.emit_error_with_help(
                     format!("missing required argument `{name}` in call to `{callee_name}`"),
                     call_span,
@@ -4061,7 +4084,7 @@ impl Checker {
                 .map(|(name, _)| name.as_str()),
         ) {
             crate::suggestions::Spelling::Unique(name) => {
-                format!("did you mean field `{name}`?")
+                format!("did you mean field `{name}`?\nreplace only `{field}` with `{name}`, keeping the receiver unchanged; the field must belong to `{obj_ty}`")
             }
             crate::suggestions::Spelling::Ambiguous => format!(
                 "multiple similarly spelled fields exist on this receiver; choose the intended field. {}",

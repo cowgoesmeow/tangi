@@ -541,6 +541,12 @@ def test_safe_import_and_field_fixes_have_cli_editor_parity(lsp, request, tmp_pa
     path.write_text(source)
     uri = path.as_uri()
     diagnostic = next(d for d in open_doc(lsp, uri, source).errors if needle in d["message"])
+    if "is not defined" in diagnostic["message"]:
+        assert 'import { useful } from "./module.fl"' in diagnostic["message"]
+        assert "must be exported" in diagnostic["message"]
+    else:
+        assert "keeping the receiver unchanged" in diagnostic["message"]
+        assert "must belong to `Stats`" in diagnostic["message"]
     action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"] == title)
     editor_fixed = apply_action(source, uri, action)
     cli = subprocess.run(
@@ -550,3 +556,48 @@ def test_safe_import_and_field_fixes_have_cli_editor_parity(lsp, request, tmp_pa
     assert cli.returncode == 0, cli.stderr
     assert path.read_text() == editor_fixed
     assert not open_doc(lsp, uri, editor_fixed).errors
+
+
+@pytest.mark.parametrize("call", [
+    "scale(count: 1, coutn: 2)",
+    "scale(1, coutn: 2)",
+    "1 |> scale(coutn: 2)",
+    "scale(coutn: 2, count: 1)",
+])
+def test_occupied_argument_is_not_suggested_and_unrelated_omission_remains(lsp, request, tmp_path, call):
+    import subprocess
+
+    source = f"let scale(count: number, size: number) = {{ count + size }}\nlet answer = {call}\n"
+    path = tmp_path / "main.fl"
+    path.write_text(source)
+    errors = open_doc(lsp, path.as_uri(), source).errors
+    unknown = next(d for d in errors if "unknown argument `coutn`" in d["message"])
+    assert "did you mean argument `count`?" not in unknown["message"]
+    assert "unfilled parameter label: `size`" in unknown["message"]
+    assert any("missing required argument `size`" in d["message"] for d in errors), errors
+    assert len(errors) == 2, errors
+    cli = subprocess.run(
+        [request.config.getoption("--floe-bin"), "check", str(path), "--fix"],
+        capture_output=True, text=True,
+    )
+    assert cli.returncode != 0
+    assert "did you mean argument `count`?" not in cli.stderr
+    assert "missing required argument `size`" in cli.stderr
+    assert path.read_text() == source
+
+
+def test_argument_spelling_ignores_occupied_tie_but_preserves_unrelated_missing_slot(lsp):
+    source = "let scale(count: number, coin: number, size: number) = { count + coin + size }\nlet answer = scale(coun: 2, count: 1)\n"
+    errors = open_doc(lsp, URI, source).errors
+    unknown = next(d for d in errors if "unknown argument `coun`" in d["message"])
+    assert "did you mean argument `coin`?" in unknown["message"]
+    assert not any("missing required argument `coin`" in d["message"] for d in errors), errors
+    assert any("missing required argument `size`" in d["message"] for d in errors), errors
+
+
+def test_unrelated_unknown_label_does_not_hide_required_arguments(lsp):
+    source = "let scale(count: number, size: number) = { count + size }\nlet answer = scale(unrelated: 2)\n"
+    errors = open_doc(lsp, URI, source).errors
+    assert any("unknown argument `unrelated`" in d["message"] for d in errors)
+    assert any("missing required argument `count`" in d["message"] for d in errors)
+    assert any("missing required argument `size`" in d["message"] for d in errors)

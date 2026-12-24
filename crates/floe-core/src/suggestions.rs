@@ -26,12 +26,9 @@ pub enum Spelling {
 
 /// Require a single-character edit or adjacent transposition; never rank ties.
 pub fn spelling<'a>(name: &str, names: impl Iterator<Item = &'a str>) -> Spelling {
-    if name.chars().count() < 3 {
-        return Spelling::Absent;
-    }
     let mut candidate = None;
     for other in names {
-        if one_edit(name, other) {
+        if spelling_candidate(name, other) {
             if candidate
                 .as_deref()
                 .is_some_and(|previous| previous != other)
@@ -42,6 +39,11 @@ pub fn spelling<'a>(name: &str, names: impl Iterator<Item = &'a str>) -> Spellin
         }
     }
     candidate.map_or(Spelling::Absent, Spelling::Unique)
+}
+
+/// Check one candidate without allocating a correction or deciding a tie.
+pub(crate) fn spelling_candidate(name: &str, other: &str) -> bool {
+    name.chars().nth(2).is_some() && one_edit(name, other)
 }
 
 fn one_edit(a: &str, b: &str) -> bool {
