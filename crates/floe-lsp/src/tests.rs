@@ -2983,6 +2983,42 @@ async fn pipe_projections_offer_typed_fields_hover_and_definition() {
 }
 
 #[tokio::test]
+async fn definition_at_receiver_end_still_targets_the_binding() {
+    use tower_lsp::lsp_types::{
+        GotoDefinitionParams, GotoDefinitionResponse, TextDocumentIdentifier,
+        TextDocumentPositionParams,
+    };
+    let (server, _wire, transport) = scheduling_server().await;
+    let uri = Url::parse("untitled:receiver.fl").unwrap();
+    let content: Arc<str> =
+        "type User = { name: string }\nlet user = User { name: \"Ada\" }\nlet _name = user.name"
+            .into();
+    let offset = content.rfind(".name").unwrap();
+    let (doc, _) =
+        FloeLsp::analyse_document(&mut None, &HashMap::new(), &uri, &content, 1, || false).unwrap();
+    assert!(doc.member_at_offset(offset + 1).is_some());
+    server.documents.write().await.insert(uri.clone(), doc);
+    let definition = server
+        .handle_goto_definition(GotoDefinitionParams {
+            text_document_position_params: TextDocumentPositionParams::new(
+                TextDocumentIdentifier::new(uri.clone()),
+                offset_to_position(&content, offset),
+            ),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let GotoDefinitionResponse::Scalar(location) = definition else {
+        panic!("expected binding")
+    };
+    assert_eq!(location.uri, uri);
+    assert_eq!(location.range.start.line, 1);
+    transport.abort();
+}
+
+#[tokio::test]
 async fn pipe_projections_resolve_fields_from_imported_return_types() {
     use tower_lsp::lsp_types::{
         GotoDefinitionParams, GotoDefinitionResponse, TextDocumentIdentifier,

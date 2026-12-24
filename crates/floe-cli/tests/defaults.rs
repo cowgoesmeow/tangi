@@ -239,6 +239,38 @@ fn standalone_cache_ignores_unrelated_typescript_and_rejects_forged_code() {
 
 #[cfg(unix)]
 #[test]
+fn standalone_build_rechecks_imports_when_a_directory_link_moves() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(root, "v1/api.fl", SOURCE);
+    put(
+        root,
+        "v2/api.fl",
+        "export let value() -> string = { \"wrong\" }\n",
+    );
+    put(
+        root,
+        "main.fl",
+        "import { value } from \"./alias/api\"\nexport let result() -> number = { value() }\n",
+    );
+    let alias = root.join("alias");
+    symlink("v1", &alias).unwrap();
+    success(root, &["build"]);
+    success(root, &["build"]);
+    fs::remove_file(&alias).unwrap();
+    symlink("v2", &alias).unwrap();
+    let failed = run(root, &["build"]);
+    assert!(!failed.status.success());
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("string"),
+        "{failed:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn standalone_build_never_replaces_or_unlinks_symlink_cache_paths() {
     use std::os::unix::fs::symlink;
     let tmp = tempfile::tempdir().unwrap();

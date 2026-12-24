@@ -67,6 +67,25 @@ pub(super) fn imported_name<'a>(sym: &'a super::index::Symbol, source: &'a str) 
 }
 
 impl FloeLsp {
+    fn imported_field_location(
+        docs: &std::collections::HashMap<Url, Document>,
+        doc: &Document,
+        owner: &str,
+        word: &str,
+    ) -> Option<Location> {
+        let (path, fields) = doc.imported_fields.get(owner)?;
+        let span = fields.get(word)?;
+        let target_uri = Url::from_file_path(path).ok()?;
+        let source = match docs.get(&target_uri) {
+            Some(target) => std::borrow::Cow::Borrowed(target.content.as_ref()),
+            None => std::borrow::Cow::Owned(std::fs::read_to_string(path).ok()?),
+        };
+        // A flattened spread can carry a field from a different declaration.
+        let (name, _) = source.get(span.start..span.end)?.split_once(':')?;
+        (name.trim() == word)
+            .then(|| Location::new(target_uri, offset_to_range(&source, span.start, span.end)))
+    }
+
     pub(super) async fn handle_goto_definition(
         &self,
         params: GotoDefinitionParams,
@@ -121,31 +140,8 @@ impl FloeLsp {
                     offset_to_range(&doc.content, field.start, field.end),
                 ))));
             }
-            if let Some((path, fields)) = doc.imported_fields.get(owner)
-                && let Some(span) = fields.get(word)
-                && let Ok(target_uri) = Url::from_file_path(path)
-            {
-                let source = docs
-                    .get(&target_uri)
-                    .map(|target| std::borrow::Cow::Borrowed(target.content.as_ref()))
-                    .or_else(|| {
-                        std::fs::read_to_string(path)
-                            .ok()
-                            .map(std::borrow::Cow::Owned)
-                    });
-                // Spread flattening can carry a field from a different source
-                // declaration. Never jump to an unrelated range in that case.
-                if let Some(source) = source
-                    && source
-                        .get(span.start..span.end)
-                        .and_then(|field| field.split_once(':'))
-                        .is_some_and(|(name, _)| name.trim() == word)
-                {
-                    return Ok(Some(GotoDefinitionResponse::Scalar(Location::new(
-                        target_uri,
-                        offset_to_range(&source, span.start, span.end),
-                    ))));
-                }
+            if let Some(location) = Self::imported_field_location(&docs, doc, owner, word) {
+                return Ok(Some(GotoDefinitionResponse::Scalar(location)));
             }
             if let Some((binding, specifier)) =
                 doc.index

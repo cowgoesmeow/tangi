@@ -194,7 +194,7 @@ def test_type_mismatch(lsp):
 @pytest.mark.parametrize("source, code, target", [
     ('let bad() -> Array<number> = { [1, 2] |> Array.take("two") }', "E001", '"two"'),
     ("typealias Tree = Array<Tree>", "E001", "Array<Tree>"),
-    ("let _read = ({ error }) -> error.message", "E025", "error.message"),
+    ("let _read = ({ error }) -> error.message", "E025", "message"),
     ("type Tree = | Leaf | λ", "E028", "| λ"),
     ("typealias Handler = (number) -> number\nlet bad(x: unknown) -> Result<Handler, Error> = { parse<Handler>(x) }", "E058", "Handler"),
 ])

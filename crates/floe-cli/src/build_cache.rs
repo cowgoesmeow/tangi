@@ -367,6 +367,7 @@ impl Standalone {
                     continue;
                 }
                 if kind.is_dir()
+                    || kind.is_symlink()
                     || matches!(
                         entry.path().extension().and_then(|ext| ext.to_str()),
                         Some(
@@ -414,7 +415,7 @@ impl Standalone {
             return;
         }
         let mut compatible = true;
-        for (module, saved) in self.modules.iter_mut().zip(bytes[16..].chunks_exact(17)) {
+        for (module, saved) in self.modules.iter_mut().zip(bytes[16..].as_chunks::<17>().0) {
             module.changed = module.hash != number(&saved[..8]);
             let previous = match saved[8] {
                 0 => None,

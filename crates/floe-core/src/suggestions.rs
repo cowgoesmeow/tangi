@@ -188,43 +188,7 @@ pub fn suggest(source: &str, span: Span, message: &str, imports: &[String]) -> O
         .and_then(|message| message.strip_suffix('`'))
         .and_then(|message| message.rsplit_once("` has no field `"))
     {
-        highlighted.strip_suffix(field)?;
-        let start = span.end - field.len();
-        if !source.get(..start)?.trim_end().ends_with('.') {
-            return None;
-        }
-        let name = message.lines().find_map(|line| {
-            line.strip_prefix("help: did you mean field `")?
-                .strip_suffix("`?")
-        });
-        if let Some(name) = name {
-            // Foreign keys are arbitrary strings. A spelling replacement must
-            // remain one member token, never turn access into an expression.
-            let mut lexer = crate::lexer::Lexer::new(name);
-            let token = lexer.next_token_with_trivia();
-            if !matches!(&token.kind, crate::lexer::token::TokenKind::Identifier(value) if value == name)
-                || !name.bytes().enumerate().all(|(index, byte)| {
-                    byte.is_ascii_alphabetic()
-                        || byte == b'_'
-                        || byte == b'$'
-                        || (index > 0 && byte.is_ascii_digit())
-                })
-                || lexer.next_token_with_trivia().kind != crate::lexer::token::TokenKind::Eof
-            {
-                return None;
-            }
-            Some((
-                format!("Replace field with `{name}`"),
-                start,
-                span.end,
-                name.to_owned(),
-            ))
-        } else {
-            return Some(manual(
-                "Choose a record field",
-                "Use a field declared on this receiver; similarly spelled fields require an explicit choice.",
-            ));
-        }
+        return field_suggestion(source, span, message, field);
     } else if headline.starts_with("`?` can only be used on `Result` or `Option`, found `")
         && !headline.contains("`unknown`")
         && !headline.contains("`any`")
@@ -278,6 +242,48 @@ pub fn suggest(source: &str, span: Span, message: &str, imports: &[String]) -> O
     } else {
         None
     }
+}
+
+fn field_suggestion(source: &str, span: Span, message: &str, field: &str) -> Option<Suggestion> {
+    source.get(span.start..span.end)?.strip_suffix(field)?;
+    let start = span.end - field.len();
+    if !source.get(..start)?.trim_end().ends_with('.') {
+        return None;
+    }
+    let Some(name) = message.lines().find_map(|line| {
+        line.strip_prefix("help: did you mean field `")?
+            .strip_suffix("`?")
+    }) else {
+        return Some(manual(
+            "Choose a record field",
+            "Use a field declared on this receiver; similarly spelled fields require an explicit choice.",
+        ));
+    };
+    // Foreign keys are arbitrary strings. A spelling replacement must
+    // remain one member token, never turn access into an expression.
+    let mut lexer = crate::lexer::Lexer::new(name);
+    let token = lexer.next_token_with_trivia();
+    if !matches!(&token.kind, crate::lexer::token::TokenKind::Identifier(value) if value == name)
+        || !name.bytes().enumerate().all(|(index, byte)| {
+            byte.is_ascii_alphabetic()
+                || byte == b'_'
+                || byte == b'$'
+                || (index > 0 && byte.is_ascii_digit())
+        })
+        || lexer.next_token_with_trivia().kind != crate::lexer::token::TokenKind::Eof
+    {
+        return None;
+    }
+    Some(Suggestion {
+        title: format!("Replace field with `{name}`"),
+        edit: Some(Edit {
+            start,
+            end: span.end,
+            expected: field.into(),
+            replacement: name.into(),
+        }),
+        reason: None,
+    })
 }
 
 fn manual(title: &str, reason: &str) -> Suggestion {
