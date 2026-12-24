@@ -18,7 +18,7 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
         stdlib_fn!("Map", "size", [map_of(t.clone(), u.clone())], Type::Number, "$0.size"),
         stdlib_fn!("Map", "isEmpty", [map_of(t.clone(), u.clone())], Type::Bool, "$0.size === 0"),
         stdlib_fn!("Map", "merge", [map_of(t.clone(), u.clone()), map_of(t.clone(), u.clone())], map_of(t.clone(), u.clone()), "new Map([...$0, ...$1])"),
-        stdlib_fn!("Map", "mapValues", [map_of(t.clone(), u.clone()), fun(vec![u.clone(), t.clone()], tv(2))], map_of(t.clone(), tv(2)), "(<K, V, U>($map: Map<K, V>, $callback: (value: V, key: K) => U): Map<K, U> => { const $result = new Map<K, U>(); for (const [$key, $value] of $map) $result.set($key, $callback($value, $key)); return $result; })($0, $1)"),
-        stdlib_fn!("Map", "filter", [map_of(t.clone(), u.clone()), fun(vec![u.clone(), t.clone()], Type::Bool)], map_of(t.clone(), u.clone()), "(<K, V>($map: Map<K, V>, $callback: (value: V, key: K) => boolean): Map<K, V> => { const $result = new Map<K, V>(); for (const [$key, $value] of $map) { if ($callback($value, $key)) $result.set($key, $value); } return $result; })($0, $1)"),
+        stdlib_fn!("Map", "mapValues", [map_of(t.clone(), u.clone()), fun(vec![u.clone(), t.clone()], tv(2))], map_of(t.clone(), tv(2)), "(<K, V, U>($map: Map<K, V>, $callback: (value: V, key: K) => U): Map<K, U> => { const $result = new Map<K, U>(); for (const [$key, $value] of [...$map]) $result.set($key, $callback($value, $key)); return $result; })($0, $1)"),
+        stdlib_fn!("Map", "filter", [map_of(t.clone(), u.clone()), fun(vec![u.clone(), t.clone()], Type::Bool)], map_of(t.clone(), u.clone()), "(<K, V>($map: Map<K, V>, $callback: (value: V, key: K) => boolean): Map<K, V> => { const $result = new Map<K, V>(); for (const [$key, $value] of [...$map]) { if ($callback($value, $key)) $result.set($key, $value); } return $result; })($0, $1)"),
     ]);
 }

@@ -396,3 +396,57 @@ for (const from of [fromConstantDirect, fromConstantPipe]) {
 "#,
     );
 }
+
+#[test]
+fn stdlib_audit_map_callbacks_visit_an_entry_snapshot() {
+    strict_run(
+        r#"
+export let mapDirect(xs: Map<string, number>, callback: (number, string) -> number) = {
+    Map.mapValues(xs, callback)
+}
+export let mapPipe(xs: Map<string, number>, callback: (number, string) -> number) = {
+    xs |> Map.mapValues(callback)
+}
+export let filterDirect(xs: Map<string, number>, callback: (number, string) -> boolean) = {
+    Map.filter(xs, callback)
+}
+export let filterPipe(xs: Map<string, number>, callback: (number, string) -> boolean) = {
+    xs |> Map.filter(callback)
+}
+"#,
+        r#"
+for (const map of [mapDirect, mapPipe]) {
+    const xs = new Map([["a", 1], ["b", 2], ["c", 3]]);
+    const visited: [string, number][] = [];
+    const result = map(xs, (value, key) => {
+        visited.push([key, value]);
+        if (visited.length === 1) {
+            xs.set("inserted", 99);
+            xs.delete("b");
+            xs.set("c", 30);
+        }
+        return value * 10;
+    });
+    equal(visited, [["a", 1], ["b", 2], ["c", 3]]);
+    equal([...result], [["a", 10], ["b", 20], ["c", 30]]);
+    equal([...xs], [["a", 1], ["c", 30], ["inserted", 99]]);
+}
+for (const filter of [filterDirect, filterPipe]) {
+    const xs = new Map([["a", 1], ["b", 2], ["c", 3]]);
+    const visited: [string, number][] = [];
+    const result = filter(xs, (value, key) => {
+        visited.push([key, value]);
+        if (visited.length === 1) {
+            xs.set("inserted", 99);
+            xs.delete("b");
+            xs.set("c", 30);
+        }
+        return value > 1;
+    });
+    equal(visited, [["a", 1], ["b", 2], ["c", 3]]);
+    equal([...result], [["b", 2], ["c", 3]]);
+    equal([...xs], [["a", 1], ["c", 30], ["inserted", 99]]);
+}
+"#,
+    );
+}
