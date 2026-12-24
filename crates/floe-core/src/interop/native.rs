@@ -592,20 +592,41 @@ impl Snapshot<'_> {
             .collect()
     }
 
+    fn parameter_modifiers(&self, symbol: &Value) -> Result<Option<(bool, bool)>, String> {
+        let Some(handle) = symbol["valueDeclaration"]
+            .as_str()
+            .or_else(|| symbol["declarations"].as_array()?.first()?.as_str())
+        else {
+            return Ok(None);
+        };
+        let handle = Self::request_handle(handle)?;
+        let data = self
+            .session
+            .snapshot_data(self.id)
+            .map_err(|e| e.to_string())?;
+        let program = data
+            .get_program(tsrs_project::Handle(self.project))
+            .map_err(|e| e.to_string())?;
+        let node = self
+            .session
+            .resolve_node_handle(program, &handle)
+            .map_err(|e| e.to_string())?;
+        if node.kind() != tsrs_ast::Kind::Parameter {
+            return Ok(None);
+        }
+        let parameter = node.as_parameter_declaration();
+        Ok(Some((
+            parameter.question_token().is_some() || parameter.initializer().is_some(),
+            parameter.dot_dot_dot_token().is_some(),
+        )))
+    }
+
     /// Leave the result in this snapshot until the caller selects what crosses the boundary.
     pub(crate) fn call_signature(
         &self,
         end: usize,
         args: &[crate::parser::ast::Arg],
     ) -> Result<(Vec<crate::interop::FunctionParam>, ForeignType<'_>), String> {
-        // Response handles include the syntax kind and path; requests use only
-        // the node table index and snapshot-local source ID (tsrs_api_codec).
-        fn request_handle(response: &str) -> Result<String, String> {
-            let mut fields = response.splitn(4, '.');
-            let index = fields.next().ok_or("missing node index")?;
-            let file = fields.nth(1).ok_or("missing source ID")?;
-            Ok(format!("{index}.{file}"))
-        }
         let data = self
             .session
             .snapshot_data(self.id)
@@ -634,7 +655,7 @@ impl Snapshot<'_> {
             .map_err(|e| e.to_string())?;
         let signature = self.query(
             "getResolvedSignature",
-            json!({"location":request_handle(&location)?}),
+            json!({"location":Self::request_handle(&location)?}),
         )?;
         let mut params = Vec::new();
         let symbols = self.query(
@@ -644,30 +665,14 @@ impl Snapshot<'_> {
         // TSRS checked arity. Unsupplied options may refer to a library's entire type graph.
         for (symbol, arg) in symbols.as_array().into_iter().flatten().zip(args) {
             let formal = self.symbol_type(&symbol["reference"])?;
-            let declaration = symbol["valueDeclaration"]
-                .as_str()
-                .or_else(|| symbol["declarations"].as_array()?.first()?.as_str());
-            let node = declaration
-                .map(|h| {
-                    self.session
-                        .resolve_node_handle(program, &request_handle(h)?)
-                        .map_err(|e| e.to_string())
-                })
-                .transpose()?
-                .filter(|n| n.kind() == tsrs_ast::Kind::Parameter);
-            let mut optional = node.is_some_and(|n| {
-                n.as_parameter_declaration().question_token().is_some()
-                    || n.as_parameter_declaration().initializer().is_some()
-            });
+            let (mut optional, rest) = self.parameter_modifiers(symbol)?.unwrap_or_default();
             let mut ty = formal.project_input(arg, &mut optional).map_err(|error| {
                 format!(
                     "parameter `{}`: {error}",
                     symbol["name"].as_str().unwrap_or("?")
                 )
             })?;
-            if node.is_some_and(|n| n.as_parameter_declaration().dot_dot_dot_token().is_some())
-                && let crate::interop::TsType::Array(inner) = ty
-            {
+            if rest && let crate::interop::TsType::Array(inner) = ty {
                 ty = crate::interop::TsType::Rest(inner);
             }
             params.push(crate::interop::FunctionParam { optional, ty });
@@ -677,6 +682,15 @@ impl Snapshot<'_> {
             json!({"objectId":signature["id"]}),
         )?;
         Ok((params, self.foreign(&returned)?))
+    }
+
+    // Response handles include the syntax kind and path; requests use only
+    // the node table index and snapshot-local source ID (tsrs_api_codec).
+    fn request_handle(response: &str) -> Result<String, String> {
+        let mut fields = response.splitn(4, '.');
+        let index = fields.next().ok_or("missing node index")?;
+        let file = fields.nth(1).ok_or("missing source ID")?;
+        Ok(format!("{index}.{file}"))
     }
 
     pub fn type_at(&self, byte: usize) -> Result<ForeignType<'_>, String> {
