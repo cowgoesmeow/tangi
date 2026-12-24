@@ -74,7 +74,7 @@ Preview is not a consumer-test substitute: run the same consumer tests before re
 ## Core Syntax
 
 ```floe
-// Named functions use let with -> return type.
+// Named functions use let. The -> return type is optional, even on exports.
 // Match arms use ->. Every other type-position arrow uses ->.
 let add(a: number, b: number) -> number = {
     a + b
@@ -1387,7 +1387,7 @@ Mappings do not bypass runtime checks. Shared declarations must agree across tar
 ## Key Rules
 
 1. **No semicolons** in Floe source
-2. **Exported functions must have explicit return types** with `->`
+2. **Return types can be inferred**, including on exports. Use `->` to fix a public result type. Each generic call infers its own type arguments; repeated occurrences of a type parameter must agree. Imported signatures retain the producer's type bindings.
 3. **match is exhaustive** — all variants must be handled
 4. **`?` only works** inside functions returning `Result` or `Option`; **`|> await` requires** return type `Promise<T>` (or `async let`)
 5. **`==` is structural equality** — only between same types. `null` and `undefined` both mean `None` for Option, not for Settable.

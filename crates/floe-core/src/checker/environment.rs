@@ -31,6 +31,7 @@ pub(crate) struct TypeEnv {
 
 #[derive(Debug, Clone)]
 pub(crate) struct TypeInfo {
+    pub(crate) exported: bool,
     #[allow(dead_code)]
     pub(crate) def: TypeDef,
     pub(crate) opaque: bool,
