@@ -30,14 +30,29 @@ fn check(root: &std::path::Path, source: &str) -> floe_core::analyse::AnalysedMo
 #[test]
 fn contextual_callback_returns_preserve_discriminants() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("sdk.d.ts"), "export function choose<T extends {kind: 'ready' | 'failed'}>(build: () => T): T;\nexport function select(build: () => {kind: 'ready'}): number;\nexport function select(build: () => {kind: 'failed'}): string;\nexport function expectReady(value: {kind: 'ready'}): number;\nexport function expectFailed(value: {kind: 'failed'}): number;").unwrap();
+    fs::write(
+        dir.path().join("sdk.d.ts"),
+        "export function choose<T extends {kind: 'ready' | 'failed'}>(build: () => T): T;
+         export function select(build: () => {kind: 'ready'}): number;
+         export function select(build: () => {kind: 'failed'}): string;
+         export function expectReady(value: {kind: 'ready'}): boolean;
+         export function expectFailed(value: {kind: 'failed'}): boolean;",
+    )
+    .unwrap();
     let source = r#"import trusted { choose, select, expectReady } from "./sdk"
 let inferred() = { expectReady(choose(() -> { kind: "ready" })) }
 let selected() = { select(() -> { kind: "ready" }) }
 "#;
-    let result = resolve(dir.path(), source);
-    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
-    assert!(result.calls.values().any(|ty| matches!(ty, TsType::Function { return_type, .. } if **return_type == TsType::Primitive("number".into()))), "{:?}", result.calls);
+    for (kind, expected) in [("ready", "number"), ("failed", "string")] {
+        let variant = source.replace(
+            "select(() -> { kind: \"ready\"",
+            &format!("select(() -> {{ kind: \"{kind}\""),
+        );
+        let result = resolve(dir.path(), &variant);
+        assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+        // Only select returns a primitive other than boolean.
+        assert!(result.calls.values().any(|ty| matches!(ty, TsType::Function { return_type, .. } if **return_type == TsType::Primitive(expected.into()))), "{:?}", result.calls);
+    }
     // The exact discriminator is required by expectReady: a widened `string`
     // or the whole constraint union would fail TypeScript assignability.
     let bad = source.replace("kind: \"ready\"", "kind: \"other\"");
