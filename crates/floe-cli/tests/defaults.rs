@@ -270,6 +270,104 @@ fn standalone_implicit_empty_input_remains_an_error() {
 }
 
 #[test]
+fn standalone_cache_binds_module_records_to_their_outputs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "src/main.fl", SOURCE);
+    let args = ["build", "src", "--emit", "js", "--out-dir", "dist"];
+    success(root, &args);
+    let stamp = fs::read_dir(root.join(".floe/cache"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("standalone-")
+        })
+        .unwrap();
+    let before = fs::read(&stamp).unwrap();
+    let javascript = fs::read(root.join("dist/main.js")).unwrap();
+    let map = fs::read(root.join("dist/main.js.map")).unwrap();
+    put(root, "src/main.fl", &SOURCE.replace('1', "42"));
+    success(root, &args);
+    let mut mixed = fs::read(&stamp).unwrap();
+    assert_eq!(&mixed[..8], &before[..8]);
+    mixed[16..].copy_from_slice(&before[16..]);
+    fs::write(stamp, mixed).unwrap();
+    put(root, "src/main.fl", SOURCE);
+    success(root, &args);
+    assert_eq!(fs::read(root.join("dist/main.js")).unwrap(), javascript);
+    assert_eq!(fs::read(root.join("dist/main.js.map")).unwrap(), map);
+}
+
+#[test]
+fn standalone_cache_rechecks_new_competing_directory_indexes() {
+    #[cfg(unix)]
+    let cases = ["file", "file-symlink", "directory-symlink"];
+    #[cfg(not(unix))]
+    let cases = ["file"];
+    for case in cases {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let external = tempfile::tempdir().unwrap();
+        put(root, "package.json", "{}");
+        put(root, "src/api.fl", SOURCE);
+        put(
+            root,
+            "src/main.fl",
+            "import { value } from \"./api\"\nexport let answer() -> number = { value() }\n",
+        );
+        #[cfg(unix)]
+        if case == "directory-symlink" {
+            std::os::unix::fs::symlink(external.path(), root.join("src/api")).unwrap();
+        }
+        if case != "directory-symlink" {
+            fs::create_dir(root.join("src/api")).unwrap();
+        }
+        #[cfg(unix)]
+        if case == "file-symlink" {
+            std::os::unix::fs::symlink(
+                external.path().join("peer.ts"),
+                root.join("src/api/index.ts"),
+            )
+            .unwrap();
+        }
+        let args = ["build", "--emit", "js", "--out-dir", "dist"];
+        success(root, &args);
+        let warm = success(
+            root,
+            &[
+                "build",
+                "--emit",
+                "js",
+                "--out-dir",
+                "dist",
+                "--timings=json",
+            ],
+        );
+        let timings: serde_json::Value = serde_json::from_slice(&warm.stderr).unwrap();
+        assert_eq!(timings["phases_ms"]["emit"], 0.0, "{case}");
+        let javascript = fs::read(root.join("dist/main.js")).unwrap();
+        let peer = "export function value(): number { return 42; }\n";
+        match case {
+            "file" => put(root, "src/api/index.ts", peer),
+            "directory-symlink" => put(external.path(), "index.ts", peer),
+            #[cfg(unix)]
+            "file-symlink" => put(external.path(), "peer.ts", peer),
+            _ => unreachable!(),
+        }
+        let incremental = run(root, &args);
+        assert!(!incremental.status.success(), "{case}: {incremental:?}");
+        assert_eq!(fs::read(root.join("dist/main.js")).unwrap(), javascript);
+        fs::remove_dir_all(root.join(".floe/cache")).unwrap();
+        let clean = run(root, &args);
+        assert!(!clean.status.success(), "{case}: {clean:?}");
+        assert_eq!(incremental.stderr, clean.stderr, "{case}");
+    }
+}
+
+#[test]
 fn repeated_ts_build_rechecks_directory_declaration_shadowing() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

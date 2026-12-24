@@ -327,6 +327,29 @@ impl Standalone {
         slot.hash(&mut key);
         for module in modules {
             module.path.hash(&mut key);
+            // A sibling implementation can compete with directory-index
+            // resolution even when the directory already existed at build time.
+            // Probe only selected module stems, not unrelated child trees.
+            let directory = module.path.with_extension("");
+            match fs::symlink_metadata(&directory) {
+                Ok(metadata) if metadata.is_dir() || metadata.is_symlink() => {
+                    for index in [
+                        "index.fl",
+                        "index.ts",
+                        "index.tsx",
+                        "index.js",
+                        "index.mjs",
+                        "index.cjs",
+                    ] {
+                        directory.join(index).is_file().hash(&mut key);
+                    }
+                }
+                Ok(_) => false.hash(&mut key),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    false.hash(&mut key);
+                }
+                Err(_) => return None,
+            }
         }
         for dir in directories {
             fingerprint_directory(&project.root, dir, &mut key)?;
@@ -360,7 +383,11 @@ impl Standalone {
                         )
                     )
                 {
-                    candidates.push((name, kind.is_dir(), kind.is_symlink()));
+                    let target = kind.is_symlink().then(|| {
+                        let path = entry.path();
+                        (path.is_file(), path.is_dir(), path.canonicalize().ok())
+                    });
+                    candidates.push((name, kind.is_dir(), target));
                 }
             }
             candidates.sort();
@@ -416,7 +443,7 @@ impl Standalone {
             };
             artifacts.insert(relative.clone(), code);
         }
-        if hash(&artifacts) != number(&bytes[8..16]) {
+        if hash((&bytes[..8], &bytes[16..], hash(&artifacts))) != number(&bytes[8..16]) {
             return;
         }
         self.artifacts = Some(artifacts);
@@ -517,12 +544,14 @@ impl Standalone {
         }
         let mut bytes = Vec::with_capacity(16 + self.modules.len() * 17);
         bytes.extend(self.context.to_le_bytes());
-        bytes.extend(self.output_hash.to_le_bytes());
+        bytes.extend([0; 8]);
         for module in self.modules {
             bytes.extend(module.hash.to_le_bytes());
             bytes.push(u8::from(module.signature.is_some()));
             bytes.extend(module.signature.unwrap_or_default().to_le_bytes());
         }
+        let digest = hash((&bytes[..8], &bytes[16..], self.output_hash));
+        bytes[8..16].copy_from_slice(&digest.to_le_bytes());
         if publish::inspect(&self.path).is_err()
             || fs::metadata(&self.path).is_ok_and(|metadata| metadata.len() == bytes.len() as u64)
                 && fs::read(&self.path).ok().as_deref() == Some(&bytes)
