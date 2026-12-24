@@ -44,7 +44,7 @@ const _reduced = [1, 2, 3].reduce(0, (acc, n) => acc + n);
 
 const _len = [1, 2, 3].length;
 
-const _zipped = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[1, 2], ["a", "b"]], ($arg0, $arg1) => ($arg0.map((_v, _i) => [_v, $arg1[_i]] as const)));
+const _zipped = (<T extends unknown[], R>(v: [...T], k: (...xs: T) => R) => k(...v))([[1, 2], ["a", "b"]], ($arg0, $arg1) => ((() => { const $array = $arg0; const $other = $arg1; const $count = Math.min($array.length, $other.length); const $pairs = []; for (let $index = 0; $index < $count; $index++) $pairs.push([$array[$index], $other[$index]] as const); return $pairs; })()));
 
 const _opt_mapped = 42 != null ? ((n) => n * 2)(42) : undefined;
 
@@ -176,7 +176,7 @@ const _set_arr = [..._set];
 
 const _set_added = new Set([..._set, 4]);
 
-const _set_removed = new Set([..._set].filter(x => x !== 2));
+const _set_removed = (() => { const $set = new Set(_set); $set.delete(2); return $set; })();
 
 const _set_has = _set.has(1);
 

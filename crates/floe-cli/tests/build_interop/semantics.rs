@@ -1,6 +1,31 @@
 use super::{RECORDER, compile, fixture, rejected, run_checked};
 
 #[test]
+fn language_reference_preserves_guard_order_and_failure_across_modules() {
+    let reference =
+        include_str!("../../../../docs/site/src/content/docs/docs/reference/semantics.md");
+    let mut examples = reference
+        .split("```floe\n")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0);
+    let dir = fixture(&[
+        ("reading.fl", examples.next().unwrap()),
+        ("main.fl", examples.next().unwrap()),
+    ]);
+    let root = dir.path();
+    compile(root, "reading.fl");
+    compile(root, "main.fl");
+    let result = run_checked(
+        root,
+        r#"import { report, missing } from "./main";
+const absent: ReturnType<typeof report> = missing();
+const show = (r: typeof absent): number | string => r.ok ? r.value : r.error;
+console.log(JSON.stringify([report(3, -1), report(1, -1), absent].map(show)));"#,
+    );
+    assert_eq!(result.trim(), r#"[4,"nonpositive","missing"]"#);
+}
+
+#[test]
 fn relative_typescript_values_are_direct_and_validate_explicitly() {
     let dir = fixture(&[
         (

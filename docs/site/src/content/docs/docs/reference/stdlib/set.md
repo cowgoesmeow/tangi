@@ -4,7 +4,10 @@ sidebar:
   order: 8
 ---
 
-Immutable unique collection operations. All functions return new sets -- they never mutate the original.
+Immutable unique collection operations. Operations that produce sets return new sets; inputs are never mutated. `Set<T>` can be used in annotations without a TypeScript import.
+Omitting the parameter (`Set`) means `Set<unknown>`; write an explicit element type when it is known.
+
+Data comes first: `Set.diff(a, b)` is equivalent to `a |> Set.diff(b)`.
 
 ## Functions
 
@@ -21,6 +24,8 @@ Immutable unique collection operations. All functions return new sets -- they ne
 | `Set.union` | `(Set<T>, Set<T>) -> Set<T>` | Union of two sets |
 | `Set.intersect` | `(Set<T>, Set<T>) -> Set<T>` | Intersection of two sets |
 | `Set.diff` | `(Set<T>, Set<T>) -> Set<T>` | Difference (elements in first but not second) |
+| `Set.map` | `(Set<T>, (T) -> U) -> Set<U>` | Transform elements, deduplicating results in first-occurrence order |
+| `Set.filter` | `(Set<T>, (T) -> boolean) -> Set<T>` | Keep elements matching the predicate |
 
 ## Examples
 
@@ -46,4 +51,17 @@ let onlyA = Set.diff(teamA, teamB)           // {"alice"}
 
 // Convert back to array
 let tagList = tags |> Set.toArray
+```
+
+## Audit and compatibility decisions
+
+The audit retains `size`, `has`, `intersect` and `diff`; no `length`, `contains`, `intersection` or `difference` aliases are added. `diff` is directional: elements of the first set absent from the second. Mapping may reduce the size when several inputs produce the same result.
+
+Membership, removal, deduplication and set algebra use JavaScript Set equality: objects compare by identity, NaN equals NaN, and positive/negative zero are the same element. `remove` now also removes NaN correctly. New sets preserve iteration order; map results keep the first occurrence of each output.
+
+```floe
+let categories = Set.fromArray([1, 2, 3])
+  |> Set.map((n) -> if n > 1 { "many" } else { "one" })
+  |> Set.toArray // ["one", "many"]
+let high = Set.fromArray([1, 2, 3]) |> Set.filter((n) -> n > 1)
 ```

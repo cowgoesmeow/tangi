@@ -329,6 +329,31 @@ impl Checker {
                     .unwrap_or(Type::Unknown);
                 Type::Array(Arc::new(inner))
             }
+            type_layout::TYPE_MAP => {
+                self.check_type_arg_arity(name, 2, type_args.len(), span);
+                let key = type_args
+                    .first()
+                    .map(|t| self.resolve_type(t))
+                    .unwrap_or(Type::Unknown);
+                let value = type_args
+                    .get(1)
+                    .map(|t| self.resolve_type(t))
+                    .unwrap_or(Type::Unknown);
+                Type::Map {
+                    key: Arc::new(key),
+                    value: Arc::new(value),
+                }
+            }
+            type_layout::TYPE_SET => {
+                self.check_type_arg_arity(name, 1, type_args.len(), span);
+                let element = type_args
+                    .first()
+                    .map(|t| self.resolve_type(t))
+                    .unwrap_or(Type::Unknown);
+                Type::Set {
+                    element: Arc::new(element),
+                }
+            }
             type_layout::TYPE_PROMISE => {
                 self.check_type_arg_arity(name, 1, type_args.len(), span);
                 let inner = type_args
@@ -388,7 +413,10 @@ impl Checker {
                 } else if let Some(info) = self.env.lookup_type(name)
                     // Capture nested structural fields while specializing in the
                     // declaration's scope, before a consumer can shadow their names.
-                    && (!info.type_params.is_empty() || !self.expanding_types.is_empty())
+                    && (!info.type_params.is_empty()
+                        || (!self.nominal_import_types.contains(name)
+                            && (!self.expanding_types.is_empty()
+                                || self.shadowed_import_types.contains(name))))
                     && !info.opaque
                     && !self.registering_types
                     && !self.expanding_types.iter().any(|active| active == name)

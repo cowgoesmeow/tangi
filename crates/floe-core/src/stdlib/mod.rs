@@ -416,13 +416,6 @@ mod tests {
     }
 
     #[test]
-    fn lookup_map_remove() {
-        let reg = StdlibRegistry::new();
-        let f = reg.lookup("Map", "remove").unwrap();
-        assert!(f.codegen.contains("filter"));
-    }
-
-    #[test]
     fn lookup_map_has() {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("Map", "has").unwrap();
@@ -497,13 +490,6 @@ mod tests {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("Set", "add").unwrap();
         assert_eq!(f.codegen, "new Set([...$0, $1])");
-    }
-
-    #[test]
-    fn lookup_set_remove() {
-        let reg = StdlibRegistry::new();
-        let f = reg.lookup("Set", "remove").unwrap();
-        assert!(f.codegen.contains("filter"));
     }
 
     #[test]

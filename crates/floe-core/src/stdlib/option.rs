@@ -9,6 +9,7 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
         stdlib_fn!("Option", "map", [option_of(t.clone()), fun(vec![t.clone()], u.clone())], option_of(u.clone()), "$0 != null ? ($1)($0) : undefined"),
         stdlib_fn!("Option", "flatMap", [option_of(t.clone()), fun(vec![t.clone()], option_of(u.clone()))], option_of(u.clone()), "$0 != null ? ($1)($0) : undefined"),
         stdlib_fn!("Option", "unwrapOr", [option_of(t.clone()), t.clone()], t.clone(), "$0 != null ? $0 : $1"),
+        stdlib_fn!("Option", "unwrapOrElse", [option_of(t.clone()), fun(vec![], t.clone())], t.clone(), "(($0) != null ? ($0) : ($1)())"),
         stdlib_fn!("Option", "isSome", [option_of(t.clone())], Type::Bool, "$0 != null"),
         stdlib_fn!("Option", "isNone", [option_of(t.clone())], Type::Bool, "$0 == null"),
         stdlib_fn!("Option", "toResult", [option_of(t.clone()), u.clone()], result_of(t.clone(), u.clone()), "$0 != null ? { ok: true as const, value: $0 } : { ok: false as const, error: $1 }"),

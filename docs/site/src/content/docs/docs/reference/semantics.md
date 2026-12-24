@@ -1,0 +1,70 @@
+---
+title: Language semantics
+---
+
+This reference specifies the observable behavior of the core language in 0.12. [Syntax](/docs/reference/syntax/) describes the forms a program can use. The two examples below form one program: save them as `reading.fl` and `main.fl` in the same directory.
+
+## Inference and generic parameters
+
+A binding without a type annotation takes its type from its initializer. The last expression of a block supplies its value. This applies to exported functions too: changing a body can change its inferred public return type. An explicit annotation checks the body against a declared result and exposes that type to callers, even if the body constructs only one variant.
+
+```floe
+export type Reading = Missing | Measured(number)
+
+type Box<T> = { value: T }
+
+let unpack<T>(box: Box<T>) -> T = { box.value }
+
+export let measure(value: number) -> Reading = {
+    Measured(unpack(Box { value }))
+}
+
+export let absent: Reading = Missing
+
+export let positive(reading: Reading) -> Result<number, string> = {
+    match reading {
+        Measured(n) when n > 0 -> Ok(n),
+        Measured(_) -> Err("nonpositive"),
+        Missing -> Err("missing"),
+    }
+}
+```
+
+A type parameter stands for one type throughout its declaration. The body of `unpack` must work for every permitted `T`; returning `0` instead of `box.value` would fail. Each call chooses its own substitution. Here the supplied field fixes `Box`'s `T` to `number`, so `unpack` returns a number. For a record with multiple occurrences of `T`, explicit fields and fields supplied by a spread must agree. An explicit field takes precedence over the same field in the spread.
+
+## Selection and coverage
+
+`match` evaluates its subject once and tries arms in source order. A successful pattern binds names for that arm's guard and body. A false guard resumes the search; only the selected body runs. The first arm above cannot cover every `Measured` value because its guard can fail. Removing the second arm makes the match non-exhaustive. `_` ignores a value; it binds no name. Positional and named variant patterns must follow their declaration's shape.
+
+An `if` expression requires a boolean condition. An `else if` tests its condition only when all preceding conditions failed. The final `else` supplies the remaining case. As with `match`, the selected branch supplies the value and each branch must satisfy the expected result type.
+
+## Calls, pipes and propagation
+
+```floe
+import { absent, measure, positive } from "./reading"
+
+type Sample = { value: number, offset: number }
+
+let adjust(value: number, offset: number) -> number = { value + offset }
+
+export let report(value: number, offset: number) -> Result<number, string> = {
+    let sample = Sample { value, offset }
+    let valid = sample |> adjust(_.value, _.offset) |> measure |> positive?
+
+    Ok(valid * 2)
+}
+
+export let missing() = { positive(absent) }
+```
+
+1. Evaluate the pipe input once. With no explicit slot, insert it as the first argument: `x |> f(y)` means `f(x, y)`. In a stage with slots, substitute the input for `_` and project its fields for `_.field`; do not insert an extra argument. `.field` instead denotes an accessor callback. Nested pipes and closures have their own placeholder scope.
+2. Evaluate stage arguments in source order after the input. Here `adjust` receives the two fields, then `measure` receives the sum and `positive` receives the reading. [Named arguments](/docs/guide/functions/) select parameters, not evaluation order within a pipe.
+3. Outside `collect`, `?` unwraps `Ok` or `Some`. On `Err` or `None` it exits the enclosing function with the failure instead of evaluating later expressions. The return context must support the corresponding failure. `?` does not catch JavaScript exceptions. A [collect block](/docs/guide/error-handling/) instead accumulates independent failures.
+
+`report(3, -1)` yields `Ok(4)`. `report(1, -1)` yields `Err("nonpositive")` without doubling the value. `missing()` yields `Err("missing")`.
+
+## Modules and trust
+
+A file defines a module. Only exported names are available to importers. `Box` and `unpack` stay private, while `missing` publishes its inferred result. An import alias changes the local binding, not the originating declaration. Names used in an imported signature resolve in the producer's scope. A re-export forwards a binding without introducing a local one. `export default` selects one bound name, not an arbitrary expression.
+
+Relative TypeScript calls are direct by default. Calls through untrusted package imports wrap failures in `Result`; `import trusted` opts into direct calls without disabling type checking. Trust does not validate runtime data. Use a typed adapter or explicit validation at an external boundary. A shared module checked in multiple configured environments must expose compatible public types in each, even if its internal values differ.

@@ -513,6 +513,7 @@ pub fn project_inputs(dir: &Path) -> Vec<PathBuf> {
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ImportTypeScope {
     pub type_decls: Vec<TypeDecl>,
+    pub type_origins: HashMap<String, PathBuf>,
     pub foreign_type_names: Vec<String>,
 }
 
@@ -526,7 +527,7 @@ pub struct ResolvedImports {
     /// Exported function declarations: name -> FunctionDecl
     pub function_decls: Vec<FunctionDecl>,
     #[serde(default)]
-    pub function_type_scopes: HashMap<String, PathBuf>,
+    pub value_type_scopes: HashMap<String, PathBuf>,
     #[serde(default)]
     pub type_scopes: HashMap<PathBuf, ImportTypeScope>,
     /// Exported for-block declarations
@@ -534,8 +535,9 @@ pub struct ResolvedImports {
     /// Trait coherence sees the entire graph, but a bare import can only
     /// emit methods actually exported by its immediate target.
     pub(crate) inherited_impls: Vec<ForBlock>,
-    /// Exported const names (we just need to know they exist, typed as Unknown)
+    /// Keep source order for bare imports. Only explicitly typed values have signatures.
     pub const_names: Vec<String>,
+    pub const_annotations: HashMap<String, TypeExpr>,
     /// Exported trait declarations
     pub trait_decls: Vec<TraitDecl>,
     /// npm type names referenced in exported signatures (transitively needed)
@@ -953,18 +955,25 @@ fn resolve_from_source<'a>(
             continue;
         };
         for spec in &decl.specifiers {
+            let name = spec.alias.as_ref().unwrap_or(&spec.name);
             if let Some(func) = module.function_decls.iter().find(|f| f.name == spec.name) {
                 let mut exported = func.clone();
                 if let Some(alias) = &spec.alias {
                     exported.name.clone_from(alias);
                 }
                 imports.function_decls.push(exported);
-                if let Some(scope) = module.function_type_scopes.get(&spec.name) {
-                    imports.function_type_scopes.insert(
-                        spec.alias.as_ref().unwrap_or(&spec.name).clone(),
-                        scope.clone(),
-                    );
+            } else if module.const_names.contains(&spec.name) {
+                imports.const_names.push(name.clone());
+                if let Some(annotation) = module.const_annotations.get(&spec.name) {
+                    imports
+                        .const_annotations
+                        .insert(name.clone(), annotation.clone());
                 }
+            }
+            if let Some(scope) = module.value_type_scopes.get(&spec.name) {
+                imports
+                    .value_type_scopes
+                    .insert(name.clone(), scope.clone());
             }
         }
     }
@@ -972,10 +981,13 @@ fn resolve_from_source<'a>(
     // Transitive declarations are needed to expand records, but do not
     // introduce bindings into this module's exported signatures.
     let mut native_names = HashSet::new();
+    let mut type_origins = HashMap::new();
+    let mut type_sources = HashMap::new();
     for item in &program.items {
         match &item.kind {
             ItemKind::TypeDecl(decl) => {
                 native_names.insert(&decl.name);
+                type_origins.insert(decl.name.clone(), resolved_path.to_owned());
             }
             ItemKind::Import(decl) => {
                 let Some(module) = transitive.get(&decl.source) else {
@@ -986,9 +998,16 @@ fn resolve_from_source<'a>(
                     // existing opaque fallback for renamed imports rather
                     // than creating a second nominal type under the alias.
                     if spec.alias.is_none()
-                        && module.type_decls.iter().any(|ty| ty.name == spec.name)
+                        && module
+                            .type_decls
+                            .iter()
+                            .any(|ty| ty.exported && ty.name == spec.name)
                     {
                         native_names.insert(&spec.name);
+                        if let Some((origin, _)) = module.origins.get(&spec.name) {
+                            type_origins.insert(spec.name.clone(), origin.clone());
+                            type_sources.insert(&spec.name, &decl.source);
+                        }
                     }
                 }
             }
@@ -997,6 +1016,8 @@ fn resolve_from_source<'a>(
     }
 
     // Merge in source order. The same source can occur in multiple imports.
+    let mut bound_types = Vec::new();
+    let mut bound_origins = Vec::new();
     for item in &program.items {
         let source = match &item.kind {
             ItemKind::Import(decl) => &decl.source,
@@ -1006,8 +1027,19 @@ fn resolve_from_source<'a>(
         let Some(mut resolved) = transitive.remove(source) else {
             continue;
         };
+        // Keep the actual type binding ahead of incidental dependencies,
+        // even when an unrelated imported value also uses this type name.
+        for decl in resolved.type_decls {
+            if decl.exported && type_sources.get(&decl.name) == Some(&source) {
+                if let Some(entry) = resolved.origins.remove_entry(&decl.name) {
+                    bound_origins.push(entry);
+                }
+                bound_types.push(decl);
+            } else {
+                imports.type_decls.push(decl);
+            }
+        }
         imports.origins.extend(resolved.origins);
-        imports.type_decls.append(&mut resolved.type_decls);
         imports.type_scopes.extend(resolved.type_scopes);
         imports
             .inherited_impls
@@ -1020,6 +1052,8 @@ fn resolve_from_source<'a>(
         );
         imports.trait_decls.append(&mut resolved.trait_decls);
     }
+    imports.origins.extend(bound_origins);
+    imports.type_decls.extend(bound_types);
 
     // Collect ALL type decls (exported and non-exported) to build a type map
     // for resolving spreads within this file's scope.
@@ -1072,7 +1106,12 @@ fn resolve_from_source<'a>(
                 collect_fn_type_names(func, &mut referenced_types);
             }
             ItemKind::TypeDecl(decl) if decl.exported => {
-                collect_type_decl_type_names(decl, &mut referenced_types);
+                // Follow the fields importers receive, not a private spread
+                // target that has already been flattened out of the export.
+                collect_type_decl_type_names(
+                    flattened_map.get(&decl.name).unwrap_or(decl),
+                    &mut referenced_types,
+                );
             }
             _ => {}
         }
@@ -1116,6 +1155,12 @@ fn resolve_from_source<'a>(
             ItemKind::Const(decl) if decl.exported => {
                 if let ConstBinding::Name(name) = &decl.binding {
                     imports.const_names.push(name.clone());
+                    if let Some(annotation) = &decl.type_ann {
+                        collect_type_names(annotation, &mut referenced_types);
+                        imports
+                            .const_annotations
+                            .insert(name.clone(), annotation.clone());
+                    }
                 }
             }
             _ => {}
@@ -1171,22 +1216,29 @@ fn resolve_from_source<'a>(
         }
     }
 
-    let mut has_local_functions = false;
+    let mut has_local_signatures = false;
     for item in &program.items {
-        if let ItemKind::Function(func) = &item.kind
-            && func.exported
-        {
-            imports
-                .function_type_scopes
-                .insert(func.name.clone(), resolved_path.to_owned());
-            has_local_functions = true;
-        }
+        let name = match &item.kind {
+            ItemKind::Function(func) if func.exported => &func.name,
+            ItemKind::Const(decl) if decl.exported && decl.type_ann.is_some() => {
+                let ConstBinding::Name(name) = &decl.binding else {
+                    continue;
+                };
+                name
+            }
+            _ => continue,
+        };
+        imports
+            .value_type_scopes
+            .insert(name.clone(), resolved_path.to_owned());
+        has_local_signatures = true;
     }
-    if has_local_functions {
+    if has_local_signatures {
         imports.type_scopes.insert(
             resolved_path.to_owned(),
             ImportTypeScope {
                 type_decls: imports.type_decls.clone(),
+                type_origins,
                 foreign_type_names: imports.foreign_type_names.clone(),
             },
         );
@@ -1428,13 +1480,19 @@ fn resolve_path_if(
     None
 }
 
-/// Collect type names from a function's parameter and return type annotations.
-fn collect_type_decl_type_names(decl: &TypeDecl, names: &mut HashSet<String>) {
+/// Direct type dependencies, including private names needed for hydration.
+pub(crate) fn collect_type_decl_type_names(decl: &TypeDecl, names: &mut HashSet<String>) {
     match &decl.def {
         TypeDef::Record(fields) => {
             for entry in fields {
-                if let RecordEntry::Field(field) = entry {
-                    collect_type_names(&field.type_ann, names);
+                match entry {
+                    RecordEntry::Field(field) => collect_type_names(&field.type_ann, names),
+                    RecordEntry::Spread(spread) => {
+                        names.insert(spread.type_name.clone());
+                        if let Some(ty) = &spread.type_expr {
+                            collect_type_names(ty, names);
+                        }
+                    }
                 }
             }
         }

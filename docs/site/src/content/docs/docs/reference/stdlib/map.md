@@ -4,7 +4,10 @@ sidebar:
   order: 7
 ---
 
-Immutable key-value map operations. All functions return new maps -- they never mutate the original.
+Immutable key-value map operations. Operations that produce maps return new maps; inputs are never mutated. `Map<K, V>` can be used in annotations without a TypeScript import.
+Omitting the parameters (`Map`) means `Map<unknown, unknown>`; write explicit key/value types when those types are known.
+
+Data comes first: `Map.set(config, key, value)` is equivalent to `config |> Map.set(key, value)`.
 
 ## Functions
 
@@ -22,6 +25,8 @@ Immutable key-value map operations. All functions return new maps -- they never 
 | `Map.size` | `(Map<K, V>) -> number` | Number of entries |
 | `Map.isEmpty` | `(Map<K, V>) -> boolean` | True if map has no entries |
 | `Map.merge` | `(Map<K, V>, Map<K, V>) -> Map<K, V>` | Merge two maps (second wins on conflict) |
+| `Map.mapValues` | `(Map<K, V>, (V, K) -> U) -> Map<K, U>` | Transform values, preserving keys and insertion order |
+| `Map.filter` | `(Map<K, V>, (V, K) -> boolean) -> Map<K, V>` | Keep entries matching the value/key predicate |
 
 ## Examples
 
@@ -49,4 +54,20 @@ let values = config |> Map.values  // ["localhost", "8080"]
 let defaults = Map.fromArray([("port", "80"), ("host", "0.0.0.0")])
 let merged = Map.merge(defaults, config)
 // Map { "port" -> "8080", "host" -> "localhost" }
+```
+
+## Audit and compatibility decisions
+
+`size`, `has`, `set`, `remove` and `merge` keep their established names and argument order. `mapValues` names what changes; unlike mapping entry tuples, it cannot accidentally replace keys. Its callback and `filter` receive **value, then key**. Use `Map.entries` with array operations when transforming keys.
+
+Callbacks may omit unused trailing parameters: `scores |> Map.filter((score) -> score > 1)` ignores the key, and `Map.mapValues(scores, () -> 0)` ignores both inputs. This works with inline callbacks and named functions, in direct calls and pipes.
+
+`mapValues` and `filter` visit a snapshot of entries taken before the first callback. If a JavaScript callback mutates the source Map, newly inserted entries are not visited, and original entries retain their snapshotted values and order.
+
+All key operations use JavaScript Map equality: object keys compare by identity, NaN equals NaN, and positive/negative zero are the same key. `remove` now uses that same rule, including removal of NaN keys, without changing the source map. Missing-key removal returns an unchanged-content copy.
+
+```floe
+let scores = Map.fromArray([("alice", 3), ("bob", 1)])
+let labels = scores |> Map.mapValues((score, name) -> `${name}: ${score}`)
+let winners = scores |> Map.filter((score) -> score > 1)
 ```

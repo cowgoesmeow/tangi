@@ -48,6 +48,7 @@ struct FieldReads<'a> {
     receiver: Option<ExprId>,
     whole: HashSet<ExprId>,
     by_source: HashMap<ExprId, Vec<&'a Expr>>,
+    contextual_reads: Vec<&'a Expr>,
 }
 
 impl<'a> FieldReads<'a> {
@@ -105,6 +106,14 @@ impl<'a> FieldReads<'a> {
         } else if let ExprKind::Member { object, .. } = &expr.kind
             && self.method.take() != Some(expr.id)
         {
+            if let ExprKind::Identifier(name) = &object.kind
+                && self
+                    .callbacks
+                    .iter()
+                    .any(|(_, params)| params.iter().any(|p| p.name == *name))
+            {
+                self.contextual_reads.push(expr);
+            }
             let source = self.source(object);
             self.receiver = Some(object.id);
             self.by_source.entry(source).or_default().push(expr);
@@ -729,6 +738,36 @@ impl<'a> Plan<'a> {
                 }
             }
             result.calls.insert(call.callee, ts_type);
+        }
+        // Callback primitives retain their Floe type, but member selection is
+        // owned by the native contextual signature, not Floe's record rules.
+        // Attach evidence only to this receiver occurrence.
+        for member in &self.reads.contextual_reads {
+            let ExprKind::Member { object, field } = &member.kind else {
+                unreachable!()
+            };
+            let Some((range, _)) = self.regions.iter().find(|(_, span)| *span == object.span)
+            else {
+                continue;
+            };
+            let receiver = snapshot
+                .type_at(range.start)
+                .map_err(|e| (member.span, e))?;
+            let Some((selected, optional)) = receiver
+                .lookup_property(field)
+                .map_err(|e| (member.span, e))?
+            else {
+                continue;
+            };
+            let ty = self.project_result(member.id, member.span, &selected, result)?;
+            result.calls.insert(
+                object.id,
+                TsType::Object(vec![ObjectField {
+                    name: field.clone(),
+                    ty,
+                    optional,
+                }]),
+            );
         }
         Ok(())
     }

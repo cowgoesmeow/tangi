@@ -2421,6 +2421,7 @@ async fn scheduling_idle_compiler_has_no_debounce_timer() {
         project: Arc::default(),
         root: PathBuf::new(),
         cancelled: tokio::sync::watch::channel(false).0,
+        requests: Arc::default(),
     };
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
     // Poll once: an uncontended compiler must be available immediately,
@@ -2687,18 +2688,34 @@ async fn scheduling_dependency_recheck_uses_latest_overlay_and_version() {
     resume.send(()).unwrap();
     checking.await.unwrap();
     editing.await.unwrap();
-    let mut dependent_publications = 0;
-    // Both the invalidated in-flight recheck and the dependency cascade
-    // may publish, but neither may expose the old, clean result.
-    for _ in 0..3 {
-        let notification = scheduling_diagnostic(&mut wire).await;
+    // Drain every publication before a protocol barrier: the cascade may
+    // share the retry, but no publication may expose the old clean result.
+    scheduling_send(
+        &mut wire,
+        serde_json::json!({
+            "jsonrpc": "2.0", "id": 99, "method": "textDocument/documentSymbol",
+            "params": { "textDocument": { "uri": uri } }
+        }),
+    )
+    .await;
+    let mut published = HashSet::new();
+    loop {
+        let message = scheduling_message(&mut wire).await;
+        if message["id"] == 99 {
+            break;
+        }
+        if message["method"] != "textDocument/publishDiagnostics" {
+            continue;
+        }
+        let notification = &message["params"];
+        published.insert(notification["uri"].as_str().unwrap().to_owned());
         if notification["uri"] == uri.as_str() {
-            dependent_publications += 1;
             assert_eq!(notification["version"], 1);
             assert!(!notification["diagnostics"].as_array().unwrap().is_empty());
         }
     }
-    assert_eq!(dependent_publications, 2);
+    assert!(published.contains(uri.as_str()));
+    assert!(published.contains(dependency.as_str()));
     transport.abort();
 }
 
@@ -3065,5 +3082,247 @@ async fn pipe_projections_resolve_fields_from_imported_return_types() {
             .trim(),
         "name: string",
     );
+    transport.abort();
+}
+
+#[tokio::test]
+async fn stdlib_audit_completions_include_new_pipe_operations() {
+    use tower_lsp::lsp_types::{
+        CompletionParams, CompletionResponse, TextDocumentIdentifier, TextDocumentPositionParams,
+    };
+    let (server, _wire, transport) = scheduling_server().await;
+    let uri = Url::parse("untitled:stdlib-audit").unwrap();
+    for (content, label) in [
+        ("let _value = String.to", "toArray"),
+        ("let _value = String.replace", "replaceAll"),
+        ("let _value = Map.map", "mapValues"),
+        ("let _value = Set.fi", "filter"),
+        ("let _value = Option.unwrap", "unwrapOrElse"),
+        ("let _value = Result.unwrap", "unwrapOrElse"),
+        (
+            "let value = Set.fromArray([1, 2])\nlet _value = value |> ma",
+            "map",
+        ),
+    ] {
+        let content: Arc<str> = content.into();
+        let (doc, _) =
+            FloeLsp::analyse_document(&mut None, &HashMap::new(), &uri, &content, 1, || false)
+                .unwrap();
+        server.documents.write().await.insert(uri.clone(), doc);
+        let result = server
+            .handle_completion(CompletionParams {
+                text_document_position: TextDocumentPositionParams::new(
+                    TextDocumentIdentifier::new(uri.clone()),
+                    offset_to_position(&content, content.len()),
+                ),
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+                context: None,
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        let CompletionResponse::Array(items) = result else {
+            panic!("expected completion array")
+        };
+        assert!(
+            items.iter().any(|item| item.label == label),
+            "{content}: {items:?}"
+        );
+    }
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_recheck_batch_does_not_block_independent_project() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (_a_dir, a) = scheduling_project();
+    let (_b_dir, b) = scheduling_project();
+    for uri in [&a, &b] {
+        server
+            .edit_document(uri.clone(), "let answer = 1", 1, true)
+            .await;
+        scheduling_diagnostic(&mut wire).await;
+    }
+    let project = server.inputs.lock().await.open[&a].project.clone();
+    let held = project.analysis.lock().await;
+    let rechecking = {
+        let server = server.clone();
+        let a = a.clone();
+        let b = b.clone();
+        tokio::spawn(async move { server.recheck([a, b]).await })
+    };
+    let diagnostic = scheduling_diagnostic(&mut wire).await;
+    assert_eq!(diagnostic["uri"], b.as_str());
+    assert_eq!(diagnostic["version"], 1);
+    drop(held);
+    rechecking.await.unwrap();
+    assert_eq!(scheduling_diagnostic(&mut wire).await["uri"], a.as_str());
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_duplicate_queued_rechecks_share_fresh_analysis() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    let dependency = dir.path().join("dep.fl");
+    std::fs::write(&dependency, "export let value() -> number = { 1 }").unwrap();
+    server
+        .edit_document(
+            uri.clone(),
+            "import { value } from \"./dep\"\nlet answer: number = value()",
+            1,
+            true,
+        )
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let project = server.inputs.lock().await.open[&uri].project.clone();
+    let held = project.analysis.lock().await;
+    std::fs::write(
+        &dependency,
+        "export let value() -> string = { \"changed\" }",
+    )
+    .unwrap();
+    let rechecking = {
+        let server = server.clone();
+        let uri = uri.clone();
+        tokio::spawn(async move {
+            tokio::join!(
+                server.update_document(uri.clone()),
+                server.update_document(uri.clone()),
+                server.update_document(uri),
+            );
+        })
+    };
+    let requests = server.inputs.lock().await.open[&uri].requests.clone();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while requests
+            .requested
+            .load(std::sync::atomic::Ordering::Relaxed)
+            < 4
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    drop(held);
+    rechecking.await.unwrap();
+    let diagnostic = scheduling_diagnostic(&mut wire).await;
+    assert!(
+        diagnostic["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["severity"] == 1),
+        "{diagnostic}"
+    );
+    assert_eq!(
+        project.analyses.load(std::sync::atomic::Ordering::Relaxed),
+        2
+    );
+    transport.abort();
+}
+
+#[test]
+fn scheduling_dependency_overlay_uses_canonical_file_url_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dep.fl");
+    std::fs::write(&path, "export let value = 1").unwrap();
+    let canonical = path.canonicalize().unwrap();
+    let uri = Url::from_file_path(&canonical).unwrap();
+    // On Windows this round trip drops the canonical verbatim prefix.
+    let client_uri = Url::from_file_path(uri.to_file_path().unwrap()).unwrap();
+    let source: Arc<str> = Arc::from("export let value = \"unsaved\"");
+    let unrelated = Url::from_file_path(dir.path().join("other.fl")).unwrap();
+    let retained = FloeLsp::dependency_overlays(
+        HashMap::from([
+            (client_uri.clone(), source.clone()),
+            (unrelated.clone(), Arc::from("let unrelated = true")),
+        ]),
+        &HashSet::from([canonical]),
+    );
+    assert!(Arc::ptr_eq(&retained[&client_uri], &source));
+    assert!(!retained.contains_key(&unrelated));
+}
+
+#[tokio::test]
+async fn scheduling_background_batch_yields_to_same_project_edit() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, foreground) = scheduling_project();
+    server
+        .edit_document(foreground.clone(), "let answer = 1", 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let mut batch = Vec::new();
+    for name in ["a", "b", "c", "d"] {
+        let uri = Url::from_file_path(dir.path().join(format!("{name}.fl"))).unwrap();
+        server
+            .edit_document(uri.clone(), "let background = 1", 1, true)
+            .await;
+        scheduling_diagnostic(&mut wire).await;
+        batch.push(uri);
+    }
+    let first = batch[0].clone();
+    let project = server.inputs.lock().await.open[&foreground].project.clone();
+    let held = project.analysis.lock().await;
+    let rechecking = {
+        let server = server.clone();
+        tokio::spawn(async move { server.recheck(batch).await })
+    };
+    // Wait until the first background acquisition has joined the queue.
+    let requests = server.inputs.lock().await.open[&first].requests.clone();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while requests
+            .requested
+            .load(std::sync::atomic::Ordering::Relaxed)
+            < 2
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let editing = {
+        let server = server.clone();
+        let foreground = foreground.clone();
+        tokio::spawn(async move {
+            server
+                .edit_document(foreground, "let answer: number = \"wrong\"", 2, false)
+                .await;
+        })
+    };
+    scheduling_accepted(&server, &foreground, 2).await;
+    let requests = server.inputs.lock().await.open[&foreground]
+        .requests
+        .clone();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while requests
+            .requested
+            .load(std::sync::atomic::Ordering::Relaxed)
+            < 1
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    drop(held);
+    assert_eq!(
+        scheduling_diagnostic(&mut wire).await["uri"],
+        first.as_str()
+    );
+    let diagnostic = scheduling_diagnostic(&mut wire).await;
+    assert_eq!(diagnostic["uri"], foreground.as_str());
+    assert_eq!(diagnostic["version"], 2);
+    assert!(
+        diagnostic["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["severity"] == 1)
+    );
+    editing.await.unwrap();
+    rechecking.await.unwrap();
     transport.abort();
 }

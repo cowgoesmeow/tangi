@@ -14,6 +14,7 @@ Functions for working with `Result<T, E>` (`Ok(v)` / `Err(e)`) values.
 | `Result.mapErr` | `(Result<T, E>, (E) -> F) -> Result<T, F>` | Transform the Err value |
 | `Result.flatMap` | `(Result<T, E>, (T) -> Result<U, E>) -> Result<U, E>` | Chain result-returning operations |
 | `Result.unwrapOr` | `(Result<T, E>, T) -> T` | Extract Ok value or use default |
+| `Result.unwrapOrElse` | `(Result<T, E>, (E) -> T) -> T` | Extract Ok or lazily compute a default from the error |
 | `Result.isOk` | `(Result<T, E>) -> boolean` | Check if result is Ok |
 | `Result.isErr` | `(Result<T, E>) -> boolean` | Check if result is Err |
 | `Result.toOption` | `(Result<T, E>) -> Option<T>` | Convert to Option (drops error) |
@@ -82,3 +83,13 @@ use data <- Result.guard(fetchResult, (e) -> <ErrorPage error={e} />)
 ```
 
 See the [Callback Flattening & Guards](/docs/guide/use/) guide for the full pattern.
+
+## Audit and compatibility decisions
+
+All value operations remain data-first. The audit preserves `flatMap` (not `andThen`), `mapErr`, `mapOr(result, default, mapper)` and `filter(result, predicate, error)`. No argument reorders or synonym aliases are introduced.
+
+`unwrapOr` takes an eagerly evaluated default. `unwrapOrElse` invokes its fallback only for Err, passing the error exactly once; an Ok value, including zero/false/empty string, is returned unchanged. `orElse` is still the lazy operation when the fallback returns another Result. `zip` reports the first Err in argument order; `all([])` is Ok([]), while `any([])` is Err([]).
+
+```floe
+let count = fetchedCount |> Result.unwrapOrElse((error) -> recoverCount(error))
+```

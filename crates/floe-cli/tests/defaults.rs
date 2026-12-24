@@ -26,6 +26,41 @@ fn success(root: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
+fn warm_checks_reject_changed_or_missing_dependencies_and_recover() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(root, "src/leaf.fl", SOURCE);
+    put(
+        root,
+        "src/main.fl",
+        "import { value } from \"./leaf\"\nexport let answer() -> number = { value() }\n",
+    );
+    let args = ["check", "src/main.fl"];
+    success(root, &args);
+    success(root, &args);
+    put(
+        root,
+        "src/leaf.fl",
+        "export let value() -> string = { \"changed\" }\n",
+    );
+    let changed = run(root, &args);
+    assert!(!changed.status.success(), "{changed:?}");
+    assert!(
+        String::from_utf8_lossy(&changed.stderr).contains("number"),
+        "{changed:?}"
+    );
+    put(root, "src/leaf.fl", SOURCE);
+    success(root, &args);
+    fs::remove_file(root.join("src/leaf.fl")).unwrap();
+    assert!(!run(root, &args).status.success());
+    put(root, "src/leaf.fl", SOURCE);
+    success(root, &args);
+    put(root, "src/main.fl", INVALID);
+    assert!(!run(root, &args).status.success());
+}
+
+#[test]
 fn repeated_builds_validate_inputs_and_owned_outputs() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::parser::ast::{
-    ExprId, ForBlock, ItemKind, TypeDef, TypeExprKind, TypedForBlock, TypedProgram, TypedTraitDecl,
-    TypedTypeDecl, TypedTypeDef, TypedTypeExpr, file_scope_names,
+    ExprId, ForBlock, ItemKind, RecordEntry, TypeDef, TypeExprKind, TypedForBlock, TypedProgram,
+    TypedTraitDecl, TypedTypeDecl, TypedTypeDef, TypedTypeExpr, file_scope_names,
 };
 use crate::pretty::{self, Document};
 use crate::resolve::ResolvedImports;
@@ -248,6 +248,40 @@ impl TypeContext {
     /// as a runtime value (constructor, call, etc).
     pub(super) fn is_for_block_type_only(&self, name: &str) -> bool {
         self.for_block_type_names.contains(name) && !self.constructor_used_names.contains(name)
+    }
+
+    /// Find a field's omission contract through local record composition.
+    /// Imported declarations may already be flattened; aliases and local
+    /// spreads still need following. A visited set bounds malformed cycles.
+    pub(super) fn field_has_default(&self, name: &str, field: &str) -> bool {
+        fn lookup<'a>(
+            ctx: &'a TypeContext,
+            name: &'a str,
+            field: &str,
+            seen: &mut HashSet<&'a str>,
+        ) -> Option<bool> {
+            if !seen.insert(name) {
+                return None;
+            }
+            match ctx.type_defs.get(name)? {
+                TypeDef::Record(entries) => entries.iter().find_map(|entry| match entry {
+                    RecordEntry::Field(declared) => {
+                        (declared.name == field).then_some(declared.default.is_some())
+                    }
+                    RecordEntry::Spread(spread) => lookup(ctx, &spread.type_name, field, seen),
+                }),
+                TypeDef::Alias(target) => match &target.kind {
+                    TypeExprKind::Named { name, .. } => lookup(ctx, name, field, seen),
+                    TypeExprKind::Record(fields) => fields
+                        .iter()
+                        .find(|declared| declared.name == field)
+                        .map(|declared| declared.default.is_some()),
+                    _ => None,
+                },
+                TypeDef::Union(_) | TypeDef::StringLiteralUnion(_) => None,
+            }
+        }
+        lookup(self, name, field, &mut HashSet::new()).unwrap_or(false)
     }
 
     /// The annotation a type name stands for, when the name is an alias.
@@ -560,4 +594,36 @@ function {DEEP_EQUAL_FN}(a: unknown, b: unknown, shape?: __FloeEqShape): boolean
 
 "#
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn field_defaults_follow_aliases_and_terminate_on_cycles() {
+        let program = crate::parser::Parser::new(
+            "type Base = { required: Settable<string>, optional: Settable<string> = Unchanged }\n\
+             typealias Alias = Base\n\
+             typealias CycleA = CycleB\n\
+             typealias CycleB = CycleA\n\
+             type Loop = { ...Loop, required: Settable<string>, optional: Settable<string> = Unchanged }\n",
+        )
+        .parse_program()
+        .expect("parse metadata fixture");
+        let typed = crate::checker::lower_to_typed(
+            program,
+            &Default::default(),
+            &Default::default(),
+            &Default::default(),
+            &Default::default(),
+        );
+        let ctx = TypeContext::from_program(&typed, &Default::default(), false);
+        assert!(ctx.field_has_default("Alias", "optional"));
+        assert!(!ctx.field_has_default("Alias", "required"));
+        assert!(!ctx.field_has_default("CycleA", "optional"));
+        assert!(ctx.field_has_default("Loop", "optional"));
+        assert!(!ctx.field_has_default("Loop", "required"));
+        assert!(!ctx.field_has_default("Loop", "missing"));
+    }
 }
