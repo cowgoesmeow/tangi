@@ -6,6 +6,12 @@
 
 Specify what Floe programs mean, reconcile the library and TypeScript boundaries with that contract, and exercise the result on a second real package. Document any necessary breaking changes here before an RC freezes features. RC qualification still requires compatibility testing, production validation and resolution of release blockers.
 
+### Upgrading from 0.11
+
+- **Breaking:** `Array.from` takes an array and passes each element and its index to the mapper. For strings, use `text |> String.toArray |> Array.from(mapper)` to preserve code points. Convert other iterables with a [typed adapter](../docs/site/src/content/docs/docs/reference/stdlib/array.md).
+- `Array.zip` stops at the shorter input. `Array.chunk` returns `[]` for invalid sizes. Check code that depended on padding or fractional chunks.
+- A required `Settable` field initialized with `Unchanged` now has an own key with value `undefined`. A defaulted field still permits omission. Check key enumeration and spread overrides, not just JSON output.
+
 ## Performance targets
 
 | Workload | 0.11 planning baseline | 0.12 target |

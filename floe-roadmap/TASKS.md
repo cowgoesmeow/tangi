@@ -4,10 +4,10 @@
 
 ## 0.12.0-privfloe.1 — preparing the 1.0 contracts
 
-- [ ] 54. Language specification. Define inference, generics, pipes, pattern matching, error propagation and module semantics with checked examples.
-- [ ] 55. Compiler correctness. Resolve [required Settable fields](https://github.com/cowgoesmeow/privfloe/issues/157). Extend differential checks across declarations, strict TypeScript and runtime behavior.
-- [ ] 56. TypeScript compatibility. Resolve [implicit NodeNext libraries](https://github.com/cowgoesmeow/privfloe/issues/162) and [Vite CSS types](https://github.com/cowgoesmeow/privfloe/issues/163). Exercise real dependencies.
-- [ ] 57. Standard library consistency. Audit naming, pipe order and missing operations for collections, strings, Option and Result. Document compatibility decisions.
-- [ ] 58. Compiler performance. Reduce first-build, warm-check and test overhead without losing incremental correctness.
-- [ ] 59. Language server performance. Reduce concurrent edit delays, burst memory and redundant analysis without stale publications.
-- [ ] 60. Migration and adoption. Support safe optional properties and module initialization. Compare a second real package against its original types and behavior.
+- [x] 54. [Language specification](https://github.com/cowgoesmeow/privfloe/pull/171). Checked examples for inference, generics, pipes, pattern matching, propagation and module boundaries.
+- [x] 55. [Compiler correctness](https://github.com/cowgoesmeow/privfloe/pull/168). Required `Settable` keys, inherited defaults and differential declaration, TypeScript and runtime checks (#157).
+- [x] 56. [TypeScript compatibility](https://github.com/cowgoesmeow/privfloe/pull/170). Implicit NodeNext libraries, Zod callbacks and Vite CSS imports (#162, #163).
+- [x] 57. [Standard library consistency](https://github.com/cowgoesmeow/privfloe/pull/173). Collection, string, Option and Result contracts, editor support and [emission snapshots](https://github.com/cowgoesmeow/privfloe/pull/177).
+- [x] 58. [Compiler performance](https://github.com/cowgoesmeow/privfloe/pull/172). Skip redundant work during cache validation, ineligible builds and warm suite setup.
+- [x] 59. [Language server performance](https://github.com/cowgoesmeow/privfloe/pull/169). Concurrent projects, foreground scheduling and shared analysis for queued rechecks.
+- [x] 60. [Migration and adoption](https://github.com/cowgoesmeow/privfloe/pull/176). Optional data properties, safe local initialization and [date-fns/constants parity](../experiments/date-fns/README.md).
