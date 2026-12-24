@@ -1356,6 +1356,11 @@ Each dependency keeps one syntax snapshot throughout a resolution graph.
 Configured multi-environment graphs conservatively recheck dependency users.
 
 Watch reuses independent Floe output on source edits. Mixed TypeScript dependencies and their importers can refresh together. Resolution or config changes may force a full rebuild.
+Standalone builds also persist source/interface/output fingerprints for selected
+closed Floe-only graphs. Stable annotated body edits reuse importers; metadata
+and resolution changes invalidate reuse. Mixed/ambient graphs rebuild conservatively. Unchanged
+outputs retain timestamps; missing owned files are restored. Delete `.floe/cache`
+to discard persistent state.
 For type mismatches, inspect the highlighted value and the expected and actual types. Compiler help also appears in editor diagnostics.
 
 All file builds use the checked Oxc TypeScript/TSX target, without `@ts-nocheck`.

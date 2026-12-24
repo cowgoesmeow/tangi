@@ -443,6 +443,29 @@ pub(super) fn artifacts(
     artifacts_incremental(cwd, inputs, mode, prefix, None, &BTreeSet::new())
 }
 
+pub(super) fn artifacts_reusing(
+    cwd: &Path,
+    inputs: Vec<CompiledFile>,
+    mode: Emit,
+    prefix: &Path,
+    selected: BTreeSet<PathBuf>,
+    outputs: Files,
+) -> Result<Files> {
+    let mut cache = Cache {
+        outputs,
+        ..Cache::default()
+    };
+    artifacts_with_selection(
+        cwd,
+        inputs,
+        mode,
+        prefix,
+        Some(&mut cache),
+        &BTreeSet::new(),
+        Some(selected),
+    )
+}
+
 #[derive(Default)]
 pub(super) struct Cache {
     sources: Files,
@@ -459,6 +482,18 @@ pub(super) fn artifacts_incremental(
     cache: Option<&mut Cache>,
     dirty: &BTreeSet<PathBuf>,
 ) -> Result<Files> {
+    artifacts_with_selection(cwd, inputs, mode, prefix, cache, dirty, None)
+}
+
+fn artifacts_with_selection(
+    cwd: &Path,
+    inputs: Vec<CompiledFile>,
+    mode: Emit,
+    prefix: &Path,
+    cache: Option<&mut Cache>,
+    dirty: &BTreeSet<PathBuf>,
+    selected: Option<BTreeSet<PathBuf>>,
+) -> Result<Files> {
     let helpers = mode == Emit::Js && crate::helpers::enabled_at(cwd)?;
     if inputs.is_empty() {
         let mut outputs = Files::new();
@@ -468,9 +503,25 @@ pub(super) fn artifacts_incremental(
     // JS deployment also produces declarations, which need type-only dependencies.
     let traverse = (mode == Emit::Js).then_some(Requests::All);
     let graph = source_graph(cwd, inputs, traverse, prefix, None)?;
-    let selected = cache
-        .as_ref()
-        .map(|cache| graph.selected(cwd, cache, dirty));
+    let standalone = selected.is_some();
+    let selected = match selected {
+        Some(selected) => Some(
+            graph
+                .sources
+                .keys()
+                .filter(|path| {
+                    graph
+                        .originals
+                        .get(*path)
+                        .is_some_and(|path| selected.contains(path))
+                })
+                .cloned()
+                .collect(),
+        ),
+        None => cache
+            .as_ref()
+            .map(|cache| graph.selected(cwd, cache, dirty)),
+    };
     let SourceGraph {
         sources, originals, ..
     } = graph;
@@ -549,10 +600,15 @@ pub(super) fn artifacts_incremental(
         expected.extend(outputs.keys().cloned());
         cache.outputs.retain(|path, _| expected.contains(path));
         cache.outputs.extend(outputs);
-        cache.sources = sources;
+        if !standalone {
+            cache.sources = sources;
+        }
         #[cfg(test)]
         {
             cache.selected = selected.unwrap();
+        }
+        if standalone {
+            return Ok(std::mem::take(&mut cache.outputs));
         }
         return Ok(cache.outputs.clone());
     }
