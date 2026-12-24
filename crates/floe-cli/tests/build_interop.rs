@@ -9,10 +9,14 @@ use std::process::{Command, Output};
 mod abi;
 #[path = "build_interop/consumer.rs"]
 mod consumer;
+#[path = "build_interop/correctness.rs"]
+mod correctness;
 #[path = "build_interop/effects.rs"]
 mod effects;
 #[path = "build_interop/foreign.rs"]
 mod foreign;
+#[path = "build_interop/inference.rs"]
+mod inference;
 #[path = "build_interop/oxc.rs"]
 mod oxc;
 #[path = "build_interop/returns.rs"]

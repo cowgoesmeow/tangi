@@ -2055,6 +2055,21 @@ impl Checker {
         }
 
         // Build field type map for type checking arguments and spread fields.
+        // Constructor fields are declared in the record's generic scope,
+        // not the scope of the function constructing it.
+        let previous_params = type_info.as_ref().and_then(|info| {
+            if matches!(info.def, TypeDef::Record(_)) && !info.type_params.is_empty() {
+                Some(std::mem::replace(
+                    &mut self.active_type_params,
+                    info.type_params
+                        .iter()
+                        .map(|name| (name.clone(), Type::Named(name.clone())))
+                        .collect(),
+                ))
+            } else {
+                None
+            }
+        });
         let field_type_map: Option<Vec<(String, Type)>> = if let Some(ref info) = type_info {
             match &info.def {
                 TypeDef::Record(entries) => Some(
@@ -2069,6 +2084,15 @@ impl Checker {
         } else {
             None
         };
+        if let Some(previous) = previous_params {
+            self.active_type_params = previous;
+        }
+        let record_params = type_info
+            .as_ref()
+            .filter(|info| matches!(info.def, TypeDef::Record(_)))
+            .map(|info| info.type_params.as_slice())
+            .unwrap_or_default();
+        let mut record_substitutions = HashMap::new();
 
         if let Some(spread_expr) = spread {
             let spread_type = self.check_expr(spread_expr);
@@ -2134,7 +2158,23 @@ impl Checker {
                         else {
                             continue;
                         };
-                        if !self.types_compatible(target_ty, src_ty) {
+                        if !record_params.is_empty() {
+                            Self::unify_for_inference(
+                                target_ty,
+                                src_ty,
+                                record_params,
+                                &mut record_substitutions,
+                            );
+                        }
+                        let target_ty = if record_substitutions.is_empty() {
+                            std::borrow::Cow::Borrowed(target_ty)
+                        } else {
+                            std::borrow::Cow::Owned(Self::substitute_generics(
+                                target_ty,
+                                &record_substitutions,
+                            ))
+                        };
+                        if !self.types_compatible(&target_ty, src_ty) {
                             self.emit_error(
                                 format!(
                                     "field `{src_name}` from spread: expected `{target_ty}`, found `{src_ty}`"
@@ -2169,30 +2209,46 @@ impl Checker {
                     label, value: e, ..
                 } => {
                     let arg_ty = self.check_expr(e);
-                    if let Some(ref field_types) = field_type_map
+                    if let Some(field_types) = &field_type_map
                         && let Some((_, expected_ty)) = field_types.iter().find(|(n, _)| n == label)
                     {
+                        if !record_params.is_empty() {
+                            Self::unify_for_inference(
+                                expected_ty,
+                                &arg_ty,
+                                record_params,
+                                &mut record_substitutions,
+                            );
+                        }
+                        let expected_ty = if record_substitutions.is_empty() {
+                            std::borrow::Cow::Borrowed(expected_ty)
+                        } else {
+                            std::borrow::Cow::Owned(Self::substitute_generics(
+                                expected_ty,
+                                &record_substitutions,
+                            ))
+                        };
                         // Refine None type: if arg is Option<Unknown> and expected
-                        // is Option<T>, record the concrete type for hover display
+                        // is Option<T>, record the concrete type for hover display.
                         if arg_ty.is_option()
                             && matches!(arg_ty.option_inner(), Some(Type::Unknown))
                             && expected_ty.is_option()
                         {
                             self.expr_types
-                                .insert(e.id, std::sync::Arc::new(expected_ty.clone()));
+                                .insert(e.id, Arc::new(expected_ty.as_ref().clone()));
                         }
-                    }
-                    if let Some(ref field_types) = field_type_map
-                        && let Some((_, expected_ty)) = field_types.iter().find(|(n, _)| n == label)
-                        && !self.types_compatible(expected_ty, &arg_ty)
-                        && !arg_ty.is_undetermined()
-                    {
-                        self.emit_error(
-                            format!("field `{label}`: expected `{expected_ty}`, found `{arg_ty}`"),
-                            span,
-                            ErrorCode::TypeMismatch,
-                            format!("expected `{expected_ty}`"),
-                        );
+                        if !self.types_compatible(&expected_ty, &arg_ty)
+                            && !arg_ty.is_undetermined()
+                        {
+                            self.emit_error(
+                                format!(
+                                    "field `{label}`: expected `{expected_ty}`, found `{arg_ty}`"
+                                ),
+                                span,
+                                ErrorCode::TypeMismatch,
+                                format!("expected `{expected_ty}`"),
+                            );
+                        }
                     }
                 }
                 Arg::Positional(e) => {
@@ -2341,6 +2397,16 @@ impl Checker {
             && let Type::Union { .. } = &ty
         {
             return ty;
+        }
+        if !record_params.is_empty()
+            && let Some(fields) = field_type_map
+        {
+            return Type::Record(
+                fields
+                    .into_iter()
+                    .map(|(name, ty)| (name, Self::substitute_generics(&ty, &record_substitutions)))
+                    .collect(),
+            );
         }
         Type::Named(type_name.to_string())
     }
