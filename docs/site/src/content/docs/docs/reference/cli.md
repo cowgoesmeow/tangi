@@ -102,8 +102,8 @@ floe migrate src --interactive
 Requires Node.js on `PATH` and TypeScript installed in the consuming package.
 The standalone binary embeds the converter; no Floe helper files or global npm installs are needed.
 Migration parses a real TypeScript AST without executing the module. It supports a conservative
-subset: structural aliases and required-field interfaces, explicitly typed functions and async
-functions, constants, data objects, arrays and exhaustive returning conditionals.
+subset: structural aliases and data-property interfaces (including optional fields), explicitly typed
+functions and async functions, constants, data objects, arrays and exhaustive returning conditionals.
 
 The proposed Floe module is type-checked without writing it, then declaration compatibility is
 checked against the original using an in-memory replacement. Both checks must succeed, even for
@@ -136,6 +136,27 @@ runtime import emission under the nearest `tsconfig.json`, including `verbatimMo
 Conversions that would change module evaluation or runtime value/type bindings are rejected,
 including an inline type-only import that TypeScript retains as an empty side-effect import.
 
+#### Optional data and module initializers
+
+Optional data fields retain omission semantics through private structural helpers and `Partial`;
+they are not converted into required Option fields, and missing keys are not filled with defaults.
+Generic optional shapes and mixed required/optional records can preserve their public contracts.
+Readonly fields, methods and optional fields explicitly containing null or undefined require manual
+migration. Current utility-type checking can also reject optional-field reads and fresh optional
+record construction; no candidate is written unless Floe checking and declaration comparison pass.
+Empty object literals require a reviewed named record construction, rather than becoming empty blocks.
+
+Module initializer calls and function references are supported when local dependencies can be ordered
+for Floe checking without moving constant initializers. Named functions remain hoisted JavaScript
+function declarations; initializer expression order and multi-declaration order are preserved.
+Mutually recursive functions, forward/self constant dependencies and top-level await initializers
+are rejected with source ranges. Direct standard-library `Math` members supported by Floe retain
+their JavaScript calls; local or ambient overrides and other global runtime APIs require review.
+
+The isolated `experiments/date-fns` fixture migrates the complete date-fns 3.6.0 `constants` public
+subpath automatically and checks the published API bidirectionally, a TypeScript consumer, every
+runtime export and initializer call parity. It does not claim migration of the entire package.
+
 #### Async functions
 
 Explicit `Promise<T>` returns support await in expressions, local constants and standalone
@@ -164,8 +185,7 @@ An input parameter `T | null` or `T | undefined` can widen to Option when its on
 are inside explicit `===`/`!==` absence-check branches, translated to Floe match:
 `return s === null ? "unknown" : s` preserves null and present strings, including `""`.
 The original API must not distinguish null and undefined; unions containing both are rejected.
-Nullable returns cannot silently widen and must pass declaration comparison. Calls in module
-initializers and forward function references are rejected to preserve TypeScript hoisting.
+Nullable returns cannot silently widen and must pass declaration comparison.
 Bindings that collide with Floe builtins also require manual migration.
 Review the preview and run the same consumer tests before switching callers to the migrated module.
 While both files exist, use an explicit import such as `import { lookup } from "./users.fl"` in the consumer. An extensionless import is ambiguous for deployment. Test the original and the replacement separately: a single JavaScript build cannot emit both to `users.js`.
