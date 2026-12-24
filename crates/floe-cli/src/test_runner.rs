@@ -272,8 +272,6 @@ fn collect_suites(
             if options.reporting.list {
                 continue;
             }
-            let root = source_project(&file);
-            let compiler = state.compiler(&root, environment);
             let result = prepare_suite(
                 &file,
                 (source, program),
@@ -281,9 +279,8 @@ fn collect_suites(
                 environment,
                 options,
                 inputs.as_deref_mut(),
-                &compiler,
+                state,
             );
-            state.compilers.insert(root, compiler);
             match result {
                 Ok(Some(suite)) if options.emit_only => generated.insert(suite)?,
                 Ok(Some(suite)) => schedule(state, suite, jobs, options)?,
@@ -409,7 +406,7 @@ fn prepare_suite(
     environment: Option<&Environment>,
     options: &Options,
     mut inputs: Option<&mut crate::watch::Inputs>,
-    compiler: &PackageCompiler,
+    state: &mut Run,
 ) -> Result<Option<Suite>> {
     let root = source_project(file);
     let runtime = environment.map_or(Runtime::Es, |env| env.runtime);
@@ -432,7 +429,11 @@ fn prepare_suite(
     if let Some(artifacts) = cache.as_ref().and_then(cache::Cache::load) {
         return Ok(Some(Suite::cached(root, file, relative, artifacts)));
     }
-    let Some(compiled) = compile(file, parsed.0, parsed.1, compiler, inputs.as_deref_mut())? else {
+    // Warm artifact hits need no compiler, ambient setup or native sessions.
+    let compiler = state.compiler(&root, environment);
+    let compiled = compile(file, parsed.0, parsed.1, &compiler, inputs.as_deref_mut());
+    state.compilers.insert(root.clone(), compiler);
+    let Some(compiled) = compiled? else {
         return Ok(None);
     };
     let cacheable = compiled.diagnostics.is_empty()

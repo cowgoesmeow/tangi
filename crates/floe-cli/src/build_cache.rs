@@ -323,7 +323,6 @@ impl Standalone {
         directories: &BTreeSet<PathBuf>,
     ) -> Option<u64> {
         let mut key = DefaultHasher::new();
-        CacheStore::project_fingerprint(&project.root)?.hash(&mut key);
         slot.hash(&mut key);
         for module in modules {
             module.path.hash(&mut key);
@@ -395,6 +394,7 @@ impl Standalone {
             dir.hash(&mut key);
             candidates.hash(&mut key);
         }
+        CacheStore::project_fingerprint(&project.root)?.hash(&mut key);
         Some(key.finish())
     }
 
