@@ -1,26 +1,32 @@
 // Linux, same host and Cargo profile. Compare two binaries without changing the checkout.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createMessageConnection } from "vscode-jsonrpc/node";
-import { compare, type Metric, type Samples } from "./performance-budget";
+import { compare, pairedCpus, type Metric, type Samples } from "./performance-budget";
 
 const [base, candidate = "target/ci/floe"] = process.argv.slice(2);
 assert(base, "usage: bun run verify:performance <baseline-binary> [candidate-binary]");
-const dir = mkdtempSync(join(tmpdir(), "floe-perf-"));
-// Keep the default test workload independent of the LSP fixture's tsconfig.
-const runner = mkdtempSync(join(tmpdir(), "floe-runner-"));
-const file = join(dir, "main.fl");
-const uri = pathToFileURL(file).href;
+const rounds = Number(process.env.FLOE_PERF_PAIRS ?? 6);
+assert(Number.isSafeInteger(rounds) && rounds >= 6 && rounds % 2 === 0, "use at least six pairs and an even count");
+const allowed = readFileSync("/proc/self/status", "utf8").match(/^Cpus_allowed_list:\s*(\S+)/m);
+assert(allowed, "missing Linux CPU affinity");
+const cpus = pairedCpus(allowed[1]);
+execFileSync("taskset", ["-apc", cpus, String(process.pid)]);
+delete process.env.FLOE_SERVICE;
+console.error(`Performance controls: CPUs ${cpus}, ${rounds} pairs, independent workspaces, staged executables`);
+const root = mkdtempSync(join(tmpdir(), "floe-perf-"));
 const source = (n: number) => `export let step(x: number) -> number = { x + ${n} }\n`;
 const cases = Array.from({ length: 50 }, (_, i) => i);
 const mixed = (n: number) => `import trusted { identity } from "./identity"\nexport let step(x: number) -> number = { identity(x) + ${n} }\n`;
-const rounds = 6;
+interface Fixture { binary: string; dir: string; runner: string; samples: Samples }
 
-async function measure(binary: string, samples: Samples) {
+async function measure({ binary, dir, runner, samples }: Fixture) {
+  const file = join(dir, "main.fl");
+  const uri = pathToFileURL(file).href;
   const record = (key: Metric, value: number) => (samples[key] ??= []).push(value);
   const run = (input: string) => {
     writeFileSync(file, input);
@@ -103,7 +109,15 @@ async function measure(binary: string, samples: Samples) {
   }
 }
 
-try {
+function fixture(path: string, label: string): Fixture {
+  const dir = join(root, label);
+  const runner = join(root, `${label}-runner`);
+  mkdirSync(dir);
+  mkdirSync(runner);
+  const binary = join(root, label + "-floe");
+  copyFileSync(resolve(path), binary);
+  chmodSync(binary, 0o700);
+  execFileSync(binary, ["--version"]);
   writeFileSync(join(dir, "package.json"), '{"type":"module"}');
   writeFileSync(join(dir, "tsconfig.json"), JSON.stringify({
     compilerOptions: { strict: true, target: "es2022", types: [], noEmit: true },
@@ -117,12 +131,16 @@ try {
   for (const i of cases) {
     writeFileSync(join(runner, `suites/item${i}.fl`), source(i) + `test "step-${i}" { assert step(1) == ${i + 1} }\n`);
   }
-  const before: Samples = {}, after: Samples = {};
+  return { binary, dir, runner, samples: {} };
+}
+
+try {
+  const before = fixture(base, "old");
+  const after = fixture(candidate, "new");
   for (let round = 0; round < rounds; round++) {
-    const pair = [[resolve(base), before], [resolve(candidate), after]] as const;
-    for (const [binary, samples] of round % 2 ? [...pair].reverse() : pair) await measure(binary, samples);
+    for (const workload of round % 2 ? [after, before] : [before, after]) await measure(workload);
   }
-  for (const result of compare(before, after, rounds)) {
+  for (const result of compare(before.samples, after.samples, rounds)) {
     console.log(JSON.stringify(result));
     for (const failure of result.failures) {
       console.error(`Investigate ${result.key}: ${failure}`);
@@ -130,6 +148,5 @@ try {
     }
   }
 } finally {
-  rmSync(dir, { recursive: true, force: true });
-  rmSync(runner, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true });
 }
