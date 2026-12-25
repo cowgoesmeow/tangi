@@ -22,14 +22,29 @@ if [[ $platform == windows-x64 ]]; then
   archive=floe-$platform.zip
   prefix=file:///Z:
 fi
-checksum=$(awk -v file="$archive" '$2 == file { print $1 }' "$archives/SHA256SUMS")
-[[ $checksum =~ ^[a-f0-9]{64}$ ]]
-"${installer[@]}" install "http:floe[url=$prefix$archives/$archive,checksum=sha256:$checksum]@$version"
-bin=$("${installer[@]}" which --tool "http:floe@$version" floe | tr -d '\r')
-cli=("${runner[@]}" "$bin")
-[[ $("${cli[@]}" --version | tr -d '\r') == "floe $version" ]]
-"${cli[@]}" check src
-"${cli[@]}" build src --emit js --out-dir dist
+install_version() {
+  local dir=$1 release=$2 checksum
+  checksum=$(awk -v file="$archive" '$2 == file { print $1 }' "$dir/SHA256SUMS")
+  [[ $checksum =~ ^[a-f0-9]{64}$ ]]
+  "${installer[@]}" install "http:floe[url=$prefix$dir/$archive,checksum=sha256:$checksum]@$release"
+}
+compile_version() {
+  local release=$1 output=$2 bin
+  bin=$("${installer[@]}" which --tool "http:floe@$release" floe | tr -d '\r')
+  local cli=("${runner[@]}" "$bin")
+  [[ $("${cli[@]}" --version | tr -d '\r') == "floe $release" ]]
+  "${cli[@]}" check "source files"
+  "${cli[@]}" build "source files" --emit js --out-dir "$output"
+  test -s "$output/index.js"
+}
+previous=0.13.0-privfloe.1
+mv src "source files"
+install_version "$4" "$previous"
+compile_version "$previous" "old build"
+install_version "$archives" "$version"
+compile_version "$version" dist
+compile_version "$previous" "rollback build"
+cmp "old build/index.js" "rollback build/index.js"
 for stem in index sample; do
   for suffix in js js.map d.ts; do test -s "dist/$stem.$suffix"; done
 done

@@ -22,6 +22,17 @@ trap 'rm -rf -- "$work"' EXIT
 SUMS
   tar -xzf arm.tar.gz mise/bin/mise
   unzip -q win.zip 'mise/bin/*.exe'
+  mkdir previous
+  cd previous
+  for archive in floe-linux-{x64,arm64}.tar.gz floe-windows-x64.zip; do
+    curl -fsSL "https://github.com/cowgoesmeow/floe-releases/releases/download/v0.13.0-privfloe.1/$archive" -o "$archive"
+  done
+  cat >SHA256SUMS <<'SUMS'
+01fb544bfc73fadc323c39c1146acf3827b1b59a1174dabea66649c6099e119f  floe-linux-arm64.tar.gz
+df224cee1a66d7448727b9b3d20bf8efabd8bc33bf20842e93a16872d72f6d0b  floe-linux-x64.tar.gz
+1fe229481fecc87be1003e2ece2854128c32ef3e73cf211a429c6ffb8c62b983  floe-windows-x64.zip
+SUMS
+  sha256sum -c SHA256SUMS
 )
 for platform in linux-x64 linux-arm64 windows-x64; do
   app=$work/$platform
@@ -29,11 +40,12 @@ for platform in linux-x64 linux-arm64 windows-x64; do
   echo '{"type":"module"}' > "$app/package.json"
   echo '{"runtime":"browser"}' > "$app/floe.jsonc"
   if [[ $platform == linux-x64 ]]; then
-    (cd "$app" && env -i PATH="$PATH" bash "$root/scripts/kiri/qualify.sh" "$platform" "$version" "$archives")
+    (cd "$app" && env -i PATH="$PATH" bash "$root/scripts/kiri/qualify.sh" "$platform" "$version" "$archives" "$work/previous")
   else
     kiri run --rm --network none --user "$(id -u):$(id -g)" \
+      -v "$work/previous:/previous:ro" \
       -v "$work/mise/bin:/tools:ro" -v "$archives:/archives:ro" -v "$app:/app" -w /app \
-      -v "$PWD/scripts/kiri/qualify.sh:/qualify.sh:ro" "$image" bash /qualify.sh "$platform" "$version" /archives
+      -v "$PWD/scripts/kiri/qualify.sh:/qualify.sh:ro" "$image" bash /qualify.sh "$platform" "$version" /archives /previous
   fi
   node_modules/.bin/tsc --module nodenext --target es2022 --strict --exactOptionalPropertyTypes \
     --noUncheckedIndexedAccess "$app/consumer.mts"
