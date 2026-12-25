@@ -128,6 +128,17 @@ match result {
   Err(e) -> handleError(e),
 }
 ```
+Constructor payloads count toward exhaustiveness: `Some(true)` alone does not
+cover `Some(false)`. Complementary boolean payloads and nested positional union
+patterns can cover a constructor together. Guarded arms never supply coverage.
+For unbounded payloads, use a binding, wildcard, or irrefutable tuple/record
+destructuring, such as `Some(value)`, `Some(_)`, or `Some((a, b))`.
+Tuple positions containing only such unrestricted patterns do not multiply the
+cases to check. Restrictive named-field patterns and very large or deeply nested
+combinations may require an unguarded fallback: coverage analysis uses a shared
+work limit, including nested constructor expansion, and is conservative when
+that limit is reached.
+
 
 ## String Patterns
 
