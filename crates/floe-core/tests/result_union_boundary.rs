@@ -83,11 +83,15 @@ export function singleton(): true { return true; }
 export function literalRecord(): { enabled: false; optional?: true } {
   return { enabled: false, optional: true };
 }
+export const state: { active: true; a: number } | { active: false; b: string } =
+  Math.random() < 0 ? { active: true, a: 1 } : { active: false, b: 'off' };
 "#,
     )
     .unwrap();
     let source = r#"
-import { settings, nullable, singleton, literalRecord } from "./flags.ts"
+import { settings, nullable, singleton, literalRecord, state } from "./flags.ts"
+let retained = state
+export let retainedActive() -> boolean = { !retained.active }
 export let enabled(state: number) -> boolean = {
     match settings(state).enabled {
         Some(value) -> !value,
@@ -116,7 +120,8 @@ export let optionalLiteral() -> boolean = {
     fs::write(
         root.join("driver.ts"),
         r#"
-import { enabled, nullableEnabled, single, record, optionalLiteral } from './consumer.ts';
+import { enabled, nullableEnabled, single, record, optionalLiteral, retainedActive } from './consumer.ts';
+if (retainedActive() !== true) throw Error('merged boolean discriminant');
 for (const read of [enabled, nullableEnabled]) {
   if (read(0) !== false || read(1) !== false || read(2) !== true) throw Error('boolean union payload');
 }
