@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.17.0-privfloe.1`
+
+- The compiler shares standard library metadata and avoids repeated parent directory checks during read-only build validation. Publication checks paths again before writes and deletions.
+- Editing TypeScript dependencies can reuse the language server's loaded libraries. Changes to package discovery and configuration still invalidate the session.
+- A conflicting `if` branch now highlights its result rather than the whole block. The editor and `floe check --fix` can unquote a boolean used as a condition. Other nonboolean values get guidance rather than guessed conversions.
+- Guides and examples distinguish pipe operators, placeholders, constructors and types. Inline expressions follow the selected light or dark theme.
+- See the [upgrade guide](floe-roadmap/README.md#upgrading-from-016), [measurements](floe-roadmap/BASELINE.md) and [compatibility audit](floe-roadmap/COMPATIBILITY.md).
+
 ### Private fork release `0.16.0-privfloe.1`
 
 - A pipe such as `current |> Option.unwrapOr(false)` in an `if` or `else if` now selects the branch instead of sometimes returning the condition itself. Rebuild generated assets after upgrading.
