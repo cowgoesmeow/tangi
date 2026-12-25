@@ -480,7 +480,12 @@ impl Project {
         let config_path = self.root.join(".floe-query.json");
         // Only a query edit with the same root file and unchanged graph may
         // reuse the program. Disk changes above retire the whole TSRS session.
-        let previous = self.current.as_ref().filter(|old| old.file == file);
+        if self.current.as_ref().is_some_and(|old| old.file != file) {
+            // A different root cannot update this revision. Release its program
+            // and checker before constructing the replacement, not afterwards.
+            self.current = None;
+        }
+        let previous = self.current.as_ref();
         let next = if let Some(old) = previous {
             request(
                 &self.session,

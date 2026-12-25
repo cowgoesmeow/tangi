@@ -3037,7 +3037,7 @@ async fn scheduling_watch_during_first_analysis_rechecks_unindexed_dependency() 
 }
 
 #[tokio::test]
-async fn scheduling_foreign_churn_revalidates_unchanged_importers() {
+async fn scheduling_foreign_churn_revalidates_saved_and_edited_importers() {
     use tower_lsp::lsp_types::{FileChangeType, FileEvent};
 
     let (server, mut wire, transport) = scheduling_server().await;
@@ -3061,7 +3061,7 @@ async fn scheduling_foreign_churn_revalidates_unchanged_importers() {
         scheduling_diagnostic(&mut wire).await["diagnostics"],
         serde_json::json!([])
     );
-    let projects = server.projects.lock().await.clone();
+    let mut version = 1;
     for iteration in 0..12 {
         let ty = if iteration % 2 == 0 {
             "string"
@@ -3074,15 +3074,21 @@ async fn scheduling_foreign_churn_revalidates_unchanged_importers() {
             format!("export function identity(x: number): {ty} {{ return {value}; }}"),
         )
         .unwrap();
-        let affected = server
-            .watched_documents(
-                &projects,
-                vec![FileEvent {
+        let mut watched = Box::pin(tower_lsp::LanguageServer::did_change_watched_files(
+            &*server,
+            tower_lsp::lsp_types::DidChangeWatchedFilesParams {
+                changes: vec![FileEvent {
                     uri: dependency.clone(),
                     typ: FileChangeType::CHANGED,
                 }],
-            )
-            .await;
+            },
+        ));
+        assert!(
+            std::future::poll_fn(|cx| std::task::Poll::Ready(
+                std::future::Future::poll(watched.as_mut(), cx).is_pending()
+            ))
+            .await
+        );
         let mut ready = Box::pin(server.await_document(&uri));
         assert!(
             std::future::poll_fn(|cx| std::task::Poll::Ready(
@@ -3091,10 +3097,21 @@ async fn scheduling_foreign_churn_revalidates_unchanged_importers() {
             .await,
             "reads after a saved foreign edit must wait for revalidation"
         );
-        server.recheck(affected).await;
+        if iteration % 2 == 0 {
+            version += 1;
+            server
+                .edit_document(
+                    uri.clone(),
+                    format!("{source}\n// foreground edit {version}\n"),
+                    version,
+                    false,
+                )
+                .await;
+        }
+        watched.await;
         ready.await;
         let published = scheduling_diagnostic(&mut wire).await;
-        assert_eq!(published["version"], 1);
+        assert_eq!(published["version"], version);
         assert_eq!(
             published["diagnostics"].as_array().unwrap().is_empty(),
             ty == "number",
