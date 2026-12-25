@@ -150,6 +150,14 @@ impl TypeContext {
                 }
                 ItemKind::Import(decl) => {
                     if let Some(resolved) = ctx.resolved_imports.get(&decl.source).cloned() {
+                        for spec in &decl.specifiers {
+                            if let Some(alias) = &spec.alias
+                                && let Some(declaration) = resolved.type_decls.iter().rev().find(|declaration| declaration.exported && declaration.name == spec.name)
+                            {
+                                let typed = crate::checker::attach_type_decl_shallow(declaration);
+                                ctx.type_defs.insert(alias.clone(), typed.def);
+                            }
+                        }
                         for block in &resolved.for_blocks {
                             ctx.register_for_block_fns(block);
                             if let Some(trait_name) = &block.trait_name

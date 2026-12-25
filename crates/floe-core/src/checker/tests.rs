@@ -3,6 +3,37 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn builtin_collections_keep_arguments_in_annotations_aliases_and_record_reads() {
+    let source = r#"
+type Collections = { mapping: Map<string, number>, members: Set<string> }
+typealias Mapping = Map<string, number>
+typealias Members = Set<string>
+export let direct(mapping: Map<string, number>, members: Set<string>) -> (Option<number>, boolean) = {
+    (Map.get(mapping, "key"), Set.has(members, "key"))
+}
+export let aliased(mapping: Mapping, members: Members) -> (Option<number>, boolean) = {
+    (Map.get(mapping, "key"), Set.has(members, "key"))
+}
+export let fields(value: Collections) -> (Option<number>, boolean) = {
+    (Map.get(value.mapping, "key"), Set.has(value.members, "key"))
+}
+"#;
+    let good = check(source);
+    assert!(error_messages(&good).is_empty(), "{good:?}");
+    for bad in [
+        source.replace("\"key\"", "42"),
+        source.replace("Option<number>", "Option<string>"),
+    ] {
+        let diagnostics = check(&bad);
+        for name in ["direct", "aliased", "fields"] {
+            let start = bad.find(&format!("export let {name}")).unwrap();
+            let end = bad[start + 1..].find("export let ").map_or(bad.len(), |offset| start + 1 + offset);
+            assert!(diagnostics.iter().any(|d| d.severity == Severity::Error && d.span.start >= start && d.span.start < end), "{name}: {diagnostics:?}");
+        }
+    }
+}
+
+#[test]
 fn imported_union_alias_is_a_type_and_preserves_argument_checks() {
     let program = Parser::new("import { Status as State } from \"sdk\"\nlet identity(value: State) -> State = { value }\nlet bad = identity(true)")
         .parse_program().unwrap();

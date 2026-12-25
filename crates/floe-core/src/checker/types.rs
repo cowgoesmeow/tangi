@@ -8,6 +8,41 @@ use std::sync::Arc;
 use super::printer::{TypeDisplay, TypeDisplayStyle};
 use super::type_var::{self, TypeVarRef};
 
+/// Shared arity and representation for both type-expression resolvers.
+pub(crate) enum BuiltinGeneric { Array, Map, Set, Promise, Option, Settable, Result }
+
+impl BuiltinGeneric {
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        use crate::type_layout;
+        Some(match name {
+            type_layout::TYPE_ARRAY => Self::Array,
+            type_layout::TYPE_MAP => Self::Map,
+            type_layout::TYPE_SET => Self::Set,
+            type_layout::TYPE_PROMISE => Self::Promise,
+            type_layout::TYPE_OPTION => Self::Option,
+            type_layout::TYPE_SETTABLE => Self::Settable,
+            type_layout::TYPE_RESULT => Self::Result,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn arity(&self) -> usize {
+        match self { Self::Map | Self::Result => 2, _ => 1 }
+    }
+
+    pub(crate) fn resolve(&self, mut arg: impl FnMut(usize) -> Type) -> Type {
+        match self {
+            Self::Array => Type::Array(Arc::new(arg(0))),
+            Self::Map => Type::Map { key: Arc::new(arg(0)), value: Arc::new(arg(1)) },
+            Self::Set => Type::Set { element: Arc::new(arg(0)) },
+            Self::Promise => Type::Promise(Arc::new(arg(0))),
+            Self::Option => Type::option_of(arg(0)),
+            Self::Settable => Type::Settable(Arc::new(arg(0))),
+            Self::Result => Type::result_of(arg(0), arg(1)),
+        }
+    }
+}
+
 // ── Types ────────────────────────────────────────────────────────
 
 /// Internal type representation used by the checker.

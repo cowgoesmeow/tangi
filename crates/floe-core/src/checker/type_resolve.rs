@@ -285,6 +285,18 @@ impl Checker {
             }
             return g.clone();
         }
+        if let Some(builtin) = super::types::BuiltinGeneric::named(name) {
+            self.check_type_arg_arity(name, builtin.arity(), type_args.len(), span);
+            return builtin.resolve(|index| {
+                let inner = type_args.get(index).map(|arg| self.resolve_type(arg)).unwrap_or(Type::Unknown);
+                if index == 0 && !type_args.is_empty()
+                    && matches!(name, type_layout::TYPE_OPTION | type_layout::TYPE_SETTABLE)
+                {
+                    self.check_erased_payload(name, &inner, span);
+                }
+                inner
+            });
+        }
 
         match name {
             type_layout::TYPE_NUMBER => Type::Number,
@@ -294,74 +306,6 @@ impl Checker {
             type_layout::TYPE_UNDEFINED => Type::Undefined,
             type_layout::TYPE_UNKNOWN => Type::Unknown,
             type_layout::TYPE_ERROR | type_layout::TYPE_RESPONSE => Type::Named(name.to_string()),
-            type_layout::TYPE_RESULT => {
-                self.check_type_arg_arity(name, 2, type_args.len(), span);
-                let ok = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                let err = type_args
-                    .get(1)
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                Type::result_of(ok, err)
-            }
-            type_layout::TYPE_OPTION | type_layout::TYPE_SETTABLE => {
-                self.check_type_arg_arity(name, 1, type_args.len(), span);
-                let inner = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                if !type_args.is_empty() {
-                    self.check_erased_payload(name, &inner, span);
-                }
-                if name == type_layout::TYPE_OPTION {
-                    Type::option_of(inner)
-                } else {
-                    Type::Settable(Arc::new(inner))
-                }
-            }
-            type_layout::TYPE_ARRAY => {
-                self.check_type_arg_arity(name, 1, type_args.len(), span);
-                let inner = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                Type::Array(Arc::new(inner))
-            }
-            type_layout::TYPE_MAP => {
-                self.check_type_arg_arity(name, 2, type_args.len(), span);
-                let key = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                let value = type_args
-                    .get(1)
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                Type::Map {
-                    key: Arc::new(key),
-                    value: Arc::new(value),
-                }
-            }
-            type_layout::TYPE_SET => {
-                self.check_type_arg_arity(name, 1, type_args.len(), span);
-                let element = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                Type::Set {
-                    element: Arc::new(element),
-                }
-            }
-            type_layout::TYPE_PROMISE => {
-                self.check_type_arg_arity(name, 1, type_args.len(), span);
-                let inner = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                Type::Promise(Arc::new(inner))
-            }
             _ => {
                 // Trait names are not types — always error when used in a type position.
                 if !self.registering_types && self.traits.trait_defs.contains_key(name) {
@@ -414,6 +358,7 @@ impl Checker {
                     // Capture nested structural fields while specializing in the
                     // declaration's scope, before a consumer can shadow their names.
                     && (!info.type_params.is_empty()
+                        || matches!(info.def, super::TypeDef::Alias(_))
                         || (!self.nominal_import_types.contains(name)
                             && (!self.expanding_types.is_empty()
                                 || self.shadowed_import_types.contains(name))))

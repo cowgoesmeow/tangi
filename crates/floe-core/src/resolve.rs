@@ -956,6 +956,13 @@ fn resolve_from_source<'a>(
         };
         for spec in &decl.specifiers {
             let name = spec.alias.as_ref().unwrap_or(&spec.name);
+            if let Some(declaration) = module.type_decls.iter().rev().find(|ty| ty.exported && ty.name == spec.name) {
+                let exported = crate::record_resolution::binding(declaration, name, item.span);
+                if let Some(origin) = module.origins.get(&spec.name) {
+                    imports.origins.insert(name.clone(), origin.clone());
+                }
+                imports.type_decls.push(exported);
+            }
             if let Some(func) = module.function_decls.iter().find(|f| f.name == spec.name) {
                 let mut exported = func.clone();
                 if let Some(alias) = &spec.alias {
@@ -994,9 +1001,16 @@ fn resolve_from_source<'a>(
                     continue;
                 };
                 for spec in &decl.specifiers {
-                    // Signatures carry original declaration names. Keep the
-                    // existing opaque fallback for renamed imports rather
-                    // than creating a second nominal type under the alias.
+                    if let Some(alias) = &spec.alias
+                        && let Some(declaration) = module.type_decls.iter().rev().find(|ty| ty.exported && ty.name == spec.name)
+                    {
+                        let mut renamed = crate::record_resolution::binding(declaration, alias, spec.span);
+                        renamed.exported = false;
+                        imports.type_decls.push(renamed);
+                        if let Some((origin, _)) = module.origins.get(&spec.name) {
+                            type_origins.insert(alias.clone(), origin.clone());
+                        }
+                    }
                     if spec.alias.is_none()
                         && module
                             .type_decls

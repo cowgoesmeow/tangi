@@ -20,6 +20,7 @@ pub(crate) mod parse_validation;
 pub mod parser;
 pub mod pretty;
 pub mod reference;
+pub(crate) mod record_resolution;
 pub mod resolve;
 pub mod sourcemap;
 pub mod stdlib;
