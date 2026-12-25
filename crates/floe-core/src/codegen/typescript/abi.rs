@@ -142,12 +142,19 @@ pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
             if !needs_conversion(t) {
                 return value.into();
             }
+            // Contextual tuple typing retains arity and element positions
+            // without making the result readonly or asserting its payload types.
             format!(
-                "[{}]",
+                "([{}] satisfies [{}])",
                 parts
                     .iter()
                     .enumerate()
                     .map(|(i, t)| convert(t, &format!("{value}[{i}]"), outbound))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                parts
+                    .iter()
+                    .map(|_| "unknown")
                     .collect::<Vec<_>>()
                     .join(", ")
             )
@@ -223,8 +230,8 @@ pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
 #[cfg(all(test, feature = "native"))]
 mod tests {
     use super::{convert, ty};
-    use crate::interop::{ObjectField, TsType};
-    use std::{fs, process::Command};
+    use crate::interop::{ObjectField, TsType, native::Project};
+    use std::{collections::BTreeMap, fs, path::PathBuf, process::Command};
 
     #[test]
     fn optional_nested_payload_without_union_guards_absence() {
@@ -251,11 +258,20 @@ mod tests {
             },
         ]);
         let source = format!(
-            "function bridge(value: {}) {{ return {}; }}\n{}",
+            "function bridge(value: {}) {{ return {}; }}\nfunction outbound(value: {}) {{ return {}; }}\n{}",
             ty(&shape, false),
             convert(&shape, "value", false),
+            ty(&shape, true),
+            convert(&shape, "value", true),
             r#"
 const missing = bridge({});
+const readonlyContract: { tuple: readonly [{ label: string | null | undefined }] | null | undefined } = bridge({});
+const mutableContract: { tuple: [{ label: string | null | undefined }] | null | undefined } = bridge({ tuple: [{ label: 'mutable' }] });
+if (readonlyContract.tuple !== undefined || mutableContract.tuple?.[0].label !== 'mutable') throw Error('tuple contracts');
+const wire: { tuple?: [{ label: string | null }] } = outbound({ tuple: [{ label: undefined }] });
+if (!wire.tuple || wire.tuple[0].label !== null) throw Error('outbound tuple');
+wire.tuple[0] = { label: 'writable' };
+if (wire.tuple[0].label !== 'writable') throw Error('mutable outbound tuple');
 if (missing.object !== undefined || missing.array !== undefined || missing.tuple !== undefined) throw Error('missing payload');
 for (const key of ['object', 'array', 'tuple']) {
   if (!Object.hasOwn(missing, key)) throw Error('missing absence field');
@@ -267,7 +283,7 @@ if (present.object?.label !== undefined || present.array?.[0]?.label !== undefin
         );
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("consumer.ts");
-        fs::write(&file, source).unwrap();
+        fs::write(&file, &source).unwrap();
         let compiler = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../node_modules/typescript/bin/tsc");
         let checked = Command::new("bun")
@@ -289,7 +305,17 @@ if (present.object?.label !== undefined || present.array?.[0]?.label !== undefin
             String::from_utf8_lossy(&checked.stdout),
             String::from_utf8_lossy(&checked.stderr)
         );
-        let ran = Command::new("bun").arg(&file).output().unwrap();
+        let emitted = Project::open(dir.path())
+            .unwrap()
+            .emit_batch(
+                &BTreeMap::from([(PathBuf::from("consumer.ts"), source)]),
+                true,
+                None,
+            )
+            .unwrap();
+        let javascript = dir.path().join("consumer.js");
+        fs::write(&javascript, &emitted[&PathBuf::from("consumer.js")]).unwrap();
+        let ran = Command::new("bun").arg(&javascript).output().unwrap();
         assert!(
             ran.status.success(),
             "{}{}",
