@@ -743,9 +743,20 @@ struct ImportGraph {
     // A diamond must not consume two revisions of the same dependency.
     // Cross-analysis cache entries are still validated on the first read.
     syntax: HashMap<PathBuf, std::sync::Arc<Program>>,
+    // Resolution-local only: a later analysis must observe newly created configs.
+    configs: HashMap<PathBuf, Option<PathBuf>>,
 }
 
 impl ImportGraph {
+    fn config(&mut self, dir: &Path) -> Option<PathBuf> {
+        if let Some(config) = self.configs.get(dir) {
+            return config.clone();
+        }
+        let config = find_tsconfig_from(dir);
+        self.configs.insert(dir.to_owned(), config.clone());
+        config
+    }
+
     fn track(&mut self, source: &str, path: &Path) {
         self.dependencies.insert(path.to_owned());
         if !source.starts_with('.')
@@ -922,9 +933,9 @@ fn resolve_single_import<'a>(
         // A linked package's aliases belong to its producer, never its consumer.
         let producer_paths;
         let producer_dir = path.parent().unwrap_or(Path::new("."));
-        let config = find_tsconfig_from(producer_dir);
+        let config = graph.config(producer_dir);
         let paths = if (config.is_some() || workspace::manifest(&path).is_some())
-            && config != find_tsconfig_from(importer.parent().unwrap_or(Path::new(".")))
+            && config != graph.config(importer.parent().unwrap_or(Path::new(".")))
         {
             graph.dependencies.extend(config);
             producer_paths = TsconfigPaths::from_project_dir(producer_dir);
@@ -1646,6 +1657,43 @@ fn collect_type_names(type_expr: &TypeExpr, names: &mut HashSet<String>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn config_lookup_is_scoped_to_one_resolution() {
+        let root = tempfile::tempdir().unwrap();
+        let nested = root.path().join("src/nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        let outer = root.path().join("tsconfig.json");
+        std::fs::write(&outer, "{}").unwrap();
+        let mut graph = ImportGraph::default();
+        assert_eq!(graph.config(&nested), Some(outer));
+        let inner = nested.join("tsconfig.json");
+        std::fs::write(&inner, "{}").unwrap();
+        assert_eq!(ImportGraph::default().config(&nested), Some(inner));
+    }
+
+    #[test]
+    #[ignore = "scaled micro-measurement"]
+    fn measure_thousand_file_config_lookup() {
+        let root = tempfile::tempdir().unwrap();
+        let nested = root.path().join("src/a/b/c");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(root.path().join("tsconfig.json"), "{}").unwrap();
+        let start = std::time::Instant::now();
+        for _ in 0..1000 {
+            std::hint::black_box(find_tsconfig_from(&nested));
+        }
+        let uncached = start.elapsed();
+        let start = std::time::Instant::now();
+        let mut graph = ImportGraph::default();
+        for _ in 0..1000 {
+            std::hint::black_box(graph.config(&nested));
+        }
+        eprintln!(
+            "1000 same-directory config lookups: uncached {uncached:?}, graph-local {:?}",
+            start.elapsed()
+        );
+    }
+
     #[test]
     fn checked_graph_reports_nested_cycles_at_root_import() {
         let (_dir, base) = setup_files(&[
