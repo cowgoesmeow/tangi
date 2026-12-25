@@ -215,7 +215,10 @@ fn service_preserves_once_per_package_configuration_precedence_warnings() {
                 assert_eq!(warm.stdout, standalone.stdout);
                 assert_eq!(warm.stderr, standalone.stderr);
                 let stderr = String::from_utf8_lossy(&warm.stderr);
-                assert_eq!(stderr.matches("ignoring").count(), usize::from(revision < 2));
+                assert_eq!(
+                    stderr.matches("ignoring").count(),
+                    usize::from(revision < 2)
+                );
                 expected.push(format!(
                     "Served {modules} module(s), resumed package: {}",
                     !expected.is_empty()

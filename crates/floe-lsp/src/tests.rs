@@ -2162,11 +2162,15 @@ async fn scheduling_repeated_edit_bursts_publish_only_latest_diagnostics() {
         };
         edits.push(spawn_edit(1));
         reached.await.unwrap();
-        sources.push(Arc::downgrade(&server.inputs.lock().await.open[&uri].source));
+        sources.push(Arc::downgrade(
+            &server.inputs.lock().await.open[&uri].source,
+        ));
         for edit in 2..=8 {
             edits.push(spawn_edit(edit));
             scheduling_accepted(&server, &uri, round * 8 + edit).await;
-            sources.push(Arc::downgrade(&server.inputs.lock().await.open[&uri].source));
+            sources.push(Arc::downgrade(
+                &server.inputs.lock().await.open[&uri].source,
+            ));
         }
         resume.send(()).unwrap();
         for edit in edits {

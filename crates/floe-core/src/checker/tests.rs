@@ -1030,7 +1030,9 @@ fn diagnostic_named_argument_typo_reports_primary_error_and_recovers() {
 
 #[test]
 fn diagnostic_named_argument_typo_does_not_choose_ambiguous_label() {
-    let diags = check("let scale(count: number, coin: number) -> number = { count + coin }\nlet answer = scale(coun: 2)");
+    let diags = check(
+        "let scale(count: number, coin: number) -> number = { count + coin }\nlet answer = scale(coun: 2)",
+    );
     let error = diags
         .iter()
         .find(|d| d.message.contains("unknown argument"))
@@ -1065,8 +1067,7 @@ fn diagnostic_arity_explains_safe_manual_repair() {
 
 #[test]
 fn diagnostic_result_payload_explains_expected_and_actual_without_changing_contract() {
-    let diags =
-        check("let take(value: Result<number, string>) = { value }\nlet answer = take(1)");
+    let diags = check("let take(value: Result<number, string>) = { value }\nlet answer = take(1)");
     let error = diags
         .iter()
         .find(|d| {

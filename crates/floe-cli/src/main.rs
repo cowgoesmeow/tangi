@@ -642,7 +642,8 @@ fn compile_project_inputs(
             inputs.as_ref().unwrap().checked(file);
             continue;
         }
-        let output = match service::request(&mut service, file, true, &mut compilers.warned_configs) {
+        let output = match service::request(&mut service, file, true, &mut compilers.warned_configs)
+        {
             Some(output) => output,
             None => package(&mut compilers, &canonical, &mut inputs, false)?.compile_file(
                 file,
@@ -810,7 +811,8 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
             checked += 1;
             continue;
         }
-        if let Some(output) = service::request(&mut service, file, false, &mut compilers.warned_configs)
+        if let Some(output) =
+            service::request(&mut service, file, false, &mut compilers.warned_configs)
         {
             if report_diagnostics(&file.to_string_lossy(), &output.source, &output.diagnostics) {
                 errors += 1;

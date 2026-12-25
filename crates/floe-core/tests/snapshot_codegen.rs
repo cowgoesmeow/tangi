@@ -67,8 +67,8 @@ fn compile_fixture(name: &str) -> String {
 #[test]
 #[ignore = "requires bun and experiments/tsrs-interop npm dependencies"]
 fn declarations_are_consumable_across_typescript_versions() {
-    let experiment = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../experiments/tsrs-interop");
+    let experiment =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../experiments/tsrs-interop");
     let dir = tempfile::tempdir().unwrap();
     let code = compile(
         r#"
@@ -149,8 +149,14 @@ if (arrayPerson !== undefined && indexPerson !== undefined) {
     )
     .unwrap();
     for package in ["typescript-5-9", "typescript-6", "typescript"] {
-        let compiler = experiment.join("node_modules").join(package).join("bin/tsc");
-        assert!(compiler.exists(), "install experiments/tsrs-interop dependencies");
+        let compiler = experiment
+            .join("node_modules")
+            .join(package)
+            .join("bin/tsc");
+        assert!(
+            compiler.exists(),
+            "install experiments/tsrs-interop dependencies"
+        );
         let output = std::process::Command::new("bun")
             .arg(&compiler)
             .args([
