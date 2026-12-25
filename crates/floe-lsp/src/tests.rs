@@ -3756,3 +3756,144 @@ async fn scheduling_open_linked_package_prefers_bare_import_over_relative_path()
     );
     transport.abort();
 }
+
+#[tokio::test]
+async fn record_literal_completion_offers_only_missing_keys() {
+    use tower_lsp::lsp_types::{
+        CompletionParams, CompletionResponse, CompletionTextEdit, TextDocumentIdentifier,
+        TextDocumentPositionParams,
+    };
+
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (_dir, uri) = scheduling_project();
+    let declarations = "type User = { name: string, age: number, active: boolean }\n\
+                        type Child = { label: string, count: number }\n\
+                        type Parent = { child: Child, other: number }\n\
+                        type Metadata = { type: string, count: number }\n";
+    for (version, (literal, expected)) in [
+        ("User { | }", vec!["active", "age", "name"]),
+        (r#"User { name: "},", | age: 2 }"#, vec!["active"]),
+        ("User { name, a| }", vec!["active", "age"]),
+        ("Parent { child: Child { l| }, other: 2 }", vec!["label"]),
+        ("User { name: choose(1, 2), | }", vec!["active", "age"]),
+        ("User { name: \"Ada\", |", vec!["active", "age"]),
+        ("User { name: \"Ada\", age: 2, active: true, | }", vec![]),
+        ("User { zz| }", vec![]),
+        ("User { name: \"Ada\", /* }, */ | }", vec!["active", "age"]),
+        ("Metadata { c| }", vec!["count"]),
+        ("Metadata { type: \"x\", | }", vec!["count"]),
+        ("User { name: \"🙂\", a| }", vec!["active", "age"]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let marked = format!("{declarations}let _user = {literal}");
+        let offset = marked.find('|').unwrap();
+        let source = marked.replacen('|', "", 1);
+        server
+            .edit_document(uri.clone(), source.as_str(), version as i32 + 1, version == 0)
+            .await;
+        scheduling_diagnostic(&mut wire).await;
+        let result = server
+            .handle_completion(CompletionParams {
+                text_document_position: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: offset_to_position(&source, offset),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+                context: Some(tower_lsp::lsp_types::CompletionContext {
+                    trigger_kind: tower_lsp::lsp_types::CompletionTriggerKind::TRIGGER_CHARACTER,
+                    trigger_character: Some(" ".into()),
+                }),
+            })
+            .await
+            .unwrap()
+            .unwrap_or_else(|| panic!("missing completion response for {literal}"));
+        let CompletionResponse::Array(items) = result else {
+            panic!("expected completion array");
+        };
+        let mut labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
+        labels.sort_unstable();
+        assert_eq!(labels, expected, "{literal}");
+        for item in items {
+            let Some(CompletionTextEdit::Edit(edit)) = item.text_edit else {
+                panic!("field completion must replace the typed prefix");
+            };
+            assert_eq!(edit.new_text, format!("{}: ${{1}}", item.label));
+            assert_eq!(edit.range.end, offset_to_position(&source, offset));
+            assert_eq!(
+                edit.range.start,
+                offset_to_position(
+                    &source,
+                    offset - word_prefix_at_offset(&source, offset).len()
+                )
+            );
+            assert_eq!(
+                item.insert_text_format,
+                Some(tower_lsp::lsp_types::InsertTextFormat::SNIPPET)
+            );
+            assert!(item.detail.is_some());
+        }
+    }
+    transport.abort();
+}
+
+#[tokio::test]
+async fn record_literal_completion_preserves_existing_colon_and_value_context() {
+    use tower_lsp::lsp_types::{
+        CompletionParams, CompletionResponse, CompletionTextEdit, TextDocumentIdentifier,
+        TextDocumentPositionParams,
+    };
+
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (_dir, uri) = scheduling_project();
+    for (version, literal) in [
+        r#"User { na|me: "Ada" }"#,
+        r#"User { name: val| }"#,
+        r#"User { ..val| }"#,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let marked = format!(
+            "type User = {{ name: string }}\nlet value = \"Ada\"\nlet _user = {literal}"
+        );
+        let offset = marked.find('|').unwrap();
+        let source = marked.replacen('|', "", 1);
+        server
+            .edit_document(uri.clone(), source.as_str(), version as i32 + 1, version == 0)
+            .await;
+        scheduling_diagnostic(&mut wire).await;
+        let result = server
+            .handle_completion(CompletionParams {
+                text_document_position: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position: offset_to_position(&source, offset),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+                context: None,
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        let CompletionResponse::Array(items) = result else {
+            panic!("expected completion array");
+        };
+        if version == 0 {
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].label, "name");
+            let Some(CompletionTextEdit::Edit(edit)) = &items[0].text_edit else {
+                panic!("expected prefix replacement");
+            };
+            assert_eq!(edit.new_text, "name");
+            assert_eq!(edit.range.start, offset_to_position(&source, offset - 2));
+            assert_eq!(edit.range.end, offset_to_position(&source, offset + 2));
+        } else {
+            assert!(items.iter().any(|item| item.label == "value"), "{literal}");
+            assert!(!items.iter().any(|item| item.label == "name"), "{literal}");
+        }
+    }
+    transport.abort();
+}
