@@ -6,11 +6,14 @@ Run from the repository root on Linux with GNU `time`, `/proc` and Bun. Use the 
 bun install --frozen-lockfile
 FLOE=/absolute/path/to/previous/floe bun run bench:local > /tmp/previous.json
 FLOE=/absolute/path/to/candidate/floe bun run bench:local > /tmp/candidate.json
+FLOE_BASELINE=/absolute/path/to/previous/floe FLOE=/absolute/path/to/candidate/floe bun run bench:generated
 ```
 
 The fixture has 1, 10 or 50 independent files, each exporting a numeric function and testing it once. Setup is outside the timings. Cold check is the first process for each fixture, not a flushed OS cache. Warm check, build and test each start a new process per sample. The harness verifies output and test counts. Five rounds by default; set `FLOE_PERF_ROUNDS=30` for longer comparisons. The JSON includes raw samples and nearest-rank p95. With five samples, p95 is the maximum, not a reliable tail estimate.
 
 For 0.8 and later, each round builds into a fresh output directory and then builds into that same directory again. `build_50_first_ms` measures initial publication; `build_50_repeat_ms` measures reuse. Neither includes the fixture setup or the time to verify the generated files.
+
+`bench:generated` runs the tree-shaken ESM in Node 22 or later. Each timed batch filters and transforms 1,048,576 numbers in groups of 8 or 1,024. Twelve rounds alternate order after warm-up, checking the result against a JavaScript reference. The harness verifies that the unused export disappears and the bundle maps to Floe. A separate V8 sampling pass includes garbage-collected objects: bytes per call are estimates of allocation volume, not object counts or retained memory. Small differences can be noise.
 
 ## Release budgets
 
