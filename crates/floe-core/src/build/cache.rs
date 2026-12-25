@@ -107,7 +107,7 @@ impl CacheStore {
             match file.read(&mut buf) {
                 Ok(0) => return Ok(hash.digest()),
                 Ok(size) => hash.update(&buf[..size]),
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(error) => return Err(error),
             }
         }
