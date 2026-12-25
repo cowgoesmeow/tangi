@@ -11,6 +11,10 @@ import { buildSync } from 'esbuild';
 const source = `export let run(xs: Array<number>) -> Array<number> = {
     Array.filterMap(xs, (n: number) -> if n % 2 == 0 { Some(n * 3) } else { None })
 }
+typealias Mapper = (number) -> Option<number>
+export let fromSource(left: () -> Array<number>, right: () -> Mapper) = {
+    Array.filterMap(left(), right())
+}
 export let unused() -> string = { "TREE_SHAKE_ME" }
 `;
 
@@ -20,7 +24,7 @@ async function compile(binary, root) {
   const js = readFileSync(join(root, 'lib/batch.js'), 'utf8');
   assert.match(js, /TREE_SHAKE_ME/);
   const { outputFiles: [map, bundle] } = buildSync({
-    stdin: { contents: 'export { run } from "./lib/batch.js"', resolveDir: root },
+    stdin: { contents: 'export { run, fromSource } from "./lib/batch.js"', resolveDir: root },
     bundle: true, minify: true, format: 'esm', sourcemap: 'external',
     outfile: join(root, 'out.mjs'), write: false,
   });
@@ -28,8 +32,8 @@ async function compile(binary, root) {
   const { mappings, sources } = JSON.parse(map.text);
   assert(mappings && sources.some(path => path.endsWith('batch.fl')));
   writeFileSync(join(root, 'out.mjs'), bundle.contents);
-  const { run } = await import(pathToFileURL(join(root, 'out.mjs')));
-  return { run, version: exec('--version').trim(), js_bytes: Buffer.byteLength(js),
+  const { run, fromSource } = await import(pathToFileURL(join(root, 'out.mjs')));
+  return { run, fromSource, version: exec('--version').trim(), js_bytes: Buffer.byteLength(js),
     bundle_bytes: bundle.contents.length, cases: [] };
 }
 
@@ -66,26 +70,32 @@ try {
     writeFileSync(join(root, 'batch.fl'), source);
     builds.push(await compile(binary, root));
   }
-  for (const length of [8, 1024]) {
+  for (const [mode, length] of [['inline', 8], ['inline', 1024], ['factories', 8], ['factories', 1024]]) {
     const input = Array.from({ length }, (_, i) => i);
     const expected = input.filter(n => n % 2 === 0).map(n => n * 3);
+    const left = () => input;
+    const transform = n => n % 2 === 0 ? n * 3 : undefined;
+    const right = () => transform;
+    const trials = builds.map(({ run, fromSource, cases }) => ({
+      run: mode === 'inline' ? run : () => fromSource(left, right), cases,
+    }));
     const calls = 2 ** 20 / length;
     const checksum = batch(() => expected, input, calls);
-    for (const { run, cases } of builds) {
+    for (const { run, cases } of trials) {
       assert.deepEqual(run(input), expected);
       assert.equal(batch(run, input, calls), checksum);
-      cases.push({ length, calls, ms: [] });
+      cases.push({ mode, length, calls, ms: [] });
     }
     for (let round = 0; round < 12; round++) {
-      for (const { run, cases } of builds) {
+      for (const { run, cases } of trials) {
         const start = performance.now();
         const sum = batch(run, input, calls);
         cases.at(-1).ms.push(performance.now() - start);
         assert.equal(sum, checksum);
       }
-      builds.reverse();
+      trials.reverse();
     }
-    for (const { run, cases } of builds) {
+    for (const { run, cases } of trials) {
       const sample = cases.at(-1);
       const sorted = sample.ms.toSorted((a, b) => a - b);
       sample.median_ms = (sorted[5] + sorted[6]) / 2;
