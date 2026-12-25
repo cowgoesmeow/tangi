@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.18.0-privfloe.1`
+
+- Generic calls infer callback inputs from ordinary arguments and earlier callback results, including named and piped calls.
+- Record construction suggests available labels and same-named bindings. The language server completes missing fields, including in unfinished nested literals.
+- `Option.toResultElse` builds an error only for a missing value.
+- Typed imports omit absent optional properties in both directions. Explicit nullable clears remain `null`. Reconstruct required record fields explicitly when an imported property can be missing.
+- Repeat builds avoid rebuilding identical ownership metadata after verifying the output files.
+- See [measurements](floe-roadmap/BASELINE.md) and the [rolling roadmap](floe-roadmap/README.md).
+
 ### Private fork release `0.17.0-privfloe.1`
 
 - The compiler shares standard library metadata and avoids repeated parent directory checks during read-only build validation. Publication checks paths again before writes and deletions.

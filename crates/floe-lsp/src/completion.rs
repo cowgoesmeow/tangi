@@ -1,4 +1,5 @@
 pub(super) mod paths;
+pub(super) mod records;
 pub(super) mod workspace;
 
 use std::collections::HashMap;

@@ -55,6 +55,21 @@ async let name() -> T = {
 }
 ```
 
+Generic calls infer callback parameter types from the other arguments, including
+collection elements and named arguments supplied in a different order. Callback
+results also inform later callbacks in source order:
+
+```floe
+type User = { name: string }
+let apply<T, U>(value: T, callback: (T) -> U) -> U = { callback(value) }
+let users = [User { name: "Ada" }]
+let names = apply(users, (items) -> Array.map(items, (user) -> user.name))
+// names: Array<string>; neither callback needs a parameter annotation
+```
+
+Explicit callback annotations must still match the inferred input type, and
+callback results must satisfy the function's declared return requirements.
+
 ### Type
 
 ```floe

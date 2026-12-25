@@ -1,13 +1,13 @@
 # Release tasks
 
-[Roadmap](README.md) · [Previous tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.16.0-privfloe.1/floe-roadmap/TASKS.md)
+[Roadmap](README.md) · [Previous tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.17.0-privfloe.1/floe-roadmap/TASKS.md)
 
-## 0.17.0-privfloe.1
+## 0.18.0-privfloe.1 — everyday usability
 
-- [x] 89. Upgrade `wavelength-floe` to published 0.16 and migrate another business module with caller and rollback checks. [#233](https://github.com/cowgoesmeow/privfloe/pull/233)
-- [x] 90. Profile and improve first builds of large projects. [#235](https://github.com/cowgoesmeow/privfloe/pull/235)
-- [x] 91. Reduce repeat build cost while preserving incremental invalidation and output ownership. [#236](https://github.com/cowgoesmeow/privfloe/pull/236) [Ownership correction #240](https://github.com/cowgoesmeow/privfloe/pull/240)
-- [x] 92. Reduce language server memory during sustained TypeScript dependency edits. [#239](https://github.com/cowgoesmeow/privfloe/pull/239)
-- [x] 93. Improve diagnostic explanations, spans and actionable fixes. [#237](https://github.com/cowgoesmeow/privfloe/pull/237)
-- [x] 94. Highlight inline and fenced Floe consistently across guides, demos and playground, with visual regression coverage. [#234](https://github.com/cowgoesmeow/privfloe/pull/234)
-- [x] 95. Audit RC1 readiness and rehearse install, upgrade and rollback on all supported archives. [#238](https://github.com/cowgoesmeow/privfloe/pull/238)
+- [x] 96. Upgrade `wavelength-floe` to 0.17, migrate business logic and record remaining friction. [#247](https://github.com/cowgoesmeow/privfloe/pull/247)
+- [x] 97. Improve contextual inference for generic calls and callbacks without accepting incompatible types. [#244](https://github.com/cowgoesmeow/privfloe/pull/244)
+- [x] 98. Preserve TypeScript boundary semantics for optional, nullable or generic values. [#249](https://github.com/cowgoesmeow/privfloe/pull/249)
+- [x] 99. Reduce boilerplate in record construction, updates or destructuring. [#246](https://github.com/cowgoesmeow/privfloe/pull/246)
+- [x] 100. Simplify common error-handling flows while retaining typed failures. [#245](https://github.com/cowgoesmeow/privfloe/pull/245)
+- [x] 101. Reduce incremental build work without trusting stale outputs or missing edits. [#248](https://github.com/cowgoesmeow/privfloe/pull/248)
+- [x] 102. Improve contextual language-server feedback with editor-level regression coverage. [#250](https://github.com/cowgoesmeow/privfloe/pull/250)

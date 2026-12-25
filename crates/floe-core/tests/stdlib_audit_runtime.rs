@@ -165,6 +165,8 @@ export let replace(s: string) = { s |> String.replace("a", "x") }
 export let replaceAll(s: string) = { s |> String.replaceAll("a", "x") }
 export let empty(s: string) = { s |> String.isEmpty }
 export let replacement(s: string, search: string, value: string) = { String.replaceAll(s, search, value) }
+export let requireNumber(value: Option<number>, missing: () -> string) -> Result<number, string> = { value |> Option.toResultElse(missing) }
+export let requireDirect(value: Option<number>, missing: () -> string) = { Option.toResultElse(value, missing) }
 export let optional(value: Option<number>, fallback: () -> number) -> number = { value |> Option.unwrapOrElse(fallback) }
 export let result(value: Result<number, string>, fallback: (string) -> number) -> number = { value |> Result.unwrapOrElse(fallback) }
 export let directOptional(value: Option<number>, fallback: () -> number) = { Option.unwrapOrElse(value, fallback) }
@@ -174,6 +176,14 @@ export let characters(s: string) -> Array<string> = { s |> String.toArray }
 export let indexedCharacters(s: string) -> Array<string> = { s |> String.toArray |> Array.from((ch, index) -> `${index}:${ch}`) }
 "#,
         r#"
+for (const required of [requireNumber, requireDirect]) {
+    let calls = 0;
+    const missing = () => { calls++; return "missing"; };
+    equal(required(0, missing), {ok: true, value: 0});
+    equal(calls, 0);
+    equal(required(undefined, missing), {ok: false, error: "missing"});
+    equal(calls, 1);
+}
 equal(replace("aba"), "xba");
 equal(replaceAll("aba"), "xbx");
 equal(replacement("aba", "", "-"), "-a-b-a-");
@@ -214,6 +224,7 @@ fn stdlib_audit_rejects_invalid_input_and_callback_types() {
         "let bad(xs: Set<number, string>) = { xs }",
         "let bad = Map.fromArray([(\"a\", 1)]) |> Map.mapValues((v: string, k: number) -> k)",
         "let bad = Set.fromArray([1]) |> Set.filter((n) -> n + 1)",
+        "let bad(value: Option<number>) = { value |> Option.toResultElse(1) }",
         "let bad(value: Option<number>) = { value |> Option.unwrapOrElse(() -> \"wrong\") }",
         "let bad(value: Result<number, string>) = { value |> Result.unwrapOrElse((e: number) -> e) }",
     ] {

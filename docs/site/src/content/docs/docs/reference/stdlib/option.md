@@ -17,6 +17,7 @@ Functions for working with `Option<T>` (`Some(v)` / `None`) values.
 | `Option.isSome` | `(Option<T>) -> boolean` | Check if value is present |
 | `Option.isNone` | `(Option<T>) -> boolean` | Check if value is absent |
 | `Option.toResult` | `(Option<T>, E) -> Result<T, E>` | Convert to Result with error for None |
+| `Option.toResultElse` | `(Option<T>, () -> E) -> Result<T, E>` | Return `Ok(value)` for a present value, including `0`, `false` or `""`. Call the error factory once only for `None`. |
 | `Option.filter` | `(Option<T>, (T) -> boolean) -> Option<T>` | Keep Some if predicate passes, else None |
 | `Option.or` | `(Option<T>, Option<T>) -> Option<T>` | Return first Some, else second |
 | `Option.orElse` | `(Option<T>, () -> Option<T>) -> Option<T>` | Lazy fallback chain |
