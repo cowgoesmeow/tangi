@@ -371,7 +371,19 @@ pub(super) fn publish_excluding(
     if artifacts.is_empty() && old == next {
         return Ok(());
     }
-    let manifest = encode_manifest(&next)?;
+    publish_prepared(root, &old, &next, artifacts)
+}
+
+fn publish_prepared(
+    root: &Path,
+    old: &BTreeMap<PathBuf, Entry>,
+    next: &BTreeMap<PathBuf, Entry>,
+    artifacts: BTreeMap<PathBuf, String>,
+) -> Result<()> {
+    // Read-only inspection may share parent checks, but no such cached result
+    // authorizes a mutation. Recheck full paths at every mutation boundary.
+    validate_output_root(root)?;
+    let manifest = encode_manifest(next)?;
     let staging = tempfile::Builder::new()
         .prefix(".floe-publish-")
         .tempdir_in(root)?;
@@ -395,9 +407,11 @@ pub(super) fn publish_excluding(
     let transaction = (|| -> Result<()> {
         for (index, path) in affected.iter().enumerate() {
             let target = root.join(path);
+            inspect(&target)?;
             if target.exists() {
                 let saved = backup.join(index.to_string());
                 // Keep the previous file visible until its atomic replacement.
+                inspect(&saved)?;
                 fs::hard_link(&target, &saved)?;
                 backups.push((target, saved));
             }
@@ -411,30 +425,40 @@ pub(super) fn publish_excluding(
                 parent = parent.parent().context("missing output root")?;
             }
             for directory in missing.into_iter().rev() {
+                inspect(&directory)?;
                 fs::create_dir(&directory)?;
                 directories.push(directory);
             }
+            inspect(&target)?;
+            inspect(&fresh.join(index.to_string()))?;
             fs::rename(fresh.join(index.to_string()), &target)?;
             installed.push(target);
         }
         for path in old.keys().filter(|path| !next.contains_key(*path)) {
             let target = root.join(path);
+            inspect(&target)?;
             if target.exists() {
                 fs::remove_file(target)?;
             }
         }
+        inspect(&fresh.join("manifest"))?;
+        inspect(&root.join(MANIFEST))?;
         fs::rename(fresh.join("manifest"), root.join(MANIFEST))?;
         Ok(())
     })();
     if let Err(error) = transaction {
         let rollback = (|| -> Result<()> {
             for path in installed.iter().rev() {
+                inspect(path)?;
                 fs::remove_file(path)?;
             }
             for path in directories.iter().rev() {
+                inspect(path)?;
                 fs::remove_dir(path)?;
             }
             for (target, saved) in backups.iter().rev() {
+                inspect(target)?;
+                inspect(saved)?;
                 fs::rename(saved, target)?;
             }
             Ok(())
@@ -652,6 +676,41 @@ mod tests {
         fs::remove_file(&leaf)?;
         symlink(outside.path().join("victim.js"), &leaf)?;
         assert!(inspection.inspect(&leaf).is_err());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stale_pruning_rechecks_parents_after_read_only_validation() -> Result<()> {
+        use std::os::unix::fs::symlink;
+        let directory = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        let root = directory.path();
+        let original = outputs(&[("nested/a.js", "a"), ("nested/b.js", "b")]);
+        publish(root, Path::new(""), original)?;
+        let old = read_manifest(root)?;
+        let manifest = fs::read(root.join(MANIFEST))?;
+        let mut artifacts = BTreeMap::new();
+        let next = prepare_manifest(
+            root,
+            Path::new(""),
+            &old,
+            &mut artifacts,
+            &[],
+            Path::new(""),
+        )?;
+        // Matching copies can satisfy content checks through the swapped
+        // parent; they must never authorize pruning outside the output tree.
+        fs::write(outside.path().join("a.js"), "a")?;
+        fs::write(outside.path().join("b.js"), "b")?;
+        fs::rename(root.join("nested"), root.join("original"))?;
+        symlink(outside.path(), root.join("nested"))?;
+        assert!(publish_prepared(root, &old, &next, artifacts).is_err());
+        assert_eq!(fs::read_to_string(outside.path().join("a.js"))?, "a");
+        assert_eq!(fs::read_to_string(outside.path().join("b.js"))?, "b");
+        assert_eq!(fs::read_to_string(root.join("original/a.js"))?, "a");
+        assert_eq!(fs::read_to_string(root.join("original/b.js"))?, "b");
+        assert_eq!(fs::read(root.join(MANIFEST))?, manifest);
         Ok(())
     }
 
