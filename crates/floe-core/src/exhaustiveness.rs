@@ -43,20 +43,41 @@ fn irrefutable(pattern: &Pattern) -> bool {
 
 /// Collect variant names covered by unguarded arms.
 fn covered_variant_names<'a, T>(
-    arms: &'a [MatchArm<T>],
-    variants: &[(String, Vec<Type>)],
+    arms: &[MatchArm<T>],
+    variants: &'a [(String, Vec<Type>)],
     resolve_named: &dyn Fn(&Type) -> Type,
     budget: &CoverageBudget,
 ) -> HashSet<&'a str> {
-    arms.iter()
-        .filter_map(|arm| match &arm.pattern.kind {
-            PatternKind::Variant { name, .. } => Some(name.as_str()),
-            _ => None,
-        })
-        .filter(|name| {
-            let Some((_, fields)) = variants.iter().find(|(variant, _)| variant == name) else {
-                return false;
-            };
+    variants
+        .iter()
+        .filter(|(name, fields)| {
+            // A constructor with unrestricted payloads covers its entire domain,
+            // including recursive domains that cannot be enumerated.
+            if arms.iter().any(|arm| {
+                if arm.guard.is_some() {
+                    return false;
+                }
+                let PatternKind::Variant {
+                    name: arm_name,
+                    fields: patterns,
+                } = &arm.pattern.kind
+                else {
+                    return false;
+                };
+                if arm_name != name {
+                    return false;
+                }
+                match patterns {
+                    crate::parser::ast::VariantPatternFields::Positional(patterns) => {
+                        patterns.len() == fields.len() && patterns.iter().all(irrefutable)
+                    }
+                    crate::parser::ast::VariantPatternFields::Named(patterns) => {
+                        patterns.iter().all(|(_, pattern)| irrefutable(pattern))
+                    }
+                }
+            }) {
+                return true;
+            }
             constructor_values(name, fields, resolve_named, 0, budget)
                 .iter()
                 .all(|value| {
@@ -65,6 +86,7 @@ fn covered_variant_names<'a, T>(
                     })
                 })
         })
+        .map(|(name, _)| name.as_str())
         .collect()
 }
 
@@ -621,6 +643,45 @@ mod tests {
             "type Chain = Next(Chain) | End\n\
              let f(x: Chain) = { match x { Next(_) -> 1, End -> 0 } }",
         );
+        assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
+    }
+
+    #[test]
+    fn binary_recursive_constructor_catchalls_precede_expansion() {
+        for arms in [
+            "Branch(_, _) -> 1, Leaf -> 0",
+            "Branch(Leaf, _) -> 2, Branch(_, _) -> 1, Leaf -> 0",
+            "Branch(_, _) when false -> 2, Branch(_, _) -> 1, Leaf -> 0",
+            "Leaf -> 0, Branch(_, _) -> 1",
+        ] {
+            let source = format!(
+                "type Tree = Branch(Tree, Tree) | Leaf\n\
+                 let f(x: Tree) = {{ match x {{ {arms} }} }}"
+            );
+            let diagnostics = check(&source);
+            assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
+        }
+        for arms in [
+            "Branch(Leaf, _) -> 1, Leaf -> 0",
+            "Branch(_, _) when false -> 1, Leaf -> 0",
+            "Branch(_, _) -> 1",
+        ] {
+            let source = format!(
+                "type Tree = Branch(Tree, Tree) | Leaf\n\
+                 let f(x: Tree) = {{ match x {{ {arms} }} }}"
+            );
+            assert!(has_error(&check(&source), ErrorCode::NonExhaustiveMatch));
+        }
+    }
+
+    #[test]
+    fn repeated_restrictive_arms_share_constructor_enumeration() {
+        let repeated = "Some(true) -> 1, ".repeat(128);
+        let source = format!(
+            "let f(x: Option<boolean>) = {{ match x {{ \
+             {repeated} Some(false) -> 0, None -> 0 }} }}"
+        );
+        let diagnostics = check(&source);
         assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
     }
 
