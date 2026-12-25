@@ -694,7 +694,7 @@ fn conditional_tests_the_boolean_once_without_literal_comparisons() {
         emit_typed("let choose(flag: boolean) = { if flag { 1 } else if false { 2 } else { 3 } }");
     insta::assert_snapshot!(conditional, @r"
     function choose(flag: boolean) {
-      return (flag ? 1 : false ? 2 : 3);
+      return ((flag) ? 1 : (false) ? 2 : 3);
     }
     ");
 }
