@@ -37,6 +37,7 @@ try {
   run(previous || cli, 'config', 'helpers');
   const manifest = read('package.json');
   const sample = read('lib/sample.fl');
+  const entry = read('lib/index.fl');
   const published = () => Object.fromEntries(readdirSync(join(root, 'output'), { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile())
     .map(entry => [join(entry.parentPath, entry.name), readFileSync(join(entry.parentPath, entry.name))]));
@@ -49,6 +50,18 @@ try {
     if (step === 2) run(compiler, 'api', 'check', 'candidate.json');
     run(process.execPath, tsc, '--strict', '--module', 'nodenext', '--target', 'es2022', '--exactOptionalPropertyTypes', '--noUncheckedIndexedAccess', 'consumer.mts');
     run(process.execPath, 'consumer.mjs');
+    // A same-size edit must replace the cached implementation without changing its API.
+    write('lib/index.fl', entry.replace('scale(_, 2)', 'scale(_, 3)'));
+    build(compiler, true);
+    run(process.execPath, '--input-type=module', '-e', `
+      import { reading } from '@example/readings';
+      import { matchResult } from '@example/readings/helpers';
+      const actual = matchResult(reading(3, 0), { Ok: n => n, Err: () => null });
+      if (actual !== 9) throw Error('stale package after same-size edit: ' + actual);
+    `);
+    write('lib/index.fl', entry);
+    build(compiler, true);
+    run(process.execPath, 'consumer.mjs');
     const files = published();
     write('lib/sample.fl', 'export let invalid: number = "wrong"\n');
     build(compiler, false);
@@ -58,7 +71,7 @@ try {
     write('lib/sample.fl', sample);
     build(compiler, true);
     run(process.execPath, 'consumer.mjs');
-    console.log(`PASS ${['install', 'upgrade', 'rollback'][step]}: package API, timings, helper subpath, failure preservation and recovery`);
+    console.log(`PASS ${['install', 'upgrade', 'rollback'][step]}: package API, timings, helper subpath, same-size edits, failure preservation and recovery`);
   }
 } finally {
   rmSync(root, { recursive: true, force: true });
