@@ -2478,21 +2478,40 @@ impl Checker {
                 })
                 .collect();
 
+            let positional_count = args
+                .iter()
+                .filter(|a| matches!(a, Arg::Positional(_)))
+                .count();
+
             for label in &named_labels {
                 if !fields.iter().any(|f| f == label) {
+                    let available = fields
+                        .iter()
+                        .skip(positional_count)
+                        .map(String::as_str)
+                        .filter(|name| !named_labels.contains(name));
+                    let help = match crate::suggestions::spelling(label, available.clone()) {
+                        crate::suggestions::Spelling::Unique(name) => format!(
+                            "did you mean field `{name}`? Keep the original value and change its label"
+                        ),
+                        _ => {
+                            let names = available
+                                .map(|name| format!("`{name}`"))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            if names.is_empty() {
+                                "all declared fields are already supplied; check the constructor name".into()
+                            } else {
+                                format!("available fields: {names}")
+                            }
+                        }
+                    };
                     self.emit_error_with_help(
                         format!("unknown field `{label}` on type `{type_name}`"),
                         span,
                         ErrorCode::UnknownField,
                         format!("`{label}` is not a field of `{type_name}`"),
-                        format!(
-                            "available fields: {}",
-                            fields
-                                .iter()
-                                .map(|f| format!("`{f}`"))
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        ),
+                        help,
                     );
                 }
             }
@@ -2514,24 +2533,29 @@ impl Checker {
                     vec![]
                 };
 
-                let positional_count = args
-                    .iter()
-                    .filter(|a| matches!(a, Arg::Positional(_)))
-                    .count();
-
                 for (i, field) in fields.iter().enumerate() {
                     let provided_by_name = named_labels.contains(&field.as_str());
                     let provided_by_position = i < positional_count;
                     let has_default = has_defaults.contains(field);
 
                     if !provided_by_name && !provided_by_position && !has_default {
-                        self.emit_error(
+                        let help = if matches!(syntax, ConstructSyntax::Brace)
+                            && self.env.lookup(field).is_some()
+                        {
+                            format!(
+                                "a binding named `{field}` is in scope; use shorthand `{field}` if it has the intended value"
+                            )
+                        } else {
+                            format!("supply `{field}: value` in the constructor")
+                        };
+                        self.emit_error_with_help(
                             format!(
                                 "missing required field `{field}` in `{type_name}` constructor"
                             ),
                             span,
                             ErrorCode::DuplicateDefinition,
                             format!("field `{field}` is required"),
+                            help,
                         );
                     }
                 }

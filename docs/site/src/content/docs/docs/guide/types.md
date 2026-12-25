@@ -56,6 +56,7 @@ variant constructors, opaque-module helpers — so a TypeScript-imported
 
 Field punning works for record literals: `{ name }` and `{ name: }` both
 desugar to `{ name: name }`.
+When a required field is missing, the checker points out same-named bindings you can use as shorthand. For misspellings it suggests only fields not already supplied.
 
 ```floe
 let name = "Alice"
