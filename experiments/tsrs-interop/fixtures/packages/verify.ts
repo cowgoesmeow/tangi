@@ -17,7 +17,8 @@ function run(exe: string, args: string[], status = 0) {
 }
 const source = `import trusted { differenceInCalendarDays, parseISO } from "date-fns"
 import trusted { parse, string } from "valibot"
-import { storeValue, effectValue } from "./sdk"
+import trusted { z } from "zod"
+import { storeValue, effectValue, cachedReading } from "./sdk"
 
 export let days() -> number = {
     differenceInCalendarDays(parseISO("2026-12-25"), parseISO("2026-12-20"))
@@ -29,9 +30,27 @@ export let label(value: string) -> string = {
 
 export let state(value: number) -> number = { storeValue(value) }
 export let effect(value: string) -> string = { effectValue(value) }
+export let trimmedLength(input: string) = {
+    z.string().trim().transform((text) -> text.length).parse(input)
+}
+export let reading(input: number) = { cachedReading(input) }
 `;
 const sdk = `import { createStore } from "zustand/vanilla";
 import { Effect } from "effect";
+import { QueryClient, queryOptions } from "@tanstack/react-query";
+export function cachedReading(input: number) {
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+  const options = queryOptions({
+    queryKey: ["reading", input] as const,
+    queryFn: async () => ({ value: input, label: "sample" }),
+    initialData: { value: input, label: "sample" },
+  });
+  // The key carries the result type through both cache operations.
+  client.setQueryData(options.queryKey, options.initialData);
+  const result = client.getQueryData(options.queryKey);
+  if (!result) throw new Error("missing reading");
+  return result.value;
+}
 export function storeValue(value: number): number {
   const store = createStore(() => ({ value }));
   store.setState({ value: value + 1 });
@@ -80,6 +99,10 @@ type Days = Assert<Equal<typeof api.days, () => number>>;
 type Label = Assert<Equal<typeof api.label, (value: string) => string>>;
 type State = Assert<Equal<typeof api.state, (value: number) => number>>;
 type Effect = Assert<Equal<typeof api.effect, (value: string) => string>>;
+type Transformed = Assert<Equal<typeof api.trimmedLength, (input: string) => number>>;
+type Cached = Assert<Equal<typeof api.reading, (input: number) => number>>;
+// @ts-expect-error the cache cannot accept a string key component
+api.reading("42");
 // @ts-expect-error exported declaration must reject the wrong input
 api.label(1);
 // @ts-expect-error exported declaration must retain number results
@@ -94,6 +117,10 @@ const wrong: string = api.state(1);
   assert.equal(api.label("Ada"), "Ada");
   assert.equal(api.state(41), 42);
   assert.equal(api.effect("hello"), "HELLO");
+  assert.equal(api.trimmedLength("  Ada "), 3);
+  assert.equal(api.trimmedLength(" "), 0);
+  assert.equal(api.reading(0), 0);
+  assert.equal(api.reading(42), 42);
   for (const [name, detail] of [
     ["unsupported", "bigint"], ["unknownValue", "any or unknown"],
     ["anyValue", "any or unknown"], ["symbolValue", "symbol"], ["bigintValue", "bigint"],
@@ -110,13 +137,17 @@ const wrong: string = api.state(1);
     ["parse(string(), value)", "parse(string(42), value)"],
     ["storeValue(value)", 'storeValue("bad")'],
     ["effectValue(value)", "effectValue(42)"],
+    ["cachedReading(input)", 'cachedReading("bad")'],
   ] as const) {
     writeFileSync(join(workspace, "invalid.fl"), source.replace(call, invalid));
     const output = run(cli, ["check", "invalid.fl"], 1);
     assert(output.includes("TS2345") || output.includes("E001"), output);
     assert(output.includes("invalid.fl:"), output);
   }
-  console.log("PASS: date-fns/Valibot direct calls, Zustand/Effect adapters, runtime, stable declarations, three strict TS consumers and unsupported diagnostics");
+  writeFileSync(join(workspace, "invalid.fl"), source.replace("text.length", "text.missing"));
+  const callback = run(cli, ["check", "invalid.fl"], 1);
+  assert(callback.includes("missing") && callback.includes("invalid.fl:"), callback);
+  console.log("PASS: date-fns, Valibot, Zod transforms, TanStack Query, Zustand and Effect; runtime, stable declarations, three strict TS consumers and unsupported diagnostics");
 } finally {
   rmSync(workspace, { recursive: true, force: true });
 }
