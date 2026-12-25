@@ -3550,3 +3550,60 @@ async fn scheduling_typescript_completion_releases_documents_before_checker_wait
     );
     transport.abort();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn scheduling_open_linked_package_prefers_bare_import_over_relative_path() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    let package = dir.path().join("packages/widgets");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(
+        package.join("package.json"),
+        r#"{"name":"@demo/widgets","exports":{".":{"floe":"./index.fl"}}}"#,
+    )
+    .unwrap();
+    let source = "export let publicWidget = 1\n";
+    let entry = package.join("index.fl");
+    std::fs::write(&entry, source).unwrap();
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"dependencies":{"@demo/widgets":"workspace:*"}}"#,
+    )
+    .unwrap();
+    let scope = dir.path().join("node_modules/@demo");
+    std::fs::create_dir_all(&scope).unwrap();
+    std::os::unix::fs::symlink(&package, scope.join("widgets")).unwrap();
+    server.edit_document(uri.clone(), "\n", 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    server
+        .edit_document(Url::from_file_path(entry).unwrap(), source, 1, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let result = server
+        .handle_completion(tower_lsp::lsp_types::CompletionParams {
+            text_document_position: tower_lsp::lsp_types::TextDocumentPositionParams {
+                text_document: tower_lsp::lsp_types::TextDocumentIdentifier { uri },
+                position: Position::new(0, 0),
+            },
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let tower_lsp::lsp_types::CompletionResponse::Array(items) = result else {
+        panic!("expected completion array");
+    };
+    let matches: Vec<_> = items
+        .iter()
+        .filter(|item| item.label == "publicWidget")
+        .collect();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(
+        matches[0].additional_text_edits.as_ref().unwrap()[0].new_text,
+        "import { publicWidget } from \"@demo/widgets\"\n"
+    );
+    transport.abort();
+}

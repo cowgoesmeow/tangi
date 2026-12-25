@@ -223,6 +223,7 @@ impl FloeLsp {
             .to_file_path()
             .ok()
             .and_then(|path| path.parent().map(std::path::Path::to_path_buf));
+        let mut relative_imports = Vec::new();
         for (other_uri, other_doc) in docs.iter() {
             if other_uri == &uri || other_uri.path().ends_with("/floe.config.fl") {
                 continue;
@@ -241,8 +242,8 @@ impl FloeLsp {
                 continue;
             };
             for (name, kind) in workspace::exported_names(program) {
-                if name.starts_with(&prefix) && seen.insert(name.clone()) {
-                    items.push(workspace::import_item(name, kind, &specifier));
+                if name.starts_with(&prefix) && !seen.contains(&name) {
+                    relative_imports.push(workspace::import_item(name, kind, &specifier));
                 }
             }
         }
@@ -251,6 +252,11 @@ impl FloeLsp {
         // Keep neither the document read lock nor any typed AST in that worker.
         drop(docs);
         for item in auto_imports.finish(prefix.clone(), linked_exports).await {
+            if seen.insert(item.label.clone()) {
+                items.push(item);
+            }
+        }
+        for item in relative_imports {
             if seen.insert(item.label.clone()) {
                 items.push(item);
             }
