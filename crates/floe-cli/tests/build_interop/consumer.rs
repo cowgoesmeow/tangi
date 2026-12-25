@@ -345,3 +345,79 @@ fn nested_deployed_stack_maps_floe_expression_after_utf16_text() {
         );
     }
 }
+
+#[test]
+fn migrated_optional_label_preserves_undefined_only_typescript_boundary() {
+    let dir = fixture(&[
+        ("package.json", r#"{"type":"module"}"#),
+        (
+            "src/labels.fl",
+            r#"export let label(kind: string) -> Option<string> = {
+    match kind {
+        "owner" -> Some("Owner"),
+        "empty" -> Some(""),
+        _ -> None,
+    }
+}
+export let inverse(kind: string) -> string = {
+    match kind {
+        "owner" -> "member",
+        "member" -> "owner",
+        _ -> kind,
+    }
+}
+"#,
+        ),
+        (
+            "adapter.ts",
+            r#"import { label, inverse } from './dist/labels.js';
+export class Link {
+  constructor(public kind: string) {}
+  label(): string | undefined { return label(this.kind) ?? undefined; }
+  get inverseType(): string { return inverse(this.kind); }
+}
+"#,
+        ),
+    ]);
+    let root = dir.path();
+    success(build_js(root));
+    fs::write(
+        root.join("driver.ts"),
+        r#"import { Link } from './adapter.js';
+const cases: [string, string | undefined, string][] = [
+  ['owner', 'Owner', 'member'],
+  ['member', undefined, 'owner'],
+  ['empty', '', 'empty'],
+  ['custom', undefined, 'custom'],
+];
+for (const [kind, expected, reversed] of cases) {
+  const link = new Link(kind);
+  const label: string | undefined = link.label();
+  if (label !== expected || link.inverseType !== reversed) throw Error(kind);
+}
+console.log('labels preserved');
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"types":[],"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","noEmitOnError":true},"files":["driver.ts"]}"#,
+    )
+    .unwrap();
+    success(
+        Command::new("node")
+            .current_dir(root)
+            .arg(modules().join("typescript/bin/tsc"))
+            .args(["--project", "tsconfig.json"])
+            .output()
+            .unwrap(),
+    );
+    let stdout = success(
+        Command::new("node")
+            .current_dir(root)
+            .arg("driver.js")
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(stdout.trim(), "labels preserved");
+}
