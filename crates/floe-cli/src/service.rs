@@ -36,7 +36,7 @@ fn authenticate(stream: &mut Channel, expected: &[u8]) -> Result<()> {
 pub(super) struct Client {
     stream: Channel,
     directories: HashSet<PathBuf>,
-    warned_packages: HashSet<PathBuf>,
+    seen_packages: HashSet<PathBuf>,
 }
 
 impl Client {
@@ -64,11 +64,16 @@ impl Client {
         Some(Self {
             stream,
             directories: HashSet::new(),
-            warned_packages: HashSet::new(),
+            seen_packages: HashSet::new(),
         })
     }
 
-    fn compile(&mut self, file: &Path, build: bool) -> Result<CompiledFile> {
+    fn compile(
+        &mut self,
+        file: &Path,
+        build: bool,
+        warned_configs: &mut HashSet<PathBuf>,
+    ) -> Result<CompiledFile> {
         let mut message = serde_json::to_vec(&(file, build))?;
         message.push(b'\n');
         self.stream.get_mut().write_all(&message)?;
@@ -86,8 +91,9 @@ impl Client {
             && self.directories.insert(directory.to_owned())
         {
             let package = source_project(&source);
-            if self.warned_packages.insert(package.clone())
+            if self.seen_packages.insert(package.clone())
                 && let Ok(Some(config)) = floe_core::environment::Config::load(&package)
+                && warned_configs.insert(config.path.clone())
             {
                 crate::env::warn_if_shadowed(&config.path);
             }
@@ -100,8 +106,9 @@ pub(super) fn request(
     client: &mut Option<Client>,
     file: &Path,
     build: bool,
+    warned_configs: &mut HashSet<PathBuf>,
 ) -> Option<CompiledFile> {
-    if let Ok(output) = client.as_mut()?.compile(file, build) {
+    if let Ok(output) = client.as_mut()?.compile(file, build, warned_configs) {
         Some(output)
     } else {
         *client = None;

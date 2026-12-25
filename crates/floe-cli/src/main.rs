@@ -642,7 +642,7 @@ fn compile_project_inputs(
             inputs.as_ref().unwrap().checked(file);
             continue;
         }
-        let output = match service::request(&mut service, file, true) {
+        let output = match service::request(&mut service, file, true, &mut compilers.warned_configs) {
             Some(output) => output,
             None => package(&mut compilers, &canonical, &mut inputs, false)?.compile_file(
                 file,
@@ -810,7 +810,8 @@ fn cmd_check(project: &Project, mut inputs: Option<&mut watch::Inputs>, cache: b
             checked += 1;
             continue;
         }
-        if let Some(output) = service::request(&mut service, file, false) {
+        if let Some(output) = service::request(&mut service, file, false, &mut compilers.warned_configs)
+        {
             if report_diagnostics(&file.to_string_lossy(), &output.source, &output.diagnostics) {
                 errors += 1;
             } else {
@@ -943,6 +944,7 @@ fn cmd_fmt(path: &Path, implicit: bool, check_only: bool) -> Result<()> {
 struct Compilers {
     last: Option<(PathBuf, PathBuf)>,
     packages: std::collections::HashMap<PathBuf, PackageCompiler>,
+    warned_configs: std::collections::HashSet<PathBuf>,
 }
 
 fn package<'a>(
@@ -964,7 +966,12 @@ fn package<'a>(
             if let Some(inputs) = inputs {
                 inputs.observe(&floe_core::resolve::project_inputs(&root))?;
             }
-            let mut compiler = package_compiler(root.clone()).in_revision();
+            let mut compiler = PackageCompiler::new(root.clone()).in_revision();
+            if let Ok(Some(config)) = compiler.config()
+                && compilers.warned_configs.insert(config.path.clone())
+            {
+                env::warn_if_shadowed(&config.path);
+            }
             if cache {
                 compiler = compiler.with_cache(root.join(".floe/cache"));
             }
