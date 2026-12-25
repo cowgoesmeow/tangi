@@ -300,6 +300,25 @@ impl Checker {
             && (generic_record_context || self.shadowed_import_types.contains(name))
     }
 
+    fn mark_type_used(&mut self, name: &str) {
+        let root = name.split('.').next().unwrap_or(name);
+        self.unused.used_names.insert(root.to_string());
+        if !name.contains("::") {
+            return;
+        }
+        for module in self.resolved_imports.values() {
+            for declaration in &module.type_decls {
+                if matches!(&declaration.def,
+                    super::TypeDef::Alias(TypeExpr {
+                        kind: TypeExprKind::Named { name: owner, .. }, ..
+                    }) if owner == name)
+                {
+                    self.unused.used_names.insert(declaration.name.clone());
+                }
+            }
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(crate) fn resolve_named_type(
         &mut self,
@@ -307,9 +326,7 @@ impl Checker {
         type_args: &[TypeExpr],
         span: Span,
     ) -> Type {
-        // Mark type names as used (e.g. "JSX" from "JSX.Element", or "User")
-        let root = name.split('.').next().unwrap_or(name);
-        self.unused.used_names.insert(root.to_string());
+        self.mark_type_used(name);
 
         // A user-declared generic type parameter (`T`, `U`, …) resolves to
         // its hydrated `Generic` variable — each occurrence of the same name

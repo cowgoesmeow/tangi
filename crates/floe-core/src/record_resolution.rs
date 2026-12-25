@@ -385,19 +385,71 @@ fn flatten_intersection<T>(parts: &mut Vec<TypeExpr<T>>) -> Option<Vec<RecordFie
     Some(fields)
 }
 
-pub(crate) fn fields<T: Clone>(
+pub(crate) fn fields<T: Clone + PartialEq>(
     name: &str,
     lookup: impl Fn(&str) -> Option<(Vec<String>, TypeDef<T>)>,
 ) -> Option<Vec<RecordField<T>>> {
     try_fields(name, lookup).ok().flatten()
 }
 
-pub(crate) fn try_fields<T: Clone>(
+/// The checker has already compared initializer contracts. Lowering may have
+/// replaced the same initializer with calls through differently named imports;
+/// coalesce those without reinterpreting their generated spelling.
+pub(crate) fn fields_for_emission<T: Clone + PartialEq>(
     name: &str,
     lookup: impl Fn(&str) -> Option<(Vec<String>, TypeDef<T>)>,
-) -> Result<Option<Vec<RecordField<T>>>, ExpansionLimit> {
+) -> Option<Vec<RecordField<T>>> {
+    resolve_fields(name, lookup, false).ok().flatten()
+}
+
+pub(crate) enum FieldError {
+    Limit,
+    ConflictingDefault(String),
+}
+
+pub(crate) fn try_fields<T: Clone + PartialEq>(
+    name: &str,
+    lookup: impl Fn(&str) -> Option<(Vec<String>, TypeDef<T>)>,
+) -> Result<Option<Vec<RecordField<T>>>, FieldError> {
+    resolve_fields(name, lookup, true)
+}
+
+fn resolve_fields<T: Clone + PartialEq>(
+    name: &str,
+    lookup: impl Fn(&str) -> Option<(Vec<String>, TypeDef<T>)>,
+    validate_defaults: bool,
+) -> Result<Option<Vec<RecordField<T>>>, FieldError> {
     let mut remaining = STRUCTURE_BUDGET;
-    named(name, &[], &lookup, &mut HashSet::new(), &mut remaining)
+    let Some(mut fields) = named(name, &[], &lookup, &mut HashSet::new(), &mut remaining)
+        .map_err(|_| FieldError::Limit)?
+    else {
+        return Ok(None);
+    };
+    // Intersections and diamond inheritance can reach the same initializer
+    // more than once. Reject disagreement before inserting any default.
+    let mut defaults = HashMap::new();
+    let mut duplicates = Vec::new();
+    for (index, field) in fields.iter().enumerate() {
+        let Some(default) = &field.default else {
+            continue;
+        };
+        if let Some(previous) = defaults.insert(&field.name, &default.kind) {
+            if validate_defaults && previous != &default.kind {
+                return Err(FieldError::ConflictingDefault(field.name.clone()));
+            }
+            duplicates.push(index);
+        }
+    }
+    if !duplicates.is_empty() {
+        let mut duplicates = duplicates.into_iter().peekable();
+        let mut index = 0;
+        fields.retain(|_| {
+            let keep = duplicates.next_if_eq(&index).is_none();
+            index += 1;
+            keep
+        });
+    }
+    Ok(Some(fields))
 }
 
 fn named<T: Clone>(

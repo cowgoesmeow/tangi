@@ -173,6 +173,22 @@ impl Resolution {
                 .insert(f.name.clone(), id);
         }
     }
+    fn register_imported_methods(
+        &mut self,
+        source: &ResolvedImports,
+        block: &ForBlock,
+        module: &Module,
+    ) {
+        self.register_methods(block, module);
+        if let Some(written) = block.type_name.base_name() {
+            let identity = source.receiver_identity(&written);
+            if identity != written
+                && let Some(methods) = self.methods.get(&written).cloned()
+            {
+                self.methods.insert(identity.to_owned(), methods);
+            }
+        }
+    }
 
     pub(crate) fn index(&mut self, program: &Program, imports: &HashMap<String, ResolvedImports>) {
         // Follow source order, not HashMap iteration order. Import aliases retain
@@ -197,7 +213,8 @@ impl Resolution {
                     self.register_type(decl, module, span);
                 }
                 for block in &source.for_blocks {
-                    self.register_methods(
+                    self.register_imported_methods(
+                        source,
                         block,
                         &origin(&block.type_name.base_name().unwrap_or_default()).0,
                     );

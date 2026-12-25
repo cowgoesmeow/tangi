@@ -557,6 +557,22 @@ pub struct ResolvedImports {
 }
 
 impl ResolvedImports {
+    /// Semantic receiver identity, while the written name remains the emitted prefix.
+    pub(crate) fn receiver_identity<'a>(&'a self, written: &'a str) -> &'a str {
+        self.type_decls
+            .iter()
+            .find(|decl| decl.name == written)
+            .and_then(|decl| match &decl.def {
+                TypeDef::Alias(TypeExpr {
+                    kind: TypeExprKind::Named { name, .. },
+                    ..
+                }) => Some(name),
+                _ => None,
+            })
+            .filter(|name| name.contains("::"))
+            .map_or(written, String::as_str)
+    }
+
     pub(crate) fn implementations(&self) -> impl Iterator<Item = &ForBlock> {
         self.for_blocks
             .iter()

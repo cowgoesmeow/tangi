@@ -2288,13 +2288,24 @@ impl Checker {
             type_info.as_ref().map(|info| &info.def),
             Some(TypeDef::Alias(_))
         ) {
-            let Ok(fields) = crate::record_resolution::try_fields(type_name, |name| {
+            use crate::record_resolution::FieldError;
+            let fields = match crate::record_resolution::try_fields(type_name, |name| {
                 self.env
                     .lookup_type(name)
                     .filter(|info| !info.opaque)
                     .map(|info| (info.type_params.clone(), info.def.clone()))
-            }) else {
-                return self.report_type_expansion_error(span);
+            }) {
+                Ok(fields) => fields,
+                Err(FieldError::Limit) => return self.report_type_expansion_error(span),
+                Err(FieldError::ConflictingDefault(field)) => {
+                    self.emit_error(
+                        format!("conflicting defaults for field `{field}` in `{type_name}`"),
+                        span,
+                        ErrorCode::DuplicateDefinition,
+                        "inherited defaults must agree",
+                    );
+                    return Type::Error;
+                }
             };
             if let Some(fields) = fields
                 && let Some(info) = &mut type_info

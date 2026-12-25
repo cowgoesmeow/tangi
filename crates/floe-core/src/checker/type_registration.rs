@@ -448,6 +448,15 @@ impl Checker {
                 {
                     ty = probe_ty;
                 }
+                // A newtype's public name is also its variant constructor.
+                // Re-registering the scoped type alias must not replace that
+                // value with a type-only Named identity.
+                if let Type::Named(owner) = &ty
+                    && let Some(existing @ Type::Union { name, .. }) = self.env.lookup(&decl.name)
+                    && name == owner
+                {
+                    ty = existing.clone();
+                }
                 self.env.define(&decl.name, ty);
             }
         }

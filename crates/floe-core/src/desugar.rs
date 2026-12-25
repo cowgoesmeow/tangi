@@ -55,17 +55,134 @@ pub fn desugar_program(program: &mut Program, resolved: &HashMap<String, Resolve
             }) {
                 type_defs.insert(
                     spec.alias.as_ref().unwrap_or(&spec.name).clone(),
-                    (decl.type_params.clone(), decl.def.clone()),
+                    (
+                        decl.type_params.clone(),
+                        imported_defaults(decl, spec.alias.as_ref().unwrap_or(&spec.name)),
+                    ),
                 );
             }
         }
     }
 
     let resolution = program.resolution.clone();
-    walk::walk_program_mut(program, &mut |expr| {
+    let mut desugar = |expr: &mut Expr| {
         desugar_expr(expr, &resolution);
         expand_construct_defaults(expr, &type_defs);
-    });
+    };
+    walk::walk_program_mut(program, &mut desugar);
+    for item in &mut program.items {
+        let ItemKind::TypeDecl(decl) = &mut item.kind else {
+            continue;
+        };
+        match &mut decl.def {
+            TypeDef::Record(entries) => {
+                for entry in entries {
+                    if let crate::parser::ast::RecordEntry::Field(field) = entry
+                        && let Some(value) = &mut field.default
+                    {
+                        walk::walk_expr_mut(value, &mut desugar);
+                    }
+                }
+            }
+            TypeDef::Alias(ty) => desugar_alias_defaults(ty, &mut desugar),
+            TypeDef::Union(_) | TypeDef::StringLiteralUnion(_) => {}
+        }
+    }
+}
+
+fn desugar_alias_defaults(
+    ty: &mut crate::parser::ast::TypeExpr,
+    desugar: &mut impl FnMut(&mut Expr),
+) {
+    use crate::parser::ast::TypeExprKind;
+    match &mut ty.kind {
+        TypeExprKind::Record(fields) => {
+            for field in fields {
+                if let Some(value) = &mut field.default {
+                    walk::walk_expr_mut(value, desugar);
+                }
+            }
+        }
+        TypeExprKind::Intersection(parts) => {
+            for part in parts {
+                desugar_alias_defaults(part, desugar);
+            }
+        }
+        TypeExprKind::Named { .. }
+        | TypeExprKind::Function { .. }
+        | TypeExprKind::Array(_)
+        | TypeExprKind::Tuple(_)
+        | TypeExprKind::TypeOf(_)
+        | TypeExprKind::StringLiteral(_) => {}
+    }
+}
+
+/// Runtime defaults stay in the producer's lexical scope. Only their thunks
+/// cross module boundaries; constructing a record still calls them at the
+/// original omitted-field position, after explicitly supplied arguments.
+pub(crate) fn defaults_name(name: &str) -> String {
+    format!("__floe_defaults${name}")
+}
+
+pub(crate) fn has_runtime_defaults(decl: &crate::parser::ast::TypeDecl) -> bool {
+    crate::record_resolution::fields(&decl.name, |name| {
+        (name == decl.name).then(|| (decl.type_params.clone(), decl.def.clone()))
+    })
+    .is_some_and(|fields| {
+        fields.iter().any(|field| {
+            field
+                .default
+                .as_ref()
+                .is_some_and(|value| !matches!(value.kind, ExprKind::Unchanged))
+        })
+    })
+}
+
+pub(crate) fn imported_defaults(decl: &crate::parser::ast::TypeDecl, local: &str) -> TypeDef {
+    let Some(mut fields) = crate::record_resolution::fields(&decl.name, |name| {
+        (name == decl.name).then(|| (decl.type_params.clone(), decl.def.clone()))
+    }) else {
+        return decl.def.clone();
+    };
+    for field in &mut fields {
+        let Some(value) = &mut field.default else {
+            continue;
+        };
+        if matches!(value.kind, ExprKind::Unchanged) {
+            continue;
+        }
+        let span = value.span;
+        *value = Expr::synthetic(
+            ExprKind::Call {
+                callee: Box::new(Expr::synthetic(
+                    ExprKind::Member {
+                        object: Box::new(Expr::synthetic(
+                            ExprKind::Identifier(defaults_name(local)),
+                            span,
+                        )),
+                        field: field.name.clone(),
+                    },
+                    span,
+                )),
+                type_args: vec![],
+                args: vec![],
+            },
+            span,
+        );
+    }
+    if matches!(decl.def, TypeDef::Record(_)) {
+        TypeDef::Record(
+            fields
+                .into_iter()
+                .map(|field| crate::parser::ast::RecordEntry::Field(Box::new(field)))
+                .collect(),
+        )
+    } else {
+        TypeDef::Alias(crate::parser::ast::TypeExpr {
+            kind: crate::parser::ast::TypeExprKind::Record(fields),
+            span: crate::lexer::span::Span::new(0, 0, 0, 0),
+        })
+    }
 }
 
 /// Desugar is post-order: we need children desugared before transforming
@@ -174,9 +291,9 @@ fn expand_construct_defaults(expr: &mut Expr, type_defs: &HashMap<String, (Vec<S
         return;
     }
 
-    let Some(fields) =
-        crate::record_resolution::fields(type_name, |name| type_defs.get(name).cloned())
-    else {
+    let Some(fields) = crate::record_resolution::fields_for_emission(type_name, |name| {
+        type_defs.get(name).cloned()
+    }) else {
         return;
     };
 
@@ -271,25 +388,6 @@ mod tests {
     // ── #1533: a spliced default carries no foreign id ──────────────
 
     #[test]
-    fn a_foreign_record_default_keeps_its_own_value_when_an_id_collides() {
-        // `222` is `ExprId(1)` in dep. `Unchanged` is `ExprId(1)` in main
-        // and sits in `shadowed_keyword_exprs`, so before #1533
-        // `attach_types` rewrote the spliced literal into `unchanged`.
-        let out = emit_with_dep(
-            r#"
-import { Cfg } from "./dep"
-export let f() -> number = { let unchanged = 7  Unchanged }
-export let g() -> Cfg = { Cfg { a: 9 } }
-"#,
-            "export type Cfg = { a: number = 111, b: number = 222 }",
-        );
-        assert!(
-            out.contains("return { a: 9, b: 222 };"),
-            "the spliced default must stay `222`, got:\n{out}"
-        );
-    }
-
-    #[test]
     fn a_foreign_parameter_default_keeps_its_own_value_when_an_id_collides() {
         // Same collision through `reorder_call_named_args`: `222` is
         // `ExprId(3)` in dep, and main's `Unchanged` is `ExprId(3)`.
@@ -307,51 +405,6 @@ export let h(a: number, b: number = 222) -> number = { a + b }
         assert!(
             out.contains("return h(9, undefined);"),
             "the imported function must evaluate its own default, got:\n{out}"
-        );
-    }
-
-    #[test]
-    fn a_foreign_default_that_is_itself_a_construct_splices_whole() {
-        // A nested splice: `Outer`'s default for `inner` is `Inner { }`,
-        // which desugar then expands with `Inner`'s own default. Both
-        // levels are foreign. `Inner { }` is `ExprId(1)` in dep, and
-        // main's shadowed `Unchanged` is `ExprId(1)`, so before #1533
-        // `attach_types` rewrote the whole spliced record into a name.
-        let out = emit_with_dep(
-            r#"
-import { Outer } from "./dep"
-export let f() -> number = { let unchanged = 7  Unchanged }
-export let g() -> Outer = { Outer { tag: "y" } }
-"#,
-            r#"
-export type Inner = { n: number = 1 }
-export type Outer = { inner: Inner = Inner { }, tag: string = "x" }
-"#,
-        );
-        assert!(
-            out.contains(r#"return { tag: "y", inner: { n: 1 } };"#),
-            "the nested default must stay `{{ n: 1 }}`, got:\n{out}"
-        );
-    }
-
-    #[test]
-    fn a_spliced_foreign_default_keeps_the_name_it_was_written_with() {
-        // The splice still reaches a name that main cannot see. #1533
-        // stops the id corruption; it does not give `base` a binding
-        // here, and no pass reports that. Tracked separately.
-        let out = emit_with_dep(
-            r#"
-import { Cfg } from "./dep"
-export let g() -> Cfg = { Cfg { b: 9 } }
-"#,
-            r#"
-let base = 5
-export type Cfg = { a: number = base, b: number = 2 }
-"#,
-        );
-        assert!(
-            out.contains("return { b: 9, a: base };"),
-            "expected the default to splice as written, got:\n{out}"
         );
     }
 
