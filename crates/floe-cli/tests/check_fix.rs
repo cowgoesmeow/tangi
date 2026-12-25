@@ -373,6 +373,20 @@ fn environment_prefixed_fixes_preserve_preview_and_apply_all_corrections() {
 }
 
 #[test]
+fn quoted_boolean_fix_preserves_other_strings() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("main.fl");
+    let source = r#"let label = if "false" { "true" } else { "false" }"#;
+    std::fs::write(&path, source).unwrap();
+    let applied = check(root.path(), &["main.fl", "--fix"]);
+    assert!(applied.status.success(), "{applied:?}");
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        source.replacen("\"false\"", "false", 1)
+    );
+}
+
+#[test]
 fn valid_option_propagation_is_not_removed_after_dependency_changes() {
     let root = tempfile::tempdir().unwrap();
     let dependency = root.path().join("dependency.fl");
