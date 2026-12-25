@@ -20,6 +20,24 @@ From 0.16 the Linux gate uses `taskset` on the first two permitted CPUs (one if 
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+## 0.18 qualification
+
+Linux x64, published 0.17 versus the optimized archive from `dc5e3b25`. Five standalone rounds, twelve paired editor bursts and six paired dependency runs. Ranges for builds and editor bursts show the minimum and maximum.
+
+| Median workload | Fresh 0.17 | 0.18 | Target |
+|---|---:|---:|---:|
+| First 1,000-file build | 264.93 ms (252.27–272.19) | 268.86 ms (259.48–272.34) | < 250 ms |
+| Repeat 1,000-file build | 42.86 ms (42.59–47.53) | 41.89 ms (41.57–42.99) | < 40 ms |
+| Warm 50-file check | 5.94 ms (5.47–6.33) | 4.94 ms (4.81–5.15) | < 4 ms |
+| Editor burst peak RSS | 62.21 MiB (44.52–95.26) | 68.09 MiB (44.89–92.38) | < 50 MiB |
+| Dependency churn peak RSS | 100.59 MiB | 107.01 MiB | < 100 MiB |
+| First 50-file build | 40.69 ms (38.69–41.85) | 38.65 ms (37.45–40.93) | — |
+| Repeat 50-file build | 6.95 ms (6.64–7.81) | 6.28 ms (6.02–6.96) | — |
+
+All nine budgets passed at six and 36 paired rounds. Repeat builds and warm checks improved. The first large build slowed slightly and both editor memory medians rose. None of the five stretch targets was met.
+
+2,834 Rust and 550 Python tests passed, including the unchanged optional-key contract. The downstream relationship migration passed 18 caller tests and an isolated rollback. TypeScript callers that require `undefined` rather than `null` still need a small adapter. All nine platform stages passed.
+
 ## Performance and polish qualification: 0.17.0-privfloe.1 candidate
 
 Linux x64, installed 0.16 versus the stripped archive from `c7fda2f9`. Two of three roadmap targets passed. The repeat build improved but missed 40 ms in every round. The other four rows track earlier workloads for comparison.
