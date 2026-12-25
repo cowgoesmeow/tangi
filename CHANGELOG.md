@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.20.0-privfloe.1`
+
+- `Array.findMap` stops at the first successful transformation. Zero, `false` and empty strings count as successes.
+- A selected unit-valued match arm no longer falls through to later guards or effects.
+- Restrictive constructor patterns no longer cover an entire variant. Cover the remaining payloads or add an unguarded fallback.
+- See [measurements](floe-roadmap/BASELINE.md) and the [rolling roadmap](floe-roadmap/README.md).
+
 ### Private fork release `0.19.0-privfloe.1`
 
 - `floe migrate src --analyze --json` reports blockers without writing files. Text diagnostics identify declarations and suggest migration boundaries.

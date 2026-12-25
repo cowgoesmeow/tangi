@@ -20,6 +20,24 @@ From 0.16 the Linux gate uses `taskset` on the first two permitted CPUs (one if 
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+## 0.20 qualification
+
+Linux x64, published 0.19 versus the optimized archive from `18234785`. Five standalone rounds, twelve paired editor bursts and six paired dependency runs. Ranges for builds and editor bursts show the minimum and maximum.
+
+| Median workload | Fresh 0.19 | 0.20 | Target |
+|---|---:|---:|---:|
+| First 1,000-file build | 268.85 ms (258.82–277.35) | 269.29 ms (254.25–294.51) | < 250 ms |
+| Repeat 1,000-file build | 38.60 ms (37.81–38.98) | 38.35 ms (37.65–38.69) | < 40 ms |
+| Warm 50-file check | 5.67 ms (5.47–6.52) | 5.21 ms (4.92–5.75) | < 4 ms |
+| Editor burst peak RSS | 65.75 MiB (53.14–86.16) | 62.27 MiB (44.63–88.77) | < 50 MiB |
+| Dependency churn peak RSS | 101.85 MiB | 100.76 MiB | < 100 MiB |
+| First 50-file build | 40.11 ms (38.81–44.32) | 38.29 ms (37.32–41.82) | — |
+| Repeat 50-file build | 6.62 ms (6.27–7.99) | 6.36 ms (6.18–6.60) | — |
+
+The initial six pairs flagged runtime p95 and warm edit latency. Both passed at 36 pairs (warm edits 0.118 → 0.125 ms median) and in a new six-pair run with unchanged thresholds. All nine budgets passed. First large builds were flat; only repeat builds cleared the five stretch targets.
+
+2,855 Rust tests, 557 Python tests, strict Node and Bun consumers, editor actions, Neovim, store and browser examples, and all three platforms passed. Includes the rest-only array and named payload corrections (#272, #273); missing-arm fixes now distinguish partial coverage.
+
 ## 0.19 qualification
 
 Linux x64, published 0.18 versus the optimized archive from `b8e5b62c`. Five standalone rounds, twelve paired editor bursts and six paired dependency runs. Ranges for builds and editor bursts show the minimum and maximum.
