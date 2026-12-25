@@ -114,13 +114,14 @@ try {
     writeFileSync(join(consumer, "package.json"), '{"private":true,"type":"module"}');
     // Analysis is read-only and deliberately fails closed for this workload's unsupported forms.
     const analysis = privateCommand("consumer-analysis.txt", binary, ["migrate", consumer, "--analyze"], 1);
+    const diagnostics = analysis.replaceAll("\\", "/").split("\n");
     for (const [file, reason] of [
       ["email.utils.ts", "Nullable conversion would erase distinct null/undefined states"],
       ["format.utils.ts", "Nullable conversion would erase distinct null/undefined states"],
       ["shared.utils.ts", "Module initializer calls through foreign or indirect functions require manual migration"],
     ]) {
-      const diagnostic = analysis.split("\n").find(line => line.startsWith(`${join(consumer, file)}: NOT READY `));
-      if (!diagnostic?.includes(reason)) {
+      const refusal = diagnostics.find(line => line.includes(`/consumer-workload/${file}: NOT READY `));
+      if (!refusal?.includes(reason)) {
         throw new Error(`Private migration refusal reason changed for ${file}; inspect consumer-analysis.txt in the retained fixture`);
       }
     }
