@@ -35,6 +35,7 @@ The piped version reads like a recipe: take users, filter, map, sort, join.
 When the piped value isn't the first argument, use `_`:
 
 ```floe
+let add(a: number, b: number) -> number = { a + b }
 let result = 5 |> add(3, _)
 // Compiles to: add(3, 5)
 ```
