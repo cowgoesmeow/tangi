@@ -3481,3 +3481,72 @@ async fn scheduling_background_batch_yields_to_same_project_edit() {
     rechecking.await.unwrap();
     transport.abort();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn scheduling_typescript_completion_releases_documents_before_checker_wait() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    let package = dir.path().join("widgets");
+    std::fs::create_dir(&package).unwrap();
+    std::fs::write(
+        package.join("package.json"),
+        r#"{"name":"widgets","exports":{".":{"source":"./index.ts"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(package.join("index.ts"), "export const widget = 1;").unwrap();
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"dependencies":{"widgets":"workspace:*"}}"#,
+    )
+    .unwrap();
+    std::fs::create_dir(dir.path().join("node_modules")).unwrap();
+    std::os::unix::fs::symlink(&package, dir.path().join("node_modules/widgets")).unwrap();
+    server.edit_document(uri.clone(), "\n", 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    let cache = server.inputs.lock().await.open[&uri]
+        .project
+        .linked_exports
+        .clone();
+    let weak = Arc::downgrade(&cache);
+    let locked = cache.clone().lock_owned().await;
+    drop(cache);
+    let completing = {
+        let server = server.clone();
+        let uri = uri.clone();
+        tokio::spawn(async move {
+            server
+                .handle_completion(tower_lsp::lsp_types::CompletionParams {
+                    text_document_position: tower_lsp::lsp_types::TextDocumentPositionParams {
+                        text_document: tower_lsp::lsp_types::TextDocumentIdentifier { uri },
+                        position: Position::new(0, 0),
+                    },
+                    work_done_progress_params: Default::default(),
+                    partial_result_params: Default::default(),
+                    context: None,
+                })
+                .await
+                .unwrap()
+        })
+    };
+    tokio::task::yield_now().await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        server.edit_document(uri.clone(), "let newest = 42", 2, false),
+    )
+    .await
+    .expect("TypeScript completion blocked edit publication");
+    assert_eq!(scheduling_diagnostic(&mut wire).await["version"], 2);
+    drop(locked);
+    let result = completing.await.unwrap().unwrap();
+    let tower_lsp::lsp_types::CompletionResponse::Array(items) = result else {
+        panic!("expected completion array");
+    };
+    assert!(items.iter().any(|item| item.label == "widget"));
+    server.forget_document(&uri).await;
+    assert!(
+        weak.upgrade().is_none(),
+        "last closed project retained export index"
+    );
+    transport.abort();
+}

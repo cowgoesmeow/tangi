@@ -367,6 +367,7 @@ struct Projects {
 #[derive(Default)]
 struct Project {
     analysis: Arc<Mutex<Option<(AmbientFingerprint, PackageCompiler)>>>,
+    linked_exports: Arc<Mutex<floe_core::interop::native::LinkedExports>>,
     syntax: std::sync::Mutex<SyntaxLiveness>,
     epoch: std::sync::atomic::AtomicU64,
     invalidate: std::sync::atomic::AtomicBool,
@@ -537,7 +538,6 @@ pub struct FloeLsp {
     projects: Mutex<Projects>,
     // Input acceptance and publication share a short gate, never analysis.
     inputs: Mutex<Inputs>,
-    linked_exports: std::sync::Mutex<floe_core::interop::native::LinkedExports>,
     code_action_support: std::sync::OnceLock<code_actions::ClientSupport>,
     refactor_roots: std::sync::OnceLock<Vec<PathBuf>>,
     /// Reverse-dependency index: canonical file path → open documents
@@ -634,7 +634,6 @@ impl FloeLsp {
             documents: Arc::new(RwLock::new(HashMap::new())),
             projects: Mutex::default(),
             inputs: Mutex::default(),
-            linked_exports: Default::default(),
             reverse_deps: Arc::new(RwLock::new(HashMap::new())),
         }
     }
