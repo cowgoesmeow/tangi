@@ -288,8 +288,12 @@ impl Checker {
         if let Some(builtin) = super::types::BuiltinGeneric::named(name) {
             self.check_type_arg_arity(name, builtin.arity(), type_args.len(), span);
             return builtin.resolve(|index| {
-                let inner = type_args.get(index).map(|arg| self.resolve_type(arg)).unwrap_or(Type::Unknown);
-                if index == 0 && !type_args.is_empty()
+                let inner = type_args
+                    .get(index)
+                    .map(|arg| self.resolve_type(arg))
+                    .unwrap_or(Type::Unknown);
+                if index == 0
+                    && !type_args.is_empty()
                     && matches!(name, type_layout::TYPE_OPTION | type_layout::TYPE_SETTABLE)
                 {
                     self.check_erased_payload(name, &inner, span);

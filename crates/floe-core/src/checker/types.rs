@@ -9,7 +9,15 @@ use super::printer::{TypeDisplay, TypeDisplayStyle};
 use super::type_var::{self, TypeVarRef};
 
 /// Shared arity and representation for both type-expression resolvers.
-pub(crate) enum BuiltinGeneric { Array, Map, Set, Promise, Option, Settable, Result }
+pub(crate) enum BuiltinGeneric {
+    Array,
+    Map,
+    Set,
+    Promise,
+    Option,
+    Settable,
+    Result,
+}
 
 impl BuiltinGeneric {
     pub(crate) fn named(name: &str) -> Option<Self> {
@@ -27,14 +35,22 @@ impl BuiltinGeneric {
     }
 
     pub(crate) fn arity(&self) -> usize {
-        match self { Self::Map | Self::Result => 2, _ => 1 }
+        match self {
+            Self::Map | Self::Result => 2,
+            _ => 1,
+        }
     }
 
     pub(crate) fn resolve(&self, mut arg: impl FnMut(usize) -> Type) -> Type {
         match self {
             Self::Array => Type::Array(Arc::new(arg(0))),
-            Self::Map => Type::Map { key: Arc::new(arg(0)), value: Arc::new(arg(1)) },
-            Self::Set => Type::Set { element: Arc::new(arg(0)) },
+            Self::Map => Type::Map {
+                key: Arc::new(arg(0)),
+                value: Arc::new(arg(1)),
+            },
+            Self::Set => Type::Set {
+                element: Arc::new(arg(0)),
+            },
             Self::Promise => Type::Promise(Arc::new(arg(0))),
             Self::Option => Type::option_of(arg(0)),
             Self::Settable => Type::Settable(Arc::new(arg(0))),

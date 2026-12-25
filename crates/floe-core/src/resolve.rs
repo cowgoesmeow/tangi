@@ -983,11 +983,21 @@ fn resolve_from_source<'a>(
         };
         for spec in &decl.specifiers {
             let name = spec.alias.as_ref().unwrap_or(&spec.name);
-            if let Some(declaration) = module.record_bindings.get(&spec.name).or_else(|| module.type_decls.iter().rev().find(|ty| ty.exported && ty.name == spec.name)) {
+            if let Some(declaration) = module.record_bindings.get(&spec.name).or_else(|| {
+                module
+                    .type_decls
+                    .iter()
+                    .rev()
+                    .find(|ty| ty.exported && ty.name == spec.name)
+            }) {
                 let exported = crate::record_resolution::binding(declaration, name, item.span);
-                imports.record_bindings.insert(name.clone(), exported.clone());
+                imports
+                    .record_bindings
+                    .insert(name.clone(), exported.clone());
                 if module.record_factories.contains_key(&spec.name) {
-                    imports.record_factories.insert(name.clone(), format!("{name}__make"));
+                    imports
+                        .record_factories
+                        .insert(name.clone(), format!("{name}__make"));
                 }
                 if let Some(origin) = module.origins.get(&spec.name) {
                     imports.origins.insert(name.clone(), origin.clone());
@@ -1033,9 +1043,17 @@ fn resolve_from_source<'a>(
                 };
                 for spec in &decl.specifiers {
                     if let Some(alias) = &spec.alias
-                        && let Some(declaration) = module.record_bindings.get(&spec.name).or_else(|| module.type_decls.iter().rev().find(|ty| ty.exported && ty.name == spec.name))
+                        && let Some(declaration) =
+                            module.record_bindings.get(&spec.name).or_else(|| {
+                                module
+                                    .type_decls
+                                    .iter()
+                                    .rev()
+                                    .find(|ty| ty.exported && ty.name == spec.name)
+                            })
                     {
-                        let mut renamed = crate::record_resolution::binding(declaration, alias, spec.span);
+                        let mut renamed =
+                            crate::record_resolution::binding(declaration, alias, spec.span);
                         native_names.insert(alias);
                         renamed.exported = false;
                         imports.type_decls.push(renamed);
@@ -1290,18 +1308,24 @@ fn resolve_from_source<'a>(
         );
     }
     for declaration in all_type_decls.iter().filter(|decl| decl.exported) {
-        if crate::record_resolution::factory(&declaration.name, |name| type_map.get(name).map(|decl| decl.def.clone()), &factories).is_some() {
-            imports.record_factories.insert(declaration.name.clone(), format!("{}__make", declaration.name));
+        if crate::record_resolution::factory(
+            &declaration.name,
+            |name| type_map.get(name).map(|decl| decl.def.clone()),
+            &factories,
+        )
+        .is_some()
+        {
+            imports.record_factories.insert(
+                declaration.name.clone(),
+                format!("{}__make", declaration.name),
+            );
         }
-        if let Some(fields) = crate::record_resolution::fields(&declaration.name, |name| {
-            type_map.get(name).map(|decl| (decl.type_params.clone(), decl.def.clone()))
-        }) {
-            let mut captured = declaration.clone();
-            captured.def = match &declaration.def {
-                TypeDef::Alias(target) => TypeDef::Alias(TypeExpr { kind: TypeExprKind::Record(fields), span: target.span }),
-                _ => TypeDef::Record(fields.into_iter().map(|field| RecordEntry::Field(Box::new(field))).collect()),
-            };
-            imports.record_bindings.insert(declaration.name.clone(), captured);
+        if let Ok(Some(captured)) =
+            crate::record_resolution::capture(declaration, |name| type_map.get(name).cloned())
+        {
+            imports
+                .record_bindings
+                .insert(declaration.name.clone(), captured);
         }
     }
 

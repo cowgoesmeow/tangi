@@ -33,7 +33,10 @@ impl<'a> TypeScriptGenerator<'a> {
                     && let Some(factory) = self.ctx.resolution.factory_names.get(&decl.name)
                     && *factory != format!("{}__make", decl.name)
                 {
-                    pretty::concat([emitted, pretty::str(format!("\nexport {{ {factory} as {}__make }};", decl.name))])
+                    pretty::concat([
+                        emitted,
+                        pretty::str(format!("\nexport {{ {factory} as {}__make }};", decl.name)),
+                    ])
                 } else {
                     emitted
                 }
@@ -211,11 +214,22 @@ impl<'a> TypeScriptGenerator<'a> {
             if i > 0 {
                 s.push_str(", ");
             }
-            if self.ctx.resolved_imports.get(&decl.source).is_some_and(|module| {
-                module.type_decls.iter().any(|declaration| declaration.name == spec.name)
-                    && !module.function_decls.iter().any(|declaration| declaration.name == spec.name)
-                    && !module.const_names.contains(&spec.name)
-            }) {
+            if self
+                .ctx
+                .resolved_imports
+                .get(&decl.source)
+                .is_some_and(|module| {
+                    module
+                        .type_decls
+                        .iter()
+                        .any(|declaration| declaration.name == spec.name)
+                        && !module
+                            .function_decls
+                            .iter()
+                            .any(|declaration| declaration.name == spec.name)
+                        && !module.const_names.contains(&spec.name)
+                })
+            {
                 s.push_str("type ");
             }
             s.push_str(&spec.name);
@@ -223,8 +237,16 @@ impl<'a> TypeScriptGenerator<'a> {
                 s.push_str(" as ");
                 s.push_str(alias);
             }
-            if let Some(factory) = self.ctx.resolved_imports.get(&decl.source).and_then(|module| module.record_factories.get(&spec.name)) {
-                s.push_str(&format!(", {factory} as {}__make", spec.alias.as_ref().unwrap_or(&spec.name)));
+            if let Some(factory) = self
+                .ctx
+                .resolved_imports
+                .get(&decl.source)
+                .and_then(|module| module.record_factories.get(&spec.name))
+            {
+                s.push_str(&format!(
+                    ", {factory} as {}__make",
+                    spec.alias.as_ref().unwrap_or(&spec.name)
+                ));
             }
         }
         s.push_str(&format!(" }} from \"{}\";", decl.source));
@@ -963,7 +985,11 @@ impl<'a> TypeScriptGenerator<'a> {
         for spec in &decl.specifiers {
             if let Some(factory) = resolved.record_factories.get(&spec.name) {
                 let local = format!("{}__make", spec.alias.as_ref().unwrap_or(&spec.name));
-                names.push(if *factory == local { local } else { format!("{factory} as {local}") });
+                names.push(if *factory == local {
+                    local
+                } else {
+                    format!("{factory} as {local}")
+                });
             }
         }
         names

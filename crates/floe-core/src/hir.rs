@@ -161,7 +161,8 @@ impl Resolution {
             return;
         };
         if block.trait_name.is_some() && matches!(module, Module::Local) {
-            self.factory_names.insert(receiver.clone(), format!("{receiver}__make"));
+            self.factory_names
+                .insert(receiver.clone(), format!("{receiver}__make"));
         }
         for f in &block.functions {
             let id = CallableId(self.intern(module.clone(), &f.name, Some(block.span)));
@@ -206,7 +207,8 @@ impl Resolution {
                 for spec in &import.specifiers {
                     if source.record_factories.contains_key(&spec.name) {
                         let local = spec.alias.as_ref().unwrap_or(&spec.name);
-                        self.factory_names.insert(local.clone(), format!("{local}__make"));
+                        self.factory_names
+                            .insert(local.clone(), format!("{local}__make"));
                     }
                 }
             }
@@ -252,11 +254,23 @@ impl Resolution {
                 _ => {}
             }
         }
-        let declarations: HashMap<_, _> = program.items.iter().filter_map(|item| {
-            if let ItemKind::TypeDecl(decl) = &item.kind { Some((decl.name.clone(), decl.def.clone())) } else { None }
-        }).collect();
+        let declarations: HashMap<_, _> = program
+            .items
+            .iter()
+            .filter_map(|item| {
+                if let ItemKind::TypeDecl(decl) = &item.kind {
+                    Some((decl.name.clone(), decl.def.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect();
         for name in declarations.keys() {
-            if let Some(factory) = crate::record_resolution::factory(name, |name| declarations.get(name).cloned(), &self.factory_names) {
+            if let Some(factory) = crate::record_resolution::factory(
+                name,
+                |name| declarations.get(name).cloned(),
+                &self.factory_names,
+            ) {
                 self.factory_names.insert(name.clone(), factory);
             }
         }

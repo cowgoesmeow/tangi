@@ -27,8 +27,15 @@ export let fields(value: Collections) -> (Option<number>, boolean) = {
         let diagnostics = check(&bad);
         for name in ["direct", "aliased", "fields"] {
             let start = bad.find(&format!("export let {name}")).unwrap();
-            let end = bad[start + 1..].find("export let ").map_or(bad.len(), |offset| start + 1 + offset);
-            assert!(diagnostics.iter().any(|d| d.severity == Severity::Error && d.span.start >= start && d.span.start < end), "{name}: {diagnostics:?}");
+            let end = bad[start + 1..]
+                .find("export let ")
+                .map_or(bad.len(), |offset| start + 1 + offset);
+            assert!(
+                diagnostics.iter().any(|d| d.severity == Severity::Error
+                    && d.span.start >= start
+                    && d.span.start < end),
+                "{name}: {diagnostics:?}"
+            );
         }
     }
 }

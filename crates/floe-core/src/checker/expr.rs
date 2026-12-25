@@ -2222,15 +2222,27 @@ impl Checker {
         self.unused.used_names.insert(type_name.to_string());
 
         let mut type_info = self.env.lookup_type(type_name).cloned();
-        if matches!(type_info.as_ref().map(|info| &info.def), Some(TypeDef::Alias(_))) {
-            let fields = match crate::record_resolution::try_fields(type_name, |name| {
-                self.env.lookup_type(name).filter(|info| !info.opaque).map(|info| (info.type_params.clone(), info.def.clone()))
-            }) {
-                Ok(fields) => fields,
-                Err(_) => return self.report_type_expansion_error(span),
+        if matches!(
+            type_info.as_ref().map(|info| &info.def),
+            Some(TypeDef::Alias(_))
+        ) {
+            let Ok(fields) = crate::record_resolution::try_fields(type_name, |name| {
+                self.env
+                    .lookup_type(name)
+                    .filter(|info| !info.opaque)
+                    .map(|info| (info.type_params.clone(), info.def.clone()))
+            }) else {
+                return self.report_type_expansion_error(span);
             };
-            if let Some(fields) = fields && let Some(info) = &mut type_info {
-                info.def = TypeDef::Record(fields.into_iter().map(|field| super::RecordEntry::Field(Box::new(field))).collect());
+            if let Some(fields) = fields
+                && let Some(info) = &mut type_info
+            {
+                info.def = TypeDef::Record(
+                    fields
+                        .into_iter()
+                        .map(|field| super::RecordEntry::Field(Box::new(field)))
+                        .collect(),
+                );
             }
         }
         let is_record = matches!(type_info.as_ref().map(|i| &i.def), Some(TypeDef::Record(_)));
@@ -2793,7 +2805,12 @@ impl Checker {
             if let Some(owner) = self.expr_types.resolution().named_type(name) {
                 Constructor::Record {
                     owner,
-                    factory: self.expr_types.resolution().factory_names.get(name).cloned(),
+                    factory: self
+                        .expr_types
+                        .resolution()
+                        .factory_names
+                        .get(name)
+                        .cloned(),
                 }
             } else if spread.is_some() || args.iter().any(|a| matches!(a, Arg::Named { .. })) {
                 // Recovery for an unresolved record, not a positional JS constructor.
@@ -4148,12 +4165,28 @@ impl Checker {
     /// Resolve a type to its concrete definition, following Named type lookups.
     pub(crate) fn resolve_type_to_concrete(&mut self, ty: &Type) -> Type {
         if let Type::Named(name) = ty
-            && self.env.lookup_type(name).is_some_and(|info| matches!(info.def, TypeDef::Alias(_)))
+            && self
+                .env
+                .lookup_type(name)
+                .is_some_and(|info| matches!(info.def, TypeDef::Alias(_)))
             && let Some(fields) = crate::record_resolution::fields(name, |name| {
-                self.env.lookup_type(name).filter(|info| !info.opaque).map(|info| (info.type_params.clone(), info.def.clone()))
+                self.env
+                    .lookup_type(name)
+                    .filter(|info| !info.opaque)
+                    .map(|info| (info.type_params.clone(), info.def.clone()))
             })
         {
-            return Type::Record(fields.iter().map(|field| (field.name.clone(), simple_resolve_type_expr(&field.type_ann))).collect());
+            return Type::Record(
+                fields
+                    .iter()
+                    .map(|field| {
+                        (
+                            field.name.clone(),
+                            simple_resolve_type_expr(&field.type_ann),
+                        )
+                    })
+                    .collect(),
+            );
         }
         let resolved = self.env.resolve_to_concrete(ty, &simple_resolve_type_expr);
         // If still Named or Foreign after type_defs resolution, check if it's a known

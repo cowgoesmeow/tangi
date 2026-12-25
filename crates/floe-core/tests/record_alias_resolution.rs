@@ -8,7 +8,8 @@ fn aliases_imports_and_reexports_preserve_defaults_keys_and_types() {
     let root = dir.path();
     let types = "export type Base = { required: Settable<string>, optional: Settable<string> = Unchanged }\nexport type Update<T> = { ...Base, payload: T, count: number = 7 }\nexport typealias Alias<T> = Update<T>";
     fs::write(root.join("types.fl"), types).unwrap();
-    let middle = "import { Alias as Imported } from \"./types\"\nexport typealias Middle<T> = Imported<T>";
+    let middle =
+        "import { Alias as Imported } from \"./types\"\nexport typealias Middle<T> = Imported<T>";
     fs::write(root.join("middle.fl"), middle).unwrap();
     let barrel = "export { Middle as Forwarded } from \"./middle\"";
     fs::write(root.join("barrel.fl"), barrel).unwrap();
@@ -36,14 +37,41 @@ export let forwarded = ThroughBarrel { required: Unchanged, payload: "ok", count
 export let read() -> string = { omitted.payload }
 "#;
     let compiler = PackageCompiler::new(root.to_owned()).in_revision();
-    for (name, text) in [("types", types), ("middle", middle), ("barrel", barrel), ("main", source)] {
+    for (name, text) in [
+        ("types", types),
+        ("middle", middle),
+        ("barrel", barrel),
+        ("main", source),
+    ] {
         let result = compiler.compile_file(&root.join(format!("{name}.fl")), text.into());
         assert!(!result.has_errors(), "{name}: {:?}", result.diagnostics);
         fs::write(root.join(format!("{name}.ts")), result.code).unwrap();
     }
-    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/bin/tsc");
-    let checked = Command::new("bun").arg(tsc).args(["--strict", "--exactOptionalPropertyTypes", "--noEmit", "--skipLibCheck", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "bundler"]).arg(root.join("main.ts")).output().unwrap();
-    assert!(checked.status.success(), "{}{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let checked = Command::new("bun")
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--exactOptionalPropertyTypes",
+            "--noEmit",
+            "--skipLibCheck",
+            "--target",
+            "ES2022",
+            "--module",
+            "ESNext",
+            "--moduleResolution",
+            "bundler",
+        ])
+        .arg(root.join("main.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        checked.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
     fs::write(root.join("driver.ts"), r#"import { omitted, explicit, forwarded, local, empty, pair, nominal, read } from './main.ts';
 for (const value of [omitted, explicit, forwarded, local]) {
   if (!Object.hasOwn(value, 'required') || value.required !== undefined) throw Error('required key');
@@ -54,18 +82,39 @@ if (Object.keys(empty).length !== 0 || local.count !== 7) throw Error('local and
 if (pair.first !== 3 || pair.second !== 'ok' || nominal().count !== 7) throw Error('generic aliases');
 if (omitted.count !== 7 || explicit.count !== 7 || forwarded.count !== 9 || read() !== 'ok') throw Error('defaults');
 "#).unwrap();
-    let ran = Command::new("bun").arg(root.join("driver.ts")).output().unwrap();
-    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+    let ran = Command::new("bun")
+        .arg(root.join("driver.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
     let bad = compiler.check_file(&root.join("bad.fl"), "import { Alias as Renamed } from \"./types\"\ntypealias Fixed = Renamed<number>\nlet bad = Fixed { required: Unchanged, payload: \"wrong\" }");
-    assert!(bad.iter().any(|d| d.message.contains("number") && d.message.contains("string")), "{bad:?}");
+    assert!(
+        bad.iter()
+            .any(|d| d.message.contains("number") && d.message.contains("string")),
+        "{bad:?}"
+    );
 }
 
 #[test]
 fn constructor_alias_cycles_remain_diagnostic() {
     let dir = tempfile::tempdir().unwrap();
-    for source in ["typealias A = B\ntypealias B = A\nlet bad = A {}", "typealias A<T> = B<T>\ntypealias B<T> = A<T>\nlet bad = A {}"] {
-        let diagnostics = PackageCompiler::new(dir.path().to_owned()).in_revision().check_file(&dir.path().join("cycle.fl"), source);
-        assert!(diagnostics.iter().any(|d| d.message.contains("recursive type alias")), "{diagnostics:?}");
+    for source in [
+        "typealias A = B\ntypealias B = A\nlet bad = A {}",
+        "typealias A<T> = B<T>\ntypealias B<T> = A<T>\nlet bad = A {}",
+    ] {
+        let diagnostics = PackageCompiler::new(dir.path().to_owned())
+            .in_revision()
+            .check_file(&dir.path().join("cycle.fl"), source);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("recursive type alias")),
+            "{diagnostics:?}"
+        );
     }
 }
 
@@ -76,16 +125,47 @@ fn compile_fixture(files: &[(&str, &str)], driver: &str) -> tempfile::TempDir {
     }
     let compiler = PackageCompiler::new(dir.path().to_owned()).in_revision();
     for (name, source) in files {
-        let compiled = compiler.compile_file(&dir.path().join(format!("{name}.fl")), (*source).into());
+        let compiled =
+            compiler.compile_file(&dir.path().join(format!("{name}.fl")), (*source).into());
         assert!(!compiled.has_errors(), "{name}: {:?}", compiled.diagnostics);
         fs::write(dir.path().join(format!("{name}.ts")), compiled.code).unwrap();
     }
     fs::write(dir.path().join("driver.ts"), driver).unwrap();
-    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/bin/tsc");
-    let checked = Command::new("bun").arg(tsc).args(["--strict", "--exactOptionalPropertyTypes", "--noEmit", "--skipLibCheck", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "bundler", "--allowImportingTsExtensions"]).arg(dir.path().join("driver.ts")).output().unwrap();
-    assert!(checked.status.success(), "{}{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
-    let ran = Command::new("bun").arg(dir.path().join("driver.ts")).output().unwrap();
-    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let checked = Command::new("bun")
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--exactOptionalPropertyTypes",
+            "--noEmit",
+            "--skipLibCheck",
+            "--target",
+            "ES2022",
+            "--module",
+            "ESNext",
+            "--moduleResolution",
+            "bundler",
+            "--allowImportingTsExtensions",
+        ])
+        .arg(dir.path().join("driver.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        checked.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let ran = Command::new("bun")
+        .arg(dir.path().join("driver.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
     dir
 }
 
@@ -104,7 +184,15 @@ export let make(value: string) -> First<string> = { First { text: value } }
 "#;
     let barrel = "export { Update as One } from \"./a\"\nexport { Update as Two } from \"./b\"";
     let consumer = "import { One as Left, Two as Right } from \"./barrel\"\nimport { make } from \"./main\"\nexport let left = Left { text: \"yes\" }\nexport let right = Right { count: 4 }\nexport let text() -> string = { make(\"from function\").text }";
-    let dir = compile_fixture(&[("a", a), ("b", b), ("main", main), ("barrel", barrel), ("consumer", consumer)], r#"
+    let dir = compile_fixture(
+        &[
+            ("a", a),
+            ("b", b),
+            ("main", main),
+            ("barrel", barrel),
+            ("consumer", consumer),
+        ],
+        r#"
 import { first, second } from './main.ts';
 import { left, right, text } from './consumer.ts';
 const typedFirst: string = first.text;
@@ -112,7 +200,8 @@ const typedSecond: number = second.count;
 if (typedFirst !== 'ok' || typedSecond !== 3 || first.left !== 11 || second.right !== 22) throw Error('producer contracts');
 if (left.text !== 'yes' || left.left !== 11 || right.count !== 4 || right.right !== 22 || text() !== 'from function') throw Error('barrel contracts');
 for (const value of [first, second, left, right]) if (Object.hasOwn(value, 'optional')) throw Error('optional own key');
-"#);
+"#,
+    );
     let compiler = PackageCompiler::new(dir.path().to_owned()).in_revision();
     for source in [
         "import { Update as First } from \"./a\"\nimport { Update as Second } from \"./b\"\nlet bad = First { count: 1 }",
@@ -120,27 +209,38 @@ for (const value of [first, second, left, right]) if (Object.hasOwn(value, 'opti
         "import { make } from \"./main\"\nlet wrong: number = make(\"ok\").text",
     ] {
         let diagnostics = compiler.check_file(&dir.path().join("bad.fl"), source);
-        assert!(diagnostics.iter().any(|d| d.severity == floe_core::diagnostic::Severity::Error), "{diagnostics:?}");
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.severity == floe_core::diagnostic::Severity::Error),
+            "{diagnostics:?}"
+        );
     }
 }
 
 #[test]
 fn intersections_omit_defaulted_unchanged_but_keep_required_keys() {
-    compile_fixture(&[("main", r#"
+    compile_fixture(
+        &[(
+            "main",
+            r#"
 type A = { required: Settable<string>, optional: Settable<string> = Unchanged }
 type B = { count: number = 8 }
 typealias Both = A & B
 typealias Again = Both
 export let missing = Both { required: Unchanged }
 export let explicit = Again { required: Unchanged, optional: Unchanged }
-"#)], r#"
+"#,
+        )],
+        r#"
 import { missing, explicit } from './main.ts';
 for (const value of [missing, explicit]) {
   if (!Object.hasOwn(value, 'required') || value.required !== undefined) throw Error('required key');
   if (Object.hasOwn(value, 'optional')) throw Error('optional key');
   if (value.count !== 8) throw Error('inherited default');
 }
-"#);
+"#,
+    );
 }
 
 #[test]
@@ -152,16 +252,25 @@ impl Display for Item { let display(self) -> string = { self.text } }
 export typealias Alias = Item
 export let local = Alias { text: "local" }
 "#;
-    compile_fixture(&[
-        ("definitions", definitions),
-        ("barrel", "export { Alias as Forwarded } from \"./definitions\""),
-        ("main", "import { Item as Renamed, Alias as Imported } from \"./definitions\"\nimport { Forwarded } from \"./barrel\"\ntype Item = { own: number }\ntypealias Local = Imported\nexport let own = Item { own: 3 }\nexport let direct = Renamed { text: \"direct\" }\nexport let aliased = Local { text: \"alias\" }\nexport let forwarded = Forwarded { text: \"forwarded\" }"),
-    ], r#"
+    compile_fixture(
+        &[
+            ("definitions", definitions),
+            (
+                "barrel",
+                "export { Alias as Forwarded } from \"./definitions\"",
+            ),
+            (
+                "main",
+                "import { Item as Renamed, Alias as Imported } from \"./definitions\"\nimport { Forwarded } from \"./barrel\"\ntype Item = { own: number }\ntypealias Local = Imported\nexport let own = Item { own: 3 }\nexport let direct = Renamed { text: \"direct\" }\nexport let aliased = Local { text: \"alias\" }\nexport let forwarded = Forwarded { text: \"forwarded\" }",
+            ),
+        ],
+        r#"
 import { local } from './definitions.ts';
 import { direct, aliased, forwarded, own } from './main.ts';
 if (local.display() !== 'local' || direct.display() !== 'direct' || aliased.display() !== 'alias' || forwarded.display() !== 'forwarded') throw Error('missing bound methods');
 if (own.own !== 3 || Object.hasOwn(own, 'display')) throw Error('local type inherited remote factory');
-"#);
+"#,
+    );
 }
 
 #[test]
@@ -170,8 +279,158 @@ fn branching_constructor_alias_substitution_has_a_structural_budget() {
     for index in 0..24 {
         source.push_str(&format!("typealias A{index}<T> = A{}<(T, T)>\n", index + 1));
     }
-    source.push_str("typealias A24<T> = { value: T }\ntypealias Root = A0<number>\nlet bad = Root {}");
+    source.push_str(
+        "typealias A24<T> = { value: T }\ntypealias Root = A0<number>\nlet bad = Root {}",
+    );
     let dir = tempfile::tempdir().unwrap();
-    let diagnostics = PackageCompiler::new(dir.path().to_owned()).in_revision().check_file(&dir.path().join("growth.fl"), &source);
-    assert!(diagnostics.iter().any(|d| d.message.contains("structural complexity budget")), "{diagnostics:?}");
+    let diagnostics = PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .check_file(&dir.path().join("growth.fl"), &source);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("structural complexity budget")),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
+fn nested_field_types_stay_in_the_producer_scope() {
+    let producer = r#"
+typealias Scalar = number
+type Payload = { text: string }
+typealias Box<T> = { value: T }
+export type Update<T> = {
+    scalar: Scalar,
+    payload: Payload,
+    list: Array<Scalar>,
+    box: Box<T>,
+}
+export typealias Alias<T> = Update<T>
+export let payload() -> Payload = { Payload { text: "producer" } }
+"#;
+    let main = r#"
+import { Update as Remote, Alias as Direct, payload } from "./producer"
+import { Forwarded } from "./barrel"
+typealias Scalar = string
+type Payload = { count: number }
+typealias Box<T> = { wrong: T }
+export let direct = Direct { scalar: 1, payload: payload(), list: [2], box: { value: "ok" } }
+export let remote = Remote { scalar: 3, payload: payload(), list: [4], box: { value: true } }
+export let forwarded = Forwarded { scalar: 5, payload: payload(), list: [6], box: { value: 7 } }
+export let read() -> string = { direct.payload.text }
+"#;
+    let dir = compile_fixture(
+        &[
+            ("producer", producer),
+            (
+                "barrel",
+                "export { Alias as Forwarded } from \"./producer\"",
+            ),
+            ("main", main),
+        ],
+        r#"
+import { direct, remote, forwarded, read } from './main.ts';
+const scalar: number = direct.scalar;
+const payload: string = remote.payload.text;
+const boxed: number = forwarded.box.value;
+if (scalar !== 1 || payload !== 'producer' || boxed !== 7 || read() !== 'producer') throw Error('nested producer types');
+if (direct.list[0] !== 2 || remote.box.value !== true) throw Error('nested generic types');
+"#,
+    );
+    let compiler = PackageCompiler::new(dir.path().to_owned()).in_revision();
+    for (before, after) in [
+        ("scalar: 1", "scalar: \"wrong\""),
+        ("payload: payload()", "payload: Payload { count: 1 }"),
+        ("list: [2]", "list: [\"wrong\"]"),
+        ("box: { value: \"ok\" }", "box: { wrong: \"wrong\" }"),
+    ] {
+        let diagnostics =
+            compiler.check_file(&dir.path().join("bad.fl"), &main.replacen(before, after, 1));
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.severity == floe_core::diagnostic::Severity::Error),
+            "{diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn captured_aliases_cannot_cross_opaque_record_boundaries() {
+    let secret = "opaque type Secret = { value: string }\nexport typealias Public = Secret\ntypealias Identity<T> = T\nexport typealias Generic = Identity<Secret>";
+    let dir = compile_fixture(
+        &[
+            ("secret", secret),
+            (
+                "barrel",
+                "export { Public as Forwarded, Generic as ViaGeneric } from \"./secret\"",
+            ),
+            (
+                "main",
+                "import { Public } from \"./secret\"\nimport { Forwarded } from \"./barrel\"\nexport let identity(value: Public) -> Public = { value }\nexport let forwarded(value: Forwarded) -> Forwarded = { value }",
+            ),
+        ],
+        r#"
+import { identity, forwarded } from './main.ts';
+if (typeof identity !== 'function' || typeof forwarded !== 'function') throw Error('opaque aliases are usable as types');
+"#,
+    );
+    let compiler = PackageCompiler::new(dir.path().to_owned()).in_revision();
+    for (source, name) in [
+        ("./secret", "Public"),
+        ("./secret", "Generic"),
+        ("./barrel", "Forwarded"),
+        ("./barrel", "ViaGeneric"),
+    ] {
+        let diagnostics = compiler.check_file(&dir.path().join("bad.fl"), &format!(
+            "import {{ {name} as Hidden }} from \"{source}\"\ntype Secret = {{ value: string }}\nlet forged = Hidden {{ value: \"forged\" }}"
+        ));
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("cannot construct opaque")),
+            "{name}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn renamed_unions_keep_one_nominal_variant_owner() {
+    let dir = compile_fixture(
+        &[
+            ("status", "export type Status = Ready(number) | Waiting"),
+            ("barrel", "export { Status as State } from \"./status\""),
+            (
+                "main",
+                r#"
+import { Status as Direct } from "./status"
+import { State as Forwarded } from "./barrel"
+export let value: Direct = Ready(3)
+export let forwarded: Forwarded = Ready(4)
+export let read(value: Direct) -> number = { match value { Ready(number) -> number, Waiting -> 0 } }
+"#,
+            ),
+        ],
+        r#"
+import { value, forwarded, read } from './main.ts';
+if (read(value) !== 3 || read(forwarded) !== 4) throw Error('union alias identity');
+"#,
+    );
+    let diagnostics = PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .check_file(
+            &dir.path().join("bad.fl"),
+            "import { Status as Direct } from \"./status\"\nlet bad: Direct = Ready(\"wrong\")",
+        );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("number") && d.message.contains("string")),
+        "{diagnostics:?}"
+    );
+    assert!(
+        !diagnostics.iter().any(|d| d.message.contains("ambiguous")),
+        "{diagnostics:?}"
+    );
 }

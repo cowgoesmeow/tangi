@@ -25,7 +25,10 @@ pub fn desugar_program(program: &mut Program, resolved: &HashMap<String, Resolve
     let mut type_defs: HashMap<String, (Vec<String>, TypeDef)> = HashMap::new();
     for item in &program.items {
         if let ItemKind::TypeDecl(decl) = &item.kind {
-            type_defs.insert(decl.name.clone(), (decl.type_params.clone(), decl.def.clone()));
+            type_defs.insert(
+                decl.name.clone(),
+                (decl.type_params.clone(), decl.def.clone()),
+            );
         }
     }
     for imports in resolved.values() {
@@ -36,11 +39,24 @@ pub fn desugar_program(program: &mut Program, resolved: &HashMap<String, Resolve
         }
     }
     for item in &program.items {
-        let ItemKind::Import(import) = &item.kind else { continue };
-        let Some(module) = resolved.get(&import.source) else { continue };
+        let ItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        let Some(module) = resolved.get(&import.source) else {
+            continue;
+        };
         for spec in &import.specifiers {
-            if let Some(decl) = module.record_bindings.get(&spec.name).or_else(|| module.type_decls.iter().rev().find(|decl| decl.exported && decl.name == spec.name)) {
-                type_defs.insert(spec.alias.as_ref().unwrap_or(&spec.name).clone(), (decl.type_params.clone(), decl.def.clone()));
+            if let Some(decl) = module.record_bindings.get(&spec.name).or_else(|| {
+                module
+                    .type_decls
+                    .iter()
+                    .rev()
+                    .find(|decl| decl.exported && decl.name == spec.name)
+            }) {
+                type_defs.insert(
+                    spec.alias.as_ref().unwrap_or(&spec.name).clone(),
+                    (decl.type_params.clone(), decl.def.clone()),
+                );
             }
         }
     }
@@ -158,7 +174,9 @@ fn expand_construct_defaults(expr: &mut Expr, type_defs: &HashMap<String, (Vec<S
         return;
     }
 
-    let Some(fields) = crate::record_resolution::fields(type_name, |name| type_defs.get(name).cloned()) else {
+    let Some(fields) =
+        crate::record_resolution::fields(type_name, |name| type_defs.get(name).cloned())
+    else {
         return;
     };
 

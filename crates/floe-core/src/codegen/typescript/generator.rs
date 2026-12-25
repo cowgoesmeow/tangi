@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::parser::ast::{
-    ExprId, ForBlock, ItemKind, TypeDef, TypeExprKind, TypedForBlock, TypedProgram,
-    TypedTraitDecl, TypedTypeDecl, TypedTypeDef, TypedTypeExpr, file_scope_names,
+    ExprId, ForBlock, ItemKind, TypeDef, TypeExprKind, TypedForBlock, TypedProgram, TypedTraitDecl,
+    TypedTypeDecl, TypedTypeDef, TypedTypeExpr, file_scope_names,
 };
 use crate::pretty::{self, Document};
 use crate::resolve::ResolvedImports;
@@ -149,28 +149,23 @@ impl TypeContext {
                     }
                 }
                 ItemKind::Import(decl) => {
-                    if let Some(resolved) = ctx.resolved_imports.get(&decl.source).cloned() {
+                    if let Some(resolved) = resolved_imports.get(&decl.source) {
                         for spec in &decl.specifiers {
-                            if let Some(declaration) = resolved.record_bindings.get(&spec.name).or_else(|| resolved.type_decls.iter().rev().find(|declaration| declaration.exported && declaration.name == spec.name)) {
-                                let typed = crate::checker::attach_type_decl_shallow(declaration);
-                                ctx.type_defs.insert(spec.alias.as_ref().unwrap_or(&spec.name).clone(), typed.def);
-                            }
-                        }
-                        for block in &resolved.for_blocks {
-                            ctx.register_for_block_fns(block);
-                            if let Some(trait_name) = &block.trait_name
-                                && let Some(name) = for_block_base_type_name(&block.type_name)
+                            if let Some(declaration) =
+                                resolved.record_bindings.get(&spec.name).or_else(|| {
+                                    resolved.type_decls.iter().rev().find(|declaration| {
+                                        declaration.exported && declaration.name == spec.name
+                                    })
+                                })
                             {
-                                ctx.type_trait_impls
-                                    .entry(name.to_string())
-                                    .or_default()
-                                    .push(trait_name.clone());
+                                let typed = crate::checker::attach_type_decl_shallow(declaration);
+                                ctx.type_defs.insert(
+                                    spec.alias.as_ref().unwrap_or(&spec.name).clone(),
+                                    typed.def,
+                                );
                             }
                         }
-                        for decl in &resolved.trait_decls {
-                            let typed = crate::checker::attach_trait_decl_shallow(decl);
-                            ctx.trait_decls.entry(typed.name.clone()).or_insert(typed);
-                        }
+                        ctx.register_imported_traits(resolved);
                     }
                 }
                 ItemKind::ForBlock(block) => {
@@ -200,6 +195,24 @@ impl TypeContext {
         }
 
         ctx
+    }
+
+    fn register_imported_traits(&mut self, resolved: &ResolvedImports) {
+        for block in &resolved.for_blocks {
+            self.register_for_block_fns(block);
+            if let Some(trait_name) = &block.trait_name
+                && let Some(name) = for_block_base_type_name(&block.type_name)
+            {
+                self.type_trait_impls
+                    .entry(name.to_string())
+                    .or_default()
+                    .push(trait_name.clone());
+            }
+        }
+        for decl in &resolved.trait_decls {
+            let typed = crate::checker::attach_trait_decl_shallow(decl);
+            self.trait_decls.entry(typed.name.clone()).or_insert(typed);
+        }
     }
 
     fn register_union_variants(&mut self, decl: &TypedTypeDecl) {
@@ -261,8 +274,15 @@ impl TypeContext {
     /// spreads still need following. A visited set bounds malformed cycles.
     pub(super) fn field_has_default(&self, name: &str, field: &str) -> bool {
         crate::record_resolution::fields(name, |name| {
-            self.type_defs.get(name).map(|def| (Vec::new(), def.clone()))
-        }).is_some_and(|fields| fields.iter().any(|declared| declared.name == field && declared.default.is_some()))
+            self.type_defs
+                .get(name)
+                .map(|def| (Vec::new(), def.clone()))
+        })
+        .is_some_and(|fields| {
+            fields
+                .iter()
+                .any(|declared| declared.name == field && declared.default.is_some())
+        })
     }
 
     /// The annotation a type name stands for, when the name is an alias.
