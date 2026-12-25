@@ -163,6 +163,72 @@ fn service_rediscovers_nearer_ambient_tsconfig_on_addition_and_removal() {
     }
 }
 
+#[test]
+fn service_preserves_once_per_package_configuration_precedence_warnings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("package.json"), "{}").unwrap();
+    fs::create_dir_all(root.join("src/nested")).unwrap();
+    fs::write(root.join("main.fl"), "export let root = 3\n").unwrap();
+    fs::write(root.join("src/main.fl"), "export let main = 1\n").unwrap();
+    fs::write(root.join("src/nested/peer.fl"), "export let peer = 2\n").unwrap();
+    fs::write(root.join("floe.jsonc"), "ignored").unwrap();
+    fs::write(
+        root.join("floe.config.fl"),
+        "import { defineConfig } from \"floe/config\"\nlet config = defineConfig({ runtime: \"es\" })\nexport default config\n",
+    )
+    .unwrap();
+    let cli = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_floe"));
+        cmd.current_dir(root).env_remove("FLOE_SERVICE");
+        cmd
+    };
+    let mut server = Server(
+        cli()
+            .arg("serve")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let line = BufReader::new(server.0.stdout.take().unwrap())
+        .lines()
+        .next()
+        .unwrap()
+        .unwrap();
+    let token = line.strip_prefix("FLOE_SERVICE=").unwrap();
+    let mut expected = Vec::new();
+    for revision in 0..3 {
+        if revision == 2 {
+            fs::remove_file(root.join("floe.jsonc")).unwrap();
+        }
+        for op in ["check", "build"] {
+            for (path, modules) in [("src", 2), (".", 3)] {
+                let standalone = cli().args([op, path]).output().unwrap();
+                let warm = cli()
+                    .env("FLOE_SERVICE", token)
+                    .args([op, path])
+                    .output()
+                    .unwrap();
+                assert!(standalone.status.success(), "{standalone:?}");
+                assert!(warm.status.success(), "{warm:?}");
+                assert_eq!(warm.stdout, standalone.stdout);
+                assert_eq!(warm.stderr, standalone.stderr);
+                let stderr = String::from_utf8_lossy(&warm.stderr);
+                assert_eq!(stderr.matches("ignoring").count(), usize::from(revision < 2));
+                expected.push(format!(
+                    "Served {modules} module(s), resumed package: {}",
+                    !expected.is_empty()
+                ));
+            }
+        }
+    }
+    let log = BufReader::new(server.0.stderr.take().unwrap()).lines();
+    drop(server);
+    let entries: Vec<_> = log.map(Result::unwrap).collect();
+    assert_eq!(entries, expected);
+}
+
 // A different local build may have the same version and know the token.
 fn reject_other_build(root: &std::path::Path, token: &str) {
     use std::io::{Read, Write};

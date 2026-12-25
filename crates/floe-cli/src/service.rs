@@ -1,5 +1,6 @@
 //! One opt-in, read-only compiler worker. Discovery, diagnostic rendering and
 //! publication stay local, so a dropped connection can retry safely.
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -32,7 +33,11 @@ fn authenticate(stream: &mut Channel, expected: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub(super) struct Client(Channel);
+pub(super) struct Client {
+    stream: Channel,
+    directories: HashSet<PathBuf>,
+    seen_packages: HashSet<PathBuf>,
+}
 
 impl Client {
     pub fn connect(one_shot: bool) -> Option<Self> {
@@ -56,16 +61,44 @@ impl Client {
         .ok()?;
         hello.push(b'\n');
         stream.get_mut().write_all(&hello).ok()?;
-        Some(Self(stream))
+        Some(Self {
+            stream,
+            directories: HashSet::new(),
+            seen_packages: HashSet::new(),
+        })
     }
 
-    fn compile(&mut self, file: &Path, build: bool) -> Result<CompiledFile> {
+    fn compile(
+        &mut self,
+        file: &Path,
+        build: bool,
+        warned_configs: &mut HashSet<PathBuf>,
+    ) -> Result<CompiledFile> {
         let mut message = serde_json::to_vec(&(file, build))?;
         message.push(b'\n');
-        self.0.get_mut().write_all(&message)?;
+        self.stream.get_mut().write_all(&message)?;
         message.clear();
-        self.0.read_until(b'\n', &mut message)?;
-        Ok(serde_json::from_slice(&message)?)
+        self.stream.read_until(b'\n', &mut message)?;
+        let output = serde_json::from_slice(&message)?;
+        // Rendering remains client-owned. Match standalone precedence warnings
+        // without initializing an otherwise unused local compiler.
+        let source = if build {
+            file.canonicalize()?
+        } else {
+            file.to_owned()
+        };
+        if let Some(directory) = source.parent()
+            && self.directories.insert(directory.to_owned())
+        {
+            let package = source_project(&source);
+            if self.seen_packages.insert(package.clone())
+                && let Ok(Some(config)) = floe_core::environment::Config::load(&package)
+                && warned_configs.insert(config.path.clone())
+            {
+                crate::env::warn_if_shadowed(&config.path);
+            }
+        }
+        Ok(output)
     }
 }
 
@@ -73,8 +106,9 @@ pub(super) fn request(
     client: &mut Option<Client>,
     file: &Path,
     build: bool,
+    warned_configs: &mut HashSet<PathBuf>,
 ) -> Option<CompiledFile> {
-    if let Ok(output) = client.as_mut()?.compile(file, build) {
+    if let Ok(output) = client.as_mut()?.compile(file, build, warned_configs) {
         Some(output)
     } else {
         *client = None;
@@ -104,6 +138,9 @@ impl Worker {
         );
         let mut files = 0;
         let mut resumed = false;
+        // Discovery is stable within one client invocation, not across revisions.
+        // Sibling modules need not canonicalize and probe the same ancestors.
+        let mut directory_package: Option<(PathBuf, PathBuf)> = None;
         loop {
             line.clear();
             if stream.read_line(&mut line)? == 0 {
@@ -118,7 +155,16 @@ impl Worker {
                     && path.is_file(),
                 "outside project"
             );
-            let package = source_project(if build { &canonical } else { &path });
+            let source = if build { &canonical } else { &path };
+            let directory = source.parent().context("missing source directory")?;
+            let package = match &directory_package {
+                Some((previous, package)) if previous == directory => package.clone(),
+                _ => {
+                    let package = source_project(source);
+                    directory_package = Some((directory.to_owned(), package.clone()));
+                    package
+                }
+            };
             if self
                 .package
                 .as_ref()

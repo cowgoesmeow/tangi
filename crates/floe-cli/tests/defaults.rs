@@ -197,6 +197,88 @@ fn standalone_incremental_build_preserves_outputs_and_recovers_from_errors() {
 }
 
 #[test]
+fn parent_relative_incremental_build_rechecks_shared_dependency_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(root, "src/leaf.fl", SOURCE);
+    put(
+        root,
+        "src/nested/main.fl",
+        "import { value } from \"../leaf\"\nexport let answer() -> number = { value() }\n",
+    );
+    let args = ["build", "src", "--out-dir", "out", "--timings=json"];
+    success(root, &args);
+    let warm = success(root, &args);
+    let timings: serde_json::Value = serde_json::from_slice(&warm.stderr).unwrap();
+    for phase in ["parse", "resolve", "check", "codegen", "emit"] {
+        assert_eq!(timings["phases_ms"][phase], 0.0, "{timings}");
+    }
+    put(root, "src/leaf.fl", &SOURCE.replace('1', "42"));
+    success(root, &args);
+    assert!(
+        fs::read_to_string(root.join("out/src/leaf.ts"))
+            .unwrap()
+            .contains("42")
+    );
+    let previous = fs::read(root.join("out/src/nested/main.ts")).unwrap();
+    put(
+        root,
+        "src/leaf.fl",
+        "export let value() -> string = { \"changed\" }\n",
+    );
+    assert!(!run(root, &args).status.success());
+    assert_eq!(
+        fs::read(root.join("out/src/nested/main.ts")).unwrap(),
+        previous
+    );
+    put(root, "src/leaf.fl", SOURCE);
+    success(root, &args);
+}
+
+#[cfg(unix)]
+#[test]
+fn parent_traversal_rechecks_hidden_intermediate_symlink_changes() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(root, "src/leaf.fl", SOURCE);
+    put(
+        root,
+        "src/alternate/leaf.fl",
+        "export let value() -> string = { \"wrong\" }\n",
+    );
+    put(
+        root,
+        "src/nested/main.fl",
+        "import { value } from \"../.scratch/sub/../../leaf\"\nexport let answer() -> number = { value() }\n",
+    );
+    let traversed = root.join("src/.scratch/sub");
+    fs::create_dir_all(&traversed).unwrap();
+    fs::create_dir_all(root.join("src/alternate/a/b")).unwrap();
+    let args = ["build", "src", "--out-dir", "out"];
+    success(root, &args);
+    success(root, &args);
+    let previous = fs::read(root.join("out/src/nested/main.ts")).unwrap();
+    fs::remove_dir(&traversed).unwrap();
+    symlink("../alternate/a/b", &traversed).unwrap();
+    let warm = run(root, &args);
+    assert!(!warm.status.success(), "{warm:?}");
+    assert_eq!(
+        fs::read(root.join("out/src/nested/main.ts")).unwrap(),
+        previous
+    );
+    fs::remove_dir_all(root.join(".floe/cache")).unwrap();
+    let fresh = run(root, &args);
+    assert!(!fresh.status.success(), "{fresh:?}");
+    assert_eq!(warm.stderr, fresh.stderr);
+    fs::remove_file(traversed).unwrap();
+    fs::create_dir_all(root.join("src/.scratch/sub")).unwrap();
+    success(root, &args);
+}
+
+#[test]
 fn standalone_build_rechecks_dot_prefixed_siblings() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

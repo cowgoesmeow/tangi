@@ -16,10 +16,24 @@ use crate::{Emit, Project, publish};
 
 type Files = BTreeMap<PathBuf, String>;
 
-fn fingerprint_directory(root: &Path, dir: &Path, key: &mut DefaultHasher) -> Option<()> {
+#[derive(Default)]
+struct DirectoryFingerprints {
+    ambient: BTreeSet<PathBuf>,
+    packages: BTreeSet<PathBuf>,
+}
+
+fn fingerprint_directory(
+    root: &Path,
+    dir: &Path,
+    key: &mut DefaultHasher,
+    checked: &mut DirectoryFingerprints,
+) -> Option<()> {
     // Ambient declarations and installed TS libraries can affect inferred
     // declarations without changing any source in the closed graph.
     for parent in dir.ancestors() {
+        if !checked.ambient.insert(parent.to_owned()) {
+            break;
+        }
         if parent.join("tsconfig.json").try_exists().ok()?
             || parent.join("node_modules/@types").is_dir()
             || parent
@@ -35,6 +49,9 @@ fn fingerprint_directory(root: &Path, dir: &Path, key: &mut DefaultHasher) -> Op
     }
     // Nested packages can change how a peer is emitted.
     for nested in dir.ancestors().take_while(|p| *p != root) {
+        if !checked.packages.insert(nested.to_owned()) {
+            break;
+        }
         let config = nested.join("package.json");
         if config.try_exists().ok()? {
             config.hash(key);
@@ -115,6 +132,7 @@ impl Receipt {
             .collect();
         let mut visited = BTreeSet::new();
         let mut directories = BTreeSet::new();
+        let mut checked = DirectoryFingerprints::default();
         let mut arena = Allocator::default();
         while let Some((file, code)) = sources.pop_first() {
             if !visited.insert(file.clone()) {
@@ -128,7 +146,7 @@ impl Receipt {
             }
             let dir = file.parent()?;
             if directories.insert(dir.to_owned()) {
-                fingerprint_directory(&project.root, dir, &mut key)?;
+                fingerprint_directory(&project.root, dir, &mut key, &mut checked)?;
             }
             file.hash(&mut key);
             code.hash(&mut key);
@@ -350,8 +368,9 @@ impl Standalone {
                 Err(_) => return None,
             }
         }
+        let mut checked = DirectoryFingerprints::default();
         for dir in directories {
-            fingerprint_directory(&project.root, dir, &mut key)?;
+            fingerprint_directory(&project.root, dir, &mut key, &mut checked)?;
             // Only resolution candidates beside selected sources matter.
             // Do not recursively inventory fixtures or read unrelated TS.
             let mut candidates = Vec::new();
@@ -519,13 +538,38 @@ impl Standalone {
                     ItemKind::ReExport(decl) => &decl.source,
                     _ => continue,
                 };
+                // Only leading parent traversal is stable under our directory
+                // fingerprint. `child/..` can change meaning if a hidden child
+                // becomes a symlink after the initial build.
+                let mut descendant = false;
+                let direct = Path::new(source).components().all(|component| {
+                    use std::path::Component;
+                    match component {
+                        Component::ParentDir => !descendant,
+                        Component::Normal(_) => {
+                            descendant = true;
+                            true
+                        }
+                        Component::CurDir => true,
+                        Component::RootDir | Component::Prefix(_) => false,
+                    }
+                });
                 let path = parent.join(source);
                 let selected = |path: &Path| {
+                    // Normalize parent-relative edges only after rejecting
+                    // symlinks: lexical `..` must not hide a different target.
+                    let Ok(()) = publish::inspect(path) else {
+                        return false;
+                    };
+                    let Ok(path) = path.canonicalize() else {
+                        return false;
+                    };
                     self.modules
-                        .binary_search_by(|module| module.path.as_path().cmp(path))
+                        .binary_search_by(|module| module.path.cmp(&path))
                         .is_ok()
                 };
-                if !source.starts_with("./")
+                if !direct
+                    || !(source.starts_with("./") || source.starts_with("../"))
                     || !(selected(&path.with_extension("fl")) || selected(&path.join("index.fl")))
                 {
                     self.complete = false;

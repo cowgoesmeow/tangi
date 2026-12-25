@@ -160,8 +160,10 @@ impl CacheStore {
         };
         // Bincode encodes structs in field order. Keep this prefix in sync
         // with ModuleInterface; the full-interface round-trip test covers it.
+        // Paths borrow the validated payload; a cache hit never needs to
+        // allocate owned dependency path strings or export trees.
         let Ok(((source_hash, dependencies, had_errors), _)) =
-            bincode::serde::decode_from_slice::<(u64, HashMap<PathBuf, u64>, bool), _>(
+            bincode::serde::borrow_decode_from_slice::<(u64, HashMap<&str, u64>, bool), _>(
                 &bytes[16..],
                 bincode::config::standard(),
             )
@@ -171,7 +173,7 @@ impl CacheStore {
         !had_errors
             && source_hash == ModuleInterface::fingerprint(source.as_bytes())
             && dependencies.iter().all(|(path, expected)| {
-                std::fs::read(path)
+                std::fs::read(Path::new(path))
                     .is_ok_and(|bytes| ModuleInterface::fingerprint(&bytes) == *expected)
             })
     }
