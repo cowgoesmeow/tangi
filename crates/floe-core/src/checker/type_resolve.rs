@@ -319,6 +319,31 @@ impl Checker {
         }
     }
 
+    fn utility_literal_keys(&self, expr: &TypeExpr) -> Option<Vec<String>> {
+        match &expr.kind {
+            TypeExprKind::StringLiteral(key) => Some(vec![key.clone()]),
+            TypeExprKind::Named {
+                name, type_args, ..
+            } if name == "OneOf" => {
+                let mut keys = Vec::new();
+                for arg in type_args {
+                    keys.extend(self.utility_literal_keys(arg)?);
+                }
+                Some(keys)
+            }
+            TypeExprKind::Named {
+                name, type_args, ..
+            } if type_args.is_empty() => match self.active_type_params.get(name)? {
+                Type::StringLiteral(key) => Some(vec![key.clone()]),
+                Type::Foreign { name, .. } if name.starts_with('"') && name.ends_with('"') => {
+                    Some(vec![name[1..name.len() - 1].to_owned()])
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn resolve_record_utility(&mut self, name: &str, args: &[TypeExpr], span: Span) -> Type {
         let arity = if matches!(name, "Pick" | "Omit") {
             2
@@ -332,29 +357,24 @@ impl Checker {
         };
         let concrete = self.resolve_named_to_concrete(target);
         let Type::Record(fields) = concrete.as_ref().unwrap_or(target) else {
+            if name == "Pick" && self.type_contains_active_param(target) {
+                self.emit_error(
+                    "Pick requires a concrete record source; unconstrained generic sources are unsupported",
+                    span,
+                    ErrorCode::TypeMismatch,
+                    "apply Pick to the imported record before passing it to a generic alias",
+                );
+                return Type::Error;
+            }
             // Opaque TypeScript types still need TypeScript's evaluator.
             return Type::Named(name.to_owned());
         };
         let keys = if arity == 2 {
-            let Some(key_type) = resolved.get(1) else {
+            let Some(key_expr) = args.get(1) else {
                 return Type::Error;
             };
-            let keys = match key_type {
-                Type::StringLiteral(key) => vec![key.as_str()],
-                Type::Foreign { name, .. } if name.starts_with('"') && name.ends_with('"') => {
-                    vec![&name[1..name.len() - 1]]
-                }
-                Type::TsUnion(parts) => {
-                    let mut keys = Vec::with_capacity(parts.len());
-                    for part in parts {
-                        let Type::StringLiteral(key) = part else {
-                            return Type::Named(name.to_owned());
-                        };
-                        keys.push(key.as_str());
-                    }
-                    keys
-                }
-                _ => return Type::Named(name.to_owned()),
+            let Some(keys) = self.utility_literal_keys(key_expr) else {
+                return Type::Named(name.to_owned());
             };
             if name == "Pick" {
                 for key in &keys {
@@ -377,14 +397,16 @@ impl Checker {
             fields
                 .iter()
                 .filter(|(field, _)| match name {
-                    "Pick" => keys.contains(&field.as_str()),
-                    "Omit" => !keys.contains(&field.as_str()),
+                    "Pick" => keys.contains(field),
+                    "Omit" => !keys.contains(field),
                     _ => true,
                 })
                 .map(|(field, ty)| {
                     let ty = match name {
                         "Partial" if !ty.is_option() => Type::option_of(ty.clone()),
-                        "Required" => ty.option_inner().cloned().unwrap_or_else(|| ty.clone()),
+                        // Boundary types do not distinguish nullable payloads from
+                        // optional properties. Never erase a required null value.
+                        "Required" => ty.clone(),
                         _ => ty.clone(),
                     };
                     (field.clone(), ty)

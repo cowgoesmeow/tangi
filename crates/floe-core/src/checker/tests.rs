@@ -8,16 +8,17 @@ fn generic_record_utilities_preserve_imported_fields_and_reject_invalid_keys() {
     let declarations = fixture.path().join("crm.d.ts");
     std::fs::write(
         &declarations,
-        "export interface Customer { id: number; name: string; }",
+        "export interface Customer { id: number; name: string; nickname: string | null; }",
     )
     .unwrap();
     let exports = crate::interop::parse_dts_exports(&declarations).unwrap();
     let source = r#"
 import { Customer as CustomerRow } from "crm"
-typealias Public<T> = Pick<T, "name">
+typealias Public = Pick<CustomerRow, "name">
 typealias Editable<T> = Partial<Omit<T, "id">>
-export let display(customer: Public<CustomerRow>) -> string = { customer.name }
+export let display(customer: Public) -> string = { customer.name }
 export let update(customer: Editable<CustomerRow>) -> Option<string> = { customer.name }
+export let nickname(customer: Required<CustomerRow>) -> Option<string> = { customer.nickname }
 "#;
     let run = |source: &str| {
         let program = Parser::new(source).parse_program().unwrap();
@@ -28,10 +29,35 @@ export let update(customer: Editable<CustomerRow>) -> Option<string> = { custome
     };
     let good = run(source);
     assert!(error_messages(&good).is_empty(), "{good:?}");
-    let invalid_key = run(&source.replace("Pick<T, \"name\">", "Pick<T, \"missing\">"));
+    let invalid_key = run(&source.replace(
+        "Pick<CustomerRow, \"name\">",
+        "Pick<CustomerRow, OneOf<\"name\", \"missing\">>",
+    ));
     assert!(
         has_error_containing(&invalid_key, "has no field `missing`"),
         "{invalid_key:?}"
+    );
+    let invalid_single_key = run(&source.replace(
+        "Pick<CustomerRow, \"name\">",
+        "Pick<CustomerRow, \"missing\">",
+    ));
+    assert!(
+        has_error_containing(&invalid_single_key, "has no field `missing`"),
+        "{invalid_single_key:?}"
+    );
+    let multi_omit = source.replace(
+        "Omit<T, \"id\">",
+        "Omit<T, OneOf<\"id\", \"nickname\", \"missing\">>",
+    );
+    let multi_good = run(&multi_omit);
+    assert!(error_messages(&multi_good).is_empty(), "{multi_good:?}");
+    let multi_missing = run(&multi_omit.replace(
+        "-> Option<string> = { customer.name }",
+        "-> Option<string> = { customer.nickname }",
+    ));
+    assert!(
+        has_error_containing(&multi_missing, "has no field `nickname`"),
+        "{multi_missing:?}"
     );
     let invalid_return = run(&source.replace("-> string", "-> number"));
     assert!(
@@ -42,6 +68,24 @@ export let update(customer: Editable<CustomerRow>) -> Option<string> = { custome
     assert!(
         has_error_containing(&omitted_field, "has no field `id`"),
         "{omitted_field:?}"
+    );
+    let generic_pick = run(&source.replace(
+        "typealias Public = Pick<CustomerRow, \"name\">",
+        "typealias Public<T> = Pick<T, \"name\">",
+    ));
+    assert!(
+        has_error_containing(&generic_pick, "unconstrained generic"),
+        "{generic_pick:?}"
+    );
+    let nullable_return = run(&source.replace(
+        "-> Option<string> = { customer.nickname }",
+        "-> string = { customer.nickname }",
+    ));
+    assert!(
+        nullable_return
+            .iter()
+            .any(|d| d.severity == Severity::Error),
+        "{nullable_return:?}"
     );
 }
 
