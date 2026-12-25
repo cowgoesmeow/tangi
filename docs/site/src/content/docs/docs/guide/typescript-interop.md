@@ -134,10 +134,10 @@ adapter instead of casting the result or adding `trusted`. Overloaded
 function values must be invoked before crossing the boundary; direct calls
 still select their overload normally.
 
-The opt-in interop regression corpus pins TypeScript 5.9.3, 6.0.3 and
-7.1.1-rc for declaration emission and strict consumer compatibility,
-including generics, nullable values and discriminated unions. Install it
-with `cd experiments/tsrs-interop && bun install --frozen-lockfile`.
+The opt-in interop regression corpus checks the same Floe-generated declarations
+with TypeScript 5.9.3, 6.0.3 and 7.1.1-rc. It exercises generics, nullable values,
+discriminated unions and both strictness flags. Install its dependencies with
+`cd experiments/tsrs-interop && bun install --frozen-lockfile`.
 
 Some forms, including destructured bindings and JSX callbacks, still use the compatibility resolver. **W004** means that resolver could not check the call. A failed native query never retries through it.
 

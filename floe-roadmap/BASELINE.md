@@ -18,6 +18,27 @@ Run `bun run verify:performance /absolute/path/to/previous/floe /absolute/path/t
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+## Compatibility qualification: 0.13.0-privfloe.1 candidate
+
+Linux x64, Bun 1.4.5, installed 0.12 versus the stripped archive from `e613c6ab`. Two of nine [stretch goals](README.md#performance-targets) passed: repeat 50-file build and warm edit p95. The biggest improvement was in a separate workload with parent-relative imports.
+
+| Median workload | Fresh 0.12 | Candidate | Target |
+|---|---:|---:|---:|
+| First 50-file build | 49.17 ms | 52.16 ms | ≤ 45 ms |
+| Repeat 50-file build | 8.92 ms | 9.98 ms | ≤ 10 ms |
+| First 1,000-file build | 407.30 ms | 406.24 ms | ≤ 350 ms |
+| Repeat 1,000-file build | 53.21 ms | 53.96 ms | ≤ 45 ms |
+| Warm 50-file check | 6.85 ms | 8.34 ms | ≤ 8 ms |
+| Concurrent editor update | 0.82 ms | 0.95 ms | ≤ 0.75 ms |
+| Editor burst peak RSS | 60.54 MiB | 64.16 MiB | ≤ 55 MiB |
+| Default 50-file tests | 57.69 ms | 60.23 ms | ≤ 50 ms |
+
+Five-round local and scale measurements include process startup. A 1,000-file check rose from 16.55 to 18.12 ms. Shared-body watch updates took 138.89 versus 139.21 ms. Twelve paired editor bursts ranged from 44.82–71.76 versus 44.63–86.33 MiB. The median slowest publication fell from 35.79 to 30.05 ms. Retiring stale project roots did not reduce peak memory in this single-document workload.
+
+The six-round release gate flagged TypeScript-backed edit medians (0.85 → 1.12 ms). All nine budgets passed with both binaries pinned to CPUs 3 and 4 and separately with 36 alternating rounds on the unrestricted host. The longer run retained the thresholds and showed a smaller slowdown (0.595 → 0.703 ms, p95 1.81 → 2.04 ms). Warm local edit p95 fell from 1.63 to 1.60 ms against a 1.75 ms target. Cold builds rose from 21.09 to 21.43 ms, 25-file checks from 23.60 to 23.91 ms and 50-suite runs from 61.42 to 62.39 ms.
+
+In the seven-round nested compiler fixture, repeat builds fell from 20.86 to 9.62 ms and body edits from 43.72 to 36.17 ms. First builds rose from 45.05 to 52.44 ms, repeat checks from 6.51 to 8.31 ms and repeat service checks from 14.57 to 16.96 ms. On a separate one-module TypeScript import, standalone → service medians for the candidate were 9.94 → 8.43 ms for checks and 28.69 → 28.16 ms for builds. The worker resumed 15 of 16 requests and peaked at 27.51 MiB.
+
 ## Language stabilization: 0.12.0-privfloe.1 candidate
 
 Linux x64, Bun 1.4.5, installed 0.11 versus the optimized `8c6a6d55` build on the same host. All nine paired budgets passed. None of the eight [stretch targets](README.md#performance-targets) were reached. The clearest gain was faster editor feedback, not faster large builds.

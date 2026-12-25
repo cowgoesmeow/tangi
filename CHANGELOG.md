@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.13.0-privfloe.1`
+
+- Built-in collection types resolve consistently. Record constructors through aliases and renamed imports retain field types, defaults and bound methods, including after a re-export (#174, #175).
+- Imported record defaults run in their defining module. Rebuild consumers and producers together. Conflicting inherited defaults and cyclic initializers now produce diagnostics.
+- Strict TypeScript consumers can check the same generated declarations across TypeScript 5.9, 6.0 and 7.1 RC. Unsupported foreign results now name the construct that needs an adapter.
+- Repeat builds can reuse eligible parent-relative imports. Service-backed checks avoid unnecessary local compiler setup without losing configuration warnings.
+- The language server retires unused project state and avoids copying dependency graphs when publishing diagnostics.
+- Type and argument errors explain how to correct the call. Named-argument suggestions avoid occupied parameters; the CLI and editor agree on import and field repairs.
+- Migration supports unaliased local type-only export lists. The [compatibility corpus](floe-roadmap/COMPATIBILITY.md) checks clean mise installs, deployed JavaScript and strict downstream consumers on each release archive.
+
 ### Private fork release `0.12.0-privfloe.1`
 
 - The [language reference](docs/site/src/content/docs/docs/reference/semantics.md) covers inference, generics, pattern coverage, pipes, propagation and module boundaries. Annotated constants retain their declared types through renamed re-exports.
