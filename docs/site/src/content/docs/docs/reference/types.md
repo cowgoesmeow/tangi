@@ -23,6 +23,11 @@ title: Types Reference
 | `Promise<T>` | Async value |
 | `JSX.Element` | React JSX element |
 
+For patch records, declare `label: Settable<string> = Unchanged` to omit the key
+when the value is `Unchanged`, including values supplied at runtime. In a spread
+update this preserves the previous label. `Clear` writes `null`, and `Value("")`
+writes an empty string. Without the default the key is required.
+
 ## Type Declarations
 
 Floe has two type-declaration keywords:
