@@ -13,7 +13,7 @@ pub(crate) fn imported_default_uses(
     let definitions = super::default_type_defs(program, imports);
     let mut analysis = DefaultUses {
         definitions: &definitions,
-        expanding: Vec::new(),
+        visited: HashSet::new(),
         used: HashSet::new(),
     };
     walk::walk_program(program, &mut |expr| analysis.visit_node(expr));
@@ -48,7 +48,7 @@ pub(crate) fn imported_default_uses(
 
 struct DefaultUses<'a> {
     definitions: &'a HashMap<String, (Vec<String>, TypeDef)>,
-    expanding: Vec<String>,
+    visited: HashSet<(String, String)>,
     used: HashSet<String>,
 }
 
@@ -74,21 +74,19 @@ impl DefaultUses<'_> {
                 spread: None,
                 ..
             } => {
-                if self.expanding.contains(type_name) {
-                    return;
-                }
                 let Some(fields) = self.fields(type_name) else {
                     return;
                 };
-                self.expanding.push(type_name.clone());
-                for field in &fields {
-                    if super::omitted_default(field, args)
+                // A nested constructor can supply a different subset of
+                // fields. Each omitted initializer contributes its edges once.
+                for field in fields {
+                    if super::omitted_default(&field, args)
                         && let Some(value) = &field.default
+                        && self.visited.insert((type_name.clone(), field.name))
                     {
                         self.visit(value);
                     }
                 }
-                self.expanding.pop();
             }
             _ => {}
         }

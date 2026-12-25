@@ -13,6 +13,7 @@ fn omitted_imported_defaults_reach_the_producer_runtime_dependencies() {
         "export let actual = Config {}",
         "type Envelope = { config: Config = Config {} }\nexport let actual = Envelope {}",
         "export type Envelope = { config: Config = Config {} }",
+        "type Node = { child: Option<Node> = Some(Node { child: None }), config: Config = Config {} }\nexport let actual = Node { config: Config { value: 3 } }",
     ] {
         let source = format!("import {{ Config }} from \"./settings\"\n{construction}\n");
         let errors = check(dir.path(), &source);

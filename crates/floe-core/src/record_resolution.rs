@@ -495,6 +495,7 @@ fn resolve_fields<T: Clone + PartialEq>(
                     | crate::parser::ast::ExprKind::String(_)
                     | crate::parser::ast::ExprKind::Bool(_)
                     | crate::parser::ast::ExprKind::Unit
+                    | crate::parser::ast::ExprKind::Unchanged
             );
             if validate_defaults
                 && (previous != &default.kind || (!literal && scope != &field.default_scope))

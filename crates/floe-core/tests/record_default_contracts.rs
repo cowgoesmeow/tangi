@@ -62,6 +62,14 @@ fn recursive_records_keep_scoped_defaults_and_explicit_termination() {
     let root = dir.path();
     let files = [
         (
+            "left",
+            "export type Left = { note: Settable<string> = Unchanged }",
+        ),
+        (
+            "right",
+            "export type Right = { note: Settable<string> = Unchanged }",
+        ),
+        (
             "producer",
             "let seed = 7\nexport type Tree = { children: Array<Tree>, count: number = seed }",
         ),
@@ -71,6 +79,10 @@ fn recursive_records_keep_scoped_defaults_and_explicit_termination() {
             r#"
 import { Tree as Renamed } from "./producer"
 import { Forwarded as Again } from "./barrel"
+import { Left } from "./left"
+import { Right } from "./right"
+typealias Combined = Left & Right
+export let omitted = Combined {}
 let seed = 900
 typealias Both = Renamed & Again
 export let direct = Renamed { children: [] }
@@ -96,7 +108,8 @@ export let terminated = Node {}
         fs::write(root.join(format!("{name}.ts")), output.code).unwrap();
     }
     fs::write(root.join("driver.ts"), r#"
-import { direct, forwarded, intersected, terminated } from './main.ts';
+import { direct, forwarded, intersected, terminated, omitted } from './main.ts';
+if (Object.hasOwn(omitted, 'note')) throw Error('shared Unchanged default');
 for (const value of [direct, forwarded, intersected]) {
   if (value.count !== 7 || value.children.length !== 0) throw Error('recursive producer default');
 }
