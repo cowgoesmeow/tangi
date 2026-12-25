@@ -145,7 +145,7 @@ mod recursive_alias_tests {
         );
         let mut resolved = ResolvedImports::default();
         resolved.type_decls.push(decl.clone());
-        let mut checker = Checker::with_imports(std::collections::HashMap::from([(
+        let checker = Checker::with_imports(std::collections::HashMap::from([(
             "./tree".to_string(),
             resolved,
         )]));
