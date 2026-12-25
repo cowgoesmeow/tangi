@@ -719,7 +719,7 @@ mod tests {
         std::fs::write(&ts, "export const value = 1;").unwrap();
         std::fs::write(&fl, "keep me").unwrap();
         assert!(
-            run(&ts, false, false, false, false)
+            run(&ts, false, false, false)
                 .unwrap_err()
                 .to_string()
                 .contains("refusing to replace")
