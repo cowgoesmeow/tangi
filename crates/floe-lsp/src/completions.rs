@@ -30,6 +30,13 @@ use super::index::{SymbolIndex, VariantShapeHint, symbol_kind_to_completion};
 use super::stdlib_hover;
 use super::{BUILTINS, FloeLsp, KEYWORDS, position_to_offset, word_prefix_at_offset};
 
+fn suppress_trigger(trigger: Option<&str>, source: &str, offset: usize) -> bool {
+    matches!(trigger, Some("/" | "\""))
+        || (trigger == Some(" ")
+            && !is_in_jsx_tag(source, offset)
+            && !is_pipe_context(source, offset))
+}
+
 impl FloeLsp {
     #[allow(clippy::too_many_lines)]
     pub(super) async fn handle_completion(
@@ -73,11 +80,7 @@ impl FloeLsp {
             .context
             .as_ref()
             .and_then(|c| c.trigger_character.as_deref());
-        if matches!(trigger, Some("/" | "\""))
-            || (trigger == Some(" ")
-                && !is_in_jsx_tag(&doc.content, offset)
-                && !is_pipe_context(&doc.content, offset))
-        {
+        if suppress_trigger(trigger, &doc.content, offset) {
             return Ok(None);
         }
 

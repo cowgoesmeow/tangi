@@ -874,9 +874,7 @@ mod tests {
                 .syntax()
                 .descendants()
                 .map(|node| node.kind())
-                .filter(|kind| {
-                    matches!(kind, SyntaxKind::TUPLE_EXPR | SyntaxKind::GROUPED_EXPR)
-                })
+                .filter(|kind| matches!(kind, SyntaxKind::TUPLE_EXPR | SyntaxKind::GROUPED_EXPR))
                 .collect();
             assert_eq!(groups, [expected], "{source}");
         }
