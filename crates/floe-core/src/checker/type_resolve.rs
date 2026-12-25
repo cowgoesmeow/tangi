@@ -631,7 +631,9 @@ impl Checker {
                         );
                         Type::Error
                     }
-                } else if self.ambient_types.contains_key(name) {
+                } else if self.ambient_types.contains_key(name)
+                    && !type_layout::is_ts_utility_type(name)
+                {
                     // Accept ambient type names from TypeScript lib definitions
                     // (e.g., Date, RegExp, URL, HTMLElement) as valid type annotations.
                     Type::Named(name.to_string())
