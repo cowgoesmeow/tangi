@@ -130,14 +130,13 @@ impl<'a> TypeScriptGenerator<'a> {
             } => {
                 let mut docs = vec![pretty::str("(")];
                 for branch in branches {
-                    let condition = self.emit_expr(&branch.condition);
-                    // A match may itself emit a bare ternary, which associates right.
-                    if matches!(branch.condition.kind, ExprKind::Match { .. }) {
-                        docs.extend([pretty::str("("), condition, pretty::str(")")]);
-                    } else {
-                        docs.push(condition);
-                    }
-                    docs.push(pretty::str(" ? "));
+                    // Lowering can introduce a ternary even for calls and pipes.
+                    // Group the test before appending the outer conditional.
+                    docs.extend([
+                        pretty::str("("),
+                        self.emit_expr(&branch.condition),
+                        pretty::str(") ? "),
+                    ]);
                     docs.push(self.emit_if_body(&branch.body));
                     docs.push(pretty::str(" : "));
                 }

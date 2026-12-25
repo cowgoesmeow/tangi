@@ -9,11 +9,11 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.15.0-privfloe.1.tgz
+bun add -d ./linux-x64/cli-0.16.0-privfloe.1.tgz
 bunx --no-install floe --version
 ```
 
-The fork version in this checkout is `0.15.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The fork version in this checkout is `0.16.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
@@ -164,12 +164,21 @@ The isolated `experiments/date-fns` fixture migrates the complete date-fns 3.6.0
 subpath automatically and checks the published API bidirectionally, a TypeScript consumer, every
 runtime export and initializer call parity. It does not claim migration of the entire package.
 
+#### Guard clauses
+
+The migrator converts a returning `if` immediately followed by a fallback `return`
+at the end of a function into one conditional. For example, `if (s === null) return "missing"; return s;`
+becomes an exhaustive match for `s: string | null`. Only the selected branch runs.
+If the guard can fall through, make both outcomes explicit or keep the effectful code
+in a named TypeScript helper. Use `--dry-run` to review the conversion.
+
 #### Async functions
 
 Explicit `Promise<T>` returns support await in expressions, local constants and standalone
 statements before the final return. `Promise<void>` functions can end in `return;`.
-Promise rejection propagates unchanged. Nullable matches with awaiting branches remain unsupported
-because rewriting them could change suspension timing.
+Promise rejection propagates unchanged. Keep nullable matches with awaiting branches and
+multi-statement conditional branches containing `await` in TypeScript. Rewriting them
+could change when the returned promise settles.
 
 #### Generic functions and types
 

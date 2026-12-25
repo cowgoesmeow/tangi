@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(bun -p 'require("./integrations/core/package.json").version')
-previous=0.14.0-privfloe.1
+previous=0.15.0-privfloe.1
 root=$PWD
 archives=$PWD/dist/release
 (cd "$archives" && sha256sum -c SHA256SUMS)
@@ -30,9 +30,9 @@ SUMS
     curl -fsSL "https://github.com/cowgoesmeow/floe-releases/releases/download/v$previous/$archive" -o "$archive"
   done
   cat >SHA256SUMS <<'SUMS'
-7ffe5d392649dd3aae294c8917e7199dfbd6bfad1619f6b2673f6e4c0745973a  floe-linux-arm64.tar.gz
-a490b1a5cc2577e9098b6b4587ae31e099b44447fd16cd1068e3512433b2310b  floe-linux-x64.tar.gz
-0f47e3bc7ed18bb91d03f16f3164726ebb13b1b24a3111b308ddf3d6975c0aee  floe-windows-x64.zip
+0beda2c2cfb67364e8f118001e3282e8ff52c4cb73066a6ef16493192fb69214  floe-linux-arm64.tar.gz
+978597479843b0bcb9ae2e64b79316e59c03e2e0a4ce9b9233c0dc2824415d48  floe-linux-x64.tar.gz
+81b8391139fdb431ce3ea74cdbef8c6e3f2bdedbf8a47cd376667970f91609c8  floe-windows-x64.zip
 SUMS
   sha256sum -c SHA256SUMS
 )
