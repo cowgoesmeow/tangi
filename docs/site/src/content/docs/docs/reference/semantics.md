@@ -2,7 +2,7 @@
 title: Language semantics
 ---
 
-This reference specifies the observable behavior of the core language in 0.12. [Syntax](/docs/reference/syntax/) describes the forms a program can use. The two examples below form one program: save them as `reading.fl` and `main.fl` in the same directory.
+This reference specifies the observable behavior of the core language in 0.13. [Syntax](/docs/reference/syntax/) describes the forms a program can use. The two examples below form one program: save them as `reading.fl` and `main.fl` in the same directory.
 
 ## Inference and generic parameters
 
@@ -31,6 +31,8 @@ export let positive(reading: Reading) -> Result<number, string> = {
 ```
 
 A type parameter stands for one type throughout its declaration. The body of `unpack` must work for every permitted `T`; returning `0` instead of `box.value` would fail. Each call chooses its own substitution. Here the supplied field fixes `Box`'s `T` to `number`, so `unpack` returns a number. For a record with multiple occurrences of `T`, explicit fields and fields supplied by a spread must agree. An explicit field takes precedence over the same field in the spread.
+
+A transparent alias of a record accepts the same brace constructor as the record itself. For example, `typealias Count = Box<number>` lets you write `Count { value: 3 }`. A renamed import or re-export preserves the original field types and defaults. An alias cannot make an opaque record constructible outside its defining module.
 
 ## Selection and coverage
 
