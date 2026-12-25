@@ -260,16 +260,19 @@ fn prepare_manifest(
         })
         .map(|(path, entry)| (path.clone(), entry.clone()))
         .collect();
-    let mut inspection = Inspection::default();
     for path in artifacts.keys() {
         relative(path, false)?;
-        let target = root.join(path);
-        inspection.inspect(&target)?;
-        if !old.contains_key(path) && target.exists() {
-            bail!(
-                "output would overwrite a non-owned file: {}",
-                path.display()
-            );
+        // The manifest already validated owned paths. New outputs need their
+        // own full inspection before we can treat a destination as vacant.
+        if !old.contains_key(path) {
+            let target = root.join(path);
+            inspect(&target)?;
+            if target.try_exists()? {
+                bail!(
+                    "output would overwrite a non-owned file: {}",
+                    path.display()
+                );
+            }
         }
         if helpers
             && crate::helpers::NAMES
