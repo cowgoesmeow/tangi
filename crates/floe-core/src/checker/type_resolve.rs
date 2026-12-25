@@ -319,6 +319,145 @@ impl Checker {
         }
     }
 
+    fn utility_literal_keys(&self, expr: &TypeExpr) -> Option<Vec<String>> {
+        match &expr.kind {
+            TypeExprKind::StringLiteral(key) => Some(vec![key.clone()]),
+            TypeExprKind::Named {
+                name, type_args, ..
+            } if name == "OneOf" => {
+                let mut keys = Vec::new();
+                for arg in type_args {
+                    keys.extend(self.utility_literal_keys(arg)?);
+                }
+                Some(keys)
+            }
+            TypeExprKind::Named {
+                name, type_args, ..
+            } if type_args.is_empty() => match self.active_type_params.get(name)? {
+                Type::StringLiteral(key) => Some(vec![key.clone()]),
+                Type::Foreign { name, .. } if name.starts_with('"') && name.ends_with('"') => {
+                    Some(vec![name[1..name.len() - 1].to_owned()])
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn unconstrained_utility_key(&self, expr: &TypeExpr) -> bool {
+        match &expr.kind {
+            TypeExprKind::Named {
+                name, type_args, ..
+            } => match name.as_str() {
+                "OneOf" => type_args
+                    .iter()
+                    .any(|arg| self.unconstrained_utility_key(arg)),
+                "Array" => true,
+                // A named type may itself constrain its parameters (e.g. Extract).
+                // Leave these expressions to TypeScript rather than rejecting K
+                // just because it occurs somewhere inside a type argument.
+                _ => {
+                    self.active_type_params.contains_key(name)
+                        && self.utility_literal_keys(expr).is_none()
+                }
+            },
+            TypeExprKind::Tuple(_)
+            | TypeExprKind::Array(_)
+            | TypeExprKind::Record(_)
+            | TypeExprKind::Function { .. } => true,
+            TypeExprKind::StringLiteral(_)
+            | TypeExprKind::TypeOf(_)
+            | TypeExprKind::Intersection(_) => false,
+        }
+    }
+
+    fn resolve_record_utility(&mut self, name: &str, args: &[TypeExpr], span: Span) -> Type {
+        let arity = if matches!(name, "Pick" | "Omit") {
+            2
+        } else {
+            1
+        };
+        self.check_type_arg_arity(name, arity, args.len(), span);
+        let resolved: Vec<_> = args.iter().map(|arg| self.resolve_type(arg)).collect();
+        if arity == 2
+            && let Some(key) = args.get(1)
+            && self.unconstrained_utility_key(key)
+        {
+            self.emit_error(
+                format!(
+                    "{name} requires concrete keys; unconstrained generic keys are unsupported"
+                ),
+                key.span,
+                ErrorCode::TypeMismatch,
+                "use literal keys or OneOf of literal keys",
+            );
+            return Type::Error;
+        }
+        let Some(target) = resolved.first() else {
+            return Type::Error;
+        };
+        let concrete = self.resolve_named_to_concrete(target);
+        let Type::Record(fields) = concrete.as_ref().unwrap_or(target) else {
+            if name == "Pick" && self.type_contains_active_param(target) {
+                self.emit_error(
+                    "Pick requires a concrete record source; unconstrained generic sources are unsupported",
+                    span,
+                    ErrorCode::TypeMismatch,
+                    "apply Pick to the imported record before passing it to a generic alias",
+                );
+                return Type::Error;
+            }
+            // Opaque TypeScript types still need TypeScript's evaluator.
+            return Type::Named(name.to_owned());
+        };
+        let keys = if arity == 2 {
+            let Some(key_expr) = args.get(1) else {
+                return Type::Error;
+            };
+            let Some(keys) = self.utility_literal_keys(key_expr) else {
+                return Type::Named(name.to_owned());
+            };
+            if name == "Pick" {
+                for key in &keys {
+                    if !fields.iter().any(|(field, _)| field == key) {
+                        self.emit_error(
+                            format!("type has no field `{key}`"),
+                            args[1].span,
+                            ErrorCode::TypeMismatch,
+                            "Pick keys must name existing fields",
+                        );
+                        return Type::Error;
+                    }
+                }
+            }
+            keys
+        } else {
+            Vec::new()
+        };
+        Type::Record(
+            fields
+                .iter()
+                .filter(|(field, _)| match name {
+                    "Pick" => keys.contains(field),
+                    "Omit" => !keys.contains(field),
+                    _ => true,
+                })
+                .map(|(field, ty)| {
+                    let ty = match name {
+                        "Partial" if !ty.is_option() && !ty.is_settable() => {
+                            Type::option_of(ty.clone())
+                        }
+                        // Boundary types do not distinguish nullable payloads from
+                        // optional properties. Never erase a required null value.
+                        "Required" => ty.clone(),
+                        _ => ty.clone(),
+                    };
+                    (field.clone(), ty)
+                })
+                .collect(),
+        )
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(crate) fn resolve_named_type(
         &mut self,
@@ -517,9 +656,9 @@ impl Checker {
                         self.resolve_type(arg);
                     }
                     Type::Named(name.to_string())
+                } else if matches!(name, "Partial" | "Required" | "Readonly" | "Pick" | "Omit") {
+                    self.resolve_record_utility(name, type_args, span)
                 } else if type_layout::is_ts_utility_type(name) {
-                    // Resolve args so inner references are marked used; TS resolves
-                    // the utility-type semantics at its own compile time.
                     for arg in type_args {
                         self.resolve_type(arg);
                     }

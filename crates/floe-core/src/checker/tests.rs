@@ -3,6 +3,113 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn generic_record_utilities_preserve_imported_fields_and_reject_invalid_keys() {
+    let fixture = tempfile::tempdir().unwrap();
+    let declarations = fixture.path().join("crm.d.ts");
+    std::fs::write(
+        &declarations,
+        "export interface Customer { id: number; name: string; nickname: string | null; note?: string | null; }",
+    )
+    .unwrap();
+    let exports = crate::interop::parse_dts_exports(&declarations).unwrap();
+    let source = r#"
+import { Customer as CustomerRow } from "crm"
+typealias Public = Pick<CustomerRow, "name">
+typealias Editable<T> = Partial<Omit<T, "id">>
+export let display(customer: Public) -> string = { customer.name }
+export let update(customer: Editable<CustomerRow>) -> Option<string> = { customer.name }
+export let nickname(customer: Required<CustomerRow>) -> Option<string> = { customer.nickname }
+export let note(customer: Partial<CustomerRow>) -> Settable<string> = { customer.note }
+export let partialNickname(customer: Partial<CustomerRow>) -> Option<string> = { customer.nickname }
+"#;
+    let run = |source: &str| {
+        let program = Parser::new(source).parse_program().unwrap();
+        let imports = HashMap::from([("crm".to_string(), exports.clone())]);
+        Checker::with_all_imports(HashMap::new(), imports)
+            .check_with_types(&program)
+            .0
+    };
+    let good = run(source);
+    assert!(error_messages(&good).is_empty(), "{good:?}");
+    let invalid_key = run(&source.replace(
+        "Pick<CustomerRow, \"name\">",
+        "Pick<CustomerRow, OneOf<\"name\", \"missing\">>",
+    ));
+    assert!(
+        has_error_containing(&invalid_key, "has no field `missing`"),
+        "{invalid_key:?}"
+    );
+    let invalid_single_key = run(&source.replace(
+        "Pick<CustomerRow, \"name\">",
+        "Pick<CustomerRow, \"missing\">",
+    ));
+    assert!(
+        has_error_containing(&invalid_single_key, "has no field `missing`"),
+        "{invalid_single_key:?}"
+    );
+    let multi_omit = source.replace(
+        "Omit<T, \"id\">",
+        "Omit<T, OneOf<\"id\", \"nickname\", \"missing\">>",
+    );
+    let multi_good = run(&multi_omit);
+    assert!(error_messages(&multi_good).is_empty(), "{multi_good:?}");
+    let multi_missing = run(&multi_omit.replace(
+        "-> Option<string> = { customer.name }",
+        "-> Option<string> = { customer.nickname }",
+    ));
+    assert!(
+        has_error_containing(&multi_missing, "has no field `nickname`"),
+        "{multi_missing:?}"
+    );
+    let invalid_return = run(&source.replace("-> string", "-> number"));
+    assert!(
+        invalid_return.iter().any(|d| d.severity == Severity::Error),
+        "{invalid_return:?}"
+    );
+    let omitted_field = run(&source.replace("customer.name }", "customer.id }"));
+    assert!(
+        has_error_containing(&omitted_field, "has no field `id`"),
+        "{omitted_field:?}"
+    );
+    let generic_pick = run(&source.replace(
+        "typealias Public = Pick<CustomerRow, \"name\">",
+        "typealias Public<T> = Pick<T, \"name\">",
+    ));
+    assert!(
+        has_error_containing(&generic_pick, "unconstrained generic"),
+        "{generic_pick:?}"
+    );
+    for utility in ["Pick", "Omit"] {
+        for key in ["K", "OneOf<\"name\", K>", "Array<K>"] {
+            let generic_keys =
+                format!("{source}\ntypealias Selected<K> = {utility}<CustomerRow, {key}>\n");
+            let diagnostics = run(&generic_keys);
+            assert!(
+                has_error_containing(&diagnostics, "unconstrained generic keys"),
+                "{utility}<{key}>: {diagnostics:?}"
+            );
+        }
+        let generic_source_and_key =
+            format!("{source}\ntypealias Selected<T, K> = {utility}<T, K>\n");
+        let diagnostics = run(&generic_source_and_key);
+        assert!(
+            has_error_containing(&diagnostics, "unconstrained generic keys"),
+            "{diagnostics:?}"
+        );
+    }
+    let nullable_return = run(&source.replace(
+        "-> Option<string> = { customer.nickname }",
+        "-> string = { customer.nickname }",
+    ));
+    assert!(
+        nullable_return
+            .iter()
+            .any(|d| d.severity == Severity::Error),
+        "{nullable_return:?}"
+    );
+}
+
+#[test]
 fn builtin_collections_keep_arguments_in_annotations_aliases_and_record_reads() {
     let source = r#"
 type Collections = { mapping: Map<string, number>, members: Set<string> }

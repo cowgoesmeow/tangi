@@ -252,6 +252,29 @@ typealias PartialUser = Partial<User>
 typealias UserKeys = Pick<User, OneOf<"name", "email">>
 ```
 
+Record utilities retain known imported field types through generic aliases:
+
+```floe
+import { Customer } from "./crm"
+typealias Public = Pick<Customer, "name">
+typealias Patch<T> = Partial<Omit<T, "id">>
+export let display(customer: Public) -> string = { customer.name }
+export let update(customer: Patch<Customer>) -> Option<string> = { customer.name }
+```
+
+For known record shapes, `Pick` rejects keys absent from the source; `Omit`
+allows absent keys, as TypeScript does. `Partial` makes fields optional and
+`Readonly` preserves readable field types. Because imported boundary types do not
+distinguish nullable payloads from optional properties, Floe conservatively retains
+`Option` fields under `Required`; it never assumes a required nullable field is present.
+`Partial` preserves existing `Option` and `Settable` fields, including nullable
+optional properties; it does not nest absence wrappers.
+`Pick<T, ...>` with an unconstrained generic source is rejected: apply `Pick` to a
+concrete imported record instead. Both `Pick` and `Omit` reject unconstrained
+generic keys, including parameters nested inside `OneOf`; supply concrete literal
+keys instead. Literal `OneOf` keys are checked individually.
+Opaque declarations still require TypeScript to evaluate their utilities.
+
 ### Intersections
 
 Combine TypeScript types with `Intersect<>`:
