@@ -23,6 +23,45 @@ From 0.16 the Linux gate uses `taskset` on the first two permitted CPUs (one if 
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+## 0.21 qualification
+
+Linux x64, published 0.20 versus the optimized archive from `b13939f3`. Five standalone rounds, twelve paired editor bursts and six paired dependency runs. Ranges for builds and editor bursts show the minimum and maximum.
+
+| Median workload | Fresh 0.20 | 0.21 | Target |
+|---|---:|---:|---:|
+| First 1,000-file build | 265.69 ms (261.37–269.71) | 270.05 ms (260.35–297.85) | < 250 ms |
+| Repeat 1,000-file build | 41.05 ms (37.16–43.32) | 37.03 ms (33.61–37.68) | < 40 ms |
+| Warm 50-file check | 4.44 ms (4.25–4.73) | 5.02 ms (4.62–5.04) | < 4 ms |
+| Editor burst peak RSS | 72.13 MiB (60.01–98.36) | 68.08 MiB (59.09–97.77) | < 50 MiB |
+| Dependency churn peak RSS | 105.35 MiB | 114.00 MiB | < 100 MiB |
+| First 50-file build | 38.23 ms (37.52–49.94) | 38.67 ms (37.29–40.92) | — |
+| Repeat 50-file build | 5.60 ms (5.34–5.91) | 6.18 ms (5.66–6.81) | — |
+
+All nine mandatory budgets passed at six and 36 pairs. Only repeat builds cleared the five stretch targets. The 1,000-file repeat improved 9.8%, but small repeat builds and warm checks slowed, dependency churn used more memory, and first builds did not improve overall. Keep those misses visible for 0.22.
+
+In separate CI-profile probes, a consumer of a 300-function module dropped from 22,542 to 12,638 allocations. A 128-file first publication made 10,761 statx calls instead of 12,821 with identical output. These local reductions are not end-to-end speedups.
+
+### Generated JavaScript
+
+Node v22.23.5, minified tree-shaken filterMap bundle; 12 alternating timed batches of 1,048,576 values per input size. The separate sampling pass includes collected objects.
+
+| Metric | 0.20 | 0.21 |
+|---|---:|---:|
+| ESM bytes | 2400 | 2231 |
+| Bundle bytes | 600 | 581 |
+| inline, 8 items, median ms per batch | 3.57 | 3.15 |
+| inline, 8 items, sampled bytes per call | 329 | 236 |
+| inline, 1024 items, median ms per batch | 1.28 | 1.28 |
+| inline, 1024 items, sampled bytes per call | 10580 | 10631 |
+| factories, 8 items, median ms per batch | 3.05 | 2.98 |
+| factories, 8 items, sampled bytes per call | 412 | 181 |
+| factories, 1024 items, median ms per batch | 1.20 | 1.18 |
+| factories, 1024 items, sampled bytes per call | 10656 | 10527 |
+
+A shared loop initially slowed the large factory case from 1.27 to 2.96 ms. Separate loops per call site eliminated that regression. Small inputs benefited most; large-input differences are marginal. Both bundles preserved mappings and eliminated an unused export.
+
+2,859 Rust tests, 557 Python tests, strict consumers, real package integrations, editors, browser examples and nine platform install, upgrade and rollback stages passed.
+
 ## 0.20 qualification
 
 Linux x64, published 0.19 versus the optimized archive from `18234785`. Five standalone rounds, twelve paired editor bursts and six paired dependency runs. Ranges for builds and editor bursts show the minimum and maximum.

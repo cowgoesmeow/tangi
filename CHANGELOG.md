@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.21.0-privfloe.1`
+
+- The checker shares imported interfaces across registration passes, reducing allocations when many files consume a large module.
+- Builds avoid unnecessary backup probes for new files and repeated directory checks for unchanged files. Changed and stale outputs are revalidated before mutation.
+- Array.filterMap gives inline callbacks a contextual type and avoids allocating capture wrappers for factory arguments. Each call site keeps its own loop to avoid slowing down unrelated callbacks.
+- Run `bun run bench:generated` with `FLOE_BASELINE` and `FLOE` to compare emitted and bundled size, sampled allocation volume and warmed Node execution.
+- See [measurements](floe-roadmap/BASELINE.md) and the [rolling roadmap](floe-roadmap/README.md).
+
 ### Private fork release `0.20.0-privfloe.1`
 
 - `Array.findMap` stops at the first successful transformation. Zero, `false` and empty strings count as successes.
