@@ -1,6 +1,5 @@
 ---
-import { Code } from "astro:components";
-import floeLang from "../../../../editors/vscode/syntaxes/floe.tmLanguage.json";
+import { Code } from "@astrojs/starlight/components";
 ---
 
 <html lang="en" data-theme="dark">
@@ -65,7 +64,7 @@ import floeLang from "../../../../editors/vscode/syntaxes/floe.tmLanguage.json";
         --accent-hover: #2565b5;
         --dot-fl: rgba(48, 117, 204, 0.45);
         --dot-ts: rgba(49, 120, 198, 0.45);
-        --code-bg: #111c2e;
+        --code-bg: #f6f8fa;
         --pill-bg: #ffffff;
         --pill-border: #dde4ed;
         --glow: rgba(50, 120, 220, 0.04);
@@ -527,8 +526,7 @@ export let Dashboard() -> JSX.Element = {
     },
   }
 }`}
-            lang={floeLang}
-            theme="github-dark-default"
+            lang="floe"
           />
         </div>
         <div class="cb">
@@ -577,7 +575,6 @@ export function Dashboard(): JSX.Element {
   );
 }`}
             lang="tsx"
-            theme="github-dark-default"
           />
         </div>
       </div>
@@ -612,8 +609,7 @@ users
   |> filter(.active)
   |> tap(Console.log)
   |> map(.name)`}
-          lang={floeLang}
-          theme="github-dark-default"
+          lang="floe"
         />
       </div>
     </section>
@@ -647,8 +643,7 @@ let render(route: Route) -> JSX.Element = {
     NotFound -> <NotFoundPage />,
   }
 }`}
-            lang={floeLang}
-            theme="github-dark-default"
+            lang="floe"
           />
         </div>
       </section>
@@ -681,8 +676,7 @@ match getUser("123") |> await {
   Err(NotFound) -> <p>User not found</p>,
   Err(Unauthorized) -> redirect("/login"),
 }`}
-          lang={floeLang}
-          theme="github-dark-default"
+          lang="floe"
         />
       </div>
     </section>
@@ -707,7 +701,6 @@ export default defineConfig({
   plugins: [floe()],
 })`}
           lang="ts"
-          theme="github-dark-default"
         />
       </div>
       <div class="connector">
@@ -723,7 +716,6 @@ export default defineConfig({
 
 ReactDOM.createRoot(document.getElementById("root")!).render(<App />)`}
           lang="tsx"
-          theme="github-dark-default"
         />
       </div>
     </section>
