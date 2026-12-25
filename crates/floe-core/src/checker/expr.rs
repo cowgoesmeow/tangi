@@ -2283,7 +2283,30 @@ impl Checker {
         });
         self.unused.used_names.insert(type_name.to_string());
 
-        let type_info = self.env.lookup_type(type_name).cloned();
+        let mut type_info = self.env.lookup_type(type_name).cloned();
+        if matches!(
+            type_info.as_ref().map(|info| &info.def),
+            Some(TypeDef::Alias(_))
+        ) {
+            let Ok(fields) = crate::record_resolution::try_fields(type_name, |name| {
+                self.env
+                    .lookup_type(name)
+                    .filter(|info| !info.opaque)
+                    .map(|info| (info.type_params.clone(), info.def.clone()))
+            }) else {
+                return self.report_type_expansion_error(span);
+            };
+            if let Some(fields) = fields
+                && let Some(info) = &mut type_info
+            {
+                info.def = TypeDef::Record(
+                    fields
+                        .into_iter()
+                        .map(|field| super::RecordEntry::Field(Box::new(field)))
+                        .collect(),
+                );
+            }
+        }
         let is_record = matches!(type_info.as_ref().map(|i| &i.def), Some(TypeDef::Record(_)));
 
         // Records and non-records take opposite construction operators:
@@ -2770,6 +2793,11 @@ impl Checker {
         if let Some(record) = inferred_record {
             return record;
         }
+        if let Some(owner) = crate::record_resolution::owner(type_name, |name| {
+            self.env.lookup_type(name).map(|info| info.def.clone())
+        }) {
+            return Type::Named(owner);
+        }
         Type::Named(type_name.to_string())
     }
 
@@ -2841,10 +2869,24 @@ impl Checker {
                 }
             }
         } else if let ExprKind::Construct { args, spread, .. } = &expr.kind {
-            if let Some(owner) = self.expr_types.resolution().named_type(name) {
+            let resolved_name = match ty {
+                Type::Named(owner) => owner.as_str(),
+                _ => name.as_str(),
+            };
+            if let Some(owner) = self
+                .expr_types
+                .resolution()
+                .named_type(resolved_name)
+                .or_else(|| self.expr_types.resolution().named_type(name))
+            {
                 Constructor::Record {
                     owner,
-                    factory: self.expr_types.resolution().factories.contains(name),
+                    factory: self
+                        .expr_types
+                        .resolution()
+                        .factory_names
+                        .get(name)
+                        .cloned(),
                 }
             } else if spread.is_some() || args.iter().any(|a| matches!(a, Arg::Named { .. })) {
                 // Recovery for an unresolved record, not a positional JS constructor.
@@ -4201,6 +4243,30 @@ impl Checker {
 
     /// Resolve a type to its concrete definition, following Named type lookups.
     pub(crate) fn resolve_type_to_concrete(&mut self, ty: &Type) -> Type {
+        if let Type::Named(name) = ty
+            && self
+                .env
+                .lookup_type(name)
+                .is_some_and(|info| matches!(info.def, TypeDef::Alias(_)))
+            && let Some(fields) = crate::record_resolution::fields(name, |name| {
+                self.env
+                    .lookup_type(name)
+                    .filter(|info| !info.opaque)
+                    .map(|info| (info.type_params.clone(), info.def.clone()))
+            })
+        {
+            return Type::Record(
+                fields
+                    .iter()
+                    .map(|field| {
+                        (
+                            field.name.clone(),
+                            simple_resolve_type_expr(&field.type_ann),
+                        )
+                    })
+                    .collect(),
+            );
+        }
         let resolved = self.env.resolve_to_concrete(ty, &simple_resolve_type_expr);
         // If still Named or Foreign after type_defs resolution, check if it's a known
         // value (e.g. built-in Response, Error, or TS interface imported via DTS)
@@ -4371,23 +4437,15 @@ pub fn simple_resolve_type_expr<T>(type_expr: &crate::parser::ast::TypeExpr<T>) 
                     .map(simple_resolve_type_expr)
                     .unwrap_or(Type::Unknown)
             };
+            if let Some(builtin) = super::types::BuiltinGeneric::named(name) {
+                return builtin.resolve(arg);
+            }
             match name.as_str() {
                 type_layout::TYPE_NUMBER => Type::Number,
                 type_layout::TYPE_STRING => Type::String,
                 type_layout::TYPE_BOOLEAN => Type::Bool,
                 type_layout::TYPE_UNIT => Type::Unit,
                 type_layout::TYPE_UNDEFINED => Type::Undefined,
-                type_layout::TYPE_ARRAY => Type::Array(Arc::new(arg(0))),
-                type_layout::TYPE_MAP => Type::Map {
-                    key: Arc::new(arg(0)),
-                    value: Arc::new(arg(1)),
-                },
-                type_layout::TYPE_SET => Type::Set {
-                    element: Arc::new(arg(0)),
-                },
-                type_layout::TYPE_OPTION => Type::option_of(arg(0)),
-                type_layout::TYPE_SETTABLE => Type::Settable(Arc::new(arg(0))),
-                type_layout::TYPE_RESULT => Type::result_of(arg(0), arg(1)),
                 _ => Type::Named(name.to_string()),
             }
         }

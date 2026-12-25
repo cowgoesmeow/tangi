@@ -439,6 +439,7 @@ impl Checker {
         if let Type::Named(name) = expected
             && let Some(info) = self.env.lookup_type(name)
             && info.opaque
+            && !name.contains("::")
         {
             let underlying = match &info.def {
                 crate::parser::ast::TypeDef::Alias(type_expr) => {

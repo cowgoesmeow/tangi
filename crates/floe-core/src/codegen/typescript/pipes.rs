@@ -243,7 +243,7 @@ fn intrinsic_parameter(ty: &Type) -> String {
         Type::Number => "number".into(),
         Type::Bool => "boolean".into(),
         Type::Array(inner) => format!("Array<{}>", intrinsic_parameter(inner)),
-        Type::Named(name) => name.clone(),
+        Type::Named(name) => crate::record_resolution::display_name(name).to_owned(),
         _ => "unknown".into(),
     }
 }

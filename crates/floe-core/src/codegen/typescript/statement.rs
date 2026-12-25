@@ -27,7 +27,20 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             ItemKind::Const(decl) => self.emit_const(decl),
             ItemKind::Function(decl) => self.emit_function(decl),
-            ItemKind::TypeDecl(decl) => self.emit_type_decl(decl),
+            ItemKind::TypeDecl(decl) => {
+                let emitted = self.emit_type_decl(decl);
+                if decl.exported
+                    && let Some(factory) = self.ctx.resolution.factory_names.get(&decl.name)
+                    && *factory != format!("{}__make", decl.name)
+                {
+                    pretty::concat([
+                        emitted,
+                        pretty::str(format!("\nexport {{ {factory} as {}__make }};", decl.name)),
+                    ])
+                } else {
+                    emitted
+                }
+            }
             ItemKind::ForBlock(block) => self.emit_for_block(block),
             ItemKind::TraitDecl(_) => pretty::nil(),
             ItemKind::TestBlock(block) => self.emit_test_block(block),
@@ -201,10 +214,39 @@ impl<'a> TypeScriptGenerator<'a> {
             if i > 0 {
                 s.push_str(", ");
             }
+            if self
+                .ctx
+                .resolved_imports
+                .get(&decl.source)
+                .is_some_and(|module| {
+                    module
+                        .type_decls
+                        .iter()
+                        .any(|declaration| declaration.name == spec.name)
+                        && !module
+                            .function_decls
+                            .iter()
+                            .any(|declaration| declaration.name == spec.name)
+                        && !module.const_names.contains(&spec.name)
+                })
+            {
+                s.push_str("type ");
+            }
             s.push_str(&spec.name);
             if let Some(alias) = &spec.alias {
                 s.push_str(" as ");
                 s.push_str(alias);
+            }
+            if let Some(factory) = self
+                .ctx
+                .resolved_imports
+                .get(&decl.source)
+                .and_then(|module| module.record_factories.get(&spec.name))
+            {
+                s.push_str(&format!(
+                    ", {factory} as {}__make",
+                    spec.alias.as_ref().unwrap_or(&spec.name)
+                ));
             }
         }
         s.push_str(&format!(" }} from \"{}\";", decl.source));
@@ -941,12 +983,13 @@ impl<'a> TypeScriptGenerator<'a> {
         };
         let mut names = Vec::new();
         for spec in &decl.specifiers {
-            let has_trait_impl = resolved.for_blocks.iter().any(|block| {
-                block.trait_name.is_some()
-                    && for_block_base_type_name(&block.type_name) == Some(spec.name.as_str())
-            });
-            if has_trait_impl {
-                names.push(format!("{}__make", spec.name));
+            if let Some(factory) = resolved.record_factories.get(&spec.name) {
+                let local = format!("{}__make", spec.alias.as_ref().unwrap_or(&spec.name));
+                names.push(if *factory == local {
+                    local
+                } else {
+                    format!("{factory} as {local}")
+                });
             }
         }
         names

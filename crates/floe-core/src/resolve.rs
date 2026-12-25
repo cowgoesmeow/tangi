@@ -4,6 +4,7 @@
 //! exported symbols (types, functions, for-block functions, consts).
 
 pub(super) mod foreign_edges;
+mod nominal_scope;
 pub mod runtime;
 pub mod workspace;
 
@@ -524,6 +525,12 @@ pub struct ResolvedImports {
     pub origins: HashMap<String, (PathBuf, crate::lexer::span::Span)>,
     /// Exported type declarations: name -> TypeDecl
     pub type_decls: Vec<TypeDecl>,
+    /// Producer-captured construction contracts, immune to consumer name collisions.
+    #[serde(default)]
+    pub record_bindings: HashMap<String, TypeDecl>,
+    /// Exported record binding -> exported runtime factory in this module.
+    #[serde(default)]
+    pub record_factories: HashMap<String, String>,
     /// Exported function declarations: name -> FunctionDecl
     pub function_decls: Vec<FunctionDecl>,
     #[serde(default)]
@@ -944,6 +951,27 @@ fn resolve_from_source<'a>(
         cache,
         overlay,
     );
+    let mut factories = HashMap::new();
+    for item in &program.items {
+        match &item.kind {
+            ItemKind::ForBlock(block) if block.trait_name.is_some() => {
+                if let Some(name) = block.type_name.base_name() {
+                    factories.insert(name.clone(), format!("{name}__make"));
+                }
+            }
+            ItemKind::Import(import) => {
+                if let Some(module) = transitive.get(&import.source) {
+                    for spec in &import.specifiers {
+                        if module.record_factories.contains_key(&spec.name) {
+                            let local = spec.alias.as_ref().unwrap_or(&spec.name);
+                            factories.insert(local.clone(), format!("{local}__make"));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 
     // Only explicit re-exports forward callable bindings. Ordinary dependencies
     // contribute signature types, but a bare importer cannot import their functions.
@@ -956,6 +984,27 @@ fn resolve_from_source<'a>(
         };
         for spec in &decl.specifiers {
             let name = spec.alias.as_ref().unwrap_or(&spec.name);
+            if let Some(declaration) = module.record_bindings.get(&spec.name).or_else(|| {
+                module
+                    .type_decls
+                    .iter()
+                    .rev()
+                    .find(|ty| ty.exported && ty.name == spec.name)
+            }) {
+                let exported = crate::record_resolution::binding(declaration, name, item.span);
+                imports
+                    .record_bindings
+                    .insert(name.clone(), exported.clone());
+                if module.record_factories.contains_key(&spec.name) {
+                    imports
+                        .record_factories
+                        .insert(name.clone(), format!("{name}__make"));
+                }
+                if let Some(origin) = module.origins.get(&spec.name) {
+                    imports.origins.insert(name.clone(), origin.clone());
+                }
+                imports.type_decls.push(exported);
+            }
             if let Some(func) = module.function_decls.iter().find(|f| f.name == spec.name) {
                 let mut exported = func.clone();
                 if let Some(alias) = &spec.alias {
@@ -994,9 +1043,25 @@ fn resolve_from_source<'a>(
                     continue;
                 };
                 for spec in &decl.specifiers {
-                    // Signatures carry original declaration names. Keep the
-                    // existing opaque fallback for renamed imports rather
-                    // than creating a second nominal type under the alias.
+                    if let Some(alias) = &spec.alias
+                        && let Some(declaration) =
+                            module.record_bindings.get(&spec.name).or_else(|| {
+                                module
+                                    .type_decls
+                                    .iter()
+                                    .rev()
+                                    .find(|ty| ty.exported && ty.name == spec.name)
+                            })
+                    {
+                        let mut renamed =
+                            crate::record_resolution::binding(declaration, alias, spec.span);
+                        native_names.insert(alias);
+                        renamed.exported = false;
+                        imports.type_decls.push(renamed);
+                        if let Some((origin, _)) = module.origins.get(&spec.name) {
+                            type_origins.insert(alias.clone(), origin.clone());
+                        }
+                    }
                     if spec.alias.is_none()
                         && module
                             .type_decls
@@ -1034,7 +1099,9 @@ fn resolve_from_source<'a>(
                 if let Some(entry) = resolved.origins.remove_entry(&decl.name) {
                     bound_origins.push(entry);
                 }
-                bound_types.push(decl);
+                // A local alias can forward this binding. Keep its fields in
+                // producer scope, just as for a renamed import.
+                bound_types.push(resolved.record_bindings.remove(&decl.name).unwrap_or(decl));
             } else {
                 imports.type_decls.push(decl);
             }
@@ -1243,6 +1310,21 @@ fn resolve_from_source<'a>(
             },
         );
     }
+    for declaration in all_type_decls.iter().filter(|decl| decl.exported) {
+        if crate::record_resolution::factory(
+            &declaration.name,
+            |name| type_map.get(name).map(|decl| decl.def.clone()),
+            &factories,
+        )
+        .is_some()
+        {
+            imports.record_factories.insert(
+                declaration.name.clone(),
+                format!("{}__make", declaration.name),
+            );
+        }
+    }
+    nominal_scope::finish(&mut imports, &type_map, &all_type_decls, resolved_path);
 
     imports
 }

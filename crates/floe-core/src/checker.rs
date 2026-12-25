@@ -1077,6 +1077,30 @@ impl Checker {
             self.register_type_decl(&decl, Span::new(0, 0, 0, 0));
         }
         for item in &program.items {
+            let ItemKind::Import(import) = &item.kind else {
+                continue;
+            };
+            let Some(module) = self.resolved_imports.get(&import.source).cloned() else {
+                continue;
+            };
+            for spec in &import.specifiers {
+                if let Some(decl) = module.record_bindings.get(&spec.name).or_else(|| {
+                    module
+                        .type_decls
+                        .iter()
+                        .rev()
+                        .find(|decl| decl.exported && decl.name == spec.name)
+                }) {
+                    let renamed = crate::record_resolution::binding(
+                        decl,
+                        spec.alias.as_deref().unwrap_or(&spec.name),
+                        spec.span,
+                    );
+                    self.register_type_decl(&renamed, spec.span);
+                }
+            }
+        }
+        for item in &program.items {
             match &item.kind {
                 ItemKind::TypeDecl(decl) => {
                     self.register_type_decl(decl, item.span);

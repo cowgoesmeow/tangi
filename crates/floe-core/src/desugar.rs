@@ -22,17 +22,42 @@ use crate::walk;
 
 /// Run the desugar pass over a program, transforming it in place.
 pub fn desugar_program(program: &mut Program, resolved: &HashMap<String, ResolvedImports>) {
-    let mut type_defs: HashMap<String, TypeDef> = HashMap::new();
+    let mut type_defs: HashMap<String, (Vec<String>, TypeDef)> = HashMap::new();
     for item in &program.items {
         if let ItemKind::TypeDecl(decl) = &item.kind {
-            type_defs.insert(decl.name.clone(), decl.def.clone());
+            type_defs.insert(
+                decl.name.clone(),
+                (decl.type_params.clone(), decl.def.clone()),
+            );
         }
     }
     for imports in resolved.values() {
         for decl in &imports.type_decls {
             type_defs
                 .entry(decl.name.clone())
-                .or_insert_with(|| decl.def.clone());
+                .or_insert_with(|| (decl.type_params.clone(), decl.def.clone()));
+        }
+    }
+    for item in &program.items {
+        let ItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        let Some(module) = resolved.get(&import.source) else {
+            continue;
+        };
+        for spec in &import.specifiers {
+            if let Some(decl) = module.record_bindings.get(&spec.name).or_else(|| {
+                module
+                    .type_decls
+                    .iter()
+                    .rev()
+                    .find(|decl| decl.exported && decl.name == spec.name)
+            }) {
+                type_defs.insert(
+                    spec.alias.as_ref().unwrap_or(&spec.name).clone(),
+                    (decl.type_params.clone(), decl.def.clone()),
+                );
+            }
         }
     }
 
@@ -134,7 +159,7 @@ fn stamp_synthetic(expr: &mut Expr) {
 /// For record constructors with omitted fields that have defaults,
 /// splice the default expressions into the arg list so codegen emits them.
 /// Skipped when a spread is present — the spread provides all fields.
-fn expand_construct_defaults(expr: &mut Expr, type_defs: &HashMap<String, TypeDef>) {
+fn expand_construct_defaults(expr: &mut Expr, type_defs: &HashMap<String, (Vec<String>, TypeDef)>) {
     let ExprKind::Construct {
         type_name,
         spread,
@@ -149,7 +174,9 @@ fn expand_construct_defaults(expr: &mut Expr, type_defs: &HashMap<String, TypeDe
         return;
     }
 
-    let Some(type_def) = type_defs.get(type_name.as_str()) else {
+    let Some(fields) =
+        crate::record_resolution::fields(type_name, |name| type_defs.get(name).cloned())
+    else {
         return;
     };
 
@@ -161,8 +188,8 @@ fn expand_construct_defaults(expr: &mut Expr, type_defs: &HashMap<String, TypeDe
         })
         .collect();
 
-    let defaults: Vec<Arg> = type_def
-        .record_fields()
+    let defaults: Vec<Arg> = fields
+        .iter()
         .filter(|f| !provided.contains(&f.name) && f.default.is_some())
         .map(|f| {
             let mut value = f.default.clone().unwrap();

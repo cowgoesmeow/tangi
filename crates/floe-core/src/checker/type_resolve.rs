@@ -259,6 +259,30 @@ impl Checker {
         );
     }
 
+    fn should_expand_named_type(&self, name: &str, info: &super::TypeInfo) -> bool {
+        if self.registering_types
+            || self.expanding_types.iter().any(|active| active == name)
+            || (info.opaque && !crate::record_resolution::is_scoped_alias(&info.def))
+        {
+            return false;
+        }
+        if !info.type_params.is_empty() || matches!(info.def, super::TypeDef::Alias(_)) {
+            return true;
+        }
+        // Generic records have an existing structural input contract. Expand
+        // their private recursive records once, retaining scoped back-edges;
+        // a plain alias of a scoped nominal type must retain its identity.
+        let generic_record_context = name.contains("::")
+            && self.expanding_types.iter().any(|active| {
+                self.env.lookup_type(active).is_some_and(|info| {
+                    !info.type_params.is_empty() && matches!(info.def, super::TypeDef::Record(_))
+                })
+            });
+        !self.nominal_import_types.contains(name)
+            && (!name.contains("::") || generic_record_context)
+            && (!self.expanding_types.is_empty() || self.shadowed_import_types.contains(name))
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(crate) fn resolve_named_type(
         &mut self,
@@ -285,6 +309,22 @@ impl Checker {
             }
             return g.clone();
         }
+        if let Some(builtin) = super::types::BuiltinGeneric::named(name) {
+            self.check_type_arg_arity(name, builtin.arity(), type_args.len(), span);
+            return builtin.resolve(|index| {
+                let inner = type_args
+                    .get(index)
+                    .map(|arg| self.resolve_type(arg))
+                    .unwrap_or(Type::Unknown);
+                if index == 0
+                    && !type_args.is_empty()
+                    && matches!(name, type_layout::TYPE_OPTION | type_layout::TYPE_SETTABLE)
+                {
+                    self.check_erased_payload(name, &inner, span);
+                }
+                inner
+            });
+        }
 
         match name {
             type_layout::TYPE_NUMBER => Type::Number,
@@ -294,74 +334,6 @@ impl Checker {
             type_layout::TYPE_UNDEFINED => Type::Undefined,
             type_layout::TYPE_UNKNOWN => Type::Unknown,
             type_layout::TYPE_ERROR | type_layout::TYPE_RESPONSE => Type::Named(name.to_string()),
-            type_layout::TYPE_RESULT => {
-                self.check_type_arg_arity(name, 2, type_args.len(), span);
-                let ok = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                let err = type_args
-                    .get(1)
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                Type::result_of(ok, err)
-            }
-            type_layout::TYPE_OPTION | type_layout::TYPE_SETTABLE => {
-                self.check_type_arg_arity(name, 1, type_args.len(), span);
-                let inner = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                if !type_args.is_empty() {
-                    self.check_erased_payload(name, &inner, span);
-                }
-                if name == type_layout::TYPE_OPTION {
-                    Type::option_of(inner)
-                } else {
-                    Type::Settable(Arc::new(inner))
-                }
-            }
-            type_layout::TYPE_ARRAY => {
-                self.check_type_arg_arity(name, 1, type_args.len(), span);
-                let inner = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                Type::Array(Arc::new(inner))
-            }
-            type_layout::TYPE_MAP => {
-                self.check_type_arg_arity(name, 2, type_args.len(), span);
-                let key = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                let value = type_args
-                    .get(1)
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                Type::Map {
-                    key: Arc::new(key),
-                    value: Arc::new(value),
-                }
-            }
-            type_layout::TYPE_SET => {
-                self.check_type_arg_arity(name, 1, type_args.len(), span);
-                let element = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                Type::Set {
-                    element: Arc::new(element),
-                }
-            }
-            type_layout::TYPE_PROMISE => {
-                self.check_type_arg_arity(name, 1, type_args.len(), span);
-                let inner = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                Type::Promise(Arc::new(inner))
-            }
             _ => {
                 // Trait names are not types — always error when used in a type position.
                 if !self.registering_types && self.traits.trait_defs.contains_key(name) {
@@ -413,13 +385,7 @@ impl Checker {
                 } else if let Some(info) = self.env.lookup_type(name)
                     // Capture nested structural fields while specializing in the
                     // declaration's scope, before a consumer can shadow their names.
-                    && (!info.type_params.is_empty()
-                        || (!self.nominal_import_types.contains(name)
-                            && (!self.expanding_types.is_empty()
-                                || self.shadowed_import_types.contains(name))))
-                    && !info.opaque
-                    && !self.registering_types
-                    && !self.expanding_types.iter().any(|active| active == name)
+                    && self.should_expand_named_type(name, info)
                 {
                     let info = info.clone();
                     self.check_type_arg_arity(name, info.type_params.len(), type_args.len(), span);
