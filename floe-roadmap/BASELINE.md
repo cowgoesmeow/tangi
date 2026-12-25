@@ -16,6 +16,8 @@ For 0.8 and later, each round builds into a fresh output directory and then buil
 
 Run `bun run verify:performance /absolute/path/to/previous/floe /absolute/path/to/candidate/floe` on an idle Linux host. Six paired rounds alternate the order of the binaries. The gate checks a cold module build, a 25-file check, emitted runtime, local and TypeScript-backed edits, hover and server peak RSS. From 0.9 it also gates default-host test wall time and peak RSS for 50 suites, verifying each distinct case passed exactly once. GNU `time` reports the maximum resident size, not the sum of concurrent processes. Missing or invalid observations fail the run.
 
+From 0.16 the Linux gate uses `taskset` on the first two permitted CPUs (one if restricted), copies both binaries into one temporary directory and gives each a separate project and test cache. The gate disables `FLOE_SERVICE` and reports the affinity on stderr. Choose a quiet pair with `taskset -c 3,4 bun run verify:performance ...` if those CPUs are available. For a longer investigation use `FLOE_PERF_PAIRS=36 bun scripts/verify-performance.ts PREVIOUS CANDIDATE` without the short gate's timeout. Keep the same thresholds and report standalone scale results separately.
+
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
 ## Adoption qualification: 0.15.0-privfloe.1 candidate
