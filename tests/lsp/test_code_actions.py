@@ -310,6 +310,23 @@ def test_foreign_record_keys_and_partial_projections_are_not_fixed(lsp, tmp_path
     assert not any(a["title"].startswith("Replace field") for a in actions_for(lsp, uri, diagnostic))
 
 
+@pytest.mark.parametrize("literal", ["true", "false"])
+def test_quoted_boolean_condition_fix(lsp, literal):
+    source = f'let label = if false {{ "é" }} else if "{literal}" {{ "yes" }} else {{ "no" }}\n'
+    diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "if condition" in d["message"])
+    action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == f"Use boolean `{literal}`")
+    fixed = apply_action(source, URI, action)
+    assert fixed == source.replace(f'"{literal}"', literal)
+    assert not open_doc(lsp, URI, fixed).errors
+
+
+def test_ordinary_string_condition_needs_a_decision(lsp):
+    source = 'let result = if "yes" { 1 } else { 0 }\n'
+    diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "if condition" in d["message"])
+    assert "compare the string" in diagnostic["message"]
+    assert not any("edit" in a for a in actions_for(lsp, URI, diagnostic))
+
+
 def test_redundant_try_operator_rechecks(lsp):
     source = 'let count() -> Option<number> = { Some(1?) }\n'
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "can only be used on" in d["message"])

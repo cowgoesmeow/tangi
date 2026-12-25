@@ -967,11 +967,30 @@ impl Checker {
                 && (!matches!(concrete, Type::Var(_))
                     || super::unify::unify(&ty, &Type::Bool).is_err())
             {
-                self.emit_error(
+                let help = match &concrete {
+                    Type::Number => "compare the number explicitly, for example `count > 0`",
+                    Type::String => {
+                        "compare the string explicitly, for example `name != \"\"`; boolean literals have no quotes"
+                    }
+                    Type::Array(_) => {
+                        "test the length explicitly, for example `Array.length(items) > 0`"
+                    }
+                    ty if ty.is_option() => {
+                        "match on `Some(value)` and `None` to handle absence explicitly"
+                    }
+                    ty if ty.is_result() => {
+                        "match on `Ok(value)` and `Err(error)` to handle failure explicitly"
+                    }
+                    _ => {
+                        "Floe does not coerce values to booleans; use a comparison or match on the value"
+                    }
+                };
+                self.emit_error_with_help(
                     format!("if condition must be boolean, found `{ty}`"),
                     branch.condition.span,
                     ErrorCode::TypeMismatch,
                     "expected `boolean`",
+                    help,
                 );
             }
             self.env.push_scope();
@@ -981,13 +1000,21 @@ impl Checker {
         self.env.push_scope();
         let mut tail = self.check_expr(otherwise);
         self.env.pop_scope();
+        let result_span = |body: &Expr| {
+            if let ExprKind::Block(items) = &body.kind
+                && let Some(ItemKind::Expr(value)) = items.last().map(|item| &item.kind)
+            {
+                return value.span;
+            }
+            body.span
+        };
+        let mut tail_span = result_span(otherwise);
         // Preserve the nested representation's right-to-left grouping.
-        let mut tail_span = otherwise.span;
         for (branch, ty) in branches.iter().zip(types).rev() {
             let mut result = Some(ty);
             self.merge_branch_result(&mut result, tail, tail_span, ("if branches", "branch"));
             tail = result.expect("branch result");
-            tail_span = branch.body.span;
+            tail_span = result_span(&branch.body);
         }
         tail
     }

@@ -2238,7 +2238,7 @@ fn conditional_incompatible_results_point_at_else_body() {
     );
     assert_eq!(
         &source[diagnostic.span.start..diagnostic.span.end],
-        "{ \"no\" }"
+        "\"no\""
     );
 }
 
