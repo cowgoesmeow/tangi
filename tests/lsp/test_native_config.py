@@ -33,6 +33,12 @@ def test_native_config_checks_buffer_instead_of_disk(lsp, tmp_path):
     assert any('runtime' in e['message'] for e in errors)
 
 
+def test_native_config_suggests_runtime_for_unsaved_typo(lsp, tmp_path):
+    uri = (tmp_path / 'floe.config.fl').as_uri()
+    errors = open_and_diagnose(lsp, uri, CONFIG.replace('browser', 'browesr')).errors
+    assert any('did you mean "browser"?' in e['message'] for e in errors)
+
+
 def test_native_config_warns_without_loading_sibling_jsonc(lsp, tmp_path):
     (tmp_path / 'floe.jsonc').write_text('invalid JSONC')
     result = open_and_diagnose(lsp, (tmp_path / 'floe.config.fl').as_uri(), CONFIG)
