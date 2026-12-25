@@ -566,6 +566,9 @@ impl<'a> TypeScriptGenerator<'a> {
         if template.contains(DEEP_EQUAL_FN) {
             self.needs_deep_equal = true;
         }
+        if template.contains("$floeFilterMap(") {
+            self.filter_map_helper = Some(super::generator::FILTER_MAP_HELPER);
+        }
         super::super::expand_codegen_template(template, arg_strings)
     }
 

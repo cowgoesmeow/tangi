@@ -156,6 +156,63 @@ for (const find of [ordered, orderedPipe]) {
 }
 
 #[test]
+fn stdlib_filter_map_preserves_iterator_and_callback_effects() {
+    strict_run(
+        r#"
+typealias Mapper = (number) -> Option<number>
+export let direct(xs: Array<number>, mapper: Mapper) -> Array<number> = { Array.filterMap(xs, mapper) }
+export let piped(xs: Array<number>, mapper: Mapper) -> Array<number> = { xs |> Array.filterMap(mapper) }
+export let ordered(left: () -> Array<number>, right: () -> Mapper) = { Array.filterMap(left(), right()) }
+export let orderedPipe(left: () -> Array<number>, right: () -> Mapper) = { left() |> Array.filterMap(right()) }
+export let falsity = Array.filterMap([1, 2], (n) -> if n == 1 { Some(false) } else { None })
+export let emptyString = [1] |> Array.filterMap((n) -> Some(""))
+export let captured(_a: Array<number>, _f: number) = { Array.filterMap(_a, (n) -> Some(n + _f)) }
+"#,
+        r#"
+equal(captured([1, 2], 10), [11, 12]);
+equal(falsity, [false]);
+equal(emptyString, [""]);
+for (const filter of [direct, piped]) {
+    equal(filter([0, 1, 2], n => n === 1 ? undefined : n), [0, 2]);
+    // The existing operation removes undefined, not null.
+    const nullable = filter([1], () => null);
+    assert(nullable.length === 1 && nullable[0] === null);
+    equal(filter([], () => { throw Error("empty callback"); }), []);
+    const sparse = [1, , 3] as number[];
+    const visited: unknown[] = [];
+    equal(filter(sparse, n => { visited.push(n); return n; }), [1, 3]);
+    equal(visited, [1, undefined, 3]);
+    const growing = [1, 2];
+    equal(filter(growing, n => { if (n === 1) growing.push(3); return n; }), [1, 2, 3]);
+    const custom = [1, 2];
+    custom[Symbol.iterator] = function* (): Generator<number, undefined, unknown> { yield 7; yield 8; return undefined; };
+    equal(filter(custom, n => n), [7, 8]);
+    const sentinel = Error("mapper failure");
+    let closed = false;
+    custom[Symbol.iterator] = function* (): Generator<number, undefined, unknown> { try { yield 7; yield 8; return undefined; } finally { closed = true; } };
+    try { filter(custom, () => { throw sentinel; }); throw Error("did not throw"); }
+    catch (error) { assert(error === sentinel); }
+    assert(closed);
+    equal(filter([9], n => { equal(filter([1], x => x), [1]); return n; }), [9]);
+}
+for (const filter of [ordered, orderedPipe]) {
+    const events: string[] = [];
+    equal(filter(
+        () => { events.push("array"); return [1, 2]; },
+        () => { events.push("mapper"); return n => { events.push(`visit:${n}`); return n; }; }
+    ), [1, 2]);
+    equal(events, ["array", "mapper", "visit:1", "visit:2"]);
+    const sentinel = Error("array failure");
+    try {
+        filter(() => { throw sentinel; }, () => { throw Error("evaluated mapper too early"); });
+        throw Error("did not throw");
+    } catch (error) { assert(error === sentinel); }
+}
+"#,
+    );
+}
+
+#[test]
 fn stdlib_audit_maps_and_sets_keep_identity_and_insertion_order() {
     strict_run(
         r#"

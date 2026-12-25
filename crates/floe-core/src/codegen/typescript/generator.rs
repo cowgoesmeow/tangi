@@ -37,6 +37,20 @@ pub(super) const THROW_MOCK_FUNCTION: &str = "(() => { throw new Error(\"mock fu
 /// so `limit as isize` in `pretty::render` stays positive.
 const PRINT_WIDTH: usize = 1_000_000;
 
+// The public Option boundary accepts null as well as undefined.
+// Keep the existing runtime contract: only undefined is filtered.
+pub(super) const FILTER_MAP_HELPER: &str = r#"function $floeFilterMap<T, U>(array: T[], mapper: (item: T) => U | null | undefined): U[];
+function $floeFilterMap<T, U>(array: T[], mapper: (item: T) => U | undefined): U[] {
+  const result: U[] = [];
+  for (const item of array) {
+    const mapped = mapper(item);
+    if (mapped !== undefined) result.push(mapped);
+  }
+  return result;
+}
+
+"#;
+
 /// A for-block function, as codegen's file-global name maps hold it.
 #[derive(Clone)]
 pub(crate) struct ForBlockFn {
@@ -405,6 +419,7 @@ pub(crate) struct TypeScriptGenerator<'a> {
     pub(super) import_aliases: HashMap<String, String>,
     pub(super) current_type_param_bounds: HashMap<String, Vec<String>>,
     pub(super) needs_deep_equal: bool,
+    pub(super) filter_map_helper: Option<&'static str>,
     pub(super) has_jsx: bool,
     /// Set when a type annotation emitted the name `JSX.Element`. It
     /// decides whether the file gets `type_layout::JSX_TYPE_IMPORT`.
@@ -431,6 +446,7 @@ impl<'a> TypeScriptGenerator<'a> {
             import_aliases: HashMap::new(),
             current_type_param_bounds: HashMap::new(),
             needs_deep_equal: false,
+            filter_map_helper: None,
             has_jsx: false,
             wrote_jsx_element: false,
             emitted_factories: HashSet::new(),
@@ -477,6 +493,9 @@ impl<'a> TypeScriptGenerator<'a> {
         }
         if self.needs_deep_equal {
             prefix.push(deep_equal_doc());
+        }
+        if let Some(helper) = self.filter_map_helper {
+            prefix.push(pretty::str(helper));
         }
         if has_interfaces {
             prefix.push(interface_doc);
