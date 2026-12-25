@@ -4,6 +4,103 @@ use floe_core::codegen::Codegen;
 use floe_core::diagnostic::Severity;
 use floe_core::parser::Parser;
 
+#[path = "support/generated_programs.rs"]
+mod generated_programs;
+
+#[test]
+fn generated_valid_and_malformed_programs_preserve_pipeline_invariants() {
+    for seed in generated_programs::seeds() {
+        for (case, (expression, _)) in generated_programs::cases(seed).iter().enumerate() {
+            let source = format!(
+                "{}\nexport let generated() -> number = {{ {expression} }}",
+                generated_programs::PRELUDE
+            );
+            eprintln!("FLOE_ROBUSTNESS_SEED={seed} case={case}: {source}");
+            assert!(
+                exercise(&source),
+                "valid generated program rejected: {:?}",
+                analyse_module(&source, ModuleInputs::default()).diagnostics
+            );
+            // Guaranteed syntax failures, including Unicode and EOF recovery.
+            // Unlike random mutation, rejection is itself a checked property.
+            for suffix in [
+                "\nexport let broken = }",
+                "\nexport let broken = \"λ",
+                "\nexport let broken = match Some(1) { Some(x) ->",
+            ] {
+                assert!(
+                    !exercise(&format!("{source}{suffix}")),
+                    "accepted malformed suffix: {suffix:?}"
+                );
+            }
+            let invalid = source.replace("generated() -> number", "generated() -> string");
+            assert!(!exercise(&invalid), "inferred number accepted as string");
+        }
+    }
+}
+
+#[test]
+fn pathological_inference_remains_bounded_and_preserves_constraints() {
+    for width in [8, 24, 48] {
+        let mut source = String::from(
+            "let identity<T>(x: T) -> T = { x }\n\
+             let apply<T, U>(x: T, f: (T) -> U) -> U = { f(x) }\n\
+             export let stress() -> number = {\nlet v0 = 1\n",
+        );
+        for index in 1..=width {
+            source.push_str(&format!(
+                "let v{index} = apply(identity(v{}), (x) -> identity(x + 1))\n",
+                index - 1
+            ));
+        }
+        source.push_str(&format!("v{width}\n}}"));
+        assert!(exercise(&source), "width={width}: {source}");
+        assert!(!exercise(
+            &source.replace("stress() -> number", "stress() -> string")
+        ));
+    }
+    // Branching generic applications and heterogeneous tuples exercise repeated
+    // substitution without exponentially growing either the input or the types.
+    for depth in [2, 4, 8] {
+        let mut ty = "number".to_owned();
+        let mut value = "1".to_owned();
+        for _ in 0..depth {
+            ty = format!("({ty}, string)");
+            value = format!("pair({value}, \"λ\")");
+        }
+        let source = format!(
+            "let pair<A, B>(a: A, b: B) -> (A, B) = {{ (a, b) }}\n\
+             export let nested() -> {ty} = {{ {value} }}"
+        );
+        assert!(exercise(&source), "depth={depth}: {source}");
+        assert!(!exercise(&source.replace("\"λ\"", "true")));
+    }
+}
+
+#[test]
+fn unterminated_strings_are_errors_including_unicode_and_escaped_quotes() {
+    for literal in ["\"", "\"λ", "\"λ\\", "\"λ\\\""] {
+        assert!(!exercise(&format!("export let text = {literal}")));
+    }
+    for literal in ["\"\"", "\"λ\"", "\"λ\\\"\""] {
+        assert!(exercise(&format!("export let text = {literal}")));
+    }
+}
+
+#[test]
+fn grouped_expressions_ignore_commas_inside_braces_and_brackets() {
+    for source in [
+        "export let array() -> Array<number> = { ([1, 2]) }",
+        "export let choice() -> number = { (match true { true -> 1, false -> 2 }) }",
+        "type Point = { x: number, y: number }\nexport let point() -> Point = { (Point { x: 1, y: 2 }) }",
+        "export let tuple() -> (Array<number>, number) = { ([1, 2], 3) }",
+        "export let pair = (<span>[</span>, <span>]</span>)",
+        "export let grouped = (<span>a,b</span>)",
+    ] {
+        assert!(exercise(source), "{source}");
+    }
+}
+
 fn exercise(source: &str) -> bool {
     assert!(source.len() <= 8192);
     let module = analyse_module(source, ModuleInputs::default());

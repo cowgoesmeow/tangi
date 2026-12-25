@@ -319,20 +319,27 @@ impl<'src> CstParser<'src> {
                     self.eat_trivia();
                     self.bump(); // )
                     self.builder.finish_node();
-                } else if self.is_paren_tuple_expr() {
-                    // Tuple: (expr, expr, ...)
-                    self.builder.start_node(SyntaxKind::TUPLE_EXPR.into());
-                    self.bump(); // (
-                    self.eat_trivia();
-                    self.parse_comma_separated(Self::parse_expr, &TokenKind::RightParen);
-                    self.expect(&TokenKind::RightParen);
-                    self.builder.finish_node();
                 } else {
-                    self.builder.start_node(SyntaxKind::GROUPED_EXPR.into());
+                    // Parse the first expression before deciding whether this is
+                    // a group or tuple. Token lookahead cannot distinguish commas
+                    // and delimiters in JSX text from expression punctuation.
+                    let checkpoint = self.builder.checkpoint();
                     self.bump(); // (
                     self.eat_trivia();
                     self.parse_expr();
                     self.eat_trivia();
+                    let tuple = self.at(&TokenKind::Comma);
+                    let kind = if tuple {
+                        SyntaxKind::TUPLE_EXPR
+                    } else {
+                        SyntaxKind::GROUPED_EXPR
+                    };
+                    self.builder.start_node_at(checkpoint, kind.into());
+                    if tuple {
+                        self.bump(); // ,
+                        self.eat_trivia();
+                        self.parse_comma_separated(Self::parse_expr, &TokenKind::RightParen);
+                    }
                     self.expect(&TokenKind::RightParen);
                     self.builder.finish_node();
                 }
