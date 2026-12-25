@@ -507,6 +507,18 @@ impl Project {
         self.epoch.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    fn refresh(&self, reset_compiler: bool) {
+        // Expire in-flight snapshots before waiting for this project's worker.
+        self.epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // Changed source is content-validated. Only discovery/configuration
+        // events require discarding unrelated compiler sessions.
+        if reset_compiler {
+            self.invalidate
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     fn finish_analysis(
         &self,
         cache: tokio::sync::OwnedMutexGuard<Option<(AmbientFingerprint, PackageCompiler)>>,
@@ -1221,18 +1233,7 @@ impl FloeLsp {
         }
         for root in refresh {
             if let Some(project) = projects.roots.get(&root) {
-                // Invalidate in-flight snapshots before waiting for this project's worker.
-                project
-                    .epoch
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                // Changed source is content-validated by the compiler. Preserve
-                // its live Floe syntax and unaffected native target sessions;
-                // only discovery/configuration events require reconstruction.
-                if reset.contains(&root) {
-                    project
-                        .invalidate
-                        .store(true, std::sync::atomic::Ordering::Relaxed);
-                }
+                project.refresh(reset.contains(&root));
             }
         }
         // A request accepted after a disk edit must wait for the refreshed
