@@ -36,6 +36,10 @@ or Node. The source checkout is strictly read-only. Successful runs remove the
 fixture unless `FLOE_MIGRATION_KEEP=1`; failures retain it. Private source and
 diagnostics stay in that directory, never in this repository. Do not upload retained
 consumer fixtures as CI artifacts.
+Private migration analysis, TypeScript and Node output is captured in fixture-local
+logs on both success and failure. Failures surface only sanitized summaries, never
+the subprocess error payload. Synthetic TypeScript/Node failures check that this
+boundary retains diagnostic details without attaching them to thrown errors.
 
 The additional published-package check uses the locked `dequal/lite` subpath,
 retains a named import alias and migrates an exported callable reference. Both
@@ -85,9 +89,15 @@ constraints and readonly inputs still require manual boundaries. Do not count
 these baselines as migrated runtime parity. Keep these functions in TypeScript;
 extract explicitly typed, total pure helpers into Floe only after preserving the
 facade's declarations and rerunning its consumer tests.
+Analysis requires a `NOT READY` diagnostic for each copied file with its expected
+construct-specific reason: distinct null/undefined states in the two nullable
+utilities, and a foreign/indirect initializer call in the callback utility. A generic
+header or unrelated converter failure does not satisfy this check.
 
-No existing Floe package was found in the consumer's `packages/` tree. Instead,
-the disposable interop check compiles an actual copied collection utility with
+For the particular `/home/arslan/hobby/wavelength` input inspected here, no existing
+Floe package was found in its `packages/` tree. This says nothing about separate
+projects such as `wavelength-floe` or their testcore packages. Instead, this
+disposable interop check compiles an actual copied collection utility with
 strict TypeScript and passes the emitted Floe polynomial functions through its
 callback interface. Node compares that result against the same copied utility
 using the published package implementation. This tests real TS-to-Floe-generated-JS

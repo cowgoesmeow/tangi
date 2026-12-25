@@ -11,13 +11,37 @@ const root = mkdtempSync(join(tmpdir(), "floe-migration-qualification-"));
 const dependencies = join(repo, "node_modules");
 const write = (name: string, text: string) => writeFileSync(join(root, name), text);
 const run = (...args: string[]) => execFileSync(binary, args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-const tsc = (...args: string[]) => execFileSync("node", [join(dependencies, "typescript/bin/tsc"), "--ignoreConfig", "--strict", "--exactOptionalPropertyTypes", "--skipLibCheck", "--module", "NodeNext", "--target", "ES2022", ...args], { cwd: root, stdio: "pipe" });
+const tscArgs = [join(dependencies, "typescript/bin/tsc"), "--ignoreConfig", "--strict", "--exactOptionalPropertyTypes", "--skipLibCheck", "--module", "NodeNext", "--target", "ES2022"];
+const tsc = (...args: string[]) => execFileSync("node", [...tscArgs, ...args], { cwd: root, stdio: "pipe" });
+function privateCommand(log: string, command: string, args: string[], expectedStatus = 0): string {
+  const result = spawnSync(command, args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const output = (result.stdout ?? "") + (result.stderr ?? "");
+  write(log, output + (result.error ? `\n${result.error.stack}` : ""));
+  if (result.error || result.signal || result.status !== expectedStatus) {
+    // Never attach the subprocess error as cause: it can contain source excerpts.
+    throw new Error(`Private check failed; details retained in fixture log ${log}`);
+  }
+  return output;
+}
 console.log("Qualification directory:", root);
 try {
   mkdirSync(join(root, "node_modules"));
   for (const name of ["typescript", "dequal", "@thi.ng/math", "@thi.ng/api"]) cpSync(join(dependencies, name), join(root, "node_modules", name), { recursive: true, dereference: true });
   write("package.json", '{"private":true,"type":"module"}');
   write("tsconfig.json", '{"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"target":"ES2022","module":"NodeNext","skipLibCheck":true}}');
+  // Synthetic failures exercise the same private tsc/Node paths without private data.
+  write("privacy-sentinel.ts", 'export const value: never = 1;');
+  for (const [log, args] of [
+    ["privacy-types.log", [...tscArgs, "privacy-sentinel.ts", "--noEmit"]],
+    ["privacy-node.log", ["-e", 'throw new Error("privacy-sentinel")']],
+  ] as const) {
+    let caught: unknown;
+    try { privateCommand(log, "node", [...args]); } catch (error) { caught = error; }
+    assert.ok(caught instanceof Error, "privacy regression must exercise failure");
+    assert.equal(caught.message.includes("privacy-sentinel"), false, "private output escaped into failure summary");
+    assert.equal("cause" in caught || "stdout" in caught || "stderr" in caught, false, "private error payload escaped");
+    assert.equal(readFileSync(join(root, log), "utf8").includes("privacy-sentinel"), true, "private failure details were not retained");
+  }
   // Published package subpath, not another constants-only conversion. Keep its runtime external.
   write("compare.ts", 'import { dequal as equal } from "dequal/lite";\nexport const same = equal;\n');
   run("api", "snapshot", "--entry", ".=compare.ts", "-o", "before.json");
@@ -89,21 +113,27 @@ try {
     symlinkSync(join(root, "node_modules"), join(consumer, "node_modules"));
     writeFileSync(join(consumer, "package.json"), '{"private":true,"type":"module"}');
     // Analysis is read-only and deliberately fails closed for this workload's unsupported forms.
-    const analysis = spawnSync(binary, ["migrate", consumer, "--analyze"], { cwd: root, encoding: "utf8" });
-    if (analysis.error) throw analysis.error;
-    write("consumer-analysis.txt", analysis.stdout + analysis.stderr);
-    assert.equal(analysis.status, 1, "unsupported real workload must not be declared ready");
-    assert.match(analysis.stdout + analysis.stderr, /Unsupported|unsupported|manual|requires|Explicit/);
+    const analysis = privateCommand("consumer-analysis.txt", binary, ["migrate", consumer, "--analyze"], 1);
+    for (const [file, reason] of [
+      ["email.utils.ts", "Nullable conversion would erase distinct null/undefined states"],
+      ["format.utils.ts", "Nullable conversion would erase distinct null/undefined states"],
+      ["shared.utils.ts", "Module initializer calls through foreign or indirect functions require manual migration"],
+    ]) {
+      const diagnostic = analysis.split("\n").find(line => line.startsWith(`${join(consumer, file)}: NOT READY `));
+      if (!diagnostic?.includes(reason)) {
+        throw new Error(`Private migration refusal reason changed for ${file}; inspect consumer-analysis.txt in the retained fixture`);
+      }
+    }
     // Exercise actual consumer behavior independently, without application services or secrets.
-    tsc("consumer-workload/shared.utils.ts", "consumer-workload/format.utils.ts", "consumer-workload/email.utils.ts", "--outDir", "consumer-baseline");
+    privateCommand("consumer-baseline-types.log", "node", [...tscArgs, "consumer-workload/shared.utils.ts", "consumer-workload/format.utils.ts", "consumer-workload/email.utils.ts", "--outDir", "consumer-baseline"]);
     write("consumer-baseline/check.mjs", 'import assert from "node:assert/strict"; import {filterMap,toTitleCase,snakeToCamel} from "./shared.utils.js"; import {ensureHttpsUrl} from "./format.utils.js"; import {isRecipientQueryMarker,RECIPIENT_QUERY_MARKER} from "./email.utils.js"; assert.deepEqual(filterMap([1,2,3], x=>x>1,x=>x*2),[4,6]); assert.equal(toTitleCase("hELLO"),"Hello"); const obj={}; assert.equal(toTitleCase(obj),obj); assert.equal(snakeToCamel("one_two"),"oneTwo"); for (const x of [null,undefined,""]) assert.equal(ensureHttpsUrl(x),x); assert.equal(ensureHttpsUrl("example.org"),"https://example.org"); assert.equal(isRecipientQueryMarker([{chapter1:RECIPIENT_QUERY_MARKER,constituentId:1}]),true); assert.equal(isRecipientQueryMarker(null),false);');
-    execFileSync("node", ["consumer-baseline/check.mjs"], { cwd: root, stdio: "inherit" });
+    privateCommand("consumer-baseline-runtime.log", "node", ["consumer-baseline/check.mjs"]);
     write("workload-interop.ts", 'import {filterMap} from "./consumer-workload/shared.utils.js"; import {smoothStep01,smootherStep01,expStep} from "./polynomial-output/polynomials.js"; export function curves(values: number[]): number[] { return filterMap(values, x => x >= 0 && x <= 1, x => smoothStep01(x) + smootherStep01(x) + expStep(8,4,x)); }');
-    tsc("workload-interop.ts", "--outDir", "workload-output");
+    privateCommand("consumer-interop-types.log", "node", [...tscArgs, "workload-interop.ts", "--outDir", "workload-output"]);
     // tsc emits copied workload code; use the actual deployed Floe JavaScript.
     cpSync(join(root, "polynomial-output"), join(root, "workload-output/polynomial-output"), { recursive: true });
     write("workload-output/parity.mjs", 'import assert from "node:assert/strict"; import {curves} from "./workload-interop.js"; import {filterMap} from "./consumer-workload/shared.utils.js"; import {smoothStep01,smootherStep01,expStep} from "@thi.ng/math/step"; const values=[-1,0,0.1,0.5,0.9,1,2,NaN]; assert.deepEqual(curves(values),filterMap(values,x=>x>=0&&x<=1,x=>smoothStep01(x)+smootherStep01(x)+expStep(8,4,x))); console.log("Copied workload consumes emitted Floe implementations with strict typing and runtime parity");');
-    execFileSync("node", ["workload-output/parity.mjs"], { cwd: root, stdio: "inherit" });
+    privateCommand("consumer-interop-runtime.log", "node", ["workload-output/parity.mjs"]);
     console.log("PASS disposable consumer workload: baseline runtime and fail-closed migration analysis (private diagnostics retained only in temp)");
   }
   if (process.env.FLOE_MIGRATION_KEEP !== "1") rmSync(root, { recursive: true, force: true });
