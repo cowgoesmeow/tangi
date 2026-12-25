@@ -622,6 +622,20 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             first = false;
             match arg {
+                Arg::Named { label, value }
+                    if matches!(*value.ty, crate::checker::Type::Settable(_))
+                        && !matches!(value.kind, ExprKind::Clear | ExprKind::Value(_))
+                        && !matches!(&value.kind, ExprKind::Identifier(name) if name == "null")
+                        && self.ctx.field_has_default(type_name, label) =>
+                {
+                    // A computed Unchanged must omit the key just like the literal.
+                    // Keep the expression in argument position for await and evaluate it once.
+                    docs.push(pretty::str(format!(
+                        "...(function<T>(v: T) {{ return v === undefined ? {{}} : {{ {label}: v }}; }})("
+                    )));
+                    docs.push(self.emit_expr(value));
+                    docs.push(pretty::str(")"));
+                }
                 Arg::Named { label, value } => {
                     docs.push(pretty::str(label));
                     docs.push(pretty::str(": "));

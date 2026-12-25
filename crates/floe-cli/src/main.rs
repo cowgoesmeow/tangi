@@ -207,6 +207,9 @@ enum Command {
         /// Ask before creating each validated candidate (EOF denies)
         #[arg(long)]
         interactive: bool,
+        /// Emit a machine-readable analysis report (never writes candidates)
+        #[arg(long, requires = "analyze", conflicts_with_all = ["dry_run", "interactive"])]
+        json: bool,
     },
     /// Explain package settings and check integrations and imports without writing
     Doctor {
@@ -325,7 +328,14 @@ fn run(command: Command) -> Result<()> {
             dry_run,
             analyze,
             interactive,
-        } => migrate::run(&path, dry_run, analyze, interactive),
+            json,
+        } => {
+            if json {
+                migrate::report_json(&path, &mut std::io::stdout().lock())
+            } else {
+                migrate::run(&path, dry_run, analyze, interactive)
+            }
+        }
         Command::Doctor { package: true, .. } => doctor::package(),
         Command::Doctor { editors: true, .. } => doctor::editors(),
         Command::Doctor { .. } => doctor::run(),

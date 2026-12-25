@@ -170,8 +170,19 @@ impl ForeignType<'_> {
             16 => TsType::Primitive("void".into()),
             32 | 1024 => TsType::Primitive("string".into()),
             64 | 2048 => TsType::Primitive("number".into()),
+            // Preserve literal tags until boundary wrapping recognizes Results.
+            8192 => {
+                let display = self
+                    .snapshot
+                    .query("typeToString", json!({"type":self.id,"flags":0}))?;
+                match display.as_str() {
+                    Some("true") => TsType::BooleanLiteral(true),
+                    Some("false") => TsType::BooleanLiteral(false),
+                    _ => return Err("unavailable boolean literal discriminant".into()),
+                }
+            }
             // TSRS also represents boolean as the union of true and false.
-            256 | 8192 | 134_217_984 => TsType::Primitive("boolean".into()),
+            256 | 134_217_984 => TsType::Primitive("boolean".into()),
             262_144 => TsType::Primitive("never".into()),
             524_288 => {
                 let name = self
@@ -188,6 +199,15 @@ impl ForeignType<'_> {
                     if !parts.contains(&part) {
                         parts.push(part);
                     }
+                }
+                // Nullable/optional booleans arrive as false | true | undefined.
+                // Keep singleton literals for tags, but normalize the pair before
+                // optional record fields extract their non-null payload.
+                if parts.contains(&TsType::BooleanLiteral(false))
+                    && parts.contains(&TsType::BooleanLiteral(true))
+                {
+                    parts.retain(|part| !matches!(part, TsType::BooleanLiteral(_)));
+                    parts.push(TsType::Primitive("boolean".into()));
                 }
                 if parts.len() == 1 {
                     parts.remove(0)
