@@ -1,6 +1,6 @@
 # What a 1.0 freeze would cover
 
-0.14 stabilizes the proposed contracts below. The freeze starts only after the RC blockers are cleared. Review changes against the last published compiler, even if current examples still build.
+0.15 rehearses the proposed contracts below. The freeze starts only after the RC blockers are cleared. Review changes against the last published compiler, even if current examples still build.
 
 | Surface | Keep compatible | Outside the promise |
 |---|---|---|
@@ -27,6 +27,23 @@ Keep the previous binary pin, package lock, API snapshot and deployable output t
 2. On Linux x64 glibc, run `bun run dist:matrix` then `bun run verify:compatibility`. The second command needs recent mise with local `http:` archive support, curl, unzip, Node, Bun and the Kiri image built by the first command. Keep the [0.12 corpus](../tests/compatibility/0.12) unchanged across releases. Add a new case rather than replacing an old consumer to accommodate drift.
 3. Each platform's mise installs its checksummed, unpublished archive in a clean home. Linux ARM64 runs under QEMU and Windows x64 under Wine in offline Kiri containers. Each installed compiler checks the project and builds ESM, source maps and declarations. The Linux host checks the same strict NodeNext consumer against each output and runs it with Node and Bun. This does not test GitHub asset selection, native Windows shell activation or ARM hardware. Wine can reject unversioned symlinks; the exact version must resolve through mise.
 4. On each native target after publication, run `node scripts/verify-native.mjs PREVIOUS CURRENT` with exact published versions without `v`. This exercises GitHub asset selection through mise, separate builds in a Unicode path, execution and rollback. Record native host evidence independently of the archive tests.
+
+## Native Windows handoff
+
+On an authorized Windows x64 machine with Node and mise on `PATH`, copy only `scripts/verify-native.mjs` into a temporary directory. In PowerShell, run the following for the two published versions (advance both pins after publication):
+
+```powershell
+node --version
+mise --version
+node .\verify-native.mjs 0.13.0-privfloe.1 0.14.0-privfloe.1
+if ($LASTEXITCODE -ne 0) { throw 'Floe qualification failed' }
+```
+
+Attach the Windows version, native architecture, tool versions and all three `PASS win32-x64` lines to the release review. A Windows process under Wine can report the same platform string. Record who verified the host was native. No global mise activation or private registry credentials are required.
+
+## Production handoff
+
+Record the consumer revision, previous and new toolchain pins, deployment identifier, checks on real requests and rollback evidence. Restore the previous application artifact with its matching pin and verify the same requests. Keep customer data and logs out of the compiler repository. Workspace-only checks do not qualify.
 
 ## RC blockers
 

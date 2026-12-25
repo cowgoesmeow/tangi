@@ -64,11 +64,32 @@ fn init_creates_one_valid_portable_config_and_never_overwrites() {
             run(root, &["fmt", "--check", name], true);
         }
         fs::write(root.join(name), "user edits").unwrap();
-        run(root, &["config", "init"], false);
-        run(root, &["config", "init", "--jsonc"], false);
+        for args in [&["config", "init"][..], &["config", "init", "--jsonc"][..]] {
+            let error = run(root, args, false);
+            assert!(
+                error.contains(name) && error.contains("floe config validate"),
+                "{error}"
+            );
+        }
         assert_eq!(fs::read_to_string(root.join(name)).unwrap(), "user edits");
         assert!(!root.join(other).exists());
+        fs::write(root.join(other), "other edits").unwrap();
+        let error = run(root, args, false);
+        assert!(error.contains("floe.config.fl already exists"), "{error}");
+        assert_eq!(fs::read_to_string(root.join(name)).unwrap(), "user edits");
+        assert_eq!(fs::read_to_string(root.join(other)).unwrap(), "other edits");
     }
+}
+
+#[test]
+fn runtime_typo_reports_a_repair_without_rewriting_configuration() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("floe.jsonc");
+    let content = r#"{"runtime":"browesr"}"#;
+    fs::write(&path, content).unwrap();
+    let error = run(tmp.path(), &["config", "validate"], false);
+    assert!(error.contains("did you mean \"browser\"?"), "{error}");
+    assert_eq!(fs::read_to_string(path).unwrap(), content);
 }
 
 #[test]

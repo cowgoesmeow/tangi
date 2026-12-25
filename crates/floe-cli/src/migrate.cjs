@@ -130,7 +130,7 @@ function absenceKinds(n) {
     if (type.flags & ts.TypeFlags.Null) nullish.add('null');
     if (type.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Void)) nullish.add('undefined');
   }
-  if (nullish.size > 1) fail(n, 'Nullable conversion would erase distinct null/undefined states, including through aliases or parentheses');
+  if (nullish.size > 1) fail(n, 'Nullable conversion would erase distinct null/undefined states, including through aliases or parentheses; keep the TypeScript boundary and pass an explicit tagged value to Floe when absence states differ');
   return nullish;
 }
 function containsAwait(n) {
@@ -428,7 +428,7 @@ try {
     if (ts.isCallExpression(node) && !mathAccess(node.expression)) {
       const callee = owners.get(checker.getSymbolAtLocation(node.expression));
       if (!callee || !ts.isFunctionDeclaration(callee) || !callee.body) {
-        fail(node, 'Module initializer calls through foreign or indirect functions require manual migration to preserve thrown exceptions and module evaluation');
+        fail(node, 'Module initializer calls through foreign or indirect functions require manual migration to preserve thrown exceptions and module evaluation; keep initialization in TypeScript and pass its result to a Floe function');
       }
       if (!seen.has(callee)) {
         seen.add(callee);

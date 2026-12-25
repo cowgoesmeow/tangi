@@ -98,18 +98,12 @@ pub(super) fn completions(
         }
         if last == ":" && (prior == "runtime" || parent == Some("environments")) {
             return Some(
-                [
-                    Runtime::Es,
-                    Runtime::Browser,
-                    Runtime::Node,
-                    Runtime::Bun,
-                    Runtime::Worker,
-                ]
-                .into_iter()
-                .map(|runtime| runtime.as_str())
-                .filter(|name| name.starts_with(prefix))
-                .map(|name| item(name, CompletionItemKind::ENUM_MEMBER))
-                .collect(),
+                Runtime::ALL
+                    .into_iter()
+                    .map(Runtime::as_str)
+                    .filter(|name| name.starts_with(prefix))
+                    .map(|name| item(name, CompletionItemKind::ENUM_MEMBER))
+                    .collect(),
             );
         }
         return Some(Vec::new());

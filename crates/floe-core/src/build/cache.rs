@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::xxh3_64;
@@ -56,45 +57,60 @@ impl ModuleInterface {
 /// lazily and paths share a stable prefix.
 pub struct CacheStore {
     cache_dir: PathBuf,
-    context: u64,
+    context: OnceLock<Option<u64>>,
+    project_root: Option<PathBuf>,
 }
 
 impl CacheStore {
     pub fn new(cache_dir: PathBuf) -> Self {
         Self {
             cache_dir,
-            context: 0,
+            context: OnceLock::from(Some(0)),
+            project_root: None,
         }
     }
 
-    /// Bind the cache to the running compiler (including its linked TSRS),
-    /// project location, resolution config and workspace package inputs.
-    pub(super) fn for_project(cache_dir: PathBuf, root: &Path) -> Option<Self> {
-        Some(Self {
+    /// Bind the cache lazily to the compiler and project inputs. Missing
+    /// receipts and builds that never use the cache need no executable scan.
+    pub(super) fn for_project(cache_dir: PathBuf, root: &Path) -> Self {
+        Self {
             cache_dir,
-            context: Self::project_fingerprint(root)?,
-        })
+            context: OnceLock::new(),
+            project_root: Some(root.to_path_buf()),
+        }
+    }
+
+    fn context(&self) -> Option<u64> {
+        *self
+            .context
+            .get_or_init(|| Self::project_fingerprint(self.project_root.as_deref()?))
     }
 
     /// Identity of the running compiler, including local builds with the same version.
     pub fn compiler_fingerprint() -> Option<u64> {
-        use std::io::Read;
         use std::sync::LazyLock;
+
+        static COMPILER: LazyLock<Option<u64>> =
+            LazyLock::new(|| CacheStore::file_fingerprint(&std::env::current_exe().ok()?).ok());
+        *COMPILER
+    }
+
+    /// Hash every byte without allocating a buffer proportional to file size.
+    fn file_fingerprint(path: &Path) -> std::io::Result<u64> {
+        use std::io::Read;
         use xxhash_rust::xxh3::Xxh3;
 
-        static COMPILER: LazyLock<Option<u64>> = LazyLock::new(|| {
-            let mut file = std::fs::File::open(std::env::current_exe().ok()?).ok()?;
-            let mut hash = Xxh3::new();
-            let mut buf = [0; 65536];
-            loop {
-                let size = file.read(&mut buf).ok()?;
-                if size == 0 {
-                    return Some(hash.digest());
-                }
-                hash.update(&buf[..size]);
+        let mut file = std::fs::File::open(path)?;
+        let mut hash = Xxh3::new();
+        let mut buf = [0; 65536];
+        loop {
+            match file.read(&mut buf) {
+                Ok(0) => return Ok(hash.digest()),
+                Ok(size) => hash.update(&buf[..size]),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
             }
-        });
-        *COMPILER
+        }
     }
 
     /// Content identity shared by the interface and emission caches.
@@ -144,7 +160,7 @@ impl CacheStore {
     fn read_data(&self, relative_source: &Path) -> Option<Vec<u8>> {
         let bytes = std::fs::read(self.cache_path(relative_source)).ok()?;
         let (header, data) = bytes.split_at_checked(16)?;
-        if header[..8] != self.context.to_le_bytes()
+        if header[..8] != self.context()?.to_le_bytes()
             || header[8..] != ModuleInterface::fingerprint(data).to_le_bytes()
         {
             return None;
@@ -188,8 +204,11 @@ impl CacheStore {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        let context = self
+            .context()
+            .ok_or_else(|| std::io::Error::other("cannot fingerprint cache context"))?;
         let mut bytes = Vec::new();
-        bytes.extend(self.context.to_le_bytes());
+        bytes.extend(context.to_le_bytes());
         bytes.extend([0; 8]);
         bincode::serde::encode_into_std_write(interface, &mut bytes, bincode::config::standard())
             .map_err(|e| std::io::Error::other(format!("bincode encode: {e}")))?;
@@ -401,7 +420,8 @@ mod tests {
         assert!(!store.check(path, source));
         let other_context = CacheStore {
             cache_dir: store.cache_dir.clone(),
-            context: 1,
+            context: OnceLock::from(Some(1)),
+            project_root: None,
         };
         std::fs::write(&file, bytes).unwrap();
         assert!(!other_context.check(path, source));
@@ -409,5 +429,91 @@ mod tests {
             .write(path, &iface(source, HashMap::new(), true))
             .unwrap();
         assert!(!store.check(path, source));
+    }
+
+    #[test]
+    fn unused_project_cache_does_not_fingerprint() {
+        let tmp = TempDir::new().unwrap();
+        let store = CacheStore::for_project(tmp.path().join("cache"), tmp.path());
+        assert!(store.context.get().is_none());
+        assert!(store.read(Path::new("missing.fl")).is_none());
+        assert!(!store.check(Path::new("missing.fl"), "let x = 1"));
+        assert!(store.context.get().is_none());
+        store
+            .write(
+                Path::new("x.fl"),
+                &iface("let x = 1", HashMap::new(), false),
+            )
+            .unwrap();
+        assert!(store.read(Path::new("x.fl")).is_some());
+        assert!(store.context.get().is_some());
+    }
+
+    #[test]
+    fn project_context_rejects_same_length_config_changes_and_unreadable_inputs() {
+        let tmp = TempDir::new().unwrap();
+        let cache_dir = tmp.path().join("cache");
+        let config = tmp.path().join("package.json");
+        std::fs::write(&config, r#"{"name":"first"}"#).unwrap();
+        let source = "let x = 1";
+        let path = Path::new("x.fl");
+        let original = CacheStore::for_project(cache_dir.clone(), tmp.path());
+        original
+            .write(path, &iface(source, HashMap::new(), false))
+            .unwrap();
+        let unchanged = CacheStore::for_project(cache_dir.clone(), tmp.path());
+        assert!(unchanged.check(path, source));
+        std::fs::write(&config, r#"{"name":"other"}"#).unwrap();
+        let changed = CacheStore::for_project(cache_dir.clone(), tmp.path());
+        assert!(!changed.check(path, source));
+        assert!(changed.read(path).is_none());
+        std::fs::remove_file(&config).unwrap();
+        std::fs::create_dir(&config).unwrap();
+        let unreadable = CacheStore::for_project(cache_dir, tmp.path());
+        assert!(unreadable.read(path).is_none());
+        assert!(!unreadable.check(path, source));
+        assert!(
+            unreadable
+                .write(path, &iface(source, HashMap::new(), false))
+                .is_err()
+        );
+        assert!(original.check(path, source));
+    }
+
+    #[test]
+    #[ignore = "targeted unused cache startup cost measurement"]
+    fn unused_cache_startup_profile() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let tmp = TempDir::new().unwrap();
+        let cache_dir = tmp.path().join("cache");
+        let start = Instant::now();
+        let store = CacheStore::for_project(cache_dir.clone(), tmp.path());
+        assert!(store.read(Path::new("missing.fl")).is_none());
+        let lazy = start.elapsed();
+        let start = Instant::now();
+        black_box(CacheStore::project_fingerprint(tmp.path()).unwrap());
+        let eager = start.elapsed();
+        eprintln!("unused cache startup: eager={eager:?}, lazy={lazy:?}");
+    }
+
+    #[test]
+    fn streamed_fingerprint_covers_boundaries_and_same_length_edits() {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("executable");
+        for size in [0, 1, 65535, 65536, 65537, 196619] {
+            let mut bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+            std::fs::write(&path, &bytes).unwrap();
+            let original = CacheStore::file_fingerprint(&path).unwrap();
+            assert_eq!(original, ModuleInterface::fingerprint(&bytes));
+            if let Some(last) = bytes.last_mut() {
+                *last ^= 1;
+                std::fs::write(&path, &bytes).unwrap();
+                let changed = CacheStore::file_fingerprint(&path).unwrap();
+                assert_ne!(original, changed);
+                assert_eq!(changed, ModuleInterface::fingerprint(&bytes));
+            }
+        }
     }
 }

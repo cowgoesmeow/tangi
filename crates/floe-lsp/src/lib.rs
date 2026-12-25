@@ -507,6 +507,18 @@ impl Project {
         self.epoch.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    fn refresh(&self, reset_compiler: bool) {
+        // Expire in-flight snapshots before waiting for this project's worker.
+        self.epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // Changed source is content-validated. Only discovery/configuration
+        // events require discarding unrelated compiler sessions.
+        if reset_compiler {
+            self.invalidate
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     fn finish_analysis(
         &self,
         cache: tokio::sync::OwnedMutexGuard<Option<(AmbientFingerprint, PackageCompiler)>>,
@@ -1101,12 +1113,9 @@ impl FloeLsp {
             };
             let dependency_changed = inputs.dependencies_changed(&document, &overlays, &changed);
             if dependency_changed || epoch != input.project.epoch() {
-                if dependency_changed {
-                    input
-                        .project
-                        .invalidate
-                        .store(true, std::sync::atomic::Ordering::Relaxed);
-                }
+                // Import syntax and native sessions validate the bytes they consumed
+                // on every query. Retry against fresh inputs without throwing away
+                // unrelated dependency trees or environment sessions.
                 drop(inputs);
                 input.project.finish_analysis(cache, true);
                 continue;
@@ -1136,6 +1145,7 @@ impl FloeLsp {
         changes: Vec<tower_lsp::lsp_types::FileEvent>,
     ) -> HashSet<Url> {
         let mut affected = HashSet::new();
+        let mut refresh = HashSet::new();
         let mut reset = HashSet::new();
         let configs: HashMap<_, _> = projects
             .roots
@@ -1156,6 +1166,10 @@ impl FloeLsp {
             let changed = change.typ == tower_lsp::lsp_types::FileChangeType::CHANGED;
             let config_file = floe_core::environment::is_config_file(&path);
             let floe = !config_file && path.extension().is_some_and(|ext| ext == "fl");
+            let source = !config_file
+                && path.extension().is_some_and(|ext| {
+                    matches!(ext.to_str(), Some("fl" | "ts" | "tsx" | "mts" | "cts"))
+                });
             let dependents = self.dependents_of(&change.uri).await;
             for changed_files in inputs.in_flight.values_mut() {
                 changed_files.insert(path.clone());
@@ -1172,14 +1186,14 @@ impl FloeLsp {
                     } else {
                         // Preserve the legacy cross-project foreign refresh.
                         affected.insert(uri.clone());
-                        reset.insert(root.clone());
+                        refresh.insert(root.clone());
+                        if !changed || !source {
+                            reset.insert(root.clone());
+                        }
                     }
                     continue;
                 }
-                let metadata = config_file
-                    || !path.extension().is_some_and(|ext| {
-                        matches!(ext.to_str(), Some("fl" | "ts" | "tsx" | "mts" | "cts"))
-                    });
+                let metadata = !source;
                 let explicit = match (config, uri.to_file_path()) {
                     (Some(Ok(Some(config))), Ok(document_path)) => {
                         config.select(&document_path).is_ok_and(|selected| {
@@ -1209,21 +1223,23 @@ impl FloeLsp {
                 if metadata || explicit || direct || structural {
                     affected.insert(uri.clone());
                     if !floe || !changed || metadata || explicit {
-                        reset.insert(root.clone());
+                        refresh.insert(root.clone());
+                        if !changed || metadata {
+                            reset.insert(root.clone());
+                        }
                     }
                 }
             }
         }
-        for root in reset {
+        for root in refresh {
             if let Some(project) = projects.roots.get(&root) {
-                // Invalidate in-flight snapshots before waiting for this project's worker.
-                project
-                    .epoch
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                project
-                    .invalidate
-                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                project.refresh(reset.contains(&root));
             }
+        }
+        // A request accepted after a disk edit must wait for the refreshed
+        // snapshot, including the gap before the recheck batch starts.
+        for uri in &affected {
+            inputs.pending.entry(uri.clone()).or_default();
         }
         affected
     }

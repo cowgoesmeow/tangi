@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use clap::Subcommand;
-use floe_core::environment::{Config, Environment};
+use floe_core::environment::{Config, Environment, Runtime};
 
 #[derive(Subcommand)]
 pub(super) enum ConfigCommand {
@@ -14,7 +14,7 @@ pub(super) enum ConfigCommand {
         #[arg(long)]
         jsonc: bool,
         /// Runtime profile for the generated configuration
-        #[arg(long, default_value = "es", value_parser = ["es", "browser", "node", "bun", "worker"])]
+        #[arg(long, default_value = "es", value_parser = Runtime::ALL.map(Runtime::as_str))]
         runtime: String,
     },
     /// Validate the active configuration and its inherited settings
@@ -60,15 +60,17 @@ fn active_config() -> Result<Config> {
 }
 
 fn init(jsonc: bool, runtime: &str) -> Result<()> {
-    let (path, other) = if jsonc {
-        ("floe.jsonc", "floe.config.fl")
+    for existing in ["floe.config.fl", "floe.jsonc"] {
+        ensure!(
+            !Path::new(existing).try_exists()?,
+            "{existing} already exists; edit it and run `floe config validate`"
+        );
+    }
+    let path = if jsonc {
+        "floe.jsonc"
     } else {
-        ("floe.config.fl", "floe.jsonc")
+        "floe.config.fl"
     };
-    ensure!(
-        !Path::new(other).try_exists()?,
-        "{other} already exists; refusing to create {path}"
-    );
     let mut file = File::create_new(path).with_context(|| format!("cannot create {path}"))?;
     if jsonc && runtime == "es" {
         file.write_all(include_bytes!("scaffold/project/es.jsonc.in"))
@@ -85,7 +87,9 @@ export default config"#
         )
     }
     .with_context(|| format!("cannot write {path}"))?;
-    println!("Created {path}");
+    println!(
+        "Created {path} for runtime {runtime}. Run `floe config show` to inspect the resolved settings."
+    );
     Ok(())
 }
 
