@@ -720,12 +720,18 @@ fn dependency_path(path: &Path) -> PathBuf {
 fn dependency_exists<'a>(
     path: &Path,
     dependencies: &mut HashSet<PathBuf>,
+    probes: &mut HashMap<PathBuf, (PathBuf, bool)>,
     cache: &mut Option<&mut ResolveCache>,
     overlay: &impl Fn(&Path) -> Option<&'a str>,
 ) -> bool {
-    let path = dependency_path(path);
+    if let Some((_, exists)) = probes.get(path) {
+        return *exists;
+    }
+    let candidate = path;
+    let path = dependency_path(candidate);
     dependencies.insert(path.clone());
     let exists = overlay(&path).is_some() || path.is_file();
+    probes.insert(candidate.to_owned(), (path.clone(), exists));
     if !exists && let Some(cache) = cache.as_deref_mut() {
         cache.remove(&path);
     }
@@ -745,6 +751,9 @@ struct ImportGraph {
     syntax: HashMap<PathBuf, std::sync::Arc<Program>>,
     // Resolution-local only: a later analysis must observe newly created configs.
     configs: HashMap<PathBuf, Option<PathBuf>>,
+    // Filesystem observations belong to this graph, never the persistent syntax
+    // cache: new analyses must see created/deleted candidates and overlay edits.
+    probes: HashMap<PathBuf, (PathBuf, bool)>,
 }
 
 impl ImportGraph {
@@ -752,8 +761,30 @@ impl ImportGraph {
         if let Some(config) = self.configs.get(dir) {
             return config.clone();
         }
-        let config = find_tsconfig_from(dir);
-        self.configs.insert(dir.to_owned(), config.clone());
+        let mut current = dir;
+        let config = loop {
+            if let Some(config) = self.configs.get(current) {
+                break config.clone();
+            }
+            let candidate = current.join("tsconfig.json");
+            if candidate.exists() {
+                break Some(candidate);
+            }
+            let Some(parent) = current.parent() else {
+                break None;
+            };
+            current = parent;
+        };
+        // Every directory crossed has the same nearest config. Retaining those
+        // answers avoids rewalking shared ancestors for sibling source trees.
+        let mut directory = dir;
+        loop {
+            self.configs.insert(directory.to_owned(), config.clone());
+            if directory == current {
+                break;
+            }
+            directory = directory.parent().expect("ancestor reached above");
+        }
         config
     }
 
@@ -794,7 +825,15 @@ fn resolve_import_path<'a>(
         source,
         tsconfig_paths,
         &graph.conditions,
-        |path| dependency_exists(path, &mut graph.dependencies, cache, overlay),
+        |path| {
+            dependency_exists(
+                path,
+                &mut graph.dependencies,
+                &mut graph.probes,
+                cache,
+                overlay,
+            )
+        },
     ) {
         Ok(Some(path)) => path,
         Ok(None)
@@ -802,8 +841,15 @@ fn resolve_import_path<'a>(
                 && (source.starts_with('.') || Path::new(source).is_absolute()) =>
         {
             let candidate = base_dir.join(source);
-            let mut exists =
-                |path: &Path| dependency_exists(path, &mut graph.dependencies, cache, overlay);
+            let mut exists = |path: &Path| {
+                dependency_exists(
+                    path,
+                    &mut graph.dependencies,
+                    &mut graph.probes,
+                    cache,
+                    overlay,
+                )
+            };
             resolve_module_file(&candidate, &mut exists).or_else(|| {
                 [
                     ".js",
@@ -829,7 +875,10 @@ fn resolve_import_path<'a>(
             return None;
         }
     };
-    let path = dependency_path(&resolved_path);
+    let path = graph
+        .probes
+        .get(&resolved_path)
+        .map_or_else(|| dependency_path(&resolved_path), |(path, _)| path.clone());
     if crate::environment::is_config_file(&path) {
         graph.diagnostics.push(import_diagnostic(
             importer,
@@ -1672,6 +1721,50 @@ mod tests {
     }
 
     #[test]
+    fn config_lookup_keeps_nearest_sibling_config() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("src/first");
+        let second = root.path().join("src/second/nested");
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        let outer = root.path().join("tsconfig.json");
+        let inner = root.path().join("src/second/tsconfig.json");
+        std::fs::write(&outer, "{}").unwrap();
+        std::fs::write(&inner, "{}").unwrap();
+        let mut graph = ImportGraph::default();
+        assert_eq!(graph.config(&first), Some(outer));
+        assert_eq!(graph.config(&second), Some(inner));
+    }
+
+    #[test]
+    #[ignore = "scaled micro-measurement"]
+    fn measure_thousand_file_sibling_configs() {
+        let root = tempfile::tempdir().unwrap();
+        let directories: Vec<_> = (0..100)
+            .map(|index| {
+                let path = root.path().join(format!("src/a/b/c/module{index}"));
+                std::fs::create_dir_all(&path).unwrap();
+                path
+            })
+            .collect();
+        std::fs::write(root.path().join("tsconfig.json"), "{}").unwrap();
+        let start = std::time::Instant::now();
+        for directory in &directories {
+            std::hint::black_box(find_tsconfig_from(directory));
+        }
+        let uncached = start.elapsed();
+        let mut graph = ImportGraph::default();
+        let start = std::time::Instant::now();
+        for directory in &directories {
+            std::hint::black_box(graph.config(directory));
+        }
+        eprintln!(
+            "1000 files in 100 sibling directories, first lookups: uncached {uncached:?}, graph-local {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
     #[ignore = "scaled micro-measurement"]
     fn measure_thousand_file_config_lookup() {
         let root = tempfile::tempdir().unwrap();
@@ -1692,6 +1785,83 @@ mod tests {
             "1000 same-directory config lookups: uncached {uncached:?}, graph-local {:?}",
             start.elapsed()
         );
+    }
+
+    #[test]
+    fn candidate_probes_refresh_between_analyses() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("leaf.fl");
+        let mut dependencies = HashSet::new();
+        let mut probes = HashMap::new();
+        let mut cache = ResolveCache::new();
+        assert!(!dependency_exists(
+            &path,
+            &mut dependencies,
+            &mut probes,
+            &mut Some(&mut cache),
+            &|_| None,
+        ));
+        assert!(dependencies.contains(&path));
+        std::fs::write(&path, "export let value = 1").unwrap();
+        assert!(dependency_exists(
+            &path,
+            &mut HashSet::new(),
+            &mut HashMap::new(),
+            &mut Some(&mut cache),
+            &|_| None,
+        ));
+        std::fs::remove_file(&path).unwrap();
+        assert!(!dependency_exists(
+            &path,
+            &mut HashSet::new(),
+            &mut HashMap::new(),
+            &mut Some(&mut cache),
+            &|_| None,
+        ));
+        assert!(dependency_exists(
+            &path,
+            &mut HashSet::new(),
+            &mut HashMap::new(),
+            &mut Some(&mut cache),
+            &|_| Some("export let value = 2"),
+        ));
+    }
+
+    #[test]
+    #[ignore = "scaled micro-measurement"]
+    fn measure_thousand_file_candidate_probes() {
+        let root = tempfile::tempdir().unwrap();
+        let paths: Vec<_> = (0..100)
+            .map(|index| {
+                let path = root.path().join(format!("leaf{index}.fl"));
+                std::fs::write(&path, "export let value = 1").unwrap();
+                path
+            })
+            .collect();
+        // 1,000 importers with ten shared dependencies: 10,000 edge probes.
+        let start = std::time::Instant::now();
+        for index in 0..10_000 {
+            let path = dependency_path(&paths[index % paths.len()]);
+            std::hint::black_box(path.is_file());
+        }
+        let uncached = start.elapsed();
+        let mut probes = HashMap::new();
+        let mut dependencies = HashSet::new();
+        let start = std::time::Instant::now();
+        for index in 0..10_000 {
+            std::hint::black_box(dependency_exists(
+                &paths[index % paths.len()],
+                &mut dependencies,
+                &mut probes,
+                &mut None,
+                &|_| None,
+            ));
+        }
+        eprintln!(
+            "1000-file shared graph probes: uncached {uncached:?}, graph-local {:?}",
+            start.elapsed()
+        );
+        assert_eq!(dependencies.len(), paths.len());
     }
 
     #[test]
