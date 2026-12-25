@@ -63,6 +63,7 @@ fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 fn prebuilt_esm_is_a_strict_typescript_and_source_free_node_and_bun_library() {
     let dir = project();
     let root = dir.path();
+    fs::write(root.join("src/offer.fl"), include_str!("offer.fl")).unwrap();
     success(build_js(root));
     let outputs = files(&root.join("dist"));
     for module in ["nested/main", "math", "foreign/scale", "foreign/values"] {
@@ -99,7 +100,26 @@ fn prebuilt_esm_is_a_strict_typescript_and_source_free_node_and_bun_library() {
     fs::remove_dir_all(root.join("src")).unwrap();
     fs::write(
         root.join("driver.ts"),
-        "import { compute } from './dist/nested/main.js';\nconst result: number = compute(20);\n// @ts-expect-error declarations must reject an invalid argument\ncompute('wrong');\n// @ts-expect-error declarations must preserve the return type\nconst invalid: string = compute(1);\nconsole.log(result);\n",
+        r#"import { compute } from './dist/nested/main.js';
+import { firstPrice } from './dist/offer.js';
+const result: number = compute(20);
+// @ts-expect-error declarations must reject an invalid argument
+compute('wrong');
+// @ts-expect-error declarations must preserve the return type
+const invalid: string = compute(1);
+const unavailable = { available: false, price: 4 };
+const missing = { available: true, price: null };
+const negative = { available: true, price: -1 };
+const free = { available: true, price: 0 };
+const paid = { available: true, price: 9 };
+const price: number | null | undefined = firstPrice([unavailable, missing, negative, free, paid]);
+if (price !== 0 || firstPrice([paid, free]) !== 9) throw Error('wrong offer selected');
+if (firstPrice([]) !== undefined || firstPrice([negative, missing, unavailable]) !== undefined)
+  throw Error('expected no matching offer');
+// @ts-expect-error an offer must carry a numeric or absent price
+firstPrice([{ available: true, price: '9' }]);
+console.log(result);
+"#,
     )
     .unwrap();
     fs::write(

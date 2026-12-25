@@ -24,6 +24,16 @@ local function check()
     end
   end
   assert(projections == 2, "installed query missed pipe projections")
+
+  local offer = bytes(root .. "/crates/floe-cli/tests/build_interop/offer.fl")
+  local parsed = vim.treesitter.get_string_parser(offer, "floe"):parse()[1]:root()
+  assert(not parsed:has_error(), "installed parser rejected a guarded selection")
+  for id, node in query:iter_captures(parsed, offer) do
+    if query.captures[id] == "keyword" and vim.treesitter.get_node_text(node, offer) == "when" then
+      return
+    end
+  end
+  error("installed query missed the match guard")
 end
 if arg[1] == "first" then
   assert(vim.fn.isdirectory(vim.fn.stdpath("data") .. "/site") == 0)
