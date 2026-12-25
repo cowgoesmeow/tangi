@@ -42,6 +42,24 @@ export let fallibleCondition(first: Option<boolean>, second: Option<boolean>) ->
 }
 let fixed = true
 export let narrowed = if fixed { 1 } else if fixed { 2 } else { 3 }
+export let guardedUnit(flag: boolean, guard: (number) -> boolean, effect: (number) -> ()) -> () = {
+    match flag {
+        true when guard(1) -> {},
+        true when guard(2) -> { let ignored = effect(2) },
+        _ -> effect(3),
+    }
+}
+export let nestedGuardedUnit(flag: boolean, guard: (number) -> boolean, effect: (number) -> ()) -> () = {
+    match flag {
+        true when guard(0) -> {
+            match flag {
+                true when guard(1) -> {},
+                _ -> effect(2),
+            }
+        },
+        _ -> effect(3),
+    }
+}
 "#;
     let program = Parser::new(source).parse_program().expect("source parses");
     let (diagnostics, expr_types, invalid, shadowed) = Checker::new().check_full(&program);
@@ -60,6 +78,22 @@ export let narrowed = if fixed { 1 } else if fixed { 2 } else { 3 }
     assert!(emitted.diagnostics.is_empty(), "{:?}", emitted.diagnostics);
     let driver = r#"
 const results = [];
+for (const [fn, flag, selected, expected] of [
+  [guardedUnit, true, 1, ["guard:1"]],
+  [guardedUnit, true, 2, ["guard:1", "guard:2", "effect:2"]],
+  [guardedUnit, true, 9, ["guard:1", "guard:2", "effect:3"]],
+  [guardedUnit, false, 1, ["effect:3"]],
+  [nestedGuardedUnit, true, 1, ["guard:0", "guard:1"]],
+  [nestedGuardedUnit, true, 9, ["guard:0", "guard:1", "effect:2"]],
+]) {
+  const calls = [];
+  const value = fn(flag,
+    n => { calls.push(`guard:${n}`); return n === 0 || n === selected; },
+    n => { calls.push(`effect:${n}`); });
+  if (value !== undefined || JSON.stringify(calls) !== JSON.stringify(expected)) {
+    throw Error(`guarded unit fallthrough: ${JSON.stringify(calls)}`);
+  }
+}
 if (inverted(true) !== 2 || inverted(false) !== 1) throw Error("match condition precedence");
 if (priority(true, true) !== -1 || priority(false, true) !== 1 ||
     priority(false, false) !== 0 || priority(false, undefined) !== 0 ||
