@@ -1,10 +1,10 @@
 # Release tasks
 
-[Roadmap](README.md) · [Previous tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.18.0-privfloe.1/floe-roadmap/TASKS.md)
+[Roadmap](README.md) · [Previous tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.19.0-privfloe.1/floe-roadmap/TASKS.md)
 
-## 0.19.0-privfloe.1 — TypeScript interop and migration
+## 0.20.0-privfloe.1 — matching and collections
 
-- [x] 110. Resolve generic TypeScript utilities against real declarations and reject invalid keys. [#260](https://github.com/cowgoesmeow/privfloe/pull/260)
-- [x] 111. Preserve discriminated union contracts or give specific migration advice rather than erasing variants. [#258](https://github.com/cowgoesmeow/privfloe/pull/258)
-- [x] 112. Improve migration diagnostics for unsupported TypeScript surfaces, including machine-readable reports. [#259](https://github.com/cowgoesmeow/privfloe/pull/259)
-- [x] 113. Exercise optional and nullable inputs in a strict consumer under Node and Bun. [#257](https://github.com/cowgoesmeow/privfloe/pull/257)
+- [x] 120. Improve exhaustiveness checking for application patterns and guarded matches. [#271](https://github.com/cowgoesmeow/privfloe/pull/271)
+- [x] 121. Preserve source order and single evaluation for guarded or nested matches in generated code. [#268](https://github.com/cowgoesmeow/privfloe/pull/268)
+- [x] 122. Add `Array.findMap` for the first successful transformation and verify short-circuiting. [#269](https://github.com/cowgoesmeow/privfloe/pull/269)
+- [x] 123. Exercise a real selection rule across strict TypeScript, Node and Bun with editor grammar coverage. [#270](https://github.com/cowgoesmeow/privfloe/pull/270)

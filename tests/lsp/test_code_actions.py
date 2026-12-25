@@ -132,6 +132,25 @@ let choose(value: Choice) -> number = {
     assert not any(d.get("severity") == 1 for d in remaining), remaining
 
 
+@pytest.mark.parametrize("declaration,subject,arms,generated,covered", [
+    ("", "Option<boolean>", "Some(true) -> 1, None -> 0", "Some(_) -> todo", "None -> todo"),
+    ("", "Option<boolean>", "Some(true) -> 1, Some(false) -> 2", "None -> todo", "Some(_) -> todo"),
+    ("type Choice = Ready(boolean) | Done\n", "Choice", "Ready(true) -> 1, Done -> 0", "Ready(_) -> todo", "Done -> todo"),
+    ("type Choice = Ready { active: boolean } | Done\n", "Choice", "Ready { active: true } -> 1, Done -> 0", "Ready { active: _ } -> todo", "Done -> todo"),
+    ("type Choice = Ready(boolean) | Done\n", "Choice", "Ready(true) -> 1, Ready(false) -> 2", "Done -> todo", "Ready(_) -> todo"),
+    ("type Choice = Ready(Option<boolean>) | Done\n", "Choice", "Ready(Some(true)) -> 1, Done -> 0", "Ready(_) -> todo", "Done -> todo"),
+    ("", "boolean", "true when false -> 1, false -> 0", "true -> todo", "false -> todo"),
+])
+def test_missing_match_branches_cover_restrictive_payloads(lsp, declaration, subject, arms, generated, covered):
+    source = f"{declaration}let choose(value: {subject}) -> number = {{ match value {{ {arms} }} }}\n"
+    diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "non-exhaustive" in d["message"])
+    action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Generate missing match branches")
+    fixed = apply_action(source, URI, action)
+    assert generated in fixed
+    assert covered not in fixed
+    assert not open_doc(lsp, URI, fixed).errors
+
+
 def test_unused_import_keeps_separator_comment(lsp, tmp_path):
     module = tmp_path / "comment_helpers.fl"
     module.write_text("export let spare = 1\nexport let useful = 2\n")

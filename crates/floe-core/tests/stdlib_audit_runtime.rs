@@ -105,6 +105,57 @@ equal(calls, ["left", "right"]);
 }
 
 #[test]
+fn stdlib_array_find_map_infers_and_short_circuits_in_expression_order() {
+    strict_run(
+        r#"
+typealias Mapper = (number) -> Option<string>
+export let direct(xs: Array<number>, f: (number) -> Option<string>) = { Array.findMap(xs, f) }
+export let piped(xs: Array<number>, f: (number) -> Option<string>) = { xs |> Array.findMap(f) }
+export let inferredDirect = Array.findMap([1, 2], (n) -> if n > 1 { Some("found") } else { None })
+export let inferredPipe = [1, 2] |> Array.findMap((n) -> if n > 1 { Some("found") } else { None })
+export let zero = [1, 2] |> Array.findMap((n) -> Some(n - 1))
+export let falsity = Array.findMap([1, 2], (n) -> Some(n > 2))
+export let ordered(left: () -> Array<number>, right: () -> Mapper) = {
+    Array.findMap(left(), right())
+}
+export let orderedPipe(left: () -> Array<number>, right: () -> Mapper) = {
+    left() |> Array.findMap(right())
+}
+export let capture(_a: Array<number>, _f: string) = { Array.findMap(_a, (n) -> Some(_f)) }
+"#,
+        r#"
+const inferred: (string | undefined)[] = [inferredDirect, inferredPipe];
+equal(inferred, ["found", "found"]);
+assert(zero === 0 && falsity === false);
+equal(capture([1], "outer"), "outer");
+for (const find of [direct, piped]) {
+    const visited: number[] = [];
+    assert(find([1, 2, 3], n => { visited.push(n); return n === 2 ? "" : undefined; }) === "");
+    equal(visited, [1, 2]);
+    assert(find([1, 2], () => null) === undefined);
+    assert(find([1, 2], () => undefined) === undefined);
+    assert(find([], () => { throw Error("empty array called mapper"); }) === undefined);
+}
+for (const find of [ordered, orderedPipe]) {
+    const calls: string[] = [];
+    const value: string | undefined = find(
+        () => { calls.push("items"); return [1, 2, 3]; },
+        () => { calls.push("mapper"); return n => { calls.push(`visit:${n}`); return n === 2 ? "ok" : undefined; }; }
+    );
+    equal(value, "ok");
+    equal(calls, ["items", "mapper", "visit:1", "visit:2"]);
+    const emptyCalls: string[] = [];
+    assert(find(
+        () => { emptyCalls.push("items"); return []; },
+        () => { emptyCalls.push("mapper"); return () => { throw Error("empty visit"); }; }
+    ) === undefined);
+    equal(emptyCalls, ["items", "mapper"]);
+}
+"#,
+    );
+}
+
+#[test]
 fn stdlib_audit_maps_and_sets_keep_identity_and_insertion_order() {
     strict_run(
         r#"

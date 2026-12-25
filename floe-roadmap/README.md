@@ -1,6 +1,6 @@
 # Floe roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [0.18 results](https://github.com/cowgoesmeow/privfloe/tree/v0.18.0-privfloe.1/floe-roadmap)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [0.19 results](https://github.com/cowgoesmeow/privfloe/tree/v0.19.0-privfloe.1/floe-roadmap)
 
 Prioritize readable application code, predictable inference, TypeScript adoption and fast feedback. There is no 1.0 deadline. A missed stretch target guides the next round; it does not justify weakening compatibility or performance gates.
 

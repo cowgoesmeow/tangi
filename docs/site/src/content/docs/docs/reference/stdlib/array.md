@@ -26,6 +26,7 @@ Collection and value-transforming stdlib functions are **data-first**, so `Array
 | `Array.map` | `(Array<T>, (T) -> U) -> Array<U>` | Transform each element |
 | `Array.filter` | `(Array<T>, (T) -> boolean) -> Array<T>` | Keep elements matching predicate |
 | `Array.find` | `(Array<T>, (T) -> boolean) -> Option<T>` | First element matching predicate |
+| `Array.findMap` | `(Array<T>, (T) -> Option<U>) -> Option<U>` | First Some returned by the callback; stops immediately, or returns None |
 | `Array.findIndex` | `(Array<T>, (T) -> boolean) -> Option<number>` | Index of first match |
 | `Array.findLast` | `(Array<T>, (T) -> boolean) -> Option<T>` | Last element matching predicate |
 | `Array.flatMap` | `(Array<T>, (T) -> Array<U>) -> Array<U>` | Map then flatten one level |
@@ -100,6 +101,11 @@ let csv = ["a", "b", "c"] |> Array.join(", ")  // "a, b, c"
 
 // filterMap — map + filter in one pass
 let ages = inputs |> Array.filterMap((s) -> Number.parse(s) |> Result.toOption)
+
+// findMap — stop at the first successful conversion (including 0, false or "")
+let firstAge = inputs |> Array.findMap((s) -> Number.parse(s) |> Result.toOption)
+let directAge = Array.findMap(inputs, (s) -> Number.parse(s) |> Result.toOption)
+// Visits left to right; empty arrays and all-None callbacks return None.
 
 // partition — split into two groups
 let (adults, minors) = users |> Array.partition(.age >= 18)
