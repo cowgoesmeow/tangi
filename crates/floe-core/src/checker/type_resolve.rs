@@ -151,29 +151,29 @@ impl Checker {
                 Type::Tuple(types.iter().map(|t| self.resolve_type(t)).collect())
             }
             TypeExprKind::Intersection(types) => {
-                // Resolve each member and merge into a single Record if all are records,
-                // otherwise keep as the first resolved type (best-effort for npm interop)
-                let resolved: Vec<Type> = types.iter().map(|t| self.resolve_type(t)).collect();
+                // Merge fully known records. For mixed intersections keep the
+                // leading contract, just like simple_resolve_type_expr: a
+                // trailing foreign utility must not replace required fields.
+                let mut first = None;
                 let mut fields = Vec::new();
                 let mut all_records = true;
-                let mut first = None;
-                for ty in &resolved {
-                    let concrete = self
-                        .env
-                        .resolve_to_concrete(ty, &expr::simple_resolve_type_expr);
-                    if let Type::Record(f) = concrete {
-                        fields.extend(f);
-                    } else {
-                        all_records = false;
-                        if first.is_none() {
-                            first = Some(ty.clone());
+                for member in types {
+                    let ty = self.resolve_type(member);
+                    if all_records {
+                        match self
+                            .env
+                            .resolve_to_concrete(&ty, &expr::simple_resolve_type_expr)
+                        {
+                            Type::Record(record) => fields.extend(record),
+                            _ => all_records = false,
                         }
                     }
+                    first.get_or_insert(ty);
                 }
                 if all_records && !fields.is_empty() {
                     Type::Record(fields)
                 } else {
-                    first.unwrap_or_else(|| resolved.into_iter().next().unwrap_or(Type::Unknown))
+                    first.unwrap_or(Type::Unknown)
                 }
             }
             TypeExprKind::StringLiteral(value) => Type::foreign(format!("\"{value}\"")),
@@ -259,6 +259,66 @@ impl Checker {
         );
     }
 
+    fn should_expand_named_type(&self, name: &str, info: &super::TypeInfo) -> bool {
+        if self.registering_types
+            || self.expanding_types.iter().any(|active| active == name)
+            || (info.opaque && !crate::record_resolution::is_scoped_alias(&info.def))
+        {
+            return false;
+        }
+        if !info.type_params.is_empty() {
+            return true;
+        }
+        if let super::TypeDef::Alias(alias) = &info.def {
+            // An imported foreign alias can be known only through chain probes.
+            // Its producer's unresolved target is not a consumer type name.
+            if self.is_imported_name(name)
+                && let super::TypeExprKind::Named { name: target, .. } = &alias.kind
+                && !type_layout::is_builtin_type(target)
+                && self.env.lookup_type(target).is_none()
+                && self.env.lookup(target).is_none()
+            {
+                return false;
+            }
+            // Private aliases must expand before leaving producer scope.
+            // Locally, keep the name of a nested record for field navigation.
+            return self.resolving_import_signatures
+                || self.expanding_types.is_empty()
+                || !matches!(alias.kind, super::TypeExprKind::Record(_));
+        }
+        // Generic records have an existing structural input contract. Expand
+        // their nested records once, retaining scoped back-edges. An alias
+        // alone is not a structural-record context: its nominal field types
+        // must remain nominal, including inside arrays and promises.
+        let generic_record_context = self.expanding_types.iter().any(|active| {
+            self.env.lookup_type(active).is_some_and(|info| {
+                !info.type_params.is_empty() && matches!(info.def, super::TypeDef::Record(_))
+            })
+        });
+        !self.nominal_import_types.contains(name)
+            && (!name.contains("::") || generic_record_context)
+            && (generic_record_context || self.shadowed_import_types.contains(name))
+    }
+
+    fn mark_type_used(&mut self, name: &str) {
+        let root = name.split('.').next().unwrap_or(name);
+        self.unused.used_names.insert(root.to_string());
+        if !name.contains("::") {
+            return;
+        }
+        for module in self.resolved_imports.values() {
+            for declaration in &module.type_decls {
+                if matches!(&declaration.def,
+                    super::TypeDef::Alias(TypeExpr {
+                        kind: TypeExprKind::Named { name: owner, .. }, ..
+                    }) if owner == name)
+                {
+                    self.unused.used_names.insert(declaration.name.clone());
+                }
+            }
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(crate) fn resolve_named_type(
         &mut self,
@@ -266,9 +326,7 @@ impl Checker {
         type_args: &[TypeExpr],
         span: Span,
     ) -> Type {
-        // Mark type names as used (e.g. "JSX" from "JSX.Element", or "User")
-        let root = name.split('.').next().unwrap_or(name);
-        self.unused.used_names.insert(root.to_string());
+        self.mark_type_used(name);
 
         // A user-declared generic type parameter (`T`, `U`, …) resolves to
         // its hydrated `Generic` variable — each occurrence of the same name
@@ -285,6 +343,22 @@ impl Checker {
             }
             return g.clone();
         }
+        if let Some(builtin) = super::types::BuiltinGeneric::named(name) {
+            self.check_type_arg_arity(name, builtin.arity(), type_args.len(), span);
+            return builtin.resolve(|index| {
+                let inner = type_args
+                    .get(index)
+                    .map(|arg| self.resolve_type(arg))
+                    .unwrap_or(Type::Unknown);
+                if index == 0
+                    && !type_args.is_empty()
+                    && matches!(name, type_layout::TYPE_OPTION | type_layout::TYPE_SETTABLE)
+                {
+                    self.check_erased_payload(name, &inner, span);
+                }
+                inner
+            });
+        }
 
         match name {
             type_layout::TYPE_NUMBER => Type::Number,
@@ -294,74 +368,6 @@ impl Checker {
             type_layout::TYPE_UNDEFINED => Type::Undefined,
             type_layout::TYPE_UNKNOWN => Type::Unknown,
             type_layout::TYPE_ERROR | type_layout::TYPE_RESPONSE => Type::Named(name.to_string()),
-            type_layout::TYPE_RESULT => {
-                self.check_type_arg_arity(name, 2, type_args.len(), span);
-                let ok = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                let err = type_args
-                    .get(1)
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                Type::result_of(ok, err)
-            }
-            type_layout::TYPE_OPTION | type_layout::TYPE_SETTABLE => {
-                self.check_type_arg_arity(name, 1, type_args.len(), span);
-                let inner = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                if !type_args.is_empty() {
-                    self.check_erased_payload(name, &inner, span);
-                }
-                if name == type_layout::TYPE_OPTION {
-                    Type::option_of(inner)
-                } else {
-                    Type::Settable(Arc::new(inner))
-                }
-            }
-            type_layout::TYPE_ARRAY => {
-                self.check_type_arg_arity(name, 1, type_args.len(), span);
-                let inner = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                Type::Array(Arc::new(inner))
-            }
-            type_layout::TYPE_MAP => {
-                self.check_type_arg_arity(name, 2, type_args.len(), span);
-                let key = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                let value = type_args
-                    .get(1)
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                Type::Map {
-                    key: Arc::new(key),
-                    value: Arc::new(value),
-                }
-            }
-            type_layout::TYPE_SET => {
-                self.check_type_arg_arity(name, 1, type_args.len(), span);
-                let element = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                Type::Set {
-                    element: Arc::new(element),
-                }
-            }
-            type_layout::TYPE_PROMISE => {
-                self.check_type_arg_arity(name, 1, type_args.len(), span);
-                let inner = type_args
-                    .first()
-                    .map(|t| self.resolve_type(t))
-                    .unwrap_or(Type::Unknown);
-                Type::Promise(Arc::new(inner))
-            }
             _ => {
                 // Trait names are not types — always error when used in a type position.
                 if !self.registering_types && self.traits.trait_defs.contains_key(name) {
@@ -385,7 +391,12 @@ impl Checker {
                 // isn't substituted through Foreign name strings: baking "E"
                 // into a Foreign name would leak the unresolved placeholder
                 // past instantiation sites.
-                if let Some(Type::Foreign { .. }) = self.env.lookup(name) {
+                if matches!(self.env.lookup(name), Some(Type::Foreign { .. }))
+                    && !self.env.lookup_type(name).is_some_and(|info| {
+                        matches!(info.def, super::TypeDef::Union(_))
+                            || crate::record_resolution::is_scoped_alias(&info.def)
+                    })
+                {
                     let mut resolved_args: Vec<Type> =
                         type_args.iter().map(|t| self.resolve_type(t)).collect();
                     // Pad with .d.ts-declared defaults when the user supplied
@@ -413,13 +424,7 @@ impl Checker {
                 } else if let Some(info) = self.env.lookup_type(name)
                     // Capture nested structural fields while specializing in the
                     // declaration's scope, before a consumer can shadow their names.
-                    && (!info.type_params.is_empty()
-                        || (!self.nominal_import_types.contains(name)
-                            && (!self.expanding_types.is_empty()
-                                || self.shadowed_import_types.contains(name))))
-                    && !info.opaque
-                    && !self.registering_types
-                    && !self.expanding_types.iter().any(|active| active == name)
+                    && self.should_expand_named_type(name, info)
                 {
                     let info = info.clone();
                     self.check_type_arg_arity(name, info.type_params.len(), type_args.len(), span);

@@ -17,10 +17,14 @@ mod effects;
 mod foreign;
 #[path = "build_interop/inference.rs"]
 mod inference;
+#[path = "build_interop/overloads.rs"]
+mod overloads;
 #[path = "build_interop/oxc.rs"]
 mod oxc;
 #[path = "build_interop/returns.rs"]
 mod returns;
+#[path = "build_interop/scoped_consumers.rs"]
+mod scoped_consumers;
 #[path = "build_interop/semantics.rs"]
 mod semantics;
 #[path = "build_interop/values.rs"]

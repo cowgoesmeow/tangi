@@ -133,6 +133,10 @@ pub(super) fn resolve(
 ) -> Option<TsrsResult> {
     let mut plan = Plan::default();
     let imports = plan.collect_imports(program, resolved, dir, paths)?;
+    plan.source
+        .push_str(&super::probe_gen::imported_record_aliases(
+            program, resolved,
+        ));
     let direct = plan.collect_calls(program, &imports).is_some();
     if !plan.jsx.is_empty() {
         // Check component props in the same lexical module as their input values.

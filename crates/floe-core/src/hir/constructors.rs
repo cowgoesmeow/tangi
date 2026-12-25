@@ -15,7 +15,7 @@ pub enum Constructor {
     Err,
     Record {
         owner: TypeId,
-        factory: bool,
+        factory: Option<String>,
     },
     Foreign {
         construct: bool,

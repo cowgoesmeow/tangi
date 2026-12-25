@@ -258,6 +258,56 @@ app.get('/', c => c.get('unknownVariable'));
 
 #[test]
 #[ignore = "requires bun and experiments/tsrs-interop npm dependencies"]
+fn strict_optional_indexing_and_package_inference_match_typescript() {
+    let corpus = Corpus::new(false);
+    let config_file = corpus.root.join("tsconfig.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&config_file).unwrap()).unwrap();
+    config["compilerOptions"]["exactOptionalPropertyTypes"] = json!(true);
+    config["compilerOptions"]["noUncheckedIndexedAccess"] = json!(true);
+    fs::write(config_file, serde_json::to_vec(&config).unwrap()).unwrap();
+    let source = r#"
+import { z } from 'zod';
+import { useState } from 'react';
+import { addDays } from 'date-fns';
+const schema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('user'), name: z.string() }),
+  z.object({ kind: z.literal('count'), count: z.number() }),
+]);
+const parsed = schema.parse({});
+export const label = parsed.kind === 'user' ? parsed.name : parsed.count.toString();
+export const count = parsed.kind === 'count' ? parsed.count : 0;
+export const state = useState(() => ({ label: 'Ada', count: 1 }));
+state[1](previous => ({ label: previous.label, count: previous.count + 1 }));
+export const inferred = state[0].count;
+export const lazy = useState<string>();
+export const date = addDays(new Date(), 1);
+interface Options { label?: string }
+const omitted: Options = {};
+const present: Options = { label: 'Ada' };
+const invalid: Options = { label: undefined };
+declare const rows: Array<{ name: string }>;
+export const indexed = rows[0];
+const unsafe: { name: string } = rows[0];
+declare const dictionary: Record<string, number>;
+const unsafeEntry: number = dictionary['absent'];
+"#;
+    corpus.check(
+        source,
+        &[
+            ("label", &[], STRING),
+            ("count", &[], NUMBER),
+            ("state", &["0", "label"], STRING),
+            ("inferred", &[], NUMBER),
+            ("lazy", &["1"], OBJECT),
+            ("date", &["getTime"], OBJECT),
+            ("indexed", &[], 134_217_728),
+        ],
+        &[2375, 2322, 2322],
+    );
+}
+
+#[test]
+#[ignore = "requires bun and experiments/tsrs-interop npm dependencies"]
 fn package_conditions_match_typescript() {
     let corpus = Corpus::new(false);
     corpus.package(

@@ -1,0 +1,16 @@
+import { Sample, adjust } from "./sample"
+
+let scale(value: number, factor: number) -> number = { value * factor }
+
+export let reading(value: number, offset: number) -> Result<number, string> = {
+    let n = Sample { value, offset } |> adjust?
+    Ok(n |> scale(_, 2))
+}
+
+export let label(name: Option<string>) -> string = {
+    name |> Option.unwrapOrElse(() -> "unknown")
+}
+
+export let split(text: string) -> Array<string> = {
+    text |> String.toArray |> Array.from((ch, index) -> `${index}:${ch}`)
+}

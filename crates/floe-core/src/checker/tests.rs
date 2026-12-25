@@ -3,6 +3,44 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn builtin_collections_keep_arguments_in_annotations_aliases_and_record_reads() {
+    let source = r#"
+type Collections = { mapping: Map<string, number>, members: Set<string> }
+typealias Mapping = Map<string, number>
+typealias Members = Set<string>
+export let direct(mapping: Map<string, number>, members: Set<string>) -> (Option<number>, boolean) = {
+    (Map.get(mapping, "key"), Set.has(members, "key"))
+}
+export let aliased(mapping: Mapping, members: Members) -> (Option<number>, boolean) = {
+    (Map.get(mapping, "key"), Set.has(members, "key"))
+}
+export let fields(value: Collections) -> (Option<number>, boolean) = {
+    (Map.get(value.mapping, "key"), Set.has(value.members, "key"))
+}
+"#;
+    let good = check(source);
+    assert!(error_messages(&good).is_empty(), "{good:?}");
+    for bad in [
+        source.replace("\"key\"", "42"),
+        source.replace("Option<number>", "Option<string>"),
+    ] {
+        let diagnostics = check(&bad);
+        for name in ["direct", "aliased", "fields"] {
+            let start = bad.find(&format!("export let {name}")).unwrap();
+            let end = bad[start + 1..]
+                .find("export let ")
+                .map_or(bad.len(), |offset| start + 1 + offset);
+            assert!(
+                diagnostics.iter().any(|d| d.severity == Severity::Error
+                    && d.span.start >= start
+                    && d.span.start < end),
+                "{name}: {diagnostics:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn imported_union_alias_is_a_type_and_preserves_argument_checks() {
     let program = Parser::new("import { Status as State } from \"sdk\"\nlet identity(value: State) -> State = { value }\nlet bad = identity(true)")
         .parse_program().unwrap();
@@ -1005,6 +1043,80 @@ let _r = add("hello", true)
 }
 
 #[test]
+fn diagnostic_named_argument_typo_reports_primary_error_and_recovers() {
+    let source = "let scale(count: number) -> number = { count }\nlet answer = scale(coutn: 2)";
+    let diags = check(source);
+    let errors: Vec<_> = diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].message.contains("unknown argument `coutn`"));
+    assert!(
+        errors[0]
+            .help
+            .as_deref()
+            .unwrap()
+            .contains("did you mean argument `count`?")
+    );
+    assert!(
+        !check(&source.replace("coutn:", "count:"))
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+    );
+}
+
+#[test]
+fn diagnostic_named_argument_typo_does_not_choose_ambiguous_label() {
+    let diags = check(
+        "let scale(count: number, coin: number) -> number = { count + coin }\nlet answer = scale(coun: 2)",
+    );
+    let error = diags
+        .iter()
+        .find(|d| d.message.contains("unknown argument"))
+        .unwrap();
+    let help = error.help.as_deref().unwrap();
+    assert!(!help.contains("did you mean"));
+    assert!(help.contains("count") && help.contains("coin"));
+    assert!(!has_error_containing(&diags, "missing required argument"));
+}
+
+#[test]
+fn diagnostic_arity_explains_safe_manual_repair() {
+    for (source, explanation) in [
+        (
+            "let f(a: number) = { a }\nlet answer = f()",
+            "provide `a: value`",
+        ),
+        (
+            "let f(a: number) = { a }\nlet answer = f(1, 2)",
+            "preserve any intended side effects",
+        ),
+    ] {
+        let diags = check(source);
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.help.as_deref().is_some_and(|h| h.contains(explanation))),
+            "{diags:?}"
+        );
+    }
+}
+
+#[test]
+fn diagnostic_result_payload_explains_expected_and_actual_without_changing_contract() {
+    let diags = check("let take(value: Result<number, string>) = { value }\nlet answer = take(1)");
+    let error = diags
+        .iter()
+        .find(|d| {
+            d.message
+                .contains("expected `Result<number, string>`, found `number`")
+        })
+        .unwrap();
+    assert!(error.message.contains("Ok(...)") && error.message.contains("Err(error)"));
+}
+
+#[test]
 fn function_call_correct_types_no_error() {
     let diags = check(
         r#"
@@ -1597,6 +1709,7 @@ fn duplicate_import_floe_resolved_same_name_errors() {
         name: name.to_string(),
         type_params: vec![],
         def: TypeDef::Record(vec![RecordEntry::Field(Box::new(RecordField {
+            default_scope: None,
             name: "id".to_string(),
             type_ann: TypeExpr {
                 kind: TypeExprKind::Named {
@@ -3325,6 +3438,7 @@ fn resolved_module_with_display_trait() -> ResolvedImports {
         name: "User".to_string(),
         type_params: vec![],
         def: TypeDef::Record(vec![RecordEntry::Field(Box::new(RecordField {
+            default_scope: None,
             name: "name".to_string(),
             type_ann: TypeExpr {
                 kind: TypeExprKind::Named {
@@ -4047,6 +4161,7 @@ fn cross_file_spread_resolved_via_imports() {
         name: "Product".to_string(),
         def: TypeDef::Record(vec![
             RecordEntry::Field(Box::new(RecordField {
+                default_scope: None,
                 name: "rating".to_string(),
                 type_ann: TypeExpr {
                     kind: TypeExprKind::Named {
@@ -4060,6 +4175,7 @@ fn cross_file_spread_resolved_via_imports() {
                 span: dummy_span,
             })),
             RecordEntry::Field(Box::new(RecordField {
+                default_scope: None,
                 name: "title".to_string(),
                 type_ann: TypeExpr {
                     kind: TypeExprKind::Named {
@@ -5128,6 +5244,7 @@ fn for_block_same_fn_name_different_types_no_conflict() {
         name: "Accent".to_string(),
         type_params: vec![],
         def: TypeDef::Record(vec![RecordEntry::Field(Box::new(RecordField {
+            default_scope: None,
             name: "id".to_string(),
             type_ann: TypeExpr {
                 kind: TypeExprKind::Named {
@@ -7529,6 +7646,7 @@ fn named_import_not_in_resolved_fl_module_errors() {
         name: "User".to_string(),
         type_params: vec![],
         def: TypeDef::Record(vec![RecordEntry::Field(Box::new(RecordField {
+            default_scope: None,
             name: "name".to_string(),
             type_ann: TypeExpr {
                 kind: TypeExprKind::Named {
@@ -8202,6 +8320,37 @@ export let handler(c: Context<unknown>) = {
             && inferred.contains("TypedResponse<unknown, 400, \"json\">")
             && inferred.contains("|"),
         "handler type should be TsUnion of both narrow variants, got: {inferred}"
+    );
+}
+
+#[test]
+fn transparent_chains_keep_specialization_and_propagation() {
+    let program = crate::parser::Parser::new(
+        r#"
+typealias Identity<T> = T
+typealias Numeric = Identity<number>
+typealias Count = Numeric
+typealias Maybe = Option<number>
+typealias Wrapped = Maybe
+typealias Attempt = Result<number, string>
+typealias Outcome = Attempt
+export let read(x: Count) -> number = { x }
+export let optional(x: Wrapped) -> Option<number> = {
+    let n = x?
+    Some(n)
+}
+export let checked(x: Outcome) -> Result<number, string> = {
+    let n = x?
+    Ok(n)
+}
+"#,
+    )
+    .parse_program()
+    .unwrap();
+    let (diagnostics, _, _, _) = Checker::new().check_with_types(&program);
+    assert!(
+        diagnostics.iter().all(|d| d.severity != Severity::Error),
+        "{diagnostics:?}"
     );
 }
 

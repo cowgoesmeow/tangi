@@ -64,6 +64,129 @@ fn compile_fixture(name: &str) -> String {
 }
 
 #[cfg(feature = "native")]
+#[test]
+#[ignore = "requires bun and experiments/tsrs-interop npm dependencies"]
+fn declarations_are_consumable_across_typescript_versions() {
+    let experiment =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../experiments/tsrs-interop");
+    let dir = tempfile::tempdir().unwrap();
+    let code = compile(
+        r#"
+export typealias Person = { name: string, age: number }
+export typealias OptionalPerson = Partial<Person>
+export typealias People = Array<Person>
+export typealias PersonIndex = Record<string, Person>
+export let identity<T>(value: T) -> T = { value }
+export let greet(person: Person) -> string = { person.name }
+export let optional(value: Option<string>) -> Option<string> = { value }
+export type Outcome = Found { person: Person } | Missing
+"#,
+    );
+    std::fs::write(dir.path().join("generated.d.ts"), declarations(code)).unwrap();
+    // Every compiler consumes the same native-emitted declarations, without
+    // access to the implementation or re-emission by the consumer compiler.
+    // Bidirectional assignments catch widened returns and narrowed inputs.
+    std::fs::write(
+        dir.path().join("consumer.ts"),
+        r#"
+import { identity, greet, optional, type Person, type OptionalPerson, type People, type PersonIndex } from './generated.js';
+declare const expectedIdentity: <T>(value: T) => T;
+const identityForward: typeof expectedIdentity = identity;
+const identityBackward: typeof identity = expectedIdentity;
+declare const expectedGreet: (person: { name: string; age: number }) => string;
+import type { Outcome } from './generated.js';
+declare const outcome: Outcome;
+if (outcome.__tag === 'Found') {
+  const found: string = outcome.person.name;
+  // @ts-expect-error narrowing must exclude the other arm's shape
+  const missing: 'Missing' = outcome.__tag;
+} else {
+  const missing: 'Missing' = outcome.__tag;
+  // @ts-expect-error payload is only present in the Found arm
+  outcome.person;
+}
+const greetForward: typeof expectedGreet = greet;
+const greetBackward: typeof greet = expectedGreet;
+const person: Person = identity({ name: 'Ada', age: 37 });
+const name: string = greet(person);
+const maybe: string | null | undefined = optional(undefined);
+// @ts-expect-error a generic call must not lose its inferred property types
+const wrong: number = identity({ name: 'Ada' }).name;
+// @ts-expect-error optional data remains nullable to a strict TS consumer
+const required: string = optional(undefined);
+// @ts-expect-error required properties remain required
+greet({ name: 'Ada' });
+
+// Exact optional properties distinguish omission from a present undefined.
+const omitted: OptionalPerson = {};
+const present: OptionalPerson = { name: 'Ada', age: 37 };
+// @ts-expect-error omission does not permit explicitly undefined property values
+const explicitUndefined: OptionalPerson = { name: undefined };
+declare const optionalPerson: OptionalPerson;
+const optionalName: string | undefined = optionalPerson.name;
+// @ts-expect-error reading an optional property still requires an absence check
+const requiredName: string = optionalPerson.name;
+if (optionalPerson.name !== undefined) {
+  const narrowedName: string = optionalPerson.name;
+}
+
+// Both array and index-signature reads include undefined until narrowed.
+declare const people: People;
+declare const index: PersonIndex;
+const maybeArrayPerson: Person | undefined = people[0];
+const maybeIndexPerson: Person | undefined = index['missing'];
+// @ts-expect-error an unchecked array read is not a guaranteed element
+const requiredArrayPerson: Person = people[0];
+// @ts-expect-error an unchecked dictionary read is not a guaranteed entry
+const requiredIndexPerson: Person = index['missing'];
+const arrayPerson = people[0];
+const indexPerson = index['missing'];
+if (arrayPerson !== undefined && indexPerson !== undefined) {
+  const arrayName: string = arrayPerson.name;
+  const indexName: string = indexPerson.name;
+}
+"#,
+    )
+    .unwrap();
+    for package in ["typescript-5-9", "typescript-6", "typescript"] {
+        let compiler = experiment
+            .join("node_modules")
+            .join(package)
+            .join("bin/tsc");
+        assert!(
+            compiler.exists(),
+            "install experiments/tsrs-interop dependencies"
+        );
+        let output = std::process::Command::new("bun")
+            .arg(&compiler)
+            .args([
+                "consumer.ts",
+                "--noEmit",
+                "--strict",
+                "--exactOptionalPropertyTypes",
+                "--noUncheckedIndexedAccess",
+                "--target",
+                "ES2022",
+                "--module",
+                "NodeNext",
+                "--moduleResolution",
+                "NodeNext",
+                "--skipLibCheck",
+                "false",
+            ])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{package}: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[cfg(feature = "native")]
 fn declarations(code: String) -> String {
     let dir = tempfile::tempdir().unwrap();
     floe_core::interop::native::Project::open(dir.path())

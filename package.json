@@ -22,6 +22,7 @@
     "verify:packages": "bun run experiments/tsrs-interop/fixtures/verify.ts",
     "verify:tools": "bun run scripts/verify-tools.ts",
     "verify:adoption": "bun run scripts/verify-adoption.ts",
+    "verify:compatibility": "bash scripts/verify-compatibility.sh",
     "verify:editors": "bash scripts/verify-editors.sh",
     "dist:pack": "bun run scripts/pack-linux.ts",
     "dist:verify": "bun run dist:pack && bun run scripts/verify-distribution.ts && bun run scripts/verify-standalone.ts",
@@ -35,6 +36,7 @@
     "clean": "rm -rf node_modules {integrations/*,examples/*,docs/site,editors/vscode}/{node_modules,dist,out}"
   },
   "devDependencies": {
+    "@thi.ng/math": "5.15.0",
     "bunup": "0.16.32",
     "dequal": "2.0.3",
     "esbuild": "0.28.2",

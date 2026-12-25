@@ -298,8 +298,8 @@ impl<'a> TypeScriptGenerator<'a> {
                     return pretty::concat(docs);
                 }
                 Constructor::Record { factory, .. } => {
-                    let mut docs = vec![pretty::str(if *factory {
-                        format!("{type_name}__make({{ ")
+                    let mut docs = vec![pretty::str(if let Some(factory) = factory {
+                        format!("{factory}({{ ")
                     } else {
                         "{ ".to_string()
                     })];
@@ -311,7 +311,7 @@ impl<'a> TypeScriptGenerator<'a> {
                         }
                     }
                     docs.push(self.emit_named_fields(args, type_name));
-                    docs.push(pretty::str(if *factory { " })" } else { " }" }));
+                    docs.push(pretty::str(if factory.is_some() { " })" } else { " }" }));
                     return pretty::concat(docs);
                 }
                 Constructor::Foreign { construct } => {
