@@ -329,7 +329,13 @@ fn run(command: Command) -> Result<()> {
             analyze,
             interactive,
             json,
-        } => migrate::run(&path, dry_run, analyze, interactive, json),
+        } => {
+            if json {
+                migrate::report_json(&path, &mut std::io::stdout().lock())
+            } else {
+                migrate::run(&path, dry_run, analyze, interactive)
+            }
+        }
         Command::Doctor { package: true, .. } => doctor::package(),
         Command::Doctor { editors: true, .. } => doctor::editors(),
         Command::Doctor { .. } => doctor::run(),

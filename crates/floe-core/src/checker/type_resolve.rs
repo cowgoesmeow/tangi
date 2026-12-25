@@ -449,13 +449,27 @@ impl Checker {
                         }
                         // Boundary types do not distinguish nullable payloads from
                         // optional properties. Never erase a required null value.
-                        "Required" => ty.clone(),
+                        // This also applies to Required<T>.
                         _ => ty.clone(),
                     };
                     (field.clone(), ty)
                 })
                 .collect(),
         )
+    }
+
+    fn resolve_ts_utility(&mut self, name: &str, args: &[TypeExpr], span: Span) -> Type {
+        match name {
+            "Partial" | "Required" | "Readonly" | "Pick" | "Omit" => {
+                self.resolve_record_utility(name, args, span)
+            }
+            _ => {
+                for arg in args {
+                    self.resolve_type(arg);
+                }
+                Type::Named(name.to_string())
+            }
+        }
     }
 
     #[allow(clippy::too_many_lines)]
@@ -656,13 +670,8 @@ impl Checker {
                         self.resolve_type(arg);
                     }
                     Type::Named(name.to_string())
-                } else if matches!(name, "Partial" | "Required" | "Readonly" | "Pick" | "Omit") {
-                    self.resolve_record_utility(name, type_args, span)
                 } else if type_layout::is_ts_utility_type(name) {
-                    for arg in type_args {
-                        self.resolve_type(arg);
-                    }
-                    Type::Named(name.to_string())
+                    self.resolve_ts_utility(name, type_args, span)
                 } else {
                     self.emit_error_with_help(
                         format!("unknown type `{name}`"),
