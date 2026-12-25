@@ -1836,6 +1836,7 @@ mod tests {
             ("main.fl", ""),
             ("sub/real.fl", "export type Disk = { value: number }"),
         ]);
+        let base = base.canonicalize().unwrap();
         let link = base.join("link.fl");
         std::os::unix::fs::symlink("sub/real.fl", &link).unwrap();
         let target = base.join("sub/real.fl").canonicalize().unwrap();
