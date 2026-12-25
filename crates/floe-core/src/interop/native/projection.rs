@@ -200,6 +200,15 @@ impl ForeignType<'_> {
                         parts.push(part);
                     }
                 }
+                // Nullable/optional booleans arrive as false | true | undefined.
+                // Keep singleton literals for tags, but normalize the pair before
+                // optional record fields extract their non-null payload.
+                if parts.contains(&TsType::BooleanLiteral(false))
+                    && parts.contains(&TsType::BooleanLiteral(true))
+                {
+                    parts.retain(|part| !matches!(part, TsType::BooleanLiteral(_)));
+                    parts.push(TsType::Primitive("boolean".into()));
+                }
                 if parts.len() == 1 {
                     parts.remove(0)
                 } else {
