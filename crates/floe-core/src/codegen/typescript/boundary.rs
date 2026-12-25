@@ -10,7 +10,7 @@ impl TypeScriptGenerator<'_> {
         type_args: &[TypedTypeExpr],
         arity: Option<usize>,
     ) -> Option<Document> {
-        use super::abi::{convert, ty};
+        use super::abi::{convert, parameter_ty, ty};
         use crate::interop::TsType;
         let signature = match &callee.kind {
             ExprKind::Member { object, field } => {
@@ -45,9 +45,13 @@ impl TypeScriptGenerator<'_> {
                 params
                     .iter()
                     .map(|p| if matches!(p.ty, TsType::Rest(_)) {
-                        format!("...{}", ty(&p.ty, floe))
+                        format!("...{}", parameter_ty(&p.ty, floe))
                     } else {
-                        format!("({}){}", ty(&p.ty, floe), if p.optional { "?" } else { "" })
+                        format!(
+                            "({}){}",
+                            parameter_ty(&p.ty, floe),
+                            if p.optional { "?" } else { "" }
+                        )
                     })
                     .collect::<Vec<_>>()
                     .join(", ")
