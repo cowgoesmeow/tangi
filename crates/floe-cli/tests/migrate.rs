@@ -263,6 +263,8 @@ export function echo(value: string): string { return value; }
 export async function later(value: Promise<string>): Promise<string> { return await value; }
 export function display(s: string | null): string { return s === null ? 'unknown' : s; }
 export function displayUndefined(s: string | undefined): string { if (s !== undefined) { return s; } else { return 'unknown'; } }
+export function guard(s: string | null): string { if (s === null) return 'missing'; return s; }
+export function discount(n: number): number { const doubled = n * 2; if (n > 10) { return doubled; } return n; }
 "#;
     let dir = fixture(text);
     let preview = cli(dir.path(), &["migrate", "input.ts", "--dry-run"]);
@@ -289,6 +291,8 @@ if (divide(8, 4, 2) !== 4 || divide(1, 2, 1) !== 0.5) throw Error('numeric order
 if (await later(Promise.resolve('done')) !== 'done') throw Error('async changed');
 if (display(null) !== 'unknown' || display('') !== '' || display('hello') !== 'hello') throw Error('nullable input changed');
 if (displayUndefined(undefined) !== 'unknown' || displayUndefined('') !== '') throw Error('undefined input changed');
+if (guard(null) !== 'missing' || guard('') !== '' || guard('x') !== 'x') throw Error('guard narrowing changed');
+if (discount(10) !== 10 || discount(11) !== 22) throw Error('guard branch changed');
 "#);
     let runtime = Command::new("node")
         .args(["--input-type=module-typescript", "-e", &code])
@@ -324,6 +328,22 @@ fn api_and_lossy_nullable_rejections_leave_no_candidate() {
 #[test]
 fn rejects_hidden_absence_suspension_and_prototype_changes_before_publication() {
     for (text, diagnostic) in [
+        (
+            "export function missing<T>(x: T | null): boolean { if (x === null) return true; return false; }",
+            "generic payload",
+        ),
+        (
+            "type Payload<T> = T; export function present<T>(x: Payload<T> | undefined): boolean { if (x !== undefined) return true; return false; }",
+            "generic payload",
+        ),
+        (
+            "export function bits(n: number): number { return n & 1; }",
+            "Unsupported operator &; keep this operation in a TypeScript helper",
+        ),
+        (
+            "export function skip(n: number): number { if (n > 0) { const x = n; } return n; }",
+            "fallback return",
+        ),
         (
             "export function isNull(x: void | null): boolean { return x === null ? true : false; }",
             "distinct null/undefined",
