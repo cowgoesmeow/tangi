@@ -1,4 +1,10 @@
-use floe_core::{build::watch_program_signature, parser::{Parser, ast::{ItemKind, Program}}};
+use floe_core::{
+    build::watch_program_signature,
+    parser::{
+        Parser,
+        ast::{ItemKind, Program},
+    },
+};
 use serde_json::Value;
 
 // Compatibility oracle for the old allocation-heavy signature algorithm.
@@ -8,21 +14,32 @@ fn previous_signature(program: &Program) -> String {
             Value::Object(fields) => {
                 fields.remove("span");
                 fields.remove("id");
-                for field in fields.values_mut() { normalize(field); }
+                for field in fields.values_mut() {
+                    normalize(field);
+                }
             }
             Value::Array(values) => {
-                for value in values { normalize(value); }
+                for value in values {
+                    normalize(value);
+                }
             }
             _ => {}
         }
     }
     let mut value = serde_json::to_value(program).unwrap();
-    for (item, value) in program.items.iter().zip(value["items"].as_array_mut().unwrap()) {
+    for (item, value) in program
+        .items
+        .iter()
+        .zip(value["items"].as_array_mut().unwrap())
+    {
         if let ItemKind::Function(function) = &item.kind
             && function.return_type.is_some()
             && function.params.iter().all(|param| param.type_ann.is_some())
         {
-            value["kind"]["Function"].as_object_mut().unwrap().remove("body");
+            value["kind"]["Function"]
+                .as_object_mut()
+                .unwrap()
+                .remove("body");
         }
     }
     normalize(&mut value);
@@ -44,12 +61,15 @@ fn preserves_invalidation_contract() {
         "import { value } from \"./first\"\nexport let f() -> number = { value }",
         "import { value } from \"./second\"\nexport let f() -> number = { value }",
     ];
-    let signatures: Vec<_> = sources.iter().map(|source| {
-        let program = Parser::parse(source).unwrap();
-        let signature = watch_program_signature(&program).unwrap();
-        assert_eq!(signature, previous_signature(&program));
-        signature
-    }).collect();
+    let signatures: Vec<_> = sources
+        .iter()
+        .map(|source| {
+            let program = Parser::parse(source).unwrap();
+            let signature = watch_program_signature(&program).unwrap();
+            assert_eq!(signature, previous_signature(&program));
+            signature
+        })
+        .collect();
     assert_eq!(signatures[0], signatures[1]);
     for (left, right) in [(0, 2), (3, 4), (5, 6), (7, 8), (9, 10)] {
         assert_ne!(signatures[left], signatures[right]);
@@ -74,7 +94,10 @@ fn signature_profile() {
     for _ in 0..30 {
         std::hint::black_box(watch_program_signature(std::hint::black_box(&program)));
     }
-    eprintln!("signature 500 locals / 30 iterations: previous={before:?}, optimized={:?}", start.elapsed());
+    eprintln!(
+        "signature 500 locals / 30 iterations: previous={before:?}, optimized={:?}",
+        start.elapsed()
+    );
 }
 
 #[test]
