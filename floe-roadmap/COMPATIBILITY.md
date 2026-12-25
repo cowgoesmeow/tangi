@@ -1,6 +1,6 @@
 # What a 1.0 freeze would cover
 
-0.15 rehearses the proposed contracts below. The freeze starts only after the RC blockers are cleared. Review changes against the last published compiler, even if current examples still build.
+0.16 audits the proposed contracts below. The freeze starts only after the RC blockers are cleared. Review changes against the last published compiler, even if current examples still build.
 
 | Surface | Keep compatible | Outside the promise |
 |---|---|---|
@@ -15,7 +15,7 @@
 
 Before accepting a change, build the same consumer with both compilers. A source break, changed evaluation order, runtime layout change or narrower public input blocks the freeze. Adding a variant can break an exhaustive consumer even if all existing payloads are unchanged. Keep new optional fields omittable and check with exact optional property types. New CLI JSON fields are additive; consumers should ignore unknown fields. Retain the old fixture when adding coverage.
 
-The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 0.12 library through its package exports. Run `node scripts/verify-contracts.mjs /absolute/path/to/floe` from the checkout for each compiler. It builds from a subdirectory, checks success and failure timing reports, typechecks the client and runs it against the last successful output after an invalid edit. The CLI helper tests also cover opt-out, collisions and variant exhaustiveness.
+The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 0.12 library through its package exports. Run `node scripts/verify-contracts.mjs /absolute/candidate/floe /absolute/previous/floe` on Linux. It keeps the same project and caches through install, upgrade and rollback, checks the public API in both directions and compiles the strict client each time. Each stage checks successful and failed timing reports, compares every published file after a broken edit, runs the client with Bun, repairs the source and reruns it with Node. The single-binary form checks one stage during `bun run verify`. CLI helper tests also cover opt-out, collisions and variant exhaustiveness.
 
 ## Upgrade and rollback
 
@@ -35,7 +35,7 @@ On an authorized Windows x64 machine with Node and mise on `PATH`, copy only `sc
 ```powershell
 node --version
 mise --version
-node .\verify-native.mjs 0.13.0-privfloe.1 0.14.0-privfloe.1
+node .\verify-native.mjs 0.14.0-privfloe.1 0.15.0-privfloe.1
 if ($LASTEXITCODE -ne 0) { throw 'Floe qualification failed' }
 ```
 

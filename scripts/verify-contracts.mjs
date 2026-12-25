@@ -1,18 +1,19 @@
 // Exercise a published package, including what happens when the next build fails.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const cli = resolve(process.argv[2]);
+const previous = process.argv[3] && resolve(process.argv[3]);
 const tsc = resolve('node_modules/typescript/bin/tsc');
 const root = mkdtempSync(join(tmpdir(), 'floe-contracts-'));
 const write = (file, data) => writeFileSync(join(root, file), data);
 const read = file => readFileSync(join(root, file), 'utf8');
 const run = (binary, ...args) => execFileSync(binary, args, { cwd: root, stdio: 'inherit' });
-function build(success) {
-  const result = spawnSync(cli, ['build', '--timings=json'], { cwd: join(root, 'lib'), encoding: 'utf8' });
+function build(compiler, success) {
+  const result = spawnSync(compiler, ['build', '--timings=json'], { cwd: join(root, 'lib'), encoding: 'utf8' });
   assert.equal(result.status, success ? 0 : 1, result.stderr);
   const reports = result.stderr.split(/\r?\n/).filter(line => line.startsWith('{'));
   assert.equal(reports.length, 1, result.stderr);
@@ -31,16 +32,34 @@ try {
     exports: { '.': { types: './output/index.d.ts', import: './output/index.js' } },
   }));
   write('floe.jsonc', '{"runtime":"browser",}');
-  run(cli, 'config', 'helpers');
+  mkdirSync(join(root, 'node_modules'));
+  symlinkSync(resolve('node_modules/typescript'), join(root, 'node_modules/typescript'), 'junction');
+  run(previous || cli, 'config', 'helpers');
   const manifest = read('package.json');
-  build(true);
-  run(process.execPath, tsc, '--strict', '--module', 'nodenext', '--target', 'es2022', '--exactOptionalPropertyTypes', '--noUncheckedIndexedAccess', 'consumer.mts');
-  run(process.execPath, 'consumer.mjs');
-  write('lib/sample.fl', 'export let invalid: number = "wrong"\n');
-  build(false);
-  assert.equal(read('package.json'), manifest);
-  run('bun', 'consumer.mjs');
-  console.log('PASS package configuration, timing reports, helper subpath and last successful output');
+  const sample = read('lib/sample.fl');
+  const published = () => Object.fromEntries(readdirSync(join(root, 'output'), { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => [join(entry.parentPath, entry.name), readFileSync(join(entry.parentPath, entry.name))]));
+  // Keep the package, output tree and caches in place across compiler changes.
+  for (const [step, compiler] of (previous ? [previous, cli, previous] : [cli]).entries()) {
+    build(compiler, true);
+    if (step === 0) run(compiler, 'api', 'snapshot', '--output', 'original.json');
+    else run(compiler, 'api', 'check', 'original.json');
+    if (step === 1) run(compiler, 'api', 'snapshot', '--output', 'candidate.json');
+    if (step === 2) run(compiler, 'api', 'check', 'candidate.json');
+    run(process.execPath, tsc, '--strict', '--module', 'nodenext', '--target', 'es2022', '--exactOptionalPropertyTypes', '--noUncheckedIndexedAccess', 'consumer.mts');
+    run(process.execPath, 'consumer.mjs');
+    const files = published();
+    write('lib/sample.fl', 'export let invalid: number = "wrong"\n');
+    build(compiler, false);
+    assert.equal(read('package.json'), manifest);
+    assert.deepEqual(published(), files, 'failed build modified published output');
+    run('bun', 'consumer.mjs');
+    write('lib/sample.fl', sample);
+    build(compiler, true);
+    run(process.execPath, 'consumer.mjs');
+    console.log(`PASS ${['install', 'upgrade', 'rollback'][step]}: package API, timings, helper subpath, failure preservation and recovery`);
+  }
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
