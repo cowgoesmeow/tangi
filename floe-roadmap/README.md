@@ -4,7 +4,11 @@
 
 ## 0.14.0-privfloe.1 — qualify the 1.0 freeze
 
-Keep syntax and integrations stable. Target RC1 only with [compatibility evidence](COMPATIBILITY.md), native end-to-end installation on all three platforms and a real consumer upgrade with rollback. A successful emulated build or disposable migration does not replace those checks. Otherwise ship 0.14 as a stabilization release. A change of candidate version requires fresh verification and review.
+**Decision: stabilization release, not RC1.** Native Linux x64 and ARM64 hosts installed, upgraded and restored public mise releases. Windows ran under Wine only. The consumer upgrade, caller checks and rollback ran in a development workspace. Native Windows qualification and a production rollout with rollback evidence remain [freeze blockers](COMPATIBILITY.md#rc-blockers).
+
+### Upgrading from 0.13
+
+Keep the previous binary, API snapshot and deployable output together. Rebuild from source and run the downstream tests. Close any unterminated strings the previous parser accepted. Parenthesized arrays, records, matches and JSX now stay grouped when their contents include commas. No package configuration change is required. See the [upgrade procedure](COMPATIBILITY.md#upgrade-and-rollback).
 
 ## Performance targets
 

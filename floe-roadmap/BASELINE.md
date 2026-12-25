@@ -18,6 +18,27 @@ Run `bun run verify:performance /absolute/path/to/previous/floe /absolute/path/t
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+## Freeze qualification: 0.14.0-privfloe.1 candidate
+
+Linux x64, CPUs 0–15 unrestricted, installed 0.13 versus the stripped archive from `e6bf7a9c`. All nine budgets passed in both six and 36 alternating rounds. None of the eight [stretch targets](README.md#performance-targets) passed. Local and scale rows use five rounds, burst memory uses twelve pairs and TypeScript-backed edits use the longer budget run.
+
+| Median workload | Fresh 0.13 | Candidate | Target |
+|---|---:|---:|---:|
+| First 50-file build | 48.65 ms | 51.21 ms | ≤ 45 ms |
+| Repeat 50-file build | 8.63 ms | 9.99 ms | ≤ 8 ms |
+| First 1,000-file build | 403.82 ms | 413.53 ms | ≤ 350 ms |
+| Repeat 1,000-file build | 53.13 ms | 55.07 ms | ≤ 45 ms |
+| Warm 50-file check | 6.65 ms | 8.23 ms | ≤ 7 ms |
+| Concurrent editor update | 1.42 ms | 1.43 ms | ≤ 0.75 ms |
+| Editor burst peak RSS | 68.94 MiB | 60.31 MiB | ≤ 50 MiB |
+| TypeScript-backed edit | 0.71 ms | 0.84 ms | ≤ 0.55 ms |
+
+The smaller editor memory footprint did not carry over to dependency churn. With `FLOE_LSP_AMBIENT=1 FLOE_LSP_DEPENDENCY_CHANGES=1 FLOE_LSP_TRIALS=24` on `tests/lsp/bench_edits.ts`, six pairs of 384 edits peaked at 179.56 versus 181.38 MiB. Median final-edit latency was 54.01 versus 54.41 ms. In the short TypeScript-backed budget fixture, p95 fell from 2.35 to 2.30 ms despite the slower median.
+
+The CI-profile signature microbenchmark fell from 225.99 to 0.68 ms for 30 signatures over a function with 500 locals. That gain does not predict standalone build time. The unoptimized executable fingerprint alone took 153 ms on first use; the cache still checks the entire binary. With both optimized binaries copied side by side, separate warm caches and 30 alternating pairs of 50 simple functions, checks took 5.87 versus 5.83 ms and builds 7.77 versus 7.61 ms. That smaller control did not reproduce the slowdown above.
+
+On the seven-round nested fixture, first builds improved from 51.25 to 49.54 ms, repeat builds rose from 7.93 to 9.53 ms and body edits rose from 33.38 to 34.75 ms. The 1,000-file shared-body watch update fell from 147.38 to 144.50 ms. For one TypeScript import, standalone → service medians on the candidate were 28.25 → 8.29 ms for checks and 45.99 → 28.43 ms for builds. The extra worker peaked at 40.35 MiB and resumed 15 of 16 requests.
+
 ## Compatibility qualification: 0.13.0-privfloe.1 candidate
 
 Linux x64, Bun 1.4.5, installed 0.12 versus the stripped archive from `e613c6ab`. Two of nine [stretch goals](README.md#performance-targets) passed: repeat 50-file build and warm edit p95. The biggest improvement was in a separate workload with parent-relative imports.
