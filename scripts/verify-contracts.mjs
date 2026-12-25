@@ -9,6 +9,7 @@ const cli = resolve(process.argv[2]);
 const previous = process.argv[3] && resolve(process.argv[3]);
 const tsc = resolve('node_modules/typescript/bin/tsc');
 const root = mkdtempSync(join(tmpdir(), 'floe-contracts-'));
+const cached = mkdtempSync(join(tmpdir(), 'floe-standalone-'));
 const write = (file, data) => writeFileSync(join(root, file), data);
 const read = file => readFileSync(join(root, file), 'utf8');
 const run = (binary, ...args) => execFileSync(binary, args, { cwd: root, stdio: 'inherit' });
@@ -25,7 +26,22 @@ function build(compiler, success) {
   }
 }
 try {
+function checkStandalone(compiler) {
+  // No tsconfig, environment config or installed TypeScript: keep this graph cacheable.
+  const invoke = (...args) => execFileSync(compiler, args, { cwd: cached });
+  for (const factor of [2, 2, 3, 2]) {
+    writeFileSync(join(cached, 'src/index.fl'), `export let scale(n: number) -> number = { n * ${factor} }\n`);
+    invoke('build', 'src', '--emit', 'js', '--out-dir', 'out');
+    const stamps = readdirSync(join(cached, '.floe/cache')).filter(file => /^standalone-.*\.stamp$/.test(file));
+    assert.equal(stamps.length, 1, 'expected a standalone build receipt');
+    const actual = execFileSync(process.execPath, ['--input-type=module', '-e',
+      'import { scale } from "./out/index.js"; console.log(scale(3))'], { cwd: cached, encoding: 'utf8' });
+    assert.equal(Number(actual), 3 * factor, 'stale standalone implementation');
+  }
+}
   cpSync('tests/compatibility/0.12/src', join(root, 'lib'), { recursive: true });
+  mkdirSync(join(cached, 'src'));
+  writeFileSync(join(cached, 'package.json'), '{"type":"module"}');
   cpSync('tests/compatibility/0.13/consumer.mts', join(root, 'consumer.mts'));
   write('package.json', JSON.stringify({
     name: '@example/readings', type: 'module', floe: { source: 'lib', emit: 'js', outDir: 'output' },
@@ -50,7 +66,8 @@ try {
     if (step === 2) run(compiler, 'api', 'check', 'candidate.json');
     run(process.execPath, tsc, '--strict', '--module', 'nodenext', '--target', 'es2022', '--exactOptionalPropertyTypes', '--noUncheckedIndexedAccess', 'consumer.mts');
     run(process.execPath, 'consumer.mjs');
-    // A same-size edit must replace the cached implementation without changing its API.
+    checkStandalone(compiler);
+    // The configured package also needs to replace its implementation through public exports.
     write('lib/index.fl', entry.replace('scale(_, 2)', 'scale(_, 3)'));
     build(compiler, true);
     run(process.execPath, '--input-type=module', '-e', `
@@ -75,4 +92,5 @@ try {
   }
 } finally {
   rmSync(root, { recursive: true, force: true });
+  rmSync(cached, { recursive: true, force: true });
 }
