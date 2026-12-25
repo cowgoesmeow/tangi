@@ -1586,6 +1586,24 @@ impl Checker {
                         }
                     }
 
+                    // Bind the non-arrow evidence before checking callback bodies.
+                    // Use parameter slots rather than source order for named args;
+                    // piped inputs already occupy their corresponding arg_types slot.
+                    for (i, arg_ty) in arg_types.iter().enumerate() {
+                        let deferred = i
+                            .checked_sub(param_offset)
+                            .and_then(|index| args.get(index))
+                            .is_some_and(|arg| {
+                                let (Arg::Positional(e) | Arg::Named { value: e, .. }) = arg;
+                                matches!(e.kind, ExprKind::Arrow { .. })
+                            });
+                        if !deferred
+                            && let Some(param_ty) = param_at(i)
+                        {
+                            let _ = unify::unify(param_ty, arg_ty);
+                        }
+                    }
+
                     // Pass 2 for arrow args (deferred during pass 1 above):
                     // now that `params` is resolved, set lambda_param_hints
                     // from the expected callback type so destructured params
@@ -1609,6 +1627,12 @@ impl Checker {
                         }
                         let actual_ty = self.check_expr(e);
                         self.ctx.lambda_param_hints.clear();
+                        // A callback's result can constrain a later callback's input.
+                        // Keep the final compatibility check: failed unification
+                        // must still report incompatible annotations or returns.
+                        if let Some(param_ty) = param_at(idx) {
+                            let _ = unify::unify(param_ty, &actual_ty);
+                        }
                         if idx < arg_types.len() {
                             arg_types[idx] = actual_ty;
                         }
