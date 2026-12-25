@@ -61,11 +61,12 @@ pub(crate) fn completions<'a>(
     let mut has_colon = false;
     for (i, token) in tokens.iter().enumerate().skip(open + 1) {
         if depth == 0 {
-            if !cursor_seen && token.span.end >= start {
+            // A comma touching the prefix belongs to the previous field. Let
+            // the next token determine the full label range and existing colon.
+            if !cursor_seen && (token.span.end > start || token.span.start >= start) {
                 cursor_seen = true;
-                at_key = field_start
-                    && (token.span.start >= start || token.kind.ident_role().is_some())
-                    || (token.kind == TokenKind::Comma && token.span.end == start);
+                at_key =
+                    field_start && (token.span.start >= start || token.kind.ident_role().is_some());
                 if at_key && token.kind.ident_role().is_some() && token.span.start <= start {
                     replacement_end = token.span.end;
                     has_colon = tokens

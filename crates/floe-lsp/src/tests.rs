@@ -3855,14 +3855,16 @@ async fn record_literal_completion_preserves_existing_colon_and_value_context() 
     let (_dir, uri) = scheduling_project();
     for (version, literal) in [
         r#"User { na|me: "Ada" }"#,
+        r#"User { age: 2,na|me: "Ada" }"#,
         r#"User { name: val| }"#,
         r#"User { ..val| }"#,
     ]
     .into_iter()
     .enumerate()
     {
-        let marked =
-            format!("type User = {{ name: string }}\nlet value = \"Ada\"\nlet _user = {literal}");
+        let marked = format!(
+            "type User = {{ name: string, age: number }}\nlet value = \"Ada\"\nlet _user = {literal}"
+        );
         let offset = marked.find('|').unwrap();
         let source = marked.replacen('|', "", 1);
         server
@@ -3890,7 +3892,7 @@ async fn record_literal_completion_preserves_existing_colon_and_value_context() 
         let CompletionResponse::Array(items) = result else {
             panic!("expected completion array");
         };
-        if version == 0 {
+        if literal.contains("na|me") {
             assert_eq!(items.len(), 1);
             assert_eq!(items[0].label, "name");
             let Some(CompletionTextEdit::Edit(edit)) = &items[0].text_edit else {
