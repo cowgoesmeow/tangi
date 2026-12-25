@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.16.0-privfloe.1`
+
+- A pipe such as `current |> Option.unwrapOr(false)` in an `if` or `else if` now selects the branch instead of sometimes returning the condition itself. Rebuild generated assets after upgrading.
+- Warm builds check the compiler's full contents in parallel. Large projects reuse file lookups during a single resolution without carrying stale results into later edits.
+- The language server coalesces a watched dependency change with an immediately following source edit. It still waits for fresh diagnostics.
+- `floe migrate` converts a returning guard followed by a fallback return. It flags unsupported operators and rejects generic nullable inputs that could change strict absence checks.
+- See the [upgrade guide](floe-roadmap/README.md#upgrading-from-015), [measurements](floe-roadmap/BASELINE.md) and [compatibility audit](floe-roadmap/COMPATIBILITY.md).
+
 ### Private fork release `0.15.0-privfloe.1`
 
 - Cache misses without a receipt can skip hashing the compiler. Reusing an existing receipt still requires a full content check.

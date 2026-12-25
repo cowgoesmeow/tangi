@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import { summarize } from "./performance-baseline";
 
+// Linux reports the inherited affinity as an ordered list of ranges.
+export function pairedCpus(allowed: string) {
+  const cpus: number[] = [];
+  for (const range of allowed.split(",")) {
+    const [first, last = first] = range.split("-").map(Number);
+    for (let cpu = first; cpu <= last && cpus.length < 2; cpu++) cpus.push(cpu);
+    if (cpus.length === 2) break;
+  }
+  assert(cpus.length > 0, "missing Linux CPU affinity");
+  return cpus.join(",");
+}
+
 // Number of observations per process pair. Never accept a missing workload.
 const counts = {
   cold_build_ms: 5, check_25_ms: 4, runtime_250k_ms: 6,

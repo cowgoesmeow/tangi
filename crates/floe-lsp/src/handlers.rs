@@ -190,7 +190,31 @@ impl LanguageServer for FloeLsp {
     ) {
         let projects = self.projects.lock().await.clone();
         let affected = self.watched_documents(&projects, params.changes).await;
-        self.recheck(affected).await;
+        // Editors commonly report a dependency write immediately before a
+        // foreground edit. Keep the pending barrier, but let that edit own the
+        // refreshed analysis instead of starting a native program we will cancel.
+        let candidates: Vec<_> = {
+            let inputs = self.inputs.lock().await;
+            affected
+                .into_iter()
+                .filter_map(|uri| {
+                    inputs
+                        .open
+                        .get(&uri)
+                        .map(|input| (uri, input.cancelled.subscribe()))
+                })
+                .collect()
+        };
+        if !candidates.is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        self.recheck(
+            candidates
+                .into_iter()
+                .filter(|(_, cancelled)| !*cancelled.borrow())
+                .map(|(uri, _)| uri),
+        )
+        .await;
     }
 
     // ── Hover ───────────────────────────────────────────────────

@@ -130,6 +130,9 @@ function absenceKinds(n) {
     if (type.flags & ts.TypeFlags.Null) nullish.add('null');
     if (type.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Void)) nullish.add('undefined');
   }
+  if (nullish.size && types.some(t => t.flags & ts.TypeFlags.TypeParameter)) {
+    fail(n, 'A generic payload can also be null or undefined; pass an explicit tagged value to preserve the strict absence check');
+  }
   if (nullish.size > 1) fail(n, 'Nullable conversion would erase distinct null/undefined states, including through aliases or parentheses; keep the TypeScript boundary and pass an explicit tagged value to Floe when absence states differ');
   return nullish;
 }
@@ -261,21 +264,26 @@ function expr(n) {
       if (!primitive(checker.getTypeAtLocation(n.left)) || !primitive(checker.getTypeAtLocation(n.right))) fail(n, 'Equality on nullable or object values requires manual migration');
       return `(${expr(n.left)} ${op === ts.SyntaxKind.EqualsEqualsEqualsToken ? '==' : '!='} ${expr(n.right)})`;
     }
-    if (!allowed.includes(op)) fail(n, 'Unsupported operator; conversion refused');
+    if (!allowed.includes(op)) fail(n.operatorToken, `Unsupported operator ${n.operatorToken.getText(source)}; keep this operation in a TypeScript helper and import it by name`);
     return `(${expr(n.left)} ${ts.tokenToString(op)} ${expr(n.right)})`;
   }
-  fail(n, 'Unsupported expression; conversion refused');
+  fail(n, `Unsupported expression (${ts.SyntaxKind[n.kind]}); extract it into a typed TypeScript helper and import it by name`);
 }
 function variables(n, declarations = n.declarationList.declarations) {
   const prefix = modifiers(n, [ts.SyntaxKind.ExportKeyword]);
-  if (!(n.declarationList.flags & ts.NodeFlags.Const)) fail(n, 'Mutable bindings are not supported');
+  if (!(n.declarationList.flags & ts.NodeFlags.Const)) fail(n, 'Mutable bindings are not supported; use const for single assignments or keep mutation in TypeScript');
   return declarations.map(d => {
     if (!d.initializer || d.exclamationToken) fail(d, 'Constant requires an initializer');
     return `${prefix}let ${id(d.name)}${d.type ? ': ' + typ(d.type) : ''} = ${expr(d.initializer)}`;
   }).join('\n');
 }
 function branch(n) {
-  if (ts.isBlock(n)) return block(n);
+  if (ts.isBlock(n)) {
+    // A multi-statement branch lowers to an IIFE. Awaiting that wrapper
+    // would add a microtask before the original function settles.
+    if (n.statements.length > 1 && containsAwait(n)) fail(n, 'Keep multi-statement branches with await in TypeScript to preserve suspension timing');
+    return block(n);
+  }
   if (ts.isReturnStatement(n) && n.expression) return expr(n.expression);
   if (ts.isIfStatement(n) && n.elseStatement) return conditional(n);
   fail(n, 'Each conditional branch must return a value');
@@ -302,12 +310,19 @@ function choose(condition, yes, no, branches) {
 function conditional(n) { return choose(n.expression, () => branch(n.thenStatement), () => branch(n.elseStatement), [n.thenStatement, n.elseStatement]); }
 function block(n) {
   if (!n.statements.length) fail(n, 'Empty function body is unsupported');
-  return n.statements.map((s, i) => {
+  const last = n.statements.at(-1);
+  const guard = n.statements.at(-2);
+  // An early return and its fallback are exhaustive. Keep each side lazy,
+  // including nullable narrowing and the existing suspension checks.
+  const paired = guard && ts.isIfStatement(guard) && !guard.elseStatement && ts.isReturnStatement(last) && last.expression;
+  const body = paired ? n.statements.slice(0, -1) : n.statements;
+  return body.map((s, i) => {
+    if (paired && s === guard) return choose(s.expression, () => branch(s.thenStatement), () => expr(last.expression), [s.thenStatement, last.expression]);
     if (ts.isVariableStatement(s) && i < n.statements.length - 1) return variables(s);
     if (ts.isExpressionStatement(s) && ts.isAwaitExpression(s.expression) && i < n.statements.length - 1) return expr(s.expression);
     if (i === n.statements.length - 1 && ts.isReturnStatement(s)) return s.expression ? expr(s.expression) : '()';
     if (i === n.statements.length - 1 && ts.isIfStatement(s) && s.elseStatement) return conditional(s);
-    fail(s, 'Only local constants followed by a final return or exhaustive conditional are supported');
+    fail(s, 'Expected a final return or exhaustive conditional; put a fallback return immediately after a returning if, or keep side effects in a TypeScript helper');
   }).join('\n');
 }
 function generics(n) {

@@ -2,7 +2,7 @@
 title: Language semantics
 ---
 
-This reference specifies the observable behavior of the core language in 0.15. [Syntax](/docs/reference/syntax/) describes the forms a program can use. The two examples below form one program: save them as `reading.fl` and `main.fl` in the same directory.
+This reference specifies the observable behavior of the core language in 0.16. [Syntax](/docs/reference/syntax/) describes the forms a program can use. The two examples below form one program: save them as `reading.fl` and `main.fl` in the same directory.
 
 Parentheses group an expression. In `([1, 2])` the comma belongs to the array, so the result is still an array. In `([1, 2], 3)` the comma after the array creates a tuple. Commas in JSX text do not separate tuple elements.
 

@@ -16,7 +16,31 @@ For 0.8 and later, each round builds into a fresh output directory and then buil
 
 Run `bun run verify:performance /absolute/path/to/previous/floe /absolute/path/to/candidate/floe` on an idle Linux host. Six paired rounds alternate the order of the binaries. The gate checks a cold module build, a 25-file check, emitted runtime, local and TypeScript-backed edits, hover and server peak RSS. From 0.9 it also gates default-host test wall time and peak RSS for 50 suites, verifying each distinct case passed exactly once. GNU `time` reports the maximum resident size, not the sum of concurrent processes. Missing or invalid observations fail the run.
 
+From 0.16 the Linux gate uses `taskset` on the first two permitted CPUs (one if restricted), copies both binaries into one temporary directory and gives each a separate project and test cache. The gate disables `FLOE_SERVICE` and reports the affinity on stderr. Choose a quiet pair with `taskset -c 3,4 bun run verify:performance ...` if those CPUs are available. For a longer investigation use `FLOE_PERF_PAIRS=36 bun scripts/verify-performance.ts PREVIOUS CANDIDATE` without the short gate's timeout. Keep the same thresholds and report standalone scale results separately.
+
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
+
+## Stabilization qualification: 0.16.0-privfloe.1 candidate
+
+Linux x64, installed 0.15 versus the stripped archive from `9b737316`. The repeat build and warm check met their 50-file targets. The other five targets remain open. Local and scale medians use five rounds with unrestricted affinity. Editor memory uses twelve paired bursts and six paired dependency runs.
+
+| Median workload | Fresh 0.15 | Candidate | Target |
+|---|---:|---:|---:|
+| First 50-file build | 50.37 ms | 49.38 ms | ≤ 45 ms |
+| Repeat 50-file build | 9.36 ms | 6.78 ms | ≤ 7 ms |
+| First 1,000-file build | 405.03 ms | 410.04 ms | ≤ 350 ms |
+| Repeat 1,000-file build | 53.35 ms | 53.45 ms | ≤ 40 ms |
+| Warm 50-file check | 7.55 ms | 5.02 ms | ≤ 6 ms |
+| Editor burst peak RSS | 68.19 MiB | 59.55 MiB | ≤ 50 MiB |
+| Dependency churn peak RSS | 167.50 MiB | 154.06 MiB | ≤ 140 MiB |
+
+**Builds.** The 1,000-file first build regressed by 1.2% and the repeat was nearly flat. A shared-body change under watch improved from 142.30 to 134.29 ms. Faster filesystem probes did not translate into a faster full build.
+
+**Editor.** Run `FLOE_LSP_AMBIENT=1 FLOE_LSP_DEPENDENCY_CHANGES=1 FLOE_LSP_TRIALS=24 bun tests/lsp/bench_edits.ts BINARY`. Each run includes 384 edits and alternates compatible and incompatible TypeScript signatures, requiring the matching diagnostic. Median time from dependency write to publication fell from 73.52 to 72.68 ms, and from final edit to publication from 54.39 to 53.66 ms. Peak memory varied widely: 162–188 MiB before and 150–201 MiB after. The lower median does not establish a lower worst case.
+
+**Service.** The 40-file compiler workload's first service request took 15.36 → 32.48 ms in one run. Six additional alternating fresh-process pairs did not reproduce that slowdown (medians 14.72 → 12.57 ms). Repeat service checks in the original run took 15.23 → 13.87 ms. On a separate TypeScript-backed fixture, using the candidate service instead of a fresh candidate process cut checks from 21.78 to 4.95 ms and builds from 43.28 to 25.17 ms, with a 40.57 MiB service peak.
+
+**Release gate.** All nine budgets passed at six and 36 pairs on CPUs 0 and 1. In the longer run, TypeScript-backed edits were nearly flat (0.435 → 0.433 ms), local edits rose from 0.209 to 0.212 ms and 50-suite test time rose from 140.45 to 141.27 ms. These controlled measurements use staged binaries and independent projects, unlike the unrestricted scale runs above.
 
 ## Adoption qualification: 0.15.0-privfloe.1 candidate
 

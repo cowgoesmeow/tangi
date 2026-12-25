@@ -117,13 +117,15 @@ try {
     const rules = join(source, "packages/core/src/floe");
     const migrated = existsSync(join(rules, "format.fl"));
     const months = existsSync(join(rules, "month.fl"));
-    if (migrated || months) {
+    const experience = existsSync(join(rules, "experience.fl"));
+    if (migrated || months || experience) {
       mkdirSync(join(root, "rules"));
       if (migrated) cpSync(join(rules, "format.fl"), join(root, "rules/format.fl"));
       if (months) {
         cpSync(join(rules, "month.fl"), join(root, "rules/month.fl"));
         cpSync(join(source, "packages/core/src/utilities/month.utils.ts"), join(consumer, "month.utils.ts"));
       }
+      if (experience) cpSync(join(rules, "experience.fl"), join(root, "rules/experience.fl"));
       privateCommand("consumer-build.log", binary, ["build", "rules", "--emit", "js", "--out-dir", "generated"]);
     }
     // Analysis is read-only and deliberately fails closed for this workload's unsupported forms.
@@ -143,6 +145,25 @@ try {
     const facades = ["shared", "format", "email"];
     if (months) facades.push("month");
     privateCommand("consumer-baseline-types.log", "node", [...tscArgs, ...facades.map(name => `consumer-workload/${name}.utils.ts`), "--outDir", "consumer-baseline"]);
+    if (experience) {
+      cpSync(join(source, "packages/core/src/domain/experiences.ts"), join(root, "domain/experiences.ts"));
+      cpSync(join(source, "packages/core/src/utilities/month.utils.ts"), join(root, "utilities/month.utils.ts"));
+      privateCommand("experience-types.log", "node", [...tscArgs, "domain/experiences.ts"]);
+      write("order.mjs", `
+        import assert from "node:assert/strict";
+        import { sortPositions, sortConstituentPositions, sortExperiences } from "./domain/experiences.js";
+        const row = { isCurrent: false, startYear: 2019, endYear: 2023, startMonth: null, endMonth: 4 };
+        const ongoing = { ...row, endYear: null };
+        const missing = { ...ongoing, startYear: null, isCurrent: true };
+        for (const sort of [sortPositions, sortConstituentPositions, sortExperiences]) {
+          const input = [missing, row, ongoing];
+          assert.equal(sort(input), input);
+          assert.deepEqual(input, sort === sortExperiences ? [row, ongoing, missing] : [ongoing, row, missing]);
+        }
+      `);
+      privateCommand("experience-runtime.log", "node", ["order.mjs"]);
+      console.log("PASS experience sorting, strict facade and missing-year policies");
+    }
     if (months) {
       write("consumer-baseline/month.mjs", `
         import assert from "node:assert/strict";

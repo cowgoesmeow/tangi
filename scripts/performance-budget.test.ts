@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { compare, type Samples } from "./performance-budget";
+import { compare, pairedCpus, type Samples } from "./performance-budget";
+
+test("paired CPU selection respects an inherited sparse or single-CPU allocation", () => {
+  expect(pairedCpus("3,7-12")).toBe("3,7");
+  expect(pairedCpus("12-15")).toBe("12,13");
+  expect(pairedCpus("6")).toBe("6");
+});
 
 function samples(): Samples {
   const values = (n: number) => Array(n).fill(10);
