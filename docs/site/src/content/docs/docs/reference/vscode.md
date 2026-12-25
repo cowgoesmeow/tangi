@@ -47,6 +47,14 @@ Full IDE features powered by `floe lsp`:
 
 Enable `"[floe]": { "editor.formatOnSave": true }` in VS Code settings for comment-preserving formatting. Save TypeScript changes before checking them from a Floe buffer.
 
+In a named record literal such as `User { na }`, completion suggests missing
+fields with their types and inserts `name: ` with the cursor ready for a value.
+Already supplied fields (including shorthand fields and fields after the cursor)
+are omitted. Suggestions follow the innermost named record in nested literals and
+work before the closing brace has been typed. Completing an existing key preserves
+its colon and value; value expressions and record spreads keep normal expression
+completion.
+
 The language server checks independent projects concurrently. Rapid edits discard
 superseded results, while imported Floe changes and saved TypeScript changes
 refresh dependent diagnostics. Requests following an edit or a saved dependency
