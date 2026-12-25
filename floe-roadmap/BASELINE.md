@@ -20,6 +20,26 @@ From 0.16 the Linux gate uses `taskset` on the first two permitted CPUs (one if 
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+## Performance and polish qualification: 0.17.0-privfloe.1 candidate
+
+Linux x64, installed 0.16 versus the stripped archive from `c7fda2f9`. Two of three roadmap targets passed. The repeat build improved but missed 40 ms in every round. The other four rows track earlier workloads for comparison.
+
+| Median workload | Fresh 0.16 | Candidate | Target |
+|---|---:|---:|---:|
+| First 50-file build | 46.71 ms | 39.22 ms | — |
+| Repeat 50-file build | 6.30 ms | 6.82 ms | — |
+| First 1,000-file build | 424.23 ms | 266.04 ms | < 350 ms |
+| Repeat 1,000-file build | 53.05 ms | 46.49 ms | < 40 ms |
+| Warm 50-file check | 4.37 ms | 5.08 ms | — |
+| Editor burst peak RSS | 69.04 MiB | 59.65 MiB | — |
+| Dependency churn peak RSS | 150.34 MiB | 104.06 MiB | < 130 MiB |
+
+**Builds.** Across five unrestricted rounds, first builds of 1,000 files took 420–446 ms before and 262–291 ms after. Repeat builds took 52–56 ms and 44–50 ms respectively. Smaller repeat builds and warm checks slowed by less than a millisecond. A shared-body change under watch took 138.62 ms before and 139.86 ms after.
+
+**Editor.** Across six paired runs of 384 edits with alternating TypeScript signatures and checked diagnostics, peak RSS ranged from 150–164 MiB before and 94–152 MiB after. The median time from dependency write to diagnostics fell from 73.81 to 48.66 ms. Across twelve paired bursts, the median peak fell but the highest observed peak rose from 79.76 to 81.94 MiB.
+
+**Budgets.** All nine passed at six pairs. The first 36-pair run failed cold module build p95 (26.82 → 50.05 ms) despite similar medians (19.02 → 19.53 ms). The failure did not recur in two further 36-pair runs with unchanged thresholds. All nine passed on CPUs 0–1 (cold p95 19.32 → 19.46 ms) and 4–5 (21.57 → 21.63 ms). The cause of the original spike is unresolved.
+
 ## Stabilization qualification: 0.16.0-privfloe.1 candidate
 
 Linux x64, installed 0.15 versus the stripped archive from `9b737316`. The repeat build and warm check met their 50-file targets. The other five targets remain open. Local and scale medians use five rounds with unrestricted affinity. Editor memory uses twelve paired bursts and six paired dependency runs.

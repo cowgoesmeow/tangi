@@ -118,7 +118,8 @@ try {
     const migrated = existsSync(join(rules, "format.fl"));
     const months = existsSync(join(rules, "month.fl"));
     const experience = existsSync(join(rules, "experience.fl"));
-    if (migrated || months || experience) {
+    const names = existsSync(join(rules, "name.fl"));
+    if (migrated || months || experience || names) {
       mkdirSync(join(root, "rules"));
       if (migrated) cpSync(join(rules, "format.fl"), join(root, "rules/format.fl"));
       if (months) {
@@ -126,6 +127,7 @@ try {
         cpSync(join(source, "packages/core/src/utilities/month.utils.ts"), join(consumer, "month.utils.ts"));
       }
       if (experience) cpSync(join(rules, "experience.fl"), join(root, "rules/experience.fl"));
+      if (names) cpSync(join(rules, "name.fl"), join(root, "rules/name.fl"));
       privateCommand("consumer-build.log", binary, ["build", "rules", "--emit", "js", "--out-dir", "generated"]);
     }
     // Analysis is read-only and deliberately fails closed for this workload's unsupported forms.
@@ -145,6 +147,23 @@ try {
     const facades = ["shared", "format", "email"];
     if (months) facades.push("month");
     privateCommand("consumer-baseline-types.log", "node", [...tscArgs, ...facades.map(name => `consumer-workload/${name}.utils.ts`), "--outDir", "consumer-baseline"]);
+    if (names) {
+      write("names.mts", `
+        function equal(actual: string, expected: string) {
+          if (actual !== expected) throw new Error(JSON.stringify({ actual, expected }));
+        }
+        import { fullName, withClassYear } from "./generated/name.js";
+        equal(fullName(undefined, undefined), " ");
+        equal(fullName("Ada", null), "Ada ");
+        const name = fullName("Ada", "Lovelace");
+        equal(withClassYear(name, "2026"), "Ada Lovelace '26");
+        equal(withClassYear(name, "20.5"), "Ada Lovelace '.5");
+        for (const year of [null, undefined, "", "99", "10000"]) equal(withClassYear(name, year), name);
+      `);
+      privateCommand("name-types.log", "node", [...tscArgs, "names.mts"]);
+      privateCommand("name-runtime.log", "node", ["names.mjs"]);
+      console.log("PASS display names, missing values and class year formatting");
+    }
     if (experience) {
       cpSync(join(source, "packages/core/src/domain/experiences.ts"), join(root, "domain/experiences.ts"));
       cpSync(join(source, "packages/core/src/utilities/month.utils.ts"), join(root, "utilities/month.utils.ts"));

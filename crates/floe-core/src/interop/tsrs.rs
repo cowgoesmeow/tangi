@@ -282,7 +282,7 @@ impl TsrsResolver {
             .canonicalize()
             .map_err(|e| e.to_string())?
             .join(".floe-probe.ts");
-        let snapshot = project.snapshot(&file, &probe.source)?;
+        let snapshot = project.snapshot_in_revision(&file, &probe.source)?;
         result.queried = true;
         if !probe.regions.is_empty() {
             for problem in snapshot.diagnostics()? {
@@ -445,6 +445,47 @@ mod tests {
             TsType::Function { return_type, .. }
                 if **return_type == TsType::Primitive("string".into())
         ));
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn unconfigured_ambient_globals_refresh_and_revert_without_imports() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(
+            root.join("tsconfig.json"),
+            r#"{"compilerOptions":{"types":["ambient"]}}"#,
+        )
+        .unwrap();
+        let package = root.join("node_modules/@types/ambient");
+        std::fs::create_dir_all(&package).unwrap();
+        let declaration = package.join("index.d.ts");
+        let mut resolver = TsrsResolver::new(root);
+        for (text, expected) in [
+            (
+                "declare const capability: number;",
+                crate::checker::Type::Number,
+            ),
+            (
+                "declare const capability: string;",
+                crate::checker::Type::String,
+            ),
+            (
+                "declare const capability: number;",
+                crate::checker::Type::Number,
+            ),
+        ] {
+            std::fs::write(&declaration, text).unwrap();
+            let globals = resolver.globals("capability", false).unwrap();
+            assert!(
+                globals
+                    .globals
+                    .iter()
+                    .any(|(name, ty)| name == "capability" && *ty == expected),
+                "{:?}",
+                globals.globals
+            );
+        }
     }
 
     #[cfg(feature = "native")]

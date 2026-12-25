@@ -18,20 +18,20 @@ impl Project {
         // Keep the import revision alive for editor handles and exported types.
         if self.environment.is_some() && self.ambient.is_none() {
             let current = self.current.take();
-            let fingerprint = self.source_fingerprint.take();
+            let shape = self.source_shape.take();
             let dependencies = std::mem::take(&mut self.dependencies);
             let file = self.root.join(".floe-globals.ts");
-            let result = self.snapshot(&file, "export {};").map(|_| ());
+            let result = self.snapshot_in_revision(&file, "export {};").map(|_| ());
             self.ambient = self.current.take();
             self.current = current;
-            self.source_fingerprint = fingerprint;
+            self.source_shape = shape;
             self.dependencies = dependencies;
             result?;
         }
         if self.environment.is_none() && !queried {
             let file = self.root.join(".floe-globals.ts");
-            if self.current.as_ref().is_none_or(|r| r.file != file) {
-                self.snapshot(&file, "export {};")?;
+            if self.source_updates_pending || self.current.as_ref().is_none_or(|r| r.file != file) {
+                self.snapshot_in_revision(&file, "export {};")?;
             }
         }
         let revision = if self.environment.is_some() {

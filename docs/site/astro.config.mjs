@@ -2,18 +2,15 @@ import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
 import sitemap from "@astrojs/sitemap";
 import starlightLlmsTxt from "starlight-llms-txt";
-import floeGrammar from "../../editors/vscode/syntaxes/floe.tmLanguage.json";
-
-const floeLang = {
-  ...floeGrammar,
-  aliases: ["floe", "fl"],
-};
+import { createHighlighter } from "shiki";
+import { floe, inlineFloe } from "../highlight.mjs";
 
 export default defineConfig({
   site: "https://floe-lang.dev",
   markdown: {
+    rehypePlugins: [inlineFloe(createHighlighter)],
     shikiConfig: {
-      langs: [floeLang],
+      langs: [floe],
     },
   },
   vite: {
@@ -24,6 +21,7 @@ export default defineConfig({
   integrations: [
     sitemap(),
     starlight({
+      customCss: ["./src/styles/global.css"],
       title: "Floe",
       logo: {
         src: "./src/assets/logo.svg",

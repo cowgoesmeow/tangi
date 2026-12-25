@@ -1,30 +1,23 @@
 # Floe roadmap
 
-[Tasks](TASKS.md) · [Measurements](BASELINE.md) · [Previous release](https://github.com/cowgoesmeow/privfloe/tree/v0.15.0-privfloe.1/floe-roadmap)
+[Tasks](TASKS.md) · [Measurements](BASELINE.md) · [Previous release](https://github.com/cowgoesmeow/privfloe/tree/v0.16.0-privfloe.1/floe-roadmap)
 
-## 0.16.0-privfloe.1 — stabilization before RC1
+## 0.17.0-privfloe.1 — performance and polish
 
-This release fixes conditional code generation and targets repeated builds, dependency edits and safer TypeScript migration. No new syntax. The [compatibility audit](COMPATIBILITY.md) separates archive rehearsals from native installation and a production rollout.
-
-## Upgrading from 0.15
-
-1. Keep the 0.15 binary, lockfile and last good package output together. Capture `floe api snapshot` before changing the compiler pin.
-2. With 0.16, run `floe check`, rebuild generated TypeScript and JavaScript and run `floe api check floe-api.json` and the package's own tests. The first build can refresh old cache receipts. No cache deletion is needed.
-3. Check conditionals that pipe an optional boolean into `Option.unwrapOr`. With a present value the old output could return the boolean instead of evaluating the chosen branch. A separate local binding remains valid on both versions.
-4. Preview `floe migrate input.ts --dry-run`. A returning guard needs a final fallback return. If a generic argument can carry both `null` and `undefined`, keep the check in TypeScript or pass an explicit tagged value.
-
-To roll back, restore the pinned toolchain and matching package output together. Keep the local binding workaround when rebuilding affected code with 0.15. [Earlier upgrade guide](https://github.com/cowgoesmeow/privfloe/blob/v0.15.0-privfloe.1/floe-roadmap/README.md#upgrading-from-014).
+Keep syntax stable. Focus on the cost of large builds and editor updates, diagnostic quality, real consumers and readable examples. Audit the [1.0 contracts](COMPATIBILITY.md) before proposing RC1. Native installs and production upgrade and rollback are separate from archive emulation and local consumer checks.
 
 ## Performance targets
 
-| Workload | 0.15 | Target |
-|---|---:|---:|
-| First 50-file build | 51.26 ms | ≤ 45 ms |
-| Repeat 50-file build | 9.84 ms | ≤ 7 ms |
-| First 1,000-file build | 403.00 ms | ≤ 350 ms |
-| Repeat 1,000-file build | 54.70 ms | ≤ 40 ms |
-| Warm 50-file check | 8.35 ms | ≤ 6 ms |
-| Editor burst peak RSS | 60.20 MiB | ≤ 50 MiB |
-| Dependency churn peak RSS | 172.65 MiB | ≤ 140 MiB |
+| Median workload | Fresh 0.16 | 0.17 candidate | Target |
+|---|---:|---:|---:|
+| First 1,000-file build | 424.23 ms | 266.04 ms | < 350 ms |
+| Repeat 1,000-file build | 53.05 ms | 46.49 ms | < 40 ms |
+| Dependency churn peak RSS | 150.34 MiB | 104.06 MiB | < 130 MiB |
 
-The 0.15 column records the original targets' reference run. [Measurements](BASELINE.md) compare both binaries on the same host. Release budgets are independent of stretch goals.
+The repeat build missed its target. See [measurements](BASELINE.md) for ranges, small-project regressions and the cold-build p95 investigation.
+
+## Upgrading from 0.16
+
+No syntax or manifest migration is required. Keep the 0.16 pin, lockfile and previous application output together. Snapshot your package API before switching compilers. After publication, install `github:cowgoesmeow/floe-releases@0.17.0-privfloe.1` with mise, verify `floe --version` and restart the language server. Rebuild, compare the public API and test the actual callers. Restore the prior application and compiler together if a check fails.
+
+Preview automatic corrections with `floe check src --fix --dry-run`. Only quoted boolean literals used directly as conditions qualify for the new edit. No string variable or numeric value is converted to a boolean.

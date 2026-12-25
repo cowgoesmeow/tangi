@@ -9,11 +9,11 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.16.0-privfloe.1.tgz
+bun add -d ./linux-x64/cli-0.17.0-privfloe.1.tgz
 bunx --no-install floe --version
 ```
 
-The fork version in this checkout is `0.16.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The fork version in this checkout is `0.17.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
@@ -338,12 +338,13 @@ floe check src/ --fix
 ```
 
 Both commands show the exact replacements. Dry run writes neither source nor a
-check cache. Fix applies unique one-character spelling corrections (including
-swapping two adjacent characters) to missing identifiers and record field accesses,
-and imports with
-exactly one matching value export among the selected Floe files (including
-callable re-exports), and redundant `?` on plain values. Select the containing
-directory to discover missing imports. Tied spellings and competing imports
+check cache. Fix corrects unique one-character spelling mistakes (including
+swapping adjacent characters) in identifiers and record field accesses. It
+removes redundant `?` on plain values and unquotes `"true"` or `"false"` when
+the entire `if` or `else if` condition is that literal. It never interprets
+arbitrary strings as booleans. Select the containing directory to discover
+imports: exactly one selected Floe file must export the missing value, including
+callable re-exports. Tied spellings and competing imports
 require an explicit choice. Every proposed file is rechecked; if any errors
 remain, that file is left unchanged. The combined proposed sources are then
 checked together, including during dry run: a new import cycle or new error
@@ -364,7 +365,7 @@ expression, or deliberately change the declared API. For `Option`, handle
 Do not discard absence or errors merely to satisfy the checker. These semantic
 choices are never automated by `--fix`.
 
-Editor quick fixes share the same spelling/import/`?` suggestions. Versioned
+Editor quick fixes share these suggestions. Versioned
 edits are used when supported by the client; older clients receive ordinary
 workspace edits. Stale diagnostic requests are ignored. Each action must remove
 its targeted diagnostic without introducing new errors; unrelated existing
