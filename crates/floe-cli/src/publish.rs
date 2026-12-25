@@ -135,7 +135,8 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
         .and_then(Value::as_object)
         .context("invalid manifest files")?;
     let mut result = BTreeMap::new();
-    let mut inspection = Inspection::default();
+    // Each digest authorizes replacement or pruning. Check all ancestors anew
+    // so a redirected sibling cannot supply the bytes used to prove ownership.
     for (name, value) in entries {
         let path = PathBuf::from(name);
         relative(&path, false)?;
@@ -175,7 +176,7 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
             bail!("invalid manifest fingerprint");
         }
         let target = root.join(&path);
-        inspection.inspect(&target)?;
+        inspect(&target)?;
         match fs::read(&target) {
             Ok(bytes) if fingerprint != self::fingerprint(&bytes) => {
                 bail!("owned output was modified: {}", target.display())
@@ -259,16 +260,19 @@ fn prepare_manifest(
         })
         .map(|(path, entry)| (path.clone(), entry.clone()))
         .collect();
-    let mut inspection = Inspection::default();
     for path in artifacts.keys() {
         relative(path, false)?;
-        let target = root.join(path);
-        inspection.inspect(&target)?;
-        if !old.contains_key(path) && target.exists() {
-            bail!(
-                "output would overwrite a non-owned file: {}",
-                path.display()
-            );
+        // The manifest already validated owned paths. New outputs need their
+        // own full inspection before we can treat a destination as vacant.
+        if !old.contains_key(path) {
+            let target = root.join(path);
+            inspect(&target)?;
+            if target.try_exists()? {
+                bail!(
+                    "output would overwrite a non-owned file: {}",
+                    path.display()
+                );
+            }
         }
         if helpers
             && crate::helpers::NAMES
