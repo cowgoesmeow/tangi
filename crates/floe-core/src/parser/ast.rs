@@ -374,6 +374,9 @@ pub struct RecordField<T = ()> {
     pub name: String,
     pub type_ann: TypeExpr<T>,
     pub default: Option<Expr<T>>,
+    /// Lexical module of an imported initializer, retained through aliases.
+    #[serde(default)]
+    pub default_scope: Option<std::path::PathBuf>,
     pub span: Span,
 }
 

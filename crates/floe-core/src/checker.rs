@@ -1072,7 +1072,6 @@ impl Checker {
             }
         }
         self.resolving_import_signatures = false;
-        self.shadowed_import_types.clear();
         self.nominal_import_types.clear();
 
         // First pass: register all type declarations and traits
@@ -1099,6 +1098,15 @@ impl Checker {
                             .rev()
                             .find(|decl| decl.exported && decl.name == spec.name)
                     })?;
+                    // Unshadowed, directly imported records already have their
+                    // native declaration. Replacing it with a structural copy
+                    // erases the identity of nested records used by trait calls.
+                    if spec.alias.is_none()
+                        && matches!(decl.def, TypeDef::Record(_))
+                        && !self.shadowed_import_types.contains(&spec.name)
+                    {
+                        return None;
+                    }
                     Some((
                         crate::record_resolution::binding(
                             decl,
@@ -1113,6 +1121,7 @@ impl Checker {
                 self.register_type_decl(&decl, span);
             }
         }
+        self.shadowed_import_types.clear();
         for item in &program.items {
             match &item.kind {
                 ItemKind::TypeDecl(decl) => {

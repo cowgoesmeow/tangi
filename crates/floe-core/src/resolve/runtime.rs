@@ -51,20 +51,45 @@ pub(crate) fn import_erased(
         && !decl.specifiers.is_empty()
         && decl.specifiers.iter().all(|spec| {
             if let Some(resolved) = resolved {
-                resolved.type_decls.iter().any(|ty| ty.name == spec.name)
+                !value_names.contains(&crate::desugar::defaults_name(
+                    spec.alias.as_ref().unwrap_or(&spec.name),
+                )) && resolved.type_decls.iter().any(|ty| ty.name == spec.name)
                     && !resolved.function_decls.iter().any(|f| f.name == spec.name)
                     && !resolved.const_names.contains(&spec.name)
                     && !resolved.trait_decls.iter().any(|ty| ty.name == spec.name)
                     && !resolved.record_factories.contains_key(&spec.name)
                     && !resolved.for_blocks.iter().any(|block| {
-                        block.trait_name.is_some()
-                            && crate::codegen::for_block_base_type_name(&block.type_name)
-                                == Some(spec.name.as_str())
+                        crate::codegen::for_block_base_type_name(&block.type_name)
+                            == Some(spec.name.as_str())
                     })
             } else {
                 !value_names.contains(spec.alias.as_ref().unwrap_or(&spec.name))
             }
         })
+}
+
+pub(super) fn classify_edges(
+    program: &Program,
+    imports: &std::collections::HashMap<String, ResolvedImports>,
+    edges: &mut [Edge],
+) {
+    let mut value_names = crate::codegen::collect_value_used_names(program);
+    value_names.extend(crate::desugar::imported_default_uses(program, imports));
+    for edge in edges {
+        edge.erased = program
+            .items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                crate::parser::ast::ItemKind::Import(decl) if decl.source == edge.source => {
+                    Some(import_erased(decl, imports.get(&decl.source), &value_names))
+                }
+                crate::parser::ast::ItemKind::ReExport(decl) if decl.source == edge.source => {
+                    Some(false)
+                }
+                _ => None,
+            })
+            .all(|erased| erased);
+    }
 }
 
 fn compatible(

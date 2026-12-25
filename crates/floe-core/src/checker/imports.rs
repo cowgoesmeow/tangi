@@ -512,7 +512,10 @@ impl Checker {
             self.for_block_overloads
                 .entry(func.name.clone())
                 .or_default()
-                .push((type_name.clone(), fn_type));
+                .push((
+                    super::dispatch::receiver_name(&for_type).into_owned(),
+                    fn_type,
+                ));
 
             // Track required (non-default) parameter count
             let required_params = func.params.iter().filter(|p| p.default.is_none()).count();

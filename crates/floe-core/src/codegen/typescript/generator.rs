@@ -67,6 +67,7 @@ pub(crate) struct TypeContext {
     /// names). An empty field list marks a unit variant.
     pub variant_info: HashMap<String, (String, Vec<String>)>,
     pub type_defs: HashMap<String, TypedTypeDef>,
+    pub record_default_helpers: HashMap<String, Vec<crate::parser::ast::TypedRecordField>>,
     pub local_names: HashSet<String>,
     /// True when the file's own imports bind the name `JSX`. Codegen
     /// writes `type_layout::JSX_TYPE_IMPORT` only when they do not.
@@ -105,6 +106,7 @@ impl TypeContext {
             stdlib: StdlibRegistry::new(),
             variant_info: HashMap::new(),
             type_defs: HashMap::new(),
+            record_default_helpers: HashMap::new(),
             local_names: HashSet::new(),
             imports_jsx: source_imports_jsx(program),
             resolved_imports: resolved_imports.clone(),
@@ -158,7 +160,13 @@ impl TypeContext {
                                     })
                                 })
                             {
-                                let typed = crate::checker::attach_type_decl_shallow(declaration);
+                                let mut declaration = declaration.clone();
+                                declaration.def = crate::desugar::imported_defaults(
+                                    &declaration,
+                                    spec.alias.as_ref().unwrap_or(&spec.name),
+                                    resolved,
+                                );
+                                let typed = crate::checker::attach_type_decl_shallow(&declaration);
                                 ctx.type_defs.insert(
                                     spec.alias.as_ref().unwrap_or(&spec.name).clone(),
                                     typed.def,
@@ -194,12 +202,80 @@ impl TypeContext {
             }
         }
 
+        ctx.register_record_default_helpers(program);
         ctx
+    }
+
+    fn register_record_default_helpers(&mut self, program: &TypedProgram) {
+        for item in &program.items {
+            let ItemKind::TypeDecl(decl) = &item.kind else {
+                continue;
+            };
+            if !decl.exported {
+                continue;
+            }
+            if let Some(fields) =
+                crate::record_resolution::fields_for_emission(&decl.name, |name| {
+                    let def = self.type_defs.get(name)?;
+                    let params = program
+                        .items
+                        .iter()
+                        .find_map(|item| match &item.kind {
+                            ItemKind::TypeDecl(decl) if decl.name == name => {
+                                Some(decl.type_params.clone())
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_default();
+                    Some((params, def.clone()))
+                })
+            {
+                let defaults: Vec<_> = fields
+                    .into_iter()
+                    .filter(|field| {
+                        field.default.as_ref().is_some_and(|value| {
+                            !matches!(value.kind, crate::parser::ast::ExprKind::Unchanged)
+                        })
+                    })
+                    .collect();
+                for field in &defaults {
+                    if let Some(value) = &field.default {
+                        super::super::collect_value_names_from_expr(
+                            value,
+                            &mut self.value_used_names,
+                        );
+                        super::super::collect_constructors_from_expr(
+                            value,
+                            &mut self.constructor_used_names,
+                        );
+                    }
+                }
+                if !defaults.is_empty() {
+                    self.record_default_helpers
+                        .insert(decl.name.clone(), defaults);
+                }
+            }
+        }
     }
 
     fn register_imported_traits(&mut self, resolved: &ResolvedImports) {
         for block in &resolved.for_blocks {
             self.register_for_block_fns(block);
+            if let Some(written) = for_block_base_type_name(&block.type_name) {
+                let identity = resolved.receiver_identity(written);
+                if identity != written {
+                    for function in &block.functions {
+                        if let Some(entry) = self
+                            .for_block_fns
+                            .get(&(written.to_owned(), function.name.clone()))
+                            .cloned()
+                        {
+                            self.for_block_fns
+                                .insert((identity.to_owned(), function.name.clone()), entry);
+                        }
+                    }
+                }
+            }
             if let Some(trait_name) = &block.trait_name
                 && let Some(name) = for_block_base_type_name(&block.type_name)
             {
@@ -273,7 +349,7 @@ impl TypeContext {
     /// Imported declarations may already be flattened; aliases and local
     /// spreads still need following. A visited set bounds malformed cycles.
     pub(super) fn field_has_default(&self, name: &str, field: &str) -> bool {
-        crate::record_resolution::fields(name, |name| {
+        crate::record_resolution::fields_for_emission(name, |name| {
             self.type_defs
                 .get(name)
                 .map(|def| (Vec::new(), def.clone()))

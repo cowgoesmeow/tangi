@@ -448,6 +448,15 @@ impl Checker {
                 {
                     ty = probe_ty;
                 }
+                // A newtype's public name is also its variant constructor.
+                // Re-registering the scoped type alias must not replace that
+                // value with a type-only Named identity.
+                if let Type::Named(owner) = &ty
+                    && let Some(existing @ Type::Union { name, .. }) = self.env.lookup(&decl.name)
+                    && name == owner
+                {
+                    ty = existing.clone();
+                }
                 self.env.define(&decl.name, ty);
             }
         }
@@ -627,6 +636,9 @@ impl Checker {
     /// Second-pass validation of type annotations within type declarations.
     /// The first pass (register_type_decl) skips unknown type errors for forward references.
     pub(crate) fn validate_type_decl_annotations(&mut self, decl: &TypeDecl) {
+        if !self.validate_record_initializers(decl) {
+            return;
+        }
         let previous_type_params = std::mem::take(&mut self.active_type_params);
         for name in &decl.type_params {
             self.active_type_params
@@ -687,5 +699,30 @@ impl Checker {
             }
         }
         self.active_type_params = previous_type_params;
+    }
+
+    fn validate_record_initializers(&mut self, decl: &TypeDecl) -> bool {
+        use crate::record_resolution::InitializerError;
+        let result = crate::record_resolution::validate_default_initializers(&decl.name, |name| {
+            self.env
+                .lookup_type(name)
+                .map(|info| (info.type_params.clone(), info.def.clone()))
+        });
+        match result {
+            Ok(()) => true,
+            Err(InitializerError::Cycle { field, span }) => {
+                self.emit_error(
+                    format!("cyclic default initializer for field `{field}`"),
+                    span,
+                    ErrorCode::TypeMismatch,
+                    "recursive construction must supply this field explicitly",
+                );
+                false
+            }
+            Err(InitializerError::Limit(span)) => {
+                self.report_type_expansion_error(span);
+                false
+            }
+        }
     }
 }

@@ -1,9 +1,62 @@
 //! Record construction shapes, shared by checking and default expansion.
+mod defaults;
+pub(crate) use defaults::{InitializerError, validate_default_initializers};
+
 use std::collections::{HashMap, HashSet};
 
 use crate::parser::ast::{RecordEntry, RecordField, TypeDecl, TypeDef, TypeExpr, TypeExprKind};
 
 const STRUCTURE_BUDGET: usize = 4096;
+
+/// Capture the lexical origin before flattening and re-exporting declarations.
+pub(crate) fn scope_default_initializers(decl: &mut TypeDecl, scope: &std::path::Path) {
+    fn field(field: &mut RecordField, scope: &std::path::Path) {
+        if field.default.is_some() {
+            field.default_scope = Some(scope.to_owned());
+        }
+        ty(&mut field.type_ann, scope);
+    }
+    fn ty(value: &mut TypeExpr, scope: &std::path::Path) {
+        match &mut value.kind {
+            TypeExprKind::Record(fields) => {
+                for value in fields {
+                    field(value, scope);
+                }
+            }
+            TypeExprKind::Intersection(parts)
+            | TypeExprKind::Tuple(parts)
+            | TypeExprKind::Named {
+                type_args: parts, ..
+            } => {
+                for part in parts {
+                    ty(part, scope);
+                }
+            }
+            TypeExprKind::Array(inner) => ty(inner, scope),
+            TypeExprKind::Function {
+                params,
+                return_type,
+            } => {
+                for param in params {
+                    ty(&mut param.type_ann, scope);
+                }
+                ty(return_type, scope);
+            }
+            TypeExprKind::TypeOf(_) | TypeExprKind::StringLiteral(_) => {}
+        }
+    }
+    match &mut decl.def {
+        TypeDef::Record(entries) => {
+            for entry in entries {
+                if let RecordEntry::Field(value) = entry {
+                    field(value, scope);
+                }
+            }
+        }
+        TypeDef::Alias(value) => ty(value, scope),
+        TypeDef::Union(_) | TypeDef::StringLiteralUnion(_) => {}
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct ExpansionLimit;
@@ -385,19 +438,83 @@ fn flatten_intersection<T>(parts: &mut Vec<TypeExpr<T>>) -> Option<Vec<RecordFie
     Some(fields)
 }
 
-pub(crate) fn fields<T: Clone>(
+pub(crate) fn fields<T: Clone + PartialEq>(
     name: &str,
     lookup: impl Fn(&str) -> Option<(Vec<String>, TypeDef<T>)>,
 ) -> Option<Vec<RecordField<T>>> {
     try_fields(name, lookup).ok().flatten()
 }
 
-pub(crate) fn try_fields<T: Clone>(
+/// The checker has already compared initializer contracts. Lowering may have
+/// replaced the same initializer with calls through differently named imports;
+/// coalesce those without reinterpreting their generated spelling.
+pub(crate) fn fields_for_emission<T: Clone + PartialEq>(
     name: &str,
     lookup: impl Fn(&str) -> Option<(Vec<String>, TypeDef<T>)>,
-) -> Result<Option<Vec<RecordField<T>>>, ExpansionLimit> {
+) -> Option<Vec<RecordField<T>>> {
+    resolve_fields(name, lookup, false).ok().flatten()
+}
+
+pub(crate) enum FieldError {
+    Limit,
+    ConflictingDefault(String),
+}
+
+pub(crate) fn try_fields<T: Clone + PartialEq>(
+    name: &str,
+    lookup: impl Fn(&str) -> Option<(Vec<String>, TypeDef<T>)>,
+) -> Result<Option<Vec<RecordField<T>>>, FieldError> {
+    resolve_fields(name, lookup, true)
+}
+
+fn resolve_fields<T: Clone + PartialEq>(
+    name: &str,
+    lookup: impl Fn(&str) -> Option<(Vec<String>, TypeDef<T>)>,
+    validate_defaults: bool,
+) -> Result<Option<Vec<RecordField<T>>>, FieldError> {
     let mut remaining = STRUCTURE_BUDGET;
-    named(name, &[], &lookup, &mut HashSet::new(), &mut remaining)
+    let Some(mut fields) = named(name, &[], &lookup, &mut HashSet::new(), &mut remaining)
+        .map_err(|_| FieldError::Limit)?
+    else {
+        return Ok(None);
+    };
+    // Intersections and diamond inheritance can reach the same initializer
+    // more than once. Reject disagreement before inserting any default.
+    let mut defaults = HashMap::new();
+    let mut duplicates = Vec::new();
+    for (index, field) in fields.iter().enumerate() {
+        let Some(default) = &field.default else {
+            continue;
+        };
+        if let Some((previous, scope)) =
+            defaults.insert(&field.name, (&default.kind, &field.default_scope))
+        {
+            let literal = matches!(
+                default.kind,
+                crate::parser::ast::ExprKind::Number(_)
+                    | crate::parser::ast::ExprKind::String(_)
+                    | crate::parser::ast::ExprKind::Bool(_)
+                    | crate::parser::ast::ExprKind::Unit
+                    | crate::parser::ast::ExprKind::Unchanged
+            );
+            if validate_defaults
+                && (previous != &default.kind || (!literal && scope != &field.default_scope))
+            {
+                return Err(FieldError::ConflictingDefault(field.name.clone()));
+            }
+            duplicates.push(index);
+        }
+    }
+    if !duplicates.is_empty() {
+        let mut duplicates = duplicates.into_iter().peekable();
+        let mut index = 0;
+        fields.retain(|_| {
+            let keep = duplicates.next_if_eq(&index).is_none();
+            index += 1;
+            keep
+        });
+    }
+    Ok(Some(fields))
 }
 
 fn named<T: Clone>(

@@ -237,6 +237,37 @@ for (const value of [first, second, left, right]) if (Object.hasOwn(value, 'opti
 }
 
 #[test]
+fn repeated_intersection_defaults_emit_once_and_conflicts_are_rejected() {
+    let dir = compile_fixture(
+        &[
+            (
+                "types",
+                "export type A = { count: number = 1 }\nexport typealias Both = A & A",
+            ),
+            (
+                "main",
+                r#"import { A, Both } from "./types"
+type B = { count: number = 1 }
+typealias Local = A & B
+export let local = Local {}
+export let imported = Both {}"#,
+            ),
+        ],
+        "import { local, imported } from './main.ts'; if (local.count !== 1 || imported.count !== 1) throw Error('intersection default');",
+    );
+    let errors = PackageCompiler::new(dir.path().to_owned()).in_revision().check_file(
+        &dir.path().join("bad.fl"),
+        "type A = { count: number = 1 }\ntype B = { count: number = 2 }\ntypealias Both = A & B\nlet bad = Both {}",
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|d| d.message.contains("conflicting defaults for field `count`")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn intersections_omit_defaulted_unchanged_but_keep_required_keys() {
     compile_fixture(
         &[(

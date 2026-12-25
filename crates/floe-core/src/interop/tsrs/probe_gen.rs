@@ -37,6 +37,42 @@ pub(super) fn generate_probe(
     plan_probe(program, resolved_imports, ts_imports).source
 }
 
+/// Project the actual consumer bindings into both probe engines.
+pub(super) fn imported_record_aliases(
+    program: &Program,
+    resolved_imports: &HashMap<String, crate::resolve::ResolvedImports>,
+) -> String {
+    let mut source = String::new();
+    let mut names = HashSet::new();
+    for item in &program.items {
+        let ItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        let Some(resolved) = resolved_imports.get(&import.source) else {
+            continue;
+        };
+        for spec in &import.specifiers {
+            let Some(alias) = &spec.alias else { continue };
+            if !names.insert(alias) {
+                continue;
+            }
+            let Some(decl) = resolved.record_bindings.get(&spec.name).or_else(|| {
+                resolved
+                    .type_decls
+                    .iter()
+                    .rev()
+                    .find(|decl| decl.exported && decl.name == spec.name)
+            }) else {
+                continue;
+            };
+            let binding = crate::record_resolution::binding(decl, alias, spec.span);
+            source.push_str(&type_decl_to_ts(&binding));
+            source.push('\n');
+        }
+    }
+    source
+}
+
 /// Information about a const declaration that calls an imported function.
 pub(super) struct ProbeCall {
     /// Index for the probe variable name: `_r0`, `_r1`, etc.
@@ -241,6 +277,8 @@ pub(super) fn plan_probe(
             }
         }
     }
+
+    lines.push(imported_record_aliases(program, resolved_imports));
 
     // Track probe calls and re-exports
     let mut probe_calls: Vec<ProbeCall> = Vec::new();
@@ -1866,8 +1904,22 @@ fn count_chain_depth(expr: &Expr) -> usize {
     }
 }
 
+fn probe_type_name(name: &str) -> std::borrow::Cow<'_, str> {
+    if !name.contains("::") {
+        return name.into();
+    }
+    use std::fmt::Write;
+    let mut encoded = String::with_capacity(14 + name.len() * 2);
+    encoded.push_str("__floe_scoped_");
+    for byte in name.bytes() {
+        write!(&mut encoded, "{byte:02x}").expect("writing to a String");
+    }
+    encoded.into()
+}
+
 /// Convert a Floe TypeDecl to a TypeScript type declaration string.
 pub(super) fn type_decl_to_ts(decl: &TypeDecl) -> String {
+    let name = probe_type_name(&decl.name);
     let type_params = if decl.type_params.is_empty() {
         String::new()
     } else {
@@ -1893,23 +1945,15 @@ pub(super) fn type_decl_to_ts(decl: &TypeDecl) -> String {
                 })
                 .collect();
             if spreads.is_empty() {
-                format!(
-                    "type {}{type_params} = {{\n{}\n}};",
-                    decl.name,
-                    fs.join("\n")
-                )
+                format!("type {}{type_params} = {{\n{}\n}};", name, fs.join("\n"))
             } else {
                 let spread_parts: Vec<String> = spreads.to_vec();
                 if fs.is_empty() {
-                    format!(
-                        "type {}{type_params} = {};",
-                        decl.name,
-                        spread_parts.join(" & ")
-                    )
+                    format!("type {}{type_params} = {};", name, spread_parts.join(" & "))
                 } else {
                     format!(
                         "type {}{type_params} = {} & {{\n{}\n}};",
-                        decl.name,
+                        name,
                         spread_parts.join(" & "),
                         fs.join("\n")
                     )
@@ -1917,7 +1961,7 @@ pub(super) fn type_decl_to_ts(decl: &TypeDecl) -> String {
             }
         }
         TypeDef::Alias(ty) => {
-            format!("type {}{type_params} = {};", decl.name, type_expr_to_ts(ty))
+            format!("type {name}{type_params} = {};", type_expr_to_ts(ty))
         }
         TypeDef::Union(variants) => {
             // Emit as const enum so Filter.All works in the probe
@@ -1925,11 +1969,11 @@ pub(super) fn type_decl_to_ts(decl: &TypeDecl) -> String {
                 .iter()
                 .map(|v| format!("  {} = \"{}\"", v.name, v.name))
                 .collect();
-            format!("const enum {} {{\n{}\n}}", decl.name, members.join(",\n"))
+            format!("const enum {name} {{\n{}\n}}", members.join(",\n"))
         }
         TypeDef::StringLiteralUnion(variants) => {
             let members: Vec<String> = variants.iter().map(|v| format!("\"{v}\"")).collect();
-            format!("type {}{type_params} = {};", decl.name, members.join(" | "))
+            format!("type {name}{type_params} = {};", members.join(" | "))
         }
     }
 }
@@ -1960,6 +2004,7 @@ pub(super) fn type_expr_to_ts(ty: &TypeExpr) -> String {
                 }
                 other => other,
             };
+            let ts_name = probe_type_name(ts_name);
             if type_args.is_empty() {
                 ts_name.to_string()
             } else {

@@ -557,6 +557,22 @@ pub struct ResolvedImports {
 }
 
 impl ResolvedImports {
+    /// Semantic receiver identity, while the written name remains the emitted prefix.
+    pub(crate) fn receiver_identity<'a>(&'a self, written: &'a str) -> &'a str {
+        self.type_decls
+            .iter()
+            .find(|decl| decl.name == written)
+            .and_then(|decl| match &decl.def {
+                TypeDef::Alias(TypeExpr {
+                    kind: TypeExprKind::Named { name, .. },
+                    ..
+                }) => Some(name),
+                _ => None,
+            })
+            .filter(|name| name.contains("::"))
+            .map_or(written, String::as_str)
+    }
+
     pub(crate) fn implementations(&self) -> impl Iterator<Item = &ForBlock> {
         self.for_blocks
             .iter()
@@ -1127,7 +1143,9 @@ fn resolve_from_source<'a>(
     let mut all_type_decls: Vec<TypeDecl> = Vec::new();
     for item in &program.items {
         if let ItemKind::TypeDecl(decl) = &item.kind {
-            all_type_decls.push(decl.clone());
+            let mut declaration = decl.clone();
+            crate::record_resolution::scope_default_initializers(&mut declaration, resolved_path);
+            all_type_decls.push(declaration);
         }
     }
 
@@ -1210,7 +1228,9 @@ fn resolve_from_source<'a>(
                 if let Some(flattened) = flattened_map.get(&decl.name) {
                     imports.type_decls.push(flattened.clone());
                 } else {
-                    imports.type_decls.push(decl.clone());
+                    imports
+                        .type_decls
+                        .push(type_map.get(&decl.name).unwrap_or(decl).clone());
                 }
             }
             ItemKind::Function(decl) if decl.exported => {
@@ -1338,11 +1358,6 @@ fn resolve_imports_inner<'a>(
     overlay: &impl Fn(&Path) -> Option<&'a str>,
 ) -> HashMap<String, ResolvedImports> {
     let mut results = HashMap::new();
-    let value_names = if graph.runtime_enabled {
-        crate::codegen::collect_value_used_names(program)
-    } else {
-        HashSet::new()
-    };
 
     for item in &program.items {
         let source = match &item.kind {
@@ -1351,19 +1366,6 @@ fn resolve_imports_inner<'a>(
             _ => continue,
         };
         if results.contains_key(source) {
-            if let Some(edge) = graph
-                .edges
-                .get_mut(file_path)
-                .and_then(|edges| edges.iter_mut().find(|edge| edge.source == *source))
-            {
-                let erased = match &item.kind {
-                    ItemKind::Import(decl) => {
-                        runtime::import_erased(decl, results.get(source), &value_names)
-                    }
-                    _ => false,
-                };
-                edge.erased &= erased;
-            }
             continue;
         }
         let diagnostic_start = graph.diagnostics.len();
@@ -1378,23 +1380,16 @@ fn resolve_imports_inner<'a>(
         ) {
             results.insert(source.clone(), resolved);
         }
-        if graph.runtime_enabled
-            && let ItemKind::Import(decl) = &item.kind
-        {
-            let erased = runtime::import_erased(decl, results.get(source), &value_names);
-            if let Some(edge) = graph
-                .edges
-                .get_mut(file_path)
-                .and_then(|edges| edges.iter_mut().rev().find(|edge| edge.source == *source))
-            {
-                edge.erased = erased;
-            }
-        }
         // Diagnostic has no filename field: retain the original location in its
         // message, but underline the root import that led to that failure.
         for diagnostic in &mut graph.diagnostics[diagnostic_start..] {
             diagnostic.span = item.span;
         }
+    }
+    if graph.runtime_enabled
+        && let Some(edges) = graph.edges.get_mut(file_path)
+    {
+        runtime::classify_edges(program, &results, edges);
     }
 
     results
