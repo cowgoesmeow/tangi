@@ -434,6 +434,11 @@ impl<'a> TypeScriptGenerator<'a> {
                     out.push(' ');
                 }
             }
+            // A selected unit-valued block still completes the arm. In scoped
+            // matches, falling through here would try subsequent arms.
+            if !matches!(items.last().map(|item| &item.kind), Some(ItemKind::Expr(_))) {
+                out.push_str("return; ");
+            }
         } else {
             out.push_str("return ");
             out.push_str(&self.emit_expr_string(body));
