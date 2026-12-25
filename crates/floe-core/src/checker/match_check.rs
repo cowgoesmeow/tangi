@@ -365,11 +365,21 @@ impl Checker {
         variant_name: &str,
     ) -> Option<Vec<Option<String>>> {
         use crate::parser::ast::TypeDef;
-        let info = self.env.lookup_type(union_name)?;
-        let TypeDef::Union(variants) = &info.def else {
-            return None;
-        };
-        let variant = variants.iter().find(|v| v.name == variant_name)?;
-        Some(variant.fields.iter().map(|f| f.name.clone()).collect())
+        let mut name = union_name;
+        let mut visited = std::collections::HashSet::new();
+        while visited.insert(name) {
+            match &self.env.lookup_type(name)?.def {
+                TypeDef::Union(variants) => {
+                    let variant = variants.iter().find(|v| v.name == variant_name)?;
+                    return Some(variant.fields.iter().map(|f| f.name.clone()).collect());
+                }
+                TypeDef::Alias(super::TypeExpr {
+                    kind: super::TypeExprKind::Named { name: target, .. },
+                    ..
+                }) => name = target,
+                _ => return None,
+            }
+        }
+        None
     }
 }
