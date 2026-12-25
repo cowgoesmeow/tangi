@@ -25,8 +25,15 @@ typealias Input = { label: Option<string>, clear: Settable<string> }
 type Label = { label: Option<string> }
 export let relay(value: Input) -> string = { inspect(value) }
 export let relayNested(values: Array<Label>) -> string = { nested(values) }
-export let readBack() -> Input = { read(true) }
-export let readMissingBack() -> Input = { read(false) }
+export let readBack() -> Input = {
+  let value = read(true)
+  { label: value.label, clear: value.clear }
+}
+export let readMissingBack() = { read(false) }
+export let readRequiredBack() -> Input = {
+  let value = read(false)
+  { label: value.label, clear: value.clear }
+}
 "#;
     fs::write(root.join("main.fl"), source).unwrap();
     let compiled = PackageCompiler::new(root.to_owned())
@@ -35,7 +42,7 @@ export let readMissingBack() -> Input = { read(false) }
     assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
     fs::write(root.join("main.ts"), compiled.code).unwrap();
     fs::write(root.join("consumer.ts"), r#"
-import { relay, relayNested, readBack, readMissingBack } from './main.ts';
+import { relay, relayNested, readBack, readMissingBack, readRequiredBack } from './main.ts';
 function equal(actual: string, expected: string) {
   if (actual !== expected) throw Error(`${actual} !== ${expected}`);
 }
@@ -47,8 +54,10 @@ equal(relay(input), '{}');
 if (!Object.hasOwn(input, 'label') || input.label !== null || !Object.hasOwn(input, 'clear')) throw Error('mutated input');
 const returned = readBack();
 if (returned.label !== undefined || returned.clear !== null) throw Error('inbound optional states');
-const missing = readMissingBack();
-if (!Object.hasOwn(missing, 'label') || !Object.hasOwn(missing, 'clear') || missing.label !== undefined || missing.clear !== undefined) throw Error('missing fields must materialize as absence');
+const missing: { label?: string | null | undefined; clear?: string | null | undefined } = readMissingBack();
+if (Object.hasOwn(missing, 'label') || Object.hasOwn(missing, 'clear') || missing.label !== undefined || missing.clear !== undefined) throw Error('missing optional fields must remain omitted');
+const required: { label: string | null | undefined; clear: string | null | undefined } = readRequiredBack();
+if (!Object.hasOwn(required, 'label') || !Object.hasOwn(required, 'clear') || required.label !== undefined || required.clear !== undefined) throw Error('explicit structural conversion must construct required fields');
 equal(relayNested([{ label: null }, { label: undefined }, { label: 'present' }]), '{}|{}|{"label":"present"}');
 "#).unwrap();
     let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

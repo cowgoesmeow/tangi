@@ -203,7 +203,7 @@ pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
                         } else {
                             convert(&f.ty, &field, outbound)
                         };
-                        if f.optional && outbound {
+                        if f.optional {
                             // Option accepts both absence spellings, whereas Settable
                             // preserves null as Clear on optional nullable properties.
                             let absent = if !nullable {
@@ -262,8 +262,8 @@ mod tests {
             convert(&shape, "value", true),
             r#"
 const missing = bridge({});
-const readonlyContract: { tuple: readonly [{ label: string | null | undefined }] | null | undefined } = bridge({});
-const mutableContract: { tuple: [{ label: string | null | undefined }] | null | undefined } = bridge({ tuple: [{ label: 'mutable' }] });
+const readonlyContract: { tuple?: readonly [{ label: string | null | undefined }] | null | undefined } = bridge({});
+const mutableContract: { tuple?: [{ label: string | null | undefined }] | null | undefined } = bridge({ tuple: [{ label: 'mutable' }] });
 if (readonlyContract.tuple !== undefined || mutableContract.tuple?.[0].label !== 'mutable') throw Error('tuple contracts');
 const wire: { tuple?: [{ label: string | null }] } = outbound({ tuple: [{ label: undefined }] });
 if (!wire.tuple || wire.tuple[0].label !== null) throw Error('outbound tuple');
@@ -271,7 +271,7 @@ wire.tuple[0] = { label: 'writable' };
 if (wire.tuple[0].label !== 'writable') throw Error('mutable outbound tuple');
 if (missing.object !== undefined || missing.array !== undefined || missing.tuple !== undefined) throw Error('missing payload');
 for (const key of ['object', 'array', 'tuple']) {
-  if (!Object.hasOwn(missing, key)) throw Error('missing absence field');
+  if (Object.hasOwn(missing, key)) throw Error('missing optional key must remain omitted');
 }
 const present = bridge({ object: { label: null }, array: [{ label: null }, { label: 'present' }], tuple: [{ label: null }] });
 if (!present.object || !present.array || !present.tuple) throw Error('dropped present payload');

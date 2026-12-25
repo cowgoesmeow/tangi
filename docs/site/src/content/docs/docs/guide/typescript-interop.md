@@ -334,8 +334,11 @@ or `undefined` in a TypeScript consumer) omits a non-nullable optional key.
 A nullable optional property preserves `Clear` as an explicit `null`;
 `Unchanged` omits the key. These rules also apply inside arrays and tuples and
 work with TypeScript's `exactOptionalPropertyTypes` setting.
-On the way into Floe, missing optional properties become present fields containing
-`None` or `Unchanged`, so they can be returned through a structural Floe record contract.
+Missing optional properties remain omitted on the way into Floe too; reading them
+still yields `None` or `Unchanged`. Keep inferred returns optional in TypeScript.
+A required structural Floe record contract needs explicit construction of its
+required fields from the imported value; annotating the return alone does not
+materialize missing keys.
 
 ## Using React hooks
 
