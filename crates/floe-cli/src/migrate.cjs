@@ -97,9 +97,11 @@ for (const declaration of source.statements) {
   }
 }
 const builtinNames = new Set(['Array', 'String', 'Number', 'Boolean', 'Option', 'Result', 'Promise', 'Console', 'JSON', 'Math', 'Settable', 'Some', 'None', 'Ok', 'Err', 'Value', 'Clear', 'Unchanged']);
-function fail(n, message) {
-  const a = source.getLineAndCharacterOfPosition(n.getStart(source));
-  const b = source.getLineAndCharacterOfPosition(n.end);
+function fail(n, message, parseDiagnostic) {
+  const start = parseDiagnostic ? parseDiagnostic.start : n.getStart(source);
+  const end = parseDiagnostic ? start + parseDiagnostic.length : n.end;
+  const a = source.getLineAndCharacterOfPosition(start);
+  const b = source.getLineAndCharacterOfPosition(end);
   let code = 'unsupported-typescript';
   let help = 'Keep this construct in TypeScript behind an explicitly typed adapter, then rerun migration.';
   let surface = n;
@@ -116,11 +118,15 @@ function fail(n, message) {
   // Evidence is the containing declaration, while the range identifies the
   // unsupported node precisely (for example a mapped type inside an alias).
   while (surface.parent && surface.parent !== source) surface = surface.parent;
+  if (parseDiagnostic) {
+    code = 'parse-error';
+    help = 'Fix the TypeScript syntax error before rerunning migration.';
+  }
   const diagnostic = {
     code: `migration/${code}`, file,
     range: { start: { line: a.line + 1, column: a.character + 1 }, end: { line: b.line + 1, column: b.character + 1 } },
     syntax: ts.SyntaxKind[n.kind],
-    evidence: surface.getText(source),
+    evidence: parseDiagnostic ? source.text.slice(start, end) : surface.getText(source),
     message, help,
   };
   const error = Error(message);
@@ -164,8 +170,8 @@ function absenceKinds(n) {
 function containsAwait(n) {
   return ts.isAwaitExpression(n) || !!ts.forEachChild(n, containsAwait);
 }
-function typ(n, nullableInput = false) {
-  if (!n) fail(source, 'Explicit parameter and return types are required');
+function typ(n, nullableInput = false, owner = n) {
+  if (!n) fail(owner, 'Explicit parameter and return types are required');
   absenceKinds(n);
   switch (n.kind) {
     case ts.SyntaxKind.NumberKeyword: return 'number';
@@ -234,7 +240,7 @@ function member(n) {
   if (!ts.isPropertySignature(n) || n.initializer) fail(n, 'Only data property signatures are supported');
   modifiers(n);
   if (n.questionToken && n.type && absenceKinds(n.type).size) fail(n, 'Optional data properties with explicit null or undefined require manual migration to preserve exact optionality');
-  return `${id(n.name)}: ${typ(n.type)}`;
+  return `${id(n.name)}: ${typ(n.type, false, n)}`;
 }
 function mathAccess(n) {
   if (!ts.isPropertyAccessExpression(n) || !ts.isIdentifier(n.expression) || n.expression.text !== 'Math') return false;
@@ -399,25 +405,25 @@ function statement(n) {
         const nullish = absenceKinds(p.type);
         if (nullish.size === 1) nullableParameters.set(checker.getSymbolAtLocation(p.name), nullish.values().next().value);
       }
-      return `${id(p.name)}: ${typ(p.type, true)}`;
+      return `${id(p.name)}: ${typ(p.type, true, p)}`;
     });
     const async = (n.modifiers || []).some(m => m.kind === ts.SyntaxKind.AsyncKeyword);
     if (async && (!n.type || !ts.isTypeReferenceNode(n.type) || n.type.typeName.getText(source) !== 'Promise' || n.type.typeArguments?.length !== 1)) fail(n, 'Async functions require an explicit Promise<T> return');
-    return `${prefix}${async ? 'async ' : ''}let ${id(n.name)}${generics(n)}(${params.join(', ')}) -> ${typ(async ? n.type.typeArguments[0] : n.type)} = {\n${block(n.body)}\n}`;
+    return `${prefix}${async ? 'async ' : ''}let ${id(n.name)}${generics(n)}(${params.join(', ')}) -> ${typ(async ? n.type.typeArguments[0] : n.type, false, n)} = {\n${block(n.body)}\n}`;
   }
   fail(n, 'Unsupported declaration; conversion refused');
 }
 try {
+  if (source.parseDiagnostics.length) {
+    const d = source.parseDiagnostics[0];
+    fail(source, ts.flattenDiagnosticMessageText(d.messageText, '\n'), d);
+  }
   // Diagnose signature-only declarations before dependency scheduling inspects
   // the implementation (which may contain unrelated unsupported expressions).
   for (const declaration of source.statements) {
     if (ts.isFunctionDeclaration(declaration) && !declaration.body) {
       fail(declaration, 'Overload and ambient function declarations require a reviewed TypeScript boundary');
     }
-  }
-  if (source.parseDiagnostics.length) {
-    const d = source.parseDiagnostics[0];
-    fail({ getStart: () => d.start, end: d.start + d.length }, ts.flattenDiagnosticMessageText(d.messageText, '\n'));
   }
   // Named Floe functions emit hoisted JS function declarations. Schedule them
   // for Floe's lexical checker without moving any runtime initializer; their

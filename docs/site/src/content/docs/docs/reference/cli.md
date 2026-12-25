@@ -123,6 +123,9 @@ start/end line and column (end exclusive), syntax kind, actual source declaratio
 reason and manual migration guidance. Text output includes the same evidence and guidance.
 Classes, enums, namespaces, conditional/mapped types and overload/ambient functions have
 specific boundary advice; other unsupported syntax uses `migration/unsupported-typescript`.
+Syntax errors use `migration/parse-error`, preserving TypeScript's message and offending source
+range; they take priority over unsupported declarations. Missing annotation evidence is limited
+to the affected declaration, not the entire module.
 Only the first converter blocker per file is reported; fix it and rerun to discover later blockers.
 Non-converter failures use `migration/validation` with a message and guidance, without inventing
 source ranges or declaration evidence. Declarations (`.d.ts`) are not implementation candidates.

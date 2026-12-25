@@ -21,6 +21,75 @@ fn fixture(text: &str) -> tempfile::TempDir {
 }
 
 #[test]
+fn parse_diagnostics_preserve_message_range_and_precede_overloads() {
+    for prefix in ["", "export function overloaded(value: string): number;\n"] {
+        let source = format!("{prefix}export const x = ;");
+        let root = fixture(&source);
+        let output = cli(root.path(), &["migrate", "input.ts", "--analyze", "--json"]);
+        assert!(!output.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let diagnostic = &report["files"][0]["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "migration/parse-error");
+        assert_eq!(diagnostic["message"], "Expression expected.");
+        assert_eq!(diagnostic["evidence"], ";");
+        let line = if prefix.is_empty() { 1 } else { 2 };
+        assert_eq!(
+            diagnostic["range"],
+            serde_json::json!({
+                "start": { "line": line, "column": 18 },
+                "end": { "line": line, "column": 19 }
+            })
+        );
+        let output = cli(root.path(), &["migrate", "input.ts", "--analyze"]);
+        assert!(!output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("Expression expected."), "{text}");
+        assert!(text.contains(&format!(":{line}:18-{line}:19:")), "{text}");
+        assert!(!text.contains("getText"), "{text}");
+        assert!(
+            !text.contains("migration/overload-or-ambient-function"),
+            "{text}"
+        );
+        assert!(!root.path().join("input.fl").exists());
+    }
+}
+
+#[test]
+fn missing_annotation_diagnostics_do_not_include_unrelated_declarations() {
+    for declaration in [
+        "export function input(value): number { return value; }",
+        "export function input(value: number) { return value; }",
+        "export interface Input { value; }",
+    ] {
+        let source =
+            format!("export const unrelated: string = \"private-unrelated\";\n{declaration}");
+        let root = fixture(&source);
+        let output = cli(root.path(), &["migrate", "input.ts", "--analyze", "--json"]);
+        assert!(!output.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let diagnostic = &report["files"][0]["diagnostics"][0];
+        assert_eq!(
+            diagnostic["message"],
+            "Explicit parameter and return types are required"
+        );
+        assert_eq!(diagnostic["evidence"], declaration);
+        assert_eq!(diagnostic["range"]["start"]["line"], 2);
+        assert_eq!(diagnostic["range"]["end"]["line"], 2);
+        assert!(
+            !String::from_utf8(output.stdout)
+                .unwrap()
+                .contains("private-unrelated")
+        );
+        let output = cli(root.path(), &["migrate", "input.ts", "--analyze"]);
+        assert!(!output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains(declaration), "{text}");
+        assert!(!text.contains("private-unrelated"), "{text}");
+        assert!(!root.path().join("input.fl").exists());
+    }
+}
+
+#[test]
 fn unsupported_declarations_have_actionable_text_and_json_evidence() {
     for (declaration, code, advice) in [
         (
