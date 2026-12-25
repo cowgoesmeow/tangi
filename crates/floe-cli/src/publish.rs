@@ -135,7 +135,8 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
         .and_then(Value::as_object)
         .context("invalid manifest files")?;
     let mut result = BTreeMap::new();
-    let mut inspection = Inspection::default();
+    // Each digest authorizes replacement or pruning. Check all ancestors anew
+    // so a redirected sibling cannot supply the bytes used to prove ownership.
     for (name, value) in entries {
         let path = PathBuf::from(name);
         relative(&path, false)?;
@@ -175,7 +176,7 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
             bail!("invalid manifest fingerprint");
         }
         let target = root.join(&path);
-        inspection.inspect(&target)?;
+        inspect(&target)?;
         match fs::read(&target) {
             Ok(bytes) if fingerprint != self::fingerprint(&bytes) => {
                 bail!("owned output was modified: {}", target.display())
