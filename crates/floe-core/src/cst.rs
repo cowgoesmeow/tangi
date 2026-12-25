@@ -693,8 +693,8 @@ impl<'src> CstParser<'src> {
         let mut i = self.pos;
         while i < self.tokens.len() {
             match &self.tokens[i].kind {
-                TokenKind::LeftParen => depth += 1,
-                TokenKind::RightParen => {
+                TokenKind::LeftParen | TokenKind::LeftBracket | TokenKind::LeftBrace => depth += 1,
+                TokenKind::RightParen | TokenKind::RightBracket | TokenKind::RightBrace => {
                     depth -= 1;
                     if depth == 0 {
                         return false; // no comma found

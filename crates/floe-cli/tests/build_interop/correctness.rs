@@ -5,6 +5,49 @@
 use super::{build_file, fixture, run_checked, success, typecheck};
 use std::fs;
 
+#[path = "../../../floe-core/tests/support/generated_programs.rs"]
+mod generated_programs;
+
+#[test]
+fn correctness_generated_runtime_matches_independent_rust_semantics() {
+    for seed in generated_programs::seeds() {
+        let cases = generated_programs::cases(seed);
+        let mut source = String::from(generated_programs::PRELUDE);
+        let mut calls = Vec::new();
+        let mut expected = Vec::new();
+        for (case, (expression, value)) in cases.iter().enumerate() {
+            source.push_str(&format!(
+                "\nexport let generated{case}() -> number = {{ {expression} }}\n"
+            ));
+            calls.push(format!("actual.generated{case}()"));
+            expected.push(value.to_string());
+        }
+        let dir = fixture(&[("main.fl", &source)]);
+        let outcome = std::panic::catch_unwind(|| {
+            success(build_file(dir.path(), "main.fl"));
+            let driver = format!(
+                "import * as actual from './main';\n\
+                 const values: number[] = [{}];\n\
+                 const expected: number[] = [{}];\n\
+                 values.forEach((value, index) => {{\n\
+                   if (value !== expected[index]) throw new Error(JSON.stringify({{index, value, expected: expected[index]}}));\n\
+                 }});\nconsole.log('matched');",
+                calls.join(","),
+                expected.join(",")
+            );
+            assert_eq!(run_checked(dir.path(), &driver).trim(), "matched");
+        });
+        if let Err(error) = outcome {
+            let retained = dir.keep();
+            eprintln!(
+                "FLOE_ROBUSTNESS_SEED={seed}; retained runtime reproducer: {}",
+                retained.display()
+            );
+            std::panic::resume_unwind(error);
+        }
+    }
+}
+
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {
