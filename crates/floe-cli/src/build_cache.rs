@@ -542,10 +542,18 @@ impl Standalone {
                 // fingerprint. `child/..` can change meaning if a hidden child
                 // becomes a symlink after the initial build.
                 let mut descendant = false;
+                let mut ancestors = parent.ancestors().skip(1);
                 let direct = Path::new(source).components().all(|component| {
                     use std::path::Component;
                     match component {
-                        Component::ParentDir => !descendant,
+                        // Even if the selected file is inside the project, a
+                        // competing sibling along this route may be outside it.
+                        Component::ParentDir => {
+                            !descendant
+                                && ancestors
+                                    .next()
+                                    .is_some_and(|p| self.directories.contains(p))
+                        }
                         Component::Normal(_) => {
                             descendant = true;
                             true
@@ -569,6 +577,7 @@ impl Standalone {
                         .is_ok()
                 };
                 if !direct
+                    || !descendant
                     || !(source.starts_with("./") || source.starts_with("../"))
                     || !(selected(&path.with_extension("fl")) || selected(&path.join("index.fl")))
                 {

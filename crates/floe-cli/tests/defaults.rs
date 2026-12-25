@@ -236,6 +236,29 @@ fn parent_relative_incremental_build_rechecks_shared_dependency_changes() {
     success(root, &args);
 }
 
+#[test]
+fn parent_traversal_rechecks_external_siblings_of_project_index() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("app");
+    put(&root, "package.json", "{}");
+    put(&root, "index.fl", SOURCE);
+    put(
+        &root,
+        "main.fl",
+        "import { value } from \"../app\"\nexport let answer() -> number = { value() }\n",
+    );
+    let args = ["build", ".", "--emit", "js", "--out-dir", "dist"];
+    success(&root, &args);
+    let previous = fs::read(root.join("dist/main.js")).unwrap();
+    put(tmp.path(), "app.ts", "export const value = () => 2;");
+    let warm = run(&root, &args);
+    assert!(!warm.status.success(), "{warm:?}");
+    assert_eq!(fs::read(root.join("dist/main.js")).unwrap(), previous);
+    let fresh = run(&root, &["build", ".", "--emit", "js", "--out-dir", "clean"]);
+    assert!(!fresh.status.success(), "{fresh:?}");
+    assert_eq!(warm.stderr, fresh.stderr);
+}
+
 #[cfg(unix)]
 #[test]
 fn parent_traversal_rechecks_hidden_intermediate_symlink_changes() {
