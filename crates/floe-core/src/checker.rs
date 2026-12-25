@@ -268,7 +268,7 @@ pub struct Checker {
     /// Whether we are in the type registration pass (suppress unknown type errors).
     registering_types: bool,
     /// Pre-resolved imports from other .fl files, keyed by import source string.
-    resolved_imports: HashMap<String, ResolvedImports>,
+    resolved_imports: Arc<HashMap<String, ResolvedImports>>,
     /// Pre-resolved .d.ts exports for npm imports, keyed by specifier (e.g. "react").
     dts_imports: HashMap<String, Vec<DtsExport>>,
     /// Instantiated signatures keyed by the callee expression, never by export name.
@@ -581,7 +581,7 @@ impl Checker {
             untrusted_imports: untrusted_globals,
             npm_imports: HashSet::new(),
             registering_types: false,
-            resolved_imports: HashMap::new(),
+            resolved_imports: Arc::default(),
             dts_imports: HashMap::new(),
             foreign_calls: HashMap::new(),
             foreign_query_failed: false,
@@ -620,7 +620,7 @@ impl Checker {
     /// Create a checker with pre-resolved imports from other .fl files.
     pub fn with_imports(imports: HashMap<String, ResolvedImports>) -> Self {
         Self {
-            resolved_imports: imports,
+            resolved_imports: Arc::new(imports),
             ..Self::new()
         }
     }
@@ -631,7 +631,7 @@ impl Checker {
         dts_imports: HashMap<String, Vec<DtsExport>>,
     ) -> Self {
         Self {
-            resolved_imports: fl_imports,
+            resolved_imports: Arc::new(fl_imports),
             dts_imports,
             ..Self::new()
         }
@@ -669,7 +669,7 @@ impl Checker {
         ambient: Option<crate::interop::ambient::AmbientDeclarations>,
     ) -> Self {
         let mut checker = Self::with_runtime_defaults(ambient.is_none());
-        checker.resolved_imports = fl_imports;
+        checker.resolved_imports = Arc::new(fl_imports);
         checker.dts_imports = dts_imports;
         if let Some(ambient) = ambient {
             checker.register_ambient_types(ambient);
@@ -883,7 +883,10 @@ impl Checker {
 
         // Pre-register traits from resolved imports.
         self.registering_types = true;
-        for resolved in self.resolved_imports.values().cloned().collect::<Vec<_>>() {
+        // Keep immutable imports available to nested checker calls without
+        // copying every exported declaration for each registration pass.
+        let resolved_imports = Arc::clone(&self.resolved_imports);
+        for resolved in resolved_imports.values() {
             for decl in &resolved.trait_decls {
                 self.register_trait_decl(decl);
             }
@@ -967,12 +970,7 @@ impl Checker {
 
         // Register value signatures from resolved imports.
         self.resolving_import_signatures = true;
-        for (source, resolved) in self
-            .resolved_imports
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect::<Vec<_>>()
-        {
+        for (source, resolved) in resolved_imports.iter() {
             // Hydrate each signature against its producer's declarations, not
             // whichever identically named private type another import registered.
             self.registering_types = true;

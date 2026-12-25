@@ -279,6 +279,27 @@ export let wrong() -> Count = { Count(identity("hello")) }"#,
     }
 }
 
+#[test]
+fn repeated_import_aliases_keep_generic_instantiations_independent() {
+    let prefix = r#"
+import { identity as first } from "./identity"
+import { identity as second } from "./identity"
+export let number_value() -> number = { first<number>(1) }
+"#;
+    let valid =
+        format!("{prefix}\nexport let string_value() -> string = {{ second<string>(\"hello\") }}");
+    let diagnostics = check_imported_identity(&valid);
+    assert!(error_messages(&diagnostics).is_empty(), "{diagnostics:?}");
+
+    let invalid =
+        format!("{prefix}\nexport let string_value() -> string = {{ second<string>(1) }}");
+    let diagnostics = check_imported_identity(&invalid);
+    assert!(
+        has_error(&diagnostics, ErrorCode::TypeMismatch),
+        "{diagnostics:?}"
+    );
+}
+
 // ── Rule 1: Basic type checking ─────────────────────────────
 
 #[test]

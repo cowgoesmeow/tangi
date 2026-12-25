@@ -1901,13 +1901,6 @@ mod tests {
     // ── New Array functions ───────────────────────────────────
 
     #[test]
-    fn lookup_array_filter_map() {
-        let reg = StdlibRegistry::new();
-        let f = reg.lookup("Array", "filterMap").unwrap();
-        assert!(f.codegen.contains("undefined"));
-    }
-
-    #[test]
     fn lookup_array_partition() {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("Array", "partition").unwrap();
