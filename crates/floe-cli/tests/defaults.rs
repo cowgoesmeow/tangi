@@ -93,16 +93,35 @@ fn repeated_builds_validate_inputs_and_owned_outputs() {
     assert_ne!(fs::read(&stamp).unwrap(), initial);
     put(root, "src/main.fl", INVALID);
     assert!(!run(root, &args).status.success());
-    put(root, "src/main.fl", &SOURCE.replace('1', "42"));
+    put(root, "src/main.fl", SOURCE);
+    success(root, &args);
+    let source_modified = fs::metadata(root.join("src/main.fl"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    put(root, "src/main.fl", &SOURCE.replace('1', "2"));
+    fs::File::open(root.join("src/main.fl"))
+        .unwrap()
+        .set_modified(source_modified)
+        .unwrap();
     success(root, &args);
     assert!(
         fs::read_to_string(root.join(".floe/src/main.ts"))
             .unwrap()
-            .contains("42")
+            .contains("2")
     );
-    fs::write(&declaration, "user edit").unwrap();
+    let original = fs::read_to_string(&declaration).unwrap();
+    let modified = fs::metadata(&declaration).unwrap().modified().unwrap();
+    let tampered = original.replacen("number", "string", 1);
+    assert_ne!(original, tampered);
+    assert_eq!(original.len(), tampered.len());
+    fs::write(&declaration, &tampered).unwrap();
+    fs::File::open(&declaration)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
     assert!(!run(root, &args).status.success());
-    assert_eq!(fs::read_to_string(declaration).unwrap(), "user edit");
+    assert_eq!(fs::read_to_string(declaration).unwrap(), tampered);
 }
 
 #[test]

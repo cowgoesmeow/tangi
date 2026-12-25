@@ -35,9 +35,20 @@ fn linear(template: &str, count: usize) -> bool {
     }
     let mut rest = template;
     for i in 0..count {
-        let Some((head, tail)) = rest.split_once('$') else {
+        // Named `$` identifiers belong to the template, not its operands.
+        let Some(index) = rest
+            .match_indices('$')
+            .find(|(index, _)| {
+                rest.as_bytes()
+                    .get(index + 1)
+                    .is_some_and(u8::is_ascii_digit)
+            })
+            .map(|(index, _)| index)
+        else {
             return false;
         };
+        let (head, operand) = rest.split_at(index);
+        let tail = &operand[1..];
         if ["=>", "?", "&&", "||"].iter().any(|op| head.contains(op)) {
             return false;
         }
@@ -46,7 +57,11 @@ fn linear(template: &str, count: usize) -> bool {
         };
         rest = next;
     }
-    !rest.contains('$')
+    !rest.match_indices('$').any(|(index, _)| {
+        rest.as_bytes()
+            .get(index + 1)
+            .is_some_and(u8::is_ascii_digit)
+    })
 }
 
 impl TypeScriptGenerator<'_> {

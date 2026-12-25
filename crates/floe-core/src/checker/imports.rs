@@ -51,7 +51,8 @@ impl Checker {
         }
 
         // Look up resolved symbols for this import source
-        let resolved = self.resolved_imports.get(&decl.source).cloned();
+        let imports = Arc::clone(&self.resolved_imports);
+        let resolved = imports.get(&decl.source);
         use crate::interop::ForeignTypeEngine;
         let has_exports = self.dts_imports.contains_key(&decl.source);
 
@@ -115,7 +116,7 @@ impl Checker {
             // Trait imports: plain `import { Display }` now activates
             // every `impl Display for T { ... }` in the import's transitive
             // closure. No separate `import { for Display }` needed.
-            if let Some(ref resolved) = resolved
+            if let Some(resolved) = resolved
                 && let Some(trait_decl) = resolved.trait_decls.iter().find(|t| t.name == spec.name)
             {
                 self.activate_trait_impls(trait_decl, resolved, &decl.source);
@@ -125,7 +126,7 @@ impl Checker {
             // Try to find the actual type from resolved imports
             let ty = if package_missing || (self.foreign_query_failed && resolved.is_none()) {
                 Type::Error
-            } else if let Some(ref resolved) = resolved {
+            } else if let Some(resolved) = resolved {
                 if let Some(ty) = self.lookup_resolved_symbol(&decl.source, &spec.name, resolved) {
                     if let Some(params) = self.imported_fn_type_params.get(&spec.name).cloned() {
                         self.imported_fn_type_params
@@ -259,7 +260,7 @@ impl Checker {
 
         // Auto-import for-blocks when importing a type from the same file
         // (importing a type brings its for-block functions from that file)
-        if let Some(ref resolved) = resolved {
+        if let Some(resolved) = resolved {
             for spec in &decl.specifiers {
                 // Check if this specifier is a type in the resolved module
                 let is_type = resolved
