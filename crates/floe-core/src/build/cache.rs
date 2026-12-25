@@ -176,7 +176,8 @@ impl CacheStore {
         let end = if part == 3 { len } else { start + len / 4 };
         let mut offset = start;
         let mut hash = xxhash_rust::xxh3::Xxh3Default::new();
-        let mut buf = [0; 262144];
+        // Worker and caller stacks may be smaller than one read buffer.
+        let mut buf = vec![0; 256 * 1024];
         while offset < end {
             let size = (end - offset).min(buf.len() as u64) as usize;
             #[cfg(unix)]
