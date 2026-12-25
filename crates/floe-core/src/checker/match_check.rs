@@ -23,6 +23,11 @@ impl Checker {
             arms,
             span,
             &resolve_named,
+            &|owner, variant| {
+                self.lookup_declared_field_names(owner, variant)?
+                    .into_iter()
+                    .collect()
+            },
         );
         for diag in diagnostics {
             self.problems.push(diag);

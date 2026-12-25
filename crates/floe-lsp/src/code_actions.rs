@@ -550,7 +550,20 @@ fn match_type(
                             .map(|variant| {
                                 (
                                     variant.name.clone(),
-                                    vec![Type::Unknown; variant.fields.len()],
+                                    variant
+                                        .fields
+                                        .iter()
+                                        .map(|field| {
+                                            match_type(
+                                                docs,
+                                                uri,
+                                                &floe_core::checker::simple_resolve_type_expr(
+                                                    &field.type_ann,
+                                                ),
+                                                &mut seen.clone(),
+                                            )
+                                        })
+                                        .collect(),
                                 )
                             })
                             .collect(),
@@ -668,11 +681,23 @@ fn match_actions(
             &subject.ty,
             &mut std::collections::HashSet::new(),
         );
+        let resolve_named =
+            |ty: &Type| match_type(docs, uri, ty, &mut std::collections::HashSet::new());
+        let field_names = |owner: &str, variant: &str| {
+            named_variant_fields(
+                docs,
+                uri,
+                owner,
+                variant,
+                &mut std::collections::HashSet::new(),
+            )
+        };
         let missing = floe_core::exhaustiveness::check_match_exhaustiveness(
             &subject_type,
             arms,
             expr.span,
-            &Clone::clone,
+            &resolve_named,
+            &field_names,
         );
         if missing.is_empty() {
             return;
@@ -684,19 +709,17 @@ fn match_actions(
             variants,
         } = &subject_type
         {
+            let missing_variants = floe_core::exhaustiveness::missing_variants(
+                &subject_type,
+                arms,
+                &resolve_named,
+                &field_names,
+            );
             for (name, fields) in variants {
-                if arms.iter().any(|arm| arm.guard.is_none()
-                    && matches!(&arm.pattern.kind, PatternKind::Variant { name: covered, .. } if covered == name))
-                {
+                if !missing_variants.contains(name) {
                     continue;
                 }
-                let pattern = if let Some(names) = named_variant_fields(
-                    docs,
-                    uri,
-                    owner,
-                    name,
-                    &mut std::collections::HashSet::new(),
-                ) {
+                let pattern = if let Some(names) = field_names(owner, name) {
                     format!(
                         "{name} {{ {} }}",
                         names
