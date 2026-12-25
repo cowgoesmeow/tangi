@@ -344,6 +344,36 @@ impl Checker {
         }
     }
 
+    fn utility_key_contains_param(&self, expr: &TypeExpr) -> bool {
+        match &expr.kind {
+            TypeExprKind::Named {
+                name, type_args, ..
+            } => {
+                self.active_type_params.contains_key(name)
+                    || type_args
+                        .iter()
+                        .any(|arg| self.utility_key_contains_param(arg))
+            }
+            TypeExprKind::Intersection(parts) | TypeExprKind::Tuple(parts) => parts
+                .iter()
+                .any(|part| self.utility_key_contains_param(part)),
+            TypeExprKind::Array(inner) => self.utility_key_contains_param(inner),
+            TypeExprKind::Record(fields) => fields
+                .iter()
+                .any(|field| self.utility_key_contains_param(&field.type_ann)),
+            TypeExprKind::Function {
+                params,
+                return_type,
+            } => {
+                params
+                    .iter()
+                    .any(|param| self.utility_key_contains_param(&param.type_ann))
+                    || self.utility_key_contains_param(return_type)
+            }
+            TypeExprKind::StringLiteral(_) | TypeExprKind::TypeOf(_) => false,
+        }
+    }
+
     fn resolve_record_utility(&mut self, name: &str, args: &[TypeExpr], span: Span) -> Type {
         let arity = if matches!(name, "Pick" | "Omit") {
             2
@@ -352,6 +382,21 @@ impl Checker {
         };
         self.check_type_arg_arity(name, arity, args.len(), span);
         let resolved: Vec<_> = args.iter().map(|arg| self.resolve_type(arg)).collect();
+        if arity == 2
+            && let Some(key) = args.get(1)
+            && self.utility_key_contains_param(key)
+            && self.utility_literal_keys(key).is_none()
+        {
+            self.emit_error(
+                format!(
+                    "{name} requires concrete keys; unconstrained generic keys are unsupported"
+                ),
+                key.span,
+                ErrorCode::TypeMismatch,
+                "use literal keys or OneOf of literal keys",
+            );
+            return Type::Error;
+        }
         let Some(target) = resolved.first() else {
             return Type::Error;
         };
@@ -403,7 +448,9 @@ impl Checker {
                 })
                 .map(|(field, ty)| {
                     let ty = match name {
-                        "Partial" if !ty.is_option() => Type::option_of(ty.clone()),
+                        "Partial" if !ty.is_option() && !ty.is_settable() => {
+                            Type::option_of(ty.clone())
+                        }
                         // Boundary types do not distinguish nullable payloads from
                         // optional properties. Never erase a required null value.
                         "Required" => ty.clone(),

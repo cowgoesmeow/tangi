@@ -8,7 +8,7 @@ fn generic_record_utilities_preserve_imported_fields_and_reject_invalid_keys() {
     let declarations = fixture.path().join("crm.d.ts");
     std::fs::write(
         &declarations,
-        "export interface Customer { id: number; name: string; nickname: string | null; }",
+        "export interface Customer { id: number; name: string; nickname: string | null; note?: string | null; }",
     )
     .unwrap();
     let exports = crate::interop::parse_dts_exports(&declarations).unwrap();
@@ -19,6 +19,8 @@ typealias Editable<T> = Partial<Omit<T, "id">>
 export let display(customer: Public) -> string = { customer.name }
 export let update(customer: Editable<CustomerRow>) -> Option<string> = { customer.name }
 export let nickname(customer: Required<CustomerRow>) -> Option<string> = { customer.nickname }
+export let note(customer: Partial<CustomerRow>) -> Settable<string> = { customer.note }
+export let partialNickname(customer: Partial<CustomerRow>) -> Option<string> = { customer.nickname }
 "#;
     let run = |source: &str| {
         let program = Parser::new(source).parse_program().unwrap();
@@ -77,6 +79,24 @@ export let nickname(customer: Required<CustomerRow>) -> Option<string> = { custo
         has_error_containing(&generic_pick, "unconstrained generic"),
         "{generic_pick:?}"
     );
+    for utility in ["Pick", "Omit"] {
+        for key in ["K", "OneOf<\"name\", K>", "Array<K>"] {
+            let generic_keys =
+                format!("{source}\ntypealias Selected<K> = {utility}<CustomerRow, {key}>\n");
+            let diagnostics = run(&generic_keys);
+            assert!(
+                has_error_containing(&diagnostics, "unconstrained generic keys"),
+                "{utility}<{key}>: {diagnostics:?}"
+            );
+        }
+        let generic_source_and_key =
+            format!("{source}\ntypealias Selected<T, K> = {utility}<T, K>\n");
+        let diagnostics = run(&generic_source_and_key);
+        assert!(
+            has_error_containing(&diagnostics, "unconstrained generic keys"),
+            "{diagnostics:?}"
+        );
+    }
     let nullable_return = run(&source.replace(
         "-> Option<string> = { customer.nickname }",
         "-> string = { customer.nickname }",

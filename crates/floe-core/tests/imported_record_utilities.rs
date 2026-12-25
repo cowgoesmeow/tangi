@@ -9,7 +9,7 @@ fn imported_record_utilities_compile_for_strict_typescript_consumers() {
     let root = dir.path();
     fs::write(
         root.join("crm.ts"),
-        "export interface Customer { id: number; name: string; nickname: string | null; }",
+        "export interface Customer { id: number; name: string; nickname: string | null; note?: string | null; }",
     )
     .unwrap();
     let source = r#"
@@ -19,6 +19,8 @@ typealias Public = Pick<Customer, OneOf<"id", "name">>
 export let display(customer: Public) -> string = { customer.name }
 export let update(customer: Editable<Customer>) -> Option<string> = { customer.name }
 export let nickname(customer: Required<Customer>) -> Option<string> = { customer.nickname }
+export let note(customer: Partial<Customer>) -> Settable<string> = { customer.note }
+export let partialNickname(customer: Partial<Customer>) -> Option<string> = { customer.nickname }
 "#;
     fs::write(root.join("main.fl"), source).unwrap();
     let compiled = PackageCompiler::new(root.to_owned())
@@ -29,10 +31,15 @@ export let nickname(customer: Required<Customer>) -> Option<string> = { customer
     fs::write(
         root.join("consumer.ts"),
         r#"
-import { display, update, nickname } from './main';
+import { display, update, nickname, note, partialNickname } from './main';
 const label: string = display({ id: 1, name: 'Ada' });
 const patch: string | null | undefined = update({});
-const absent: string | null | undefined = nickname({ id: 1, name: 'Ada', nickname: null });
+const absent: string | null | undefined = nickname({ id: 1, name: 'Ada', nickname: null, note: null });
+const omittedNote: string | null | undefined = note({});
+const clearNote: string | null | undefined = note({ note: null });
+const presentNote: string | null | undefined = note({ note: 'hello' });
+const omittedNickname: string | null | undefined = partialNickname({});
+const nullNickname: string | null | undefined = partialNickname({ nickname: null });
 // @ts-expect-error Pick must retain the selected property's type.
 display({ id: 1, name: 42 });
 // @ts-expect-error Omit must remove the identifier from patch inputs.

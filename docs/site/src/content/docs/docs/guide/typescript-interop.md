@@ -267,8 +267,12 @@ allows absent keys, as TypeScript does. `Partial` makes fields optional and
 `Readonly` preserves readable field types. Because imported boundary types do not
 distinguish nullable payloads from optional properties, Floe conservatively retains
 `Option` fields under `Required`; it never assumes a required nullable field is present.
+`Partial` preserves existing `Option` and `Settable` fields, including nullable
+optional properties; it does not nest absence wrappers.
 `Pick<T, ...>` with an unconstrained generic source is rejected: apply `Pick` to a
-concrete imported record instead. Literal `OneOf` keys are checked individually.
+concrete imported record instead. Both `Pick` and `Omit` reject unconstrained
+generic keys, including parameters nested inside `OneOf`; supply concrete literal
+keys instead. Literal `OneOf` keys are checked individually.
 Opaque declarations still require TypeScript to evaluate their utilities.
 
 ### Intersections
