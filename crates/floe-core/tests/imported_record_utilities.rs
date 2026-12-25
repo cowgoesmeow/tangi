@@ -16,6 +16,7 @@ fn imported_record_utilities_compile_for_strict_typescript_consumers() {
 import { Customer } from "./crm"
 typealias Editable<T> = Partial<Omit<T, "id">>
 typealias Public = Pick<Customer, OneOf<"id", "name">>
+export typealias Selected<K> = Pick<Customer, Extract<K, "name">>
 export let display(customer: Public) -> string = { customer.name }
 export let update(customer: Editable<Customer>) -> Option<string> = { customer.name }
 export let nickname(customer: Required<Customer>) -> Option<string> = { customer.nickname }
@@ -32,6 +33,10 @@ export let partialNickname(customer: Partial<Customer>) -> Option<string> = { cu
         root.join("consumer.ts"),
         r#"
 import { display, update, nickname, note, partialNickname } from './main';
+import type { Selected } from './main';
+const selected: Selected<'name' | 'id'> = { name: 'Ada' };
+// @ts-expect-error Extract excludes id from the selected keys.
+const extra: Selected<'name' | 'id'> = { name: 'Ada', id: 1 };
 const label: string = display({ id: 1, name: 'Ada' });
 const patch: string | null | undefined = update({});
 const absent: string | null | undefined = nickname({ id: 1, name: 'Ada', nickname: null, note: null });

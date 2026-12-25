@@ -344,33 +344,30 @@ impl Checker {
         }
     }
 
-    fn utility_key_contains_param(&self, expr: &TypeExpr) -> bool {
+    fn unconstrained_utility_key(&self, expr: &TypeExpr) -> bool {
         match &expr.kind {
             TypeExprKind::Named {
                 name, type_args, ..
-            } => {
-                self.active_type_params.contains_key(name)
-                    || type_args
-                        .iter()
-                        .any(|arg| self.utility_key_contains_param(arg))
-            }
-            TypeExprKind::Intersection(parts) | TypeExprKind::Tuple(parts) => parts
-                .iter()
-                .any(|part| self.utility_key_contains_param(part)),
-            TypeExprKind::Array(inner) => self.utility_key_contains_param(inner),
-            TypeExprKind::Record(fields) => fields
-                .iter()
-                .any(|field| self.utility_key_contains_param(&field.type_ann)),
-            TypeExprKind::Function {
-                params,
-                return_type,
-            } => {
-                params
+            } => match name.as_str() {
+                "OneOf" => type_args
                     .iter()
-                    .any(|param| self.utility_key_contains_param(&param.type_ann))
-                    || self.utility_key_contains_param(return_type)
-            }
-            TypeExprKind::StringLiteral(_) | TypeExprKind::TypeOf(_) => false,
+                    .any(|arg| self.unconstrained_utility_key(arg)),
+                "Array" => true,
+                // A named type may itself constrain its parameters (e.g. Extract).
+                // Leave these expressions to TypeScript rather than rejecting K
+                // just because it occurs somewhere inside a type argument.
+                _ => {
+                    self.active_type_params.contains_key(name)
+                        && self.utility_literal_keys(expr).is_none()
+                }
+            },
+            TypeExprKind::Tuple(_)
+            | TypeExprKind::Array(_)
+            | TypeExprKind::Record(_)
+            | TypeExprKind::Function { .. } => true,
+            TypeExprKind::StringLiteral(_)
+            | TypeExprKind::TypeOf(_)
+            | TypeExprKind::Intersection(_) => false,
         }
     }
 
@@ -384,8 +381,7 @@ impl Checker {
         let resolved: Vec<_> = args.iter().map(|arg| self.resolve_type(arg)).collect();
         if arity == 2
             && let Some(key) = args.get(1)
-            && self.utility_key_contains_param(key)
-            && self.utility_literal_keys(key).is_none()
+            && self.unconstrained_utility_key(key)
         {
             self.emit_error(
                 format!(
