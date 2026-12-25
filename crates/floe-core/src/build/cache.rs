@@ -95,22 +95,106 @@ impl CacheStore {
         *COMPILER
     }
 
-    /// Hash every byte without allocating a buffer proportional to file size.
+    /// Hash every byte with bounded memory. Large executables use four fixed
+    /// content partitions, so independent hash work can overlap without mapping
+    /// the executable or trusting its timestamps. Partitioning never depends on
+    /// the host's CPU count: the same bytes must always have the same identity.
     fn file_fingerprint(path: &Path) -> std::io::Result<u64> {
-        use std::io::Read;
-        use xxhash_rust::xxh3::Xxh3;
+        let file = std::fs::File::open(path)?;
+        let len = file.metadata()?.len();
+        if len < 16 * 1024 * 1024 {
+            return Self::reader_fingerprint(file);
+        }
+        let file = std::sync::Mutex::new(file);
+        let parts = std::thread::scope(|scope| -> std::io::Result<_> {
+            let workers = [1, 2, 3].map(|part| {
+                let file = &file;
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || Self::partition_fingerprint(file, len, part))
+            });
+            let first = Self::partition_fingerprint(&file, len, 0);
+            // Join every successfully started worker even if another read or
+            // spawn failed. No partial fingerprint may escape on any error.
+            let [second, third, fourth] = workers.map(|worker| {
+                worker?
+                    .join()
+                    .map_err(|_| std::io::Error::other("executable fingerprint worker panicked"))?
+            });
+            Ok([first?, second?, third?, fourth?])
+        })?;
+        // A short partition is an error, and growth must not be silently omitted.
+        // Metadata only bounds the work; it never substitutes for content reads.
+        if file
+            .into_inner()
+            .map_err(|_| std::io::Error::other("executable fingerprint reader poisoned"))?
+            .metadata()?
+            .len()
+            != len
+        {
+            return Err(std::io::Error::other(
+                "executable changed while fingerprinting",
+            ));
+        }
+        let mut hash = xxhash_rust::xxh3::Xxh3Default::new();
+        hash.update(&len.to_le_bytes());
+        for part in parts {
+            hash.update(&part.to_le_bytes());
+        }
+        Ok(hash.digest())
+    }
 
-        let mut file = std::fs::File::open(path)?;
-        let mut hash = Xxh3::new();
+    fn reader_fingerprint(mut reader: impl std::io::Read) -> std::io::Result<u64> {
+        let mut hash = xxhash_rust::xxh3::Xxh3Default::new();
         let mut buf = [0; 65536];
         loop {
-            match file.read(&mut buf) {
+            match reader.read(&mut buf) {
                 Ok(0) => return Ok(hash.digest()),
                 Ok(size) => hash.update(&buf[..size]),
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(error) => return Err(error),
             }
         }
+    }
+
+    fn partition_fingerprint(
+        file: &std::sync::Mutex<std::fs::File>,
+        len: u64,
+        part: u64,
+    ) -> std::io::Result<u64> {
+        #[cfg(not(unix))]
+        use std::io::{Read, Seek, SeekFrom};
+        #[cfg(unix)]
+        use std::os::unix::fs::FileExt;
+
+        #[cfg(unix)]
+        let reader = file
+            .lock()
+            .map_err(|_| std::io::Error::other("executable fingerprint reader poisoned"))?
+            .try_clone()?;
+
+        let start = (len / 4) * part;
+        let end = if part == 3 { len } else { start + len / 4 };
+        let mut offset = start;
+        let mut hash = xxhash_rust::xxh3::Xxh3Default::new();
+        let mut buf = [0; 262144];
+        while offset < end {
+            let size = (end - offset).min(buf.len() as u64) as usize;
+            #[cfg(unix)]
+            reader.read_exact_at(&mut buf[..size], offset)?;
+            #[cfg(not(unix))]
+            {
+                // Cloned file handles share a cursor. Seek and read under one
+                // lock, then release it before the expensive hashing work.
+                let mut file = file
+                    .lock()
+                    .map_err(|_| std::io::Error::other("executable fingerprint reader poisoned"))?;
+                file.seek(SeekFrom::Start(offset))?;
+                file.read_exact(&mut buf[..size])?;
+            }
+            hash.update(&buf[..size]);
+            offset += size as u64;
+        }
+        Ok(hash.digest())
     }
 
     /// Content identity shared by the interface and emission caches.
@@ -515,5 +599,109 @@ mod tests {
                 assert_eq!(changed, ModuleInterface::fingerprint(&bytes));
             }
         }
+    }
+
+    #[test]
+    fn executable_partitions_invalidate_same_length_changes_and_fail_closed() {
+        use std::io::{Seek, SeekFrom, Write};
+
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("compiler");
+        let len = 16 * 1024 * 1024 + 7;
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.set_len(len).unwrap();
+        let original = CacheStore::file_fingerprint(&path).unwrap();
+        let store = CacheStore {
+            cache_dir: tmp.path().join("cache"),
+            context: OnceLock::from(Some(original)),
+            project_root: None,
+        };
+        let source = "let answer = 42";
+        store
+            .write(
+                Path::new("answer.fl"),
+                &iface(source, HashMap::new(), false),
+            )
+            .unwrap();
+        for offset in [0, len / 4 - 1, len / 4, len / 2, 3 * (len / 4), len - 1] {
+            file.seek(SeekFrom::Start(offset)).unwrap();
+            file.write_all(&[1]).unwrap();
+            let changed = CacheStore::file_fingerprint(&path).unwrap();
+            assert_ne!(original, changed, "missed byte {offset}");
+            let changed_store = CacheStore {
+                cache_dir: store.cache_dir.clone(),
+                context: OnceLock::from(Some(changed)),
+                project_root: None,
+            };
+            assert!(!changed_store.check(Path::new("answer.fl"), source));
+            assert!(changed_store.read(Path::new("answer.fl")).is_none());
+            file.seek(SeekFrom::Start(offset)).unwrap();
+            file.write_all(&[0]).unwrap();
+        }
+        assert_eq!(original, CacheStore::file_fingerprint(&path).unwrap());
+        file.set_len(len + 1).unwrap();
+        assert_ne!(original, CacheStore::file_fingerprint(&path).unwrap());
+        // A partition shortened after its length was obtained must fail, not
+        // hash a prefix and silently accept it as a complete executable.
+        file.set_len(len / 2).unwrap();
+        let file = std::sync::Mutex::new(std::fs::File::open(&path).unwrap());
+        assert_eq!(
+            CacheStore::partition_fingerprint(&file, len, 3)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::UnexpectedEof
+        );
+        assert!(CacheStore::file_fingerprint(tmp.path()).is_err());
+        assert!(CacheStore::file_fingerprint(&tmp.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn fingerprint_retries_interrupted_reads_but_rejects_partial_failures() {
+        struct Reader {
+            interrupted: bool,
+            failed: bool,
+        }
+        impl std::io::Read for Reader {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if !self.interrupted {
+                    self.interrupted = true;
+                    return Err(std::io::ErrorKind::Interrupted.into());
+                }
+                if !self.failed {
+                    self.failed = true;
+                    buf[..3].copy_from_slice(b"abc");
+                    return Ok(3);
+                }
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            }
+        }
+        assert_eq!(
+            CacheStore::reader_fingerprint(Reader {
+                interrupted: false,
+                failed: false,
+            })
+            .unwrap_err()
+            .kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+    }
+
+    #[test]
+    #[ignore = "targeted full-content executable fingerprint cost measurement"]
+    fn executable_fingerprint_profile() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let path = std::env::current_exe().unwrap();
+        let start = Instant::now();
+        black_box(CacheStore::reader_fingerprint(std::fs::File::open(&path).unwrap()).unwrap());
+        let sequential = start.elapsed();
+        let start = Instant::now();
+        black_box(CacheStore::file_fingerprint(&path).unwrap());
+        let parallel = start.elapsed();
+        eprintln!(
+            "full executable fingerprint ({} bytes): sequential={sequential:?}, parallel={parallel:?}",
+            std::fs::metadata(path).unwrap().len()
+        );
     }
 }
