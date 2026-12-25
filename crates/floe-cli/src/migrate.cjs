@@ -100,7 +100,32 @@ const builtinNames = new Set(['Array', 'String', 'Number', 'Boolean', 'Option', 
 function fail(n, message) {
   const a = source.getLineAndCharacterOfPosition(n.getStart(source));
   const b = source.getLineAndCharacterOfPosition(n.end);
-  throw Error(`${file}:${a.line + 1}:${a.character + 1}-${b.line + 1}:${b.character + 1}: ${message}`);
+  let code = 'unsupported-typescript';
+  let help = 'Keep this construct in TypeScript behind an explicitly typed adapter, then rerun migration.';
+  let surface = n;
+  for (let node = n; node && node !== source; node = node.parent) {
+    let advice;
+    if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) advice = ['class', 'Keep construction, inheritance and instance behavior in TypeScript; expose structural data and functions to Floe.'];
+    else if (ts.isEnumDeclaration(node)) advice = ['enum', 'Keep the enum runtime object in TypeScript; expose reviewed string tags or constants without changing numeric values or reverse mappings.'];
+    else if (ts.isModuleDeclaration(node)) advice = ['namespace', 'Keep namespace merging and augmentations in TypeScript; expose an explicit module adapter.'];
+    else if (ts.isConditionalTypeNode(node)) advice = ['conditional-type', 'Keep conditional type computation in TypeScript and import the named type through a reviewed boundary.'];
+    else if (ts.isMappedTypeNode(node)) advice = ['mapped-type', 'Keep mapped type computation in TypeScript and import the named type through a reviewed boundary.'];
+    else if (ts.isFunctionDeclaration(node) && !node.body) advice = ['overload-or-ambient-function', 'Keep overloads or ambient declarations in TypeScript; expose a single explicitly typed wrapper with an implementation.'];
+    if (advice) { [code, help] = advice; surface = node; break; }
+  }
+  // Evidence is the containing declaration, while the range identifies the
+  // unsupported node precisely (for example a mapped type inside an alias).
+  while (surface.parent && surface.parent !== source) surface = surface.parent;
+  const diagnostic = {
+    code: `migration/${code}`, file,
+    range: { start: { line: a.line + 1, column: a.character + 1 }, end: { line: b.line + 1, column: b.character + 1 } },
+    syntax: ts.SyntaxKind[n.kind],
+    evidence: surface.getText(source),
+    message, help,
+  };
+  const error = Error(message);
+  error.diagnostic = diagnostic;
+  throw error;
 }
 function id(n) {
   if (!n || !ts.isIdentifier(n) || ['undefined','None','Some','Ok','Err','await','match','typealias','use'].includes(n.text)) fail(n || source, 'Unsupported or reserved identifier');
@@ -383,6 +408,13 @@ function statement(n) {
   fail(n, 'Unsupported declaration; conversion refused');
 }
 try {
+  // Diagnose signature-only declarations before dependency scheduling inspects
+  // the implementation (which may contain unrelated unsupported expressions).
+  for (const declaration of source.statements) {
+    if (ts.isFunctionDeclaration(declaration) && !declaration.body) {
+      fail(declaration, 'Overload and ambient function declarations require a reviewed TypeScript boundary');
+    }
+  }
   if (source.parseDiagnostics.length) {
     const d = source.parseDiagnostics[0];
     fail({ getStart: () => d.start, end: d.start + d.length }, ts.flattenDiagnosticMessageText(d.messageText, '\n'));
@@ -475,4 +507,4 @@ try {
   }
   for (const n of source.statements) if (ts.isFunctionDeclaration(n)) emitFunction(n);
   process.stdout.write(output.join('\n\n') + '\n');
-} catch (e) { console.error(e.message); process.exitCode = 1; }
+} catch (e) { console.error(e.diagnostic ? JSON.stringify(e.diagnostic) : e.message); process.exitCode = 1; }

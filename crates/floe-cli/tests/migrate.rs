@@ -21,6 +21,99 @@ fn fixture(text: &str) -> tempfile::TempDir {
 }
 
 #[test]
+fn unsupported_declarations_have_actionable_text_and_json_evidence() {
+    for (declaration, code, advice) in [
+        (
+            "export class Client { constructor(readonly url: string) {} }",
+            "class",
+            "instance behavior",
+        ),
+        (
+            "export enum Status { Pending = 2, Done = 4 }",
+            "enum",
+            "reverse mappings",
+        ),
+        (
+            "export namespace SDK { export interface Config { url: string } }",
+            "namespace",
+            "merging",
+        ),
+        (
+            "export type Payload<T> = T extends Promise<infer U> ? U : T;",
+            "conditional-type",
+            "conditional type",
+        ),
+        (
+            "export type Flags<T> = { readonly [K in keyof T]?: boolean };",
+            "mapped-type",
+            "mapped type",
+        ),
+        (
+            "export function parse(value: string): number;\nexport function parse(value: string | number): number { return Number(value); }",
+            "overload-or-ambient-function",
+            "wrapper",
+        ),
+    ] {
+        let root = fixture(declaration);
+        let dir = root.path();
+        let output = cli(dir, &["migrate", "input.ts", "--analyze", "--json"]);
+        assert!(!output.status.success(), "{declaration}");
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["schemaVersion"], 1);
+        assert_eq!(report["ready"], 0);
+        let diagnostic = &report["files"][0]["diagnostics"][0];
+        assert_eq!(diagnostic["code"], format!("migration/{code}"));
+        assert!(
+            diagnostic["help"].as_str().unwrap().contains(advice),
+            "{diagnostic}"
+        );
+        assert_eq!(
+            diagnostic["evidence"].as_str().unwrap(),
+            declaration.split('\n').next().unwrap()
+        );
+        assert_eq!(diagnostic["range"]["start"]["line"], 1);
+        assert!(diagnostic["range"]["end"]["column"].as_u64().unwrap() > 1);
+        assert!(diagnostic["file"].as_str().unwrap().ends_with("input.ts"));
+        let text = cli(dir, &["migrate", "input.ts", "--analyze"]);
+        assert!(!text.status.success());
+        let text = String::from_utf8(text.stdout).unwrap();
+        assert!(text.contains(&format!("[migration/{code}]")), "{text}");
+        assert!(text.contains(advice), "{text}");
+        assert!(
+            text.contains(diagnostic["evidence"].as_str().unwrap()),
+            "{text}"
+        );
+        assert!(!dir.join("input.fl").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("input.ts")).unwrap(),
+            declaration
+        );
+    }
+}
+
+#[test]
+fn json_analysis_reports_ready_files_and_validation_failures_without_writes() {
+    let root = fixture("export function identity(value: number): number { return value; }");
+    let dir = root.path();
+    std::fs::write(dir.join("blocked.ts"), "export const blocked: number = 1;").unwrap();
+    std::fs::write(dir.join("blocked.fl"), "user-owned").unwrap();
+    let output = cli(dir, &["migrate", ".", "--analyze", "--json"]);
+    assert!(!output.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["ready"], 1);
+    assert_eq!(report["total"], 2);
+    let files = report["files"].as_array().unwrap();
+    assert_eq!(files[0]["diagnostics"][0]["code"], "migration/validation");
+    assert_eq!(files[1]["ready"], true);
+    assert!(!dir.join("input.fl").exists());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("blocked.fl")).unwrap(),
+        "user-owned"
+    );
+    assert!(!cli(dir, &["migrate", ".", "--json"]).status.success());
+}
+
+#[test]
 fn directory_analysis_uses_typescript_resolution_for_ordering_and_cycles() {
     for declaration in [
         "import { value } from './z.service';",
