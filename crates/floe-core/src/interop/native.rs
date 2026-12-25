@@ -217,6 +217,7 @@ pub struct Project {
     dependencies: Vec<PathBuf>,
     source_shape: Option<u64>,
     source_updates: serde_json::Map<String, Value>,
+    source_updates_pending: bool,
     pub(crate) environment: Option<Environment>,
     ambient: Option<Revision>,
 }
@@ -291,6 +292,7 @@ impl Project {
             if files != self.source_updates {
                 self.ambient = None;
                 self.source_updates = files;
+                self.source_updates_pending = true;
             }
         } else {
             *self = match &self.environment {
@@ -354,6 +356,7 @@ impl Project {
             environment: None,
             source_shape: None,
             source_updates: serde_json::Map::new(),
+            source_updates_pending: false,
             ambient: None,
         }
     }
@@ -418,7 +421,8 @@ impl Project {
         self.snapshot_in_revision(file, source)
     }
 
-    fn snapshot_in_revision<'p>(
+    /// Query the revision already selected by acquisition or import analysis.
+    pub(super) fn snapshot_in_revision<'p>(
         &'p mut self,
         file: &'p Path,
         source: &'p str,
@@ -560,6 +564,7 @@ impl Project {
             }
         };
         self.current = Some(revision);
+        self.source_updates_pending = false;
         let current = self.current.as_ref().unwrap();
         Ok(Snapshot {
             session: &self.session,

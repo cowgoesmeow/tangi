@@ -30,7 +30,7 @@ impl Project {
         }
         if self.environment.is_none() && !queried {
             let file = self.root.join(".floe-globals.ts");
-            if self.current.as_ref().is_none_or(|r| r.file != file) {
+            if self.source_updates_pending || self.current.as_ref().is_none_or(|r| r.file != file) {
                 self.snapshot_in_revision(&file, "export {};")?;
             }
         }
