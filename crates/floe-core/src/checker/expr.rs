@@ -2222,11 +2222,16 @@ impl Checker {
         self.unused.used_names.insert(type_name.to_string());
 
         let mut type_info = self.env.lookup_type(type_name).cloned();
-        if matches!(type_info.as_ref().map(|info| &info.def), Some(TypeDef::Alias(_)))
-            && let Some(fields) = crate::record_resolution::fields(type_name, |name| {
+        if matches!(type_info.as_ref().map(|info| &info.def), Some(TypeDef::Alias(_))) {
+            let fields = match crate::record_resolution::try_fields(type_name, |name| {
                 self.env.lookup_type(name).filter(|info| !info.opaque).map(|info| (info.type_params.clone(), info.def.clone()))
-            }) && let Some(info) = &mut type_info {
-            info.def = TypeDef::Record(fields.into_iter().map(|field| super::RecordEntry::Field(Box::new(field))).collect());
+            }) {
+                Ok(fields) => fields,
+                Err(_) => return self.report_type_expansion_error(span),
+            };
+            if let Some(fields) = fields && let Some(info) = &mut type_info {
+                info.def = TypeDef::Record(fields.into_iter().map(|field| super::RecordEntry::Field(Box::new(field))).collect());
+            }
         }
         let is_record = matches!(type_info.as_ref().map(|i| &i.def), Some(TypeDef::Record(_)));
 
@@ -2788,7 +2793,7 @@ impl Checker {
             if let Some(owner) = self.expr_types.resolution().named_type(name) {
                 Constructor::Record {
                     owner,
-                    factory: self.expr_types.resolution().factories.contains(name),
+                    factory: self.expr_types.resolution().factory_names.get(name).cloned(),
                 }
             } else if spread.is_some() || args.iter().any(|a| matches!(a, Arg::Named { .. })) {
                 // Recovery for an unresolved record, not a positional JS constructor.

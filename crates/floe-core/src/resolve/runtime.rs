@@ -55,6 +55,7 @@ pub(crate) fn import_erased(
                     && !resolved.function_decls.iter().any(|f| f.name == spec.name)
                     && !resolved.const_names.contains(&spec.name)
                     && !resolved.trait_decls.iter().any(|ty| ty.name == spec.name)
+                    && !resolved.record_factories.contains_key(&spec.name)
                     && !resolved.for_blocks.iter().any(|block| {
                         block.trait_name.is_some()
                             && crate::codegen::for_block_base_type_name(&block.type_name)

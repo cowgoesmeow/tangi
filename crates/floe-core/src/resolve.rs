@@ -524,6 +524,12 @@ pub struct ResolvedImports {
     pub origins: HashMap<String, (PathBuf, crate::lexer::span::Span)>,
     /// Exported type declarations: name -> TypeDecl
     pub type_decls: Vec<TypeDecl>,
+    /// Producer-captured construction contracts, immune to consumer name collisions.
+    #[serde(default)]
+    pub record_bindings: HashMap<String, TypeDecl>,
+    /// Exported record binding -> exported runtime factory in this module.
+    #[serde(default)]
+    pub record_factories: HashMap<String, String>,
     /// Exported function declarations: name -> FunctionDecl
     pub function_decls: Vec<FunctionDecl>,
     #[serde(default)]
@@ -944,6 +950,27 @@ fn resolve_from_source<'a>(
         cache,
         overlay,
     );
+    let mut factories = HashMap::new();
+    for item in &program.items {
+        match &item.kind {
+            ItemKind::ForBlock(block) if block.trait_name.is_some() => {
+                if let Some(name) = block.type_name.base_name() {
+                    factories.insert(name.clone(), format!("{name}__make"));
+                }
+            }
+            ItemKind::Import(import) => {
+                if let Some(module) = transitive.get(&import.source) {
+                    for spec in &import.specifiers {
+                        if module.record_factories.contains_key(&spec.name) {
+                            let local = spec.alias.as_ref().unwrap_or(&spec.name);
+                            factories.insert(local.clone(), format!("{local}__make"));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 
     // Only explicit re-exports forward callable bindings. Ordinary dependencies
     // contribute signature types, but a bare importer cannot import their functions.
@@ -956,8 +983,12 @@ fn resolve_from_source<'a>(
         };
         for spec in &decl.specifiers {
             let name = spec.alias.as_ref().unwrap_or(&spec.name);
-            if let Some(declaration) = module.type_decls.iter().rev().find(|ty| ty.exported && ty.name == spec.name) {
+            if let Some(declaration) = module.record_bindings.get(&spec.name).or_else(|| module.type_decls.iter().rev().find(|ty| ty.exported && ty.name == spec.name)) {
                 let exported = crate::record_resolution::binding(declaration, name, item.span);
+                imports.record_bindings.insert(name.clone(), exported.clone());
+                if module.record_factories.contains_key(&spec.name) {
+                    imports.record_factories.insert(name.clone(), format!("{name}__make"));
+                }
                 if let Some(origin) = module.origins.get(&spec.name) {
                     imports.origins.insert(name.clone(), origin.clone());
                 }
@@ -1002,9 +1033,10 @@ fn resolve_from_source<'a>(
                 };
                 for spec in &decl.specifiers {
                     if let Some(alias) = &spec.alias
-                        && let Some(declaration) = module.type_decls.iter().rev().find(|ty| ty.exported && ty.name == spec.name)
+                        && let Some(declaration) = module.record_bindings.get(&spec.name).or_else(|| module.type_decls.iter().rev().find(|ty| ty.exported && ty.name == spec.name))
                     {
                         let mut renamed = crate::record_resolution::binding(declaration, alias, spec.span);
+                        native_names.insert(alias);
                         renamed.exported = false;
                         imports.type_decls.push(renamed);
                         if let Some((origin, _)) = module.origins.get(&spec.name) {
@@ -1256,6 +1288,21 @@ fn resolve_from_source<'a>(
                 foreign_type_names: imports.foreign_type_names.clone(),
             },
         );
+    }
+    for declaration in all_type_decls.iter().filter(|decl| decl.exported) {
+        if crate::record_resolution::factory(&declaration.name, |name| type_map.get(name).map(|decl| decl.def.clone()), &factories).is_some() {
+            imports.record_factories.insert(declaration.name.clone(), format!("{}__make", declaration.name));
+        }
+        if let Some(fields) = crate::record_resolution::fields(&declaration.name, |name| {
+            type_map.get(name).map(|decl| (decl.type_params.clone(), decl.def.clone()))
+        }) {
+            let mut captured = declaration.clone();
+            captured.def = match &declaration.def {
+                TypeDef::Alias(target) => TypeDef::Alias(TypeExpr { kind: TypeExprKind::Record(fields), span: target.span }),
+                _ => TypeDef::Record(fields.into_iter().map(|field| RecordEntry::Field(Box::new(field))).collect()),
+            };
+            imports.record_bindings.insert(declaration.name.clone(), captured);
+        }
     }
 
     imports

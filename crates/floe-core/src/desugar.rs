@@ -39,10 +39,8 @@ pub fn desugar_program(program: &mut Program, resolved: &HashMap<String, Resolve
         let ItemKind::Import(import) = &item.kind else { continue };
         let Some(module) = resolved.get(&import.source) else { continue };
         for spec in &import.specifiers {
-            if let Some(alias) = &spec.alias
-                && let Some(decl) = module.type_decls.iter().rev().find(|decl| decl.exported && decl.name == spec.name)
-            {
-                type_defs.insert(alias.clone(), (decl.type_params.clone(), decl.def.clone()));
+            if let Some(decl) = module.record_bindings.get(&spec.name).or_else(|| module.type_decls.iter().rev().find(|decl| decl.exported && decl.name == spec.name)) {
+                type_defs.insert(spec.alias.as_ref().unwrap_or(&spec.name).clone(), (decl.type_params.clone(), decl.def.clone()));
             }
         }
     }

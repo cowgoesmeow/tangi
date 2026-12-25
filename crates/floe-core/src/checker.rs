@@ -1080,10 +1080,9 @@ impl Checker {
             let ItemKind::Import(import) = &item.kind else { continue };
             let Some(module) = self.resolved_imports.get(&import.source).cloned() else { continue };
             for spec in &import.specifiers {
-                if let Some(alias) = &spec.alias
-                    && let Some(decl) = module.type_decls.iter().rev().find(|decl| decl.exported && decl.name == spec.name)
+                if let Some(decl) = module.record_bindings.get(&spec.name).or_else(|| module.type_decls.iter().rev().find(|decl| decl.exported && decl.name == spec.name))
                 {
-                    let renamed = crate::record_resolution::binding(decl, alias, spec.span);
+                    let renamed = crate::record_resolution::binding(decl, spec.alias.as_deref().unwrap_or(&spec.name), spec.span);
                     self.register_type_decl(&renamed, spec.span);
                 }
             }
