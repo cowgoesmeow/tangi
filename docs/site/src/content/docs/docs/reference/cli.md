@@ -9,11 +9,11 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.18.0-privfloe.1.tgz
+bun add -d ./linux-x64/cli-0.19.0-privfloe.1.tgz
 bunx --no-install floe --version
 ```
 
-The fork version in this checkout is `0.18.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The fork version in this checkout is `0.19.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
@@ -95,6 +95,7 @@ installed dependencies, and a compiler supporting the exercised migration forms.
 floe migrate src/users.ts --dry-run
 floe migrate src/users.ts
 floe migrate src --analyze
+floe migrate src --analyze --json
 floe migrate src --dry-run
 floe migrate src --interactive
 ```
@@ -113,6 +114,21 @@ created exclusively; the original and any existing sibling (including symlinks) 
 Directories are discovered deterministically, skipping symlinks, hidden directories, `node_modules`,
 `vendor`, `generated`, `__generated__`, `dist`, `build`, `target`, `coverage`, declarations and
 `*.generated.ts`. Analysis reports dependency-first ordering, cycles and per-file readiness.
+Use `--analyze --json` for a versioned machine-readable report on stdout: `schemaVersion`,
+dependency-first `order`, `cycles`, per-file `ready` and `diagnostics`, plus `ready`/`total`
+counts. It has the same validation and nonzero failure exit status as text analysis and never
+writes candidates. `--json` requires `--analyze` and cannot be combined with preview or prompts.
+Unsupported TypeScript diagnostics include a stable `migration/...` code, file, one-based
+start/end line and column (end exclusive), syntax kind, actual source declaration evidence,
+reason and manual migration guidance. Text output includes the same evidence and guidance.
+Classes, enums, namespaces, conditional/mapped types and overload/ambient functions have
+specific boundary advice; other unsupported syntax uses `migration/unsupported-typescript`.
+Syntax errors use `migration/parse-error`, preserving TypeScript's message and offending source
+range; they take priority over unsupported declarations. Missing annotation evidence is limited
+to the affected declaration, not the entire module.
+Only the first converter blocker per file is reported; fix it and rerun to discover later blockers.
+Non-converter failures use `migration/validation` with a message and guidance, without inventing
+source ranges or declaration evidence. Declarations (`.d.ts`) are not implementation candidates.
 Directory previews assume each ready dependency will be converted. If a new `.fl` sibling
 could redirect an import, pin the original `.ts` path where supported or convert in a separate source tree.
 TypeScript module resolution, including the nearest `tsconfig.json`, resolves imports, re-exports,

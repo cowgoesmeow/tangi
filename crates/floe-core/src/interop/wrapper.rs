@@ -257,13 +257,21 @@ fn wrap_union_boundary(parts: &[TsType]) -> Type {
         // All union members are objects — merge common fields for destructuring
         merged
     } else {
-        // Multi-type union: preserve as TsUnion for strict type checking
-        Type::TsUnion(
-            non_null_parts
-                .iter()
-                .map(|p| wrap_boundary_type(p))
-                .collect(),
-        )
+        // Distinct TS literals can wrap to the same Floe type (true/false
+        // both become Bool). Normalize after wrapping, including unions
+        // assembled from common fields of record variants.
+        let mut members = Vec::with_capacity(non_null_parts.len());
+        for part in non_null_parts {
+            let member = wrap_boundary_type(part);
+            if !members.contains(&member) {
+                members.push(member);
+            }
+        }
+        if members.len() == 1 {
+            members.remove(0)
+        } else {
+            Type::TsUnion(members)
+        }
     };
 
     if nullable {
@@ -369,17 +377,30 @@ fn try_parse_result_union(parts: &[&TsType]) -> Option<Type> {
     let mut err_type = None;
 
     for part in parts {
-        if let TsType::Object(fields) = part {
-            let ok_field = fields.iter().find(|f| f.name == type_layout::OK_FIELD);
-            let value_field = fields.iter().find(|f| f.name == type_layout::VALUE_FIELD);
-            let error_field = fields.iter().find(|f| f.name == type_layout::ERROR_FIELD);
-
-            if value_field.is_some() && ok_field.is_some() {
-                ok_type = value_field.map(|f| wrap_boundary_type(&f.ty));
-            } else if error_field.is_some() && ok_field.is_some() {
-                err_type = error_field.map(|f| wrap_boundary_type(&f.ty));
-            }
+        let TsType::Object(fields) = part else {
+            return None;
+        };
+        let tag = fields
+            .iter()
+            .find(|f| f.name == type_layout::OK_FIELD && !f.optional)?;
+        let payload_name = match &tag.ty {
+            TsType::BooleanLiteral(true) => type_layout::VALUE_FIELD,
+            TsType::BooleanLiteral(false) => type_layout::ERROR_FIELD,
+            _ => return None,
+        };
+        let payload = fields
+            .iter()
+            .find(|f| f.name == payload_name && !f.optional)?;
+        let slot = match &tag.ty {
+            TsType::BooleanLiteral(true) => &mut ok_type,
+            TsType::BooleanLiteral(false) => &mut err_type,
+            _ => unreachable!(),
+        };
+        // Two success (or two failure) arms do not form a Result.
+        if slot.is_some() {
+            return None;
         }
+        *slot = Some(wrap_boundary_type(&payload.ty));
     }
 
     if let (Some(ok), Some(err)) = (ok_type, err_type) {

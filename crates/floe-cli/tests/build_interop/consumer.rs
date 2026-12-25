@@ -366,11 +366,17 @@ export let inverse(kind: string) -> string = {
         _ -> kind,
     }
 }
+export type Edit = { label: Settable<string> = Unchanged }
+export let edit(next: Settable<string>) -> Edit = { Edit { label: next } }
+export let revise(old: Edit, next: Settable<string>) -> Edit = { Edit { label: next, ..old } }
 "#,
         ),
         (
             "adapter.ts",
-            r#"import { label, inverse } from './dist/labels.js';
+            r#"import { label, inverse, edit } from './dist/labels.js';
+export function update(input: { label?: string | null }) {
+  return edit(input.label);
+}
 export class Link {
   constructor(public kind: string) {}
   label(): string | undefined { return label(this.kind) ?? undefined; }
@@ -383,7 +389,20 @@ export class Link {
     success(build_js(root));
     fs::write(
         root.join("driver.ts"),
-        r#"import { Link } from './adapter.js';
+        r#"import { Link, update } from './adapter.js';
+import { revise } from './dist/labels.js';
+const before = update({label: 'Owner'});
+if (revise(before, undefined).label !== 'Owner' || revise(before, null).label !== null) throw Error('bad update');
+const unchanged = update({});
+if (Object.hasOwn(unchanged, 'label')) throw Error('omitted label was written');
+for (const label of [null, '', 'Member']) {
+  const patch = update({label});
+  if (!Object.hasOwn(patch, 'label') || patch.label !== label) throw Error('lost edit');
+}
+// @ts-expect-error exact optional properties disallow an explicit undefined
+update({label: undefined});
+// @ts-expect-error the generated declaration must reject unrelated payloads
+const invalid: number = unchanged.label;
 const cases: [string, string | undefined, string][] = [
   ['owner', 'Owner', 'member'],
   ['member', undefined, 'owner'],
@@ -401,7 +420,7 @@ console.log('labels preserved');
     .unwrap();
     fs::write(
         root.join("tsconfig.json"),
-        r#"{"compilerOptions":{"strict":true,"types":[],"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","noEmitOnError":true},"files":["driver.ts"]}"#,
+        r#"{"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"types":[],"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","noEmitOnError":true},"files":["driver.ts"]}"#,
     )
     .unwrap();
     success(
@@ -412,12 +431,15 @@ console.log('labels preserved');
             .output()
             .unwrap(),
     );
-    let stdout = success(
-        Command::new("node")
-            .current_dir(root)
-            .arg("driver.js")
-            .output()
-            .unwrap(),
-    );
-    assert_eq!(stdout.trim(), "labels preserved");
+    fs::remove_dir_all(root.join("src")).unwrap();
+    for runtime in ["node", "bun"] {
+        let stdout = success(
+            Command::new(runtime)
+                .current_dir(root)
+                .arg("driver.js")
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(stdout.trim(), "labels preserved", "{runtime}");
+    }
 }

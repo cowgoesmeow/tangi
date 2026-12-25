@@ -6,6 +6,29 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 use floe_core::build::{CompiledFile, PackageCompiler};
 
+#[derive(Debug)]
+struct MigrationDiagnostic(serde_json::Value);
+
+impl std::fmt::Display for MigrationDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}:{}:{}-{}:{}: [{}] {}\n  TypeScript: {}\n  Help: {}",
+            self.0["file"].as_str().unwrap_or_default(),
+            self.0["range"]["start"]["line"],
+            self.0["range"]["start"]["column"],
+            self.0["range"]["end"]["line"],
+            self.0["range"]["end"]["column"],
+            self.0["code"].as_str().unwrap_or_default(),
+            self.0["message"].as_str().unwrap_or_default(),
+            self.0["evidence"].as_str().unwrap_or_default(),
+            self.0["help"].as_str().unwrap_or_default()
+        )
+    }
+}
+
+impl std::error::Error for MigrationDiagnostic {}
+
 /// Conversion and Floe validation are independent of API comparison and publication.
 pub(crate) fn candidate(path: &Path) -> Result<CompiledFile> {
     let path = path
@@ -24,7 +47,11 @@ pub(crate) fn candidate(path: &Path) -> Result<CompiledFile> {
         .output()
         .context("migration requires Node.js and consumer-installed TypeScript")?;
     if !output.status.success() {
-        bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if let Ok(diagnostic) = serde_json::from_str::<serde_json::Value>(stderr.trim()) {
+            return Err(MigrationDiagnostic(diagnostic).into());
+        }
+        bail!("{}", stderr.trim());
     }
     let source = String::from_utf8(output.stdout).context("invalid converter output")?;
     let has_imports = source.lines().any(|line| line.starts_with("import "));
@@ -345,6 +372,73 @@ fn report_order(
     Ok(())
 }
 
+fn validate_proposal(
+    file: &Path,
+    failures: &BTreeMap<PathBuf, String>,
+    unpinned: &BTreeMap<PathBuf, ImportProbes>,
+    planned: &BTreeSet<PathBuf>,
+) -> Result<CompiledFile> {
+    let destination = file.with_extension("fl");
+    if destination.symlink_metadata().is_ok() {
+        bail!("refusing to replace existing {}", destination.display());
+    }
+    if let Some(error) = failures.get(file) {
+        bail!("{error}");
+    }
+    if let Some(probes) = unpinned.get(file) {
+        probes.check(file, planned)?;
+    }
+    let proposal = candidate(file)?;
+    compare(file, &proposal)?;
+    Ok(proposal)
+}
+
+pub(crate) fn report_json(path: &Path, output: &mut impl Write) -> Result<()> {
+    let Plan {
+        order,
+        cycles,
+        failures,
+        unpinned,
+    } = plan(path)?;
+    let mut files = Vec::new();
+    let mut planned = BTreeSet::new();
+    let mut ready = 0;
+    for file in &order {
+        let destination = file.with_extension("fl");
+        let result = validate_proposal(file, &failures, &unpinned, &planned);
+        let diagnostics = match result {
+            Ok(_) => {
+                ready += 1;
+                planned.insert(destination);
+                Vec::new()
+            }
+            Err(error) => vec![match error.downcast_ref::<MigrationDiagnostic>() {
+                Some(diagnostic) => diagnostic.0.clone(),
+                None => serde_json::json!({
+                    "code": "migration/validation", "file": file,
+                    "message": format!("{error:#}"),
+                    "help": "Resolve the reported validation failure and rerun analysis."
+                }),
+            }],
+        };
+        files.push(serde_json::json!({
+            "file": file, "ready": diagnostics.is_empty(), "diagnostics": diagnostics
+        }));
+    }
+    serde_json::to_writer_pretty(
+        &mut *output,
+        &serde_json::json!({
+            "schemaVersion": 1, "order": order, "cycles": cycles, "files": files,
+            "ready": ready, "total": order.len()
+        }),
+    )?;
+    writeln!(output)?;
+    if ready != order.len() || !cycles.is_empty() {
+        bail!("migration requires manual work; see JSON diagnostics and dependency cycles");
+    }
+    Ok(())
+}
+
 fn run_with_io(
     path: &Path,
     dry_run: bool,
@@ -367,20 +461,7 @@ fn run_with_io(
     let mut planned = BTreeSet::new();
     for file in &order {
         let destination = file.with_extension("fl");
-        let proposal = (|| {
-            if destination.symlink_metadata().is_ok() {
-                bail!("refusing to replace existing {}", destination.display());
-            }
-            if let Some(error) = failures.get(file) {
-                bail!("{error}");
-            }
-            if let Some(probes) = unpinned.get(file) {
-                probes.check(file, &planned)?;
-            }
-            let proposal = candidate(file)?;
-            compare(file, &proposal)?;
-            Ok(proposal)
-        })();
+        let proposal = validate_proposal(file, &failures, &unpinned, &planned);
         let proposal = match proposal {
             Ok(proposal) => proposal,
             Err(error) => {

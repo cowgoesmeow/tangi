@@ -135,8 +135,8 @@ try {
     const diagnostics = analysis.replaceAll("\\", "/").split("\n");
     for (const [file, reason] of [
       ["email.utils.ts", "Nullable conversion would erase distinct null/undefined states"],
-      ["format.utils.ts", "Nullable conversion would erase distinct null/undefined states"],
-      ["shared.utils.ts", "Module initializer calls through foreign or indirect functions require manual migration"],
+      ["format.utils.ts", "[migration/overload-or-ambient-function]"],
+      ["shared.utils.ts", "[migration/overload-or-ambient-function]"],
     ]) {
       const refusal = diagnostics.find(line => line.includes(`/consumer-workload/${file}: NOT READY `));
       if (!refusal?.includes(reason)) {
