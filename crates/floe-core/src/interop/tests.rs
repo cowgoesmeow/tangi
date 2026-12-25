@@ -778,6 +778,18 @@ fn result_union_preserves_payloads_and_reversed_arm_order() {
 }
 
 #[test]
+fn result_union_common_boolean_fields_deduplicate_after_wrapping() {
+    let exports = parse_dts_exports_from_str(
+        "export declare const state: { active: true; a: number } | { active: false; b: string };",
+    )
+    .unwrap();
+    assert_eq!(
+        wrap_boundary_type(&exports[0].ts_type),
+        Type::Record(vec![("active".into(), Type::Bool)])
+    );
+}
+
+#[test]
 fn intersection_merges_object_fields() {
     let dts = "export type T = { a: number } & { b: string };";
     let exports = parse_dts_exports_from_str(dts).unwrap();
