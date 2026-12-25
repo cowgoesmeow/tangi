@@ -114,11 +114,16 @@ try {
     writeFileSync(join(consumer, "package.json"), '{"private":true,"type":"module"}');
     // Keep the overloaded TypeScript facade. Compile the migrated rules from
     // source rather than relying on a previously generated workspace artifact.
-    const format = join(source, "packages/core/src/floe/format.fl");
-    const migrated = existsSync(format);
-    if (migrated) {
+    const rules = join(source, "packages/core/src/floe");
+    const migrated = existsSync(join(rules, "format.fl"));
+    const months = existsSync(join(rules, "month.fl"));
+    if (migrated || months) {
       mkdirSync(join(root, "rules"));
-      cpSync(format, join(root, "rules/format.fl"));
+      if (migrated) cpSync(join(rules, "format.fl"), join(root, "rules/format.fl"));
+      if (months) {
+        cpSync(join(rules, "month.fl"), join(root, "rules/month.fl"));
+        cpSync(join(source, "packages/core/src/utilities/month.utils.ts"), join(consumer, "month.utils.ts"));
+      }
       privateCommand("consumer-build.log", binary, ["build", "rules", "--emit", "js", "--out-dir", "generated"]);
     }
     // Analysis is read-only and deliberately fails closed for this workload's unsupported forms.
@@ -135,7 +140,23 @@ try {
       }
     }
     // Exercise actual consumer behavior independently, without application services or secrets.
-    privateCommand("consumer-baseline-types.log", "node", [...tscArgs, "consumer-workload/shared.utils.ts", "consumer-workload/format.utils.ts", "consumer-workload/email.utils.ts", "--outDir", "consumer-baseline"]);
+    const facades = ["shared", "format", "email"];
+    if (months) facades.push("month");
+    privateCommand("consumer-baseline-types.log", "node", [...tscArgs, ...facades.map(name => `consumer-workload/${name}.utils.ts`), "--outDir", "consumer-baseline"]);
+    if (months) {
+      write("consumer-baseline/month.mjs", `
+        import assert from "node:assert/strict";
+        import { MonthValues, monthNameToVal, monthNumToName, fixMonthForEs } from "./month.utils.js";
+        for (const [i, name] of MonthValues.entries()) {
+          assert.equal(monthNameToVal(name), i + 1);
+          assert.equal(monthNumToName(String(i + 1).padStart(2, '0')), name);
+        }
+        for (const input of [null, undefined, "1e1", 0, 1.5, 13]) assert.equal(monthNumToName(input), null);
+        for (const input of [null, undefined, 0, 13]) assert.equal(fixMonthForEs(input), input);
+      `);
+      privateCommand("consumer-month.log", "node", ["consumer-baseline/month.mjs"]);
+      console.log("PASS migrated month rules, strict facade, round trips and missing values");
+    }
     if (migrated) {
       write("consumer-baseline/format.mjs", `
         import assert from "node:assert/strict";
