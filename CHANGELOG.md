@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.19.0-privfloe.1`
+
+- `floe migrate --analyze --json` reports blockers without writing files. Text diagnostics identify declarations and suggest migration boundaries.
+- Record utilities resolve through generic aliases of imported shapes. Invalid `Pick` keys are diagnosed.
+- Imported result unions need matching literal boolean tags and required payloads. Malformed declarations no longer acquire an unsafe `Result` shape.
+- Computed `Unchanged` values omit defaulted `Settable` fields, including spread updates. `Clear` still writes `null`.
+- See [measurements](floe-roadmap/BASELINE.md) and the [rolling roadmap](floe-roadmap/README.md).
+
 ### Private fork release `0.18.0-privfloe.1`
 
 - Generic calls infer callback inputs from ordinary arguments and earlier callback results, including named and piped calls.

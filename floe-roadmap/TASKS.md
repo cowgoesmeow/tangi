@@ -4,7 +4,7 @@
 
 ## 0.19.0-privfloe.1 — TypeScript interop and migration
 
-- [ ] 110. Resolve generic TypeScript utilities against real declarations and reject invalid keys.
-- [ ] 111. Preserve discriminated union contracts or give specific migration advice rather than erasing variants.
-- [ ] 112. Improve migration diagnostics for unsupported TypeScript surfaces, including machine-readable reports.
-- [ ] 113. Exercise optional and nullable inputs in a strict consumer under Node and Bun.
+- [x] 110. Resolve generic TypeScript utilities against real declarations and reject invalid keys. [#260](https://github.com/cowgoesmeow/privfloe/pull/260)
+- [x] 111. Preserve discriminated union contracts or give specific migration advice rather than erasing variants. [#258](https://github.com/cowgoesmeow/privfloe/pull/258)
+- [x] 112. Improve migration diagnostics for unsupported TypeScript surfaces, including machine-readable reports. [#259](https://github.com/cowgoesmeow/privfloe/pull/259)
+- [x] 113. Exercise optional and nullable inputs in a strict consumer under Node and Bun. [#257](https://github.com/cowgoesmeow/privfloe/pull/257)
