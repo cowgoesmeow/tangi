@@ -280,9 +280,10 @@ impl Checker {
             {
                 return false;
             }
-            // Only a record literal owns navigable fields. Follow transparent
-            // chains so substitutions and Option/Result remain available.
-            return self.expanding_types.is_empty()
+            // Private aliases must expand before leaving producer scope.
+            // Locally, keep the name of a nested record for field navigation.
+            return self.resolving_import_signatures
+                || self.expanding_types.is_empty()
                 || !matches!(alias.kind, super::TypeExprKind::Record(_));
         }
         // Generic records have an existing structural input contract. Expand
