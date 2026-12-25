@@ -122,18 +122,9 @@ fn compare(path: &Path, candidate: &CompiledFile) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn run(
-    path: &Path,
-    dry_run: bool,
-    analyze: bool,
-    interactive: bool,
-    json: bool,
-) -> Result<()> {
+pub(crate) fn run(path: &Path, dry_run: bool, analyze: bool, interactive: bool) -> Result<()> {
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stdout().lock();
-    if json {
-        return report_json(path, &mut output);
-    }
     run_with_io(path, dry_run, analyze, interactive, &mut input, &mut output)
 }
 
@@ -402,7 +393,7 @@ fn validate_proposal(
     Ok(proposal)
 }
 
-fn report_json(path: &Path, output: &mut impl Write) -> Result<()> {
+pub(crate) fn report_json(path: &Path, output: &mut impl Write) -> Result<()> {
     let Plan {
         order,
         cycles,
@@ -728,7 +719,7 @@ mod tests {
         std::fs::write(&ts, "export const value = 1;").unwrap();
         std::fs::write(&fl, "keep me").unwrap();
         assert!(
-            run(&ts, false, false, false, false)
+            run(&ts, false, false, false)
                 .unwrap_err()
                 .to_string()
                 .contains("refusing to replace")
