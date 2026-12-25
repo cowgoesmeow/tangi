@@ -877,6 +877,31 @@ let _t = Todo(id: "1", text: "hello", done: false)
 }
 
 #[test]
+fn record_fields_suggest_only_open_slots_and_in_scope_shorthand() {
+    let source = "type User = { name: string, age: number }\nlet make(name: string) = { User { nmae: name } }";
+    let diags = check(source);
+    let helps = diags
+        .iter()
+        .filter_map(|d| d.help.as_deref())
+        .collect::<Vec<_>>();
+    assert!(
+        helps
+            .iter()
+            .any(|h| h.contains("did you mean field `name`")),
+        "{helps:?}"
+    );
+    assert!(helps.iter().any(|h| h.contains("shorthand `name`")));
+    assert!(helps.iter().any(|h| h.contains("supply `age: value`")));
+    let supplied = check(&source.replace("nmae: name", "nmae: name, name, age: 1"));
+    assert!(
+        supplied
+            .iter()
+            .filter_map(|d| d.help.as_deref())
+            .any(|h| h.contains("already supplied"))
+    );
+}
+
+#[test]
 fn constructor_missing_required_field() {
     let diags = check(
         r#"
