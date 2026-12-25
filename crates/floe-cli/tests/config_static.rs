@@ -73,6 +73,11 @@ fn init_creates_one_valid_portable_config_and_never_overwrites() {
         }
         assert_eq!(fs::read_to_string(root.join(name)).unwrap(), "user edits");
         assert!(!root.join(other).exists());
+        fs::write(root.join(other), "other edits").unwrap();
+        let error = run(root, args, false);
+        assert!(error.contains("floe.config.fl already exists"), "{error}");
+        assert_eq!(fs::read_to_string(root.join(name)).unwrap(), "user edits");
+        assert_eq!(fs::read_to_string(root.join(other)).unwrap(), "other edits");
     }
 }
 

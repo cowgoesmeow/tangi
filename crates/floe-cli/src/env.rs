@@ -60,22 +60,18 @@ fn active_config() -> Result<Config> {
 }
 
 fn init(jsonc: bool, runtime: &str) -> Result<()> {
-    let (path, other) = if jsonc {
-        ("floe.jsonc", "floe.config.fl")
+    for existing in ["floe.config.fl", "floe.jsonc"] {
+        ensure!(
+            !Path::new(existing).try_exists()?,
+            "{existing} already exists; edit it and run `floe config validate`"
+        );
+    }
+    let path = if jsonc {
+        "floe.jsonc"
     } else {
-        ("floe.config.fl", "floe.jsonc")
+        "floe.config.fl"
     };
-    ensure!(
-        !Path::new(other).try_exists()?,
-        "{other} already exists; edit it and run `floe config validate` instead of creating {path}"
-    );
-    let mut file = File::create_new(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::AlreadyExists {
-            anyhow::anyhow!("{path} already exists; edit it and run `floe config validate`")
-        } else {
-            anyhow::Error::new(error).context(format!("cannot create {path}"))
-        }
-    })?;
+    let mut file = File::create_new(path).with_context(|| format!("cannot create {path}"))?;
     if jsonc && runtime == "es" {
         file.write_all(include_bytes!("scaffold/project/es.jsonc.in"))
     } else if jsonc {
