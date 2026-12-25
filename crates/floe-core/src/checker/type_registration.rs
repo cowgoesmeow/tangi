@@ -423,10 +423,13 @@ impl Checker {
                         && *existing_union != decl.name
                     {
                         let existing_union = existing_union.clone();
-                        self.ambiguous_variants
+                        let owners = self
+                            .ambiguous_variants
                             .entry(vname.clone())
-                            .or_insert_with(|| vec![existing_union])
-                            .push(decl.name.clone());
+                            .or_insert_with(|| vec![existing_union]);
+                        if !owners.contains(&decl.name) {
+                            owners.push(decl.name.clone());
+                        }
                     }
                     self.env.define(vname, union_type.clone());
                 }
@@ -440,7 +443,9 @@ impl Checker {
                 // If tsrs resolved a type probe for this alias, use it.
                 // This handles conditional/mapped types from npm packages
                 // (e.g. VariantProps<T> which uses Extract<...> internally).
-                if let Some(probe_ty) = self.find_type_probe(&decl.name) {
+                if !crate::record_resolution::is_scoped_alias(&decl.def)
+                    && let Some(probe_ty) = self.find_type_probe(&decl.name)
+                {
                     ty = probe_ty;
                 }
                 self.env.define(&decl.name, ty);

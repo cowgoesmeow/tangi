@@ -266,21 +266,39 @@ impl Checker {
         {
             return false;
         }
-        if !info.type_params.is_empty() || matches!(info.def, super::TypeDef::Alias(_)) {
+        if !info.type_params.is_empty() {
             return true;
         }
+        if matches!(info.def, super::TypeDef::Alias(_)) {
+            // An imported foreign alias can be known only through chain probes.
+            // Its producer's unresolved target is not a consumer type name.
+            if self.is_imported_name(name)
+                && let super::TypeDef::Alias(super::TypeExpr {
+                    kind: super::TypeExprKind::Named { name: target, .. },
+                    ..
+                }) = &info.def
+                && self.env.lookup_type(target).is_none()
+                && self.env.lookup(target).is_none()
+            {
+                return false;
+            }
+            // Keep nested alias names available to field navigation and unfold
+            // them only when their own shape is requested. Generic aliases
+            // above must still specialize in the declaration's parameter scope.
+            return self.expanding_types.is_empty();
+        }
         // Generic records have an existing structural input contract. Expand
-        // their private recursive records once, retaining scoped back-edges;
-        // a plain alias of a scoped nominal type must retain its identity.
-        let generic_record_context = name.contains("::")
-            && self.expanding_types.iter().any(|active| {
-                self.env.lookup_type(active).is_some_and(|info| {
-                    !info.type_params.is_empty() && matches!(info.def, super::TypeDef::Record(_))
-                })
-            });
+        // their nested records once, retaining scoped back-edges. An alias
+        // alone is not a structural-record context: its nominal field types
+        // must remain nominal, including inside arrays and promises.
+        let generic_record_context = self.expanding_types.iter().any(|active| {
+            self.env.lookup_type(active).is_some_and(|info| {
+                !info.type_params.is_empty() && matches!(info.def, super::TypeDef::Record(_))
+            })
+        });
         !self.nominal_import_types.contains(name)
             && (!name.contains("::") || generic_record_context)
-            && (!self.expanding_types.is_empty() || self.shadowed_import_types.contains(name))
+            && (generic_record_context || self.shadowed_import_types.contains(name))
     }
 
     #[allow(clippy::too_many_lines)]
@@ -357,7 +375,12 @@ impl Checker {
                 // isn't substituted through Foreign name strings: baking "E"
                 // into a Foreign name would leak the unresolved placeholder
                 // past instantiation sites.
-                if let Some(Type::Foreign { .. }) = self.env.lookup(name) {
+                if matches!(self.env.lookup(name), Some(Type::Foreign { .. }))
+                    && !self.env.lookup_type(name).is_some_and(|info| {
+                        matches!(info.def, super::TypeDef::Union(_))
+                            || crate::record_resolution::is_scoped_alias(&info.def)
+                    })
+                {
                     let mut resolved_args: Vec<Type> =
                         type_args.iter().map(|t| self.resolve_type(t)).collect();
                     // Pad with .d.ts-declared defaults when the user supplied
