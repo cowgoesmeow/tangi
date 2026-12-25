@@ -3,6 +3,49 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn generic_record_utilities_preserve_imported_fields_and_reject_invalid_keys() {
+    let fixture = tempfile::tempdir().unwrap();
+    let declarations = fixture.path().join("crm.d.ts");
+    std::fs::write(
+        &declarations,
+        "export interface Customer { id: number; name: string; }",
+    )
+    .unwrap();
+    let exports = crate::interop::parse_dts_exports(&declarations).unwrap();
+    let source = r#"
+import { Customer as CustomerRow } from "crm"
+typealias Public<T> = Pick<T, "name">
+typealias Editable<T> = Partial<Omit<T, "id">>
+export let display(customer: Public<CustomerRow>) -> string = { customer.name }
+export let update(customer: Editable<CustomerRow>) -> Option<string> = { customer.name }
+"#;
+    let run = |source: &str| {
+        let program = Parser::new(source).parse_program().unwrap();
+        let imports = HashMap::from([("crm".to_string(), exports.clone())]);
+        Checker::with_all_imports(HashMap::new(), imports)
+            .check_with_types(&program)
+            .0
+    };
+    let good = run(source);
+    assert!(error_messages(&good).is_empty(), "{good:?}");
+    let invalid_key = run(&source.replace("Pick<T, \"name\">", "Pick<T, \"missing\">"));
+    assert!(
+        has_error_containing(&invalid_key, "has no field `missing`"),
+        "{invalid_key:?}"
+    );
+    let invalid_return = run(&source.replace("-> string", "-> number"));
+    assert!(
+        invalid_return.iter().any(|d| d.severity == Severity::Error),
+        "{invalid_return:?}"
+    );
+    let omitted_field = run(&source.replace("customer.name }", "customer.id }"));
+    assert!(
+        has_error_containing(&omitted_field, "has no field `id`"),
+        "{omitted_field:?}"
+    );
+}
+
+#[test]
 fn builtin_collections_keep_arguments_in_annotations_aliases_and_record_reads() {
     let source = r#"
 type Collections = { mapping: Map<string, number>, members: Set<string> }

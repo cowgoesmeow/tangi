@@ -319,6 +319,80 @@ impl Checker {
         }
     }
 
+    fn resolve_record_utility(&mut self, name: &str, args: &[TypeExpr], span: Span) -> Type {
+        let arity = if matches!(name, "Pick" | "Omit") {
+            2
+        } else {
+            1
+        };
+        self.check_type_arg_arity(name, arity, args.len(), span);
+        let resolved: Vec<_> = args.iter().map(|arg| self.resolve_type(arg)).collect();
+        let Some(target) = resolved.first() else {
+            return Type::Error;
+        };
+        let concrete = self.resolve_named_to_concrete(target);
+        let Type::Record(fields) = concrete.as_ref().unwrap_or(target) else {
+            // Opaque TypeScript types still need TypeScript's evaluator.
+            return Type::Named(name.to_owned());
+        };
+        let keys = if arity == 2 {
+            let Some(key_type) = resolved.get(1) else {
+                return Type::Error;
+            };
+            let keys = match key_type {
+                Type::StringLiteral(key) => vec![key.as_str()],
+                Type::Foreign { name, .. } if name.starts_with('"') && name.ends_with('"') => {
+                    vec![&name[1..name.len() - 1]]
+                }
+                Type::TsUnion(parts) => {
+                    let mut keys = Vec::with_capacity(parts.len());
+                    for part in parts {
+                        let Type::StringLiteral(key) = part else {
+                            return Type::Named(name.to_owned());
+                        };
+                        keys.push(key.as_str());
+                    }
+                    keys
+                }
+                _ => return Type::Named(name.to_owned()),
+            };
+            if name == "Pick" {
+                for key in &keys {
+                    if !fields.iter().any(|(field, _)| field == key) {
+                        self.emit_error(
+                            format!("type has no field `{key}`"),
+                            args[1].span,
+                            ErrorCode::TypeMismatch,
+                            "Pick keys must name existing fields",
+                        );
+                        return Type::Error;
+                    }
+                }
+            }
+            keys
+        } else {
+            Vec::new()
+        };
+        Type::Record(
+            fields
+                .iter()
+                .filter(|(field, _)| match name {
+                    "Pick" => keys.contains(&field.as_str()),
+                    "Omit" => !keys.contains(&field.as_str()),
+                    _ => true,
+                })
+                .map(|(field, ty)| {
+                    let ty = match name {
+                        "Partial" if !ty.is_option() => Type::option_of(ty.clone()),
+                        "Required" => ty.option_inner().cloned().unwrap_or_else(|| ty.clone()),
+                        _ => ty.clone(),
+                    };
+                    (field.clone(), ty)
+                })
+                .collect(),
+        )
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(crate) fn resolve_named_type(
         &mut self,
@@ -517,9 +591,9 @@ impl Checker {
                         self.resolve_type(arg);
                     }
                     Type::Named(name.to_string())
+                } else if matches!(name, "Partial" | "Required" | "Readonly" | "Pick" | "Omit") {
+                    self.resolve_record_utility(name, type_args, span)
                 } else if type_layout::is_ts_utility_type(name) {
-                    // Resolve args so inner references are marked used; TS resolves
-                    // the utility-type semantics at its own compile time.
                     for arg in type_args {
                         self.resolve_type(arg);
                     }

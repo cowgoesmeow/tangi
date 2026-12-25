@@ -252,6 +252,20 @@ typealias PartialUser = Partial<User>
 typealias UserKeys = Pick<User, OneOf<"name", "email">>
 ```
 
+Record utilities retain known imported field types through generic aliases:
+
+```floe
+import { Customer } from "./crm"
+typealias Public<T> = Pick<T, "name">
+typealias CustomerPatch = Partial<Omit<Customer, "id">>
+export let display(customer: Public<Customer>) -> string = { customer.name }
+```
+
+For known record shapes, `Pick` rejects keys absent from the source; `Omit`
+allows absent keys, as TypeScript does. `Partial` makes fields optional and
+`Required` removes optionality; `Readonly` preserves readable field types.
+Opaque declarations still require TypeScript to evaluate their utilities.
+
 ### Intersections
 
 Combine TypeScript types with `Intersect<>`:
