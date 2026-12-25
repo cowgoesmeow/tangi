@@ -625,6 +625,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 Arg::Named { label, value }
                     if matches!(*value.ty, crate::checker::Type::Settable(_))
                         && !matches!(value.kind, ExprKind::Clear | ExprKind::Value(_))
+                        && !matches!(&value.kind, ExprKind::Identifier(name) if name == "null")
                         && self.ctx.field_has_default(type_name, label) =>
                 {
                     // A computed Unchanged must omit the key just like the literal.
