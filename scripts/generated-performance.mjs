@@ -1,0 +1,98 @@
+// Run with Node for V8 allocation sampling, separately from the wall-clock trials.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { Session } from 'node:inspector/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { buildSync } from 'esbuild';
+
+const source = `export let run(xs: Array<number>) -> Array<number> = {
+    Array.filterMap(xs, (n: number) -> if n % 2 == 0 { Some(n * 3) } else { None })
+}
+export let unused() -> string = { "TREE_SHAKE_ME" }
+`;
+
+async function compile(binary, root) {
+  const exec = (...args) => execFileSync(resolve(binary), args, { cwd: root, encoding: 'utf8' });
+  exec('build', 'batch.fl', '--emit', 'js', '--out-dir', 'lib');
+  const js = readFileSync(join(root, 'lib/batch.js'), 'utf8');
+  assert.match(js, /TREE_SHAKE_ME/);
+  const { outputFiles: [map, bundle] } = buildSync({
+    stdin: { contents: 'export { run } from "./lib/batch.js"', resolveDir: root },
+    bundle: true, minify: true, format: 'esm', sourcemap: 'external',
+    outfile: join(root, 'out.mjs'), write: false,
+  });
+  assert.doesNotMatch(bundle.text, /TREE_SHAKE_ME/);
+  const { mappings, sources } = JSON.parse(map.text);
+  assert(mappings && sources.some(path => path.endsWith('batch.fl')));
+  writeFileSync(join(root, 'out.mjs'), bundle.contents);
+  const { run } = await import(pathToFileURL(join(root, 'out.mjs')));
+  return { run, version: exec('--version').trim(), js_bytes: Buffer.byteLength(js),
+    bundle_bytes: bundle.contents.length, cases: [] };
+}
+
+function batch(run, input, calls) {
+  let sum = 0;
+  for (let i = 0; i < calls; i++) {
+    const result = run(input);
+    sum += result[i % result.length];
+  }
+  return sum;
+}
+
+async function allocations(run, input, calls) {
+  const session = new Session();
+  session.connect();
+  try {
+    await session.post('HeapProfiler.startSampling', { samplingInterval: 1024,
+      includeObjectsCollectedByMinorGC: true, includeObjectsCollectedByMajorGC: true });
+    batch(run, input, calls);
+    const { profile } = await session.post('HeapProfiler.stopSampling');
+    const bytes = profile.samples.reduce((sum, sample) => sum + sample.size, 0);
+    assert(bytes > 0);
+    return bytes / calls;
+  } finally { session.disconnect(); }
+}
+
+const roots = [];
+try {
+  const builds = [];
+  for (const binary of [process.env.FLOE_BASELINE, process.env.FLOE ?? 'target/ci/floe'].filter(Boolean)) {
+    const root = mkdtempSync(join(tmpdir(), 'floe-generated-'));
+    roots.push(root);
+    writeFileSync(join(root, 'package.json'), '{"type":"module"}');
+    writeFileSync(join(root, 'batch.fl'), source);
+    builds.push(await compile(binary, root));
+  }
+  for (const length of [8, 1024]) {
+    const input = Array.from({ length }, (_, i) => i);
+    const expected = input.filter(n => n % 2 === 0).map(n => n * 3);
+    const calls = 2 ** 20 / length;
+    const checksum = batch(() => expected, input, calls);
+    for (const { run, cases } of builds) {
+      assert.deepEqual(run(input), expected);
+      assert.equal(batch(run, input, calls), checksum);
+      cases.push({ length, calls, ms: [] });
+    }
+    for (let round = 0; round < 12; round++) {
+      for (const { run, cases } of builds) {
+        const start = performance.now();
+        const sum = batch(run, input, calls);
+        cases.at(-1).ms.push(performance.now() - start);
+        assert.equal(sum, checksum);
+      }
+      builds.reverse();
+    }
+    for (const { run, cases } of builds) {
+      const sample = cases.at(-1);
+      const sorted = sample.ms.toSorted((a, b) => a - b);
+      sample.median_ms = (sorted[5] + sorted[6]) / 2;
+      sample.sampled_bytes_per_call = await allocations(run, input, calls);
+    }
+  }
+  console.log(JSON.stringify({ node: process.version, builds }, null, 2));
+} finally {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+}
