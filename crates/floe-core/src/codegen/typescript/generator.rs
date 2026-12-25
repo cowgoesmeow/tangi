@@ -37,6 +37,18 @@ pub(super) const THROW_MOCK_FUNCTION: &str = "(() => { throw new Error(\"mock fu
 /// so `limit as isize` in `pretty::render` stays positive.
 const PRINT_WIDTH: usize = 1_000_000;
 
+// Keep the existing runtime contract: only undefined is filtered.
+pub(super) const FILTER_MAP_HELPER: &str = r#"function $floeFilterMap<T, U>(array: T[], mapper: (item: T) => U | undefined): U[] {
+  const result: U[] = [];
+  for (const item of array) {
+    const mapped = mapper(item);
+    if (mapped !== undefined) result.push(mapped);
+  }
+  return result;
+}
+
+"#;
+
 /// A for-block function, as codegen's file-global name maps hold it.
 #[derive(Clone)]
 pub(crate) struct ForBlockFn {
@@ -405,6 +417,8 @@ pub(crate) struct TypeScriptGenerator<'a> {
     pub(super) import_aliases: HashMap<String, String>,
     pub(super) current_type_param_bounds: HashMap<String, Vec<String>>,
     pub(super) needs_deep_equal: bool,
+    /// Keep callback feedback local to each emitted collection call site.
+    pub(super) filter_map_helpers: usize,
     pub(super) has_jsx: bool,
     /// Set when a type annotation emitted the name `JSX.Element`. It
     /// decides whether the file gets `type_layout::JSX_TYPE_IMPORT`.
@@ -431,6 +445,7 @@ impl<'a> TypeScriptGenerator<'a> {
             import_aliases: HashMap::new(),
             current_type_param_bounds: HashMap::new(),
             needs_deep_equal: false,
+            filter_map_helpers: 0,
             has_jsx: false,
             wrote_jsx_element: false,
             emitted_factories: HashSet::new(),
@@ -471,12 +486,30 @@ impl<'a> TypeScriptGenerator<'a> {
             .map(|item| self.emit_item(item))
             .collect();
         let mut prefix = Vec::new();
+        if self.filter_map_helpers != 0
+            && !program.items.iter().any(|item| match &item.kind {
+                ItemKind::Import(_) | ItemKind::ReExport(_) | ItemKind::DefaultExport(_) => true,
+                ItemKind::Const(decl) => decl.exported,
+                ItemKind::Function(decl) => decl.exported,
+                ItemKind::TypeDecl(decl) => decl.exported,
+                ItemKind::ForBlock(block) => block.functions.iter().any(|decl| decl.exported),
+                ItemKind::TraitDecl(_) | ItemKind::TestBlock(_) | ItemKind::Expr(_) => false,
+            })
+        {
+            // Hoisted helpers must not enter TypeScript's shared script scope.
+            prefix.push(pretty::str("export {};\n\n"));
+        }
         if let Some(declarations) = self.take_projection_declarations() {
             prefix.push(declarations);
             prefix.push(pretty::str("\n\n"));
         }
         if self.needs_deep_equal {
             prefix.push(deep_equal_doc());
+        }
+        for index in 0..self.filter_map_helpers {
+            prefix.push(pretty::str(
+                FILTER_MAP_HELPER.replace("$floeFilterMap", &format!("$floeFilterMap{index}")),
+            ));
         }
         if has_interfaces {
             prefix.push(interface_doc);
