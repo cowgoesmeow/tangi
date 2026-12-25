@@ -135,8 +135,10 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
         .and_then(Value::as_object)
         .context("invalid manifest files")?;
     let mut result = BTreeMap::new();
-    // Each digest authorizes replacement or pruning. Check all ancestors anew
-    // so a redirected sibling cannot supply the bytes used to prove ownership.
+    // This phase only reads: share existing parent checks across owned files.
+    // Every leaf and its content are still validated; mutation paths below
+    // perform fresh full inspections rather than retaining this cache.
+    let mut inspection = Inspection::default();
     for (name, value) in entries {
         let path = PathBuf::from(name);
         relative(&path, false)?;
@@ -176,7 +178,7 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
             bail!("invalid manifest fingerprint");
         }
         let target = root.join(&path);
-        inspect(&target)?;
+        inspection.inspect(&target)?;
         match fs::read(&target) {
             Ok(bytes) if fingerprint != self::fingerprint(&bytes) => {
                 bail!("owned output was modified: {}", target.display())
@@ -401,6 +403,24 @@ pub(super) fn publish_excluding(
     publish_prepared(root, &old, &next, artifacts)
 }
 
+// Cached read-only inspections do not establish ownership for a mutation.
+// Check the current destination through fresh ancestors and current bytes.
+fn validate_destination(target: &Path, owned: Option<&Entry>) -> Result<()> {
+    inspect(target)?;
+    match fs::read(target) {
+        Ok(bytes) => match owned {
+            Some(entry) if entry.fingerprint == fingerprint(&bytes) => Ok(()),
+            Some(_) => bail!("owned output was modified: {}", target.display()),
+            None => bail!(
+                "output would overwrite a non-owned file: {}",
+                target.display()
+            ),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn publish_prepared(
     root: &Path,
     old: &BTreeMap<PathBuf, Entry>,
@@ -428,6 +448,11 @@ fn publish_prepared(
         .chain(artifacts.keys())
         .cloned()
         .collect();
+    // Validate the entire affected set before taking backups: a stale manifest
+    // must not cause rollback to restore files that were never ours to mutate.
+    for path in &affected {
+        validate_destination(&root.join(path), old.get(path))?;
+    }
     let mut backups = Vec::new();
     let mut installed = Vec::new();
     let mut directories = Vec::new();
@@ -444,7 +469,7 @@ fn publish_prepared(
             }
         }
         for (index, path) in artifacts.into_keys().enumerate() {
-            let target = root.join(path);
+            let target = root.join(&path);
             let mut missing = Vec::new();
             let mut parent = target.parent().context("output has no parent")?;
             while !parent.exists() {
@@ -456,14 +481,14 @@ fn publish_prepared(
                 fs::create_dir(&directory)?;
                 directories.push(directory);
             }
-            inspect(&target)?;
+            validate_destination(&target, old.get(&path))?;
             inspect(&fresh.join(index.to_string()))?;
             fs::rename(fresh.join(index.to_string()), &target)?;
             installed.push(target);
         }
         for path in old.keys().filter(|path| !next.contains_key(*path)) {
             let target = root.join(path);
-            inspect(&target)?;
+            validate_destination(&target, old.get(path))?;
             if target.exists() {
                 fs::remove_file(target)?;
             }
@@ -511,6 +536,37 @@ mod tests {
             .iter()
             .map(|(path, text)| (PathBuf::from(path), (*text).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn repeated_nested_publication_checks_content_and_repairs_missing_output() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        let scope = Path::new("src");
+        let artifacts: BTreeMap<_, _> = (0..128)
+            .map(|index| {
+                (
+                    PathBuf::from(format!("src/nested/m{index}.ts")),
+                    "before".into(),
+                )
+            })
+            .collect();
+        publish(root, scope, artifacts.clone())?;
+        publish(root, scope, artifacts.clone())?;
+        let missing = root.join("src/nested/m0.ts");
+        fs::remove_file(&missing)?;
+        publish(root, scope, artifacts.clone())?;
+        assert_eq!(fs::read_to_string(&missing)?, "before");
+        let mut edited = artifacts.clone();
+        edited.insert(PathBuf::from("src/nested/m0.ts"), "after!".into());
+        publish(root, scope, edited.clone())?;
+        assert_eq!(fs::read_to_string(&missing)?, "after!");
+        fs::write(&missing, "manual")?;
+        let error = publish(root, scope, edited).unwrap_err();
+        assert!(error.to_string().contains("owned output was modified"));
+        assert_eq!(fs::read_to_string(&missing)?, "manual");
+        assert_eq!(fs::read_to_string(root.join("src/nested/m1.ts"))?, "before");
+        Ok(())
     }
 
     #[cfg(unix)]
@@ -738,6 +794,50 @@ mod tests {
         assert_eq!(fs::read_to_string(root.join("original/a.js"))?, "a");
         assert_eq!(fs::read_to_string(root.join("original/b.js"))?, "b");
         assert_eq!(fs::read(root.join(MANIFEST))?, manifest);
+        Ok(())
+    }
+
+    #[test]
+    fn restored_parent_cannot_authorize_modified_outputs_for_mutation() -> Result<()> {
+        for replace in [false, true] {
+            let directory = tempfile::tempdir()?;
+            let root = directory.path();
+            let original = outputs(&[("nested/a.js", "before"), ("nested/b.js", "before")]);
+            publish(root, Path::new(""), original)?;
+            let manifest = fs::read(root.join(MANIFEST))?;
+            // Model a read-only phase seeing matching copies while the original
+            // directory is temporarily redirected. The original is restored
+            // before mutation, so fresh path inspection alone cannot detect it.
+            fs::rename(root.join("nested"), root.join("original"))?;
+            fs::write(root.join("original/b.js"), "manual")?;
+            fs::create_dir(root.join("nested"))?;
+            fs::write(root.join("nested/a.js"), "before")?;
+            fs::write(root.join("nested/b.js"), "before")?;
+            let old = read_manifest(root)?;
+            let mut artifacts = if replace {
+                outputs(&[("nested/a.js", "after!"), ("nested/b.js", "after!")])
+            } else {
+                BTreeMap::new()
+            };
+            let next = prepare_manifest(
+                root,
+                Path::new(""),
+                &old,
+                &mut artifacts,
+                &[],
+                Path::new(""),
+            )?;
+            fs::remove_dir_all(root.join("nested"))?;
+            fs::rename(root.join("original"), root.join("nested"))?;
+            let error = publish_prepared(root, &old, &next, artifacts).unwrap_err();
+            assert!(
+                error.to_string().contains("owned output was modified"),
+                "{error:#}"
+            );
+            assert_eq!(fs::read_to_string(root.join("nested/a.js"))?, "before");
+            assert_eq!(fs::read_to_string(root.join("nested/b.js"))?, "manual");
+            assert_eq!(fs::read(root.join(MANIFEST))?, manifest);
+        }
         Ok(())
     }
 
