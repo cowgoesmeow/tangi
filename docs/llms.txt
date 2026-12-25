@@ -55,6 +55,8 @@ foreign or indirect calls during initialization require manual migration.
 Migration imports: named value/type imports retain their module specifier and local `as` aliases;
 dependencies stay TypeScript until explicitly migrated. Default, namespace, side-effect and attributed
 imports require manual review.
+Local unaliased type-only export lists are folded into exported structural declarations;
+export aliases, re-exports and runtime/mixed export lists still require manual review.
 Ambiguous imports that could select a sibling/index Floe module are rejected; use an explicit
 TypeScript extension. Runtime imports are compared with TypeScript emission using the nearest
 tsconfig, including verbatimModuleSyntax; changed module evaluation or value/type bindings fail closed.

@@ -136,6 +136,10 @@ runtime import emission under the nearest `tsconfig.json`, including `verbatimMo
 Conversions that would change module evaluation or runtime value/type bindings are rejected,
 including an inline type-only import that TypeScript retains as an empty side-effect import.
 
+Local unaliased type-only export lists, such as `type Data = { value: string }; export type { Data };`,
+are folded into exported structural declarations. Export aliases, re-exports and lists containing
+runtime exports still require a TypeScript facade or manual migration.
+
 #### Optional data and module initializers
 
 Optional data fields retain omission semantics through private structural helpers and `Partial`;
