@@ -686,29 +686,6 @@ impl<'src> CstParser<'src> {
         self.is_paren_followed_by_at(self.pos, kind)
     }
 
-    /// Heuristic: is the current `(` a tuple expression `(a, b)`?
-    /// Scans to matching `)` and checks if there's a comma at depth 1.
-    fn is_paren_tuple_expr(&self) -> bool {
-        let mut depth = 0;
-        let mut i = self.pos;
-        while i < self.tokens.len() {
-            match &self.tokens[i].kind {
-                TokenKind::LeftParen | TokenKind::LeftBracket | TokenKind::LeftBrace => depth += 1,
-                TokenKind::RightParen | TokenKind::RightBracket | TokenKind::RightBrace => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return false; // no comma found
-                    }
-                }
-                TokenKind::Comma if depth == 1 => return true,
-                TokenKind::Eof => return false,
-                _ => {}
-            }
-            i += 1;
-        }
-        false
-    }
-
     /// Consume the current token, adding it to the green tree.
     fn bump(&mut self) {
         if self.pos < self.tokens.len() {
@@ -877,6 +854,32 @@ mod tests {
             parse.errors
         );
         parse
+    }
+
+    #[test]
+    fn parenthesized_jsx_uses_parsed_expression_boundaries() {
+        for (expression, expected) in [
+            ("(<span>[</span>, <span>]</span>)", SyntaxKind::TUPLE_EXPR),
+            ("(<span>(</span>, <span>)</span>)", SyntaxKind::TUPLE_EXPR),
+            ("(<span>a,b</span>)", SyntaxKind::GROUPED_EXPR),
+            ("(<span>[</span>)", SyntaxKind::GROUPED_EXPR),
+            ("(<span>]</span>)", SyntaxKind::GROUPED_EXPR),
+            ("(<span>(</span>)", SyntaxKind::GROUPED_EXPR),
+            ("(<span /> ,)", SyntaxKind::TUPLE_EXPR),
+        ] {
+            let source = format!("export let value = {expression}");
+            let parse = assert_no_errors(&source);
+            assert_eq!(parse.syntax().text().to_string(), source);
+            let groups: Vec<_> = parse
+                .syntax()
+                .descendants()
+                .map(|node| node.kind())
+                .filter(|kind| {
+                    matches!(kind, SyntaxKind::TUPLE_EXPR | SyntaxKind::GROUPED_EXPR)
+                })
+                .collect();
+            assert_eq!(groups, [expected], "{source}");
+        }
     }
 
     // ── Const declarations ────────────────────────────────────────

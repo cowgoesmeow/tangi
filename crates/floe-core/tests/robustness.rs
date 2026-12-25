@@ -94,6 +94,8 @@ fn grouped_expressions_ignore_commas_inside_braces_and_brackets() {
         "export let choice() -> number = { (match true { true -> 1, false -> 2 }) }",
         "type Point = { x: number, y: number }\nexport let point() -> Point = { (Point { x: 1, y: 2 }) }",
         "export let tuple() -> (Array<number>, number) = { ([1, 2], 3) }",
+        "export let pair = (<span>[</span>, <span>]</span>)",
+        "export let grouped = (<span>a,b</span>)",
     ] {
         assert!(exercise(source), "{source}");
     }
