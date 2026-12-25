@@ -720,18 +720,18 @@ fn dependency_path(path: &Path) -> PathBuf {
 fn dependency_exists<'a>(
     path: &Path,
     dependencies: &mut HashSet<PathBuf>,
-    probes: &mut HashMap<PathBuf, (PathBuf, bool)>,
+    probes: &mut HashMap<std::ffi::OsString, (PathBuf, bool)>,
     cache: &mut Option<&mut ResolveCache>,
     overlay: &impl Fn(&Path) -> Option<&'a str>,
 ) -> bool {
-    if let Some((_, exists)) = probes.get(path) {
+    if let Some((_, exists)) = probes.get(path.as_os_str()) {
         return *exists;
     }
     let candidate = path;
     let path = dependency_path(candidate);
     dependencies.insert(path.clone());
     let exists = overlay(&path).is_some() || path.is_file();
-    probes.insert(candidate.to_owned(), (path.clone(), exists));
+    probes.insert(candidate.as_os_str().to_owned(), (path.clone(), exists));
     if !exists && let Some(cache) = cache.as_deref_mut() {
         cache.remove(&path);
     }
@@ -753,7 +753,9 @@ struct ImportGraph {
     configs: HashMap<PathBuf, Option<PathBuf>>,
     // Filesystem observations belong to this graph, never the persistent syntax
     // cache: new analyses must see created/deleted candidates and overlay edits.
-    probes: HashMap<PathBuf, (PathBuf, bool)>,
+    // Preserve spelling: Path equality ignores trailing separators, but the
+    // filesystem distinguishes a symlink-to-file from that path followed by `/`.
+    probes: HashMap<std::ffi::OsString, (PathBuf, bool)>,
 }
 
 impl ImportGraph {
@@ -877,7 +879,7 @@ fn resolve_import_path<'a>(
     };
     let path = graph
         .probes
-        .get(&resolved_path)
+        .get(resolved_path.as_os_str())
         .map_or_else(|| dependency_path(&resolved_path), |(path, _)| path.clone());
     if crate::environment::is_config_file(&path) {
         graph.diagnostics.push(import_diagnostic(
@@ -1825,6 +1827,34 @@ mod tests {
             &mut Some(&mut cache),
             &|_| Some("export let value = 2"),
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_probe_with_trailing_separator_does_not_hide_target_overlay() {
+        let (_dir, base) = setup_files(&[
+            ("main.fl", ""),
+            ("sub/real.fl", "export type Disk = { value: number }"),
+        ]);
+        let link = base.join("link.fl");
+        std::os::unix::fs::symlink("sub/real.fl", &link).unwrap();
+        let target = base.join("sub/real.fl").canonicalize().unwrap();
+        let overlay = "export type Overlay = { value: string }";
+        let program = parse_program(
+            "import { Disk } from \"./link.fl/\"\nimport { Overlay } from \"./link.fl\"",
+        );
+        let (imports, dependencies, diagnostics) = resolve_imports_checked(
+            &base.join("main.fl"),
+            &program,
+            &TsconfigPaths::default(),
+            &mut ResolveCache::default(),
+            |path| (path == target).then_some(overlay),
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(imports["./link.fl/"].type_decls[0].name, "Disk");
+        assert_eq!(imports["./link.fl"].type_decls[0].name, "Overlay");
+        assert!(dependencies.contains(&target));
+        assert!(dependencies.contains(&link));
     }
 
     #[test]
