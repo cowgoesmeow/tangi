@@ -1,5 +1,5 @@
 use std::collections::{BTreeSet, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use floe_core::parser::{
     Parser,
@@ -10,17 +10,63 @@ use tower_lsp::lsp_types::{
     CompletionItem, CompletionItemKind, InsertTextFormat, Position, Range, TextEdit, Url,
 };
 
+pub(crate) struct AutoImports {
+    pub items: Vec<CompletionItem>,
+    base: Option<PathBuf>,
+    modules: Vec<String>,
+}
+
+impl AutoImports {
+    pub async fn finish(
+        mut self,
+        prefix: String,
+        linked: std::sync::Arc<tokio::sync::Mutex<floe_core::interop::native::LinkedExports>>,
+    ) -> Vec<CompletionItem> {
+        if self.modules.is_empty() {
+            return self.items;
+        }
+        // Waiting completions stay cancellable and consume no blocking workers.
+        let mut cache = linked.lock_owned().await;
+        tokio::task::spawn_blocking(move || {
+            if let Some(base) = self.base
+                && let Ok(names) = cache.names(&base, &self.modules)
+            {
+                for (specifier, name, function) in names {
+                    if name.starts_with(&prefix) {
+                        let kind = if *function {
+                            CompletionItemKind::FUNCTION
+                        } else {
+                            CompletionItemKind::CONSTANT
+                        };
+                        self.items.push(import_item(name.clone(), kind, specifier));
+                    }
+                }
+            }
+            self.items
+        })
+        .await
+        .expect("LSP auto-import worker panicked")
+    }
+}
+
 pub(crate) fn auto_imports(
     uri: &Url,
     prefix: &str,
     documents: &HashMap<Url, crate::Document>,
-    linked: &std::sync::Mutex<floe_core::interop::native::LinkedExports>,
-) -> Vec<CompletionItem> {
+) -> AutoImports {
     let Ok(source) = uri.to_file_path() else {
-        return Vec::new();
+        return AutoImports {
+            items: Vec::new(),
+            base: None,
+            modules: Vec::new(),
+        };
     };
     let Some(base) = source.parent() else {
-        return Vec::new();
+        return AutoImports {
+            items: Vec::new(),
+            base: None,
+            modules: Vec::new(),
+        };
     };
     let dependencies = dependencies(&source);
     let mut items = Vec::new();
@@ -46,22 +92,11 @@ pub(crate) fn auto_imports(
             }
         }
     }
-    if !modules.is_empty()
-        && let Ok(mut cache) = linked.lock()
-        && let Ok(names) = cache.names(base, &modules)
-    {
-        for (specifier, name, function) in names {
-            if name.starts_with(prefix) {
-                let kind = if *function {
-                    CompletionItemKind::FUNCTION
-                } else {
-                    CompletionItemKind::CONSTANT
-                };
-                items.push(import_item(name.clone(), kind, specifier));
-            }
-        }
+    AutoImports {
+        items,
+        base: Some(base.to_owned()),
+        modules,
     }
-    items
 }
 
 pub(super) fn dependencies(source: &Path) -> BTreeSet<String> {
@@ -143,5 +178,68 @@ pub(crate) fn import_item(
         }]),
         insert_text: Some(name),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use tokio::sync::Mutex;
+
+    fn plan(root: &Path) -> AutoImports {
+        AutoImports {
+            items: Vec::new(),
+            base: Some(root.to_owned()),
+            modules: vec!["./identity".into()],
+        }
+    }
+
+    #[tokio::test]
+    async fn foreign_completion_revalidates_dependency_and_releases_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("identity.ts");
+        let cache = Arc::new(Mutex::new(Default::default()));
+        let weak = Arc::downgrade(&cache);
+        for revision in 0..12 {
+            let name = format!("changed{revision}");
+            std::fs::write(&path, format!("export const {name}: number = 1;")).unwrap();
+            let items = plan(dir.path()).finish(String::new(), cache.clone()).await;
+            assert_eq!(
+                items
+                    .iter()
+                    .map(|item| item.label.as_str())
+                    .collect::<Vec<_>>(),
+                vec![name.as_str()]
+            );
+        }
+        drop(cache);
+        assert!(
+            weak.upgrade().is_none(),
+            "completion retained closed session"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelled_foreign_completion_does_not_block_runtime_or_retain_session() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("identity.ts"), "export const value = 1;").unwrap();
+        let cache = Arc::new(Mutex::new(Default::default()));
+        let weak = Arc::downgrade(&cache);
+        let locked = cache.lock().await;
+        let tasks: Vec<_> = (0..64)
+            .map(|_| tokio::spawn(plan(dir.path()).finish(String::new(), cache.clone())))
+            .collect();
+        tokio::task::yield_now().await;
+        for task in tasks {
+            task.abort();
+            assert!(task.await.unwrap_err().is_cancelled());
+        }
+        drop(locked);
+        drop(cache);
+        assert!(
+            weak.upgrade().is_none(),
+            "cancelled completion retained session"
+        );
     }
 }
