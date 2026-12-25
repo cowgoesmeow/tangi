@@ -47,15 +47,15 @@ Record the consumer revision, previous and new toolchain pins, deployment identi
 
 ## 0.17 audit
 
-Compare the 0.17 candidate against published 0.16. No grammar or package layout change is planned. Record results in the [release measurements](BASELINE.md).
+The candidate from `c7fda2f9` passed the following checks against published 0.16. No grammar or package layout change is required. See the [release measurements](BASELINE.md).
 
 | Surface | Evidence and decision |
 |---|---|
-| Language and evaluation | Require the piped conditional, branch execution and argument evaluation suites to pass for JS and TS. |
-| CLI and configuration | Reuse the same nested package and caches across toolchain changes. Reject stale implementations, overwritten user files and failed builds that change published output. |
-| JavaScript, TypeScript and helpers | Check both API directions and run the strict client on Node and Bun. Keep helpers separate from the root export. |
-| Consumer | Compare the 0.15 and 0.16 consumer declarations, exercise the new display-name policy and verify a local rollback. Check the unpublished compiler on a disposable copy. |
-| Distribution | Rehearse all three stages on Linux x64 and in the two guests. Run the native GitHub/mise check with 0.15 and 0.16 now, then 0.16 and 0.17 after publication. |
+| Language and evaluation | The conditional and argument-order suites passed for JS and TS. Diagnostics point to the result expression in incompatible branches. |
+| CLI and configuration | The nested package and a separate standalone project passed same-size edits and restoration at all three stages. The standalone fixture required a build receipt. An invalid edit preserved every published file. |
+| JavaScript, TypeScript and helpers | Both API directions passed. The strict client ran on Node and Bun with helpers separate from the root export. |
+| Consumer | The workspace advanced from 0.15 to 0.16. User and constituent declarations were unchanged; 67 core and eight backend tests passed. The previous toolchain and consumer output worked in isolation. The 0.17 archive rebuilt disposable copies and passed API, runtime and strict consumer checks. |
+| Distribution | All nine install, upgrade and rollback stages passed: Linux x64 locally, ARM64 under QEMU and Windows x64 under Wine. Linux x64 also passed GitHub/mise installation, upgrade and rollback using published 0.15 and 0.16. Repeat after publication. |
 
 This is not RC1 approval. The emulated runs provide no native ARM64 or Windows host evidence, and the workspace rollback provides no production evidence.
 
