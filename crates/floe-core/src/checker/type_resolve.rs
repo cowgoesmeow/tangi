@@ -269,23 +269,21 @@ impl Checker {
         if !info.type_params.is_empty() {
             return true;
         }
-        if matches!(info.def, super::TypeDef::Alias(_)) {
+        if let super::TypeDef::Alias(alias) = &info.def {
             // An imported foreign alias can be known only through chain probes.
             // Its producer's unresolved target is not a consumer type name.
             if self.is_imported_name(name)
-                && let super::TypeDef::Alias(super::TypeExpr {
-                    kind: super::TypeExprKind::Named { name: target, .. },
-                    ..
-                }) = &info.def
+                && let super::TypeExprKind::Named { name: target, .. } = &alias.kind
+                && !type_layout::is_builtin_type(target)
                 && self.env.lookup_type(target).is_none()
                 && self.env.lookup(target).is_none()
             {
                 return false;
             }
-            // Keep nested alias names available to field navigation and unfold
-            // them only when their own shape is requested. Generic aliases
-            // above must still specialize in the declaration's parameter scope.
-            return self.expanding_types.is_empty();
+            // Only a record literal owns navigable fields. Follow transparent
+            // chains so substitutions and Option/Result remain available.
+            return self.expanding_types.is_empty()
+                || !matches!(alias.kind, super::TypeExprKind::Record(_));
         }
         // Generic records have an existing structural input contract. Expand
         // their nested records once, retaining scoped back-edges. An alias

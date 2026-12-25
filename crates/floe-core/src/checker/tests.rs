@@ -8318,6 +8318,37 @@ export let handler(c: Context<unknown>) = {
 }
 
 #[test]
+fn transparent_chains_keep_specialization_and_propagation() {
+    let program = crate::parser::Parser::new(
+        r#"
+typealias Identity<T> = T
+typealias Numeric = Identity<number>
+typealias Count = Numeric
+typealias Maybe = Option<number>
+typealias Wrapped = Maybe
+typealias Attempt = Result<number, string>
+typealias Outcome = Attempt
+export let read(x: Count) -> number = { x }
+export let optional(x: Wrapped) -> Option<number> = {
+    let n = x?
+    Some(n)
+}
+export let checked(x: Outcome) -> Result<number, string> = {
+    let n = x?
+    Ok(n)
+}
+"#,
+    )
+    .parse_program()
+    .unwrap();
+    let (diagnostics, _, _, _) = Checker::new().check_with_types(&program);
+    assert!(
+        diagnostics.iter().all(|d| d.severity != Severity::Error),
+        "{diagnostics:?}"
+    );
+}
+
+#[test]
 fn chain_probe_resolves_for_fl_alias_type_param() {
     // When a function parameter is typed as a Floe type alias (e.g. db: Database
     // where `type Database = DrizzleType`), chain probes keyed by type name should resolve
