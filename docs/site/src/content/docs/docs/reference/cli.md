@@ -164,6 +164,14 @@ The isolated `experiments/date-fns` fixture migrates the complete date-fns 3.6.0
 subpath automatically and checks the published API bidirectionally, a TypeScript consumer, every
 runtime export and initializer call parity. It does not claim migration of the entire package.
 
+#### Guard clauses
+
+The migrator converts a returning `if` immediately followed by a fallback `return`
+at the end of a function into one conditional. For example, `if (s === null) return "missing"; return s;`
+becomes an exhaustive match for `s: string | null`. Only the selected branch runs.
+If the guard can fall through, make both outcomes explicit or keep the effectful code
+in a named TypeScript helper. Use `--dry-run` to review the conversion.
+
 #### Async functions
 
 Explicit `Promise<T>` returns support await in expressions, local constants and standalone
