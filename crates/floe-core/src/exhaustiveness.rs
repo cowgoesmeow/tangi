@@ -42,12 +42,71 @@ fn irrefutable(pattern: &Pattern) -> bool {
     }
 }
 
+type FieldNames<'a> = dyn Fn(&str, &str) -> Option<Vec<String>> + 'a;
+
+/// Missing constructors in declaration order, shared by diagnostics and quick fixes.
+pub fn missing_variants<T>(
+    subject: &Type,
+    arms: &[MatchArm<T>],
+    resolve_named: &dyn Fn(&Type) -> Type,
+    field_names: &FieldNames<'_>,
+) -> Vec<String> {
+    let Type::Union { name, variants } = subject else {
+        return Vec::new();
+    };
+    if arms
+        .iter()
+        .any(|arm| arm.guard.is_none() && irrefutable(&arm.pattern))
+    {
+        return Vec::new();
+    }
+    let covered = covered_variant_names(
+        arms,
+        variants,
+        resolve_named,
+        &CoverageBudget(Cell::new(16_384)),
+        &|variant| field_names(name, variant),
+    );
+    variants
+        .iter()
+        .filter(|(variant, _)| !covered.contains(variant.as_str()))
+        .map(|(variant, _)| variant.clone())
+        .collect()
+}
+
+fn covers_constructor(
+    pattern: &Pattern,
+    value: &TupleSlotValue,
+    names: Option<&[String]>,
+    budget: &CoverageBudget,
+) -> bool {
+    if let PatternKind::Variant {
+        name,
+        fields: crate::parser::ast::VariantPatternFields::Named(patterns),
+    } = &pattern.kind
+    {
+        let (Some(names), TupleSlotValue::Variant(variant, payload)) = (names, value) else {
+            return false;
+        };
+        return variant == name
+            && patterns.iter().all(|(label, pattern)| {
+                names
+                    .iter()
+                    .position(|field| field == label)
+                    .and_then(|index| payload.get(index))
+                    .is_some_and(|field| pattern_covers_value(pattern, field, budget))
+            });
+    }
+    pattern_covers_value(pattern, value, budget)
+}
+
 /// Collect variant names covered by unguarded arms.
 fn covered_variant_names<'a, T>(
     arms: &[MatchArm<T>],
     variants: &'a [(String, Vec<Type>)],
     resolve_named: &dyn Fn(&Type) -> Type,
     budget: &CoverageBudget,
+    field_names: &dyn Fn(&str) -> Option<Vec<String>>,
 ) -> HashSet<&'a str> {
     variants
         .iter()
@@ -79,11 +138,13 @@ fn covered_variant_names<'a, T>(
             }) {
                 return true;
             }
+            let names = field_names(name);
             constructor_values(name, fields, resolve_named, 0, budget)
                 .iter()
                 .all(|value| {
                     arms.iter().any(|arm| {
-                        arm.guard.is_none() && pattern_covers_value(&arm.pattern, value, budget)
+                        arm.guard.is_none()
+                            && covers_constructor(&arm.pattern, value, names.as_deref(), budget)
                     })
                 })
         })
@@ -175,7 +236,7 @@ fn check_required_variants<T>(
             ((*name).to_owned(), fields)
         })
         .collect::<Vec<_>>();
-    let covered = covered_variant_names(arms, &variants, &Type::clone, budget);
+    let covered = covered_variant_names(arms, &variants, &Type::clone, budget, &|_| None);
     let missing: Vec<&&str> = required.iter().filter(|r| !covered.contains(**r)).collect();
     if missing.is_empty() {
         return None;
@@ -207,6 +268,7 @@ pub fn check_match_exhaustiveness<T>(
     arms: &[MatchArm<T>],
     span: Span,
     resolve_named: &dyn Fn(&Type) -> Type,
+    field_names: &FieldNames<'_>,
 ) -> Vec<Diagnostic> {
     // Resolve Named types to their actual definitions.
     let resolved_ty;
@@ -234,10 +296,8 @@ pub fn check_match_exhaustiveness<T>(
     let budget = CoverageBudget(Cell::new(16_384));
 
     // Union types: check all variants covered
-    if let Type::Union { name, variants } = subject_ty {
-        let variant_names: HashSet<&str> = variants.iter().map(|(n, _)| n.as_str()).collect();
-        let covered = covered_variant_names(arms, variants, resolve_named, &budget);
-        let mut missing: Vec<_> = variant_names.difference(&covered).collect();
+    if let Type::Union { name, .. } = subject_ty {
+        let mut missing = missing_variants(subject_ty, arms, resolve_named, field_names);
         missing.sort_unstable();
         if !missing.is_empty() {
             let missing_str = missing
@@ -615,6 +675,8 @@ mod tests {
     #[test]
     fn unknown_payload_accepts_irrefutable_destructuring() {
         for source in [
+            "type Id = Id(number)\ntype Status = Confirmed { id: Id } | Pending\nlet f(x: Status) = { match x { Confirmed { id: Id(n) } -> n, Pending -> 0 } }",
+            "type Flag = | Enabled { on: boolean, n: number } | Empty\nlet f(x: Flag) = { match x { Empty -> 0, Enabled { n, on: true } -> n, Enabled { on: false, n } -> 0 } }",
             "let f(x: Option<Array<number>>) = { match x { Some([..xs]) -> 1, None -> 0 } }",
             "let f(x: Option<(number, number)>) = { match x { Some((a, b)) -> a, None -> 0 } }",
             "type Pair = { a: number, b: (number, number) }\nlet f(x: Option<Pair>) = { match x { Some({ a, b: (b, c) }) -> a, None -> 0 } }",
@@ -624,6 +686,10 @@ mod tests {
         }
         let diagnostics = check(
             "let f(x: Option<(number, number)>) = { match x { Some((0, b)) -> b, None -> 0 } }",
+        );
+        assert!(has_error(&diagnostics, ErrorCode::NonExhaustiveMatch));
+        let diagnostics = check(
+            "type Flag = | Enabled { on: boolean, n: number } | Empty\nlet f(x: Flag) = { match x { Empty -> 0, Enabled { n, on: true } -> n } }",
         );
         assert!(has_error(&diagnostics, ErrorCode::NonExhaustiveMatch));
         for pattern in ["[]", "[head, ..tail]"] {
