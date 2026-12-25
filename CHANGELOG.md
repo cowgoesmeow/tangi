@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.14.0-privfloe.1`
+
+- Parentheses now group a single expression even when it contains commas in a record, array, match or JSX text. A comma between expressions still constructs a tuple.
+- Unterminated strings now fail compilation. Close the literal with an unescaped quote before upgrading.
+- Diagnostics for unsupported TypeScript fields show the nested path that needs an adapter. The package checks cover direct date-fns and Valibot calls and adapters for Zustand and Effect.
+- The language server shares linked completion state within a project. Requests cancelled while waiting no longer occupy a blocking worker, and checking a completion no longer holds the open-document lock.
+- Incremental interface checks skip serializing function bodies when the signature already determines the public type. See the [measurements](floe-roadmap/BASELINE.md) for whole-build results.
+- The [compatibility checks](floe-roadmap/COMPATIBILITY.md) exercise package helper imports, JSON timings and recovery after a failed build, plus mise upgrade and rollback on each archive.
+
 ### Private fork release `0.13.0-privfloe.1`
 
 - Built-in collection types resolve consistently. Record constructors through aliases and renamed imports retain field types, defaults and bound methods, including after a re-export (#174, #175).
