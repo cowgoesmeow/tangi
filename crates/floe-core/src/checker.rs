@@ -346,6 +346,7 @@ pub struct Checker {
     expanding_types: Vec<String>,
     shadowed_import_types: HashSet<String>,
     nominal_import_types: HashSet<String>,
+    resolving_import_signatures: bool,
     /// Shared by a root annotation and all of its generic substitutions.
     type_resolution_depth: usize,
     type_resolution_budget: Option<usize>,
@@ -604,6 +605,7 @@ impl Checker {
             expanding_types: Vec::new(),
             shadowed_import_types: HashSet::new(),
             nominal_import_types: HashSet::new(),
+            resolving_import_signatures: false,
             type_resolution_depth: 0,
             type_resolution_budget: Some(4096),
             type_resolution_span: Span::new(0, 0, 0, 0),
@@ -964,6 +966,7 @@ impl Checker {
         }
 
         // Register value signatures from resolved imports.
+        self.resolving_import_signatures = true;
         for (source, resolved) in self
             .resolved_imports
             .iter()
@@ -1068,6 +1071,7 @@ impl Checker {
                 );
             }
         }
+        self.resolving_import_signatures = false;
         self.shadowed_import_types.clear();
         self.nominal_import_types.clear();
 

@@ -151,29 +151,29 @@ impl Checker {
                 Type::Tuple(types.iter().map(|t| self.resolve_type(t)).collect())
             }
             TypeExprKind::Intersection(types) => {
-                // Resolve each member and merge into a single Record if all are records,
-                // otherwise keep as the first resolved type (best-effort for npm interop)
-                let resolved: Vec<Type> = types.iter().map(|t| self.resolve_type(t)).collect();
+                // Merge fully known records. For mixed intersections keep the
+                // leading contract, just like simple_resolve_type_expr: a
+                // trailing foreign utility must not replace required fields.
+                let mut first = None;
                 let mut fields = Vec::new();
                 let mut all_records = true;
-                let mut first = None;
-                for ty in &resolved {
-                    let concrete = self
-                        .env
-                        .resolve_to_concrete(ty, &expr::simple_resolve_type_expr);
-                    if let Type::Record(f) = concrete {
-                        fields.extend(f);
-                    } else {
-                        all_records = false;
-                        if first.is_none() {
-                            first = Some(ty.clone());
+                for member in types {
+                    let ty = self.resolve_type(member);
+                    if all_records {
+                        match self
+                            .env
+                            .resolve_to_concrete(&ty, &expr::simple_resolve_type_expr)
+                        {
+                            Type::Record(record) => fields.extend(record),
+                            _ => all_records = false,
                         }
                     }
+                    first.get_or_insert(ty);
                 }
                 if all_records && !fields.is_empty() {
                     Type::Record(fields)
                 } else {
-                    first.unwrap_or_else(|| resolved.into_iter().next().unwrap_or(Type::Unknown))
+                    first.unwrap_or(Type::Unknown)
                 }
             }
             TypeExprKind::StringLiteral(value) => Type::foreign(format!("\"{value}\"")),
@@ -280,9 +280,10 @@ impl Checker {
             {
                 return false;
             }
-            // Only a record literal owns navigable fields. Follow transparent
-            // chains so substitutions and Option/Result remain available.
-            return self.expanding_types.is_empty()
+            // Private aliases must expand before leaving producer scope.
+            // Locally, keep the name of a nested record for field navigation.
+            return self.resolving_import_signatures
+                || self.expanding_types.is_empty()
                 || !matches!(alias.kind, super::TypeExprKind::Record(_));
         }
         // Generic records have an existing structural input contract. Expand
