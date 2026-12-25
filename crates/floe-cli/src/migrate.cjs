@@ -278,7 +278,12 @@ function variables(n, declarations = n.declarationList.declarations) {
   }).join('\n');
 }
 function branch(n) {
-  if (ts.isBlock(n)) return block(n);
+  if (ts.isBlock(n)) {
+    // A multi-statement branch lowers to an IIFE. Awaiting that wrapper
+    // would add a microtask before the original function settles.
+    if (n.statements.length > 1 && containsAwait(n)) fail(n, 'Keep multi-statement branches with await in TypeScript to preserve suspension timing');
+    return block(n);
+  }
   if (ts.isReturnStatement(n) && n.expression) return expr(n.expression);
   if (ts.isIfStatement(n) && n.elseStatement) return conditional(n);
   fail(n, 'Each conditional branch must return a value');

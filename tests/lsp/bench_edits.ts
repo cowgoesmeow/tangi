@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 interface Message {
   id?: number;
   method?: string;
-  params?: { version?: number; diagnostics?: { severity?: number }[] };
+  params?: { version?: number; diagnostics?: { severity: number; message: string }[] };
 }
 function parseMessage(text: string): Message {
   const value: unknown = JSON.parse(text);
@@ -21,7 +21,8 @@ function parseMessage(text: string): Message {
     if ("diagnostics" in value.params && Array.isArray(value.params.diagnostics)) {
       result.params.diagnostics = value.params.diagnostics.map((diagnostic: unknown) => {
         if (!diagnostic || typeof diagnostic !== "object" || !("severity" in diagnostic) || typeof diagnostic.severity !== "number") throw new Error("Invalid diagnostic");
-        return { severity: diagnostic.severity };
+        if (!("message" in diagnostic) || typeof diagnostic.message !== "string") throw new Error("Missing diagnostic message");
+        return { severity: diagnostic.severity, message: diagnostic.message };
       });
     }
   }
@@ -116,7 +117,10 @@ try {
     const diagnostic = await receive(message => message.method === "textDocument/publishDiagnostics" && message.params?.version === version);
     tails.push(performance.now() - start);
     if (dependencyChanges) dependencyEditMs.push(performance.now() - dependencyStart);
-    if (Boolean(diagnostic.params?.diagnostics?.some(d => d.severity === 1)) !== incompatible) throw new Error("Dependency diagnostics did not reflect the current TypeScript signature");
+    const errors = diagnostic.params?.diagnostics?.filter(d => d.severity === 1) ?? [];
+    if (incompatible ? errors.length !== 1 || !/expected `number`.*found `string`/s.test(errors[0].message) : errors.length !== 0) {
+      throw new Error(`Dependency diagnostics did not reflect the current TypeScript signature: ${JSON.stringify(errors)}`);
+    }
     const sample = await readFile(`/proc/${child.pid}/status`, "utf8");
     rssSamplesKiB.push(Number(/VmRSS:\s+(\d+)/.exec(sample)![1]));
   }

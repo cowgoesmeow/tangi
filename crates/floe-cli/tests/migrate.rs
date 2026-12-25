@@ -329,6 +329,14 @@ fn api_and_lossy_nullable_rejections_leave_no_candidate() {
 fn rejects_hidden_absence_suspension_and_prototype_changes_before_publication() {
     for (text, diagnostic) in [
         (
+            "export async function f(flag: boolean, p: Promise<number>): Promise<number> { if (flag) { const x = await p; return x + 1; } return 0; }",
+            "suspension timing",
+        ),
+        (
+            "export async function f(flag: boolean, p: Promise<number>): Promise<number> { if (flag) return 0; else { await p; return 1; } }",
+            "suspension timing",
+        ),
+        (
             "export function missing<T>(x: T | null): boolean { if (x === null) return true; return false; }",
             "generic payload",
         ),
