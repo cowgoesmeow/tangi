@@ -1709,6 +1709,7 @@ fn duplicate_import_floe_resolved_same_name_errors() {
         name: name.to_string(),
         type_params: vec![],
         def: TypeDef::Record(vec![RecordEntry::Field(Box::new(RecordField {
+            default_scope: None,
             name: "id".to_string(),
             type_ann: TypeExpr {
                 kind: TypeExprKind::Named {
@@ -3437,6 +3438,7 @@ fn resolved_module_with_display_trait() -> ResolvedImports {
         name: "User".to_string(),
         type_params: vec![],
         def: TypeDef::Record(vec![RecordEntry::Field(Box::new(RecordField {
+            default_scope: None,
             name: "name".to_string(),
             type_ann: TypeExpr {
                 kind: TypeExprKind::Named {
@@ -4159,6 +4161,7 @@ fn cross_file_spread_resolved_via_imports() {
         name: "Product".to_string(),
         def: TypeDef::Record(vec![
             RecordEntry::Field(Box::new(RecordField {
+                default_scope: None,
                 name: "rating".to_string(),
                 type_ann: TypeExpr {
                     kind: TypeExprKind::Named {
@@ -4172,6 +4175,7 @@ fn cross_file_spread_resolved_via_imports() {
                 span: dummy_span,
             })),
             RecordEntry::Field(Box::new(RecordField {
+                default_scope: None,
                 name: "title".to_string(),
                 type_ann: TypeExpr {
                     kind: TypeExprKind::Named {
@@ -5240,6 +5244,7 @@ fn for_block_same_fn_name_different_types_no_conflict() {
         name: "Accent".to_string(),
         type_params: vec![],
         def: TypeDef::Record(vec![RecordEntry::Field(Box::new(RecordField {
+            default_scope: None,
             name: "id".to_string(),
             type_ann: TypeExpr {
                 kind: TypeExprKind::Named {
@@ -7641,6 +7646,7 @@ fn named_import_not_in_resolved_fl_module_errors() {
         name: "User".to_string(),
         type_params: vec![],
         def: TypeDef::Record(vec![RecordEntry::Field(Box::new(RecordField {
+            default_scope: None,
             name: "name".to_string(),
             type_ann: TypeExpr {
                 kind: TypeExprKind::Named {

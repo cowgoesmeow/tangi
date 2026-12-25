@@ -4,6 +4,8 @@ use floe_core::{
     resolve::{ResolveCache, TsconfigPaths, runtime},
 };
 use std::{fs, path::Path};
+#[path = "runtime_graph/default_helpers.rs"]
+mod default_helpers;
 
 fn fixture(files: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();

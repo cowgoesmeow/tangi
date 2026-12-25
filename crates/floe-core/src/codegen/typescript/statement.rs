@@ -69,7 +69,7 @@ impl<'a> TypeScriptGenerator<'a> {
                         .rev()
                         .find(|decl| decl.exported && decl.name == spec.name)
                 })?;
-                if !used || !crate::desugar::has_runtime_defaults(binding) {
+                if !used || !crate::desugar::has_runtime_defaults(binding, module) {
                     return None;
                 }
                 let exported = crate::desugar::defaults_name(&spec.name);
@@ -232,8 +232,15 @@ impl<'a> TypeScriptGenerator<'a> {
             names.push(name);
         }
         names.extend(self.resolve_for_import_names(decl));
-        names.extend(self.resolve_type_method_import_names(decl));
-        names.extend(self.resolve_factory_import_names(decl));
+        for name in self
+            .resolve_type_method_import_names(decl)
+            .into_iter()
+            .chain(self.resolve_factory_import_names(decl))
+        {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
 
         // Every name the source listed carried no runtime form, so the
         // module still runs for its side effects and binds nothing.
@@ -291,20 +298,25 @@ impl<'a> TypeScriptGenerator<'a> {
                     spec.alias.as_ref().unwrap_or(&spec.name)
                 ));
             }
-            if let Some(binding) = self
+            if self
                 .ctx
                 .resolved_imports
                 .get(&decl.source)
-                .and_then(|module| {
-                    module.record_bindings.get(&spec.name).or_else(|| {
-                        module
-                            .type_decls
-                            .iter()
-                            .rev()
-                            .find(|binding| binding.exported && binding.name == spec.name)
-                    })
+                .is_some_and(|module| {
+                    module
+                        .record_bindings
+                        .get(&spec.name)
+                        .or_else(|| {
+                            module
+                                .type_decls
+                                .iter()
+                                .rev()
+                                .find(|binding| binding.exported && binding.name == spec.name)
+                        })
+                        .is_some_and(|binding| {
+                            crate::desugar::has_runtime_defaults(binding, module)
+                        })
                 })
-                && crate::desugar::has_runtime_defaults(binding)
             {
                 let source = crate::desugar::defaults_name(&spec.name);
                 let target =

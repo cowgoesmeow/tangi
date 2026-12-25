@@ -164,6 +164,7 @@ impl TypeContext {
                                 declaration.def = crate::desugar::imported_defaults(
                                     &declaration,
                                     spec.alias.as_ref().unwrap_or(&spec.name),
+                                    resolved,
                                 );
                                 let typed = crate::checker::attach_type_decl_shallow(&declaration);
                                 ctx.type_defs.insert(

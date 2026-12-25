@@ -1,9 +1,62 @@
 //! Record construction shapes, shared by checking and default expansion.
+mod defaults;
+pub(crate) use defaults::{InitializerError, validate_default_initializers};
+
 use std::collections::{HashMap, HashSet};
 
 use crate::parser::ast::{RecordEntry, RecordField, TypeDecl, TypeDef, TypeExpr, TypeExprKind};
 
 const STRUCTURE_BUDGET: usize = 4096;
+
+/// Capture the lexical origin before flattening and re-exporting declarations.
+pub(crate) fn scope_default_initializers(decl: &mut TypeDecl, scope: &std::path::Path) {
+    fn field(field: &mut RecordField, scope: &std::path::Path) {
+        if field.default.is_some() {
+            field.default_scope = Some(scope.to_owned());
+        }
+        ty(&mut field.type_ann, scope);
+    }
+    fn ty(value: &mut TypeExpr, scope: &std::path::Path) {
+        match &mut value.kind {
+            TypeExprKind::Record(fields) => {
+                for value in fields {
+                    field(value, scope);
+                }
+            }
+            TypeExprKind::Intersection(parts)
+            | TypeExprKind::Tuple(parts)
+            | TypeExprKind::Named {
+                type_args: parts, ..
+            } => {
+                for part in parts {
+                    ty(part, scope);
+                }
+            }
+            TypeExprKind::Array(inner) => ty(inner, scope),
+            TypeExprKind::Function {
+                params,
+                return_type,
+            } => {
+                for param in params {
+                    ty(&mut param.type_ann, scope);
+                }
+                ty(return_type, scope);
+            }
+            TypeExprKind::TypeOf(_) | TypeExprKind::StringLiteral(_) => {}
+        }
+    }
+    match &mut decl.def {
+        TypeDef::Record(entries) => {
+            for entry in entries {
+                if let RecordEntry::Field(value) = entry {
+                    field(value, scope);
+                }
+            }
+        }
+        TypeDef::Alias(value) => ty(value, scope),
+        TypeDef::Union(_) | TypeDef::StringLiteralUnion(_) => {}
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct ExpansionLimit;
@@ -433,8 +486,19 @@ fn resolve_fields<T: Clone + PartialEq>(
         let Some(default) = &field.default else {
             continue;
         };
-        if let Some(previous) = defaults.insert(&field.name, &default.kind) {
-            if validate_defaults && previous != &default.kind {
+        if let Some((previous, scope)) =
+            defaults.insert(&field.name, (&default.kind, &field.default_scope))
+        {
+            let literal = matches!(
+                default.kind,
+                crate::parser::ast::ExprKind::Number(_)
+                    | crate::parser::ast::ExprKind::String(_)
+                    | crate::parser::ast::ExprKind::Bool(_)
+                    | crate::parser::ast::ExprKind::Unit
+            );
+            if validate_defaults
+                && (previous != &default.kind || (!literal && scope != &field.default_scope))
+            {
                 return Err(FieldError::ConflictingDefault(field.name.clone()));
             }
             duplicates.push(index);

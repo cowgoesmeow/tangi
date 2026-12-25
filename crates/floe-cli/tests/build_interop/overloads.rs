@@ -32,21 +32,34 @@ export let pipeLeft() -> number = { Ready(2) |> describe }
 export let pipeRight() -> string = { Text("y") |> describe }
 export let stageLeft() -> number = { Ready(3) |> describe() }
 export let stageRight() -> string = { Text("z") |> describe() }
+export let qualifiedLeft() -> number = { Ready(4) |> Left.describe }
+export let qualifiedRight() -> string = { Text("q") |> Right.describe() }
 "#,
     )
     .unwrap();
-    for file in ["left.fl", "right.fl", "main.fl"] {
+    fs::write(
+        root.join("overlapping.fl"),
+        r#"
+import { Left, for Left } from "./left"
+import { Right, for Right } from "./right"
+export let overlapLeft() -> number = { Ready(5) |> Left.describe }
+export let overlapRight() -> string = { describe(Text("overlap")) }
+"#,
+    )
+    .unwrap();
+    for file in ["left.fl", "right.fl", "main.fl", "overlapping.fl"] {
         compile(root, file);
     }
     let driver = r#"
-import { directLeft, directRight, pipeLeft, pipeRight, stageLeft, stageRight } from './main';
-const left: number[] = [directLeft(), pipeLeft(), stageLeft()];
-const right: string[] = [directRight(), pipeRight(), stageRight()];
+import { directLeft, directRight, pipeLeft, pipeRight, stageLeft, stageRight, qualifiedLeft, qualifiedRight } from './main';
+import { overlapLeft, overlapRight } from './overlapping';
+const left: number[] = [directLeft(), pipeLeft(), stageLeft(), qualifiedLeft(), overlapLeft()];
+const right: string[] = [directRight(), pipeRight(), stageRight(), qualifiedRight(), overlapRight()];
 console.log(JSON.stringify([left, right]));
 "#;
     assert_eq!(
         run_checked(root, driver).trim(),
-        r#"[[11,12,13],["right:x","right:y","right:z"]]"#
+        r#"[[11,12,13,14,15],["right:x","right:y","right:z","right:q","right:overlap"]]"#
     );
     let bun = Command::new("bun")
         .current_dir(root)
@@ -55,6 +68,6 @@ console.log(JSON.stringify([left, right]));
         .unwrap();
     assert_eq!(
         success(bun).trim(),
-        r#"[[11,12,13],["right:x","right:y","right:z"]]"#
+        r#"[[11,12,13,14,15],["right:x","right:y","right:z","right:q","right:overlap"]]"#
     );
 }
