@@ -346,6 +346,7 @@ pub struct Checker {
     expanding_types: Vec<String>,
     shadowed_import_types: HashSet<String>,
     nominal_import_types: HashSet<String>,
+    resolving_import_signatures: bool,
     /// Shared by a root annotation and all of its generic substitutions.
     type_resolution_depth: usize,
     type_resolution_budget: Option<usize>,
@@ -604,6 +605,7 @@ impl Checker {
             expanding_types: Vec::new(),
             shadowed_import_types: HashSet::new(),
             nominal_import_types: HashSet::new(),
+            resolving_import_signatures: false,
             type_resolution_depth: 0,
             type_resolution_budget: Some(4096),
             type_resolution_span: Span::new(0, 0, 0, 0),
@@ -964,6 +966,7 @@ impl Checker {
         }
 
         // Register value signatures from resolved imports.
+        self.resolving_import_signatures = true;
         for (source, resolved) in self
             .resolved_imports
             .iter()
@@ -1068,7 +1071,7 @@ impl Checker {
                 );
             }
         }
-        self.shadowed_import_types.clear();
+        self.resolving_import_signatures = false;
         self.nominal_import_types.clear();
 
         // First pass: register all type declarations and traits
@@ -1076,6 +1079,49 @@ impl Checker {
         for (_, decl) in selected.into_values() {
             self.register_type_decl(&decl, Span::new(0, 0, 0, 0));
         }
+        for item in &program.items {
+            let ItemKind::Import(import) = &item.kind else {
+                continue;
+            };
+            let Some(module) = self.resolved_imports.get(&import.source) else {
+                continue;
+            };
+            let bindings: Vec<_> = import
+                .specifiers
+                .iter()
+                .filter_map(|spec| {
+                    let decl = module.record_bindings.get(&spec.name).or_else(|| {
+                        spec.alias.as_ref()?;
+                        module
+                            .type_decls
+                            .iter()
+                            .rev()
+                            .find(|decl| decl.exported && decl.name == spec.name)
+                    })?;
+                    // Unshadowed, directly imported records already have their
+                    // native declaration. Replacing it with a structural copy
+                    // erases the identity of nested records used by trait calls.
+                    if spec.alias.is_none()
+                        && matches!(decl.def, TypeDef::Record(_))
+                        && !self.shadowed_import_types.contains(&spec.name)
+                    {
+                        return None;
+                    }
+                    Some((
+                        crate::record_resolution::binding(
+                            decl,
+                            spec.alias.as_deref().unwrap_or(&spec.name),
+                            spec.span,
+                        ),
+                        spec.span,
+                    ))
+                })
+                .collect();
+            for (decl, span) in bindings {
+                self.register_type_decl(&decl, span);
+            }
+        }
+        self.shadowed_import_types.clear();
         for item in &program.items {
             match &item.kind {
                 ItemKind::TypeDecl(decl) => {

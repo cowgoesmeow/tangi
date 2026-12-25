@@ -27,7 +27,20 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             ItemKind::Const(decl) => self.emit_const(decl),
             ItemKind::Function(decl) => self.emit_function(decl),
-            ItemKind::TypeDecl(decl) => self.emit_type_decl(decl),
+            ItemKind::TypeDecl(decl) => {
+                let emitted = self.emit_type_decl(decl);
+                if decl.exported
+                    && let Some(factory) = self.ctx.resolution.factory_names.get(&decl.name)
+                    && *factory != format!("{}__make", decl.name)
+                {
+                    pretty::concat([
+                        emitted,
+                        pretty::str(format!("\nexport {{ {factory} as {}__make }};", decl.name)),
+                    ])
+                } else {
+                    emitted
+                }
+            }
             ItemKind::ForBlock(block) => self.emit_for_block(block),
             ItemKind::TraitDecl(_) => pretty::nil(),
             ItemKind::TestBlock(block) => self.emit_test_block(block),
@@ -37,8 +50,51 @@ impl<'a> TypeScriptGenerator<'a> {
 
     // ── Import ───────────────────────────────────────────────────
 
-    #[allow(clippy::too_many_lines)]
     fn emit_import(&mut self, decl: &ImportDecl) -> Document {
+        let source = self.emit_source_import(decl);
+        let Some(module) = self.ctx.resolved_imports.get(&decl.source) else {
+            return source;
+        };
+        let helpers: Vec<_> = decl
+            .specifiers
+            .iter()
+            .filter_map(|spec| {
+                let local = spec.alias.as_ref().unwrap_or(&spec.name);
+                let helper = crate::desugar::defaults_name(local);
+                let used = self.ctx.value_used_names.contains(&helper);
+                let binding = module.record_bindings.get(&spec.name).or_else(|| {
+                    module
+                        .type_decls
+                        .iter()
+                        .rev()
+                        .find(|decl| decl.exported && decl.name == spec.name)
+                })?;
+                if !used || !crate::desugar::has_runtime_defaults(binding, module) {
+                    return None;
+                }
+                let exported = crate::desugar::defaults_name(&spec.name);
+                Some(if exported == helper {
+                    helper
+                } else {
+                    format!("{exported} as {helper}")
+                })
+            })
+            .collect();
+        if helpers.is_empty() {
+            return source;
+        }
+        pretty::concat([
+            source,
+            pretty::str(format!(
+                "\nimport {{ {} }} from \"{}\";",
+                helpers.join(", "),
+                decl.source
+            )),
+        ])
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn emit_source_import(&mut self, decl: &ImportDecl) -> Document {
         if decl.specifiers.is_empty()
             && decl.for_specifiers.is_empty()
             && decl.default_import.is_none()
@@ -176,8 +232,15 @@ impl<'a> TypeScriptGenerator<'a> {
             names.push(name);
         }
         names.extend(self.resolve_for_import_names(decl));
-        names.extend(self.resolve_trait_impl_import_names(decl));
-        names.extend(self.resolve_factory_import_names(decl));
+        for name in self
+            .resolve_type_method_import_names(decl)
+            .into_iter()
+            .chain(self.resolve_factory_import_names(decl))
+        {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
 
         // Every name the source listed carried no runtime form, so the
         // module still runs for its side effects and binds nothing.
@@ -201,10 +264,64 @@ impl<'a> TypeScriptGenerator<'a> {
             if i > 0 {
                 s.push_str(", ");
             }
+            if self
+                .ctx
+                .resolved_imports
+                .get(&decl.source)
+                .is_some_and(|module| {
+                    module
+                        .type_decls
+                        .iter()
+                        .any(|declaration| declaration.name == spec.name)
+                        && !module
+                            .function_decls
+                            .iter()
+                            .any(|declaration| declaration.name == spec.name)
+                        && !module.const_names.contains(&spec.name)
+                })
+            {
+                s.push_str("type ");
+            }
             s.push_str(&spec.name);
             if let Some(alias) = &spec.alias {
                 s.push_str(" as ");
                 s.push_str(alias);
+            }
+            if let Some(factory) = self
+                .ctx
+                .resolved_imports
+                .get(&decl.source)
+                .and_then(|module| module.record_factories.get(&spec.name))
+            {
+                s.push_str(&format!(
+                    ", {factory} as {}__make",
+                    spec.alias.as_ref().unwrap_or(&spec.name)
+                ));
+            }
+            if self
+                .ctx
+                .resolved_imports
+                .get(&decl.source)
+                .is_some_and(|module| {
+                    module
+                        .record_bindings
+                        .get(&spec.name)
+                        .or_else(|| {
+                            module
+                                .type_decls
+                                .iter()
+                                .rev()
+                                .find(|binding| binding.exported && binding.name == spec.name)
+                        })
+                        .is_some_and(|binding| {
+                            crate::desugar::has_runtime_defaults(binding, module)
+                        })
+                })
+            {
+                let source = crate::desugar::defaults_name(&spec.name);
+                let target =
+                    crate::desugar::defaults_name(spec.alias.as_ref().unwrap_or(&spec.name));
+                s.push_str(&format!(", {source} as {target}"));
             }
         }
         s.push_str(&format!(" }} from \"{}\";", decl.source));
@@ -739,6 +856,28 @@ impl<'a> TypeScriptGenerator<'a> {
         }
 
         docs.push(pretty::str(";"));
+        let ctx = self.ctx;
+        if let Some(fields) = ctx.record_default_helpers.get(&decl.name) {
+            docs.push(pretty::str(format!(
+                "\nexport const {} = {{",
+                crate::desugar::defaults_name(&decl.name)
+            )));
+            for field in fields {
+                let Some(value) = &field.default else {
+                    continue;
+                };
+                let (declarations, body) =
+                    self.in_projection_scope(|generator| generator.emit_expr(value));
+                docs.push(pretty::str(format!("\n  {}: () => {{ ", field.name)));
+                if let Some(declarations) = declarations {
+                    docs.push(declarations);
+                }
+                docs.push(pretty::str("return "));
+                docs.push(body);
+                docs.push(pretty::str("; },"));
+            }
+            docs.push(pretty::str("\n};"));
+        }
 
         pretty::concat(docs)
     }
@@ -868,7 +1007,7 @@ impl<'a> TypeScriptGenerator<'a> {
     ///
     /// The name still does work in Floe: `checker::imports` activates every
     /// `impl Discountable for T` block in that module. The methods those
-    /// blocks emit come in through `resolve_trait_impl_import_names`.
+    /// blocks emit come in through `resolve_type_method_import_names`.
     pub(super) fn trait_import_names(&self, decl: &ImportDecl) -> HashSet<String> {
         let Some(resolved) = self.ctx.resolved_imports.get(&decl.source) else {
             return HashSet::new();
@@ -886,34 +1025,24 @@ impl<'a> TypeScriptGenerator<'a> {
             .collect()
     }
 
-    /// The trait impl methods an import brings into scope.
-    ///
-    /// A trait impl emits a free function in the module that declares it,
-    /// so a caller in another module needs the name imported. Naming either
-    /// the trait or the implementing type activates the impl, which is the
-    /// rule `checker::imports` applies, so codegen reads the same rule and
-    /// the two passes cannot part.
-    ///
+    /// Methods activated by importing their receiver type or implemented trait.
+    /// This includes ordinary for-blocks as well as trait implementations.
     /// A name the file declares itself is left out. TypeScript reports a
     /// duplicate identifier for a local declaration and an import of one
     /// name.
-    pub(super) fn resolve_trait_impl_import_names(&self, decl: &ImportDecl) -> Vec<String> {
+    pub(super) fn resolve_type_method_import_names(&self, decl: &ImportDecl) -> Vec<String> {
         let Some(resolved) = self.ctx.resolved_imports.get(&decl.source) else {
             return Vec::new();
         };
 
         let mut names: Vec<String> = Vec::new();
         for block in &resolved.for_blocks {
-            let Some(trait_name) = &block.trait_name else {
-                continue;
-            };
             let Some(type_name) = for_block_base_type_name(&block.type_name) else {
                 continue;
             };
-            let activated = decl
-                .specifiers
-                .iter()
-                .any(|spec| spec.name == *trait_name || spec.name == type_name);
+            let activated = decl.specifiers.iter().any(|spec| {
+                spec.name == type_name || block.trait_name.as_ref() == Some(&spec.name)
+            });
             if !activated {
                 continue;
             }
@@ -941,12 +1070,13 @@ impl<'a> TypeScriptGenerator<'a> {
         };
         let mut names = Vec::new();
         for spec in &decl.specifiers {
-            let has_trait_impl = resolved.for_blocks.iter().any(|block| {
-                block.trait_name.is_some()
-                    && for_block_base_type_name(&block.type_name) == Some(spec.name.as_str())
-            });
-            if has_trait_impl {
-                names.push(format!("{}__make", spec.name));
+            if let Some(factory) = resolved.record_factories.get(&spec.name) {
+                let local = format!("{}__make", spec.alias.as_ref().unwrap_or(&spec.name));
+                names.push(if *factory == local {
+                    local
+                } else {
+                    format!("{factory} as {local}")
+                });
             }
         }
         names

@@ -480,7 +480,9 @@ impl Checker {
                     .flat_map(|scope| scope.keys().map(String::as_str)),
             );
             let help = match correction {
-                crate::suggestions::Spelling::Absent => "check the spelling or add an explicit import from the module exporting this value".into(),
+                crate::suggestions::Spelling::Absent => format!(
+                    "check the spelling or add `import {{ {name} }} from \"./module.fl\"` using the actual exporting module's relative path; the value must be exported by that module"
+                ),
                 crate::suggestions::Spelling::Unique(name) => format!("did you mean `{name}`?"),
                 crate::suggestions::Spelling::Ambiguous => "multiple similarly spelled bindings are in scope; choose the intended value or import explicitly".into(),
             };
@@ -1419,7 +1421,7 @@ impl Checker {
                 let too_many = arg_types.len() > params.len();
                 let too_few = !slot_check_ran && arg_types.len() < required_params;
                 if too_many {
-                    self.emit_error(
+                    self.emit_error_with_help(
                         format!(
                             "`{callee_name}` expects at most {} argument{}, found {}",
                             params.len(),
@@ -1429,6 +1431,7 @@ impl Checker {
                         span,
                         ErrorCode::TypeMismatch,
                         "too many arguments",
+                        crate::suggestions::arity_help(params.len(), arg_types.len()),
                     );
                 } else if too_few {
                     let expected_msg = if required_params == params.len() {
@@ -1440,7 +1443,7 @@ impl Checker {
                     } else {
                         format!("{} to {} arguments", required_params, params.len())
                     };
-                    self.emit_error(
+                    self.emit_error_with_help(
                         format!(
                             "`{callee_name}` expects {expected_msg}, found {}",
                             arg_types.len()
@@ -1448,6 +1451,7 @@ impl Checker {
                         span,
                         ErrorCode::TypeMismatch,
                         "wrong number of arguments",
+                        crate::suggestions::arity_help(required_params, arg_types.len()),
                     );
                 }
 
@@ -1701,13 +1705,6 @@ impl Checker {
         call_span: Span,
     ) {
         let param_names: Vec<String> = self.fn_param_names[callee_name].clone();
-        let expected_labels = || {
-            param_names
-                .iter()
-                .map(|n| format!("`{n}`"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
 
         use crate::hir::Argument;
         let mut covered = vec![Argument::Default; param_names.len()];
@@ -1758,13 +1755,8 @@ impl Checker {
                 Arg::Named { label, value } => {
                     hit_named = true;
                     let Some(slot) = param_names.iter().position(|n| n == label) else {
-                        self.emit_error_with_help(
-                            format!("unknown argument `{label}` in call to `{callee_name}`"),
-                            value.span,
-                            ErrorCode::UnknownField,
-                            format!("`{label}` is not a parameter of `{callee_name}`"),
-                            format!("expected one of: {}", expected_labels()),
-                        );
+                        // Diagnose after collecting every occupied slot, including
+                        // later named arguments, so a correction cannot duplicate one.
                         continue;
                     };
                     if covered[slot] != Argument::Default {
@@ -1781,17 +1773,87 @@ impl Checker {
             }
         }
 
+        self.report_unfilled_slots(
+            callee_name,
+            &param_names,
+            required_params,
+            args,
+            &covered,
+            call_span,
+        );
+        self.argument_slots.insert(callee_id, covered);
+    }
+
+    fn report_unfilled_slots(
+        &mut self,
+        callee_name: &str,
+        param_names: &[String],
+        required_params: usize,
+        args: &[Arg],
+        covered: &[crate::hir::Argument],
+        call_span: Span,
+    ) {
+        use crate::hir::Argument;
+
+        for arg in args {
+            let Arg::Named { label, value } = arg else {
+                continue;
+            };
+            if param_names.iter().any(|name| name == label) {
+                continue;
+            }
+            let available = || {
+                param_names
+                    .iter()
+                    .zip(covered)
+                    .filter(|(_, slot)| **slot == Argument::Default)
+                    .map(|(name, _)| name.as_str())
+            };
+            let help = match crate::suggestions::spelling(label, available()) {
+                crate::suggestions::Spelling::Unique(name) => {
+                    format!("did you mean argument `{name}`? Rename the label, keeping its value")
+                }
+                crate::suggestions::Spelling::Ambiguous | crate::suggestions::Spelling::Absent => {
+                    let labels = available()
+                        .map(|name| format!("`{name}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    if labels.is_empty() {
+                        "all declared parameters are already supplied; check the callee and remove the extra argument only if its value is not needed".into()
+                    } else {
+                        format!("choose an unfilled parameter label: {labels}")
+                    }
+                }
+            };
+            self.emit_error_with_help(
+                format!("unknown argument `{label}` in call to `{callee_name}`"),
+                value.span,
+                ErrorCode::UnknownField,
+                format!("`{label}` is not a parameter of `{callee_name}`"),
+                help,
+            );
+        }
+
         for (i, name) in param_names.iter().enumerate() {
-            if covered[i] == Argument::Default && i < required_params {
-                self.emit_error(
+            // Only omit a missing-slot diagnostic when an unknown label could
+            // actually be its misspelling. Unrelated omissions remain actionable.
+            let misspelled = covered[i] == Argument::Default
+                && i < required_params
+                && args.iter().any(|arg| {
+                    matches!(arg, Arg::Named { label, .. }
+                        if !param_names.iter().any(|name| name == label)
+                            && crate::suggestions::spelling_candidate(label, name))
+                });
+            if !misspelled && covered[i] == Argument::Default && i < required_params {
+                self.emit_error_with_help(
                     format!("missing required argument `{name}` in call to `{callee_name}`"),
                     call_span,
                     ErrorCode::TypeMismatch,
                     format!("parameter `{name}` was not provided"),
+                    format!("provide `{name}: value` with the parameter's declared type; choose the value explicitly rather than inserting a placeholder"),
                 );
             }
         }
-        self.argument_slots.insert(callee_id, covered);
     }
 
     fn check_boolean_operand(&mut self, ty: &Type, concrete: &Type, span: Span, op: &str) {
@@ -2221,7 +2283,41 @@ impl Checker {
         });
         self.unused.used_names.insert(type_name.to_string());
 
-        let type_info = self.env.lookup_type(type_name).cloned();
+        let mut type_info = self.env.lookup_type(type_name).cloned();
+        if matches!(
+            type_info.as_ref().map(|info| &info.def),
+            Some(TypeDef::Alias(_))
+        ) {
+            use crate::record_resolution::FieldError;
+            let fields = match crate::record_resolution::try_fields(type_name, |name| {
+                self.env
+                    .lookup_type(name)
+                    .filter(|info| !info.opaque)
+                    .map(|info| (info.type_params.clone(), info.def.clone()))
+            }) {
+                Ok(fields) => fields,
+                Err(FieldError::Limit) => return self.report_type_expansion_error(span),
+                Err(FieldError::ConflictingDefault(field)) => {
+                    self.emit_error(
+                        format!("conflicting defaults for field `{field}` in `{type_name}`"),
+                        span,
+                        ErrorCode::DuplicateDefinition,
+                        "inherited defaults must agree",
+                    );
+                    return Type::Error;
+                }
+            };
+            if let Some(fields) = fields
+                && let Some(info) = &mut type_info
+            {
+                info.def = TypeDef::Record(
+                    fields
+                        .into_iter()
+                        .map(|field| super::RecordEntry::Field(Box::new(field)))
+                        .collect(),
+                );
+            }
+        }
         let is_record = matches!(type_info.as_ref().map(|i| &i.def), Some(TypeDef::Record(_)));
 
         // Records and non-records take opposite construction operators:
@@ -2708,6 +2804,11 @@ impl Checker {
         if let Some(record) = inferred_record {
             return record;
         }
+        if let Some(owner) = crate::record_resolution::owner(type_name, |name| {
+            self.env.lookup_type(name).map(|info| info.def.clone())
+        }) {
+            return Type::Named(owner);
+        }
         Type::Named(type_name.to_string())
     }
 
@@ -2779,10 +2880,24 @@ impl Checker {
                 }
             }
         } else if let ExprKind::Construct { args, spread, .. } = &expr.kind {
-            if let Some(owner) = self.expr_types.resolution().named_type(name) {
+            let resolved_name = match ty {
+                Type::Named(owner) => owner.as_str(),
+                _ => name.as_str(),
+            };
+            if let Some(owner) = self
+                .expr_types
+                .resolution()
+                .named_type(resolved_name)
+                .or_else(|| self.expr_types.resolution().named_type(name))
+            {
                 Constructor::Record {
                     owner,
-                    factory: self.expr_types.resolution().factories.contains(name),
+                    factory: self
+                        .expr_types
+                        .resolution()
+                        .factory_names
+                        .get(name)
+                        .cloned(),
                 }
             } else if spread.is_some() || args.iter().any(|a| matches!(a, Arg::Named { .. })) {
                 // Recovery for an unresolved record, not a positional JS constructor.
@@ -2849,16 +2964,22 @@ impl Checker {
         // Qualified for-block call: `row |> AccentRow.toModel` or `row |> AccentRow.toModel(args)`
         if let Some((type_name, func_name)) = member_info
             && let Some(overloads) = self.for_block_overloads.get(func_name)
-            && let Some((_, fn_type)) = overloads.iter().find(|(tn, _)| tn == type_name)
+            && let receiver = self
+                .env
+                .lookup(type_name)
+                .map(super::dispatch::receiver_name)
+                .map_or_else(|| type_name.to_string(), |name| name.into_owned())
+            && let Some((_, fn_type)) = overloads.iter().find(|(tn, _)| tn == &receiver)
         {
             let result = match fn_type {
                 Type::Function { return_type, .. } => return_type.as_ref().clone(),
                 _ => Type::Unknown,
             };
             self.unused.used_names.insert(func_name.to_string());
+            self.unused.used_names.insert(type_name.to_string());
             self.record_dispatch(
                 dispatch_expr.id,
-                type_name,
+                &receiver,
                 func_name,
                 dispatch_expr.span,
                 false,
@@ -3301,7 +3422,7 @@ impl Checker {
             return;
         }
 
-        self.emit_error(
+        self.emit_error_with_help(
             format!(
                 "`{display_name}` expects {expected} argument{}, found {supplied}",
                 if expected == 1 { "" } else { "s" }
@@ -3309,6 +3430,7 @@ impl Checker {
             span,
             ErrorCode::TypeMismatch,
             label,
+            crate::suggestions::arity_help(expected, supplied),
         );
     }
 
@@ -4041,7 +4163,9 @@ impl Checker {
                 .map(|(name, _)| name.as_str()),
         ) {
             crate::suggestions::Spelling::Unique(name) => {
-                format!("did you mean field `{name}`?")
+                format!(
+                    "did you mean field `{name}`?\nreplace only `{field}` with `{name}`, keeping the receiver unchanged; the field must belong to `{obj_ty}`"
+                )
             }
             crate::suggestions::Spelling::Ambiguous => format!(
                 "multiple similarly spelled fields exist on this receiver; choose the intended field. {}",
@@ -4136,6 +4260,30 @@ impl Checker {
 
     /// Resolve a type to its concrete definition, following Named type lookups.
     pub(crate) fn resolve_type_to_concrete(&mut self, ty: &Type) -> Type {
+        if let Type::Named(name) = ty
+            && self
+                .env
+                .lookup_type(name)
+                .is_some_and(|info| matches!(info.def, TypeDef::Alias(_)))
+            && let Some(fields) = crate::record_resolution::fields(name, |name| {
+                self.env
+                    .lookup_type(name)
+                    .filter(|info| !info.opaque)
+                    .map(|info| (info.type_params.clone(), info.def.clone()))
+            })
+        {
+            return Type::Record(
+                fields
+                    .iter()
+                    .map(|field| {
+                        (
+                            field.name.clone(),
+                            simple_resolve_type_expr(&field.type_ann),
+                        )
+                    })
+                    .collect(),
+            );
+        }
         let resolved = self.env.resolve_to_concrete(ty, &simple_resolve_type_expr);
         // If still Named or Foreign after type_defs resolution, check if it's a known
         // value (e.g. built-in Response, Error, or TS interface imported via DTS)
@@ -4216,6 +4364,21 @@ impl Checker {
             ));
         }
 
+        if expected.is_result()
+            && !found.is_result()
+            && let Some(ok) = expected.result_ok()
+            && !matches!(ok, Type::Unknown | Type::Var(_))
+            && !matches!(found, Type::Unknown | Type::Error | Type::Var(_))
+            && self.types_compatible(ok, found)
+        {
+            return Some((
+                format!(
+                    "expected `{expected}`, found `{found}` — wrap a successful value with `Ok(...)` or return `Err(error)` for failure"
+                ),
+                format!("expected `{expected}`, actual `{found}`"),
+            ));
+        }
+
         // Both are records — diff the fields and report only mismatches
         if let (Type::Record(exp_fields), Type::Record(fnd_fields)) = (expected, found) {
             let fnd_map: std::collections::HashMap<&str, &Type> =
@@ -4291,23 +4454,15 @@ pub fn simple_resolve_type_expr<T>(type_expr: &crate::parser::ast::TypeExpr<T>) 
                     .map(simple_resolve_type_expr)
                     .unwrap_or(Type::Unknown)
             };
+            if let Some(builtin) = super::types::BuiltinGeneric::named(name) {
+                return builtin.resolve(arg);
+            }
             match name.as_str() {
                 type_layout::TYPE_NUMBER => Type::Number,
                 type_layout::TYPE_STRING => Type::String,
                 type_layout::TYPE_BOOLEAN => Type::Bool,
                 type_layout::TYPE_UNIT => Type::Unit,
                 type_layout::TYPE_UNDEFINED => Type::Undefined,
-                type_layout::TYPE_ARRAY => Type::Array(Arc::new(arg(0))),
-                type_layout::TYPE_MAP => Type::Map {
-                    key: Arc::new(arg(0)),
-                    value: Arc::new(arg(1)),
-                },
-                type_layout::TYPE_SET => Type::Set {
-                    element: Arc::new(arg(0)),
-                },
-                type_layout::TYPE_OPTION => Type::option_of(arg(0)),
-                type_layout::TYPE_SETTABLE => Type::Settable(Arc::new(arg(0))),
-                type_layout::TYPE_RESULT => Type::result_of(arg(0), arg(1)),
                 _ => Type::Named(name.to_string()),
             }
         }

@@ -222,6 +222,7 @@ impl Attacher<'_> {
             name: field.name,
             type_ann: self.type_expr(field.type_ann),
             default: field.default.map(|e| self.expr(e)),
+            default_scope: field.default_scope,
             span: field.span,
         }
     }
@@ -711,6 +712,7 @@ mod tests {
             name: "Point".to_string(),
             type_params: vec![],
             def: TypeDef::Record(vec![RecordEntry::Field(Box::new(RecordField {
+                default_scope: None,
                 name: "x".to_string(),
                 type_ann: TypeExpr {
                     kind: TypeExprKind::Named {

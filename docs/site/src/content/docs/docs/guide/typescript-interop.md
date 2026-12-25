@@ -123,6 +123,22 @@ error[E013]: cannot find module `"date-fns"`
 
 Install the matching `@types` package when declarations are missing. If the result is `any`, `unknown` or too complex to represent, validate it in a typed TypeScript wrapper. Floe reports **E059** rather than accepting an unchecked result.
 
+Boundary checks honor `exactOptionalPropertyTypes` and
+`noUncheckedIndexedAccess` from your tsconfig: an omitted optional field is
+not the same as a present `undefined`, and unchecked array/dictionary reads
+may be absent. Keep these options enabled in TypeScript consumers too.
+
+Unsupported result types such as `bigint` and `unique symbol` are named in
+the diagnostic. Expose a concrete supported value from a typed TypeScript
+adapter instead of casting the result or adding `trusted`. Overloaded
+function values must be invoked before crossing the boundary; direct calls
+still select their overload normally.
+
+The opt-in interop regression corpus checks the same Floe-generated declarations
+with TypeScript 5.9.3, 6.0.3 and 7.1.1-rc. It exercises generics, nullable values,
+discriminated unions and both strictness flags. Install its dependencies with
+`cd experiments/tsrs-interop && bun install --frozen-lockfile`.
+
 Some forms, including destructured bindings and JSX callbacks, still use the compatibility resolver. **W004** means that resolver could not check the call. A failed native query never retries through it.
 
 ### What Floe never reports as a missing package

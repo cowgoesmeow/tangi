@@ -2076,6 +2076,161 @@ async fn scheduling_project_discovery_transfers_published_dependency_ownership()
 }
 
 #[tokio::test]
+async fn scheduling_repeated_project_changes_release_retired_state() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, _) = scheduling_project();
+    let nested = dir.path().join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    let config = nested.join("tsconfig.json");
+    let uri = Url::from_file_path(nested.join("main.fl")).unwrap();
+    std::fs::write(
+        dir.path().join("dep.fl"),
+        "export let value() -> number = { 42 }",
+    )
+    .unwrap();
+    let source = "import { value } from \"../dep\"\nexport let answer: number = value()";
+    let mut retired_project = None::<std::sync::Weak<Project>>;
+    let mut retired_source = None::<std::sync::Weak<str>>;
+    for version in 1..=64 {
+        if version % 2 == 0 {
+            std::fs::write(&config, "{}").unwrap();
+        } else if config.exists() {
+            std::fs::remove_file(&config).unwrap();
+        }
+        server
+            .edit_document(uri.clone(), source, version, version == 1)
+            .await;
+        let publication = scheduling_diagnostic(&mut wire).await;
+        assert_eq!(publication["version"], version);
+        assert_eq!(publication["diagnostics"], serde_json::json!([]));
+        if let Some(project) = retired_project.take() {
+            assert!(project.upgrade().is_none(), "retired project retained");
+        }
+        if let Some(source) = retired_source.take() {
+            assert!(source.upgrade().is_none(), "retired buffer retained");
+        }
+        let inputs = server.inputs.lock().await;
+        assert!(inputs.pending.is_empty());
+        assert!(inputs.in_flight.is_empty());
+        assert!(Arc::ptr_eq(
+            &inputs.open[&uri].source,
+            &server.documents.read().await[&uri].content
+        ));
+        retired_project = Some(Arc::downgrade(&inputs.open[&uri].project));
+        retired_source = Some(Arc::downgrade(&inputs.open[&uri].source));
+        drop(inputs);
+        assert_eq!(server.projects.lock().await.roots.len(), 1);
+        assert_eq!(server.documents.read().await.len(), 1);
+        assert_eq!(server.reverse_deps.read().await.len(), 1);
+    }
+    server.forget_document(&uri).await;
+    assert!(scheduling_diagnostic(&mut wire).await["version"].is_null());
+    assert!(retired_project.unwrap().upgrade().is_none());
+    assert!(retired_source.unwrap().upgrade().is_none());
+    assert!(server.projects.lock().await.roots.is_empty());
+    assert!(server.documents.read().await.is_empty());
+    assert!(server.reverse_deps.read().await.is_empty());
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_repeated_edit_bursts_publish_only_latest_diagnostics() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (_dir, uri) = scheduling_project();
+    server
+        .edit_document(uri.clone(), "let answer = 0", 0, true)
+        .await;
+    scheduling_diagnostic(&mut wire).await;
+    let project = server.inputs.lock().await.open[&uri].project.clone();
+    for round in 0..24 {
+        let (reached, resume) = scheduling_pause(&project).await;
+        let mut edits = Vec::new();
+        let mut sources = Vec::new();
+        let spawn_edit = |edit| {
+            let server = server.clone();
+            let uri = uri.clone();
+            tokio::spawn(async move {
+                let source = if edit == 8 && round % 2 == 0 {
+                    "export let answer: number = \"wrong\""
+                } else {
+                    "export let answer: number = 42"
+                };
+                server
+                    .edit_document(uri, source, round * 8 + edit, false)
+                    .await;
+            })
+        };
+        edits.push(spawn_edit(1));
+        reached.await.unwrap();
+        sources.push(Arc::downgrade(
+            &server.inputs.lock().await.open[&uri].source,
+        ));
+        for edit in 2..=8 {
+            edits.push(spawn_edit(edit));
+            scheduling_accepted(&server, &uri, round * 8 + edit).await;
+            sources.push(Arc::downgrade(
+                &server.inputs.lock().await.open[&uri].source,
+            ));
+        }
+        resume.send(()).unwrap();
+        for edit in edits {
+            edit.await.unwrap();
+        }
+        let publication = scheduling_diagnostic(&mut wire).await;
+        assert_eq!(publication["version"], (round + 1) * 8);
+        assert_eq!(
+            publication["diagnostics"].as_array().unwrap().is_empty(),
+            round % 2 != 0
+        );
+        assert!(sources[..7].iter().all(|source| source.upgrade().is_none()));
+        let inputs = server.inputs.lock().await;
+        assert!(inputs.pending.is_empty());
+        assert!(inputs.in_flight.is_empty());
+        assert_eq!(inputs.open.len(), 1);
+    }
+    server.forget_document(&uri).await;
+    assert!(scheduling_diagnostic(&mut wire).await["version"].is_null());
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_repeated_project_visits_release_closed_sessions() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    for _ in 0..32 {
+        let (_dir, uri) = scheduling_project();
+        server
+            .edit_document(uri.clone(), "export let answer = 42", 1, true)
+            .await;
+        let publication = scheduling_diagnostic(&mut wire).await;
+        assert_eq!(publication["uri"], uri.as_str());
+        assert_eq!(publication["version"], 1);
+        assert_eq!(publication["diagnostics"], serde_json::json!([]));
+        let (project, source) = {
+            let inputs = server.inputs.lock().await;
+            (
+                Arc::downgrade(&inputs.open[&uri].project),
+                Arc::downgrade(&inputs.open[&uri].source),
+            )
+        };
+        server.forget_document(&uri).await;
+        let publication = scheduling_diagnostic(&mut wire).await;
+        assert_eq!(publication["uri"], uri.as_str());
+        assert!(publication["version"].is_null());
+        assert_eq!(publication["diagnostics"], serde_json::json!([]));
+        assert!(project.upgrade().is_none());
+        assert!(source.upgrade().is_none());
+        assert!(server.projects.lock().await.roots.is_empty());
+        assert!(server.documents.read().await.is_empty());
+        assert!(server.reverse_deps.read().await.is_empty());
+        let inputs = server.inputs.lock().await;
+        assert!(inputs.open.is_empty());
+        assert!(inputs.pending.is_empty());
+        assert!(inputs.in_flight.is_empty());
+    }
+    transport.abort();
+}
+
+#[tokio::test]
 async fn scheduling_close_during_project_transfer_releases_published_owner() {
     let (server, mut wire, transport) = scheduling_server().await;
     let (dir, keeper) = scheduling_project();

@@ -80,6 +80,22 @@ const verbatimImportsDiffer = options.verbatimModuleSyntax &&
   JSON.stringify(runtimeImports(source.text)) !== JSON.stringify(runtimeImports(source.text, false));
 const nullableParameters = new Map();
 const narrowed = new Set();
+// Local, unaliased type export lists can be folded into declarations without
+// introducing runtime bindings or changing module evaluation.
+const listedTypeExports = new Set();
+for (const declaration of source.statements) {
+  if (!ts.isExportDeclaration(declaration) || declaration.moduleSpecifier ||
+      !declaration.exportClause || !ts.isNamedExports(declaration.exportClause)) continue;
+  for (const entry of declaration.exportClause.elements) {
+    if (!(declaration.isTypeOnly || entry.isTypeOnly) || entry.propertyName) continue;
+    const symbol = checker.getExportSpecifierLocalTargetSymbol(entry);
+    if (symbol?.declarations?.every(node =>
+        node.getSourceFile() === source &&
+        (ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node)))) {
+      listedTypeExports.add(symbol);
+    }
+  }
+}
 const builtinNames = new Set(['Array', 'String', 'Number', 'Boolean', 'Option', 'Result', 'Promise', 'Console', 'JSON', 'Math', 'Settable', 'Some', 'None', 'Ok', 'Err', 'Value', 'Clear', 'Unchanged']);
 function fail(n, message) {
   const a = source.getLineAndCharacterOfPosition(n.getStart(source));
@@ -93,7 +109,8 @@ function id(n) {
 }
 function modifiers(n, allowed = []) {
   for (const m of n.modifiers || []) if (!allowed.includes(m.kind)) fail(m, 'Unsupported modifier');
-  return (n.modifiers || []).some(m => m.kind === ts.SyntaxKind.ExportKeyword) ? 'export ' : '';
+  return (n.modifiers || []).some(m => m.kind === ts.SyntaxKind.ExportKeyword) ||
+    (n.name && listedTypeExports.has(checker.getSymbolAtLocation(n.name))) ? 'export ' : '';
 }
 function string(n) {
   if (!n.text.isWellFormed()) fail(n, 'Unpaired UTF-16 surrogates require manual migration');
@@ -321,6 +338,11 @@ function siblingCandidates(specifier) {
 }
 function statement(n) {
   if (ts.isImportDeclaration(n)) return imports(n);
+  if (ts.isExportDeclaration(n) && !n.moduleSpecifier && n.exportClause &&
+      ts.isNamedExports(n.exportClause) && n.exportClause.elements.length &&
+      n.exportClause.elements.every(entry =>
+        (n.isTypeOnly || entry.isTypeOnly) && !entry.propertyName &&
+        listedTypeExports.has(checker.getExportSpecifierLocalTargetSymbol(entry)))) return '';
   if (ts.isVariableStatement(n)) return variables(n);
   const prefix = modifiers(n, [ts.SyntaxKind.ExportKeyword, ts.SyntaxKind.AsyncKeyword]);
   if (ts.isTypeAliasDeclaration(n)) {

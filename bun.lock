@@ -4,6 +4,7 @@
   "workspaces": {
     "": {
       "devDependencies": {
+        "@thi.ng/math": "5.15.0",
         "bunup": "0.16.32",
         "dequal": "2.0.3",
         "esbuild": "0.28.2",
@@ -131,7 +132,7 @@
     },
     "integrations/bun-plugin": {
       "name": "@floeorg/bun-plugin",
-      "version": "0.12.0-privfloe.1",
+      "version": "0.13.0-privfloe.1",
       "dependencies": {
         "@floeorg/core": "workspace:*",
       },
@@ -142,7 +143,7 @@
     },
     "integrations/core": {
       "name": "@floeorg/core",
-      "version": "0.12.0-privfloe.1",
+      "version": "0.13.0-privfloe.1",
       "devDependencies": {
         "@types/node": "^25.9.5",
         "typescript": "^6.0.3",
@@ -150,7 +151,7 @@
     },
     "integrations/esbuild-plugin": {
       "name": "@floeorg/esbuild-plugin",
-      "version": "0.12.0-privfloe.1",
+      "version": "0.13.0-privfloe.1",
       "dependencies": {
         "@floeorg/core": "workspace:*",
       },
@@ -188,7 +189,7 @@
     },
     "integrations/rolldown-plugin": {
       "name": "@floeorg/rolldown-plugin",
-      "version": "0.12.0-privfloe.1",
+      "version": "0.13.0-privfloe.1",
       "dependencies": {
         "@floeorg/core": "workspace:*",
       },
@@ -204,7 +205,7 @@
     },
     "integrations/vite-plugin": {
       "name": "@floeorg/vite-plugin",
-      "version": "0.12.0-privfloe.1",
+      "version": "0.13.0-privfloe.1",
       "dependencies": {
         "@floeorg/core": "workspace:*",
       },
@@ -700,6 +701,10 @@
     "@tanstack/router-core": ["@tanstack/router-core@1.171.21", "", { "dependencies": { "@tanstack/history": "1.162.1", "cookie-es": "3.1.1", "seroval": "1.6.2", "seroval-plugins": "1.6.2" } }, "sha512-t6xUHBO94nQDrPHPh6ag5UuKHWIkVjq9s63q2ctbxgzq3vtSoGKmAIdLD5o+NU6JUS1ppXRHgL0YGzEHvH32Ng=="],
 
     "@tanstack/store": ["@tanstack/store@0.9.3", "", {}, "sha512-8reSzl/qGWGGVKhBoxXPMWzATSbZLZFWhwBAFO9NAyp0TxzfBP0mIrGb8CP8KrQTmvzXlR/vFPPUrHTLBGyFyw=="],
+
+    "@thi.ng/api": ["@thi.ng/api@8.12.29", "", {}, "sha512-baKwW9MkKDmkSG24lkMS2S/hRH6j0qBFwVGqYvf2wfC0e9mzY1+wDuTv81YDuhqYDCkiphAKxqoiWXRw/E6B8w=="],
+
+    "@thi.ng/math": ["@thi.ng/math@5.15.0", "", { "dependencies": { "@thi.ng/api": "^8.12.11" } }, "sha512-/FTvny5HM7KKsebupp3LBeMkgo+FgJrKnOlawCiSAUzvBPyCUVr6lWvTucf0qCkiAuWW/i32clBdL4i8uuWOXg=="],
 
     "@tybys/wasm-util": ["@tybys/wasm-util@0.10.5", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-dOGOPxlaNV+G046mZzN+9C0dAcQZeSKcXiVaM0TYy/LM4ttTmgSBDxYfovcYI8Em3+eAbiAYpvWLOv8+ZVRJKA=="],
 

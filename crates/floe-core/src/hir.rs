@@ -84,7 +84,7 @@ pub struct Resolution {
     types: HashMap<String, TypeId>,
     variants: HashMap<TypeId, Vec<(String, Span)>>,
     methods: HashMap<String, HashMap<String, CallableId>>,
-    pub(crate) factories: std::collections::HashSet<String>,
+    pub(crate) factory_names: HashMap<String, String>,
     pub(crate) variadic: std::collections::HashSet<Span>,
     pub(crate) imports: HashMap<Span, Boundary>,
     pub(crate) aliases: HashMap<Span, CallableId>,
@@ -160,8 +160,9 @@ impl Resolution {
         let Some(receiver) = block.type_name.base_name() else {
             return;
         };
-        if block.trait_name.is_some() {
-            self.factories.insert(receiver.clone());
+        if block.trait_name.is_some() && matches!(module, Module::Local) {
+            self.factory_names
+                .insert(receiver.clone(), format!("{receiver}__make"));
         }
         for f in &block.functions {
             let id = CallableId(self.intern(module.clone(), &f.name, Some(block.span)));
@@ -170,6 +171,22 @@ impl Resolution {
                 .entry(receiver.clone())
                 .or_default()
                 .insert(f.name.clone(), id);
+        }
+    }
+    fn register_imported_methods(
+        &mut self,
+        source: &ResolvedImports,
+        block: &ForBlock,
+        module: &Module,
+    ) {
+        self.register_methods(block, module);
+        if let Some(written) = block.type_name.base_name() {
+            let identity = source.receiver_identity(&written);
+            if identity != written
+                && let Some(methods) = self.methods.get(&written).cloned()
+            {
+                self.methods.insert(identity.to_owned(), methods);
+            }
         }
     }
 
@@ -196,10 +213,20 @@ impl Resolution {
                     self.register_type(decl, module, span);
                 }
                 for block in &source.for_blocks {
-                    self.register_methods(
+                    self.register_imported_methods(
+                        source,
                         block,
                         &origin(&block.type_name.base_name().unwrap_or_default()).0,
                     );
+                }
+            }
+            if let Some(source) = source {
+                for spec in &import.specifiers {
+                    if source.record_factories.contains_key(&spec.name) {
+                        let local = spec.alias.as_ref().unwrap_or(&spec.name);
+                        self.factory_names
+                            .insert(local.clone(), format!("{local}__make"));
+                    }
                 }
             }
             let mut bind = |name: &str, local: &str, span, trusted| {
@@ -242,6 +269,26 @@ impl Resolution {
                     self.functions.insert(f.name.clone(), item.span);
                 }
                 _ => {}
+            }
+        }
+        let declarations: HashMap<_, _> = program
+            .items
+            .iter()
+            .filter_map(|item| {
+                if let ItemKind::TypeDecl(decl) = &item.kind {
+                    Some((decl.name.clone(), decl.def.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for name in declarations.keys() {
+            if let Some(factory) = crate::record_resolution::factory(
+                name,
+                |name| declarations.get(name).cloned(),
+                &self.factory_names,
+            ) {
+                self.factory_names.insert(name.clone(), factory);
             }
         }
     }

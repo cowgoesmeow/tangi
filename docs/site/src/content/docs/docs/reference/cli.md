@@ -9,11 +9,11 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.12.0-privfloe.1.tgz
+bun add -d ./linux-x64/cli-0.13.0-privfloe.1.tgz
 bunx --no-install floe --version
 ```
 
-The fork version in this checkout is `0.12.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The fork version in this checkout is `0.13.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
@@ -135,6 +135,10 @@ than silently changing implementations; use an explicit TypeScript extension. Mi
 runtime import emission under the nearest `tsconfig.json`, including `verbatimModuleSyntax`.
 Conversions that would change module evaluation or runtime value/type bindings are rejected,
 including an inline type-only import that TypeScript retains as an empty side-effect import.
+
+Local unaliased type-only export lists, such as `type Data = { value: string }; export type { Data };`,
+are folded into exported structural declarations. Export aliases, re-exports and lists containing
+runtime exports still require a TypeScript facade or manual migration.
 
 #### Optional data and module initializers
 
