@@ -45,6 +45,20 @@ Attach the Windows version, native architecture, tool versions and all three `PA
 
 Record the consumer revision, previous and new toolchain pins, deployment identifier, checks on real requests and rollback evidence. Restore the previous application artifact with its matching pin and verify the same requests. Keep customer data and logs out of the compiler repository. Workspace-only checks do not qualify.
 
+## 0.16 audit
+
+The candidate was checked against published 0.15. No grammar, public package layout or configuration change is required.
+
+| Surface | Evidence and decision |
+|---|---|
+| Language and evaluation | Runtime tests exercise selected branches and single evaluation in TS and JS. A piped condition could return its own boolean instead of the selected number in 0.15. Rebuild affected outputs; this is a correctness fix. |
+| CLI and configuration | The nested package build exercised package discovery, helper configuration, success and failure reports, byte-preserving failure and repair across both versions. Migration now refuses generic absence checks and awaiting branch blocks when it cannot preserve behavior. |
+| JavaScript, TypeScript and helpers | The strict client compiled at all three stages. Both API directions passed, as did Node and Bun execution. The frozen archive client checked ESM, maps and declarations on each target. |
+| Consumer | The dedicated workspace upgraded from published 0.14 to 0.15. The migrated experience sorter agreed on 151,875 pairs. The candidate rebuilt disposable consumer sources and passed strict callers, runtime checks and the utility API check. No deployment took place. |
+| Distribution | All nine archive stages passed: Linux x64 locally, ARM64 under QEMU and Windows x64 under Wine. The separate native Linux x64 mise rehearsal used the two published versions, 0.14 and 0.15. Repeat the public-install check after publication. |
+
+This is not RC1 approval. The emulated runs provide no native ARM64 or Windows host evidence, and the workspace rollback provides no production evidence.
+
 ## RC blockers
 
 - An unexplained change in accepted source, emitted behavior or consumer types, or an outstanding reproducible wrong-code issue.
