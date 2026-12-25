@@ -5233,7 +5233,10 @@ let _independent = apply(42, (value) -> value + 1)
         Some("Array<string>")
     );
     assert_eq!(types.get("_nested").map(String::as_str), Some("string"));
-    assert_eq!(types.get("_independent").map(String::as_str), Some("number"));
+    assert_eq!(
+        types.get("_independent").map(String::as_str),
+        Some("number")
+    );
 }
 
 #[test]

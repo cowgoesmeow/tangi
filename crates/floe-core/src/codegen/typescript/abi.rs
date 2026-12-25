@@ -111,18 +111,21 @@ pub(super) fn needs_conversion(t: &TsType) -> bool {
     }
 }
 
+fn convert_payload(parts: &[TsType], value: &str, outbound: bool) -> String {
+    let mut payload = parts
+        .iter()
+        .filter(|t| !matches!(t, TsType::Null | TsType::Undefined));
+    match (payload.next(), payload.next()) {
+        (Some(inner), None) => convert(inner, value, outbound),
+        _ => value.into(),
+    }
+}
+
 /// None is directional; Settable's null is a distinct, preserved state.
 pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
     match t {
         TsType::Union(parts) if t.is_nullable() => {
-            let mut payload = parts
-                .iter()
-                .filter(|t| !matches!(t, TsType::Null | TsType::Undefined));
-            let inner = if let (Some(inner), None) = (payload.next(), payload.next()) {
-                convert(inner, value, outbound)
-            } else {
-                value.into()
-            };
+            let inner = convert_payload(parts, value, outbound);
             let absent = if outbound && !parts.iter().any(|t| matches!(t, TsType::Undefined)) {
                 "null"
             } else {
@@ -176,13 +179,7 @@ pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
                             // The surrounding spread already excluded absence. Avoid
                             // reintroducing undefined into an exact optional write.
                             let payload = if let TsType::Union(parts) = &f.ty {
-                                let mut parts = parts.iter().filter(|part| {
-                                    !matches!(part, TsType::Null | TsType::Undefined)
-                                });
-                                match (parts.next(), parts.next()) {
-                                    (Some(inner), None) => convert(inner, &field, outbound),
-                                    _ => field.clone(),
-                                }
+                                convert_payload(parts, &field, outbound)
                             } else {
                                 convert(&f.ty, &field, outbound)
                             };

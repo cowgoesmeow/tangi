@@ -68,7 +68,9 @@ pub(crate) fn completions<'a>(
                     || (token.kind == TokenKind::Comma && token.span.end == start);
                 if at_key && token.kind.ident_role().is_some() && token.span.start <= start {
                     replacement_end = token.span.end;
-                    has_colon = tokens.get(i + 1).is_some_and(|t| t.kind == TokenKind::Colon);
+                    has_colon = tokens
+                        .get(i + 1)
+                        .is_some_and(|t| t.kind == TokenKind::Colon);
                 }
             }
             if field_start && token.kind.ident_role().is_some() {

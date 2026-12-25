@@ -1597,9 +1597,7 @@ impl Checker {
                                 let (Arg::Positional(e) | Arg::Named { value: e, .. }) = arg;
                                 matches!(e.kind, ExprKind::Arrow { .. })
                             });
-                        if !deferred
-                            && let Some(param_ty) = param_at(i)
-                        {
+                        if !deferred && let Some(param_ty) = param_at(i) {
                             let _ = unify::unify(param_ty, arg_ty);
                         }
                     }
@@ -2518,7 +2516,8 @@ impl Checker {
                         crate::suggestions::Spelling::Unique(name) => format!(
                             "did you mean field `{name}`? Keep the original value and change its label"
                         ),
-                        _ => {
+                        crate::suggestions::Spelling::Absent
+                        | crate::suggestions::Spelling::Ambiguous => {
                             let names = available
                                 .map(|name| format!("`{name}`"))
                                 .collect::<Vec<_>>()

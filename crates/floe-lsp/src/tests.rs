@@ -3791,7 +3791,12 @@ async fn record_literal_completion_offers_only_missing_keys() {
         let offset = marked.find('|').unwrap();
         let source = marked.replacen('|', "", 1);
         server
-            .edit_document(uri.clone(), source.as_str(), version as i32 + 1, version == 0)
+            .edit_document(
+                uri.clone(),
+                source.as_str(),
+                version as i32 + 1,
+                version == 0,
+            )
             .await;
         scheduling_diagnostic(&mut wire).await;
         let result = server
@@ -3856,13 +3861,17 @@ async fn record_literal_completion_preserves_existing_colon_and_value_context() 
     .into_iter()
     .enumerate()
     {
-        let marked = format!(
-            "type User = {{ name: string }}\nlet value = \"Ada\"\nlet _user = {literal}"
-        );
+        let marked =
+            format!("type User = {{ name: string }}\nlet value = \"Ada\"\nlet _user = {literal}");
         let offset = marked.find('|').unwrap();
         let source = marked.replacen('|', "", 1);
         server
-            .edit_document(uri.clone(), source.as_str(), version as i32 + 1, version == 0)
+            .edit_document(
+                uri.clone(),
+                source.as_str(),
+                version as i32 + 1,
+                version == 0,
+            )
             .await;
         scheduling_diagnostic(&mut wire).await;
         let result = server
