@@ -50,9 +50,18 @@ impl Inputs {
     pub(super) fn unchanged(&self) -> bool {
         let observations = self.observations.lock().unwrap();
         !observations.inconsistent
+            // Metadata and failed lookups often identify a changed dependency.
+            // Check them before allocating and hashing every consumed source.
             && observations.paths.iter().all(|(path, answers)| {
                 answers
                     .iter()
+                    .filter(|answer| !matches!(answer, Answer::Read(_)))
+                    .all(|answer| *answer == answer.current(&*self.inner, path))
+            })
+            && observations.paths.iter().all(|(path, answers)| {
+                answers
+                    .iter()
+                    .filter(|answer| matches!(answer, Answer::Read(_)))
                     .all(|answer| *answer == answer.current(&*self.inner, path))
             })
     }

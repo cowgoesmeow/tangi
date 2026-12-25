@@ -82,19 +82,26 @@ try {
   const trials = Number(process.env.FLOE_LSP_TRIALS ?? 5);
   if (![functions, burst, trials].every(value => Number.isSafeInteger(value) && value >= 1)) throw new Error("Expected positive function, burst and trial counts");
   const foreign = process.env.FLOE_LSP_AMBIENT === "1"
-    ? 'import { identity } from "./identity"\nlet foreign = identity(42)\n'
+    ? 'import { identity } from "./identity"\nlet foreign: number = identity(42)\n'
     : "";
   const source = foreign + Array.from({ length: functions }, (_, i) => `export let f${i}(x: number) -> number = { x + ${i} }`).join("\n") + "\n";
   send("textDocument/didOpen", { textDocument: { uri, languageId: "floe", version: 1, text: source } });
   await flush();
-  await receive(message => message.method === "textDocument/publishDiagnostics" && message.params?.version === 1);
+  const initial = await receive(message => message.method === "textDocument/publishDiagnostics" && message.params?.version === 1);
+  if (initial.params?.diagnostics?.some(d => d.severity === 1)) throw new Error("Unexpected initial diagnostics");
   const tails: number[] = [];
   const rssSamplesKiB: number[] = [];
+  const dependencyEditMs: number[] = [];
   let version = 1;
   for (let trial = 0; trial < trials; trial++) {
-    if (process.env.FLOE_LSP_DEPENDENCY_CHANGES === "1") {
+    const dependencyStart = performance.now();
+    const dependencyChanges = process.env.FLOE_LSP_DEPENDENCY_CHANGES === "1";
+    const incompatible = dependencyChanges && trial % 2 === 0;
+    if (dependencyChanges) {
       if (!foreign) throw new Error("Dependency changes require FLOE_LSP_AMBIENT=1");
-      await writeFile(join(root, "identity.ts"), `export function identity(x: number): number { return x + ${trial}; }\n`);
+      await writeFile(join(root, "identity.ts"), incompatible
+        ? 'export function identity(x: number): string { return String(x); }\n'
+        : `export function identity(x: number): number { return x + ${trial}; }\n`);
       send("workspace/didChangeWatchedFiles", { changes: [{ uri: pathToFileURL(join(root, "identity.ts")).href, type: 2 }] });
       await flush();
     }
@@ -108,12 +115,13 @@ try {
     }
     const diagnostic = await receive(message => message.method === "textDocument/publishDiagnostics" && message.params?.version === version);
     tails.push(performance.now() - start);
-    if (diagnostic.params?.diagnostics?.some(d => d.severity === 1)) throw new Error("Unexpected diagnostics");
+    if (dependencyChanges) dependencyEditMs.push(performance.now() - dependencyStart);
+    if (Boolean(diagnostic.params?.diagnostics?.some(d => d.severity === 1)) !== incompatible) throw new Error("Dependency diagnostics did not reflect the current TypeScript signature");
     const sample = await readFile(`/proc/${child.pid}/status`, "utf8");
     rssSamplesKiB.push(Number(/VmRSS:\s+(\d+)/.exec(sample)![1]));
   }
   const status = await readFile(`/proc/${child.pid}/status`, "utf8");
-  console.log(JSON.stringify({ binary, sourceBytes: Buffer.byteLength(source), edits: burst * trials, tailMs: tails, maxTailMs: Math.max(...tails), rssSamplesKiB, rssKiB: Number(/VmRSS:\s+(\d+)/.exec(status)![1]), peakKiB: Number(/VmHWM:\s+(\d+)/.exec(status)![1]) }));
+  console.log(JSON.stringify({ binary, sourceBytes: Buffer.byteLength(source), edits: burst * trials, tailMs: tails, maxTailMs: Math.max(...tails), dependencyEditMs, rssSamplesKiB, rssKiB: Number(/VmRSS:\s+(\d+)/.exec(status)![1]), peakKiB: Number(/VmHWM:\s+(\d+)/.exec(status)![1]) }));
 } finally {
   clearTimeout(timeout);
   child.kill();
