@@ -35,7 +35,7 @@ On an authorized Windows x64 machine with Node and mise on `PATH`, copy only `sc
 ```powershell
 node --version
 mise --version
-node .\verify-native.mjs 0.18.0-privfloe.1 0.19.0-privfloe.1
+node .\verify-native.mjs 0.19.0-privfloe.1 0.20.0-privfloe.1
 if ($LASTEXITCODE -ne 0) { throw 'Floe qualification failed' }
 ```
 
