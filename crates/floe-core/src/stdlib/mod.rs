@@ -25,7 +25,7 @@ mod url;
 mod url_search_params;
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use crate::checker::{Type, type_any_nested};
 
@@ -58,21 +58,29 @@ impl StdlibFn {
 /// Registry of all standard library functions.
 #[derive(Default)]
 pub struct StdlibRegistry {
-    functions: Vec<StdlibFn>,
+    functions: Arc<[StdlibFn]>,
     /// Every type name the stdlib declares. Derived from `functions` once,
     /// because `resolve_named_type` asks about it on a hot path. See
     /// `declares_type`.
-    declared_types: HashSet<String>,
+    declared_types: Arc<HashSet<String>>,
 }
 
 impl StdlibRegistry {
     pub fn new() -> Self {
-        let functions = build_stdlib();
-        let declared_types = collect_declared_types(&functions);
-
+        // Signatures contain only generic markers, never inference variables:
+        // callers instantiate them before unification. Keep the immutable
+        // registry shared across checkers and generators, including threads.
+        static REGISTRY: LazyLock<StdlibRegistry> = LazyLock::new(|| {
+            let functions = build_stdlib();
+            let declared_types = collect_declared_types(&functions);
+            StdlibRegistry {
+                functions: functions.into(),
+                declared_types: Arc::new(declared_types),
+            }
+        });
         Self {
-            functions,
-            declared_types,
+            functions: Arc::clone(&REGISTRY.functions),
+            declared_types: Arc::clone(&REGISTRY.declared_types),
         }
     }
 
@@ -302,6 +310,39 @@ fn build_stdlib() -> Vec<StdlibFn> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_signatures_specialize_independently_across_threads() {
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..8)
+                .map(|index| {
+                    scope.spawn(move || {
+                        let (source, expected) = if index % 2 == 0 {
+                            ("export let first = Array.head([1, 2])", "Option<number>")
+                        } else {
+                            (
+                                "export let first = Array.head([\"a\", \"b\"])",
+                                "Option<string>",
+                            )
+                        };
+                        for _ in 0..8 {
+                            let analysed =
+                                crate::analyse::analyse_module(source, Default::default());
+                            assert!(
+                                analysed.diagnostics.is_empty(),
+                                "{:?}",
+                                analysed.diagnostics
+                            );
+                            assert_eq!(analysed.name_types["first"], expected);
+                        }
+                    })
+                })
+                .collect();
+            for worker in workers {
+                worker.join().unwrap();
+            }
+        });
+    }
 
     #[test]
     fn lookup_array_sort() {
