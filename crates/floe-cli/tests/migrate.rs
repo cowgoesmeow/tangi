@@ -329,6 +329,14 @@ fn api_and_lossy_nullable_rejections_leave_no_candidate() {
 fn rejects_hidden_absence_suspension_and_prototype_changes_before_publication() {
     for (text, diagnostic) in [
         (
+            "export function missing<T>(x: T | null): boolean { if (x === null) return true; return false; }",
+            "generic payload",
+        ),
+        (
+            "type Payload<T> = T; export function present<T>(x: Payload<T> | undefined): boolean { if (x !== undefined) return true; return false; }",
+            "generic payload",
+        ),
+        (
             "export function bits(n: number): number { return n & 1; }",
             "Unsupported operator &; keep this operation in a TypeScript helper",
         ),

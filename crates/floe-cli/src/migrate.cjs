@@ -130,6 +130,9 @@ function absenceKinds(n) {
     if (type.flags & ts.TypeFlags.Null) nullish.add('null');
     if (type.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Void)) nullish.add('undefined');
   }
+  if (nullish.size && types.some(t => t.flags & ts.TypeFlags.TypeParameter)) {
+    fail(n, 'A generic payload can also be null or undefined; pass an explicit tagged value to preserve the strict absence check');
+  }
   if (nullish.size > 1) fail(n, 'Nullable conversion would erase distinct null/undefined states, including through aliases or parentheses; keep the TypeScript boundary and pass an explicit tagged value to Floe when absence states differ');
   return nullish;
 }
