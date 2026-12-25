@@ -3037,6 +3037,138 @@ async fn scheduling_watch_during_first_analysis_rechecks_unindexed_dependency() 
 }
 
 #[tokio::test]
+async fn scheduling_foreign_churn_revalidates_unchanged_importers() {
+    use tower_lsp::lsp_types::{FileChangeType, FileEvent};
+
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    std::fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"types":[],"lib":["es2022"]}}"#,
+    )
+    .unwrap();
+    let path = dir.path().join("identity.ts");
+    let dependency = Url::from_file_path(&path).unwrap();
+    std::fs::write(
+        &path,
+        "export function identity(x: number): number { return x; }",
+    )
+    .unwrap();
+    let source =
+        "import { identity } from \"./identity\"\nexport let answer() -> number = { identity(42) }";
+    server.edit_document(uri.clone(), source, 1, true).await;
+    assert_eq!(
+        scheduling_diagnostic(&mut wire).await["diagnostics"],
+        serde_json::json!([])
+    );
+    let projects = server.projects.lock().await.clone();
+    for iteration in 0..12 {
+        let ty = if iteration % 2 == 0 {
+            "string"
+        } else {
+            "number"
+        };
+        let value = if ty == "string" { "\"changed\"" } else { "x" };
+        std::fs::write(
+            &path,
+            format!("export function identity(x: number): {ty} {{ return {value}; }}"),
+        )
+        .unwrap();
+        let affected = server
+            .watched_documents(
+                &projects,
+                vec![FileEvent {
+                    uri: dependency.clone(),
+                    typ: FileChangeType::CHANGED,
+                }],
+            )
+            .await;
+        let mut ready = Box::pin(server.await_document(&uri));
+        assert!(
+            std::future::poll_fn(|cx| std::task::Poll::Ready(
+                std::future::Future::poll(ready.as_mut(), cx).is_pending()
+            ))
+            .await,
+            "reads after a saved foreign edit must wait for revalidation"
+        );
+        server.recheck(affected).await;
+        ready.await;
+        let published = scheduling_diagnostic(&mut wire).await;
+        assert_eq!(published["version"], 1);
+        assert_eq!(
+            published["diagnostics"].as_array().unwrap().is_empty(),
+            ty == "number",
+            "{published}"
+        );
+        assert!(
+            server.documents.read().await[&uri]
+                .dep_paths
+                .contains(&path.canonicalize().unwrap())
+        );
+        assert!(server.inputs.lock().await.in_flight.is_empty());
+    }
+    server.forget_document(&uri).await;
+    scheduling_diagnostic(&mut wire).await;
+    assert!(server.projects.lock().await.roots.is_empty());
+    assert!(server.reverse_deps.read().await.is_empty());
+    transport.abort();
+}
+
+#[tokio::test]
+async fn scheduling_foreign_watch_rejects_an_in_flight_clean_result() {
+    use tower_lsp::lsp_types::{FileChangeType, FileEvent};
+
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    let path = dir.path().join("identity.ts");
+    std::fs::write(
+        &path,
+        "export function identity(x: number): number { return x; }",
+    )
+    .unwrap();
+    let source =
+        "import { identity } from \"./identity\"\nexport let answer() -> number = { identity(42) }";
+    server.edit_document(uri.clone(), source, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    let project = server.inputs.lock().await.open[&uri].project.clone();
+    let (reached, resume) = scheduling_pause(&project).await;
+    let checking = {
+        let server = server.clone();
+        let uri = uri.clone();
+        tokio::spawn(async move { server.recheck([uri]).await })
+    };
+    reached.await.unwrap();
+    std::fs::write(
+        &path,
+        "export function identity(x: number): string { return \"changed\"; }",
+    )
+    .unwrap();
+    let projects = server.projects.lock().await.clone();
+    server
+        .watched_documents(
+            &projects,
+            vec![FileEvent {
+                uri: Url::from_file_path(&path).unwrap(),
+                typ: FileChangeType::CHANGED,
+            }],
+        )
+        .await;
+    resume.send(()).unwrap();
+    checking.await.unwrap();
+    let published = scheduling_diagnostic(&mut wire).await;
+    assert_eq!(published["version"], 1);
+    assert!(
+        !published["diagnostics"].as_array().unwrap().is_empty(),
+        "{published}"
+    );
+    assert_eq!(
+        project.analyses.load(std::sync::atomic::Ordering::Relaxed),
+        3
+    );
+    transport.abort();
+}
+
+#[tokio::test]
 async fn pipe_projections_offer_typed_fields_hover_and_definition() {
     use tower_lsp::lsp_types::{
         CompletionParams, CompletionResponse, GotoDefinitionParams, GotoDefinitionResponse,

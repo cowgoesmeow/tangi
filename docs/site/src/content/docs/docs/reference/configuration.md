@@ -114,6 +114,8 @@ Use `floe.config.fl` or `floe.jsonc` for optional runtime configuration. If both
 
 Start with `floe config init --runtime browser` for native Floe or add `--jsonc` for JSONC. Omit `--runtime` for portable `es`. Run `floe config validate` to check inheritance and `floe config show` to inspect all resolved environments.
 
+Initialization never replaces an existing configuration. Edit the existing file and validate it instead. For a close misspelling such as `"browesr"`, validation and the editor suggest `"browser"` without changing the file.
+
 ### Native Floe configuration
 
 ```floe

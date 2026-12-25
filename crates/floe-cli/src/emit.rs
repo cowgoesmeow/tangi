@@ -132,20 +132,34 @@ impl SourceGraph {
                 .unwrap_or_else(|| cwd.join(path))
         };
         let mut affected = dirty.clone();
+        let mut pending: Vec<_> = dirty.iter().cloned().collect();
         for (path, code) in &self.sources {
             if cache.sources.get(path) != Some(code) {
-                affected.insert(original(path));
-            }
-        }
-        loop {
-            let mut changed = false;
-            for (path, dependencies) in &self.edges {
-                if !dependencies.is_disjoint(&affected) {
-                    changed |= affected.insert(original(path));
+                let path = original(path);
+                if affected.insert(path.clone()) {
+                    pending.push(path);
                 }
             }
-            if !changed {
-                break;
+        }
+        if pending.is_empty() {
+            return BTreeSet::new();
+        }
+        // Walk each reverse edge once. Repeated whole-graph scans make a
+        // dependency-first chain quadratic when its leaf changes.
+        let mut importers: BTreeMap<&Path, Vec<&Path>> = BTreeMap::new();
+        for (path, dependencies) in &self.edges {
+            for dependency in dependencies {
+                importers.entry(dependency).or_default().push(path);
+            }
+        }
+        while let Some(path) = pending.pop() {
+            if let Some(parents) = importers.get(path.as_path()) {
+                for parent in parents {
+                    let parent = original(parent);
+                    if affected.insert(parent.clone()) {
+                        pending.push(parent);
+                    }
+                }
             }
         }
         self.sources
@@ -877,4 +891,101 @@ fn compose(js: &Path, code: &str, outer: String) -> Result<String> {
         }
     }
     Ok(map.into_sourcemap().to_json_string())
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+
+    fn chain(count: usize) -> SourceGraph {
+        let sources = (0..count)
+            .map(|i| (PathBuf::from(format!("{i:04}.ts")), String::new()))
+            .collect();
+        let edges = (0..count - 1)
+            .map(|i| {
+                (
+                    PathBuf::from(format!("{i:04}.ts")),
+                    BTreeSet::from([PathBuf::from(format!("/project/{:04}.fl", i + 1))]),
+                )
+            })
+            .collect();
+        let originals = (0..count)
+            .map(|i| {
+                (
+                    PathBuf::from(format!("{i:04}.ts")),
+                    PathBuf::from(format!("/project/{i:04}.fl")),
+                )
+            })
+            .collect();
+        SourceGraph {
+            sources,
+            originals,
+            edges,
+        }
+    }
+
+    #[test]
+    fn leaf_change_selects_transitive_importers_not_unrelated_modules() {
+        let mut graph = chain(8);
+        graph.sources.insert("unrelated.ts".into(), String::new());
+        // Include a cycle: traversal must terminate without losing its importers.
+        graph.edges.insert(
+            "0007.ts".into(),
+            BTreeSet::from([PathBuf::from("/project/0006.fl")]),
+        );
+        let cache = Cache {
+            sources: graph.sources.clone(),
+            ..Cache::default()
+        };
+        let selected = graph.selected(
+            Path::new("/project"),
+            &cache,
+            &BTreeSet::from([PathBuf::from("/project/0007.fl")]),
+        );
+        assert_eq!(selected, chain(8).sources.into_keys().collect());
+        graph.sources.insert("0007.ts".into(), "changed".into());
+        assert_eq!(
+            graph.selected(Path::new("/project"), &cache, &BTreeSet::new()),
+            selected
+        );
+    }
+
+    #[test]
+    #[ignore = "scaled micro-measurement"]
+    fn measure_thousand_file_selection() {
+        let graph = chain(1000);
+        let cache = Cache {
+            sources: graph.sources.clone(),
+            ..Cache::default()
+        };
+        let dirty = BTreeSet::from([PathBuf::from("/project/0999.fl")]);
+        let start = std::time::Instant::now();
+        for _ in 0..3 {
+            assert_eq!(
+                std::hint::black_box(graph.selected(Path::new("/project"), &cache, &dirty)).len(),
+                1000
+            );
+        }
+        let optimized = start.elapsed();
+        let start = std::time::Instant::now();
+        for _ in 0..3 {
+            let mut affected = dirty.clone();
+            loop {
+                let mut changed = false;
+                for (path, dependencies) in &graph.edges {
+                    if !dependencies.is_disjoint(&affected) {
+                        changed |= affected.insert(graph.originals[path].clone());
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+            assert_eq!(std::hint::black_box(affected).len(), 1000);
+        }
+        eprintln!(
+            "1000-file leaf selection, 3 iterations: reverse {optimized:?}, whole-graph scans {:?}",
+            start.elapsed()
+        );
+    }
 }

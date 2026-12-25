@@ -15,6 +15,8 @@ pub enum Runtime {
 }
 
 impl Runtime {
+    pub const ALL: [Self; 5] = [Self::Es, Self::Browser, Self::Node, Self::Bun, Self::Worker];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Es => "es",
@@ -25,14 +27,24 @@ impl Runtime {
         }
     }
     fn parse(value: &Value) -> Result<Self, String> {
-        match value.as_str() {
-            Some("es") => Ok(Self::Es),
-            Some("browser") => Ok(Self::Browser),
-            Some("node") => Ok(Self::Node),
-            Some("bun") => Ok(Self::Bun),
-            Some("worker") => Ok(Self::Worker),
-            _ => Err("runtime must be one of es, browser, node, bun, worker".into()),
+        use crate::suggestions::{Spelling, spelling};
+
+        if let Some(name) = value.as_str() {
+            if let Some(runtime) = Self::ALL.into_iter().find(|r| r.as_str() == name) {
+                return Ok(runtime);
+            }
+            if let Spelling::Unique(correct) =
+                spelling(name, Self::ALL.into_iter().map(Self::as_str))
+            {
+                return Err(format!(
+                    "unknown runtime {name:?}; did you mean \"{correct}\"?"
+                ));
+            }
         }
+        Err(format!(
+            "runtime must be one of {}",
+            Self::ALL.map(Self::as_str).join(", ")
+        ))
     }
 }
 

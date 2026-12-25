@@ -334,7 +334,7 @@ fn rejects_hidden_absence_suspension_and_prototype_changes_before_publication() 
         ),
         (
             "type Maybe = string | undefined; export function isNull(x: Maybe | null): boolean { return x === null ? true : false; }",
-            "distinct null/undefined",
+            "pass an explicit tagged value",
         ),
         (
             "export function isNull(x: (string | undefined) | null): boolean { return x === null ? true : false; }",

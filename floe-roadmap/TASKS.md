@@ -1,18 +1,15 @@
 # Release tasks
 
-[Roadmap](README.md) · [Previous tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.13.0-privfloe.1/floe-roadmap/TASKS.md)
+[Roadmap](README.md) · [Previous tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.14.0-privfloe.1/floe-roadmap/TASKS.md)
 
-## 0.14.0-privfloe.1 — qualify the 1.0 freeze
+## 0.15.0-privfloe.1
 
-- [x] 68. [Consumer qualification](https://github.com/cowgoesmeow/privfloe/pull/202). Upgraded the Wavelength workspace from 0.10 to published 0.13. Moved URL and timestamp rules into Floe behind the TypeScript API. Checked callers, declarations and rollback. No production deployment.
-- [x] 69. [Compiler profiling](https://github.com/cowgoesmeow/privfloe/pull/201). Removed discarded body serialization from interface signatures and checked invalidation. Retained full compiler identity checks.
-- [x] 70. [Completion scheduling](https://github.com/cowgoesmeow/privfloe/pull/199). Scoped linked state to the project, shortened document locking and exercised edits, dependency changes and cancellation.
-- [x] 71. [Compiler robustness](https://github.com/cowgoesmeow/privfloe/pull/203). Added seeded programs, malformed inputs, inference bounds and a runtime oracle. Fixed unterminated strings and grouping with nested commas.
-- [x] 72. [TypeScript packages](https://github.com/cowgoesmeow/privfloe/pull/200). Exercised direct calls and adapters, nested unsupported fields and strict declaration consumers across three TypeScript versions.
-- [x] 73. [Platform checks](https://github.com/cowgoesmeow/privfloe/pull/204). Public 0.12 → 0.13 → 0.12 passed on native Linux x64 and ARM64. The candidate archive checks use QEMU for ARM64 and Wine for Windows x64.
-- [x] 74. [Contract audit](https://github.com/cowgoesmeow/privfloe/pull/205). Added package and failure-path checks and documented compatibility boundaries.
+- [x] 75. [Consumer upgrade](https://github.com/cowgoesmeow/privfloe/pull/210): pinned published 0.14 in `wavelength-floe`, migrated month conversion and checked both directions of the declaration API. The 42 utility tests, backend presenter and isolated 0.13 rollback passed. Candidate tests used disposable copies.
+- [x] 76. [Startup](https://github.com/cowgoesmeow/privfloe/pull/212): defer unused fingerprints while preserving content validation on cache hits.
+- [x] 77. [Large projects](https://github.com/cowgoesmeow/privfloe/pull/213): reuse resolution-local configuration lookups and select incremental outputs via reverse imports.
+- [x] 78. [Editor refresh](https://github.com/cowgoesmeow/privfloe/pull/214): reuse validated dependency state, gate stale reads and measure [churn and latency](BASELINE.md).
+- [x] 79. [SDK inference](https://github.com/cowgoesmeow/privfloe/pull/211): check Zod transformations and overloaded TanStack queries in strict consumers and at runtime.
+- [x] 80. [Onboarding](https://github.com/cowgoesmeow/privfloe/pull/215): suggest runtime repairs, respect configuration precedence and explain migration boundaries.
+- [x] 81. [Platform rehearsal](https://github.com/cowgoesmeow/privfloe/pull/216): install 0.14, upgrade to the candidate and roll back. Strict declarations and Node/Bun consumers passed all three stages on Linux x64, Linux ARM64 via QEMU and Windows x64 via Wine.
 
-## Still required before RC1
-
-- [ ] Verify public mise installation, upgrade and rollback on native Windows x64. Repeat the native checks on Linux with the published candidate.
-- [ ] Complete a production consumer rollout and record the rollback outcome.
+[Integration lint fixes](https://github.com/cowgoesmeow/privfloe/pull/217) passed strict Clippy. The [native Windows and production handoffs](COMPATIBILITY.md#native-windows-handoff) remain outstanding before RC1. Neither a Wine run nor an isolated consumer rebuild verifies those environments.
