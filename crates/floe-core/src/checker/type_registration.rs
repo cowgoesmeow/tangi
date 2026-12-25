@@ -143,12 +143,12 @@ mod recursive_alias_tests {
         let ast = program(
             "import { Tree as Forest } from \"./tree\"\nlet identity(x: Forest) -> Forest = { x }",
         );
-        let mut checker = Checker::new();
         let mut resolved = ResolvedImports::default();
         resolved.type_decls.push(decl.clone());
-        checker
-            .resolved_imports
-            .insert("./tree".to_string(), resolved);
+        let mut checker = Checker::with_imports(std::collections::HashMap::from([(
+            "./tree".to_string(),
+            resolved,
+        )]));
         let diagnostics = checker.check(&ast);
         assert_eq!(
             diagnostics[0].code.as_deref(),
