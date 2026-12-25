@@ -295,10 +295,10 @@ impl<'src> Lexer<'src> {
                 value.push(ch as char);
             }
         }
-        // Consume the closing quote
-        if !self.is_at_end() {
-            self.advance();
+        if self.is_at_end() {
+            return TokenKind::UnterminatedString;
         }
+        self.advance();
         TokenKind::String(value)
     }
 

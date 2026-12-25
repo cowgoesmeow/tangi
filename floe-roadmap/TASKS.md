@@ -1,15 +1,18 @@
 # Release tasks
 
-[Roadmap](README.md) · [Previous tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.12.0-privfloe.1/floe-roadmap/TASKS.md)
+[Roadmap](README.md) · [Previous tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.13.0-privfloe.1/floe-roadmap/TASKS.md)
 
-## 0.13.0-privfloe.1 — qualify the 1.0 contracts
+## 0.14.0-privfloe.1 — qualify the 1.0 freeze
 
-- [x] 61. [Compiler correctness](https://github.com/cowgoesmeow/privfloe/pull/190). Consistent collection resolution (#174) and record constructors through aliases and renamed imports (#175). Covers specialization, defaults, opaque boundaries, cycles, re-exports, declarations and runtime keys.
-- [x] 62. [TypeScript interop](https://github.com/cowgoesmeow/privfloe/pull/186). Real package signatures, unsupported construct names and native declarations with exact optionals and unchecked indexing across three TypeScript versions.
-- [x] 63. [Compiler performance](https://github.com/cowgoesmeow/privfloe/pull/188). Cache probes, parent-relative imports and service setup, with worker-verified comparisons.
-- [x] 64. [LSP performance](https://github.com/cowgoesmeow/privfloe/pull/185). Retire stale project roots, borrow publication graphs and stress cancellations and session churn.
-- [x] 65. [Developer experience](https://github.com/cowgoesmeow/privfloe/pull/187). Type and argument guidance, fewer cascades and consistent CLI/LSP repair suggestions.
-- [x] 66. [Adoption](https://github.com/cowgoesmeow/privfloe/pull/189). Type-only exports, published math implementations, terminal option records and isolated downstream verification.
-- [x] 67. [Compatibility and qualification](https://github.com/cowgoesmeow/privfloe/pull/184). Frozen 0.12 consumer, three clean mise installs, [upgrade steps](README.md#upgrading-from-012), [measurements](BASELINE.md) and [RC blockers](COMPATIBILITY.md#rc-blockers).
+- [x] 68. [Consumer qualification](https://github.com/cowgoesmeow/privfloe/pull/202). Upgraded the Wavelength workspace from 0.10 to published 0.13. Moved URL and timestamp rules into Floe behind the TypeScript API. Checked callers, declarations and rollback. No production deployment.
+- [x] 69. [Compiler profiling](https://github.com/cowgoesmeow/privfloe/pull/201). Removed discarded body serialization from interface signatures and checked invalidation. Retained full compiler identity checks.
+- [x] 70. [Completion scheduling](https://github.com/cowgoesmeow/privfloe/pull/199). Scoped linked state to the project, shortened document locking and exercised edits, dependency changes and cancellation.
+- [x] 71. [Compiler robustness](https://github.com/cowgoesmeow/privfloe/pull/203). Added seeded programs, malformed inputs, inference bounds and a runtime oracle. Fixed unterminated strings and grouping with nested commas.
+- [x] 72. [TypeScript packages](https://github.com/cowgoesmeow/privfloe/pull/200). Exercised direct calls and adapters, nested unsupported fields and strict declaration consumers across three TypeScript versions.
+- [x] 73. [Platform checks](https://github.com/cowgoesmeow/privfloe/pull/204). Public 0.12 → 0.13 → 0.12 passed on native Linux x64 and ARM64. The candidate archive checks use QEMU for ARM64 and Wine for Windows x64.
+- [x] 74. [Contract audit](https://github.com/cowgoesmeow/privfloe/pull/205). Added package and failure-path checks and documented compatibility boundaries.
 
-Integration fixes: [lint and formatting](https://github.com/cowgoesmeow/privfloe/pull/191), [imported types](https://github.com/cowgoesmeow/privfloe/pull/192), [optional fields](https://github.com/cowgoesmeow/privfloe/pull/193), [cache traversal](https://github.com/cowgoesmeow/privfloe/pull/194) and [producer defaults and dispatch](https://github.com/cowgoesmeow/privfloe/pull/195).
+## Still required before RC1
+
+- [ ] Verify public mise installation, upgrade and rollback on native Windows x64. Repeat the native checks on Linux with the published candidate.
+- [ ] Complete a production consumer rollout and record the rollback outcome.

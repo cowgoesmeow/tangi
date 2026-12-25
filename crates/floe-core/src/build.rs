@@ -41,20 +41,46 @@ pub fn watch_program_signature(program: &crate::parser::ast::Program) -> Option<
         }
     }
 
-    let mut value = serde_json::to_value(program).ok()?;
-    let items = value.get_mut("items")?.as_array_mut()?;
-    for (item, value) in program.items.iter().zip(items) {
-        if let ItemKind::Function(function) = &item.kind
-            && function.return_type.is_some()
-            && function.params.iter().all(|param| param.type_ann.is_some())
-        {
-            value
-                .get_mut("kind")?
-                .get_mut("Function")?
-                .as_object_mut()?
-                .remove("body");
-        }
+    // Do not materialize expression bodies that are immediately discarded.
+    // First builds and every annotated-body edit compute these signatures.
+    let mut items = Vec::with_capacity(program.items.len());
+    for item in &program.items {
+        let value = match &item.kind {
+            ItemKind::Function(function)
+                if function.return_type.is_some()
+                    && function.params.iter().all(|param| param.type_ann.is_some()) =>
+            {
+                // Exhaustive destructuring makes new declaration fields a
+                // compile error here instead of silently omitting invalidation.
+                let crate::parser::ast::FunctionDecl {
+                    exported,
+                    async_fn,
+                    name,
+                    type_params,
+                    params,
+                    return_type,
+                    body: _,
+                } = function;
+                serde_json::json!({
+                    "kind": { "Function": {
+                        "exported": exported,
+                        "async_fn": async_fn,
+                        "name": name,
+                        "type_params": type_params,
+                        "params": params,
+                        "return_type": return_type,
+                    }}
+                })
+            }
+            _ => serde_json::to_value(item).ok()?,
+        };
+        items.push(value);
     }
+    let mut value = Value::Object(
+        [("items".to_owned(), Value::Array(items))]
+            .into_iter()
+            .collect(),
+    );
     normalize(&mut value);
     serde_json::to_string(&value).ok()
 }

@@ -22,6 +22,8 @@ pub enum TokenKind {
     Number(String),
     /// Double-quoted string literal: `"hello"`
     String(String),
+    /// A double-quoted string reached EOF before its closing quote.
+    UnterminatedString,
     /// Template literal: `` `hello ${name}` `` — stored as parts between interpolations
     TemplateLiteral(Vec<TemplatePart>),
     /// A template interpolation exceeded the syntax depth budget.

@@ -30,6 +30,13 @@ use super::index::{SymbolIndex, VariantShapeHint, symbol_kind_to_completion};
 use super::stdlib_hover;
 use super::{BUILTINS, FloeLsp, KEYWORDS, position_to_offset, word_prefix_at_offset};
 
+fn suppress_trigger(trigger: Option<&str>, source: &str, offset: usize) -> bool {
+    matches!(trigger, Some("/" | "\""))
+        || (trigger == Some(" ")
+            && !is_in_jsx_tag(source, offset)
+            && !is_pipe_context(source, offset))
+}
+
 impl FloeLsp {
     #[allow(clippy::too_many_lines)]
     pub(super) async fn handle_completion(
@@ -73,11 +80,7 @@ impl FloeLsp {
             .context
             .as_ref()
             .and_then(|c| c.trigger_character.as_deref());
-        if matches!(trigger, Some("/" | "\""))
-            || (trigger == Some(" ")
-                && !is_in_jsx_tag(&doc.content, offset)
-                && !is_pipe_context(&doc.content, offset))
-        {
+        if suppress_trigger(trigger, &doc.content, offset) {
             return Ok(None);
         }
 
@@ -213,15 +216,17 @@ impl FloeLsp {
                 });
             }
         }
-        for item in workspace::auto_imports(&uri, &prefix, &docs, &self.linked_exports) {
-            if seen.insert(item.label.clone()) {
-                items.push(item);
-            }
-        }
+        let auto_imports = workspace::auto_imports(&uri, &prefix, &docs);
+        let linked_exports = doc
+            .owner
+            .as_ref()
+            .map(|project| project.linked_exports.clone())
+            .unwrap_or_default();
         let directory = uri
             .to_file_path()
             .ok()
             .and_then(|path| path.parent().map(std::path::Path::to_path_buf));
+        let mut relative_imports = Vec::new();
         for (other_uri, other_doc) in docs.iter() {
             if other_uri == &uri || other_uri.path().ends_with("/floe.config.fl") {
                 continue;
@@ -240,9 +245,23 @@ impl FloeLsp {
                 continue;
             };
             for (name, kind) in workspace::exported_names(program) {
-                if name.starts_with(&prefix) && seen.insert(name.clone()) {
-                    items.push(workspace::import_item(name, kind, &specifier));
+                if name.starts_with(&prefix) && !seen.contains(&name) {
+                    relative_imports.push(workspace::import_item(name, kind, &specifier));
                 }
+            }
+        }
+
+        // TypeScript graph collection and checker acquisition can be slow.
+        // Keep neither the document read lock nor any typed AST in that worker.
+        drop(docs);
+        for item in auto_imports.finish(prefix.clone(), linked_exports).await {
+            if seen.insert(item.label.clone()) {
+                items.push(item);
+            }
+        }
+        for item in relative_imports {
+            if seen.insert(item.label.clone()) {
+                items.push(item);
             }
         }
 

@@ -1,7 +1,7 @@
 // Local-only qualification; consumer sources and diagnostics never enter the repository.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -112,6 +112,15 @@ try {
     }
     symlinkSync(join(root, "node_modules"), join(consumer, "node_modules"));
     writeFileSync(join(consumer, "package.json"), '{"private":true,"type":"module"}');
+    // Keep the overloaded TypeScript facade. Compile the migrated rules from
+    // source rather than relying on a previously generated workspace artifact.
+    const format = join(source, "packages/core/src/floe/format.fl");
+    const migrated = existsSync(format);
+    if (migrated) {
+      mkdirSync(join(root, "rules"));
+      cpSync(format, join(root, "rules/format.fl"));
+      privateCommand("consumer-build.log", binary, ["build", "rules", "--emit", "js", "--out-dir", "generated"]);
+    }
     // Analysis is read-only and deliberately fails closed for this workload's unsupported forms.
     const analysis = privateCommand("consumer-analysis.txt", binary, ["migrate", consumer, "--analyze"], 1);
     const diagnostics = analysis.replaceAll("\\", "/").split("\n");
@@ -127,6 +136,22 @@ try {
     }
     // Exercise actual consumer behavior independently, without application services or secrets.
     privateCommand("consumer-baseline-types.log", "node", [...tscArgs, "consumer-workload/shared.utils.ts", "consumer-workload/format.utils.ts", "consumer-workload/email.utils.ts", "--outDir", "consumer-baseline"]);
+    if (migrated) {
+      write("consumer-baseline/format.mjs", `
+        import assert from "node:assert/strict";
+        import { ensureHttpsUrl, formatDateTimeStamp } from "./format.utils.js";
+        for (const value of [null, undefined, "", "http-local", "https://example.org"]) {
+          assert.equal(ensureHttpsUrl(value), value);
+        }
+        assert.equal(ensureHttpsUrl("EXAMPLE.ORG"), "https://EXAMPLE.ORG");
+        for (const ms of [-1001, -1, 0, 999, 1000, NaN]) {
+          assert.equal(formatDateTimeStamp(new Date(ms)), Math.floor(ms / 1000));
+        }
+        for (const value of [null, undefined]) assert.equal(formatDateTimeStamp(value), value);
+      `);
+      privateCommand("consumer-format.log", "node", ["consumer-baseline/format.mjs"]);
+      console.log("PASS migrated formatting rules with strict TypeScript facade and Node runtime");
+    }
     write("consumer-baseline/check.mjs", 'import assert from "node:assert/strict"; import {filterMap,toTitleCase,snakeToCamel} from "./shared.utils.js"; import {ensureHttpsUrl} from "./format.utils.js"; import {isRecipientQueryMarker,RECIPIENT_QUERY_MARKER} from "./email.utils.js"; assert.deepEqual(filterMap([1,2,3], x=>x>1,x=>x*2),[4,6]); assert.equal(toTitleCase("hELLO"),"Hello"); const obj={}; assert.equal(toTitleCase(obj),obj); assert.equal(snakeToCamel("one_two"),"oneTwo"); for (const x of [null,undefined,""]) assert.equal(ensureHttpsUrl(x),x); assert.equal(ensureHttpsUrl("example.org"),"https://example.org"); assert.equal(isRecipientQueryMarker([{chapter1:RECIPIENT_QUERY_MARKER,constituentId:1}]),true); assert.equal(isRecipientQueryMarker(null),false);');
     privateCommand("consumer-baseline-runtime.log", "node", ["consumer-baseline/check.mjs"]);
     write("workload-interop.ts", 'import {filterMap} from "./consumer-workload/shared.utils.js"; import {smoothStep01,smootherStep01,expStep} from "./polynomial-output/polynomials.js"; export function curves(values: number[]): number[] { return filterMap(values, x => x >= 0 && x <= 1, x => smoothStep01(x) + smootherStep01(x) + expStep(8,4,x)); }');

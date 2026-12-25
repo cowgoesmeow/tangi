@@ -2,6 +2,9 @@
   "name": "floe-tsrs-experiment",
   "private": true,
   "packageManager": "bun@1.4.5",
+  "scripts": {
+    "verify:packages": "bun fixtures/packages/verify.ts"
+  },
   "dependencies": {
     "@tanstack/react-form": "1.33.6",
     "@tanstack/react-query": "5.108.7",
