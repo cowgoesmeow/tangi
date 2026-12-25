@@ -18,6 +18,29 @@ Run `bun run verify:performance /absolute/path/to/previous/floe /absolute/path/t
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+## Adoption qualification: 0.15.0-privfloe.1 candidate
+
+Linux x64, CPUs 0–15 unrestricted, installed 0.14 against the extracted release binary from `5ed13bd6`. Five local and scale rounds, twelve paired editor bursts, six paired dependency runs and 36 alternating budget rounds for TypeScript edits. None of the eight [stretch targets](README.md#performance-targets) passed in this comparison.
+
+| Median workload | Fresh 0.14 | Candidate | Target |
+|---|---:|---:|---:|
+| First 50-file build | 49.43 ms | 51.26 ms | ≤ 45 ms |
+| Repeat 50-file build | 8.18 ms | 9.84 ms | ≤ 8 ms |
+| First 1,000-file build | 398.29 ms | 403.00 ms | ≤ 350 ms |
+| Repeat 1,000-file build | 51.84 ms | 54.70 ms | ≤ 45 ms |
+| Warm 50-file check | 6.30 ms | 8.35 ms | ≤ 7 ms |
+| Editor burst peak RSS | 62.08 MiB | 60.20 MiB | ≤ 50 MiB |
+| Dependency churn peak RSS | 176.62 MiB | 172.65 MiB | ≤ 150 MiB |
+| TypeScript-backed edit | 0.63 ms | 0.95 ms | ≤ 0.55 ms |
+
+**Budget investigation.** The six-round unrestricted gate failed on hover (0.262 → 0.425 ms) and a colocated repeat also failed (0.042 → 0.087 ms). Over 36 rounds hover was nearly flat (0.041 → 0.042 ms) but TypeScript edits exceeded the median limit. With both binaries freshly copied and byte-checked, all nine six-round budgets passed. Over 36 rounds those copies showed faster TypeScript edits (0.73 → 0.56 ms) but a runtime p95 failure (1.03 → 2.14 ms). Both compilers emitted identical code for that hot loop.
+
+With `taskset -c 3,4` all nine budgets passed at both six and 36 rounds, with unchanged thresholds. The longer control measured 0.423 → 0.426 ms per TypeScript edit and 0.035 → 0.035 ms per hover. The unrestricted results are sensitive to run conditions; the controlled pass does not establish an editor latency improvement.
+
+**Dependency changes.** Run `tests/lsp/bench_edits.ts` with `FLOE_LSP_AMBIENT=1 FLOE_LSP_DEPENDENCY_CHANGES=1 FLOE_LSP_TRIALS=24`. Across 384 edits per run, median final-edit latency fell from 54.32 to 53.77 ms. A shared-body change under watch in the 1,000-file fixture fell from 147.41 to 139.99 ms.
+
+**Startup and reuse.** Avoiding an unused compiler fingerprint helps only when no cache entry needs reading or writing. In a separate 30-pair control with fresh copies, independent warm caches and 50 simple functions, checks took 5.31 → 5.30 ms and builds 7.10 → 7.05 ms. The standalone slowdown above did not reproduce consistently. In a two-file TypeScript project, the candidate service reduced median checks from 21.65 to 8.20 ms and builds from 46.47 to 28.14 ms, at 40.28 MiB peak worker RSS. For 40 nested modules, removing the disk check cache each time, local and resumed checks took 16.53 and 15.92 ms. Measure the actual project before keeping a worker resident.
+
 ## Freeze qualification: 0.14.0-privfloe.1 candidate
 
 Linux x64, CPUs 0–15 unrestricted, installed 0.13 versus the stripped archive from `e6bf7a9c`. All nine budgets passed in both six and 36 alternating rounds. None of the eight [stretch targets](README.md#performance-targets) passed. Local and scale rows use five rounds, burst memory uses twelve pairs and TypeScript-backed edits use the longer budget run.

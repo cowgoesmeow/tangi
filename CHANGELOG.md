@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.15.0-privfloe.1`
+
+- Cache misses without a receipt can skip hashing the compiler. Reusing an existing receipt still requires a full content check.
+- Large builds reuse TypeScript configuration lookups within one resolution and follow reverse imports to select affected outputs.
+- Editors wait for fresh results after a dependency changes and reuse unaffected compiler state. Creating or deleting dependencies still triggers discovery.
+- Runtime spelling suggestions now agree between validation and the editor. `floe config init` directs you to the active file. Migration diagnostics explain where to keep null handling and potentially throwing initializers in TypeScript.
+- Expanded strict consumer coverage for Zod transformations and TanStack Query overloads. See the [upgrade guide](floe-roadmap/README.md#upgrading-from-014) and [measurements](floe-roadmap/BASELINE.md).
+
 ### Private fork release `0.14.0-privfloe.1`
 
 - Parentheses now group a single expression even when it contains commas in a record, array, match or JSX text. A comma between expressions still constructs a tuple.

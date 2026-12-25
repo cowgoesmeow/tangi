@@ -6,6 +6,12 @@
 
 Prioritize real consumers, predictable builds and editor responsiveness over new syntax. Exercise the public 0.14 release and the candidate separately. Wine and workspace rollback provide rehearsal evidence only. Native Windows and a production consumer rollout remain [RC1 requirements](COMPATIBILITY.md#rc-blockers).
 
+## Upgrading from 0.14
+
+After publication, change the existing `github:cowgoesmeow/floe-releases` mise pin to `0.15.0-privfloe.1`, refresh the lock if used, and run `mise install`. Check `mise exec -- floe --version`, then rebuild generated files and run your normal TypeScript and runtime checks. No new syntax or configuration is required.
+
+If a regression blocks adoption, restore the previous pin and lock together, run `mise install`, and regenerate with `0.14.0-privfloe.1`. Keep the old deployment artifact until the upgrade is verified. See the [platform and production checks](COMPATIBILITY.md#release-evidence).
+
 ## Performance targets
 
 | Workload | 0.14 | Target |
