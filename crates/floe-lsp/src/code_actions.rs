@@ -554,13 +554,9 @@ fn match_type(
                                         .fields
                                         .iter()
                                         .map(|field| {
-                                            match_type(
-                                                docs,
-                                                uri,
-                                                &floe_core::checker::simple_resolve_type_expr(
-                                                    &field.type_ann,
-                                                ),
-                                                &mut seen.clone(),
+                                            // Resolve nested names only within the coverage budget.
+                                            floe_core::checker::simple_resolve_type_expr(
+                                                &field.type_ann,
                                             )
                                         })
                                         .collect(),
