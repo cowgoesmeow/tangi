@@ -4,6 +4,7 @@
 //! Takes a subject type and match arms, returns diagnostics for
 //! missing patterns. Does not modify the AST or environment.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 
 use crate::checker::Type;
@@ -21,11 +22,31 @@ enum TupleSlotValue {
     StringLiteral(String),
 }
 
+struct CoverageBudget(Cell<usize>);
+
+impl CoverageBudget {
+    fn spend(&self, amount: usize) -> bool {
+        let remaining = self.0.get();
+        self.0.set(remaining.saturating_sub(amount));
+        remaining >= amount
+    }
+}
+
+fn irrefutable(pattern: &Pattern) -> bool {
+    match &pattern.kind {
+        PatternKind::Wildcard | PatternKind::Binding(_) => true,
+        PatternKind::Tuple(patterns) => patterns.iter().all(irrefutable),
+        PatternKind::Record { fields } => fields.iter().all(|(_, pattern)| irrefutable(pattern)),
+        _ => false,
+    }
+}
+
 /// Collect variant names covered by unguarded arms.
 fn covered_variant_names<'a, T>(
     arms: &'a [MatchArm<T>],
     variants: &[(String, Vec<Type>)],
     resolve_named: &dyn Fn(&Type) -> Type,
+    budget: &CoverageBudget,
 ) -> HashSet<&'a str> {
     arms.iter()
         .filter_map(|arm| match &arm.pattern.kind {
@@ -36,11 +57,12 @@ fn covered_variant_names<'a, T>(
             let Some((_, fields)) = variants.iter().find(|(variant, _)| variant == name) else {
                 return false;
             };
-            constructor_values(name, fields, resolve_named, 0)
+            constructor_values(name, fields, resolve_named, 0, budget)
                 .iter()
                 .all(|value| {
-                    arms.iter()
-                        .any(|arm| arm.guard.is_none() && pattern_covers_value(&arm.pattern, value))
+                    arms.iter().any(|arm| {
+                        arm.guard.is_none() && pattern_covers_value(&arm.pattern, value, budget)
+                    })
                 })
         })
         .collect()
@@ -51,11 +73,16 @@ fn constructor_values(
     fields: &[Type],
     resolve_named: &dyn Fn(&Type) -> Type,
     depth: usize,
+    budget: &CoverageBudget,
 ) -> Vec<TupleSlotValue> {
+    if !budget.spend(1) {
+        return vec![TupleSlotValue::Unknown];
+    }
     let mut products = vec![Vec::new()];
     for ty in fields {
-        let values = nested_values(ty, resolve_named, depth + 1);
-        if products.len().saturating_mul(values.len()) > 256 {
+        let values = nested_values(ty, resolve_named, depth + 1, budget);
+        let product_size = products.len().saturating_mul(values.len());
+        if product_size > 256 || !budget.spend(product_size) {
             return vec![TupleSlotValue::Variant(
                 name.to_owned(),
                 fields.iter().map(|_| TupleSlotValue::Unknown).collect(),
@@ -82,15 +109,18 @@ fn nested_values(
     ty: &Type,
     resolve_named: &dyn Fn(&Type) -> Type,
     depth: usize,
+    budget: &CoverageBudget,
 ) -> Vec<TupleSlotValue> {
-    if depth >= 16 {
+    if depth >= 16 || !budget.spend(1) {
         return vec![TupleSlotValue::Unknown];
     }
     let resolved = resolve_named(ty);
     if let Type::Union { variants, .. } = &resolved {
         let values: Vec<_> = variants
             .iter()
-            .flat_map(|(name, fields)| constructor_values(name, fields, resolve_named, depth))
+            .flat_map(|(name, fields)| {
+                constructor_values(name, fields, resolve_named, depth, budget)
+            })
             .take(257)
             .collect();
         return if values.len() > 256 {
@@ -99,7 +129,7 @@ fn nested_values(
             values
         };
     }
-    finite_values_for_type(&resolved, resolve_named)
+    finite_values_for_type(&resolved, resolve_named, budget)
         .unwrap_or_else(|| vec![TupleSlotValue::Unknown])
 }
 
@@ -109,6 +139,7 @@ fn check_required_variants<T>(
     required: &[&str],
     arms: &[MatchArm<T>],
     span: Span,
+    budget: &CoverageBudget,
 ) -> Option<Diagnostic> {
     let variants = required
         .iter()
@@ -121,7 +152,7 @@ fn check_required_variants<T>(
             ((*name).to_owned(), fields)
         })
         .collect::<Vec<_>>();
-    let covered = covered_variant_names(arms, &variants, &Type::clone);
+    let covered = covered_variant_names(arms, &variants, &Type::clone, budget);
     let missing: Vec<&&str> = required.iter().filter(|r| !covered.contains(**r)).collect();
     if missing.is_empty() {
         return None;
@@ -177,11 +208,12 @@ pub fn check_match_exhaustiveness<T>(
     }
 
     let mut diagnostics = Vec::new();
+    let budget = CoverageBudget(Cell::new(16_384));
 
     // Union types: check all variants covered
     if let Type::Union { name, variants } = subject_ty {
         let variant_names: HashSet<&str> = variants.iter().map(|(n, _)| n.as_str()).collect();
-        let covered = covered_variant_names(arms, variants, resolve_named);
+        let covered = covered_variant_names(arms, variants, resolve_named, &budget);
         let mut missing: Vec<_> = variant_names.difference(&covered).collect();
         missing.sort_unstable();
         if !missing.is_empty() {
@@ -236,8 +268,13 @@ pub fn check_match_exhaustiveness<T>(
 
     // Settable: check Value, Clear, Unchanged covered
     if subject_ty.is_settable()
-        && let Some(diag) =
-            check_required_variants("Settable", &["Value", "Clear", "Unchanged"], arms, span)
+        && let Some(diag) = check_required_variants(
+            "Settable",
+            &["Value", "Clear", "Unchanged"],
+            arms,
+            span,
+            &budget,
+        )
     {
         diagnostics.push(diag);
     }
@@ -342,7 +379,7 @@ pub fn check_match_exhaustiveness<T>(
 
     // Tuple: check product space exhaustiveness
     if let Type::Tuple(elem_types) = subject_ty
-        && !check_tuple_exhaustiveness(elem_types, arms, resolve_named)
+        && !check_tuple_exhaustiveness(elem_types, arms, resolve_named, &budget)
     {
         diagnostics.push(
             Diagnostic::error(
@@ -362,6 +399,7 @@ fn check_tuple_exhaustiveness<T>(
     elem_types: &[Type],
     arms: &[MatchArm<T>],
     resolve_named: &dyn Fn(&Type) -> Type,
+    budget: &CoverageBudget,
 ) -> bool {
     // Check for tuple-of-all-wildcards catch-all (top-level wildcard/binding
     // already handled by the caller's early return).
@@ -379,12 +417,29 @@ fn check_tuple_exhaustiveness<T>(
     // Collect the possible values for each position; return false if any is unbounded
     let possible: Vec<Vec<TupleSlotValue>> = match elem_types
         .iter()
-        .map(|ty| finite_values_for_type(ty, resolve_named))
+        .enumerate()
+        .map(|(index, ty)| {
+            let unconstrained = arms.iter().filter(|arm| arm.guard.is_none()).all(|arm| {
+                matches!(&arm.pattern.kind, PatternKind::Tuple(patterns)
+                    if patterns.get(index).is_some_and(irrefutable))
+            });
+            if unconstrained {
+                Some(vec![TupleSlotValue::Unknown])
+            } else {
+                finite_values_for_type(ty, resolve_named, budget)
+            }
+        })
         .collect::<Option<Vec<_>>>()
     {
         Some(p) => p,
         None => return false,
     };
+    let combinations = possible
+        .iter()
+        .try_fold(1usize, |total, values| total.checked_mul(values.len()));
+    if !combinations.is_some_and(|count| budget.spend(count)) {
+        return false;
+    }
 
     // Generate all combinations (product space) and check each is covered
     let mut combo: Vec<usize> = vec![0; elem_types.len()];
@@ -398,7 +453,7 @@ fn check_tuple_exhaustiveness<T>(
                 PatternKind::Tuple(patterns) if patterns.len() == elem_types.len() => patterns
                     .iter()
                     .enumerate()
-                    .all(|(i, pat)| pattern_covers_value(pat, &possible[i][combo[i]])),
+                    .all(|(i, pat)| pattern_covers_value(pat, &possible[i][combo[i]], budget)),
                 PatternKind::Wildcard | PatternKind::Binding(_) => true,
                 _ => false,
             }
@@ -427,7 +482,11 @@ fn check_tuple_exhaustiveness<T>(
 fn finite_values_for_type(
     ty: &Type,
     resolve_named: &dyn Fn(&Type) -> Type,
+    budget: &CoverageBudget,
 ) -> Option<Vec<TupleSlotValue>> {
+    if !budget.spend(1) {
+        return None;
+    }
     // Resolve named types
     let resolved;
     let ty = if matches!(ty, Type::Named(_)) {
@@ -442,12 +501,7 @@ fn finite_values_for_type(
             TupleSlotValue::Bool(true),
             TupleSlotValue::Bool(false),
         ]),
-        Type::Union { variants, .. } => Some(
-            variants
-                .iter()
-                .flat_map(|(name, fields)| constructor_values(name, fields, resolve_named, 0))
-                .collect(),
-        ),
+        Type::Union { .. } => Some(nested_values(ty, resolve_named, 0, budget)),
         _ if ty.is_string_literal_union() => {
             let variants = ty.as_string_literal_variants().unwrap();
             Some(
@@ -462,7 +516,17 @@ fn finite_values_for_type(
 }
 
 /// Check if a pattern covers a specific value from the product space.
-fn pattern_covers_value(pattern: &Pattern, value: &TupleSlotValue) -> bool {
+fn pattern_covers_value(
+    pattern: &Pattern,
+    value: &TupleSlotValue,
+    budget: &CoverageBudget,
+) -> bool {
+    if !budget.spend(1) {
+        return false;
+    }
+    if irrefutable(pattern) {
+        return true;
+    }
     match &pattern.kind {
         PatternKind::Wildcard | PatternKind::Binding(_) => true,
         PatternKind::Literal(LiteralPattern::Bool(b)) => {
@@ -484,15 +548,10 @@ fn pattern_covers_value(pattern: &Pattern, value: &TupleSlotValue) -> bool {
                         && patterns
                             .iter()
                             .zip(values)
-                            .all(|(pattern, value)| pattern_covers_value(pattern, value))
+                            .all(|(pattern, value)| pattern_covers_value(pattern, value, budget))
                 }
                 crate::parser::ast::VariantPatternFields::Named(fields) => {
-                    fields.iter().all(|(_, pattern)| {
-                        matches!(
-                            pattern.kind,
-                            PatternKind::Wildcard | PatternKind::Binding(_)
-                        )
-                    })
+                    fields.iter().all(|(_, pattern)| irrefutable(pattern))
                 }
             }
         }
@@ -505,6 +564,65 @@ mod tests {
     use super::*;
     use crate::checker::Checker;
     use crate::parser::Parser;
+
+    #[test]
+    fn unconstrained_large_tuple_positions_are_not_enumerated() {
+        let diagnostics = check(
+            "type Flag = Flag(boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean)\n\
+             let f(x: (boolean, Flag, Flag, Flag, Flag, Flag)) = { match x { \
+             (true, _, _, _, _, _) -> 1, (false, _, _, _, _, _) -> 0 } }",
+        );
+        assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
+    }
+
+    #[test]
+    fn coverage_budget_bounds_constrained_outer_product() {
+        let diagnostics = check(
+            "type Flag = Flag(boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean)\n\
+             let f(x: (Flag, Flag, Flag, Flag, Flag)) = { match x { \
+             (Flag(true, _, _, _, _, _, _, _), _, _, _, _) -> 1, \
+             (_, Flag(true, _, _, _, _, _, _, _), _, _, _) -> 2, \
+             (_, _, Flag(true, _, _, _, _, _, _, _), _, _) -> 3, \
+             (_, _, _, Flag(true, _, _, _, _, _, _, _), _) -> 4, \
+             (_, _, _, _, Flag(true, _, _, _, _, _, _, _)) -> 5 } }",
+        );
+        assert!(has_error(&diagnostics, ErrorCode::NonExhaustiveMatch));
+    }
+
+    #[test]
+    fn unknown_payload_accepts_irrefutable_destructuring() {
+        for source in [
+            "let f(x: Option<(number, number)>) = { match x { Some((a, b)) -> a, None -> 0 } }",
+            "type Pair = { a: number, b: (number, number) }\nlet f(x: Option<Pair>) = { match x { Some({ a, b: (b, c) }) -> a, None -> 0 } }",
+        ] {
+            let diagnostics = check(source);
+            assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
+        }
+        let diagnostics = check(
+            "let f(x: Option<(number, number)>) = { match x { Some((0, b)) -> b, None -> 0 } }",
+        );
+        assert!(has_error(&diagnostics, ErrorCode::NonExhaustiveMatch));
+    }
+
+    #[test]
+    fn recursive_constructor_expansion_is_bounded() {
+        let ty = Type::Union {
+            name: "Tree".to_owned(),
+            variants: vec![
+                ("Branch".to_owned(), vec![Type::Named("Tree".to_owned()); 2]),
+                ("Leaf".to_owned(), vec![]),
+            ],
+        };
+        let budget = CoverageBudget(Cell::new(1024));
+        let values = nested_values(&ty, &|_| ty.clone(), 0, &budget);
+        assert!(!values.is_empty());
+        assert!(budget.0.get() < 1024);
+        let diagnostics = check(
+            "type Chain = Next(Chain) | End\n\
+             let f(x: Chain) = { match x { Next(_) -> 1, End -> 0 } }",
+        );
+        assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
+    }
 
     fn check(source: &str) -> Vec<Diagnostic> {
         let program = Parser::new(source)
