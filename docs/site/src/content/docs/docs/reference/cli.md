@@ -176,8 +176,9 @@ in a named TypeScript helper. Use `--dry-run` to review the conversion.
 
 Explicit `Promise<T>` returns support await in expressions, local constants and standalone
 statements before the final return. `Promise<void>` functions can end in `return;`.
-Promise rejection propagates unchanged. Nullable matches with awaiting branches remain unsupported
-because rewriting them could change suspension timing.
+Promise rejection propagates unchanged. Keep nullable matches with awaiting branches and
+multi-statement conditional branches containing `await` in TypeScript. Rewriting them
+could change when the returned promise settles.
 
 #### Generic functions and types
 
