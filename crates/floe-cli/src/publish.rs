@@ -135,8 +135,10 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
         .and_then(Value::as_object)
         .context("invalid manifest files")?;
     let mut result = BTreeMap::new();
-    // Each digest authorizes replacement or pruning. Check all ancestors anew
-    // so a redirected sibling cannot supply the bytes used to prove ownership.
+    // This phase only reads: share existing parent checks across owned files.
+    // Every leaf and its content are still validated; mutation paths below
+    // perform fresh full inspections rather than retaining this cache.
+    let mut inspection = Inspection::default();
     for (name, value) in entries {
         let path = PathBuf::from(name);
         relative(&path, false)?;
@@ -176,7 +178,7 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
             bail!("invalid manifest fingerprint");
         }
         let target = root.join(&path);
-        inspect(&target)?;
+        inspection.inspect(&target)?;
         match fs::read(&target) {
             Ok(bytes) if fingerprint != self::fingerprint(&bytes) => {
                 bail!("owned output was modified: {}", target.display())
@@ -511,6 +513,37 @@ mod tests {
             .iter()
             .map(|(path, text)| (PathBuf::from(path), (*text).to_owned()))
             .collect()
+    }
+
+    #[test]
+    fn repeated_nested_publication_checks_content_and_repairs_missing_output() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        let scope = Path::new("src");
+        let artifacts: BTreeMap<_, _> = (0..128)
+            .map(|index| {
+                (
+                    PathBuf::from(format!("src/nested/m{index}.ts")),
+                    "before".into(),
+                )
+            })
+            .collect();
+        publish(root, scope, artifacts.clone())?;
+        publish(root, scope, artifacts.clone())?;
+        let missing = root.join("src/nested/m0.ts");
+        fs::remove_file(&missing)?;
+        publish(root, scope, artifacts.clone())?;
+        assert_eq!(fs::read_to_string(&missing)?, "before");
+        let mut edited = artifacts.clone();
+        edited.insert(PathBuf::from("src/nested/m0.ts"), "after!".into());
+        publish(root, scope, edited.clone())?;
+        assert_eq!(fs::read_to_string(&missing)?, "after!");
+        fs::write(&missing, "manual")?;
+        let error = publish(root, scope, edited).unwrap_err();
+        assert!(error.to_string().contains("owned output was modified"));
+        assert_eq!(fs::read_to_string(&missing)?, "manual");
+        assert_eq!(fs::read_to_string(root.join("src/nested/m1.ts"))?, "before");
+        Ok(())
     }
 
     #[cfg(unix)]
