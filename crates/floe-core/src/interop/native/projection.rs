@@ -351,7 +351,8 @@ impl ForeignType<'_> {
             let ty = self
                 .snapshot
                 .symbol_type(&field["reference"])?
-                .materialize(stack, remaining)?;
+                .materialize(stack, remaining)
+                .map_err(|error| format!("field `{name}`: {error}"))?;
             let optional = super::number(field, "flags")? & (1 << 24) != 0;
             result.push(ObjectField {
                 name: name.into(),

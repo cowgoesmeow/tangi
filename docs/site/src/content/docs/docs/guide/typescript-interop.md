@@ -138,6 +138,11 @@ The opt-in interop regression corpus checks the same Floe-generated declarations
 with TypeScript 5.9.3, 6.0.3 and 7.1.1-rc. It exercises generics, nullable values,
 discriminated unions and both strictness flags. Install its dependencies with
 `cd experiments/tsrs-interop && bun install --frozen-lockfile`.
+Run `bun run verify:packages` there after building the compiler, or set `FLOE`
+to its absolute path. This focused corpus checks direct date-fns and Valibot
+calls, Zustand and Effect adapters, runtime results, repeated-build declaration
+stability and strict declaration consumers across all three TypeScript versions.
+Unsupported nested record fields identify the field path in E059 diagnostics.
 
 Some forms, including destructured bindings and JSX callbacks, still use the compatibility resolver. **W004** means that resolver could not check the call. A failed native query never retries through it.
 
