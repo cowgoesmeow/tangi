@@ -2731,6 +2731,11 @@ impl Checker {
         if let Some(record) = inferred_record {
             return record;
         }
+        if let Some(owner) = crate::record_resolution::owner(type_name, |name| {
+            self.env.lookup_type(name).map(|info| info.def.clone())
+        }) {
+            return Type::Named(owner);
+        }
         Type::Named(type_name.to_string())
     }
 
@@ -2802,7 +2807,16 @@ impl Checker {
                 }
             }
         } else if let ExprKind::Construct { args, spread, .. } = &expr.kind {
-            if let Some(owner) = self.expr_types.resolution().named_type(name) {
+            let resolved_name = match ty {
+                Type::Named(owner) => owner.as_str(),
+                _ => name.as_str(),
+            };
+            if let Some(owner) = self
+                .expr_types
+                .resolution()
+                .named_type(resolved_name)
+                .or_else(|| self.expr_types.resolution().named_type(name))
+            {
                 Constructor::Record {
                     owner,
                     factory: self

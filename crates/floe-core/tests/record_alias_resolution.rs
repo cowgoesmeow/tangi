@@ -312,12 +312,14 @@ export let payload() -> Payload = { Payload { text: "producer" } }
     let main = r#"
 import { Update as Remote, Alias as Direct, payload } from "./producer"
 import { Forwarded } from "./barrel"
+import { Wrapped } from "./middle"
 typealias Scalar = string
 type Payload = { count: number }
 typealias Box<T> = { wrong: T }
 export let direct = Direct { scalar: 1, payload: payload(), list: [2], box: { value: "ok" } }
 export let remote = Remote { scalar: 3, payload: payload(), list: [4], box: { value: true } }
 export let forwarded = Forwarded { scalar: 5, payload: payload(), list: [6], box: { value: 7 } }
+export let wrapped = Wrapped { scalar: 8, payload: payload(), list: [9], box: { value: 10 } }
 export let read() -> string = { direct.payload.text }
 "#;
     let dir = compile_fixture(
@@ -327,10 +329,15 @@ export let read() -> string = { direct.payload.text }
                 "barrel",
                 "export { Alias as Forwarded } from \"./producer\"",
             ),
+            (
+                "middle",
+                "import { Update } from \"./producer\"\ntypealias Scalar = string\ntype Payload = { different: boolean }\nexport typealias Wrapped = Update<number>",
+            ),
             ("main", main),
         ],
         r#"
-import { direct, remote, forwarded, read } from './main.ts';
+import { direct, remote, forwarded, wrapped, read } from './main.ts';
+if (wrapped.scalar !== 8 || wrapped.payload.text !== 'producer') throw Error('intermediate type shadow');
 const scalar: number = direct.scalar;
 const payload: string = remote.payload.text;
 const boxed: number = forwarded.box.value;
@@ -433,4 +440,123 @@ if (read(value) !== 3 || read(forwarded) !== 4) throw Error('union alias identit
         !diagnostics.iter().any(|d| d.message.contains("ambiguous")),
         "{diagnostics:?}"
     );
+}
+
+#[test]
+fn nested_opaque_inputs_keep_their_producer_identity() {
+    let producer = r#"
+opaque type Secret = { value: string }
+opaque type Token = string
+export typealias PublicSecret = Secret
+export typealias PublicToken = Token
+export type Envelope = { secret: Secret, token: Token }
+export let token(value: string) -> Token = { value }
+export let carry(secret: Secret, token: Token) -> Envelope = { Envelope { secret, token } }
+"#;
+    let main = r#"
+import { Envelope as Remote, PublicSecret as Proof, PublicToken as Ticket, token, carry } from "./producer"
+import { Forwarded } from "./barrel"
+typealias Secret = number
+typealias Token = number
+typealias Envelope = number
+export let rebuild(secret: Proof) -> Remote = { Remote { secret, token: token("issued") } }
+export let forwarded(secret: Proof) -> Forwarded = { Forwarded { secret, token: token("forwarded") } }
+export let typed(secret: Proof, ticket: Ticket) -> Remote = { Remote { secret, token: ticket } }
+export let returned(secret: Proof) -> Remote = { carry(secret, token("carried")) }
+"#;
+    let dir = compile_fixture(
+        &[
+            ("producer", producer),
+            (
+                "other",
+                "opaque type Token = string\nexport let issue() -> Token = { \"other\" }",
+            ),
+            (
+                "barrel",
+                "export { Envelope as Forwarded } from \"./producer\"",
+            ),
+            ("main", main),
+        ],
+        r#"
+import { rebuild, forwarded, typed, returned } from './main.ts';
+const secret = { value: 'authentic' } as Parameters<typeof rebuild>[0];
+const ticket = 'ticket' as Parameters<typeof typed>[1];
+for (const value of [rebuild(secret), forwarded(secret), typed(secret, ticket), returned(secret)]) {
+  if (value.secret !== secret) throw Error('opaque input identity');
+}
+if (rebuild(secret).token !== 'issued' || forwarded(secret).token !== 'forwarded' || typed(secret, ticket).token !== 'ticket' || returned(secret).token !== 'carried') throw Error('opaque producer values');
+"#,
+    );
+    let compiler = PackageCompiler::new(dir.path().to_owned()).in_revision();
+    for source in [
+        "import { Envelope as Remote, token } from \"./producer\"\ntypealias Secret = number\nlet bad = Remote { secret: 42, token: token(\"ok\") }",
+        "import { Envelope as Remote, PublicSecret as Proof } from \"./producer\"\ntypealias Token = number\nexport let bad(secret: Proof) -> Remote = { Remote { secret, token: 42 } }",
+        "import { Forwarded as Remote } from \"./barrel\"\nimport { PublicSecret as Proof } from \"./producer\"\nimport { issue } from \"./other\"\nexport let bad(secret: Proof) -> Remote = { Remote { secret, token: issue() } }",
+    ] {
+        let diagnostics = compiler.check_file(&dir.path().join("bad.fl"), source);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.severity == floe_core::diagnostic::Severity::Error
+                    && d.message.contains("expected")),
+            "{diagnostics:?}"
+        );
+    }
+}
+
+#[test]
+fn nested_union_and_recursive_inputs_keep_nominal_identity() {
+    let producer = r#"
+type State = Ready(number) | Waiting
+type Node = { value: number, children: Array<Node> }
+export typealias PublicNode = Node
+export type Envelope = { state: State, node: Node }
+export let state() -> State = { Ready(7) }
+export let node() -> Node = { Node { value: 3, children: [] } }
+export let take(node: Node) -> number = { node.value }
+export let echo(value: Envelope) -> Envelope = { value }
+"#;
+    let main = r#"
+import { Envelope as Remote, PublicNode as ImportedNode, state, node, take, echo } from "./producer"
+import { Forwarded } from "./barrel"
+type State = Other(number) | OtherEmpty
+type Node = { value: number, children: Array<Node> }
+type Envelope = { wrong: boolean }
+export let actual = Remote { state: state(), node: node() }
+export let forwarded = Forwarded { state: state(), node: node() }
+export let rebuilt() -> number = { take(ImportedNode { value: 4, children: [] }) }
+export let typed(value: ImportedNode) -> number = { take(value) }
+export let roundtrip(value: Remote) -> Remote = { echo(value) }
+export let deep() -> number = { actual.node.value }
+"#;
+    let dir = compile_fixture(
+        &[
+            ("producer", producer),
+            (
+                "barrel",
+                "export { Envelope as Forwarded } from \"./producer\"",
+            ),
+            ("main", main),
+        ],
+        r#"
+import { actual, forwarded, rebuilt, typed, roundtrip, deep } from './main.ts';
+if (actual.state.__tag !== 'Ready' || actual.state.value !== 7 || actual.node.value !== 3 || rebuilt() !== 4 || typed(actual.node) !== 3 || deep() !== 3) throw Error('nominal producer values');
+if (roundtrip(actual) !== actual || forwarded.node.value !== 3) throw Error('forwarded nominal inputs');
+"#,
+    );
+    let compiler = PackageCompiler::new(dir.path().to_owned()).in_revision();
+    for (before, after) in [
+        ("state: state()", "state: Other(7)"),
+        ("node: node()", "node: Node { value: 3, children: [] }"),
+    ] {
+        let diagnostics =
+            compiler.check_file(&dir.path().join("bad.fl"), &main.replacen(before, after, 1));
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.severity == floe_core::diagnostic::Severity::Error
+                    && d.message.contains("expected")),
+            "{diagnostics:?}"
+        );
+    }
 }

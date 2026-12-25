@@ -83,6 +83,111 @@ pub(crate) fn factory<T>(
     None
 }
 
+/// Retain a producer's non-expandable outer identity through alias parameters.
+pub(crate) fn nominal_binding(
+    declaration: &TypeDecl,
+    identities: &HashMap<String, String>,
+    lookup: impl Fn(&str) -> Option<TypeDecl>,
+) -> Result<Option<TypeDecl>, ExpansionLimit> {
+    let span = crate::lexer::span::Span::new(0, 0, 0, 0);
+    let mut target = TypeExpr {
+        kind: TypeExprKind::Named {
+            name: declaration.name.clone(),
+            type_args: declaration
+                .type_params
+                .iter()
+                .map(|name| TypeExpr {
+                    kind: TypeExprKind::Named {
+                        name: name.clone(),
+                        type_args: vec![],
+                        bounds: vec![],
+                    },
+                    span,
+                })
+                .collect(),
+            bounds: vec![],
+        },
+        span,
+    };
+    let mut active = HashSet::new();
+    let mut remaining = STRUCTURE_BUDGET;
+    loop {
+        charge(&mut remaining)?;
+        let TypeExprKind::Named {
+            name, type_args, ..
+        } = &mut target.kind
+        else {
+            return Ok(None);
+        };
+        if active.len() >= 128 || !active.insert(name.clone()) {
+            return Ok(None);
+        }
+        let Some(source) = lookup(name) else {
+            return Ok(None);
+        };
+        if identities.contains_key(name) || name.contains("::") {
+            if let Some(identity) = identities.get(name) {
+                name.clone_from(identity);
+            }
+            let parameters = declaration.type_params.iter().map(String::as_str).collect();
+            for arg in type_args {
+                capture_expr(
+                    arg,
+                    &|name| {
+                        if identities.contains_key(name) || name.contains("::") {
+                            None
+                        } else {
+                            lookup(name)
+                        }
+                    },
+                    &parameters,
+                    &mut HashSet::new(),
+                    &mut remaining,
+                )?;
+            }
+            let mut captured = declaration.clone();
+            captured.opaque |= source.opaque;
+            captured.def = TypeDef::Alias(target);
+            return Ok(Some(captured));
+        }
+        let TypeDef::Alias(mut alias) = source.def else {
+            return Ok(None);
+        };
+        let substitutions = source
+            .type_params
+            .iter()
+            .map(String::as_str)
+            .zip(type_args.iter())
+            .collect();
+        substitute(&mut alias, &substitutions, &mut remaining)?;
+        target = alias;
+    }
+}
+
+pub(crate) fn owner(name: &str, lookup: impl Fn(&str) -> Option<TypeDef>) -> Option<String> {
+    let mut name = name.to_owned();
+    let mut active = HashSet::new();
+    while active.len() < 128 && active.insert(name.clone()) {
+        match lookup(&name)? {
+            TypeDef::Record(_) => return Some(name),
+            TypeDef::Alias(TypeExpr {
+                kind: TypeExprKind::Named { name: target, .. },
+                ..
+            }) => name = target,
+            _ => return None,
+        }
+    }
+    None
+}
+
+pub(crate) fn display_name(name: &str) -> &str {
+    name.rsplit("::").next().unwrap_or(name)
+}
+
+pub(crate) fn is_scoped_alias<T>(definition: &TypeDef<T>) -> bool {
+    matches!(definition, TypeDef::Alias(TypeExpr { kind: TypeExprKind::Named { name, .. }, .. }) if name.contains("::"))
+}
+
 /// Capture the complete field contract in the producer's namespace. Nested
 /// aliases and records must not retain names that a consumer can redefine.
 /// Opaque outer aliases keep their boundary instead of becoming structural.

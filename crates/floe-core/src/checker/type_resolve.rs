@@ -259,6 +259,30 @@ impl Checker {
         );
     }
 
+    fn should_expand_named_type(&self, name: &str, info: &super::TypeInfo) -> bool {
+        if self.registering_types
+            || self.expanding_types.iter().any(|active| active == name)
+            || (info.opaque && !crate::record_resolution::is_scoped_alias(&info.def))
+        {
+            return false;
+        }
+        if !info.type_params.is_empty() || matches!(info.def, super::TypeDef::Alias(_)) {
+            return true;
+        }
+        // Generic records have an existing structural input contract. Expand
+        // their private recursive records once, retaining scoped back-edges;
+        // a plain alias of a scoped nominal type must retain its identity.
+        let generic_record_context = name.contains("::")
+            && self.expanding_types.iter().any(|active| {
+                self.env.lookup_type(active).is_some_and(|info| {
+                    !info.type_params.is_empty() && matches!(info.def, super::TypeDef::Record(_))
+                })
+            });
+        !self.nominal_import_types.contains(name)
+            && (!name.contains("::") || generic_record_context)
+            && (!self.expanding_types.is_empty() || self.shadowed_import_types.contains(name))
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(crate) fn resolve_named_type(
         &mut self,
@@ -361,14 +385,7 @@ impl Checker {
                 } else if let Some(info) = self.env.lookup_type(name)
                     // Capture nested structural fields while specializing in the
                     // declaration's scope, before a consumer can shadow their names.
-                    && (!info.type_params.is_empty()
-                        || matches!(info.def, super::TypeDef::Alias(_))
-                        || (!self.nominal_import_types.contains(name)
-                            && (!self.expanding_types.is_empty()
-                                || self.shadowed_import_types.contains(name))))
-                    && !info.opaque
-                    && !self.registering_types
-                    && !self.expanding_types.iter().any(|active| active == name)
+                    && self.should_expand_named_type(name, info)
                 {
                     let info = info.clone();
                     self.check_type_arg_arity(name, info.type_params.len(), type_args.len(), span);

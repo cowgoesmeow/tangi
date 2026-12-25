@@ -4,6 +4,7 @@
 //! exported symbols (types, functions, for-block functions, consts).
 
 pub(super) mod foreign_edges;
+mod nominal_scope;
 pub mod runtime;
 pub mod workspace;
 
@@ -1098,7 +1099,9 @@ fn resolve_from_source<'a>(
                 if let Some(entry) = resolved.origins.remove_entry(&decl.name) {
                     bound_origins.push(entry);
                 }
-                bound_types.push(decl);
+                // A local alias can forward this binding. Keep its fields in
+                // producer scope, just as for a renamed import.
+                bound_types.push(resolved.record_bindings.remove(&decl.name).unwrap_or(decl));
             } else {
                 imports.type_decls.push(decl);
             }
@@ -1320,14 +1323,8 @@ fn resolve_from_source<'a>(
                 format!("{}__make", declaration.name),
             );
         }
-        if let Ok(Some(captured)) =
-            crate::record_resolution::capture(declaration, |name| type_map.get(name).cloned())
-        {
-            imports
-                .record_bindings
-                .insert(declaration.name.clone(), captured);
-        }
     }
+    nominal_scope::finish(&mut imports, &type_map, &all_type_decls, resolved_path);
 
     imports
 }
