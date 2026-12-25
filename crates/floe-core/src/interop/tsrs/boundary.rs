@@ -625,8 +625,12 @@ impl<'a> Plan<'a> {
 
     fn check_jsx(&self, resolver: &mut super::TsrsResolver, dir: &Path, result: &mut TsrsResult) {
         let file = dir.join(".floe-foreign.tsx");
-        let problems = Project::acquire(&mut resolver.native, &resolver.project_dir)
-            .and_then(|project| project.snapshot(&file, &self.source)?.diagnostics());
+        let problems =
+            Project::acquire(&mut resolver.native, &resolver.project_dir).and_then(|project| {
+                project
+                    .snapshot_in_revision(&file, &self.source)?
+                    .diagnostics()
+            });
         match problems {
             Err(message) => {
                 let span = self.jsx[0].1;
@@ -670,7 +674,7 @@ impl<'a> Plan<'a> {
         let file = dir.join(".floe-foreign.ts");
         let project = Project::acquire(native, root).map_err(|e| (fallback, e))?;
         let snapshot = project
-            .snapshot(&file, &self.source)
+            .snapshot_in_revision(&file, &self.source)
             .map_err(|e| (fallback, e))?;
         // A structural consumer needs nullable adaptation even for a
         // recursive producer. Nominal parameters must retain the original
@@ -692,7 +696,7 @@ impl<'a> Plan<'a> {
             }
         }
         let snapshot = if let Some(source) = &adjusted {
-            project.snapshot(&file, source)
+            project.snapshot_in_revision(&file, source)
         } else {
             Ok(snapshot)
         }

@@ -5,6 +5,13 @@ use std::time::SystemTime;
 
 use tsrs_vfs::{Entries, FS, FileInfo};
 
+pub(super) fn source_file(path: &std::path::Path) -> bool {
+    matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs")
+    )
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Answer {
     File(bool),
@@ -47,23 +54,44 @@ impl Inputs {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn unchanged(&self) -> bool {
+        self.source_updates(&serde_json::Map::new())
+            .is_some_and(|files| files.is_empty())
+    }
+
+    /// Content-only source edits can be layered onto a snapshot. All discovery
+    /// answers and configuration inputs must still agree with its base VFS.
+    pub(super) fn source_updates(
+        &self,
+        previous: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<serde_json::Map<String, serde_json::Value>> {
         let observations = self.observations.lock().unwrap();
-        !observations.inconsistent
-            // Metadata and failed lookups often identify a changed dependency.
-            // Check them before allocating and hashing every consumed source.
-            && observations.paths.iter().all(|(path, answers)| {
-                answers
-                    .iter()
-                    .filter(|answer| !matches!(answer, Answer::Read(_)))
-                    .all(|answer| *answer == answer.current(&*self.inner, path))
-            })
-            && observations.paths.iter().all(|(path, answers)| {
-                answers
-                    .iter()
-                    .filter(|answer| matches!(answer, Answer::Read(_)))
-                    .all(|answer| *answer == answer.current(&*self.inner, path))
-            })
+        if observations.inconsistent {
+            return None;
+        }
+        let mut files = serde_json::Map::new();
+        for (path, answers) in &observations.paths {
+            for answer in answers {
+                match answer {
+                    Answer::Read(old) => {
+                        let text = self.inner.read_file(path);
+                        if fingerprint(text.as_deref()) == *old && !previous.contains_key(path) {
+                            continue;
+                        }
+                        // Configuration/manifest edits and missing files require
+                        // a fresh VFS, not a source overlay hiding discovery changes.
+                        if !source_file(std::path::Path::new(path)) {
+                            return None;
+                        }
+                        files.insert(path.clone(), serde_json::Value::String(text?));
+                    }
+                    _ if *answer != answer.current(&*self.inner, path) => return None,
+                    _ => {}
+                }
+            }
+        }
+        Some(files)
     }
 
     fn record(&self, path: &str, answer: Answer) {

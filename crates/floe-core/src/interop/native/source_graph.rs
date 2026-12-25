@@ -16,6 +16,7 @@ pub(super) struct SourceGraph {
     pub files: serde_json::Map<String, Value>,
     seen: HashSet<PathBuf>,
     fingerprint: DefaultHasher,
+    configuration: DefaultHasher,
     deployment: bool,
     conditions: Vec<String>,
 }
@@ -110,19 +111,37 @@ impl SourceGraph {
         self.fingerprint.finish()
     }
 
+    pub fn shape(&self, file: &Path) -> u64 {
+        let mut hash = DefaultHasher::new();
+        file.hash(&mut hash);
+        self.conditions.hash(&mut hash);
+        self.paths.hash(&mut hash);
+        self.dependencies.hash(&mut hash);
+        self.configuration.finish().hash(&mut hash);
+        for path in self.files.keys() {
+            path.hash(&mut hash);
+        }
+        hash.finish()
+    }
+
     // Hash source bytes while visiting them. Only declarations, configs and
     // manifests need a separate read; deployment never reuses a snapshot.
     fn track(&mut self, path: PathBuf, source: Option<&str>) -> Result<(), String> {
         if !self.deployment {
             path.hash(&mut self.fingerprint);
-            if let Some(text) = source {
-                text.as_bytes().hash(&mut self.fingerprint);
+            let bytes;
+            let text = if let Some(text) = source {
+                text.as_bytes()
             } else {
                 #[cfg(all(test, target_os = "linux"))]
                 super::profile::graph_read();
-                std::fs::read(&path)
-                    .map_err(|e| format!("{}: {e}", path.display()))?
-                    .hash(&mut self.fingerprint);
+                bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                &bytes
+            };
+            text.hash(&mut self.fingerprint);
+            if !super::inputs::source_file(&path) {
+                path.hash(&mut self.configuration);
+                text.hash(&mut self.configuration);
             }
         }
         self.dependencies.push(path);
@@ -146,7 +165,13 @@ impl SourceGraph {
             std::fs::read_to_string(target).map_err(|e| format!("{}: {e}", target.display()))?;
         self.track_source(target, Some(&content))?;
         if !floe {
-            return self.visit(target, &content, false);
+            self.visit(target, &content, false)?;
+            if !self.deployment {
+                self.files
+                    .entry(target.to_string_lossy().into_owned())
+                    .or_insert(Value::String(content));
+            }
+            return Ok(());
         }
         let compiler = crate::build::PackageCompiler::new(crate::find_project_dir(
             target.parent().ok_or("missing package directory")?,
