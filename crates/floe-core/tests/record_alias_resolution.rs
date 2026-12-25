@@ -100,6 +100,24 @@ if (omitted.count !== 7 || explicit.count !== 7 || forwarded.count !== 9 || read
 }
 
 #[test]
+fn fixed_generic_constructor_preserves_member_specialization() {
+    compile_fixture(
+        &[(
+            "main",
+            r#"
+type Box<T> = { value: T }
+typealias Numeric = Box<number>
+typealias Count = Numeric
+let direct = Numeric { value: 1 }
+let chained = Count { value: 2 }
+export let read() -> number = { direct.value + chained.value }
+"#,
+        )],
+        "import { read } from './main.ts'; if (read() !== 3) throw Error('specialized fields');",
+    );
+}
+
+#[test]
 fn constructor_alias_cycles_remain_diagnostic() {
     let dir = tempfile::tempdir().unwrap();
     for source in [

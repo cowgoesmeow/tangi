@@ -170,10 +170,17 @@ pub(crate) fn owner(name: &str, lookup: impl Fn(&str) -> Option<TypeDef>) -> Opt
     while active.len() < 128 && active.insert(name.clone()) {
         match lookup(&name)? {
             TypeDef::Record(_) => return Some(name),
+            // A bare owner cannot represent a specialization. Keep the
+            // checked alias so field reads still substitute its arguments.
             TypeDef::Alias(TypeExpr {
-                kind: TypeExprKind::Named { name: target, .. },
+                kind:
+                    TypeExprKind::Named {
+                        name: target,
+                        type_args,
+                        ..
+                    },
                 ..
-            }) => name = target,
+            }) if type_args.is_empty() => name = target,
             _ => return None,
         }
     }
