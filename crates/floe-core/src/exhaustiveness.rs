@@ -37,6 +37,7 @@ fn irrefutable(pattern: &Pattern) -> bool {
         PatternKind::Wildcard | PatternKind::Binding(_) => true,
         PatternKind::Tuple(patterns) => patterns.iter().all(irrefutable),
         PatternKind::Record { fields } => fields.iter().all(|(_, pattern)| irrefutable(pattern)),
+        PatternKind::Array { elements, rest } => elements.is_empty() && rest.is_some(),
         _ => false,
     }
 }
@@ -614,6 +615,7 @@ mod tests {
     #[test]
     fn unknown_payload_accepts_irrefutable_destructuring() {
         for source in [
+            "let f(x: Option<Array<number>>) = { match x { Some([..xs]) -> 1, None -> 0 } }",
             "let f(x: Option<(number, number)>) = { match x { Some((a, b)) -> a, None -> 0 } }",
             "type Pair = { a: number, b: (number, number) }\nlet f(x: Option<Pair>) = { match x { Some({ a, b: (b, c) }) -> a, None -> 0 } }",
         ] {
@@ -624,6 +626,12 @@ mod tests {
             "let f(x: Option<(number, number)>) = { match x { Some((0, b)) -> b, None -> 0 } }",
         );
         assert!(has_error(&diagnostics, ErrorCode::NonExhaustiveMatch));
+        for pattern in ["[]", "[head, ..tail]"] {
+            let diagnostics = check(&format!(
+                "let f(x: Option<Array<number>>) = {{ match x {{ Some({pattern}) -> 1, None -> 0 }} }}"
+            ));
+            assert!(has_error(&diagnostics, ErrorCode::NonExhaustiveMatch));
+        }
     }
 
     #[test]
