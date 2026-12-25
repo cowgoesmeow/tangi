@@ -538,6 +538,22 @@ impl Standalone {
                     ItemKind::ReExport(decl) => &decl.source,
                     _ => continue,
                 };
+                // Only leading parent traversal is stable under our directory
+                // fingerprint. `child/..` can change meaning if a hidden child
+                // becomes a symlink after the initial build.
+                let mut descendant = false;
+                let direct = Path::new(source).components().all(|component| {
+                    use std::path::Component;
+                    match component {
+                        Component::ParentDir => !descendant,
+                        Component::Normal(_) => {
+                            descendant = true;
+                            true
+                        }
+                        Component::CurDir => true,
+                        Component::RootDir | Component::Prefix(_) => false,
+                    }
+                });
                 let path = parent.join(source);
                 let selected = |path: &Path| {
                     // Normalize parent-relative edges only after rejecting
@@ -552,7 +568,8 @@ impl Standalone {
                         .binary_search_by(|module| module.path.cmp(&path))
                         .is_ok()
                 };
-                if !(source.starts_with("./") || source.starts_with("../"))
+                if !direct
+                    || !(source.starts_with("./") || source.starts_with("../"))
                     || !(selected(&path.with_extension("fl")) || selected(&path.join("index.fl")))
                 {
                     self.complete = false;

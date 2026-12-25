@@ -1,5 +1,6 @@
 //! One opt-in, read-only compiler worker. Discovery, diagnostic rendering and
 //! publication stay local, so a dropped connection can retry safely.
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -32,7 +33,11 @@ fn authenticate(stream: &mut Channel, expected: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub(super) struct Client(Channel);
+pub(super) struct Client {
+    stream: Channel,
+    directories: HashSet<PathBuf>,
+    warned_packages: HashSet<PathBuf>,
+}
 
 impl Client {
     pub fn connect(one_shot: bool) -> Option<Self> {
@@ -56,16 +61,38 @@ impl Client {
         .ok()?;
         hello.push(b'\n');
         stream.get_mut().write_all(&hello).ok()?;
-        Some(Self(stream))
+        Some(Self {
+            stream,
+            directories: HashSet::new(),
+            warned_packages: HashSet::new(),
+        })
     }
 
     fn compile(&mut self, file: &Path, build: bool) -> Result<CompiledFile> {
         let mut message = serde_json::to_vec(&(file, build))?;
         message.push(b'\n');
-        self.0.get_mut().write_all(&message)?;
+        self.stream.get_mut().write_all(&message)?;
         message.clear();
-        self.0.read_until(b'\n', &mut message)?;
-        Ok(serde_json::from_slice(&message)?)
+        self.stream.read_until(b'\n', &mut message)?;
+        let output = serde_json::from_slice(&message)?;
+        // Rendering remains client-owned. Match standalone precedence warnings
+        // without initializing an otherwise unused local compiler.
+        let source = if build {
+            file.canonicalize()?
+        } else {
+            file.to_owned()
+        };
+        if let Some(directory) = source.parent()
+            && self.directories.insert(directory.to_owned())
+        {
+            let package = source_project(&source);
+            if self.warned_packages.insert(package.clone())
+                && let Ok(Some(config)) = floe_core::environment::Config::load(&package)
+            {
+                crate::env::warn_if_shadowed(&config.path);
+            }
+        }
+        Ok(output)
     }
 }
 
