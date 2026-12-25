@@ -224,14 +224,14 @@ fn in_scope(path: &Path, owner: &Path, scope: &Path) -> bool {
     path.starts_with(scope)
 }
 
-fn prepare_manifest(
+fn prepare_manifest<'a>(
     root: &Path,
     scope: &Path,
-    old: &BTreeMap<PathBuf, Entry>,
+    old: &'a BTreeMap<PathBuf, Entry>,
     artifacts: &mut BTreeMap<PathBuf, String>,
     skipped: &[PathBuf],
     prefix: &Path,
-) -> Result<BTreeMap<PathBuf, Entry>> {
+) -> Result<std::borrow::Cow<'a, BTreeMap<PathBuf, Entry>>> {
     // Deployment source modules include a source-map trailer; only the compiler's
     // complete embedded pair identifies helper emission. Persist that distinction
     // so a later partial build cannot take over another source scope's outputs.
@@ -241,6 +241,29 @@ fn prepare_manifest(
         && artifacts
             .get(Path::new(crate::helpers::NAMES[1]))
             .is_some_and(|code| code == include_str!("helpers.d.ts"));
+    // A complete unchanged scope has no stale paths or ownership transfers.
+    // Compare the ordered maps in lockstep instead of allocating another tree.
+    // Missing files still need staging even when the manifest digest matches.
+    if old.len() == artifacts.len()
+        && old
+            .iter()
+            .zip(artifacts.iter())
+            .all(|((owned, entry), (path, code))| {
+                owned.as_os_str() == path.as_os_str()
+                    && entry.scope == scope
+                    && entry.prefix == prefix
+                    && entry.helper
+                        == (helpers
+                            && crate::helpers::NAMES
+                                .iter()
+                                .any(|name| path == Path::new(name)))
+                    && entry.fingerprint == fingerprint(code.as_bytes())
+                    && root.join(path).exists()
+            })
+    {
+        artifacts.clear();
+        return Ok(std::borrow::Cow::Borrowed(old));
+    }
     // An earlier explicit build may own a whole tree, including packages
     // that the current implicit build deliberately did not visit.
     let mut next: BTreeMap<_, _> = old
@@ -310,7 +333,7 @@ fn prepare_manifest(
     // read_manifest validated existing bytes. Do not wake downstream watchers
     // for unchanged files, but restore owned outputs removed since publish.
     artifacts.retain(|path, _| old.get(path) != next.get(path) || !root.join(path).exists());
-    Ok(next)
+    Ok(std::borrow::Cow::Owned(next))
 }
 
 fn encode_manifest(next: &BTreeMap<PathBuf, Entry>) -> Result<Vec<u8>> {
@@ -372,7 +395,7 @@ pub(super) fn publish_excluding(
     };
     let old = read_manifest(root)?;
     let next = prepare_manifest(root, scope, &old, &mut artifacts, skipped, prefix)?;
-    if artifacts.is_empty() && old == next {
+    if artifacts.is_empty() && old == *next {
         return Ok(());
     }
     publish_prepared(root, &old, &next, artifacts)
