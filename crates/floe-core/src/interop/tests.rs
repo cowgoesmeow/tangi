@@ -745,6 +745,39 @@ fn result_union_round_trip_via_oxc() {
 }
 
 #[test]
+fn result_union_requires_runtime_discriminants_and_required_payloads() {
+    for shape in [
+        "{ ok: false; value: number } | { ok: true; error: string }",
+        "{ ok: true; value: number } | { ok: true; error: string }",
+        "{ ok: boolean; value: number } | { ok: boolean; error: string }",
+        "{ ok: 'yes'; value: number } | { ok: 'no'; error: string }",
+        "{ ok?: true; value: number } | { ok: false; error: string }",
+        "{ ok: true; value?: number } | { ok: false; error: string }",
+        "{ ok: true; value: number } | { ok: false; error?: string }",
+    ] {
+        let declarations = format!("export declare const response: {shape};");
+        let exports = parse_dts_exports_from_str(&declarations).unwrap();
+        let wrapped = wrap_boundary_type(&exports[0].ts_type);
+        assert!(
+            !wrapped.is_result(),
+            "{shape} incorrectly became {wrapped:?}"
+        );
+    }
+}
+
+#[test]
+fn result_union_preserves_payloads_and_reversed_arm_order() {
+    let exports = parse_dts_exports_from_str(
+        "export declare const response: { ok: false; error: string } | { ok: true; value: number };",
+    )
+    .unwrap();
+    assert_eq!(
+        wrap_boundary_type(&exports[0].ts_type),
+        Type::result_of(Type::Number, Type::String)
+    );
+}
+
+#[test]
 fn intersection_merges_object_fields() {
     let dts = "export type T = { a: number } & { b: string };";
     let exports = parse_dts_exports_from_str(dts).unwrap();

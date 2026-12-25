@@ -31,6 +31,16 @@ Ignoring a `Result` is a compile error:
 divide(10, 3)
 ```
 
+### TypeScript result-shaped records
+
+An imported union is recognized as `Result<T, E>` only when its success arm
+has required `ok: true` and `value: T` fields, and its failure arm has required
+`ok: false` and `error: E` fields. Arm order does not matter.
+Reversed tags, broad booleans, string tags, optional tags, and optional payloads
+are not Results: matching them as `Ok`/`Err` would read the wrong or missing
+payload. Normalize such APIs in a TypeScript adapter before using Result
+matching or `?` in Floe.
+
 ## The `?` Operator
 
 Propagate errors early instead of nesting matches:
