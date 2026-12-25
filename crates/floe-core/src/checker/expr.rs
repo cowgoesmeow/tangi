@@ -1773,6 +1773,28 @@ impl Checker {
             }
         }
 
+        self.report_unfilled_slots(
+            callee_name,
+            &param_names,
+            required_params,
+            args,
+            &covered,
+            call_span,
+        );
+        self.argument_slots.insert(callee_id, covered);
+    }
+
+    fn report_unfilled_slots(
+        &mut self,
+        callee_name: &str,
+        param_names: &[String],
+        required_params: usize,
+        args: &[Arg],
+        covered: &[crate::hir::Argument],
+        call_span: Span,
+    ) {
+        use crate::hir::Argument;
+
         for arg in args {
             let Arg::Named { label, value } = arg else {
                 continue;
@@ -1783,7 +1805,7 @@ impl Checker {
             let available = || {
                 param_names
                     .iter()
-                    .zip(&covered)
+                    .zip(covered)
                     .filter(|(_, slot)| **slot == Argument::Default)
                     .map(|(name, _)| name.as_str())
             };
@@ -1791,8 +1813,7 @@ impl Checker {
                 crate::suggestions::Spelling::Unique(name) => {
                     format!("did you mean argument `{name}`? Rename the label, keeping its value")
                 }
-                crate::suggestions::Spelling::Ambiguous
-                | crate::suggestions::Spelling::Absent => {
+                crate::suggestions::Spelling::Ambiguous | crate::suggestions::Spelling::Absent => {
                     let labels = available()
                         .map(|name| format!("`{name}`"))
                         .collect::<Vec<_>>()
@@ -1833,7 +1854,6 @@ impl Checker {
                 );
             }
         }
-        self.argument_slots.insert(callee_id, covered);
     }
 
     fn check_boolean_operand(&mut self, ty: &Type, concrete: &Type, span: Span, op: &str) {
@@ -4084,7 +4104,9 @@ impl Checker {
                 .map(|(name, _)| name.as_str()),
         ) {
             crate::suggestions::Spelling::Unique(name) => {
-                format!("did you mean field `{name}`?\nreplace only `{field}` with `{name}`, keeping the receiver unchanged; the field must belong to `{obj_ty}`")
+                format!(
+                    "did you mean field `{name}`?\nreplace only `{field}` with `{name}`, keeping the receiver unchanged; the field must belong to `{obj_ty}`"
+                )
             }
             crate::suggestions::Spelling::Ambiguous => format!(
                 "multiple similarly spelled fields exist on this receiver; choose the intended field. {}",
@@ -4267,7 +4289,9 @@ impl Checker {
             && self.types_compatible(ok, found)
         {
             return Some((
-                format!("expected `{expected}`, found `{found}` — wrap a successful value with `Ok(...)` or return `Err(error)` for failure"),
+                format!(
+                    "expected `{expected}`, found `{found}` — wrap a successful value with `Ok(...)` or return `Err(error)` for failure"
+                ),
                 format!("expected `{expected}`, actual `{found}`"),
             ));
         }

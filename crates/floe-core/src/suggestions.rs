@@ -218,6 +218,10 @@ pub fn suggest(source: &str, span: Span, message: &str, imports: &[String]) -> O
             reason: None,
         });
     }
+    manual_suggestion(headline, message)
+}
+
+fn manual_suggestion(headline: &str, message: &str) -> Option<Suggestion> {
     if headline.starts_with("non-exhaustive match") {
         Some(manual(
             "Handle missing match branches",
@@ -233,12 +237,16 @@ pub fn suggest(source: &str, span: Span, message: &str, imports: &[String]) -> O
             ),
         ))
     } else if headline.starts_with("missing required argument `")
-        || (headline.starts_with('`') && headline.contains(" expects ") && headline.contains("argument"))
+        || (headline.starts_with('`')
+            && headline.contains(" expects ")
+            && headline.contains("argument"))
         || headline.starts_with("unknown argument `")
     {
         Some(manual(
             "Reconcile call arguments",
-            &format!("{message}\nChoose the intended parameter labels and values explicitly; adding values or removing arguments can change behavior and is not automatic."),
+            &format!(
+                "{message}\nChoose the intended parameter labels and values explicitly; adding values or removing arguments can change behavior and is not automatic."
+            ),
         ))
     } else if (headline.contains("`?`") || headline.contains("expected"))
         && (headline.contains("Option") || headline.contains("Result"))
@@ -327,9 +335,15 @@ pub fn apply(source: &str, edits: &[Edit]) -> Option<String> {
 
 pub fn arity_help(expected: usize, supplied: usize) -> String {
     if supplied < expected {
-        format!("provide {} more required argument(s) in declaration order; choose values of the declared parameter types", expected - supplied)
+        format!(
+            "provide {} more required argument(s) in declaration order; choose values of the declared parameter types",
+            expected - supplied
+        )
     } else {
-        format!("remove {} extra argument(s), or call a function whose signature accepts them; preserve any intended side effects explicitly", supplied - expected)
+        format!(
+            "remove {} extra argument(s), or call a function whose signature accepts them; preserve any intended side effects explicitly",
+            supplied - expected
+        )
     }
 }
 
