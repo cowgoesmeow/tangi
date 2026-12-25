@@ -214,9 +214,10 @@ impl Receipt {
             return None;
         }
         let mut files = Files::new();
+        let mut inspection = publish::Inspection::default();
         for path in &self.outputs {
             let file = output.join(path);
-            publish::inspect(&file).ok()?;
+            inspection.inspect(&file).ok()?;
             files.insert(path.clone(), fs::read_to_string(file).ok()?);
         }
         (self.digest(&files) == expected).then_some(files)
@@ -281,9 +282,14 @@ impl Standalone {
         publish::inspect(&path).ok()?;
         let mut directories = BTreeSet::new();
         let mut modules = Vec::with_capacity(files.len());
-        let mut outputs = Vec::new();
+        let extensions: &[&str] = match project.emit {
+            Emit::Ts => &["ts", "d.fl.ts"],
+            Emit::Js => &["js", "d.ts", "js.map"],
+        };
+        let mut outputs = Vec::with_capacity(files.len() * extensions.len());
+        let mut inspection = publish::Inspection::default();
         for file in files {
-            publish::inspect(file).ok()?;
+            inspection.inspect(file).ok()?;
             let canonical = file.canonicalize().ok()?;
             if project.root.join(file) != canonical {
                 return None;
@@ -294,25 +300,24 @@ impl Standalone {
                 .strip_prefix(&project.prefix)
                 .ok()?;
             let source = fs::read_to_string(file).ok()?;
+            outputs.extend(extensions.iter().map(|ext| relative.with_extension(ext)));
+            for directory in canonical
+                .parent()?
+                .ancestors()
+                .take_while(|dir| dir.starts_with(&project.root))
+            {
+                if directories.contains(directory) {
+                    break;
+                }
+                directories.insert(directory.to_owned());
+            }
             modules.push(Module {
-                path: canonical.clone(),
+                path: canonical,
                 hash: hash(&source),
                 signature: None,
                 source: Some(source),
                 changed: true,
             });
-            let extensions: &[&str] = match project.emit {
-                Emit::Ts => &["ts", "d.fl.ts"],
-                Emit::Js => &["js", "d.ts", "js.map"],
-            };
-            outputs.extend(extensions.iter().map(|ext| relative.with_extension(ext)));
-            directories.extend(
-                canonical
-                    .parent()?
-                    .ancestors()
-                    .take_while(|dir| dir.starts_with(&project.root))
-                    .map(Path::to_owned),
-            );
         }
         if project.emit == Emit::Js && crate::helpers::enabled(project.manifest.as_ref()).ok()? {
             outputs.extend(crate::helpers::NAMES.map(PathBuf::from));
@@ -453,9 +458,10 @@ impl Standalone {
             return;
         }
         let mut artifacts = Files::new();
+        let mut inspection = publish::Inspection::default();
         for relative in &self.outputs {
             let path = project.output.join(relative);
-            if publish::inspect(&path).is_err() {
+            if inspection.inspect(&path).is_err() {
                 return;
             }
             let Ok(code) = fs::read_to_string(path) else {
@@ -661,9 +667,10 @@ impl Standalone {
         // A compiler can observe a dependency after input discovery. Never
         // persist output against an earlier revision of that dependency.
         let mut source = String::new();
+        let mut inspection = publish::Inspection::default();
         for module in &self.modules {
             source.clear();
-            if publish::inspect(&module.path).is_err()
+            if inspection.inspect(&module.path).is_err()
                 || fs::File::open(&module.path)
                     .and_then(|mut file| file.read_to_string(&mut source))
                     .is_err()

@@ -48,6 +48,33 @@ fn relative(path: &Path, empty: bool) -> Result<()> {
 
 // Check every component, not only the leaf: a symlinked parent also escapes root.
 pub(super) fn inspect(path: &Path) -> Result<()> {
+    inspect_with(path, None)
+}
+
+// One read-only validation phase may share existing directory checks. Never
+// retain this across filesystem mutations; missing paths are never remembered.
+#[derive(Default)]
+pub(super) struct Inspection {
+    directories: BTreeSet<PathBuf>,
+    parent: Option<PathBuf>,
+}
+
+impl Inspection {
+    pub fn inspect(&mut self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent()
+            && self.parent.as_deref() != Some(parent)
+        {
+            inspect_with(parent, Some(&mut self.directories))?;
+            // Only reuse a parent known to exist, not an absent path that can
+            // subsequently be replaced by a link.
+            self.parent = self.directories.contains(parent).then(|| parent.to_owned());
+        }
+        inspect_component(path)?;
+        Ok(())
+    }
+}
+
+fn inspect_with(path: &Path, mut directories: Option<&mut BTreeSet<PathBuf>>) -> Result<()> {
     let mut prefix = PathBuf::new();
     for component in path.components() {
         prefix.push(component.as_os_str());
@@ -55,16 +82,31 @@ pub(super) fn inspect(path: &Path) -> Result<()> {
         if matches!(component, Component::Prefix(_)) {
             continue;
         }
-        match fs::symlink_metadata(&prefix) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                bail!("refusing symlink output: {}", prefix.display());
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
+        if prefix != path
+            && directories
+                .as_ref()
+                .is_some_and(|checked| checked.contains(&prefix))
+        {
+            continue;
+        }
+        if inspect_component(&prefix)?
+            && let Some(checked) = directories.as_mut()
+        {
+            checked.insert(prefix.clone());
         }
     }
     Ok(())
+}
+
+fn inspect_component(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            bail!("refusing symlink output: {}", path.display());
+        }
+        Ok(metadata) => Ok(metadata.is_dir()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn fingerprint(bytes: &[u8]) -> String {
@@ -93,6 +135,7 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
         .and_then(Value::as_object)
         .context("invalid manifest files")?;
     let mut result = BTreeMap::new();
+    let mut inspection = Inspection::default();
     for (name, value) in entries {
         let path = PathBuf::from(name);
         relative(&path, false)?;
@@ -132,7 +175,7 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
             bail!("invalid manifest fingerprint");
         }
         let target = root.join(&path);
-        inspect(&target)?;
+        inspection.inspect(&target)?;
         match fs::read(&target) {
             Ok(bytes) if fingerprint != self::fingerprint(&bytes) => {
                 bail!("owned output was modified: {}", target.display())
@@ -197,27 +240,31 @@ fn prepare_manifest(
         && artifacts
             .get(Path::new(crate::helpers::NAMES[1]))
             .is_some_and(|code| code == include_str!("helpers.d.ts"));
-    let mut next = old.clone();
     // An earlier explicit build may own a whole tree, including packages
     // that the current implicit build deliberately did not visit.
-    next.retain(|path, entry| {
-        let original;
-        let path = if entry.prefix.as_os_str().is_empty() {
-            path
-        } else {
-            original = entry.prefix.join(path);
-            &original
-        };
-        !in_scope(path, &entry.scope, scope)
-            || skipped
-                .iter()
-                .any(|dir| path.starts_with(dir) || entry.scope.starts_with(dir))
-    });
+    let mut next: BTreeMap<_, _> = old
+        .iter()
+        .filter(|(path, entry)| {
+            let original;
+            let path = if entry.prefix.as_os_str().is_empty() {
+                *path
+            } else {
+                original = entry.prefix.join(path);
+                &original
+            };
+            !in_scope(path, &entry.scope, scope)
+                || skipped
+                    .iter()
+                    .any(|dir| path.starts_with(dir) || entry.scope.starts_with(dir))
+        })
+        .map(|(path, entry)| (path.clone(), entry.clone()))
+        .collect();
+    let mut inspection = Inspection::default();
     for path in artifacts.keys() {
         relative(path, false)?;
         let target = root.join(path);
-        inspect(&target)?;
-        if target.exists() && !old.contains_key(path) {
+        inspection.inspect(&target)?;
+        if !old.contains_key(path) && target.exists() {
             bail!(
                 "output would overwrite a non-owned file: {}",
                 path.display()
@@ -586,6 +633,25 @@ mod tests {
         publish(root, Path::new(""), BTreeMap::new())?;
         assert!(!root.join("src/a.ts").exists());
         assert!(!root.join("src/a.b.js").exists());
+        Ok(())
+    }
+    #[cfg(unix)]
+    #[test]
+    fn inspection_rechecks_leaves_and_does_not_cache_missing_parents() -> Result<()> {
+        use std::os::unix::fs::symlink;
+        let directory = tempfile::tempdir()?;
+        let outside = tempfile::tempdir()?;
+        let mut inspection = Inspection::default();
+        let missing = directory.path().join("missing");
+        inspection.inspect(&missing.join("first.js"))?;
+        symlink(outside.path(), &missing)?;
+        assert!(inspection.inspect(&missing.join("second.js")).is_err());
+        let leaf = directory.path().join("leaf.js");
+        fs::write(&leaf, "owned")?;
+        inspection.inspect(&leaf)?;
+        fs::remove_file(&leaf)?;
+        symlink(outside.path().join("victim.js"), &leaf)?;
+        assert!(inspection.inspect(&leaf).is_err());
         Ok(())
     }
 
