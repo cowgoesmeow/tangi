@@ -442,22 +442,24 @@ fn publish_prepared(
         fs::write(fresh.join(index.to_string()), content)?;
     }
     fs::write(fresh.join("manifest"), manifest)?;
-    let affected: BTreeSet<PathBuf> = old
-        .keys()
-        .filter(|path| !next.contains_key(*path))
-        .chain(artifacts.keys())
-        .cloned()
-        .collect();
+    let stale = old.keys().filter(|path| !next.contains_key(*path));
     // Validate the entire affected set before taking backups: a stale manifest
     // must not cause rollback to restore files that were never ours to mutate.
-    for path in &affected {
-        validate_destination(&root.join(path), old.get(path))?;
+    // Stale and newly emitted names are disjoint by construction.
+    let mut owned = Vec::new();
+    for path in stale.chain(artifacts.keys()) {
+        let entry = old.get_key_value(path);
+        validate_destination(&root.join(path), entry.map(|(_, metadata)| metadata))?;
+        if let Some((original, _)) = entry {
+            owned.push(original);
+        }
     }
     let mut backups = Vec::new();
     let mut installed = Vec::new();
     let mut directories = Vec::new();
     let transaction = (|| -> Result<()> {
-        for (index, path) in affected.iter().enumerate() {
+        // A new name cannot have a backup. Recheck it before installation below.
+        for (index, path) in owned.into_iter().enumerate() {
             let target = root.join(path);
             inspect(&target)?;
             if target.exists() {
