@@ -573,6 +573,9 @@ nested |> Array.flatten                           // Array<Array<T>> -> Array<T>
 users |> Array.uniqueBy(.email)                   // deduplicate by key function (keeps first)
 let idx = ["a", "b", "c"] |> Array.indexOf("b")  // Some(1) — Option<number>, None if not found
 items |> Array.findLast(.done)                    // find from end
+let firstParsed = ["bad", "0", "2"] |> Array.findMap((s) -> Number.parse(s) |> Result.toOption)
+// Array.findMap(items, f): (Array<T>, (T) -> Option<U>) -> Option<U>
+// First Some (including 0, false, ""); left-to-right, short-circuits; None if empty/all None.
 items |> Array.takeWhile(.active)                 // take while predicate holds
 items |> Array.dropWhile(.done)                   // drop while predicate holds
 let joined = ["a", "b", "c"] |> Array.intersperse(", ")  // ["a", ", ", "b", ", ", "c"]
