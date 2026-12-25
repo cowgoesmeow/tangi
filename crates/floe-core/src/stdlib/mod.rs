@@ -25,7 +25,7 @@ mod url;
 mod url_search_params;
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use crate::checker::{Type, type_any_nested};
 
@@ -58,48 +58,69 @@ impl StdlibFn {
 /// Registry of all standard library functions.
 #[derive(Default)]
 pub struct StdlibRegistry {
-    functions: Vec<StdlibFn>,
+    functions: Arc<[StdlibFn]>,
+    // Public signatures contain mutable type-variable cells. Materialize a
+    // private set only when a caller actually requests a signature.
+    signatures: LazyLock<Vec<StdlibFn>>,
     /// Every type name the stdlib declares. Derived from `functions` once,
     /// because `resolve_named_type` asks about it on a hot path. See
     /// `declares_type`.
-    declared_types: HashSet<String>,
+    declared_types: Arc<HashSet<String>>,
 }
 
 impl StdlibRegistry {
     pub fn new() -> Self {
-        let functions = build_stdlib();
-        let declared_types = collect_declared_types(&functions);
-
+        // Share discovery metadata, not signatures exposed to callers. A
+        // generic marker is mutable through Type::Var even behind &StdlibFn.
+        static REGISTRY: LazyLock<StdlibRegistry> = LazyLock::new(|| {
+            let functions = build_stdlib();
+            let declared_types = collect_declared_types(&functions);
+            StdlibRegistry {
+                functions: functions.into(),
+                signatures: LazyLock::new(build_stdlib),
+                declared_types: Arc::new(declared_types),
+            }
+        });
         Self {
-            functions,
-            declared_types,
+            functions: Arc::clone(&REGISTRY.functions),
+            signatures: LazyLock::new(build_stdlib),
+            declared_types: Arc::clone(&REGISTRY.declared_types),
         }
     }
 
     /// Look up a stdlib function by module and name.
     pub fn lookup(&self, module: &str, name: &str) -> Option<&StdlibFn> {
-        self.functions
+        let index = self
+            .functions
             .iter()
-            .find(|f| f.module == module && f.name == name)
+            .position(|f| f.module == module && f.name == name)?;
+        Some(&self.signatures[index])
     }
 
     /// Get all functions in a module (for autocomplete).
     pub fn module_functions(&self, module: &str) -> Vec<&StdlibFn> {
         self.functions
             .iter()
-            .filter(|f| f.module == module)
+            .enumerate()
+            .filter(|(_, f)| f.module == module)
+            .map(|(index, _)| &self.signatures[index])
             .collect()
     }
 
     /// Look up a stdlib function by name alone (for type-directed pipe resolution).
     /// Returns all matches across modules.
     pub fn lookup_by_name(&self, name: &str) -> Vec<&StdlibFn> {
-        self.functions.iter().filter(|f| f.name == name).collect()
+        self.functions
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.name == name)
+            .map(|(index, _)| &self.signatures[index])
+            .collect()
     }
 
     /// Get all stdlib functions.
     pub fn all_functions(&self) -> &[StdlibFn] {
-        &self.functions
+        &self.signatures
     }
 
     /// Check if a name is a stdlib module.
@@ -302,6 +323,79 @@ fn build_stdlib() -> Vec<StdlibFn> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mutating_exposed_signature_does_not_change_other_registries() {
+        let registry = StdlibRegistry::new();
+        let other = StdlibRegistry::new();
+        // Materialize the other registry before mutating, too.
+        let other_function = other.lookup("Option", "unwrapOr").unwrap();
+        let Type::Var(other_variable) = &other_function.return_type else {
+            panic!("unwrapOr must return its generic parameter");
+        };
+        let original = format!("{:?}", *other_variable.lock().unwrap());
+        let function = registry.lookup("Option", "unwrapOr").unwrap();
+        let Type::Var(variable) = &function.return_type else {
+            panic!("unwrapOr must return its generic parameter");
+        };
+        let Type::Var(unbound) = Type::unbound(42) else {
+            unreachable!();
+        };
+        *variable.lock().unwrap() = unbound.lock().unwrap().clone();
+        assert_ne!(format!("{:?}", *variable.lock().unwrap()), original);
+        for registry in [other, StdlibRegistry::new()] {
+            let function = registry.lookup("Option", "unwrapOr").unwrap();
+            let Type::Var(variable) = &function.return_type else {
+                panic!("unwrapOr must return its generic parameter");
+            };
+            assert_eq!(format!("{:?}", *variable.lock().unwrap()), original);
+        }
+        let analysed = crate::analyse::analyse_module(
+            "export let numeric = Option.unwrapOr(Some(1), 0)\n\
+             export let textual = Option.unwrapOr(Some(\"a\"), \"b\")",
+            Default::default(),
+        );
+        assert!(
+            analysed.diagnostics.is_empty(),
+            "{:?}",
+            analysed.diagnostics
+        );
+        assert_eq!(analysed.name_types["numeric"], "number");
+        assert_eq!(analysed.name_types["textual"], "string");
+    }
+
+    #[test]
+    fn shared_signatures_specialize_independently_across_threads() {
+        std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..8)
+                .map(|index| {
+                    scope.spawn(move || {
+                        let (source, expected) = if index % 2 == 0 {
+                            ("export let first = Array.head([1, 2])", "Option<number>")
+                        } else {
+                            (
+                                "export let first = Array.head([\"a\", \"b\"])",
+                                "Option<string>",
+                            )
+                        };
+                        for _ in 0..8 {
+                            let analysed =
+                                crate::analyse::analyse_module(source, Default::default());
+                            assert!(
+                                analysed.diagnostics.is_empty(),
+                                "{:?}",
+                                analysed.diagnostics
+                            );
+                            assert_eq!(analysed.name_types["first"], expected);
+                        }
+                    })
+                })
+                .collect();
+            for worker in workers {
+                worker.join().unwrap();
+            }
+        });
+    }
 
     #[test]
     fn lookup_array_sort() {

@@ -22,6 +22,8 @@ let label = if age < 13 {
 
 Conditions run once in source order, stopping at the first true condition. Only that branch runs; later conditions and unselected branches do not start async work either. Bindings inside a branch stay local to that branch, including a nested `if` inside an `else { ... }` block. Incompatible results are reported as `if branches` at the conflicting branch. You can nest `if` expressions, pass them as arguments, or use them in JSX.
 
+Floe does not treat nonempty strings or nonzero numbers as true. Write the comparison you mean, such as `if count > 0`. For an `Option` or `Result`, use `match` to handle both cases. If you accidentally quote a boolean condition, the editor and `floe check --fix` can remove the quotes from `"true"` or `"false"`. Other strings require an explicit choice.
+
 ## Basic Match
 
 ```floe

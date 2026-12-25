@@ -215,7 +215,9 @@ pub struct Project {
     session: Arc<SharedSession>,
     current: Option<Revision>,
     dependencies: Vec<PathBuf>,
-    source_fingerprint: Option<u64>,
+    source_shape: Option<u64>,
+    source_updates: serde_json::Map<String, Value>,
+    source_updates_pending: bool,
     pub(crate) environment: Option<Environment>,
     ambient: Option<Revision>,
 }
@@ -278,16 +280,27 @@ impl Project {
     ) -> Result<&'a mut Self, String> {
         match slot {
             Some(project) => {
-                if !project.session.1.unchanged() {
-                    *project = match &project.environment {
-                        Some(environment) => Self::configured(root, environment)?,
-                        None => Self::open(root)?,
-                    };
-                }
+                project.refresh_sources()?;
                 Ok(project)
             }
             None => Ok(slot.insert(Self::open(root)?)),
         }
+    }
+
+    fn refresh_sources(&mut self) -> Result<(), String> {
+        if let Some(files) = self.session.1.source_updates(&self.source_updates) {
+            if files != self.source_updates {
+                self.ambient = None;
+                self.source_updates = files;
+                self.source_updates_pending = true;
+            }
+        } else {
+            *self = match &self.environment {
+                Some(environment) => Self::configured(&self.root, environment)?,
+                None => Self::open(&self.root)?,
+            };
+        }
+        Ok(())
     }
 
     pub fn open(root: &Path) -> Result<Self, String> {
@@ -340,8 +353,10 @@ impl Project {
             session,
             current: None,
             dependencies: Vec::new(),
-            source_fingerprint: None,
             environment: None,
+            source_shape: None,
+            source_updates: serde_json::Map::new(),
+            source_updates_pending: false,
             ambient: None,
         }
     }
@@ -398,6 +413,16 @@ impl Project {
     }
 
     pub fn snapshot<'p>(
+        &'p mut self,
+        file: &'p Path,
+        source: &'p str,
+    ) -> Result<Snapshot<'p>, String> {
+        self.refresh_sources()?;
+        self.snapshot_in_revision(file, source)
+    }
+
+    /// Query the revision already selected by acquisition or import analysis.
+    pub(super) fn snapshot_in_revision<'p>(
         &'p mut self,
         file: &'p Path,
         source: &'p str,
@@ -464,55 +489,52 @@ impl Project {
         source: &'p str,
         mut graph: source_graph::SourceGraph,
     ) -> Result<Snapshot<'p>, String> {
-        // Disk-backed source and manifest changes invalidate the VFS revision.
-        let fingerprint = graph.fingerprint();
-        if self
-            .source_fingerprint
-            .is_some_and(|previous| previous != fingerprint)
-        {
+        // Content-only source edits reuse parsed libraries. Discovery/config
+        // changes still retire the VFS; graph topology changes retire its query.
+        let shape = graph.shape(file);
+        if self.source_shape.is_some_and(|old| old != shape) {
             *self = match &self.environment {
                 Some(environment) => Self::configured(&self.root, environment)?,
                 None => Self::open(&self.root)?,
             };
         }
-        self.source_fingerprint = Some(fingerprint);
+        self.source_shape = Some(shape);
         self.dependencies = std::mem::take(&mut graph.dependencies);
         let config_path = self.root.join(".floe-query.json");
-        // Only a query edit with the same root file and unchanged graph may
-        // reuse the program. Disk changes above retire the whole TSRS session.
+        // A query edit and explicit source overlays may reuse the program only
+        // while their graph topology and discovery/configuration inputs agree.
         if self.current.as_ref().is_some_and(|old| old.file != file) {
             // A different root cannot update this revision. Release its program
             // and checker before constructing the replacement, not afterwards.
             self.current = None;
         }
         let previous = self.current.as_ref();
+        let mut files = self.source_updates.clone();
+        files.extend(std::mem::take(&mut graph.files));
+        files.insert(
+            file.to_str()
+                .ok_or("non-UTF8 virtual file path")?
+                .to_owned(),
+            json!(source),
+        );
         let next = if let Some(old) = previous {
             request(
                 &self.session,
                 "updateSnapshot",
                 &json!({
                     "snapshot":old.id, "changes":{"ensurePrograms":true,
-                        "fileSystem":{"kind":"layer","files":{
-                            (file.to_str().ok_or("non-UTF8 virtual file path")?):source
-                        }}
+                        "fileSystem":{"kind":"layer","files":files}
                     }
                 }),
             )?
         } else {
             let config = self.query_config(file, &graph)?;
-            let mut files = graph.files;
             files.insert(
                 config_path
                     .to_str()
                     .ok_or("non-UTF8 config path")?
                     .to_owned(),
                 json!(config.to_string()),
-            );
-            files.insert(
-                file.to_str()
-                    .ok_or("non-UTF8 virtual file path")?
-                    .to_owned(),
-                json!(source),
             );
             request(
                 &self.session,
@@ -542,6 +564,7 @@ impl Project {
             }
         };
         self.current = Some(revision);
+        self.source_updates_pending = false;
         let current = self.current.as_ref().unwrap();
         Ok(Snapshot {
             session: &self.session,
@@ -797,6 +820,7 @@ mod profile;
 #[cfg(test)]
 mod tests {
     use super::Project;
+    use crate::environment::{Environment, Runtime};
     use crate::interop::TsType;
 
     #[test]
@@ -933,6 +957,86 @@ mod tests {
                 assert_eq!(errors[0].code, 2322);
             }
         }
+    }
+
+    #[test]
+    fn shared_profiles_refresh_and_revert_declaration_overlays_independently() {
+        let dir = tempfile::tempdir().unwrap();
+        let environment = Environment {
+            name: "test".into(),
+            runtime: Runtime::Es,
+            types: vec![],
+            conditions: vec![],
+            files: vec![],
+        };
+        let mut first = Project::configured(dir.path(), &environment).unwrap();
+        let mut second = first.for_environment(&environment).unwrap();
+        let declaration = dir.path().join("sdk.d.ts");
+        let file = dir.path().join("query.ts");
+        let source = "import { value } from './sdk'; const n: number = value;";
+        for ty in ["number", "string", "number", "boolean", "number"] {
+            std::fs::write(&declaration, format!("export declare const value: {ty};")).unwrap();
+            for project in [&mut first, &mut second] {
+                let problems = project
+                    .snapshot(&file, source)
+                    .unwrap()
+                    .diagnostics()
+                    .unwrap();
+                if ty == "number" {
+                    assert!(problems.is_empty(), "{problems:?}");
+                } else {
+                    assert_eq!(problems.len(), 1, "{problems:?}");
+                    assert_eq!(problems[0].code, 2322);
+                    assert!(problems[0].message.contains(ty), "{problems:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn source_refresh_revalidates_discovery_and_configuration_after_overlays() {
+        let dir = tempfile::tempdir().unwrap();
+        let declaration = dir.path().join("sdk.d.ts");
+        let source = "import { value } from './sdk'; const n: number = value; const nullable: number = null;";
+        let file = dir.path().join("query.ts");
+        let mut project = Project::open(dir.path()).unwrap();
+        for ty in ["number", "string", "number"] {
+            std::fs::write(&declaration, format!("export declare const value: {ty};")).unwrap();
+            let problems = project
+                .snapshot(&file, source)
+                .unwrap()
+                .diagnostics()
+                .unwrap();
+            assert_eq!(
+                problems.len(),
+                if ty == "number" { 1 } else { 2 },
+                "{problems:?}"
+            );
+        }
+        std::fs::remove_file(&declaration).unwrap();
+        let problems = project
+            .snapshot(&file, source)
+            .unwrap()
+            .diagnostics()
+            .unwrap();
+        assert!(
+            problems.iter().any(|problem| problem.code == 2307),
+            "{problems:?}"
+        );
+        std::fs::write(&declaration, "export declare const value: number;").unwrap();
+        std::fs::write(
+            dir.path().join("tsconfig.json"),
+            r#"{"compilerOptions":{"strictNullChecks":false,"types":[]}}"#,
+        )
+        .unwrap();
+        assert!(
+            project
+                .snapshot(&file, source)
+                .unwrap()
+                .diagnostics()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

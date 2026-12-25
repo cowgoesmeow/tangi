@@ -191,6 +191,16 @@ pub fn suggest(source: &str, span: Span, message: &str, imports: &[String]) -> O
         .and_then(|message| message.rsplit_once("` has no field `"))
     {
         return field_suggestion(source, span, message, field);
+    } else if headline == "if condition must be boolean, found `string`"
+        && matches!(highlighted, "\"true\"" | "\"false\"")
+    {
+        let literal = &highlighted[1..highlighted.len() - 1];
+        Some((
+            format!("Use boolean `{literal}`"),
+            span.start,
+            span.end,
+            literal.to_owned(),
+        ))
     } else if headline.starts_with("`?` can only be used on `Result` or `Option`, found `")
         && !headline.contains("`unknown`")
         && !headline.contains("`any`")
