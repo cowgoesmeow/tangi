@@ -567,7 +567,13 @@ impl<'a> TypeScriptGenerator<'a> {
             self.needs_deep_equal = true;
         }
         if template.contains("$floeFilterMap(") {
-            self.filter_map_helper = Some(super::generator::FILTER_MAP_HELPER);
+            let template = template.replacen(
+                "$floeFilterMap",
+                &format!("$floeFilterMap{}", self.filter_map_helpers),
+                1,
+            );
+            self.filter_map_helpers += 1;
+            return super::super::expand_codegen_template(&template, arg_strings);
         }
         super::super::expand_codegen_template(template, arg_strings)
     }

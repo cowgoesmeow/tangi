@@ -5,7 +5,7 @@ use floe_core::diagnostic::Severity;
 use floe_core::parser::Parser;
 use std::process::Command;
 
-fn strict_run(source: &str, driver: &str) {
+fn emit(source: &str) -> String {
     let program = Parser::new(source).parse_program().expect("source parses");
     let (diagnostics, types, invalid, shadowed) = Checker::new().check_full(&program);
     assert!(
@@ -15,8 +15,15 @@ fn strict_run(source: &str, driver: &str) {
     let typed = checker::lower_to_typed(program, &types, &invalid, &shadowed, &Default::default());
     let emitted = Codegen::new().preview_lowering(&typed);
     assert!(emitted.diagnostics.is_empty(), "{:?}", emitted.diagnostics);
+    emitted.code
+}
+
+fn strict_run(source: &str, driver: &str) {
+    strict_run_many(&[source], driver);
+}
+
+fn strict_run_many(sources: &[&str], driver: &str) {
     let dir = tempfile::tempdir().expect("temporary directory");
-    let file = dir.path().join("audit.ts");
     let assertions = r#"
 function equal(actual: unknown, expected: unknown): void {
     if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -25,7 +32,25 @@ function equal(actual: unknown, expected: unknown): void {
 }
 function assert(value: boolean): void { if (!value) throw Error("assertion failed"); }
 "#;
-    std::fs::write(&file, format!("{}\n{assertions}\n{driver}", emitted.code)).unwrap();
+    let files: Vec<_> = sources
+        .iter()
+        .enumerate()
+        .map(|(index, source)| {
+            let file = dir.path().join(if index == 0 {
+                "audit.ts".to_string()
+            } else {
+                format!("audit{index}.ts")
+            });
+            let code = emit(source);
+            let code = if index == 0 {
+                format!("{code}\n{assertions}\n{driver}")
+            } else {
+                code
+            };
+            std::fs::write(&file, code).unwrap();
+            file
+        })
+        .collect();
     let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../node_modules/typescript/bin/tsc");
     let checked = Command::new("bun")
@@ -41,15 +66,14 @@ function assert(value: boolean): void { if (!value) throw Error("assertion faile
             "--outDir",
         ])
         .arg(dir.path().join("js"))
-        .arg(&file)
+        .args(&files)
         .output()
         .expect("TypeScript is required");
     assert!(
         checked.status.success(),
-        "{}{}\n{}",
+        "{}{}",
         String::from_utf8_lossy(&checked.stdout),
-        String::from_utf8_lossy(&checked.stderr),
-        emitted.code
+        String::from_utf8_lossy(&checked.stderr)
     );
     let output = Command::new("node")
         .arg(dir.path().join("js/audit.js"))
@@ -59,6 +83,17 @@ function assert(value: boolean): void { if (!value) throw Error("assertion faile
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn stdlib_filter_map_helpers_are_isolated_between_script_files() {
+    strict_run_many(
+        &[
+            "let first = Array.filterMap([1, 2], (n) -> Some(n * 2))",
+            "let second = Array.filterMap([3, 4], (n) -> Some(n * 3))",
+        ],
+        "equal(first, [2, 4]);",
     );
 }
 
@@ -160,18 +195,29 @@ fn stdlib_filter_map_preserves_iterator_and_callback_effects() {
     strict_run(
         r#"
 typealias Mapper = (number) -> Option<number>
-export let direct(xs: Array<number>, mapper: Mapper) -> Array<number> = { Array.filterMap(xs, mapper) }
-export let piped(xs: Array<number>, mapper: Mapper) -> Array<number> = { xs |> Array.filterMap(mapper) }
+export let direct(xs: Array<number>, mapper: Mapper) = { Array.filterMap(xs, mapper) }
+export let piped(xs: Array<number>, mapper: Mapper) = { xs |> Array.filterMap(mapper) }
 export let ordered(left: () -> Array<number>, right: () -> Mapper) = { Array.filterMap(left(), right()) }
 export let orderedPipe(left: () -> Array<number>, right: () -> Mapper) = { left() |> Array.filterMap(right()) }
 export let falsity = Array.filterMap([1, 2], (n) -> if n == 1 { Some(false) } else { None })
 export let emptyString = [1] |> Array.filterMap((n) -> Some(""))
 export let captured(_a: Array<number>, _f: number) = { Array.filterMap(_a, (n) -> Some(n + _f)) }
+export let partial(right: () -> Mapper) = { Array.filterMap(_, right()) }
 "#,
         r#"
 equal(captured([1, 2], 10), [11, 12]);
 equal(falsity, [false]);
 equal(emptyString, [""]);
+// Preserve the callback's actual nullable payload in inferred declarations.
+const actualReturn: ReturnType<typeof direct> = [null, 1];
+const expectedReturn: (number | null)[] = actualReturn;
+equal(expectedReturn, [null, 1]);
+let factories = 0;
+const selected = partial(() => { factories++; return n => n; });
+assert(factories === 1);
+equal(selected([1, 2]), [1, 2]);
+equal(selected([3]), [3]);
+assert(factories === 1);
 for (const filter of [direct, piped]) {
     equal(filter([0, 1, 2], n => n === 1 ? undefined : n), [0, 2]);
     // The existing operation removes undefined, not null.
@@ -202,6 +248,12 @@ for (const filter of [ordered, orderedPipe]) {
         () => { events.push("mapper"); return n => { events.push(`visit:${n}`); return n; }; }
     ), [1, 2]);
     equal(events, ["array", "mapper", "visit:1", "visit:2"]);
+    events.length = 0;
+    equal(filter(
+        () => { events.push("array"); return []; },
+        () => { events.push("mapper"); return () => { throw Error("empty callback"); }; }
+    ), []);
+    equal(events, ["array", "mapper"]);
     const sentinel = Error("array failure");
     try {
         filter(() => { throw sentinel; }, () => { throw Error("evaluated mapper too early"); });
