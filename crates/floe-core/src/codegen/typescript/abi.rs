@@ -1,9 +1,20 @@
 use crate::interop::TsType;
 
 pub(super) fn ty(t: &TsType, floe: bool) -> String {
+    render_type(t, floe, false)
+}
+
+pub(super) fn parameter_ty(t: &TsType, floe: bool) -> String {
+    render_type(t, floe, !floe)
+}
+
+fn render_type(t: &TsType, floe: bool, exact_optional: bool) -> String {
     match t {
         TsType::Union(parts) => {
-            let mut types: Vec<_> = parts.iter().map(|t| ty(t, floe)).collect();
+            let mut types: Vec<_> = parts
+                .iter()
+                .map(|t| render_type(t, floe, exact_optional))
+                .collect();
             if floe && t.is_nullable() {
                 if !parts.contains(&TsType::Null) {
                     types.push("null".into());
@@ -14,11 +25,13 @@ pub(super) fn ty(t: &TsType, floe: bool) -> String {
             }
             types.join(" | ")
         }
-        TsType::Array(t) | TsType::Rest(t) => format!("Array<{}>", ty(t, floe)),
+        TsType::Array(t) | TsType::Rest(t) => {
+            format!("Array<{}>", render_type(t, floe, exact_optional))
+        }
         TsType::Tuple(ts) => format!(
             "[{}]",
             ts.iter()
-                .map(|t| ty(t, floe))
+                .map(|t| render_type(t, floe, exact_optional))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
@@ -30,7 +43,27 @@ pub(super) fn ty(t: &TsType, floe: bool) -> String {
                     "{}{}: {}",
                     serde_json::Value::from(f.name.as_str()),
                     if f.optional { "?" } else { "" },
-                    ty(&f.ty, floe)
+                    if floe && f.optional && !f.ty.is_nullable() {
+                        format!(
+                            "{} | null | undefined",
+                            render_type(&f.ty, floe, exact_optional)
+                        )
+                    } else if exact_optional && f.optional {
+                        // Type queries include the undefined introduced by `?`.
+                        // Our outbound objects omit that state, so do not claim
+                        // an explicit undefined write under exact optional types.
+                        match &f.ty {
+                            TsType::Union(parts) => parts
+                                .iter()
+                                .filter(|part| !matches!(part, TsType::Undefined))
+                                .map(|part| render_type(part, false, exact_optional))
+                                .collect::<Vec<_>>()
+                                .join(" | "),
+                            _ => render_type(&f.ty, false, exact_optional),
+                        }
+                    } else {
+                        render_type(&f.ty, floe, exact_optional)
+                    }
                 ))
                 .collect::<Vec<_>>()
                 .join("; ")
@@ -38,7 +71,7 @@ pub(super) fn ty(t: &TsType, floe: bool) -> String {
         TsType::Generic { name, args } => format!(
             "{name}<{}>",
             args.iter()
-                .map(|t| ty(t, floe))
+                .map(|t| render_type(t, floe, exact_optional))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
@@ -123,17 +156,145 @@ pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
             if !needs_conversion(t) {
                 return value.into();
             }
-            format!("({{ {} }})", fields.iter().map(|f| {
-                let key = serde_json::Value::from(f.name.as_str());
-                let field = format!("{value}[{key}]");
-                let converted = if f.optional && matches!(&f.ty, TsType::Union(parts) if parts.iter().any(|t| matches!(t, TsType::Null))) {
-                    // Optional nullable fields are Settable: null means Clear.
-                    format!("({field} === null ? null : {})", convert(&f.ty, &field, outbound))
-                } else { convert(&f.ty, &field, outbound) };
-                if f.optional { format!("...({field} === undefined ? {{}} : {{ [{key}]: {converted} }})") }
-                else { format!("[{key}]: {converted}") }
-            }).collect::<Vec<_>>().join(", "))
+            format!(
+                "({{ {} }})",
+                fields
+                    .iter()
+                    .map(|f| {
+                        let key = serde_json::Value::from(f.name.as_str());
+                        let field = format!("{value}[{key}]");
+                        let nullable =
+                            matches!(&f.ty, TsType::Union(parts) if parts.contains(&TsType::Null));
+                        let converted = if f.optional && outbound {
+                            // The surrounding spread already excluded absence. Avoid
+                            // reintroducing undefined into an exact optional write.
+                            let payload = if let TsType::Union(parts) = &f.ty {
+                                let mut parts = parts.iter().filter(|part| {
+                                    !matches!(part, TsType::Null | TsType::Undefined)
+                                });
+                                match (parts.next(), parts.next()) {
+                                    (Some(inner), None) => convert(inner, &field, outbound),
+                                    _ => field.clone(),
+                                }
+                            } else {
+                                convert(&f.ty, &field, outbound)
+                            };
+                            if nullable {
+                                format!("({field} === null ? null : {payload})")
+                            } else {
+                                payload
+                            }
+                        } else if f.optional && nullable {
+                            format!(
+                                "({field} === null ? null : {})",
+                                convert(&f.ty, &field, outbound)
+                            )
+                        } else if f.optional && !f.ty.is_nullable() {
+                            // Parsed declarations can encode absence only in `?`, not
+                            // in the payload type. Guard before walking nested values.
+                            format!(
+                                "({field} == null ? undefined : {})",
+                                convert(&f.ty, &field, outbound)
+                            )
+                        } else {
+                            convert(&f.ty, &field, outbound)
+                        };
+                        if f.optional && outbound {
+                            // Option accepts both absence spellings, whereas Settable
+                            // preserves null as Clear on optional nullable properties.
+                            let absent = if !nullable {
+                                format!("{field} == null")
+                            } else {
+                                format!("{field} === undefined")
+                            };
+                            format!("...({absent} ? {{}} : {{ [{key}]: {converted} }})")
+                        } else {
+                            format!("[{key}]: {converted}")
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
         }
         _ => value.into(),
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod tests {
+    use super::{convert, ty};
+    use crate::interop::{ObjectField, TsType};
+    use std::{fs, process::Command};
+
+    #[test]
+    fn optional_nested_payload_without_union_guards_absence() {
+        let payload = TsType::Object(vec![ObjectField {
+            name: "label".into(),
+            optional: false,
+            ty: TsType::Union(vec![TsType::Primitive("string".into()), TsType::Null]),
+        }]);
+        let shape = TsType::Object(vec![
+            ObjectField {
+                name: "object".into(),
+                optional: true,
+                ty: payload.clone(),
+            },
+            ObjectField {
+                name: "array".into(),
+                optional: true,
+                ty: TsType::Array(Box::new(payload.clone())),
+            },
+            ObjectField {
+                name: "tuple".into(),
+                optional: true,
+                ty: TsType::Tuple(vec![payload]),
+            },
+        ]);
+        let source = format!(
+            "function bridge(value: {}) {{ return {}; }}\n{}",
+            ty(&shape, false),
+            convert(&shape, "value", false),
+            r#"
+const missing = bridge({});
+if (missing.object !== undefined || missing.array !== undefined || missing.tuple !== undefined) throw Error('missing payload');
+for (const key of ['object', 'array', 'tuple']) {
+  if (!Object.hasOwn(missing, key)) throw Error('missing absence field');
+}
+const present = bridge({ object: { label: null }, array: [{ label: null }, { label: 'present' }], tuple: [{ label: null }] });
+if (!present.object || !present.array || !present.tuple) throw Error('dropped present payload');
+if (present.object?.label !== undefined || present.array?.[0]?.label !== undefined || present.tuple?.[0].label !== undefined || present.array?.[1]?.label !== 'present') throw Error('nested conversion');
+"#
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("consumer.ts");
+        fs::write(&file, source).unwrap();
+        let compiler = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../node_modules/typescript/bin/tsc");
+        let checked = Command::new("bun")
+            .arg(compiler)
+            .args([
+                "--strict",
+                "--exactOptionalPropertyTypes",
+                "--noEmit",
+                "--skipLibCheck",
+                "--target",
+                "ES2022",
+            ])
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(
+            checked.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&checked.stdout),
+            String::from_utf8_lossy(&checked.stderr)
+        );
+        let ran = Command::new("bun").arg(&file).output().unwrap();
+        assert!(
+            ran.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr)
+        );
     }
 }
