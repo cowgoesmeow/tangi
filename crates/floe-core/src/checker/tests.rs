@@ -877,6 +877,31 @@ let _t = Todo(id: "1", text: "hello", done: false)
 }
 
 #[test]
+fn record_fields_suggest_only_open_slots_and_in_scope_shorthand() {
+    let source = "type User = { name: string, age: number }\nlet make(name: string) = { User { nmae: name } }";
+    let diags = check(source);
+    let helps = diags
+        .iter()
+        .filter_map(|d| d.help.as_deref())
+        .collect::<Vec<_>>();
+    assert!(
+        helps
+            .iter()
+            .any(|h| h.contains("did you mean field `name`")),
+        "{helps:?}"
+    );
+    assert!(helps.iter().any(|h| h.contains("shorthand `name`")));
+    assert!(helps.iter().any(|h| h.contains("supply `age: value`")));
+    let supplied = check(&source.replace("nmae: name", "nmae: name, name, age: 1"));
+    assert!(
+        supplied
+            .iter()
+            .filter_map(|d| d.help.as_deref())
+            .any(|h| h.contains("already supplied"))
+    );
+}
+
+#[test]
 fn constructor_missing_required_field() {
     let diags = check(
         r#"
@@ -5166,6 +5191,72 @@ let _r = apply(5, double)
         "generic apply should not produce errors, got: {:?}",
         diags.iter().map(|d| &d.message).collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn generic_callbacks_infer_collection_and_prior_callback_results() {
+    let program = crate::parser::Parser::new(
+        r#"
+type User = { name: string }
+let apply<T, U>(value: T, callback: (T) -> U) -> U = { callback(value) }
+let compose<T, U, V>(value: T, first: (T) -> U, second: (U) -> V) -> V = {
+    second(first(value))
+}
+let users = [User { name: "Ada" }]
+let _direct = apply(users, (items) -> Array.map(items, (user) -> user.name))
+let _reordered = apply(callback: (user) -> user.name, value: User { name: "Ada" })
+let _chain = compose(users, (items) -> Array.map(items, (user) -> user.name), (names) -> Array.map(names, (name) -> name |> String.length))
+let _piped = users |> apply((items) -> Array.map(items, (user) -> user.name))
+let _nested = apply(apply(User { name: "Ada" }, (user) -> user), (user) -> user.name)
+let _independent = apply(42, (value) -> value + 1)
+"#,
+    )
+    .parse_program()
+    .expect("should parse");
+    let (diags, types, _, _) = Checker::new().check_with_types(&program);
+    let errors: Vec<_> = diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(
+        types.get("_direct").map(String::as_str),
+        Some("Array<string>")
+    );
+    assert_eq!(types.get("_reordered").map(String::as_str), Some("string"));
+    assert_eq!(
+        types.get("_chain").map(String::as_str),
+        Some("Array<number>")
+    );
+    assert_eq!(
+        types.get("_piped").map(String::as_str),
+        Some("Array<string>")
+    );
+    assert_eq!(types.get("_nested").map(String::as_str), Some("string"));
+    assert_eq!(
+        types.get("_independent").map(String::as_str),
+        Some("number")
+    );
+}
+
+#[test]
+fn generic_callback_context_rejects_incompatible_annotations_and_results() {
+    for source in [
+        r#"let apply<T, U>(value: T, callback: (T) -> U) -> U = { callback(value) }
+let _bad = apply("text", (value: number) -> value + 1)"#,
+        r#"let apply<T>(value: T, callback: (T) -> number) -> number = { callback(value) }
+let _bad = apply("text", (value) -> value)"#,
+        r#"type User = { name: string }
+let apply<T, U>(value: T, callback: (T) -> U) -> U = { callback(value) }
+let _bad: number = apply(User { name: "Ada" }, (user) -> user.name)"#,
+        r#"let compose<T, U, V>(value: T, first: (T) -> U, second: (U) -> V) -> V = {
+    second(first(value))
+}
+let _bad = compose(1, (value) -> "text", (value: number) -> value + 1)"#,
+    ] {
+        let diags = check(source);
+        assert!(has_error(&diags, ErrorCode::TypeMismatch), "{diags:?}");
+    }
 }
 // ── Naming convention enforcement ───────────────────────────
 

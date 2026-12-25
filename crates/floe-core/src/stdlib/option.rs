@@ -13,6 +13,7 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
         stdlib_fn!("Option", "isSome", [option_of(t.clone())], Type::Bool, "$0 != null"),
         stdlib_fn!("Option", "isNone", [option_of(t.clone())], Type::Bool, "$0 == null"),
         stdlib_fn!("Option", "toResult", [option_of(t.clone()), u.clone()], result_of(t.clone(), u.clone()), "$0 != null ? { ok: true as const, value: $0 } : { ok: false as const, error: $1 }"),
+        stdlib_fn!("Option", "toResultElse", [option_of(t.clone()), fun(vec![], u.clone())], result_of(t.clone(), u.clone()), "($0 != null ? { ok: true as const, value: $0 } : { ok: false as const, error: ($1)() })"),
         stdlib_fn!("Option", "filter", [option_of(t.clone()), fun(vec![t.clone()], Type::Bool)], option_of(t.clone()), "$0 != null && ($1)($0) ? $0 : undefined"),
         stdlib_fn!("Option", "or", [option_of(t.clone()), option_of(t.clone())], option_of(t.clone()), "$0 != null ? $0 : $1"),
         stdlib_fn!("Option", "mapOr", [option_of(t.clone()), u.clone(), fun(vec![t.clone()], u.clone())], u.clone(), "$0 != null ? ($2)($0) : $1"),

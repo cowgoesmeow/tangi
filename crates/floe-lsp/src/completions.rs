@@ -75,6 +75,17 @@ impl FloeLsp {
             return Ok(Some(CompletionResponse::Array(Vec::new())));
         }
 
+        if let Some(items) = super::completion::records::completions(
+            &doc.content,
+            offset,
+            &prefix,
+            &doc.type_map,
+            &doc.index,
+            |name| doc.foreign.get(name).map(|s| &s.ts_type),
+        ) {
+            return Ok(Some(CompletionResponse::Array(items)));
+        }
+
         // Avoid opening a global menu on every ordinary space or division.
         let trigger = params
             .context

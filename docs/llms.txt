@@ -520,6 +520,7 @@ match user.nickname {
 // Option helpers
 user.nickname |> Option.unwrapOr(user.name)
 user.nickname |> Option.unwrapOrElse(() -> computeName())  // None only
+user.nickname |> Option.toResultElse(() -> "missing nickname")  // compute Err only for None
 count |> Result.unwrapOrElse((e) -> recover(e))             // Err only
 user.nickname |> Option.map((n) -> toUpperCase(n))
 user.nickname |> Option.filter((n) -> String.length(n) > 3)

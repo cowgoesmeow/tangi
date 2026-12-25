@@ -308,6 +308,38 @@ match getElementById("app") {
 }
 ```
 
+When migrating a helper called by TypeScript, preserve the caller's absence
+contract explicitly. A Floe `Option<string>` export has the TypeScript type
+`string | null | undefined`, even when its implementation only constructs `None`.
+An existing method returning `string | undefined` therefore needs a small
+TypeScript boundary:
+
+```ts
+import { label } from "./generated/labels";
+
+export function displayLabel(kind: string): string | undefined {
+  return label(kind) ?? undefined;
+}
+```
+
+Use `??`, not `||`: an empty label is still a present string. Keep class methods,
+exception contracts and optional-property omission behavior in the TypeScript
+adapter while moving the pure rules into Floe. Run the existing caller tests and
+compare public declarations before replacing the original implementation.
+
+Optional object properties use the same absence rules: `label?: string` is
+`Option<string>`, while `label?: string | null` is `Settable<string>`.
+When passing an object to TypeScript, either `Option` absence spelling (`null`
+or `undefined` in a TypeScript consumer) omits a non-nullable optional key.
+A nullable optional property preserves `Clear` as an explicit `null`;
+`Unchanged` omits the key. These rules also apply inside arrays and tuples and
+work with TypeScript's `exactOptionalPropertyTypes` setting.
+Missing optional properties remain omitted on the way into Floe too; reading them
+still yields `None` or `Unchanged`. Keep inferred returns optional in TypeScript.
+A required structural Floe record contract needs explicit construction of its
+required fields from the imported value; annotating the return alone does not
+materialize missing keys.
+
 ## Using React hooks
 
 React hooks work directly:

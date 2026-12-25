@@ -1,23 +1,33 @@
 # Floe roadmap
 
-[Tasks](TASKS.md) · [Measurements](BASELINE.md) · [Previous release](https://github.com/cowgoesmeow/privfloe/tree/v0.16.0-privfloe.1/floe-roadmap)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [0.17 results](https://github.com/cowgoesmeow/privfloe/tree/v0.17.0-privfloe.1/floe-roadmap)
 
-## 0.17.0-privfloe.1 — performance and polish
+Prioritize readable application code, predictable inference, TypeScript adoption and fast feedback. There is no 1.0 deadline. A missed stretch target guides the next round; it does not justify weakening compatibility or performance gates.
 
-Keep syntax stable. Focus on the cost of large builds and editor updates, diagnostic quality, real consumers and readable examples. Audit the [1.0 contracts](COMPATIBILITY.md) before proposing RC1. Native installs and production upgrade and rollback are separate from archive emulation and local consumer checks.
+## Release sequence
+
+| Release | Focus | Evidence to collect |
+|---|---|---|
+| 0.18 | Everyday usability | Migrate business logic, reduce annotations, improve records, error handling, editor feedback and repeat builds. Compare diagnostics and behavior on both valid and invalid inputs. |
+| 0.19 | TypeScript interop and migration | Exercise real declarations, optional and nullable inputs, generic utilities, discriminated unions and actionable migration diagnostics. Compile strict callers and compare Node and Bun behavior. |
+| 0.20 | Expressiveness and standard library | Audit pattern matching, guards and collection operations against application examples. Prefer existing syntax when it works. Check exhaustiveness, evaluation order, editor grammars and runtime parity. |
+| 0.21 | Compiler and emitted JavaScript performance | Profile first and incremental work separately. Measure generated size, allocations and execution on representative programs. Preserve side effects, source maps and tree shaking. |
+| 0.22 | Decide from usage | Review outstanding migration friction, regressions and unmet targets before choosing features. |
 
 ## Performance targets
 
-| Median workload | Fresh 0.16 | 0.17 candidate | Target |
-|---|---:|---:|---:|
-| First 1,000-file build | 424.23 ms | 266.04 ms | < 350 ms |
-| Repeat 1,000-file build | 53.05 ms | 46.49 ms | < 40 ms |
-| Dependency churn peak RSS | 150.34 MiB | 104.06 MiB | < 130 MiB |
+| Median workload | Published 0.17 reference | Stretch target |
+|---|---:|---:|
+| First 1,000-file build | 266.04 ms | < 250 ms |
+| Repeat 1,000-file build | 46.49 ms | < 40 ms |
+| Warm 50-file check | 5.08 ms | < 4 ms |
+| Editor burst peak RSS | 59.65 MiB | < 50 MiB |
+| Dependency churn peak RSS | 104.06 MiB | < 100 MiB |
 
-The repeat build missed its target. See [measurements](BASELINE.md) for ranges, small-project regressions and the cold-build p95 investigation.
+Each release uses a fresh previous-version control on the same host. Record ranges, regressions and failed attempts alongside gains in [measurements](BASELINE.md). Keep all nine mandatory budgets. Revisit these targets after 0.21.
 
-## Upgrading from 0.16
+## Recurring checks
 
-No syntax or manifest migration is required. Keep the 0.16 pin, lockfile and previous application output together. Snapshot your package API before switching compilers. After publication, install `github:cowgoesmeow/floe-releases@0.17.0-privfloe.1` with mise, verify `floe --version` and restart the language server. Rebuild, compare the public API and test the actual callers. Restore the prior application and compiler together if a check fails.
+Use a real downstream workspace and record what still requires workarounds. Check generated declarations with strict TypeScript and run consumers. Keep native installation evidence separate from Wine and QEMU. Production rollout and rollback require separate authorization.
 
-Preview automatic corrections with `floe check src --fix --dry-run`. Only quoted boolean literals used directly as conditions qualify for the new edit. No string variable or numeric value is converted to a boolean.
+For upgrades, keep the previous pin, lockfile, API snapshot and deployable output together. Install the published version with `mise install github:cowgoesmeow/floe-releases@VERSION`, verify the active `floe --version`, restart the language server and rebuild. Compare public APIs and run callers before switching. Restore application and compiler together if a check fails.
