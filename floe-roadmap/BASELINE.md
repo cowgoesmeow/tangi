@@ -20,6 +20,24 @@ From 0.16 the Linux gate uses `taskset` on the first two permitted CPUs (one if 
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+## 0.19 qualification
+
+Linux x64, published 0.18 versus the optimized archive from `b8e5b62c`. Five standalone rounds, twelve paired editor bursts and six paired dependency runs. Ranges for builds and editor bursts show the minimum and maximum.
+
+| Median workload | Fresh 0.18 | 0.19 | Target |
+|---|---:|---:|---:|
+| First 1,000-file build | 267.59 ms (260.87–270.63) | 259.94 ms (247.33–268.44) | < 250 ms |
+| Repeat 1,000-file build | 41.48 ms (38.37–42.81) | 42.49 ms (38.01–43.52) | < 40 ms |
+| Warm 50-file check | 4.69 ms (4.37–4.88) | 5.40 ms (5.27–5.58) | < 4 ms |
+| Editor burst peak RSS | 61.97 MiB (45.46–79.36) | 70.58 MiB (44.74–80.13) | < 50 MiB |
+| Dependency churn peak RSS | 109.36 MiB | 103.26 MiB | < 100 MiB |
+| First 50-file build | 37.93 ms (36.07–40.01) | 40.88 ms (37.83–41.98) | — |
+| Repeat 50-file build | 5.68 ms (5.48–5.99) | 6.51 ms (6.33–7.13) | — |
+
+All nine budgets passed at six and 36 paired rounds. The first large build and dependency memory improved. Warm checks, repeat builds, small first builds and editor burst memory regressed. None of the five stretch targets was met.
+
+2,846 Rust tests, 550 Python tests and all nine platform stages passed. Strict consumers exercised utilities with installed TypeScript, label edits under Node and Bun, and boolean tags. The downstream migration check now identifies overloads before attempting unsafe conversion. Unconstrained generic `Pick` sources and keys need a concrete shape or a TypeScript boundary.
+
 ## 0.18 qualification
 
 Linux x64, published 0.17 versus the optimized archive from `dc5e3b25`. Five standalone rounds, twelve paired editor bursts and six paired dependency runs. Ranges for builds and editor bursts show the minimum and maximum.
