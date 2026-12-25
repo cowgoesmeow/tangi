@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run from a fresh copy of the compatibility project, on Linux or inside Kiri.
 set -euo pipefail
-platform=$1 version=$2 archives=$3
+platform=$1 version=$2 archives=$3 previous=$5
 export HOME="$PWD/home" WINEDEBUG=-all
 mkdir "$HOME"
 runner=()
@@ -35,16 +35,16 @@ compile_version() {
   [[ $("${cli[@]}" --version | tr -d '\r') == "floe $release" ]]
   "${cli[@]}" check "source files"
   "${cli[@]}" build "source files" --emit js --out-dir "$output"
-  test -s "$output/index.js"
+  for stem in index sample; do
+    for suffix in js js.map d.ts; do test -s "$output/$stem.$suffix"; done
+  done
 }
-previous=0.13.0-privfloe.1
 mv src "source files"
 install_version "$4" "$previous"
-compile_version "$previous" "old build"
+compile_version "$previous" install/dist
 install_version "$archives" "$version"
-compile_version "$version" dist
-compile_version "$previous" "rollback build"
-cmp "old build/index.js" "rollback build/index.js"
+compile_version "$version" upgrade/dist
+compile_version "$previous" rollback/dist
 for stem in index sample; do
-  for suffix in js js.map d.ts; do test -s "dist/$stem.$suffix"; done
+  for suffix in js d.ts; do cmp "install/dist/$stem.$suffix" "rollback/dist/$stem.$suffix"; done
 done

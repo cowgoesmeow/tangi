@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(bun -p 'require("./integrations/core/package.json").version')
+previous=0.14.0-privfloe.1
 root=$PWD
 archives=$PWD/dist/release
 (cd "$archives" && sha256sum -c SHA256SUMS)
@@ -22,15 +23,16 @@ trap 'rm -rf -- "$work"' EXIT
 SUMS
   tar -xzf arm.tar.gz mise/bin/mise
   unzip -q win.zip 'mise/bin/*.exe'
+  # The host and offline guests must agree on the version behind these hashes.
   mkdir previous
   cd previous
   for archive in floe-linux-{x64,arm64}.tar.gz floe-windows-x64.zip; do
-    curl -fsSL "https://github.com/cowgoesmeow/floe-releases/releases/download/v0.13.0-privfloe.1/$archive" -o "$archive"
+    curl -fsSL "https://github.com/cowgoesmeow/floe-releases/releases/download/v$previous/$archive" -o "$archive"
   done
   cat >SHA256SUMS <<'SUMS'
-01fb544bfc73fadc323c39c1146acf3827b1b59a1174dabea66649c6099e119f  floe-linux-arm64.tar.gz
-df224cee1a66d7448727b9b3d20bf8efabd8bc33bf20842e93a16872d72f6d0b  floe-linux-x64.tar.gz
-1fe229481fecc87be1003e2ece2854128c32ef3e73cf211a429c6ffb8c62b983  floe-windows-x64.zip
+7ffe5d392649dd3aae294c8917e7199dfbd6bfad1619f6b2673f6e4c0745973a  floe-linux-arm64.tar.gz
+a490b1a5cc2577e9098b6b4587ae31e099b44447fd16cd1068e3512433b2310b  floe-linux-x64.tar.gz
+0f47e3bc7ed18bb91d03f16f3164726ebb13b1b24a3111b308ddf3d6975c0aee  floe-windows-x64.zip
 SUMS
   sha256sum -c SHA256SUMS
 )
@@ -40,16 +42,19 @@ for platform in linux-x64 linux-arm64 windows-x64; do
   echo '{"type":"module"}' > "$app/package.json"
   echo '{"runtime":"browser"}' > "$app/floe.jsonc"
   if [[ $platform == linux-x64 ]]; then
-    (cd "$app" && env -i PATH="$PATH" bash "$root/scripts/kiri/qualify.sh" "$platform" "$version" "$archives" "$work/previous")
+    (cd "$app" && env -i PATH="$PATH" bash "$root/scripts/kiri/qualify.sh" "$platform" "$version" "$archives" "$work/previous" "$previous")
   else
     kiri run --rm --network none --user "$(id -u):$(id -g)" \
       -v "$work/previous:/previous:ro" \
       -v "$work/mise/bin:/tools:ro" -v "$archives:/archives:ro" -v "$app:/app" -w /app \
-      -v "$PWD/scripts/kiri/qualify.sh:/qualify.sh:ro" "$image" bash /qualify.sh "$platform" "$version" /archives /previous
+      -v "$PWD/scripts/kiri/qualify.sh:/qualify.sh:ro" "$image" bash /qualify.sh "$platform" "$version" /archives /previous "$previous"
   fi
-  node_modules/.bin/tsc --module nodenext --target es2022 --strict --exactOptionalPropertyTypes \
-    --noUncheckedIndexedAccess "$app/consumer.mts"
-  node "$app/consumer.mjs"
-  bun "$app/consumer.mjs"
-  echo "PASS: $platform mise installation, compilation, declarations and Node/Bun consumers"
+  for stage in install upgrade rollback; do
+    cp "$app/consumer.mts" "$app/$stage/"
+    node_modules/.bin/tsc --module nodenext --target es2022 --strict --exactOptionalPropertyTypes \
+      --noUncheckedIndexedAccess "$app/$stage/consumer.mts"
+    node "$app/$stage/consumer.mjs"
+    bun "$app/$stage/consumer.mjs"
+    echo "PASS: $platform $stage declarations and Node/Bun consumers"
+  done
 done
