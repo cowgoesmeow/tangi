@@ -166,7 +166,7 @@ impl PackageCompiler {
             && self.tsconfig_paths.mappings.is_empty()
             && self.tsconfig_paths.base_url.is_none()
         {
-            self.cache = CacheStore::for_project(cache_dir, &self.project_dir);
+            self.cache = Some(CacheStore::for_project(cache_dir, &self.project_dir));
         }
         self
     }
