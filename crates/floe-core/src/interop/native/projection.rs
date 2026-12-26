@@ -232,17 +232,17 @@ impl<'a> ForeignType<'a> {
         &self,
         actual_error: &ForeignType<'_>,
     ) -> Result<Option<TsType>, String> {
-        let Some((payload, error)) = self.result_input_shape()? else {
+        let Some((payload, _)) = self.result_input_shape()? else {
             return Ok(None);
         };
         let payload = payload.project()?;
-        // Keep a concrete input contract for ABI emission as well as checking.
-        // Named metadata-rich types such as Error need not expose their unknown
-        // fields to Floe merely to be forwarded unchanged.
-        let error = error.as_ref().unwrap_or(actual_error);
-        let error = match error.project() {
+        // TSRS validated the caller's complete Result against the formal.
+        // Use its error contract for ABI emission too: the formal may name a
+        // dependency-private interface structurally compatible with this input.
+        // Metadata-rich caller types can retain their locally available name.
+        let error = match actual_error.project() {
             Ok(projected) => projected,
-            Err(reason) => error.nominal_type()?.ok_or(reason)?,
+            Err(reason) => actual_error.nominal_type()?.ok_or(reason)?,
         };
         Ok(Some(TsType::Union(vec![
             TsType::Object(vec![

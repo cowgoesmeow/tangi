@@ -192,12 +192,18 @@ fn result_wire_contracts_and_ordinary_tagged_nullable_fields_remain_concrete() {
         r#"export function consume(value: { ok: true; value: number } | { ok: false; error: Error }): string | null;
 export function tagged(value: { ok: true; value: number } | { ok: false }): string | null;
 export function makeTagged(): { ok: false; message: string | null };
-export function acceptTagged(value: { ok: boolean; message: string | undefined }): boolean;"#,
+export function acceptTagged(value: { ok: boolean; message: string | undefined }): boolean;
+interface SdkFailure extends Error {}
+export interface PublicFailure extends Error {}
+export function privateFailure(value: { ok: true; value: number } | { ok: false; error: SdkFailure }): string | null;
+export function publicFailure(value: { ok: true; value: number } | { ok: false; error: PublicFailure }): string | null;"#,
     )
     .unwrap();
-    let source = r#"import trusted { consume, tagged, makeTagged, acceptTagged } from "./sdk"
+    let source = r#"import trusted { consume, tagged, makeTagged, acceptTagged, privateFailure, publicFailure } from "./sdk"
 export fn nullable(result: Result<number, Error>): Option<string> { consume(result) }
 export fn tagOnly(result: Result<number, Error>): Option<string> { tagged(result) }
+export fn privateError(result: Result<number, Error>): Option<string> { privateFailure(result) }
+export fn publicError(result: Result<number, Error>): Option<string> { publicFailure(result) }
 export fn ordinary(): boolean {
     const record = makeTagged()
     acceptTagged(record)
@@ -212,10 +218,12 @@ export fn ordinary(): boolean {
     fs::write(dir.path().join("forward.ts"), compiled.code).unwrap();
     fs::write(
         dir.path().join("consumer.ts"),
-        r#"import { nullable, tagOnly, ordinary } from "./forward";
+        r#"import { nullable, tagOnly, ordinary, privateError, publicError } from "./forward";
 const result = { ok: false as const, error: new Error("failed", { cause: 1 }) };
 const value: string | null | undefined = nullable(result);
 const tagged: string | null | undefined = tagOnly(result);
+const privateValue: string | null | undefined = privateError(result);
+const publicValue: string | null | undefined = publicError(result);
 ordinary();
 // @ts-expect-error forwarding must retain the concrete Error payload
 nullable({ ok: false, error: "wrong" });"#,
