@@ -385,9 +385,14 @@ impl<'a> View<'a> {
 /// Only expose the native Map identity when wrapping preserves those arguments.
 fn map_argument_preserves_representation(ty: &TsType) -> bool {
     match ty {
-        TsType::Null | TsType::Undefined | TsType::NumberLiteral(_) | TsType::BooleanLiteral(_) => {
-            false
-        }
+        TsType::Null
+        | TsType::Undefined
+        | TsType::NumberLiteral(_)
+        | TsType::BooleanLiteral(_)
+        | TsType::IndexedAccess { .. }
+        | TsType::Unknown
+        | TsType::Any
+        | TsType::This => false,
         TsType::Array(inner) | TsType::Rest(inner) => map_argument_preserves_representation(inner),
         TsType::Generic { args, .. } | TsType::Tuple(args) => {
             args.iter().all(map_argument_preserves_representation)
@@ -414,7 +419,6 @@ fn map_argument_preserves_representation(ty: &TsType) -> bool {
                 .all(|p| !p.optional && map_argument_preserves_representation(&p.ty))
                 && map_argument_preserves_representation(return_type)
         }
-        TsType::IndexedAccess { .. } | TsType::Unknown | TsType::Any | TsType::This => false,
         TsType::Primitive(name) => {
             matches!(name.as_str(), "string" | "number" | "boolean" | "void")
         }

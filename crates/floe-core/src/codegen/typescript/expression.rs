@@ -594,7 +594,49 @@ impl<'a> TypeScriptGenerator<'a> {
                 pretty::str("]"),
             ]);
         }
+        if self.native_map_method(object, ty) {
+            return self.emit_bound_member(object, field);
+        }
         pretty::concat([self.emit_expr(object), pretty::str("."), pretty::str(field)])
+    }
+
+    fn native_map_method(&self, object: &TypedExpr, ty: &crate::checker::Type) -> bool {
+        matches!(ty, crate::checker::Type::Function { .. })
+            && (matches!(object.ty.as_ref(), crate::checker::Type::Map { .. })
+                || matches!(
+                    self.ctx.resolution.foreign_types.get(&object.id),
+                    Some(crate::interop::TsType::StandardMap { .. })
+                ))
+    }
+
+    pub(super) fn emit_bound_member(&mut self, object: &TypedExpr, field: &str) -> Document {
+        pretty::concat([
+            pretty::str(
+                "(<K extends PropertyKey, O extends Record<K, (...args: never[]) => unknown>>(o: O, key: K) => o[key].bind(o) as O[K])(",
+            ),
+            self.emit_expr(object),
+            pretty::str(format!(", {field:?})")),
+        ])
+    }
+
+    /// Direct native calls already retain their receiver; do not allocate a
+    /// bound function just to invoke it immediately.
+    pub(super) fn emit_direct_map_method(&mut self, callee: &TypedExpr) -> Option<Document> {
+        let mut callee = callee;
+        while let ExprKind::Grouped(inner) = &callee.kind {
+            callee = inner;
+        }
+        let ExprKind::Member { object, field } = &callee.kind else {
+            return None;
+        };
+        if !self.native_map_method(object, &callee.ty) {
+            return None;
+        }
+        Some(pretty::concat([
+            self.emit_expr(object),
+            pretty::str("."),
+            pretty::str(field),
+        ]))
     }
 
     // ── Stdlib Helpers ─────────────────────────────────────────
