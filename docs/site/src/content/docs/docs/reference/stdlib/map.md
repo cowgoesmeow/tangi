@@ -78,6 +78,8 @@ Literal-union keys and values accept matching literal arguments in direct calls 
 
 Singleton literal types such as `Map<"ready", "yes">` follow the same rule. Mutable Map references are invariant in both key and value types: a `Map<string, "yes" | "no">` cannot be widened to `Map<string, string>`, because native `.set` could otherwise write an invalid value through that alias. Immutable `Map.*` operations still infer their types from the supplied map.
 
+Native methods extracted as function values retain their Map receiver: `const get = states.get` can be called later as `get(key)`. Receiver expressions are evaluated once when the method is extracted. Partial immutable operations such as `Map.has(states, _)` retain singleton and union literal key types in their generated TypeScript callbacks.
+
 Maps whose key or value types require lossy boundary wrapping, including nullable keys or values, remain on the structural TypeScript surface and cannot be passed to Floe `Map.*`. In particular, `null` and `undefined` are distinct JavaScript Map keys; Floe's `Option` must not silently conflate them.
 
 ## Audit and compatibility decisions

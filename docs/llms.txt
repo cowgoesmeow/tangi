@@ -676,6 +676,8 @@ const merged = Map.merge(defaults, config)
 // Local aliases keep typed native methods; native set/delete/clear mutate.
 // Singleton literal keys/values follow the same literal-evidence rule.
 // Mutable Map references are invariant in K and V; widening aliases is rejected.
+// Extracted native Map methods retain their receiver: const get = states.get.
+// Receiver expressions evaluate once; partial Map.* callbacks retain literal types.
 // Nullable key/value maps remain structural TS types, not Floe Map.* inputs:
 // Option conflates null/undefined, but JavaScript Map keys distinguish them.
 

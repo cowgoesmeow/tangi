@@ -79,9 +79,9 @@ impl TypeScriptGenerator<'_> {
                 .map(|symbol| self.ctx.resolution.declaration(*symbol))
                 .is_some_and(|declaration| {
                     declaration.module == crate::hir::Module::Local
-                        && declaration.span.is_some_and(|span| {
-                            !self.ctx.resolution.imports.contains_key(&span)
-                        })
+                        && declaration
+                            .span
+                            .is_some_and(|span| !self.ctx.resolution.imports.contains_key(&span))
                 }),
             _ => false,
         }
@@ -139,7 +139,11 @@ impl TypeScriptGenerator<'_> {
                     .iter()
                     .map(|arg| self.callback_input(arg))
                     .collect::<Option<Vec<_>>>()?;
-                Some(format!("{}<{}>", crate::record_resolution::display_name(name), params.join(", ")))
+                Some(format!(
+                    "{}<{}>",
+                    crate::record_resolution::display_name(name),
+                    params.join(", ")
+                ))
             }
             Type::String | Type::Number | Type::Bool => Some(intrinsic_parameter(ty)),
             Type::Union { .. } if ty.is_option() => Some(format!(
@@ -300,6 +304,20 @@ impl TypeScriptGenerator<'_> {
         } else {
             Vec::new()
         };
+        let intrinsic_holes = if partial
+            && !bindings.contains(&Input::Callee)
+            && let Type::Function { params, .. } = stage.ty.as_ref()
+        {
+            params
+                .iter()
+                .map(|ty| {
+                    self.callback_input(ty)
+                        .unwrap_or_else(|| intrinsic_parameter(ty))
+                })
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
         let mut operand = |input: Input, capture: bool| {
             if !capture && bindings.contains(&input) {
                 return pretty::str(name(input));
@@ -372,10 +390,8 @@ impl TypeScriptGenerator<'_> {
                         format!("(item: (typeof {})[number]) => boolean", name(plan.slots[0]))
                     } else if array_predicate && bindings.contains(&plan.slots[1]) {
                         format!("Array<typeof {} extends (item: infer $Item) => boolean ? $Item : never>", name(plan.slots[1]))
-                    } else if let Type::Function { params, .. } = stage.ty.as_ref() {
-                        params
-                            .get(index)
-                            .map_or_else(|| "unknown".into(), intrinsic_parameter)
+                    } else if let Some(annotation) = intrinsic_holes.get(index) {
+                        annotation.clone()
                     } else {
                         "unknown".into()
                     };
@@ -564,7 +580,10 @@ impl TypeScriptGenerator<'_> {
 
     fn captures_receiver(plan: &Invocation, callee: &TypedExpr) -> bool {
         plan.target == Target::Direct
-            && matches!(callee.kind, ExprKind::Member { .. } | ExprKind::Index { .. })
+            && matches!(
+                callee.kind,
+                ExprKind::Member { .. } | ExprKind::Index { .. }
+            )
             && plan.bindings.contains(&Input::Callee)
     }
 
@@ -607,17 +626,13 @@ impl TypeScriptGenerator<'_> {
                 pretty::str(")"),
             ])
         } else if capture && let ExprKind::Member { object, field } = &callee.kind {
-            pretty::concat([
-                pretty::str(
-                    "(<K extends PropertyKey, O extends Record<K, (...args: never[]) => unknown>>(o: O, key: K) => o[key].bind(o) as O[K])(",
-                ),
-                self.emit_expr(object),
-                pretty::str(format!(", {field:?})")),
-            ])
+            self.emit_bound_member(object, field)
         } else if let ExprKind::Identifier(id) = &callee.kind
             && let Some(alias) = self.import_aliases.get(id)
         {
             pretty::str(alias)
+        } else if !capture && let Some(method) = self.emit_direct_map_method(callee) {
+            method
         } else {
             self.emit_expr(callee)
         };

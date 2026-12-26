@@ -8,7 +8,50 @@ use super::ForeignType;
 // A query that only selects a property never walks the owner's other members.
 impl<'a> ForeignType<'a> {
     pub(crate) fn project(&self) -> Result<TsType, String> {
+        if let Some(map) = self.standard_map()? {
+            return Ok(map);
+        }
         self.materialize(&mut Vec::new(), &mut 128)
+    }
+
+    /// Keep a proven native Map reference nominal even when demand projection
+    /// would otherwise retain only its selected methods.
+    pub(crate) fn standard_map(&self) -> Result<Option<TsType>, String> {
+        use tsrs_ast::SymbolFlags;
+        use tsrs_checker::{ObjectFlags, TypeFlags};
+        use tsrs_core::context::{CheckerLifetime, Context, with_checker_lifetime};
+
+        if self.flags != u64::from(TypeFlags::Object.bits()) {
+            return Ok(None);
+        }
+        let snapshot = self.snapshot;
+        let data = snapshot
+            .session
+            .snapshot_data(snapshot.id)
+            .map_err(|e| e.to_string())?;
+        let project = tsrs_project::Handle(snapshot.project);
+        let native = data
+            .checker_state
+            .registry
+            .resolve_type(
+                project,
+                u32::try_from(self.id).map_err(|e| e.to_string())?,
+                None,
+            )
+            .map_err(|e| e.to_string())?;
+        if !native.object_flags().intersects(ObjectFlags::Reference)
+            || native.symbol().is_none_or(|symbol| symbol.name() != "Map")
+        {
+            return Ok(None);
+        }
+        let program = data.get_program(project).map_err(|e| e.to_string())?;
+        let context = with_checker_lifetime(&Context::background(), CheckerLifetime::API);
+        let mut checker = program.get_type_checker(&context);
+        if native.symbol() != checker.get_global_symbol_exported("Map", SymbolFlags::Type, None) {
+            return Ok(None);
+        }
+        let projected = super::exports::View::global(&mut checker).project(native, 0);
+        Ok(matches!(projected, TsType::StandardMap { .. }).then_some(projected))
     }
 
     pub(crate) fn can_select_fields(&self) -> bool {

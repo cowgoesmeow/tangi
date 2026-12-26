@@ -356,3 +356,113 @@ local.set("ready", "no") }
     assert!(!result.has_errors(), "{:?}", result.diagnostics);
     assert_typescript(&dir, &result);
 }
+
+#[test]
+fn extracted_native_map_methods_keep_their_receiver_and_evaluate_it_once() {
+    let dir = fixture();
+    fs::write(
+        dir.path().join("factory.ts"),
+        r#"
+let calls = 0;
+const map = new Map<string, string>([["ready", "factory"]]);
+export function next(): Map<string, string> { calls++; return map; }
+export function count(): number { return calls; }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("fake.ts"),
+        r#"
+interface Map<K, V> { get(key: K): V }
+export const fakeGet = (key: string) => key;
+export function fake(): Map<string, string> { return { get: fakeGet }; }
+"#,
+    )
+    .unwrap();
+    let result = compile(
+        dir.path(),
+        "import { next } from \"./factory\"\nimport { fake } from \"./fake\"",
+        r#"
+export fn getter(map: Map<string, string>) { map.get }
+export fn setter(map: Map<string, string>) { map.set }
+export fn has(map: Map<string, string>) { map.has }
+export fn remove(map: Map<string, string>) { map.delete }
+export fn clear(map: Map<string, string>) { map.clear }
+export fn factoryGetter() { next().get }
+export fn structuralGetter() { fake().get }
+export fn direct(map: Map<string, string>): Option<string> { map.get("ready") }
+"#,
+    );
+    assert!(!result.has_errors(), "{:?}", result.diagnostics);
+    assert_typescript(&dir, &result);
+    assert_runtime(
+        &dir,
+        r#"
+import { getter, setter, has, remove, clear, factoryGetter, structuralGetter, direct } from "./main.ts";
+import { count } from "./factory.ts";
+import { fakeGet } from "./fake.ts";
+const map = new Map([["ready", "yes"]]);
+const get = getter(map);
+if (get("ready") !== "yes" || get("missing") !== undefined) throw Error("extracted get");
+if (!has(map)("ready") || direct(map) !== "yes") throw Error("has/direct");
+if (setter(map)("ready", "changed") !== map || get("ready") !== "changed") throw Error("extracted set");
+if (!remove(map)("ready") || get("ready") !== undefined) throw Error("extracted delete");
+setter(map)("other", "value");
+clear(map)();
+if (map.size !== 0) throw Error("extracted clear");
+const factoryGet = factoryGetter();
+if (count() !== 1 || factoryGet("ready") !== "factory" || factoryGet("ready") !== "factory" || count() !== 1) throw Error("receiver evaluation");
+if (structuralGetter() !== fakeGet) throw Error("structural function identity");
+"#,
+    );
+}
+
+#[test]
+fn literal_map_partial_applications_keep_strict_typescript_hole_types() {
+    let dir = fixture();
+    fs::write(
+        dir.path().join("partial.ts"),
+        r#"
+export const states = new Map<"ready" | "pending", number>([["ready", 1]]);
+export const singleton = new Map<"ready", "yes">();
+"#,
+    )
+    .unwrap();
+    let result = compile(
+        dir.path(),
+        "import { states, singleton } from \"./partial\"",
+        r#"
+export fn present() { Map.has(states, _) }
+export fn get() { Map.get(states, _) }
+export fn set() { Map.set(singleton, _, _) }
+"#,
+    );
+    assert!(!result.has_errors(), "{:?}", result.diagnostics);
+    assert_typescript(&dir, &result);
+    assert_runtime(
+        &dir,
+        r#"
+import { present, get, set } from "./main.ts";
+if (!present()("ready") || present()("pending")) throw Error("partial has");
+if (get()("ready") !== 1 || get()("pending") !== undefined) throw Error("partial get");
+const result = set()("ready", "yes");
+if (result.get("ready") !== "yes") throw Error("partial set");
+"#,
+    );
+}
+
+fn assert_runtime(dir: &tempfile::TempDir, source: &str) {
+    let path = dir.path().join("runtime.js");
+    fs::write(&path, source).unwrap();
+    let executed = std::process::Command::new("bun")
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(
+        executed.status.success(),
+        "{}{}\nGenerated TypeScript:\n{}",
+        String::from_utf8_lossy(&executed.stdout),
+        String::from_utf8_lossy(&executed.stderr),
+        fs::read_to_string(dir.path().join("main.ts")).unwrap()
+    );
+}
