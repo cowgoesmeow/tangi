@@ -36,6 +36,42 @@ Keep the previous binary pin, package lock, API snapshot and deployable output t
 
 ## Release evidence
 
+### 0.26 early consumer rehearsal
+
+The authorized `wavelength-floe` workspace migrated password-recovery validation
+and lookup → payload → dispatch sequencing to Floe, using the unchanged pinned
+`0.25.0-privfloe.1`. Schema validation, context/service implementations and
+`InvalidData` construction remain TypeScript. Five typed callbacks preserve
+nullable users, payload/response identity and native rejection identity without
+copying domain models. Invalid email still fails before context access; missing
+accounts still reach the existing non-disclosing dispatch policy.
+
+On the pinned compiler, 31 policy tests passed (156 assertions), including 30
+original-policy comparisons and a deferred lookup. Nine tests exercised the
+actual workflow; with the existing access and auth-service tests, 23 tests passed
+(95 assertions). Both package typechecks and changed-file type-aware lint passed.
+Node and Bun consumed the built public export. Restoring the original TypeScript
+workflow body passed the same nine caller tests plus 11 auth-service tests before
+the migration was restored. Frozen test inputs remained unchanged; database
+persistence, external delivery and production rollout were not exercised.
+
+| Cost | Local pinned-compiler observation |
+|---|---|
+| Annotations / adapter | 18 Floe lines; six parameter and one return annotations, four generic parameters. Twelve-line TS call boundary plus one import; no new caller type annotations, casts, dependencies or model-shape adapters. |
+| Build | Single-policy emit including mise: 0.11 s; core generation/package build: 1.36 s (bundler reported 118 ms). |
+| Artifact | New package JS 374 B, declaration 330 B. Matched standalone minification: TS oracle 177 B / 155 B gzip; Floe 194 B / 165 B gzip. |
+| Runtime | Five alternating samples of 2,000 in-memory calls after warmup: median TS/Floe 0.267/0.491 ms on Bun 1.5.0 and 0.832/0.852 ms on Node 26.15.1. Includes identity assertions; noisy microbenchmark, not network latency or a performance threshold. |
+
+Early friction: backend callers resolve built core exports, so generating source
+alone leaves a stale package and fails import resolution; rebuild core before
+checking real callers. Generated async branching adds an IIFE and suspension;
+ordering and rejection are covered, not exact microtask equivalence. No compiler
+blocker was found, so no private source or synthetic compiler regression was
+copied here. The candidate must rerun the consumer's focused recovery tests,
+typechecks and `tests/consumer/password-recovery.ts` against freshly rebuilt
+artifacts, then restore/rebuild with the pin. This is adopted-consumer evidence
+for 0.25, not candidate qualification, a pin change or production signoff.
+
 ### 0.25 candidate
 
 The three archives passed install → upgrade from 0.24 → rollback, including declarations and Node/Bun consumers. Linux x64 ran natively; Kiri ran Linux ARM64 under QEMU and Windows x64 under Wine. These are guest checks, not native ARM or Windows signoff. React and TanStack refresh and recovery ran in Chromium. A packed mixed-language workspace exercised public exports and strict callers outside the source tree.
