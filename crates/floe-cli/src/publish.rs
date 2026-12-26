@@ -34,7 +34,7 @@ fn relative(path: &Path, empty: bool) -> Result<()> {
     if path
         .components()
         .next()
-        .is_some_and(|c| c.as_os_str() == MANIFEST)
+        .is_some_and(|c| c.as_os_str() == MANIFEST || c.as_os_str() == ".floe-output.lock.swp")
         || path.components().any(|c| {
             c.as_os_str()
                 .to_string_lossy()
@@ -125,7 +125,13 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(error) => return Err(error.into()),
     };
-    let value: Value = serde_json::from_slice(&bytes).context("invalid Floe output manifest")?;
+    let result = parse_manifest(&bytes)?;
+    validate_owned_outputs(root, &result)?;
+    Ok(result)
+}
+
+fn parse_manifest(bytes: &[u8]) -> Result<BTreeMap<PathBuf, Entry>> {
+    let value: Value = serde_json::from_slice(bytes).context("invalid Floe output manifest")?;
     let object = value.as_object().context("invalid Floe output manifest")?;
     if object.len() != 2 || object.get("version") != Some(&json!(1)) {
         bail!("unsupported Floe output manifest");
@@ -186,7 +192,6 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
     if result.len() != entries.len() {
         bail!("duplicate output path in Floe manifest");
     }
-    validate_owned_outputs(root, &result)?;
     Ok(result)
 }
 
@@ -240,7 +245,15 @@ fn validate_owned_outputs(root: &Path, entries: &BTreeMap<PathBuf, Entry>) -> Re
 }
 
 pub(super) fn generated_paths(root: &Path) -> Result<impl Iterator<Item = PathBuf> + '_> {
-    Ok(read_manifest(root)?.into_keys().map(|path| root.join(path)))
+    validate_output_root(root)?;
+    let entries = if root.try_exists()? {
+        let _lock = publication_lock(root)?;
+        recover(root)?;
+        read_manifest(root)?
+    } else {
+        BTreeMap::new()
+    };
+    Ok(entries.into_keys().map(|path| root.join(path)))
 }
 
 fn in_scope(path: &Path, owner: &Path, scope: &Path) -> bool {
@@ -417,6 +430,312 @@ fn validate_output_root(root: &Path) -> Result<()> {
     inspect(root)
 }
 
+struct Recovery {
+    previous: Option<String>,
+    committed: String,
+    files: Vec<(PathBuf, Option<String>, Option<String>)>,
+}
+
+impl Recovery {
+    fn prepare(
+        root: &Path,
+        old: &BTreeMap<PathBuf, Entry>,
+        committed: String,
+        affected: &[PathBuf],
+        artifacts: &BTreeMap<PathBuf, String>,
+    ) -> Result<Self> {
+        Ok(Self {
+            previous: match fs::read_to_string(root.join(MANIFEST)) {
+                Ok(text) => Some(text),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error.into()),
+            },
+            committed,
+            files: affected
+                .iter()
+                .map(|path| {
+                    (
+                        path.clone(),
+                        old.get(path)
+                            .filter(|_| root.join(path).exists())
+                            .map(|entry| entry.fingerprint.clone()),
+                        artifacts.get(path).map(|code| fingerprint(code.as_bytes())),
+                    )
+                })
+                .collect(),
+        })
+    }
+
+    fn encode(&self) -> Result<Vec<u8>> {
+        Ok(serde_json::to_vec(&(
+            &self.previous,
+            &self.committed,
+            &self.files,
+        ))?)
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self> {
+        let (previous, committed, files) = serde_json::from_slice(bytes)?;
+        let recovery = Self {
+            previous,
+            committed,
+            files,
+        };
+        recovery.validate()?;
+        Ok(recovery)
+    }
+
+    fn stale_count(&self) -> usize {
+        self.files.partition_point(|(_, _, after)| after.is_none())
+    }
+
+    fn validate(&self) -> Result<()> {
+        let old = self
+            .previous
+            .as_ref()
+            .map(|text| parse_manifest(text.as_bytes()))
+            .transpose()?
+            .unwrap_or_default();
+        let next = parse_manifest(self.committed.as_bytes())?;
+        let mut paths = BTreeSet::new();
+        let mut emitting = false;
+        for (path, before, after) in &self.files {
+            relative(path, false)?;
+            if after.is_some() {
+                emitting = true;
+            } else if emitting {
+                bail!("recovery stale paths must precede emitted paths");
+            }
+            if !paths.insert(path)
+                || (!old.contains_key(path) && !next.contains_key(path))
+                || before.as_ref().is_some_and(|digest| {
+                    old.get(path)
+                        .is_none_or(|entry| &entry.fingerprint != digest)
+                })
+                || after.as_ref() != next.get(path).map(|entry| &entry.fingerprint)
+            {
+                bail!("invalid recovery ownership transition: {}", path.display());
+            }
+        }
+        if old
+            .iter()
+            .any(|(path, entry)| next.get(path) != Some(entry) && !paths.contains(path))
+            || next
+                .iter()
+                .any(|(path, entry)| old.get(path) != Some(entry) && !paths.contains(path))
+        {
+            bail!("incomplete recovery ownership transitions");
+        }
+        Ok(())
+    }
+
+    fn stage(&self, staging: &Path) -> Result<()> {
+        let temporary = staging.join("recovery.tmp");
+        fs::write(&temporary, self.encode()?)?;
+        fs::rename(temporary, staging.join("recovery.json"))?;
+        Ok(())
+    }
+}
+
+fn publication_lock(root: &Path) -> Result<fs::File> {
+    #[cfg(unix)]
+    let lock = fs::File::open(root)?;
+    #[cfg(not(unix))]
+    let lock = {
+        // The standard editor-swap suffix keeps this persistent lock out of
+        // npm/Bun package archives. Never unlink a live lock's pathname.
+        let path = root.join(".floe-output.lock.swp");
+        inspect(&path)?;
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)?;
+        inspect(&path)?;
+        file
+    };
+    lock.lock()?;
+    Ok(lock)
+}
+
+fn recover_file(
+    root: &Path,
+    staging: &Path,
+    index: usize,
+    stale: usize,
+    file: &(PathBuf, Option<String>, Option<String>),
+    restore: bool,
+) -> Result<()> {
+    let (path, before, after) = file;
+    let target = root.join(path);
+    let saved = staging.join("backup").join(index.to_string());
+    inspect(&target)?;
+    inspect(&saved)?;
+    let backup = match fs::read(&saved) {
+        Ok(bytes) => {
+            if Some(fingerprint(&bytes)) != *before {
+                bail!("invalid publication backup: {}", saved.display());
+            }
+            true
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
+    let current = match fs::read(&target) {
+        Ok(bytes) => Some(fingerprint(&bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    if current.is_some() && current != *before && current != *after {
+        bail!("interrupted output was modified: {}", target.display());
+    }
+    if before.is_some() && !backup && current != *before {
+        bail!("missing publication backup: {}", saved.display());
+    }
+    if before.is_none() && current.is_some() {
+        let fresh_index = index
+            .checked_sub(stale)
+            .context("invalid recovery artifact index")?;
+        let fresh = staging.join("fresh").join(fresh_index.to_string());
+        inspect(&fresh)?;
+        if fresh.try_exists()? {
+            bail!(
+                "output was created before publication installed it: {}",
+                target.display()
+            );
+        }
+    }
+    if restore {
+        if backup {
+            fs::rename(saved, target)?;
+        } else if before.is_none() && current.is_some() {
+            fs::remove_file(target)?;
+        }
+    }
+    Ok(())
+}
+
+fn cleanup_recovery(staging: &Path, recovery: &Recovery, remove: bool) -> Result<()> {
+    let mut files = Vec::new();
+    let mut directories = Vec::new();
+    let stale = recovery.stale_count();
+    for item in fs::read_dir(staging)? {
+        let item = item?;
+        let path = item.path();
+        inspect(&path)?;
+        let name = item.file_name();
+        if name == "recovery.json" && item.file_type()?.is_file() {
+            let digest = fingerprint(&fs::read(&path)?);
+            files.push((path, digest));
+        } else if (name == "fresh" || name == "backup") && item.file_type()?.is_dir() {
+            for child in fs::read_dir(&path)? {
+                let child = child?;
+                let child_path = child.path();
+                inspect(&child_path)?;
+                let child_name = child.file_name();
+                let text = child_name.to_string_lossy();
+                let index = text
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|index| index.to_string() == text);
+                let expected = if name == "backup" {
+                    index
+                        .and_then(|index| recovery.files.get(index))
+                        .and_then(|(_, before, _)| before.as_ref())
+                        .cloned()
+                } else if text == "manifest" {
+                    Some(fingerprint(recovery.committed.as_bytes()))
+                } else {
+                    index
+                        .and_then(|index| index.checked_add(stale))
+                        .and_then(|index| recovery.files.get(index))
+                        .and_then(|(_, _, after)| after.as_ref())
+                        .cloned()
+                };
+                let digest = fingerprint(&fs::read(&child_path)?);
+                if !child.file_type()?.is_file() || expected.as_ref() != Some(&digest) {
+                    bail!(
+                        "unexpected recovery staging entry: {}",
+                        child_path.display()
+                    );
+                }
+                files.push((child_path, digest));
+            }
+            directories.push(path);
+        } else {
+            bail!("unexpected recovery staging entry: {}", path.display());
+        }
+    }
+    if !remove {
+        return Ok(());
+    }
+    for (path, expected) in files {
+        inspect(&path)?;
+        if fingerprint(&fs::read(&path)?) != expected {
+            bail!("recovery staging entry was modified: {}", path.display());
+        }
+        fs::remove_file(path)?;
+    }
+    for path in directories {
+        fs::remove_dir(path)?;
+    }
+    fs::remove_dir(staging)?;
+    Ok(())
+}
+
+// A process can die between any two renames. Retained transactions are rolled
+// back before reading ownership; the manifest rename is the commit point.
+fn recover(root: &Path) -> Result<()> {
+    for item in fs::read_dir(root)? {
+        let item = item?;
+        if !item
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".floe-publish-")
+        {
+            continue;
+        }
+        let staging = item.path();
+        inspect(&staging)?;
+        let journal = staging.join("recovery.json");
+        inspect(&journal)?;
+        let bytes = match fs::read(&journal) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let recovery = Recovery::decode(&bytes)?;
+        cleanup_recovery(&staging, &recovery, false)?;
+        let manifest = root.join(MANIFEST);
+        inspect(&manifest)?;
+        let current = match fs::read_to_string(&manifest) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        if current.as_ref() != Some(&recovery.committed) {
+            if current != recovery.previous {
+                bail!(
+                    "interrupted publication has a conflicting manifest: {}",
+                    staging.display()
+                );
+            }
+            // Validate all paths first, then recheck bytes at each mutation.
+            let stale = recovery.stale_count();
+            for (index, file) in recovery.files.iter().enumerate() {
+                recover_file(root, &staging, index, stale, file, false)?;
+            }
+            for (index, file) in recovery.files.iter().enumerate().rev() {
+                recover_file(root, &staging, index, stale, file, true)?;
+            }
+            // The old ownership manifest remains the recovery commit record.
+        }
+        cleanup_recovery(&staging, &recovery, true)?;
+    }
+    Ok(())
+}
+
 pub(super) fn publish_excluding(
     root: &Path,
     scope: &Path,
@@ -428,12 +747,8 @@ pub(super) fn publish_excluding(
     relative(prefix, true)?;
     validate_output_root(root)?;
     fs::create_dir_all(root)?;
-    #[cfg(unix)]
-    let _lock = {
-        let directory = fs::File::open(root)?;
-        directory.lock()?;
-        directory
-    };
+    let _lock = publication_lock(root)?;
+    recover(root)?;
     let old = read_manifest(root)?;
     let next = prepare_manifest(root, scope, &old, &mut artifacts, skipped, prefix)?;
     if artifacts.is_empty() && old == *next {
@@ -469,7 +784,6 @@ fn publish_prepared(
     // Read-only inspection may share parent checks, but no such cached result
     // authorizes a mutation. Recheck full paths at every mutation boundary.
     validate_output_root(root)?;
-    let manifest = encode_manifest(next)?;
     let staging = tempfile::Builder::new()
         .prefix(".floe-publish-")
         .tempdir_in(root)?;
@@ -480,25 +794,33 @@ fn publish_prepared(
     for (index, content) in artifacts.values().enumerate() {
         fs::write(fresh.join(index.to_string()), content)?;
     }
-    fs::write(fresh.join("manifest"), manifest)?;
-    let stale = old.keys().filter(|path| !next.contains_key(*path));
+    let manifest = String::from_utf8(encode_manifest(next)?)?;
+    fs::write(fresh.join("manifest"), &manifest)?;
+    let affected: Vec<_> = old
+        .keys()
+        .filter(|path| !next.contains_key(*path))
+        .chain(artifacts.keys())
+        .cloned()
+        .collect();
     // Validate the entire affected set before taking backups: a stale manifest
     // must not cause rollback to restore files that were never ours to mutate.
     // Stale and newly emitted names are disjoint by construction.
-    let mut owned = Vec::new();
-    for path in stale.chain(artifacts.keys()) {
-        let entry = old.get_key_value(path);
-        validate_destination(&root.join(path), entry.map(|(_, metadata)| metadata))?;
-        if let Some((original, _)) = entry {
-            owned.push(original);
-        }
+    for path in &affected {
+        validate_destination(&root.join(path), old.get(path))?;
     }
+    let recovery = Recovery::prepare(root, old, manifest, &affected, &artifacts)?;
+    recovery.stage(staging.path())?;
+    // Disable automatic deletion only once the recovery record is complete.
+    let staging = staging.keep();
     let mut backups = Vec::new();
     let mut installed = Vec::new();
     let mut directories = Vec::new();
     let transaction = (|| -> Result<()> {
         // A new name cannot have a backup. Recheck it before installation below.
-        for (index, path) in owned.into_iter().enumerate() {
+        for (index, path) in affected.iter().enumerate() {
+            if !old.contains_key(path) {
+                continue;
+            }
             let target = root.join(path);
             inspect(&target)?;
             if target.exists() {
@@ -557,14 +879,15 @@ fn publish_prepared(
             Ok(())
         })();
         if let Err(rollback) = rollback {
-            let recovery = staging.keep();
             bail!(
                 "publish failed: {error}; rollback failed: {rollback}; backups retained at {}",
-                recovery.display()
+                staging.display()
             );
         }
+        cleanup_recovery(&staging, &recovery, true)?;
         return Err(error).context("publishing outputs (previous outputs restored)");
     }
+    cleanup_recovery(&staging, &recovery, true)?;
     Ok(())
 }
 
@@ -577,6 +900,271 @@ mod tests {
             .iter()
             .map(|(path, text)| (PathBuf::from(path), (*text).to_owned()))
             .collect()
+    }
+
+    fn manifest_text(files: &[(&str, &str)]) -> Result<String> {
+        let entries = files
+            .iter()
+            .map(|(path, code)| {
+                (
+                    PathBuf::from(path),
+                    Entry {
+                        scope: PathBuf::new(),
+                        prefix: PathBuf::new(),
+                        fingerprint: fingerprint(code.as_bytes()),
+                        helper: false,
+                    },
+                )
+            })
+            .collect();
+        Ok(String::from_utf8(encode_manifest(&entries)?)?)
+    }
+    #[test]
+    fn interrupted_publication_restores_last_good_and_allows_rename() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        publish(
+            root,
+            Path::new(""),
+            outputs(&[("a.js", "old"), ("gone.js", "gone")]),
+        )?;
+        let previous = fs::read_to_string(root.join(MANIFEST))?;
+        let staging = root.join(".floe-publish-interrupted");
+        fs::create_dir_all(staging.join("backup"))?;
+        fs::hard_link(root.join("gone.js"), staging.join("backup/0"))?;
+        fs::hard_link(root.join("a.js"), staging.join("backup/1"))?;
+        fs::remove_file(root.join("a.js"))?;
+        fs::write(root.join("a.js"), "new")?;
+        fs::remove_file(root.join("gone.js"))?;
+        fs::write(root.join("added.js"), "added")?;
+        let recovery = Recovery {
+            previous: Some(previous.clone()),
+            committed: manifest_text(&[("a.js", "new"), ("added.js", "added")])?,
+            files: vec![
+                ("gone.js".into(), Some(fingerprint(b"gone")), None),
+                (
+                    "a.js".into(),
+                    Some(fingerprint(b"old")),
+                    Some(fingerprint(b"new")),
+                ),
+                ("added.js".into(), None, Some(fingerprint(b"added"))),
+            ],
+        };
+        fs::write(staging.join("recovery.json"), recovery.encode()?)?;
+        fs::write(root.join("added.js"), "manual")?;
+        assert!(recover(root).is_err());
+        assert_eq!(fs::read(root.join("added.js"))?, b"manual");
+        assert_eq!(fs::read(root.join("a.js"))?, b"new");
+        fs::write(root.join("added.js"), "added")?;
+        recover(root)?;
+        assert!(!staging.exists());
+        assert_eq!(fs::read(root.join("a.js"))?, b"old");
+        assert_eq!(fs::read(root.join("gone.js"))?, b"gone");
+        assert!(!root.join("added.js").exists());
+        assert_eq!(fs::read_to_string(root.join(MANIFEST))?, previous);
+        publish(root, Path::new(""), outputs(&[("renamed.js", "recovered")]))?;
+        assert!(!root.join("a.js").exists());
+        assert!(!root.join("gone.js").exists());
+        assert_eq!(fs::read(root.join("renamed.js"))?, b"recovered");
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_handles_pre_backup_interruptions_and_committed_cleanup() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        publish(root, Path::new(""), outputs(&[("a.js", "old")]))?;
+        let previous = fs::read_to_string(root.join(MANIFEST))?;
+        for committed in [false, true] {
+            let staging = root.join(".floe-publish-interrupted");
+            fs::create_dir_all(staging.join("backup"))?;
+            let recovery = Recovery {
+                previous: Some(previous.clone()),
+                committed: if committed {
+                    previous.clone()
+                } else {
+                    manifest_text(&[("a.js", "new")])?
+                },
+                files: vec![(
+                    "a.js".into(),
+                    Some(fingerprint(b"old")),
+                    Some(fingerprint(if committed { b"old" } else { b"new" })),
+                )],
+            };
+            fs::write(staging.join("recovery.json"), recovery.encode()?)?;
+            let paths: Vec<_> = generated_paths(root)?.collect();
+            assert_eq!(paths, vec![root.join("a.js")]);
+            assert_eq!(fs::read(root.join("a.js"))?, b"old");
+            assert!(!staging.exists());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn incomplete_journal_write_never_blocks_a_new_publisher() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        let staging = root.join(".floe-publish-incomplete");
+        fs::create_dir(&staging)?;
+        fs::write(staging.join("recovery.tmp"), b"[\"truncated")?;
+        publish(root, Path::new(""), outputs(&[("a.js", "good")]))?;
+        assert_eq!(fs::read(root.join("a.js"))?, b"good");
+        assert_eq!(fs::read(staging.join("recovery.tmp"))?, b"[\"truncated");
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_rejects_unowned_paths_and_unexpected_staging_data() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        let lock = ".floe-output.lock.swp";
+        fs::write(root.join(lock), "reserved")?;
+        assert!(publish(root, Path::new(""), outputs(&[(lock, "generated")])).is_err());
+        assert_eq!(fs::read(root.join(lock))?, b"reserved");
+        let forged = Recovery {
+            previous: None,
+            committed: manifest_text(&[(lock, "reserved")])?,
+            files: vec![(lock.into(), None, Some(fingerprint(b"reserved")))],
+        };
+        assert!(Recovery::decode(&forged.encode()?).is_err());
+        publish(root, Path::new(""), outputs(&[("a.js", "old")]))?;
+        let previous = fs::read_to_string(root.join(MANIFEST))?;
+        let staging = root.join(".floe-publish-unrelated");
+        fs::create_dir_all(staging.join("backup"))?;
+        fs::write(root.join("manual.js"), "manual")?;
+        let mut recovery = Recovery {
+            previous: Some(previous.clone()),
+            committed: previous,
+            files: vec![("manual.js".into(), None, Some(fingerprint(b"manual")))],
+        };
+        recovery.stage(&staging)?;
+        assert!(recover(root).is_err());
+        assert_eq!(fs::read(root.join("manual.js"))?, b"manual");
+        recovery.files.clear();
+        recovery.stage(&staging)?;
+        fs::write(staging.join("notes"), "user data")?;
+        assert!(recover(root).is_err());
+        assert_eq!(fs::read(staging.join("notes"))?, b"user data");
+        fs::remove_file(staging.join("notes"))?;
+        fs::write(staging.join("backup/0"), "unrelated")?;
+        assert!(recover(root).is_err());
+        assert_eq!(fs::read(staging.join("backup/0"))?, b"unrelated");
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_mutations_recheck_late_target_and_backup_edits() -> Result<()> {
+        for edit_backup in [false, true] {
+            let directory = tempfile::tempdir()?;
+            let root = directory.path();
+            let staging = root.join(".floe-publish-late-edit");
+            fs::create_dir_all(staging.join("backup"))?;
+            fs::write(root.join("a.js"), "new")?;
+            fs::write(staging.join("backup/0"), "old")?;
+            let file = (
+                PathBuf::from("a.js"),
+                Some(fingerprint(b"old")),
+                Some(fingerprint(b"new")),
+            );
+            recover_file(root, &staging, 0, 0, &file, false)?;
+            let edited = if edit_backup {
+                staging.join("backup/0")
+            } else {
+                root.join("a.js")
+            };
+            fs::write(&edited, "manual")?;
+            assert!(recover_file(root, &staging, 0, 0, &file, true).is_err());
+            assert_eq!(fs::read(edited)?, b"manual");
+            if edit_backup {
+                assert_eq!(fs::read(root.join("a.js"))?, b"new");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_preserves_matching_uninstalled_outputs_with_stale_offset() -> Result<()> {
+        for stale in [false, true] {
+            for installed in [false, true] {
+                let directory = tempfile::tempdir()?;
+                let root = directory.path();
+                if stale {
+                    publish(root, Path::new(""), outputs(&[("gone.js", "old")]))?;
+                }
+                let staging = root.join(".floe-publish-before-install");
+                fs::create_dir_all(staging.join("fresh"))?;
+                fs::create_dir(staging.join("backup"))?;
+                fs::write(staging.join("fresh/0"), "new")?;
+                let mut files = Vec::new();
+                if stale {
+                    files.push(("gone.js".into(), Some(fingerprint(b"old")), None));
+                }
+                files.push(("a.js".into(), None, Some(fingerprint(b"new"))));
+                let recovery = Recovery {
+                    previous: if stale {
+                        Some(fs::read_to_string(root.join(MANIFEST))?)
+                    } else {
+                        None
+                    },
+                    committed: manifest_text(&[("a.js", "new")])?,
+                    files,
+                };
+                recovery.stage(&staging)?;
+                if installed {
+                    fs::rename(staging.join("fresh/0"), root.join("a.js"))?;
+                } else {
+                    // An independent writer created identical bytes before the
+                    // staged artifact ever moved into the destination.
+                    fs::write(root.join("a.js"), "new")?;
+                    assert!(recover(root).is_err());
+                    assert_eq!(fs::read(root.join("a.js"))?, b"new");
+                    assert_eq!(fs::read(staging.join("fresh/0"))?, b"new");
+                    fs::remove_file(root.join("a.js"))?;
+                }
+                recover(root)?;
+                assert!(!root.join("a.js").exists());
+                assert!(!staging.exists());
+                if stale {
+                    assert_eq!(fs::read(root.join("gone.js"))?, b"old");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_publishers_preserve_disjoint_scopes() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        std::thread::scope(|threads| {
+            let workers: Vec<_> = (0..4)
+                .map(|index| {
+                    threads.spawn(move || {
+                        let scope = format!("scope{index}");
+                        for generation in 0..3 {
+                            publish(
+                                root,
+                                Path::new(&scope),
+                                outputs(&[(&format!("{scope}/a.js"), &generation.to_string())]),
+                            )?;
+                        }
+                        Ok::<_, anyhow::Error>(())
+                    })
+                })
+                .collect();
+            for worker in workers {
+                worker.join().unwrap()?;
+            }
+            Ok::<_, anyhow::Error>(())
+        })?;
+        assert_eq!(read_manifest(root)?.len(), 4);
+        for index in 0..4 {
+            assert_eq!(
+                fs::read_to_string(root.join(format!("scope{index}/a.js")))?,
+                "2"
+            );
+        }
+        Ok(())
     }
 
     #[test]

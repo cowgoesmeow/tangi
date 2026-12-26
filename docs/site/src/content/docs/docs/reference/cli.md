@@ -273,6 +273,18 @@ types or environment configurations use fresh emission instead.
 `.floe/cache` is disposable; do not delete the output
 ownership manifest to clear the cache.
 
+Output publication is serialized. Windows retains a reserved
+`.floe-output.lock.swp` file in the output directory; do not remove it while builds
+or watchers are running. Its editor-swap suffix excludes it from Bun/npm package
+archives. Unix locks the output directory without a sidecar.
+If a process stops during publication,
+the next publisher restores the previous owned files before retrying, or finishes
+cleanup if the ownership manifest was already committed. Keep `.floe-publish-*`
+directories until recovery completes: they contain last-good backups, not cache.
+Recovery refuses conflicting manual edits rather than overwriting them. This is
+process-interruption recovery, not a power-loss durability guarantee; readers
+should wait for a successful build before consuming a multi-file output tree.
+
 `--emit-stdout` and `floe build -` print no TypeScript on failure. Bun, Vite and esbuild use `floe build --module-json <file>` for one checked module with an inline source map and its Floe dependencies. This mode writes no build files. Run `floe build` separately for declarations.
 
 #### Checked Oxc target

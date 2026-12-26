@@ -256,6 +256,52 @@ fn parent_relative_incremental_build_rechecks_shared_dependency_changes() {
 }
 
 #[test]
+fn warm_build_renames_dependencies_and_invalidates_changed_configuration() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    put(root, "package.json", "{}");
+    put(root, "src/leaf.fl", SOURCE);
+    put(
+        root,
+        "src/main.fl",
+        "import { value } from \"./leaf\"\nexport fn answer(): number { value() }\n",
+    );
+    let args = ["build", "src", "--emit", "js", "--out-dir", "dist"];
+    success(root, &args);
+    success(root, &args);
+    let previous = fs::read(root.join("dist/main.js")).unwrap();
+    fs::rename(root.join("src/leaf.fl"), root.join("src/renamed.fl")).unwrap();
+    assert!(!run(root, &args).status.success());
+    assert_eq!(fs::read(root.join("dist/main.js")).unwrap(), previous);
+    put(
+        root,
+        "src/main.fl",
+        "import { value } from \"./renamed\"\nexport fn answer(): number { value() }\n",
+    );
+    success(root, &args);
+    for extension in ["js", "d.ts", "js.map"] {
+        assert!(!root.join(format!("dist/leaf.{extension}")).exists());
+        assert!(root.join(format!("dist/renamed.{extension}")).is_file());
+    }
+    let previous = fs::read(root.join("dist/main.js")).unwrap();
+    put(root, "tsconfig.json", "{ invalid");
+    assert!(!run(root, &args).status.success());
+    assert_eq!(fs::read(root.join("dist/main.js")).unwrap(), previous);
+    put(
+        root,
+        "tsconfig.json",
+        r#"{"compilerOptions":{"strict":true}}"#,
+    );
+    success(root, &args);
+    fs::remove_file(root.join("src/renamed.fl")).unwrap();
+    put(root, "src/main.fl", SOURCE);
+    success(root, &args);
+    for extension in ["js", "d.ts", "js.map"] {
+        assert!(!root.join(format!("dist/renamed.{extension}")).exists());
+    }
+}
+
+#[test]
 fn parent_traversal_rechecks_external_siblings_of_project_index() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("app");
