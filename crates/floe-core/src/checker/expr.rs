@@ -1663,10 +1663,35 @@ impl Checker {
                     for (_, arg_ty, param_ty) in pairs.clone() {
                         let _ = unify::unify(param_ty, arg_ty);
                     }
-                    for (i, arg_ty, param_ty) in pairs {
+                    for (i, arg_ty, param_ty) in pairs.clone() {
                         let resolved_param = param_ty.deep_resolved();
                         if !self.types_compatible(&resolved_param, arg_ty) {
                             let (msg, label) = self.type_mismatch_detail(&resolved_param, arg_ty);
+                            let conflicting = self.conflicting_inference_variable(param_ty, arg_ty);
+                            let origin = pairs.clone().find_map(|(previous, actual, expected)| {
+                                if previous >= i
+                                    || !conflicting.as_ref().is_some_and(|variable| Self::shares_inference_variable(variable, expected))
+                                    || super::type_var::any_nested(actual, &|ty| {
+                                        matches!(ty, Type::Unknown | Type::Error | Type::Var(_))
+                                    })
+                                    || !self.types_compatible(&expected.deep_resolved(), actual)
+                                {
+                                    return None;
+                                }
+                                let argument = previous.checked_sub(param_offset)
+                                    .and_then(|index| args.get(index))?;
+                                let (Arg::Positional(expr) | Arg::Named { value: expr, .. }) = argument;
+                                // Arrow bodies receive contextual hints after ordinary arguments
+                                // unify. Their inferred inputs cannot establish an earlier origin.
+                                if matches!(expr.kind, ExprKind::Arrow { .. }) {
+                                    return None;
+                                }
+                                let location = expr.span;
+                                Some(format!(
+                                    "argument {} at {}:{} constrains a shared type variable with `{actual}`; pass arguments satisfying the same inferred type",
+                                    previous + 1, location.line, location.column
+                                ))
+                            });
                             self.emit_error_with_help(
                                 format!("argument {} to `{callee_name}`: {}", i + 1, msg),
                                 i.checked_sub(param_offset)
@@ -1676,7 +1701,7 @@ impl Checker {
                                     }),
                                 ErrorCode::TypeMismatch,
                                 label,
-                                "pass a value of the parameter's expected type",
+                                origin.as_deref().unwrap_or("pass a value of the parameter's expected type"),
                             );
                         }
                     }
@@ -2014,7 +2039,7 @@ impl Checker {
                 (name.clone(), ty)
             })
             .collect();
-        let conflicts = self.constrain_record_inputs(fields, params, inputs, &substitutions);
+        let (conflicts, origins) = self.constrain_record_inputs(fields, params, inputs, &substitutions);
 
         let resolved_fields = if params.is_empty() {
             std::borrow::Cow::Borrowed(fields)
@@ -2068,18 +2093,59 @@ impl Checker {
                 } else {
                     ""
                 };
-                self.emit_error(
+                let mut diagnostic = super::Diagnostic::error(
                     format!(
                         "field `{}`{origin}: expected `{expected}`, found `{}`",
                         input.name, input.ty
                     ),
                     input.span,
-                    ErrorCode::TypeMismatch,
-                    format!("expected `{expected}`"),
-                );
+                )
+                .with_error_code(ErrorCode::TypeMismatch)
+                .with_label(format!("expected `{expected}`"));
+                if let Some(help) = origins.get(&index) {
+                    diagnostic = diagnostic.with_help(help);
+                }
+                self.problems.push(diagnostic);
             }
         }
         (!params.is_empty()).then(|| Type::Record(resolved_fields.into_owned()))
+    }
+
+    /// Compare allocation identity without resolving away the inference variables.
+    /// Called only while explaining a failed constraint.
+    fn shares_inference_variable(left: &Type, right: &Type) -> bool {
+        super::type_var::any_nested(left, &|left| {
+            let Type::Var(left) = left else { return false };
+            super::type_var::any_nested(right, &|right| {
+                matches!(right, Type::Var(right) if Arc::ptr_eq(left, right))
+            })
+        })
+    }
+
+    /// Recover only variables whose own evidence conflicts, not variables in an
+    /// unrelated part of an otherwise-invalid argument. No provenance work is
+    /// performed until normal compatibility checking has already failed.
+    fn conflicting_inference_variable(&self, parameter: &Type, actual: &Type) -> Option<Type> {
+        let mut variables = HashMap::new();
+        let symbolic = super::type_var::map_children(parameter, &mut |ty| {
+            if !matches!(ty, Type::Var(_)) {
+                return None;
+            }
+            let name = format!("$inference{}", variables.len());
+            variables.insert(name.clone(), ty.clone());
+            Some(Type::Named(name))
+        });
+        let names = variables.keys().cloned().collect::<Vec<_>>();
+        let mut conflicting = None;
+        Self::visit_generic_evidence(&symbolic, actual, &names, &mut |name, evidence| {
+            let variable = &variables[name];
+            if conflicting.is_none()
+                && !self.types_compatible(&variable.deep_resolved(), evidence)
+            {
+                conflicting = Some(variable.clone());
+            }
+        });
+        conflicting
     }
 
     fn constrain_record_inputs(
@@ -2088,11 +2154,12 @@ impl Checker {
         params: &[String],
         inputs: &[RecordFieldInput<'_>],
         substitutions: &HashMap<String, Type>,
-    ) -> Vec<bool> {
+    ) -> (Vec<bool>, HashMap<usize, String>) {
         use super::type_var;
         let mut conflicts = vec![false; inputs.len()];
+        let mut origins = HashMap::new();
         if params.is_empty() {
-            return conflicts;
+            return (conflicts, origins);
         }
         for (index, input) in inputs.iter().enumerate() {
             let (_, expected) = fields
@@ -2115,10 +2182,38 @@ impl Checker {
                 };
                 if unify::unify(&substitutions[name], &evidence).is_err() {
                     conflicts[index] = true;
+                    if !origins.contains_key(&index) {
+                        for previous in &inputs[..index] {
+                            let Some((_, template)) = fields.iter().find(|(field, _)| field == &previous.name) else {
+                                continue;
+                            };
+                            let actual = self.record_input_type(
+                                previous.expr, &previous.ty, RecordInputPurpose::Inference,
+                            );
+                            let mut constraint = None;
+                            Self::visit_generic_evidence(template, &actual, params, &mut |generic, evidence| {
+                                if generic == name
+                                    && !type_var::any_nested(evidence, &|ty| matches!(ty, Type::Unknown | Type::Error | Type::Var(_)))
+                                    && self.types_compatible(&substitutions[name].deep_resolved(), evidence)
+                                {
+                                    constraint = Some(format!(
+                                        "type parameter `{name}` was constrained to `{evidence}` by field `{}`{} at {}:{}; use compatible values for fields sharing `{name}`",
+                                        previous.name,
+                                        if previous.expr.is_none() { " from spread" } else { "" },
+                                        previous.span.line, previous.span.column,
+                                    ));
+                                }
+                            });
+                            if let Some(help) = constraint {
+                                origins.insert(index, help);
+                                break;
+                            }
+                        }
+                    }
                 }
             });
         }
-        conflicts
+        (conflicts, origins)
     }
 
     /// Literal absence gives no inference constraint, but proves safe bottom
@@ -4607,5 +4702,21 @@ pub fn simple_resolve_type_expr<T>(type_expr: &crate::parser::ast::TypeExpr<T>) 
                 resolved.into_iter().next().unwrap_or(Type::Unknown)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod inference_conflict_tests {
+    use super::*;
+
+    #[test]
+    fn inference_conflict_variable_identity_is_not_the_numeric_id() {
+        let left = Type::unbound(1);
+        let unrelated = Type::unbound(1);
+        assert!(!Checker::shares_inference_variable(&left, &unrelated));
+        assert!(Checker::shares_inference_variable(
+            &Type::Array(Arc::new(left.clone())),
+            &left,
+        ));
     }
 }

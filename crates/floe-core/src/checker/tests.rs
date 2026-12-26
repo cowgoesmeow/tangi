@@ -3,6 +3,77 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn inference_conflict_reports_call_constraint_location() {
+    let contextual = check(r#"fn f<T>(cb: (T) -> T, x: T, y: T): T { cb(x) }
+const bad = f((v) => v, 1, "wrong")"#);
+    assert!(contextual.iter().any(|d| d.message.contains("argument 3")
+        && d.help.as_deref().is_some_and(|h| h.contains("argument 2 at 2:"))), "{contextual:?}");
+    for (signature, arguments) in [
+        ("fn same<T>(first: T, second: T): T { first }", "1, \"wrong\""),
+        ("fn same<T>(first: Array<T>, second: Array<T>): Array<T> { first }", "[1], [\"wrong\"]"),
+    ] {
+        let source = format!("{signature}\nconst bad = same({arguments})");
+        let diagnostics = check(&source);
+        let error = diagnostics.iter().find(|d| d.message.contains("argument 2")).expect("conflicting argument");
+        let help = error.help.as_deref().expect("constraint help");
+        assert!(help.contains("argument 1 at 2:"), "{diagnostics:?}");
+        assert!(help.contains("number"), "{diagnostics:?}");
+        assert_eq!(error.span.line, 2);
+    }
+}
+
+#[test]
+fn inference_conflict_reports_record_constraint_not_empty_evidence() {
+    let diagnostics = check(
+        "type Row<T> = { empty: Array<T>, first: T, second: T }\n\
+         const bad = Row { empty: [], first: 1, second: \"wrong\" }",
+    );
+    let error = diagnostics.iter().find(|d| d.message.contains("field `second`")).expect("conflicting field");
+    let help = error.help.as_deref().expect("constraint help");
+    assert!(help.contains("type parameter `T`"), "{diagnostics:?}");
+    assert!(help.contains("field `first` at 2:"), "{diagnostics:?}");
+    assert!(!help.contains("field `empty`"), "{diagnostics:?}");
+    assert!(help.contains("number"), "{diagnostics:?}");
+}
+
+#[test]
+fn inference_conflict_does_not_invent_unrelated_call_origins() {
+    let diagnostics = check(
+        "fn distinct<T>(first: T, second: number): T { first }\n\
+         const bad = distinct(1, \"wrong\")",
+    );
+    let error = diagnostics.iter().find(|d| d.message.contains("argument 2")).expect("bad concrete argument");
+    assert!(!error.help.as_deref().unwrap_or("").contains("constrains"), "{diagnostics:?}");
+}
+
+#[test]
+fn inference_conflict_ignores_unrelated_tuple_component() {
+    let diagnostics = check(
+        "fn mixed<T>(first: T, second: (T, number)): T { first }\n\
+         const bad = mixed(1, (2, \"wrong\"))",
+    );
+    let error = diagnostics.iter().find(|d| d.message.contains("argument 2")).expect("bad concrete tuple component");
+    assert!(!error.help.as_deref().unwrap_or("").contains("constrains"), "{diagnostics:?}");
+}
+
+#[test]
+fn inference_conflict_record_spread_reports_real_constraint() {
+    let diagnostics = check(
+        "type Pair<T> = { first: T, second: T }\n\
+         type Tail = { second: string }\n\
+         const tail = Tail { second: \"wrong\" }\n\
+         const bad = Pair { first: 1, ..tail }",
+    );
+    let error = diagnostics
+        .iter()
+        .find(|d| d.message.contains("field `first`"))
+        .unwrap_or_else(|| panic!("conflicting spread field: {diagnostics:?}"));
+    let help = error.help.as_deref().expect("constraint help");
+    assert!(help.contains("field `second` from spread at 4:32"), "{diagnostics:?}");
+    assert!(help.contains("string"), "{diagnostics:?}");
+}
+
+#[test]
 fn generic_record_utilities_preserve_imported_fields_and_reject_invalid_keys() {
     let fixture = tempfile::tempdir().unwrap();
     let declarations = fixture.path().join("crm.d.ts");
