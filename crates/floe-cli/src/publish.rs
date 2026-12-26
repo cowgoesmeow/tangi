@@ -485,6 +485,10 @@ impl Recovery {
         Ok(recovery)
     }
 
+    fn stale_count(&self) -> usize {
+        self.files.partition_point(|(_, _, after)| after.is_none())
+    }
+
     fn validate(&self) -> Result<()> {
         let old = self
             .previous
@@ -494,8 +498,14 @@ impl Recovery {
             .unwrap_or_default();
         let next = parse_manifest(self.committed.as_bytes())?;
         let mut paths = BTreeSet::new();
+        let mut emitting = false;
         for (path, before, after) in &self.files {
             relative(path, false)?;
+            if after.is_some() {
+                emitting = true;
+            } else if emitting {
+                bail!("recovery stale paths must precede emitted paths");
+            }
             if !paths.insert(path)
                 || (!old.contains_key(path) && !next.contains_key(path))
                 || before.as_ref().is_some_and(|digest| {
@@ -553,6 +563,7 @@ fn recover_file(
     root: &Path,
     staging: &Path,
     index: usize,
+    stale: usize,
     file: &(PathBuf, Option<String>, Option<String>),
     restore: bool,
 ) -> Result<()> {
@@ -582,6 +593,19 @@ fn recover_file(
     if before.is_some() && !backup && current != *before {
         bail!("missing publication backup: {}", saved.display());
     }
+    if before.is_none() && current.is_some() {
+        let fresh_index = index
+            .checked_sub(stale)
+            .context("invalid recovery artifact index")?;
+        let fresh = staging.join("fresh").join(fresh_index.to_string());
+        inspect(&fresh)?;
+        if fresh.try_exists()? {
+            bail!(
+                "output was created before publication installed it: {}",
+                target.display()
+            );
+        }
+    }
     if restore {
         if backup {
             fs::rename(saved, target)?;
@@ -595,6 +619,7 @@ fn recover_file(
 fn cleanup_recovery(staging: &Path, recovery: &Recovery, remove: bool) -> Result<()> {
     let mut files = Vec::new();
     let mut directories = Vec::new();
+    let stale = recovery.stale_count();
     for item in fs::read_dir(staging)? {
         let item = item?;
         let path = item.path();
@@ -623,13 +648,9 @@ fn cleanup_recovery(staging: &Path, recovery: &Recovery, remove: bool) -> Result
                     Some(fingerprint(recovery.committed.as_bytes()))
                 } else {
                     index
-                        .and_then(|index| {
-                            recovery
-                                .files
-                                .iter()
-                                .filter_map(|(_, _, after)| after.as_ref())
-                                .nth(index)
-                        })
+                        .and_then(|index| index.checked_add(stale))
+                        .and_then(|index| recovery.files.get(index))
+                        .and_then(|(_, _, after)| after.as_ref())
                         .cloned()
                 };
                 let digest = fingerprint(&fs::read(&child_path)?);
@@ -701,11 +722,12 @@ fn recover(root: &Path) -> Result<()> {
                 );
             }
             // Validate all paths first, then recheck bytes at each mutation.
+            let stale = recovery.stale_count();
             for (index, file) in recovery.files.iter().enumerate() {
-                recover_file(root, &staging, index, file, false)?;
+                recover_file(root, &staging, index, stale, file, false)?;
             }
             for (index, file) in recovery.files.iter().enumerate().rev() {
-                recover_file(root, &staging, index, file, true)?;
+                recover_file(root, &staging, index, stale, file, true)?;
             }
             // The old ownership manifest remains the recovery commit record.
         }
@@ -909,8 +931,8 @@ mod tests {
         let previous = fs::read_to_string(root.join(MANIFEST))?;
         let staging = root.join(".floe-publish-interrupted");
         fs::create_dir_all(staging.join("backup"))?;
-        fs::hard_link(root.join("a.js"), staging.join("backup/0"))?;
-        fs::hard_link(root.join("gone.js"), staging.join("backup/1"))?;
+        fs::hard_link(root.join("gone.js"), staging.join("backup/0"))?;
+        fs::hard_link(root.join("a.js"), staging.join("backup/1"))?;
         fs::remove_file(root.join("a.js"))?;
         fs::write(root.join("a.js"), "new")?;
         fs::remove_file(root.join("gone.js"))?;
@@ -919,12 +941,12 @@ mod tests {
             previous: Some(previous.clone()),
             committed: manifest_text(&[("a.js", "new"), ("added.js", "added")])?,
             files: vec![
+                ("gone.js".into(), Some(fingerprint(b"gone")), None),
                 (
                     "a.js".into(),
                     Some(fingerprint(b"old")),
                     Some(fingerprint(b"new")),
                 ),
-                ("gone.js".into(), Some(fingerprint(b"gone")), None),
                 ("added.js".into(), None, Some(fingerprint(b"added"))),
             ],
         };
@@ -1044,17 +1066,67 @@ mod tests {
                 Some(fingerprint(b"old")),
                 Some(fingerprint(b"new")),
             );
-            recover_file(root, &staging, 0, &file, false)?;
+            recover_file(root, &staging, 0, 0, &file, false)?;
             let edited = if edit_backup {
                 staging.join("backup/0")
             } else {
                 root.join("a.js")
             };
             fs::write(&edited, "manual")?;
-            assert!(recover_file(root, &staging, 0, &file, true).is_err());
+            assert!(recover_file(root, &staging, 0, 0, &file, true).is_err());
             assert_eq!(fs::read(edited)?, b"manual");
             if edit_backup {
                 assert_eq!(fs::read(root.join("a.js"))?, b"new");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_preserves_matching_uninstalled_outputs_with_stale_offset() -> Result<()> {
+        for stale in [false, true] {
+            for installed in [false, true] {
+                let directory = tempfile::tempdir()?;
+                let root = directory.path();
+                if stale {
+                    publish(root, Path::new(""), outputs(&[("gone.js", "old")]))?;
+                }
+                let staging = root.join(".floe-publish-before-install");
+                fs::create_dir_all(staging.join("fresh"))?;
+                fs::create_dir(staging.join("backup"))?;
+                fs::write(staging.join("fresh/0"), "new")?;
+                let mut files = Vec::new();
+                if stale {
+                    files.push(("gone.js".into(), Some(fingerprint(b"old")), None));
+                }
+                files.push(("a.js".into(), None, Some(fingerprint(b"new"))));
+                let recovery = Recovery {
+                    previous: if stale {
+                        Some(fs::read_to_string(root.join(MANIFEST))?)
+                    } else {
+                        None
+                    },
+                    committed: manifest_text(&[("a.js", "new")])?,
+                    files,
+                };
+                recovery.stage(&staging)?;
+                if installed {
+                    fs::rename(staging.join("fresh/0"), root.join("a.js"))?;
+                } else {
+                    // An independent writer created identical bytes before the
+                    // staged artifact ever moved into the destination.
+                    fs::write(root.join("a.js"), "new")?;
+                    assert!(recover(root).is_err());
+                    assert_eq!(fs::read(root.join("a.js"))?, b"new");
+                    assert_eq!(fs::read(staging.join("fresh/0"))?, b"new");
+                    fs::remove_file(root.join("a.js"))?;
+                }
+                recover(root)?;
+                assert!(!root.join("a.js").exists());
+                assert!(!staging.exists());
+                if stale {
+                    assert_eq!(fs::read(root.join("gone.js"))?, b"old");
+                }
             }
         }
         Ok(())
