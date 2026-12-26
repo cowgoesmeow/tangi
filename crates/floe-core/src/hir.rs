@@ -80,6 +80,8 @@ pub struct Resolution {
     pub(crate) inferred_params: HashMap<Span, crate::parser::ast::TypeExpr>,
     pub(crate) inferred_generics: HashMap<ExprId, Vec<crate::parser::ast::TypeParam>>,
     pub(crate) inferred_returns: HashMap<ExprId, crate::parser::ast::TypeExpr>,
+    /// Promise-annotated functions whose body is a payload rather than an existing promise.
+    pub(crate) implicit_async: std::collections::HashSet<ExprId>,
     pub(crate) callback_hints: std::collections::HashSet<ExprId>,
     pub(crate) validators: HashMap<ExprId, Type>,
     pub foreign_types: HashMap<ExprId, crate::interop::TsType>,

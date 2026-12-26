@@ -24,6 +24,9 @@ impl Checker {
             if param.type_ann.is_some() || param.name == "self" {
                 continue;
             }
+            if param.destructure.is_some() {
+                continue;
+            }
             let ty = ty.deep_resolved();
             let annotation = annotation(&ty, param.span, &mut |id| {
                 if let Some(name) = self.expr_types.resolution().generic_names.get(&id) {

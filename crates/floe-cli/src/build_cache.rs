@@ -86,6 +86,41 @@ fn root_outputs(
     Some((roots, outputs))
 }
 
+// A failed read is a cache miss. Publication still validates every owned file
+// under the directory lock, independently of this speculative read.
+fn read_outputs(root: &Path, paths: &[PathBuf]) -> Option<Files> {
+    let read = |batch: &[PathBuf]| {
+        let mut inspection = publish::Inspection::default();
+        batch
+            .iter()
+            .map(move |relative| {
+                let path = root.join(relative);
+                inspection.inspect(&path).ok()?;
+                Some((relative.clone(), fs::read_to_string(path).ok()?))
+            })
+            .collect::<Option<Files>>()
+    };
+    if paths.len() < 256 {
+        return read(paths);
+    }
+    std::thread::scope(|scope| {
+        let mut batches = paths.chunks(paths.len().div_ceil(4));
+        let first = batches.next()?;
+        let workers = batches
+            .map(|batch| {
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || read(batch))
+                    .ok()
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let mut files = read(first)?;
+        for worker in workers {
+            files.append(&mut worker.join().ok()??);
+        }
+        Some(files)
+    })
+}
+
 pub(super) struct Receipt {
     path: PathBuf,
     outputs: Vec<PathBuf>,
@@ -213,13 +248,7 @@ impl Receipt {
         if stamp.read(&mut [0]).ok()? != 0 {
             return None;
         }
-        let mut files = Files::new();
-        let mut inspection = publish::Inspection::default();
-        for path in &self.outputs {
-            let file = output.join(path);
-            inspection.inspect(&file).ok()?;
-            files.insert(path.clone(), fs::read_to_string(file).ok()?);
-        }
+        let files = read_outputs(output, &self.outputs)?;
         (self.digest(&files) == expected).then_some(files)
     }
 
@@ -457,18 +486,9 @@ impl Standalone {
         if !compatible {
             return;
         }
-        let mut artifacts = Files::new();
-        let mut inspection = publish::Inspection::default();
-        for relative in &self.outputs {
-            let path = project.output.join(relative);
-            if inspection.inspect(&path).is_err() {
-                return;
-            }
-            let Ok(code) = fs::read_to_string(path) else {
-                return;
-            };
-            artifacts.insert(relative.clone(), code);
-        }
+        let Some(artifacts) = read_outputs(&project.output, &self.outputs) else {
+            return;
+        };
         if hash((&bytes[..8], &bytes[16..], hash(&artifacts))) != number(&bytes[8..16]) {
             return;
         }

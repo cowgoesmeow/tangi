@@ -181,7 +181,7 @@ impl Attacher<'_> {
         }
         FunctionDecl {
             exported: decl.exported,
-            async_fn: decl.async_fn,
+            async_fn: decl.async_fn || self.types.resolution.implicit_async.contains(&decl.body.id),
             name: decl.name,
             type_params: decl.type_params,
             params: decl.params.into_iter().map(|p| self.param(p)).collect(),

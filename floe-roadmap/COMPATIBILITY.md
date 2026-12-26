@@ -17,7 +17,7 @@ Before accepting a change, build the same consumer with both compilers. A source
 
 The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 0.12 library through its package exports. Run `node scripts/verify-contracts.mjs /absolute/candidate/floe /absolute/previous/floe` on Linux. It keeps the same project and caches through install, upgrade and rollback, checks the public API in both directions and compiles the strict client each time. Each stage changes and restores an implementation without changing the source length or public API, checks successful and failed timing reports, compares every published file after a broken edit, runs the client with Bun, repairs the source and reruns it with Node. The single-binary form checks one stage during `bun run verify`. CLI helper tests also cover opt-out, collisions and variant exhaustiveness.
 
-## 0.25 support matrix
+## 0.26 support matrix
 
 | Project | Supported path | Boundary |
 |---|---|---|
@@ -28,6 +28,10 @@ The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 
 
 ## Upgrade and rollback
 
+For 0.25 → 0.26, keep the old pin, lockfile, package manifest and deployable tree as one rollback unit. Run `bun run verify:compatibility` after `bun run dist:matrix`. The native Linux drill uses both checksummed mise installs. It checks API snapshots, runs a starter's tests, rejects a bad build, switches Node and Bun back to the saved application before rebuilding, then reproduces it with the original pin and lockfile. Run `bun run verify:adoption` separately for the mixed workspace, packed library and external TypeScript callers.
+
+Verify the separate 0.26 VSIX against the release checksums before installation. If returning to 0.25, disable the fork extension and restore your previous editor configuration; there is no 0.25 VSIX. Only after publication, check public downloads and run the [native installation drill](#native-windows-handoff) on each available host. Local mise archive checks do not test GitHub asset selection.
+
 From 0.24, keep existing build scripts until the new compiler and real callers pass. Package aliases are opt-in for existing projects. Preview the [package changes](../docs/site/src/content/docs/docs/reference/configuration.md#package-imports-and-deployment) from the member directory. If rolling back, restore its manifest and scripts with the pin: 0.24 has no `add imports` command. A rollback drill should exercise the restored artifact before any rebuild.
 
 For the 0.22 syntax change, preview with `floe check src --fix --dry-run`, then apply `floe check src --fix` on a clean branch. Review local bindings for intentional reassignment. Roll back the source changes with the compiler pin: 0.21 cannot parse `fn` or `=>` closures.
@@ -35,6 +39,44 @@ For the 0.22 syntax change, preview with `floe check src --fix --dry-run`, then 
 Keep the previous binary pin, package lock, API snapshot and deployable output together. Before changing the pin, run `floe api snapshot --output public-api.json` for each public package. Check the same sources with the candidate, rebuild into a fresh output directory and run `floe api check public-api.json`. Typecheck actual callers and exercise runtime behavior separately: declarations cannot tell whether a key was omitted or whether a function ran twice. If a contract fails, restore the previous application and toolchain together. Do not mix generated trees or reuse caches from another compiler version.
 
 ## Release evidence
+
+### 0.26 early consumer rehearsal
+
+The authorized `wavelength-floe` workspace migrated password-recovery validation
+and lookup → payload → dispatch sequencing to Floe, using the unchanged pinned
+`0.25.0-privfloe.1`. Schema validation, context/service implementations and
+`InvalidData` construction remain TypeScript. Five typed callbacks preserve
+nullable users, payload/response identity and native rejection identity without
+copying domain models. Invalid email still fails before context access; missing
+accounts still reach the existing non-disclosing dispatch policy.
+
+On the pinned compiler, 31 policy tests passed (156 assertions), including 30
+original-policy comparisons and a deferred lookup. Nine tests exercised the
+actual workflow; with the existing access and auth-service tests, 23 tests passed
+(95 assertions). Both package typechecks and changed-file type-aware lint passed.
+Node and Bun consumed the built public export. Restoring the original TypeScript
+workflow body passed the same nine caller tests plus 11 auth-service tests before
+the migration was restored. Frozen test inputs remained unchanged; database
+persistence, external delivery and production rollout were not exercised.
+
+| Cost | Local pinned-compiler observation |
+|---|---|
+| Annotations / adapter | 18 Floe lines; six parameter and one return annotations, four generic parameters. Twelve-line TS call boundary plus one import; no new caller type annotations, casts, dependencies or model-shape adapters. |
+| Build | Single-policy emit including mise: 0.11 s; core generation/package build: 1.36 s (bundler reported 118 ms). |
+| Artifact | New package JS 374 B, declaration 330 B. Matched standalone minification: TS oracle 177 B / 155 B gzip; Floe 194 B / 165 B gzip. |
+| Runtime | Five alternating samples of 2,000 in-memory calls after warmup: median TS/Floe 0.228/0.355 ms on Bun 1.5.0 and 0.303/0.447 ms on Node 26.15.1. Includes identity assertions; noisy microbenchmark, not network latency or a performance threshold. |
+
+Early friction: backend callers resolve built core exports, so generating source
+alone leaves a stale package and fails import resolution; rebuild core before
+checking real callers. Generated async branching adds an IIFE and suspension;
+ordering and rejection are covered, not exact microtask equivalence. No compiler
+blocker was found, so no private source or synthetic compiler regression was
+copied here. The candidate must rerun the consumer's focused recovery tests,
+typechecks and `tests/consumer/password-recovery.ts` against freshly rebuilt
+artifacts. The measurement script builds both standalone sizes from current
+sources in a fresh temporary directory and removes it; no measurement cache
+is required. Restore/rebuild with the pin afterward. This is adopted-consumer evidence
+for 0.25, not candidate qualification, a pin change or production signoff.
 
 ### 0.25 candidate
 
@@ -122,7 +164,7 @@ On an authorized Windows x64 machine with Node and mise on `PATH`, copy only `sc
 ```powershell
 node --version
 mise --version
-node .\verify-native.mjs 0.21.0-privfloe.1 0.22.0-privfloe.1
+node .\verify-native.mjs 0.25.0-privfloe.1 0.26.0-privfloe.1
 if ($LASTEXITCODE -ne 0) { throw 'Floe qualification failed' }
 ```
 

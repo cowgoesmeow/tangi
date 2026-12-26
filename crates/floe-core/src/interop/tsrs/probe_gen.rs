@@ -37,6 +37,23 @@ pub(super) fn generate_probe(
     plan_probe(program, resolved_imports, ts_imports).source
 }
 
+fn function_type_params_to_ts(params: &[crate::parser::ast::TypeParam]) -> String {
+    if params.is_empty() {
+        return String::new();
+    }
+    let parameters = params
+        .iter()
+        .map(|param| {
+            if param.bounds.is_empty() {
+                param.name.clone()
+            } else {
+                format!("{} extends {}", param.name, param.bounds.join(" & "))
+            }
+        })
+        .collect::<Vec<_>>();
+    format!("<{}>", parameters.join(", "))
+}
+
 /// Project the actual consumer bindings into both probe engines.
 pub(super) fn imported_record_aliases(
     program: &Program,
@@ -528,7 +545,8 @@ pub(super) fn plan_probe(
                 ret
             };
             lines.push(format!(
-                "declare function {name}({}): {ret};",
+                "declare function {name}{}({}): {ret};",
+                function_type_params_to_ts(&func.type_params),
                 params.join(", ")
             ));
         }
@@ -563,8 +581,9 @@ pub(super) fn plan_probe(
                 ret
             };
             lines.push(format!(
-                "declare function {}({}): {ret};",
+                "declare function {}{}({}): {ret};",
                 func.name,
+                function_type_params_to_ts(&func.type_params),
                 params.join(", ")
             ));
         }
@@ -1147,7 +1166,9 @@ fn emit_per_handler_chain_probes(
                     expr = format!("{expr}.{step}");
                 }
                 lines.push(format!("export const __chain_{chain_key} = {expr};"));
-                lines.push(format!("export const __chain_called_{chain_key} = {expr}();"));
+                lines.push(format!(
+                    "export const __chain_called_{chain_key} = {expr}();"
+                ));
                 let await_fn = format!("__chain_await_{chain_key}_fn");
                 lines.push(format!(
                     "declare function {await_fn}(): Awaited<typeof __chain_called_{chain_key}>;"
@@ -1561,7 +1582,9 @@ fn collect_member_accesses_on_imports(
                     collect_member_accesses_expr(&func.body, imported_names, accesses);
                 }
             }
-            ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => collect_member_accesses_expr(expr, imported_names, accesses),
+            ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => {
+                collect_member_accesses_expr(expr, imported_names, accesses)
+            }
             _ => {}
         }
     }
@@ -1606,7 +1629,9 @@ fn collect_member_accesses_expr(
                     ItemKind::Function(func) => {
                         collect_member_accesses_expr(&func.body, imported_names, accesses)
                     }
-                    ItemKind::Expr(e) | ItemKind::Assign { value: e, .. } => collect_member_accesses_expr(e, imported_names, accesses),
+                    ItemKind::Expr(e) | ItemKind::Assign { value: e, .. } => {
+                        collect_member_accesses_expr(e, imported_names, accesses)
+                    }
                     _ => {}
                 }
             }

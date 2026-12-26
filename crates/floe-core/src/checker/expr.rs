@@ -1428,6 +1428,7 @@ impl Checker {
             .checked_pipe_callee
             .take_if(|(id, _)| *id == callee.id)
             .map_or_else(|| self.check_expr_with_expected(callee, None), |(_, ty)| ty);
+        let target = Self::call_target(callee);
         let argument_context = hydrator::instantiate(&callee_ty, &mut self.next_var);
         let context_offset = usize::from(!piped_ty_was_none && !has_placeholder);
         // Pass 1: check non-arrow args now. Arrow args are deferred (marked
@@ -1445,7 +1446,7 @@ impl Checker {
                     } else {
                         let slot = match arg {
                             Arg::Positional(_) => Some(index + context_offset),
-                            Arg::Named { label, .. } => match &callee.kind {
+                            Arg::Named { label, .. } => match &target.kind {
                                 ExprKind::Identifier(name) => self
                                     .fn_param_names
                                     .get(name)
@@ -1545,7 +1546,7 @@ impl Checker {
         // `Generic` vars so multiple calls to a polymorphic function can use
         // different types without the first call fixing the second.
         let callee_ty = if matches!(callee_ty, Type::Function { .. }) {
-            if let ExprKind::Identifier(name) = &callee.kind
+            if let ExprKind::Identifier(name) = &target.kind
                 && let Some(params) = self.imported_fn_type_params.get(name)
                 && !resolved_type_args.is_empty()
             {
@@ -1571,7 +1572,7 @@ impl Checker {
                 return_type,
                 required_params: type_required_params,
             } => {
-                let callee_name = match &callee.kind {
+                let callee_name = match &target.kind {
                     ExprKind::Identifier(name) => name.as_str(),
                     _ => "<anonymous>",
                 };
@@ -2187,6 +2188,28 @@ impl Checker {
         // Arithmetic provides concrete evidence for omitted parameter types.
         // Keep ordinary type validation below; only solve still-unbound inputs.
         match op {
+            BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq => {
+                for (ty, other, operand) in
+                    [(&left_ty, &right_ty, left), (&right_ty, &left_ty, right)]
+                {
+                    if ty.is_unbound() {
+                        let evidence = match other.resolved() {
+                            Type::Number => Some(Type::Number),
+                            Type::String | Type::StringLiteral(_) => Some(Type::String),
+                            _ => None,
+                        };
+                        if let Some(evidence) = evidence {
+                            let _ = super::unify::unify(ty, &evidence);
+                        } else {
+                            self.inferred_input_requirements.push((
+                                ty.clone(),
+                                operand.span,
+                                "relational comparison",
+                            ));
+                        }
+                    }
+                }
+            }
             BinOp::Add => {
                 if matches!(left_ty.resolved(), Type::Number) && right_ty.is_unbound() {
                     let _ = super::unify::unify(&right_ty, &Type::Number);
@@ -3576,14 +3599,18 @@ impl Checker {
             .insert(expr.id, constructor);
     }
 
+    fn call_target(mut expr: &Expr) -> &Expr {
+        while let ExprKind::Grouped(inner) = &expr.kind {
+            expr = inner;
+        }
+        expr
+    }
+
     fn prepare_pipe_callee(&mut self, right: &Expr) -> Option<(ExprId, Type)> {
         let ExprKind::Call { callee, .. } = &right.kind else {
             return None;
         };
-        let mut target = callee.as_ref();
-        while let ExprKind::Grouped(inner) = &target.kind {
-            target = inner;
-        }
+        let target = Self::call_target(callee);
         // A bare identifier may dispatch on the input. All other ordinary
         // callees, including grouped functions, can be checked before it.
         if matches!(callee.kind, ExprKind::Identifier(_)) {
@@ -3614,6 +3641,7 @@ impl Checker {
             ExprKind::Call { callee, args, .. } => (callee.as_ref(), args.as_slice()),
             _ => (right, &[][..]),
         };
+        let callee = Self::call_target(callee);
         let signature = checked_callee.cloned().or_else(|| match &callee.kind {
             ExprKind::Identifier(name) => self.env.lookup(name).cloned(),
             ExprKind::Member { object, field } => {

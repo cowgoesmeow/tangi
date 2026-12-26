@@ -58,3 +58,6 @@ for platform in linux-x64 linux-arm64 windows-x64; do
     echo "PASS: $platform $stage declarations and Node/Bun consumers"
   done
 done
+
+# Exercise both installed pins without reading the user's mise state.
+env -i PATH="$PATH" HOME="$work/linux-x64/home" bash scripts/verify-deployment.sh "$previous" "$version"

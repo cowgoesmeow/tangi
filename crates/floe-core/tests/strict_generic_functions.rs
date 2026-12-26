@@ -43,6 +43,13 @@ export fn numeric(value) { value + 1 }
 export fn defaulted(value = 1) { value }
 export fn annotated(value): number { value + 1 }
 export async fn asynchronous(value) { value }
+export fn positive(value) { value > 0 }
+export fn negative(value) { 0 > value }
+export fn atLeast(value) { value >= 0 }
+export fn atMost(value) { value <= 0 }
+export fn before(value) { value < "z" }
+type Person = { name: string }
+export fn field({ name }: Person): string { name }
 "#;
     std::fs::write(root.path().join("producer.fl"), source).unwrap();
     let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
@@ -50,7 +57,7 @@ export async fn asynchronous(value) { value }
     assert!(!output.has_errors(), "{:?}", output.diagnostics);
     std::fs::write(root.path().join("producer.ts"), output.code).unwrap();
     let consumer = r#"
-import { identity, wrap, pair, numeric, defaulted, annotated, asynchronous, type Reply } from './producer';
+import { identity, wrap, pair, numeric, defaulted, annotated, asynchronous, positive, negative, atLeast, atMost, before, field, type Reply } from './producer';
 const text: string = identity('hello');
 const number: number = identity(42);
 const record: { id: number } = identity({ id: 1 });
@@ -61,6 +68,12 @@ const incremented: number = numeric(1);
 const defaultValue: number = defaulted();
 const explicitReturn: number = annotated(1);
 const awaited: Promise<string> = asynchronous('hello');
+const comparison: boolean = positive(1) && negative(-1) && atLeast(0) && atMost(0) && before("a");
+const named: string = field({ name: "hello" });
+// @ts-expect-error a numeric comparison must constrain the input type
+positive("one");
+// @ts-expect-error a string comparison must constrain the input type
+before(1);
 // @ts-expect-error identity must not erase the argument/result relationship
 const wrongIdentity: number = identity('hello');
 // @ts-expect-error wrapped payload must retain its argument type
@@ -193,6 +206,21 @@ fn unsupported_inferred_index_and_unknown_element_types_are_diagnosed() {
             "cannot infer a parameter type from arithmetic",
             "left",
         ),
+        (
+            "export fn compared(left, right) { left > right }",
+            "cannot infer a parameter type from relational comparison",
+            "left",
+        ),
+        (
+            "export fn field({ name }) { name }",
+            "cannot infer a destructured parameter type",
+            "name",
+        ),
+        (
+            "export fn field({ name }) { name[0] }",
+            "cannot infer a destructured parameter type",
+            "name",
+        ),
     ] {
         let output = compiler.compile_file(&root.path().join("unsupported.fl"), source.into());
         assert!(output.has_errors(), "unsupported inference was emitted");
@@ -204,6 +232,83 @@ fn unsupported_inferred_index_and_unknown_element_types_are_diagnosed() {
         assert!(
             source[diagnostic.span.start..diagnostic.span.end].contains(blame),
             "{diagnostic:?}"
+        );
+    }
+}
+
+#[test]
+fn async_inferred_generics_preserve_imported_promise_payloads() {
+    let root = tempfile::tempdir().unwrap();
+    let producer = r#"
+export type Reply<T> = Ready(T) | Missing
+export async fn asynchronous(value) { value }
+export async fn wrap(value) { Ready(value) }
+export async fn explicitNoAwait(value: number): number { value }
+export fn implicitNoAwait(): Promise<string> { "hello" }
+export fn forward(value: Promise<string>): Promise<string> { value }
+"#;
+    std::fs::write(root.path().join("producer.fl"), producer).unwrap();
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let producer_output = compiler.compile_file(&root.path().join("producer.fl"), producer.into());
+    assert!(
+        !producer_output.has_errors(),
+        "{:?}",
+        producer_output.diagnostics
+    );
+    let valid = compiler.compile_file(
+        &root.path().join("consumer.fl"),
+        r#"
+import { asynchronous, wrap, explicitNoAwait, implicitNoAwait, Reply } from "./producer"
+export fn promised(): Promise<string> { asynchronous("hello") }
+export async fn awaited(): string { asynchronous("hello") |> await }
+export fn wrapped(): Promise<Reply<number>> { wrap(42) }
+export async fn awaitedWrapper(): Reply<string> { wrap("hello") |> await }
+export fn explicitForwarder(): Promise<number> { explicitNoAwait(42) }
+export fn implicitForwarder(): Promise<string> { implicitNoAwait() }
+"#
+        .into(),
+    );
+    assert!(!valid.has_errors(), "{:?}", valid.diagnostics);
+    std::fs::write(root.path().join("producer.ts"), producer_output.code).unwrap();
+    std::fs::write(root.path().join("consumer.ts"), valid.code).unwrap();
+    tsc(root.path(), &["--noEmit"], "consumer.ts");
+    std::fs::write(
+        root.path().join("driver.ts"),
+        r#"
+import { forward, implicitNoAwait, explicitNoAwait } from "./producer.ts";
+const original = Promise.resolve("hello");
+if (forward(original) !== original) throw new Error("forwarder changed promise identity");
+if (await implicitNoAwait() !== "hello") throw new Error("implicit async payload");
+if (await explicitNoAwait(42) !== 42) throw new Error("explicit async payload");
+"#,
+    )
+    .unwrap();
+    tsc(root.path(), &["--noEmit"], "driver.ts");
+    let run = std::process::Command::new("bun")
+        .arg(root.path().join("driver.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for (index, declaration) in [
+        "export fn wrongSync(): string { asynchronous(\"hello\") }",
+        "export fn wrongPayload(): Promise<number> { asynchronous(\"hello\") }",
+        "export async fn wrongAwaited(): number { asynchronous(\"hello\") |> await }",
+        "export fn wrongWrapped(): Promise<Reply<number>> { wrap(\"hello\") }",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let output = compiler.compile_file(
+            &root.path().join(format!("invalid{index}.fl")),
+            format!("import {{ asynchronous, wrap, Reply }} from \"./producer.fl\"\n{declaration}"),
+        );
+        assert!(
+            output.has_errors(),
+            "accepted invalid imported async result: {declaration}"
         );
     }
 }

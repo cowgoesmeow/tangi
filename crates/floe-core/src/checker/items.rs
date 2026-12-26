@@ -624,6 +624,15 @@ impl Checker {
         }
 
         for param in &decl.params {
+            if param.type_ann.is_none() && param.destructure.is_some() {
+                self.emit_error_with_help(
+                    "cannot infer a destructured parameter type",
+                    param.span,
+                    ErrorCode::TypeMismatch,
+                    "destructuring requires a known record or tuple shape",
+                    "add an explicit parameter type annotation",
+                );
+            }
             if let Some(type_ann) = &param.type_ann
                 && matches!(type_ann.kind, TypeExprKind::Record(_))
             {
@@ -809,6 +818,17 @@ impl Checker {
         // we still want to register and generalise in that case so the fn becomes
         // polymorphic at call sites.
         let body_is_error = matches!(body_type, Type::Error);
+        if !decl.async_fn
+            && !uses_await
+            && !body_is_error
+            && matches!(return_type.resolved(), Type::Promise(_))
+            && !matches!(body_type.resolved(), Type::Promise(_))
+        {
+            self.expr_types
+                .resolution_mut()
+                .implicit_async
+                .insert(decl.body.id);
+        }
         if decl.return_type.is_none() && !body_is_error {
             // If the body uses await, or the function is declared `async`,
             // wrap the inferred return type in Promise<T>
@@ -874,10 +894,12 @@ impl Checker {
                 );
             }
 
-            // For functions with Promise<T> return type, unwrap Promise since
-            // the body type is the inner value (async wrapping is automatic)
+            // Promise annotations support implicit async payload bodies as well as
+            // forwarding an existing promise without erasing its payload contract.
             let effective_declared = match &resolved {
-                Type::Promise(inner) => inner.as_ref().clone(),
+                Type::Promise(inner) if !matches!(body_type.resolved(), Type::Promise(_)) => {
+                    inner.as_ref().clone()
+                }
                 _ => resolved.clone(),
             };
             if !self.types_compatible(&effective_declared, &body_type)
