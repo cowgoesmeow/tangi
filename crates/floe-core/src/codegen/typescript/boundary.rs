@@ -139,10 +139,13 @@ impl TypeScriptGenerator<'_> {
     ) -> Document {
         let async_keyword = if promise { "async " } else { "" };
         let await_keyword = if promise { "await " } else { "" };
-        // Keep F itself, rather than inferring Parameters/ReturnType before
-        // arguments are available: that erases generic and overload inference.
+        // Keep F itself until arguments are available. The inference witness
+        // invokes it as a member of its declared receiver type, so explicit
+        // `this`, generic methods and overloads all retain their contracts.
+        // Execute the captured function instead of the witness: its receiver
+        // is already bound, and neither getters nor arguments may run again.
         let mut docs = vec![pretty::str(format!(
-            "((<F>(fn: F) => {async_keyword}<const A extends unknown[], R>(invoke: (fn: F, ...args: A) => R, ...args: A) => {{ try {{ return {{ ok: true as const, value: {await_keyword}invoke(fn, ...args) }}; }} catch (error) {{ return {{ ok: false as const, error: error instanceof Error ? error : new Error(\"Foreign call failed\", {{ cause: error }}) }}; }} }})("
+            "((<F extends (...args: never[]) => unknown>(fn: F) => {async_keyword}<const A extends unknown[], R>(_infer: (receiver: ThisParameterType<F> & {{ call: F }}, ...args: A) => R, ...args: A) => {{ try {{ return {{ ok: true as const, value: {await_keyword}(Reflect.apply(fn, undefined, args) as R) }}; }} catch (error) {{ return {{ ok: false as const, error: error instanceof Error ? error : new Error(\"Foreign call failed\", {{ cause: error }}) }}; }} }})("
         ))];
         if let Some(adapted) = self.emit_abi_ref(callee, type_args, arity) {
             docs.push(adapted);

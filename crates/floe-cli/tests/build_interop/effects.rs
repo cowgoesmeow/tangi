@@ -184,11 +184,11 @@ fn untrusted_generic_rest_calls_preserve_types_and_source_names() {
         ),
         (
             "node_modules/generic/index.d.ts",
-            "export function first<T>(value: T, ...rest: T[]): T;\nexport function make(): { prefix: string; box<T>(value: T): { item: T } };\n",
+            "export function first<T>(this: void, value: T, ...rest: T[]): T;\nexport interface Schema { prefix: string; box<T>(this: Schema, value: T): { item: T }; choose(this: Schema, value: string): string; choose(this: Schema, value: number): number }\nexport function make(): Schema;\n",
         ),
         (
             "node_modules/generic/index.js",
-            "exports.first = (value, ...rest) => { if (rest.length !== 3) throw new Error('rest'); return value; };\nexports.make = () => ({ prefix: 'bound', box(value) { if (this.prefix !== 'bound') throw new Error('receiver'); return {item: value}; } });\n",
+            "exports.first = (value, ...rest) => { if (rest.length !== 3) throw new Error('rest'); return value; };\nexports.make = () => ({ prefix: 'bound', box(value) { if (this.prefix !== 'bound') throw new Error('receiver'); return {item: value}; }, choose(value) { if (this.prefix !== 'bound') throw new Error('receiver'); return typeof value === 'string' ? value.toUpperCase() : value + 1; } });\n",
         ),
         (
             "main.fl",
@@ -201,8 +201,16 @@ export fn inferred(select: number, args: number, error: number, receiver: number
 }
 export fn boxed(value: string): Result<string, Error> {
     const api = make()?
-    const result = api.box(value)?
+    const result = api.box(first(value, value, value, value)?)?
     Ok(result.item)
+}
+export fn chosen(value: string): Result<string, Error> {
+    const api = make()?
+    api.choose(value)
+}
+export fn chosenNumber(value: number): Result<number, Error> {
+    const api = make()?
+    api.choose(value)
 }
 "#,
         ),
@@ -211,7 +219,7 @@ export fn boxed(value: string): Result<string, Error> {
     let actual = run_checked(
         dir.path(),
         r#"
-import { call, inferred, boxed } from './main';
+import { call, inferred, boxed, chosen, chosenNumber } from './main';
 const result = call('first', 'second', 'third', 'fourth');
 if (!result.ok) throw result.error;
 const value: string = result.value;
@@ -224,10 +232,69 @@ const objectValue = boxed('preserved');
 if (!objectValue.ok) throw objectValue.error;
 const item: string = objectValue.value;
 if (item !== 'preserved') throw new Error('bound generic factory result');
+const textChoice = chosen('text');
+if (!textChoice.ok) throw textChoice.error;
+const text: string = textChoice.value;
+if (text !== 'TEXT') throw new Error('string overload');
+const numberChoice = chosenNumber(41);
+if (!numberChoice.ok) throw numberChoice.error;
+const numericChoice: number = numberChoice.value;
+if (numericChoice !== 42) throw new Error('number overload');
 console.log(value);
 "#,
     );
     assert_eq!(actual.trim(), "first");
+}
+
+#[test]
+fn guarded_partial_holes_retain_the_original_foreign_parameter() {
+    let dir = fixture(&[
+        (
+            "node_modules/messages/package.json",
+            r#"{"name":"messages","version":"1.0.0","main":"index.js","types":"index.d.ts"}"#,
+        ),
+        (
+            "node_modules/messages/index.d.ts",
+            "export function message(error: Error): string;\nexport function labeled(label: string, first: Error, second: Error): string;\n",
+        ),
+        (
+            "node_modules/messages/index.js",
+            "exports.message = error => error.message;\nexports.labeled = (label, first, second) => `${label}:${first.message}:${second.message}`;\n",
+        ),
+        (
+            "main.fl",
+            r#"import { message, labeled } from "messages"
+export fn handler(): (Error) -> Result<string, Error> { message(_) }
+export fn labeledHandler(label: string): (Error, Error) -> Result<string, Error> {
+    labeled(label, _, _)
+}
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let actual = run_checked(
+        dir.path(),
+        r#"
+import { handler, labeledHandler } from './main';
+const invoke = handler();
+const result = invoke(new Error('original parameter'));
+if (!result.ok) throw result.error;
+const text: string = result.value;
+if (text !== 'original parameter') throw new Error('partial result');
+const withLabel = labeledHandler('captured');
+const labeled = withLabel(new Error('first'), new Error('second'));
+if (!labeled.ok) throw labeled.error;
+if (labeled.value !== 'captured:first:second') throw new Error('multiple hole positions');
+if (false) {
+    // @ts-expect-error a hole accepts the foreign Error, not its inference callback
+    invoke('wrong');
+    // @ts-expect-error both unbound foreign parameters remain Error
+    withLabel(new Error('valid'), 'wrong');
+}
+console.log(text);
+"#,
+    );
+    assert_eq!(actual.trim(), "original parameter");
 }
 
 #[test]

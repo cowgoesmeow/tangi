@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
 import { build, reject } from "../sdk";
+import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
+import { renderToStaticMarkup } from "react-dom/server";
 
-build(import.meta.dir, "sdk.ts", ["--strict", "--skipLibCheck", "--noEmit", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "bundler", "consumer.ts", ".floe/main.ts", "sdk.ts"]);
+const cli = resolve(process.env.FLOE ?? "target/ci/floe");
+const strict = ["--strict", "--skipLibCheck", "--noEmit", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "bundler", "--jsx", "react-jsx"];
+build(import.meta.dir, "sdk.ts", [...strict, "consumer.ts", ".floe/main.ts", "sdk.ts"]);
+const options = { stdio: "inherit", timeout: 30000 } as const;
+execFileSync(cli, ["fmt", "--check", "view.fl"], options);
+execFileSync(cli, ["build", "view.fl"], options);
+for (const version of ["typescript-5-9", "typescript-6", "typescript"]) {
+  execFileSync(process.execPath, [`../../node_modules/${version}/bin/tsc`, ...strict, "consumer.ts", ".floe/main.ts", ".floe/view.tsx", "sdk.ts"], options);
+}
 // The build above creates this module; it cannot be loaded before build runs.
 const api = await import("./.floe/main.ts");
 assert.equal(api.validEvent("Meeting", "2024-02-29"), true);
@@ -25,6 +36,13 @@ assert.deepEqual(api.valibotEvent("Meeting"), { ok: true, value: { title: "Meeti
 const invalidEvent = api.valibotEvent(42);
 assert.equal(invalidEvent.ok, false);
 if (!invalidEvent.ok) assert(invalidEvent.error instanceof Error);
+// The TSX module is generated above, so a static import would run before it exists.
+const view = await import("./.floe/view.tsx");
+assert.deepEqual(view.validatedTitle("Meeting"), { ok: true, value: "Meeting" });
+const invalidTitle = view.validatedTitle(42);
+assert.equal(invalidTitle.ok, false);
+if (!invalidTitle.ok) assert(invalidTitle.error instanceof Error);
+assert.equal(renderToStaticMarkup(view.ValidatorView()), "<span>Validation</span>");
 reject([
   ["parseISO(date)", "parseISO(42)"],
   ["event.success", "event.missing", "E021", "event.".length],
@@ -34,4 +52,4 @@ reject([
   ["z.number()?.min(0)", 'z.number()?.min("zero")', "TS2345", 'z.number()?.min('.length],
   ["schema.parse({ name: name, age: age })", "schema.missing({ name: name, age: age })", "TS2339", 0],
 ]);
-console.log("PASS: Zod, ArkType and Valibot inferred data and Result failures; date-fns and tRPC; strict consumers and negative spans");
+console.log("PASS: Zod, ArkType and Valibot inferred data and Result failures; real React TSX; TS 5.9/6/7 strict consumers and negative spans");

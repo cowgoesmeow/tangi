@@ -263,7 +263,17 @@ impl TypeScriptGenerator<'_> {
                 |(index, (i, slot))| {
                     let ty = if bindings.contains(&Input::Callee) {
                         contextual_holes.get(index).and_then(Option::as_ref).cloned()
-                            .unwrap_or_else(|| format!("Parameters<typeof $fn>[{slot}]"))
+                            .unwrap_or_else(|| {
+                                // Guarded callables take an inference witness
+                                // before the foreign arguments. Recover F from
+                                // its receiver, not the wrapper's parameter zero.
+                                let callable = if matches!(plan.target, Target::Guarded { .. }) {
+                                    "Parameters<Parameters<typeof $fn>[0]>[0][\"call\"]"
+                                } else {
+                                    "typeof $fn"
+                                };
+                                format!("Parameters<{callable}>[{slot}]")
+                            })
                     } else if generic_pair {
                         if *slot == 0 { "Array<$Item>".into() } else { "(item: $Item) => boolean".into() }
                     } else if array_predicate && *slot == 1 {
@@ -314,7 +324,7 @@ impl TypeScriptGenerator<'_> {
                     .collect::<Vec<_>>()
                     .join(", ");
                 docs.push(pretty::str(format!(
-                    "($fn, {parameters}) => $fn({parameters})"
+                    "($receiver, {parameters}) => $receiver.call({parameters})"
                 )));
                 if !plan.slots.is_empty() {
                     docs.push(pretty::str(", "));
