@@ -13,8 +13,10 @@ Download `floe-vscode-0.26.0-privfloe.1.vsix` and `SHA256SUMS` from the
 Verify the VSIX checksum before installing:
 
 ```bash
-sha256sum --ignore-missing -c SHA256SUMS
-code --install-extension ./floe-vscode-0.26.0-privfloe.1.vsix --force
+vsix=floe-vscode-0.26.0-privfloe.1.vsix
+awk -v file="$vsix" '$2 == file { hash = $1; count++ }
+  END { if (count != 1) exit 1; print hash "  " file }' SHA256SUMS |
+  sha256sum --strict -c - && code --install-extension "./$vsix" --force
 ```
 
 The fork identity is `cowgoesmeow.privfloe`, not upstream `floeorg.floe`.

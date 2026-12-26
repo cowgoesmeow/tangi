@@ -46,14 +46,17 @@ mkdir "$work/download"
 gh release download "$tag" -R "$public_repo" -D "$work/download"
 cmp SHA256SUMS "$work/download/SHA256SUMS"
 bun run "$work/source/scripts/verify-release-assets.ts" "$work/download"
+mkdir "$work/public-native"
+tar -xzf "$work/download/floe-linux-x64.tar.gz" -C "$work/public-native"
 (
   cd "$work/download"
   export MISE_DATA_DIR="$work/mise/data" MISE_CACHE_DIR="$work/mise/cache"
   export MISE_CONFIG_DIR="$work/mise/config" MISE_STATE_DIR="$work/mise/state"
-  mise install "github:$public_repo@$version"
-  [[ $(mise exec "github:$public_repo@$version" -- floe --version) == "floe $version" ]]
+  tool="github:$public_repo@$version"
+  mise install "$tool"
+  installed=$(mise which --tool "$tool" floe)
+  cmp "$work/public-native/floe" "$installed"
+  [[ $("$installed" --version) == "floe $version" ]]
+  VSIX="$work/download/floe-vscode-$version.vsix" FLOE="$installed" \
+    bun run "$work/source/scripts/verify-vsix.ts"
 )
-mkdir "$work/public-native"
-tar -xzf "$work/download/floe-linux-x64.tar.gz" -C "$work/public-native"
-VSIX="$work/download/floe-vscode-$version.vsix" FLOE="$work/public-native/floe" \
-  bun run "$work/source/scripts/verify-vsix.ts"
