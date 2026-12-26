@@ -30,9 +30,9 @@ SUMS
     curl -fsSL "https://github.com/cowgoesmeow/floe-releases/releases/download/v$previous/$archive" -o "$archive"
   done
   cat >SHA256SUMS <<'SUMS'
-cb1a62a0bd204a6cf56165fd0dd182d3716b834a9587caf51eac35d51770bb7f  floe-linux-arm64.tar.gz
-728ce98d071fadbe4b5bebb8e9eb42b3ad271952295c78caa7c4db8b35047582  floe-linux-x64.tar.gz
-4a9ec4fe51f76b1d5c69c04fb3e8ccd86571239f63dfde4ab45efe99afa1c036  floe-windows-x64.zip
+e30a0ee72ce87a5edcb9043ed8781cf802a66f146fa183c78f325ef649d7ac62  floe-linux-arm64.tar.gz
+93b8d39da3db3465e37dc2a50900045c5c520aad1a7c8c4198ce31ec02fdd7ef  floe-linux-x64.tar.gz
+6f72305fbc3a43cf0c85b23805091a37b7d3f811bbe7b5795a4ecad314bf8943  floe-windows-x64.zip
 SUMS
   sha256sum -c SHA256SUMS
 )
