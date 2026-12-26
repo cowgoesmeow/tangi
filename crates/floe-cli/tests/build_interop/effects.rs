@@ -184,20 +184,25 @@ fn untrusted_generic_rest_calls_preserve_types_and_source_names() {
         ),
         (
             "node_modules/generic/index.d.ts",
-            "export function first<T>(value: T, ...rest: T[]): T;\n",
+            "export function first<T>(value: T, ...rest: T[]): T;\nexport function make(): { prefix: string; box<T>(value: T): { item: T } };\n",
         ),
         (
             "node_modules/generic/index.js",
-            "exports.first = (value, ...rest) => { if (rest.length !== 3) throw new Error('rest'); return value; };\n",
+            "exports.first = (value, ...rest) => { if (rest.length !== 3) throw new Error('rest'); return value; };\nexports.make = () => ({ prefix: 'bound', box(value) { if (this.prefix !== 'bound') throw new Error('receiver'); return {item: value}; } });\n",
         ),
         (
             "main.fl",
-            r#"import { first } from "generic"
+            r#"import { first, make } from "generic"
 export fn call(select: string, args: string, error: string, receiver: string): Result<string, Error> {
     first<string>(select, args, error, receiver)
 }
 export fn inferred(select: number, args: number, error: number, receiver: number): Result<number, Error> {
     first(select, args, error, receiver)
+}
+export fn boxed(value: string): Result<string, Error> {
+    const api = make()?
+    const result = api.box(value)?
+    Ok(result.item)
 }
 "#,
         ),
@@ -206,7 +211,7 @@ export fn inferred(select: number, args: number, error: number, receiver: number
     let actual = run_checked(
         dir.path(),
         r#"
-import { call, inferred } from './main';
+import { call, inferred, boxed } from './main';
 const result = call('first', 'second', 'third', 'fourth');
 if (!result.ok) throw result.error;
 const value: string = result.value;
@@ -215,6 +220,10 @@ const numeric = inferred(1, 2, 3, 4);
 if (!numeric.ok) throw numeric.error;
 const numberValue: number = numeric.value;
 if (numberValue !== 1) throw new Error('inferred generic result');
+const objectValue = boxed('preserved');
+if (!objectValue.ok) throw objectValue.error;
+const item: string = objectValue.value;
+if (item !== 'preserved') throw new Error('bound generic factory result');
 console.log(value);
 "#,
     );

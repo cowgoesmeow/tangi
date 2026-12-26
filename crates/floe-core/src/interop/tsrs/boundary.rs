@@ -38,6 +38,7 @@ struct Plan<'a> {
     nested: HashMap<ExprId, usize>,
     bound_arguments: Vec<(usize, usize, usize)>,
     reads: FieldReads<'a>,
+    caught_imports: HashSet<&'a str>,
 }
 
 #[derive(Default)]
@@ -232,6 +233,13 @@ impl<'a> Plan<'a> {
                 {
                     return None;
                 }
+                let trusted = decl.trusted
+                    || decl.specifiers.iter().any(|spec| {
+                        spec.alias.as_ref().unwrap_or(&spec.name) == local && spec.trusted
+                    });
+                if !trusted && !decl.source.starts_with("./") && !decl.source.starts_with("../") {
+                    self.caught_imports.insert(local);
+                }
                 let start = self.source.len();
                 writeln!(
                     self.source,
@@ -393,9 +401,11 @@ impl<'a> Plan<'a> {
             let ConstBinding::Name(name) = &decl.binding else {
                 return None;
             };
-            decl.type_ann
-                .is_none()
-                .then_some((decl.value.id, name.as_str()))
+            let value = match &decl.value.kind {
+                ExprKind::Unwrap(inner) => inner,
+                _ => &decl.value,
+            };
+            decl.type_ann.is_none().then_some((value.id, name.as_str()))
         }
         if let ItemKind::Function(function) = item
             && let ExprKind::Block(items) = &function.body.kind
@@ -508,12 +518,14 @@ impl<'a> Plan<'a> {
         let mut unused: HashSet<_> = imports.keys().copied().collect();
         let mut bindings = self.declare_module(program, imports)?;
         let declared = bindings.len();
+        let mut caught: Vec<_> = self.caught_imports.iter().copied().collect();
         let mut valid = true;
         for (index, item) in program.items.iter().enumerate() {
             let names = Self::binding_names(&item.kind);
             let module_scope = matches!(item.kind, ItemKind::Const(_));
             let inherited = bindings.len();
             let inherited_reads = self.reads.bindings.len();
+            let inherited_caught = caught.len();
             self.reads.enter_scope(&item.kind);
             let generic = matches!(&item.kind, ItemKind::Function(f) if !f.type_params.is_empty());
             let mut scope = None;
@@ -526,9 +538,15 @@ impl<'a> Plan<'a> {
                     }
                     return;
                 }
-                // Early-return effects need the declaration projection of the whole pipeline.
-                if matches!(expr.kind, ExprKind::Unwrap(_)) {
-                    valid = false;
+                // Native calls describe the successful foreign return, before
+                // Floe adds Result. `?` therefore preserves that same query.
+                // Local Result/Option operations still need full projection.
+                if let ExprKind::Unwrap(inner) = &expr.kind {
+                    if !matches!(inner.kind, ExprKind::Call { .. })
+                        || !call_root(inner).is_some_and(|root| caught.contains(&root))
+                    {
+                        valid = false;
+                    }
                     return;
                 }
                 if let ExprKind::Identifier(name) = &expr.kind
@@ -577,6 +595,9 @@ impl<'a> Plan<'a> {
                 if let Some(name) = name {
                     scope.push(name);
                     bindings.push(name);
+                    if caught.contains(&root) {
+                        caught.push(name);
+                    }
                 }
                 self.calls.push(Call {
                     id: expr.id,
@@ -591,6 +612,7 @@ impl<'a> Plan<'a> {
             if !module_scope {
                 bindings.truncate(inherited);
                 self.reads.bindings.truncate(inherited_reads);
+                caught.truncate(inherited_caught);
             }
             if scope.is_some() && !module_scope {
                 self.source.push_str("}\n");
@@ -875,7 +897,7 @@ impl<'a> Plan<'a> {
 fn call_root(expr: &Expr) -> Option<&str> {
     match &expr.kind {
         ExprKind::Identifier(name) => Some(name),
-        ExprKind::Call { callee, .. } => call_root(callee),
+        ExprKind::Call { callee, .. } | ExprKind::Unwrap(callee) => call_root(callee),
         ExprKind::Member { object, .. } => call_root(object),
         _ => None,
     }

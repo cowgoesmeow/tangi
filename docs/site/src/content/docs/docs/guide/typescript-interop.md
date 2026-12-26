@@ -101,6 +101,39 @@ export fn accepts(value: string): boolean { validCount(value) }
 
 Here `safeParse` reports invalid input as data, so the adapter can return a boolean without throwing.
 
+### Returning validation failures as Result
+
+Use ordinary (untrusted) imports for throwing validators. Both schema construction
+and validation then return `Result`; `?` propagates a failure without throwing:
+
+```floe
+import { z } from "zod"
+
+typealias User = { name: string, age: number }
+
+export fn validateUser(name: string, age: number): Result<User, Error> {
+    const schema = z.object({ name: z.string()?, age: z.number()?.min(0)? })?
+
+    schema.parse({ name: name, age: age })
+}
+```
+
+The successful schema keeps its inferred methods and field types after `?`.
+Validation exceptions become `Err(Error)`; existing `Error` objects retain their
+identity. Argument evaluation happens before the catch: a throwing argument
+expression is not a validation failure.
+
+The same workflow works with ArkType's `type(...)?.assert(...)` (bind the
+unwrapped schema locally) and Valibot's untrusted `parse(schema, input)`.
+Valibot builders can be imported `trusted` separately, leaving only `parse`
+caught. `safeParse` returns the library's own success/failure data, not Floe
+`Result`; do not treat it as `Ok`/`Err`. Use the throwing validation entry point
+with an untrusted import when you want Floe's `match` and `?` workflow.
+
+Run the real-package regression with
+`FLOE=/absolute/path/to/floe bun experiments/tsrs-interop/fixtures/schemas/verify.ts`
+from the checkout after the frozen interop dependency install.
+
 ## A package that is not installed is an error
 
 For direct calls checked by the native TypeScript engine:
