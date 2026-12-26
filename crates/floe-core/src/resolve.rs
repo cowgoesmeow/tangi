@@ -518,6 +518,30 @@ pub struct ImportTypeScope {
     pub foreign_type_names: Vec<String>,
 }
 
+/// An imported callable carries its contract, never its implementation tree.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ImportedFunction {
+    pub exported: bool,
+    pub async_fn: bool,
+    pub name: String,
+    pub type_params: Vec<crate::parser::ast::TypeParam>,
+    pub params: Vec<crate::parser::ast::Param>,
+    pub return_type: Option<TypeExpr>,
+}
+
+impl From<&FunctionDecl> for ImportedFunction {
+    fn from(decl: &FunctionDecl) -> Self {
+        Self {
+            exported: decl.exported,
+            async_fn: decl.async_fn,
+            name: decl.name.clone(),
+            type_params: decl.type_params.clone(),
+            params: decl.params.clone(),
+            return_type: decl.return_type.clone(),
+        }
+    }
+}
+
 /// Symbols exported from a resolved module.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ResolvedImports {
@@ -531,8 +555,8 @@ pub struct ResolvedImports {
     /// Exported record binding -> exported runtime factory in this module.
     #[serde(default)]
     pub record_factories: HashMap<String, String>,
-    /// Exported function declarations: name -> FunctionDecl
-    pub function_decls: Vec<FunctionDecl>,
+    /// Exported callable contracts, without implementation bodies.
+    pub function_decls: Vec<ImportedFunction>,
     #[serde(default)]
     pub value_type_scopes: HashMap<String, PathBuf>,
     #[serde(default)]
@@ -598,6 +622,9 @@ pub fn resolve_imports(
 /// against the current import graph, configuration and editor overlays.
 pub type ResolveCache = HashMap<PathBuf, (u64, std::sync::Arc<Program>)>;
 
+/// Every importing module's source-to-target mapping, including transitive edges.
+pub(crate) type ResolutionEdges = HashMap<PathBuf, Vec<runtime::Edge>>;
+
 /// Source fingerprints actually read by the latest dependency resolution.
 /// Missing candidates and invalid syntax cannot form a reusable disk entry.
 pub fn dependency_hashes(
@@ -637,14 +664,16 @@ pub fn resolve_imports_checked<'a>(
     HashSet<PathBuf>,
     Vec<crate::diagnostic::Diagnostic>,
 ) {
-    resolve_imports_inner_with_cache(
+    let (resolved, dependencies, diagnostics, _) = resolve_imports_inner_with_cache(
         file_path,
         program,
         tsconfig_paths,
         Some(cache),
         overlay,
         None,
-    )
+        false,
+    );
+    (resolved, dependencies, diagnostics)
 }
 
 pub fn resolve_imports_with_paths(
@@ -652,8 +681,8 @@ pub fn resolve_imports_with_paths(
     program: &Program,
     tsconfig_paths: &TsconfigPaths,
 ) -> (HashMap<String, ResolvedImports>, HashSet<PathBuf>) {
-    let (resolved, dependencies, _) =
-        resolve_imports_inner_with_cache(file_path, program, tsconfig_paths, None, |_| None, None);
+    let (resolved, dependencies, _, _) =
+        resolve_imports_inner_with_cache(file_path, program, tsconfig_paths, None, |_| None, None, false);
     (resolved, dependencies)
 }
 
@@ -667,15 +696,18 @@ pub(crate) fn resolve_imports_inner_with_cache<'a>(
         &crate::environment::Config,
         &crate::environment::Environment,
     )>,
+    capture_edges: bool,
 ) -> (
     HashMap<String, ResolvedImports>,
     HashSet<PathBuf>,
     Vec<crate::diagnostic::Diagnostic>,
+    ResolutionEdges,
 ) {
     let root = dependency_path(file_path);
     let mut graph = ImportGraph {
         conditions: target.map_or_else(Vec::new, |(_, env)| env.effective_conditions()),
         runtime_enabled: target.is_some(),
+        capture_edges,
         ..Default::default()
     };
     graph.active.insert(root.clone());
@@ -691,7 +723,7 @@ pub(crate) fn resolve_imports_inner_with_cache<'a>(
         runtime::check(&root, config, environment, &mut graph, &mut cache, &overlay);
     }
     graph.dependencies.remove(&root);
-    (results, graph.dependencies, graph.diagnostics)
+    (results, graph.dependencies, graph.diagnostics, graph.edges)
 }
 
 /// Normalize unsaved paths too, so nested `../` imports match overlay keys.
@@ -744,8 +776,9 @@ struct ImportGraph {
     active: HashSet<PathBuf>,
     dependencies: HashSet<PathBuf>,
     diagnostics: Vec<crate::diagnostic::Diagnostic>,
-    edges: HashMap<PathBuf, Vec<runtime::Edge>>,
+    edges: ResolutionEdges,
     runtime_enabled: bool,
+    capture_edges: bool,
     // A diamond must not consume two revisions of the same dependency.
     // Cross-analysis cache entries are still validated on the first read.
     syntax: HashMap<PathBuf, std::sync::Arc<Program>>,
@@ -810,7 +843,7 @@ fn resolve_import_path<'a>(
     span: crate::lexer::span::Span,
 ) -> Option<PathBuf> {
     let base_dir = importer.parent().unwrap_or(Path::new("."));
-    if graph.runtime_enabled {
+    if graph.runtime_enabled || graph.capture_edges {
         graph
             .edges
             .entry(importer.to_owned())
@@ -1296,7 +1329,7 @@ fn resolve_from_source<'a>(
                 }
             }
             ItemKind::Function(decl) if decl.exported => {
-                imports.function_decls.push(decl.clone());
+                imports.function_decls.push(ImportedFunction::from(decl));
             }
             ItemKind::TraitDecl(decl) if decl.exported => {
                 imports.trait_decls.push(decl.clone());

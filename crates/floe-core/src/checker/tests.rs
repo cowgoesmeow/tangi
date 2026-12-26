@@ -329,7 +329,7 @@ fn check_imported_identity(source: &str) -> Vec<Diagnostic> {
     let mut resolved = ResolvedImports::default();
     for item in imported.items {
         if let ItemKind::Function(func) = item.kind {
-            resolved.function_decls.push(func);
+            resolved.function_decls.push((&func).into());
         }
     }
     let program = Parser::new(source)

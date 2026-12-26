@@ -401,7 +401,7 @@ mod tests {
         for item in parse(dep).items {
             match item.kind {
                 ItemKind::TypeDecl(decl) => imports.type_decls.push(decl),
-                ItemKind::Function(decl) => imports.function_decls.push(decl),
+                ItemKind::Function(decl) => imports.function_decls.push((&decl).into()),
                 _ => {}
             }
         }
