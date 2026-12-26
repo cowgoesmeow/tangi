@@ -20,7 +20,7 @@ mod recursive_alias_tests {
                 nested = format!("Branch<{nested}>");
             }
             let ast = program(&format!(
-                "typealias Branch<T> = {{ {fields} }}\nlet identity(value: {nested}) -> {nested} = {{ value }}\nlet bad: number = \"wrong\""
+                "typealias Branch<T> = {{ {fields} }}\nfn identity(value: {nested}): {nested} {{ value }}\nconst bad: number = \"wrong\""
             ));
             let diagnostics = Checker::new().check(&ast);
             assert!(
@@ -37,7 +37,7 @@ mod recursive_alias_tests {
             );
         }
         let ast = program(
-            "typealias Pair<T> = { left: T, right: T }\nlet identity(value: Pair<Pair<Pair<number>>>) -> Pair<Pair<Pair<number>>> = { value }\nlet bad: Pair<number> = { left: \"wrong\", right: 1 }",
+            "typealias Pair<T> = { left: T, right: T }\nfn identity(value: Pair<Pair<Pair<number>>>): Pair<Pair<Pair<number>>> { value }\nconst bad: Pair<number> = { left: \"wrong\", right: 1 }",
         );
         let diagnostics = Checker::new().check(&ast);
         assert!(
@@ -57,7 +57,7 @@ mod recursive_alias_tests {
     #[test]
     fn generic_record_parameters_are_scoped_and_instantiated() {
         let ast = program(
-            "typealias Box<T> = { value: T }\nlet good: Box<string> = { value: \"ok\" }\nlet bad: Box<number> = { value: \"wrong\" }\nlet leaked: T = 1",
+            "typealias Box<T> = { value: T }\nconst good: Box<string> = { value: \"ok\" }\nconst bad: Box<number> = { value: \"wrong\" }\nconst leaked: T = 1",
         );
         let diagnostics = Checker::new().check(&ast);
         assert!(
@@ -82,8 +82,8 @@ mod recursive_alias_tests {
     fn recursive_generic_fields_preserve_the_outer_payload_type() {
         let ast = program(
             "type Node<T> = { value: T, children: Array<Node<T>> }\n\
-             export let read(node: Node<string>) -> string = { node.value }\n\
-             export let wrong(node: Node<number>) -> string = { node.value }",
+             export fn read(node: Node<string>): string { node.value }\n\
+             export fn wrong(node: Node<number>): string { node.value }",
         );
         let diagnostics = Checker::new().check(&ast);
         let errors: Vec<_> = diagnostics
@@ -101,9 +101,9 @@ mod recursive_alias_tests {
     #[test]
     fn recursive_aliases_are_rejected_before_identity_inference() {
         for source in [
-            "typealias Tree = Array<Tree>\nlet identity(x: Tree) -> Tree = { x }",
-            "typealias A = Array<B>\ntypealias B = A\nlet identity(x: A) -> A = { x }",
-            "typealias Grow<T> = Array<Grow<Array<T>>>\nlet identity(x: Grow<number>) -> Grow<number> = { x }",
+            "typealias Tree = Array<Tree>\nfn identity(x: Tree): Tree { x }",
+            "typealias A = Array<B>\ntypealias B = A\nfn identity(x: A): A { x }",
+            "typealias Grow<T> = Array<Grow<Array<T>>>\nfn identity(x: Grow<number>): Grow<number> { x }",
             "typealias Callback = (Callback) -> number",
             "typealias Tree = { children: Array<Tree> }",
         ] {
@@ -141,7 +141,7 @@ mod recursive_alias_tests {
             panic!("type declaration");
         };
         let ast = program(
-            "import { Tree as Forest } from \"./tree\"\nlet identity(x: Forest) -> Forest = { x }",
+            "import { Tree as Forest } from \"./tree\"\nfn identity(x: Forest): Forest { x }",
         );
         let mut resolved = ResolvedImports::default();
         resolved.type_decls.push(decl.clone());

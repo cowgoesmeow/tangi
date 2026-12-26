@@ -2,15 +2,15 @@ import { Product, ProductId, CartItem, SortOrder, PriceRange, Discountable } fro
 
 // ── Product helpers ─────────────────────────────────────
 export for Product {
-    let savings(self) -> number = {
+    fn savings(self): number {
         self.price - (self |> effectivePrice)
     }
 
-    let inStock(self) -> boolean = {
+    fn inStock(self): boolean {
         self.stock > 0
     }
 
-    let stockLabel(self) -> string = {
+    fn stockLabel(self): string {
         if self.stock == 0 {
             "Out of stock"
         } else if self.stock < 5 {
@@ -22,8 +22,8 @@ export for Product {
         }
     }
 
-    let ratingStars(self) -> string = {
-        let full = Math.floor(self.rating)
+    fn ratingStars(self): string {
+        const full = Math.floor(self.rating)
 
         "*" |> String.repeat(full)
     }
@@ -32,12 +32,12 @@ export for Product {
 // ── Cart operations ─────────────────────────────────────
 
 export for Array<CartItem> {
-    let addItem(self, product: Product, qty: number = 1) -> Array<CartItem> = {
-        let existing = self |> Array.findIndex((item) -> item.product.id == product.id)
+    fn addItem(self, product: Product, qty: number = 1): Array<CartItem> {
+        const existing = self |> Array.findIndex((item) => item.product.id == product.id)
 
         existing |> match {
             None -> self |> Array.append(CartItem { product, quantity: qty }),
-            Some(_) -> self |> Array.map((item) -> if item.product.id == product.id {
+            Some(_) -> self |> Array.map((item) => if item.product.id == product.id {
                     CartItem { quantity: item.quantity + qty, ..item }
                 } else {
                     item
@@ -45,15 +45,15 @@ export for Array<CartItem> {
         }
     }
 
-    let removeItem(self, productId: ProductId) -> Array<CartItem> = {
-        self |> Array.filter((item) -> item.product.id != productId)
+    fn removeItem(self, productId: ProductId): Array<CartItem> {
+        self |> Array.filter((item) => item.product.id != productId)
     }
 
-    let updateQuantity(self, productId: ProductId, qty: number) -> Array<CartItem> = {
+    fn updateQuantity(self, productId: ProductId, qty: number): Array<CartItem> {
         if qty == 0 {
             self |> removeItem(productId)
         } else {
-            self |> Array.map((item) -> if item.product.id == productId {
+            self |> Array.map((item) => if item.product.id == productId {
                     CartItem { quantity: qty, ..item }
                 } else {
                     item
@@ -61,34 +61,34 @@ export for Array<CartItem> {
         }
     }
 
-    let totals(self) -> (number, number, number) = {
-        let subtotal = self
+    fn totals(self): (number, number, number) {
+        const subtotal = self
             |> Array.reduce(
-            (acc: number, item: CartItem) -> acc + item.product.price * item.quantity,
+            (acc: number, item: CartItem) => acc + item.product.price * item.quantity,
             0,
         )
 
-        let discounted = self
+        const discounted = self
             |> Array.reduce(
-            (acc: number, item: CartItem) -> acc + (item.product |> effectivePrice) * item.quantity,
+            (acc: number, item: CartItem) => acc + (item.product |> effectivePrice) * item.quantity,
             0,
         )
 
         (subtotal, subtotal - discounted, discounted)
     }
 
-    let itemCount(self) -> number = {
-        self |> Array.reduce((acc, item) -> acc + item.quantity, 0)
+    fn itemCount(self): number {
+        self |> Array.reduce((acc, item) => acc + item.quantity, 0)
     }
 
-    let isEmpty(self) -> boolean = {
+    fn isEmpty(self): boolean {
         self |> Array.isEmpty
     }
 }
 
 // ── Sorting with partial application ───────────────────
 
-let compareBy(order: SortOrder, a: Product, b: Product) -> number = {
+fn compareBy(order: SortOrder, a: Product, b: Product): number {
     order |> match {
         PriceLow -> (a |> effectivePrice) - (b |> effectivePrice),
         PriceHigh -> (b |> effectivePrice) - (a |> effectivePrice),
@@ -97,14 +97,14 @@ let compareBy(order: SortOrder, a: Product, b: Product) -> number = {
     }
 }
 
-export let sortProducts(products: Array<Product>, order: SortOrder) -> Array<Product> = {
-    products |> Array.sortWith((a, b) -> compareBy(order, a, b))
+export fn sortProducts(products: Array<Product>, order: SortOrder): Array<Product> {
+    products |> Array.sortWith((a, b) => compareBy(order, a, b))
 }
 
 // ── Price filtering with range matching ────────────────
 
-export let matchesPrice(product: Product, range: PriceRange) -> boolean = {
-    let price = product |> effectivePrice
+export fn matchesPrice(product: Product, range: PriceRange): boolean {
+    const price = product |> effectivePrice
 
     price |> match {
         _ when range == Any -> true,
@@ -120,7 +120,7 @@ export let matchesPrice(product: Product, range: PriceRange) -> boolean = {
 
 // ── Formatting ─────────────────────────────────────────
 
-export let formatPrice(amount: number) -> string = {
+export fn formatPrice(amount: number): string {
     `$${amount |> Number.toFixed(2)}`
 }
 

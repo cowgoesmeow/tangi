@@ -12,7 +12,7 @@ ln -s "$root/node_modules" node_modules
 for app in store todo-app hono-api stream-chat; do
   mkdir -p "examples/$app/src"
   echo '{"compilerOptions":{"strict":true,"types":[],"skipLibCheck":true}}' > "examples/$app/tsconfig.json"
-  echo 'export let value() -> number = { 1 }' > "examples/$app/src/main.fl"
+  echo 'export fn value(): number { 1 }' > "examples/$app/src/main.fl"
 done
 
 expect_failure() {
@@ -55,10 +55,10 @@ TS
 cat > examples/store/src/chat.fl <<'FLOE'
 import { Feed, readNext } from "./sdk"
 type Delta = { text: string }
-let message(error: Error) -> string = { error.message }
-let text(delta: Delta) -> string = { delta.text }
-export async let advance(feed: Feed<Delta>) -> Result<string, string> = {
-    let delta = readNext(feed) |> Promise.await |> Result.mapErr(message)?
+fn message(error: Error): string { error.message }
+fn text(delta: Delta): string { delta.text }
+export async fn advance(feed: Feed<Delta>): Result<string, string> {
+    const delta = readNext(feed) |> Promise.await |> Result.mapErr(message)?
     Ok(text(delta))
 }
 FLOE
@@ -67,13 +67,13 @@ rm examples/store/src/{sdk.ts,chat.fl}
 
 # A config cannot turn off checking for the generated bodies.
 echo '{"compilerOptions":{"types":[],"skipLibCheck":true,"noUnusedParameters":true,"noCheck":true},"exclude":[".floe"]}' > examples/store/tsconfig.json
-echo 'export let value(unused: number) -> number = { 1 }' > examples/store/src/main.fl
+echo 'export fn value(unused: number): number { 1 }' > examples/store/src/main.fl
 expect_failure 'TS6133'
 
 # A compiler error or configuration error cannot be interpreted as clean TS.
-echo 'export let wrong() -> boolean = { 1 == "hello" }' > examples/store/src/main.fl
+echo 'export fn wrong(): boolean { 1 == "hello" }' > examples/store/src/main.fl
 expect_failure 'E008'
-echo 'export let value() -> number = { 1 }' > examples/store/src/main.fl
+echo 'export fn value(): number { 1 }' > examples/store/src/main.fl
 echo '{"compilerOptions":{"badOption":true}}' > examples/store/tsconfig.json
 expect_failure "could not parse the project's tsconfig"
 rm examples/store/src/main.fl

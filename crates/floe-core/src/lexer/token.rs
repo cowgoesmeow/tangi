@@ -36,10 +36,11 @@ pub enum TokenKind {
     Identifier(String),
 
     // Floe keywords
-    /// `let` — universal binding keyword (values and functions)
+    /// `const` — immutable value binding.
+    Const,
+    /// `let` — mutable local binding.
     Let,
-    /// `fn` — retained only for methods inside `for { ... }` blocks.
-    /// Top-level function declarations use `let` + arrow syntax.
+    /// `fn` — named function declaration.
     Fn,
     Export,
     Import,
@@ -95,7 +96,7 @@ pub enum TokenKind {
     ThinArrow,
     /// `<-` — use binding arrow
     LeftArrow,
-    /// `=>` — fat arrow (banned, kept for error reporting)
+    /// `=>` — anonymous function arrow
     FatArrow,
     /// `|` — vertical bar (union types)
     VerticalBar,
@@ -245,7 +246,8 @@ impl TokenKind {
 
             // Floe keywords. Floe needs each of these in its own position,
             // so none of them names a value.
-            Self::Let
+            Self::Const
+            | Self::Let
             | Self::Fn
             | Self::Export
             | Self::Import
@@ -320,7 +322,6 @@ pub enum TemplatePart {
 /// Banned keywords that produce immediate compile errors with helpful messages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BannedKeyword {
-    Const,
     Class,
     Throw,
     Null,
@@ -338,7 +339,6 @@ impl BannedKeyword {
     /// and what to use instead.
     pub fn help_message(&self) -> &'static str {
         match self {
-            Self::Const => "Use `let` — the single binding keyword",
             Self::Class => "Use functions and types instead of classes",
             Self::Throw => "Return a `Result<T, E>` instead of throwing",
             Self::Null => "Use `Option<T>` with `Some`/`None` instead of null",
@@ -357,7 +357,6 @@ impl BannedKeyword {
     /// Returns the keyword as it would appear in source code.
     pub fn as_str(&self) -> &'static str {
         match self {
-            Self::Const => "const",
             Self::Class => "class",
             Self::Throw => "throw",
             Self::Null => "null",
@@ -376,6 +375,7 @@ impl BannedKeyword {
 pub fn lookup_keyword(word: &str) -> Option<TokenKind> {
     match word {
         // Floe keywords
+        "const" => Some(TokenKind::Const),
         "let" => Some(TokenKind::Let),
         "fn" => Some(TokenKind::Fn),
         "export" => Some(TokenKind::Export),
@@ -412,7 +412,6 @@ pub fn lookup_keyword(word: &str) -> Option<TokenKind> {
         "unreachable" => Some(TokenKind::Unreachable),
 
         // Banned keywords
-        "const" => Some(TokenKind::Banned(BannedKeyword::Const)),
         "class" => Some(TokenKind::Banned(BannedKeyword::Class)),
         "throw" => Some(TokenKind::Banned(BannedKeyword::Throw)),
         "null" => Some(TokenKind::Banned(BannedKeyword::Null)),
@@ -434,6 +433,7 @@ mod tests {
 
     #[test]
     fn lookup_floe_keywords() {
+        assert_eq!(lookup_keyword("const"), Some(TokenKind::Const));
         assert_eq!(lookup_keyword("let"), Some(TokenKind::Let));
         assert_eq!(lookup_keyword("fn"), Some(TokenKind::Fn));
         assert_eq!(lookup_keyword("match"), Some(TokenKind::Match));
@@ -455,10 +455,6 @@ mod tests {
 
     #[test]
     fn lookup_banned_keywords() {
-        assert_eq!(
-            lookup_keyword("const"),
-            Some(TokenKind::Banned(BannedKeyword::Const))
-        );
         assert_eq!(
             lookup_keyword("class"),
             Some(TokenKind::Banned(BannedKeyword::Class))
@@ -527,7 +523,6 @@ mod tests {
     #[test]
     fn every_banned_keyword_names_a_property_only() {
         for keyword in [
-            BannedKeyword::Const,
             BannedKeyword::Class,
             BannedKeyword::Throw,
             BannedKeyword::Null,
@@ -553,6 +548,7 @@ mod tests {
     #[test]
     fn floe_keyword_names_a_property_but_binds_nothing() {
         for word in [
+            TokenKind::Const,
             TokenKind::Let,
             TokenKind::Fn,
             TokenKind::Match,
@@ -657,7 +653,6 @@ mod tests {
 
     #[test]
     fn banned_keyword_help_messages() {
-        assert!(BannedKeyword::Const.help_message().contains("let"));
         assert!(BannedKeyword::Throw.help_message().contains("Result"));
         assert!(BannedKeyword::Null.help_message().contains("Option"));
         assert!(BannedKeyword::Enum.help_message().contains("type"));

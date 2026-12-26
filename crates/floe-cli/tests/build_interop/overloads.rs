@@ -10,7 +10,7 @@ fn imported_union_overloads_keep_producer_dispatch_for_calls_and_pipes() {
         r#"
 export type Left = Ready(number) | Waiting
 for Left {
-    export let describe(self) -> number = { match self { Ready(n) -> n + 10, Waiting -> 0 } }
+    export fn describe(self): number { match self { Ready(n) -> n + 10, Waiting -> 0 } }
 }
 "#,
     )
@@ -18,7 +18,7 @@ for Left {
     fs::write(root.join("right.fl"), r#"
 export type Right = Text(string) | Empty
 for Right {
-    export let describe(self) -> string = { match self { Text(s) -> `right:${s}`, Empty -> "empty" } }
+    export fn describe(self): string { match self { Text(s) -> `right:${s}`, Empty -> "empty" } }
 }
 "#).unwrap();
     fs::write(
@@ -26,14 +26,14 @@ for Right {
         r#"
 import { Left } from "./left"
 import { Right } from "./right"
-export let directLeft() -> number = { describe(Ready(1)) }
-export let directRight() -> string = { describe(Text("x")) }
-export let pipeLeft() -> number = { Ready(2) |> describe }
-export let pipeRight() -> string = { Text("y") |> describe }
-export let stageLeft() -> number = { Ready(3) |> describe() }
-export let stageRight() -> string = { Text("z") |> describe() }
-export let qualifiedLeft() -> number = { Ready(4) |> Left.describe }
-export let qualifiedRight() -> string = { Text("q") |> Right.describe() }
+export fn directLeft(): number { describe(Ready(1)) }
+export fn directRight(): string { describe(Text("x")) }
+export fn pipeLeft(): number { Ready(2) |> describe }
+export fn pipeRight(): string { Text("y") |> describe }
+export fn stageLeft(): number { Ready(3) |> describe() }
+export fn stageRight(): string { Text("z") |> describe() }
+export fn qualifiedLeft(): number { Ready(4) |> Left.describe }
+export fn qualifiedRight(): string { Text("q") |> Right.describe() }
 "#,
     )
     .unwrap();
@@ -42,8 +42,8 @@ export let qualifiedRight() -> string = { Text("q") |> Right.describe() }
         r#"
 import { Left, for Left } from "./left"
 import { Right, for Right } from "./right"
-export let overlapLeft() -> number = { Ready(5) |> Left.describe }
-export let overlapRight() -> string = { describe(Text("overlap")) }
+export fn overlapLeft(): number { Ready(5) |> Left.describe }
+export fn overlapRight(): string { describe(Text("overlap")) }
 "#,
     )
     .unwrap();

@@ -306,10 +306,10 @@ mod tests {
         let module = analyse_module(
             r#"
 import { read as load } from "io"
-let copy = load
-let first = load(1)
-let second = copy(2)
-let useLocal(load: (number) -> number) -> number = { load(3) }
+const copy = load
+const first = load(1)
+const second = copy(2)
+fn useLocal(load: (number) -> number): number { load(3) }
 "#,
             Default::default(),
         );
@@ -332,8 +332,8 @@ let useLocal(load: (number) -> number) -> number = { load(3) }
     fn named_call_retains_source_slots_and_default_scope() {
         let module = analyse_module(
             r#"
-let choose(a: number, b: number = a, c: string = "") -> number = { a + b }
-export let x = choose(c: "last", a: 2)
+fn choose(a: number, b: number = a, c: string = ""): number { a + b }
+export const x = choose(c: "last", a: 2)
 "#,
             Default::default(),
         );
@@ -360,7 +360,7 @@ export let x = choose(c: "last", a: 2)
     #[test]
     fn recovery_retains_other_bindings_without_publishing_a_partial_module() {
         let module = analyse_module(
-            "export let n = 1\nexport let broken = missing(2)",
+            "export const n = 1\nexport const broken = missing(2)",
             Default::default(),
         );
         assert_eq!(module.name_types["n"], "number");

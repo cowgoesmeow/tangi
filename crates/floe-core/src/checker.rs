@@ -140,7 +140,7 @@ pub(crate) fn body_has_promise_await<T>(expr: &Expr<T>) -> bool {
             | ExprKind::Value(operand) => walk(operand),
             ExprKind::Block(items) | ExprKind::Collect(items) => items.iter().any(|item| {
                 match &item.kind {
-                    ItemKind::Expr(e) => walk(e),
+                    ItemKind::Expr(e) | ItemKind::Assign { value: e, .. } => walk(e),
                     ItemKind::Const(c) => walk(&c.value),
                     // don't descend into nested functions
                     _ => false,
@@ -183,6 +183,7 @@ use environment::{TypeEnv, TypeInfo};
 /// Bundled together so they can be saved/restored as a unit via `with_context`.
 #[derive(Clone, Default)]
 pub(crate) struct CheckContext {
+    pub inside_lambda: bool,
     /// The return type of the current function (for ? validation).
     pub current_return_type: Option<Type>,
     /// Whether we are currently inside a `collect` block.
@@ -212,6 +213,8 @@ pub(crate) struct CheckContext {
 /// Tracks used/defined/imported names for unused detection.
 #[derive(Default)]
 pub(crate) struct UnusedTracker {
+    /// Keyed by declaration, so nested bindings with the same spelling stay independent.
+    pub mutable: HashMap<Span, bool>,
     /// Variables/functions referenced.
     pub used_names: HashSet<String>,
     /// Defined variables with spans (for unused warnings).
@@ -1209,6 +1212,13 @@ impl Checker {
 
         // Check for unused variables
         for (name, span) in &self.unused.defined_names {
+            if self.unused.mutable.get(span) == Some(&false) {
+                self.problems.push(
+                    Diagnostic::warning(format!("`{name}` is never reassigned"), *span)
+                        .with_help("use `const` instead of `let`")
+                        .with_error_code(ErrorCode::UnnecessaryMutability),
+                );
+            }
             if !name.starts_with('_') && !self.unused.used_names.contains(name) {
                 self.problems.push(
                     Diagnostic::warning(format!("unused variable `{name}`"), *span)

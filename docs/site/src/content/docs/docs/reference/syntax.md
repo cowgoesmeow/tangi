@@ -12,45 +12,63 @@ title: Syntax Reference
 
 ## Declarations
 
+Upgrading an existing project? Preview changes with `floe check . --fix --dry-run`, then run `floe check . --fix`. The compiler rewrites old function declarations and lambda arrows, and checks the updated modules together before writing. Review local `let` bindings: use `const` unless you reassign the name.
+
 ### Const
 
 ```floe
-let x = 42
-let name: string = "hello"
-export let PI = 3.14159
+const x = 42
+const name: string = "hello"
+export const PI = 3.14159
 
 // Destructuring
-let (a, b) = pair             // tuple
-let { name, age } = user      // record
-// (array destructuring not allowed in `let`; use `Array.get` or a match pattern)
+const (a, b) = pair             // tuple
+const { name, age } = user      // record
+// (array destructuring not allowed in `const`; use `Array.get` or a match pattern)
 ```
+
+### Mutable Locals
+
+`let` is allowed only inside function bodies. Reassignment is a standalone statement,
+not an expression; only a mutable local name may appear on its left side.
+
+```floe
+fn nextCount(): number {
+  let count = 0
+  count = count + 1
+
+  count
+}
+```
+
+Function values follow the same rule; see [functions and bindings](/docs/guide/functions/#mutable-locals-and-function-values).
 
 ### Function
 
 ```floe
-let name(param: Type) -> ReturnType = {
+fn name(param: Type): ReturnType {
   body
 }
 
 // Generic function — type parameters after the name
-let name<T>(param: T) -> T = {
+fn name<T>(param: T): T {
   body
 }
 
-let name<A, B>(a: A, b: B) -> (A, B) = {
+fn name<A, B>(a: A, b: B): (A, B) {
   body
 }
 
-export let name(param: Type) -> ReturnType = {
+export fn name(param: Type): ReturnType {
   body
 }
 
-let name() -> Promise<T> = {
+fn name(): Promise<T> {
   expr |> Promise.await
 }
 
-// async let sugar — `async let f() -> T = ...` means `let f() -> Promise<T> = ...`
-async let name() -> T = {
+// async fn sugar — `async fn f(): T { ... }` means `fn f(): Promise<T> { ... }`
+async fn name(): T {
   expr |> await
 }
 ```
@@ -61,9 +79,9 @@ results also inform later callbacks in source order:
 
 ```floe
 type User = { name: string }
-let apply<T, U>(value: T, callback: (T) -> U) -> U = { callback(value) }
-let users = [User { name: "Ada" }]
-let names = apply(users, (items) -> Array.map(items, (user) -> user.name))
+fn apply<T, U>(value: T, callback: (T) -> U): U { callback(value) }
+const users = [User { name: "Ada" }]
+const names = apply(users, (items) => Array.map(items, (user) => user.name))
 // names: Array<string>; neither callback needs a parameter annotation
 ```
 
@@ -127,13 +145,13 @@ result(b)
 
 ```floe
 for Type {
-  let method(self) -> ReturnType = {
+  fn method(self): ReturnType {
     body
   }
 }
 
 for Array<User> {
-  let adults(self) -> Array<User> = {
+  fn adults(self): Array<User> {
     self |> Array.filter(.age >= 18)
   }
 }
@@ -143,20 +161,20 @@ for Array<User> {
 
 ```floe
 trait Display {
-  let display(self) -> string
+  fn display(self): string
 }
 
 // Trait with default implementation
 trait Eq {
-  let eq(self, other: Self) -> boolean
-  let neq(self, other: Self) -> boolean = {
+  fn eq(self, other: Self): boolean
+  fn neq(self, other: Self): boolean {
     !(self |> eq(other))
   }
 }
 
 // Implement a trait
 impl Display for User {
-  let display(self) -> string = {
+  fn display(self): string {
     `${self.name} (${self.age})`
   }
 }
@@ -182,11 +200,11 @@ test "addition works" {
 3.141_592       // float with separators
 0xFF_FF         // hex with separators
 "hello"         // string
-let msg = `hello ${name}` // template literal
-let tagged = tag`a ${x} b`   // tagged template literal — `tag` receives the strings and interpolated values
-let ok = true            // boolean
-let no = false           // boolean
-let arr = [1, 2, 3]      // array
+const msg = `hello ${name}` // template literal
+const tagged = tag`a ${x} b`   // tagged template literal — `tag` receives the strings and interpolated values
+const ok = true            // boolean
+const no = false           // boolean
+const arr = [1, 2, 3]      // array
 ```
 
 Underscores in number literals are purely visual — they are stripped during compilation. They can appear between any two digits but not at the start, end, or adjacent to a decimal point.
@@ -261,8 +279,8 @@ Call rules:
 
 ```floe
 collect {
-    let name = validateName(input.name)?
-    let email = validateEmail(input.email)?
+    const name = validateName(input.name)?
+    const email = validateEmail(input.email)?
     ValidForm(name, email)
 }
 // Returns Result<T, Array<E>> — accumulates all errors from ?
@@ -300,7 +318,7 @@ word may also name a **value**.
 |---|---|---|
 | Binding | `type`, `opaque`, `trusted`, `collect`, `parse`, `mock`, `todo`, `unreachable`, `clear`, `unchanged` | Yes |
 | Property only | `for`, `const`, `class`, `throw`, `null`, `undefined`, `any`, `as`, `enum`, `void`, `function`, `return` | No: JavaScript reserves it |
-| Keyword | `let`, `fn`, `if`, `else`, `match`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Floe reserves it |
+| Keyword | `const`, `let`, `fn`, `if`, `else`, `match`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Floe reserves it |
 
 `true` and `false` are the one exception. Floe reads them as literals, not as
 words, so `{ true: 1 }` is legal JavaScript and is not legal Floe.
@@ -328,7 +346,7 @@ type Message = {
     body: string,
 }
 
-let make(type: string, body: string) -> Message = {
+fn make(type: string, body: string): Message {
     Message(type: type, body: body)
 }
 
@@ -336,7 +354,7 @@ let make(type: string, body: string) -> Message = {
 <input type="text" />
 
 // `todo` is shadowed by the local binding
-let todo = validateTodo(text)?
+const todo = validateTodo(text)?
 saveTodo(todo)   // reads the local — not the panic placeholder
 ```
 
@@ -353,13 +371,13 @@ type Payload = {
     if: string,
 }
 
-let target(p: Payload) -> string = { p.for }
+fn target(p: Payload): string { p.for }
 
-let view(p: Payload) -> JSX.Element = { <label for="name" class="row" /> }
+fn view(p: Payload): JSX.Element { <label for="name" class="row" /> }
 
-let call() -> string = { render(for: "name", match: "exact") }
+fn call(): string { render(for: "name", match: "exact") }
 
-let targets(rows: Array<Payload>) -> Array<string> = { rows |> map(.for) }
+fn targets(rows: Array<Payload>): Array<string> { rows |> map(.for) }
 ```
 
 #### Words that cannot name a value
@@ -371,9 +389,9 @@ either, because Floe needs it in its own position. Both report one error that
 names the word:
 
 ```floe,ignore
-let for = 1                     // `for` is a reserved word in JavaScript
-let f(for: string) -> string = { "x" }   // same, on the parameter
-let match = 1                   // `match` is a keyword in Floe
+const for = 1                     // `for` is a reserved word in JavaScript
+fn f(for: string): string { "x" }   // same, on the parameter
+const match = 1                   // `match` is a keyword in Floe
 ```
 
 Rename the value instead.
@@ -404,25 +422,25 @@ Color.Blue(hex: "#00f") // variant with data
 ### Anonymous Functions (Closures)
 
 ```floe
-(a: number, b: number) -> a + b
-(x: number) -> x * 2
-() -> doSomething()
+(a: number, b: number) => a + b
+(x: number) => x * 2
+() => doSomething()
 ```
 
 Dot shorthand for field access:
 
 ```floe
-.name           // (x) -> x.name
-.id != id       // (x) -> x.id != id
-.done == false  // (x) -> x.done == false
+.name           // (x) => x.name
+.id != id       // (x) => x.id != id
+.done == false  // (x) => x.done == false
 ```
 
 ### Function Types
 
 ```floe
-() -> ()                    // takes nothing, returns nothing
-(string) -> number          // takes string, returns number
-(number, number) -> boolean    // takes two numbers, returns boolean
+typealias Callback = () -> ()
+typealias Measure = (string) -> number
+typealias Compare = (number, number) -> boolean
 ```
 
 ### JSX
@@ -443,15 +461,15 @@ import { a, b, c } from "module"
 
 // npm imports are untrusted by default — auto-wrapped in Result<T, Error>
 import { parseYaml } from "yaml-lib"
-let result = parseYaml(input)   // Result<T, Error> — auto-wrapped
+const result = parseYaml(input)   // Result<T, Error> — auto-wrapped
 
 // trusted imports — safe to call directly, no wrapping
 import trusted { useState } from "react"
-let (count, setCount) = useState(0)
+const (count, setCount) = useState(0)
 
 // `type` is a contextual value binding, not a type-only import modifier
 import trusted { type } from "arktype"
-let User = type({ name: "string" })
+const User = type({ name: "string" })
 import trusted { type as arkType } from "arktype"
 // Reserved export names need a legal local alias
 import trusted { default as factory } from "some-lib"
@@ -471,14 +489,14 @@ import { Todo, Filter, for Array } from "./todo"
 
 ```floe
 // Named exports — prefix any top-level declaration
-export let greet(name: string) -> string = { "hi ${name}" }
+export fn greet(name: string): string { "hi ${name}" }
 export type User = { id: string, name: string }
-export let PI = 3.14
+export const PI = 3.14
 
 // Default export — only the bare-identifier form is allowed. Required by
 // Cloudflare Workers, Vite/Astro configs, Next.js pages, and anything else
 // that loads `default` by shape.
-let app = 42
+const app = 42
 export default app
 // → compiles to: export { app as default };
 
@@ -492,7 +510,7 @@ export { Card, CardContent } from "@heroui/react"
 export { Todo as TodoItem } from "./types"
 ```
 
-At most one `export default` per module. The referenced name must be declared in the same module (`let`, `type`, or `import`). A non-exported local is fine — the `export default` itself counts as the export.
+At most one `export default` per module. The referenced name must be declared in the same module (`const`, `fn`, `type`, or `import`). A non-exported local is fine — the `export default` itself counts as the export.
 
 ## Patterns
 

@@ -861,7 +861,9 @@ impl Checker {
                 ty
             })
             .collect();
+        let was_inside = std::mem::replace(&mut self.ctx.inside_lambda, true);
         let return_type = self.check_expr(body);
+        self.ctx.inside_lambda = was_inside;
         self.env.pop_scope();
         let required_params = param_types.len();
         Type::Function {

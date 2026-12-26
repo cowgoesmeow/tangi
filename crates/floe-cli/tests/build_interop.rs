@@ -91,7 +91,7 @@ fn mixed_imports_preserve_values_and_evaluation_order() {
     let dir = mixed_project();
     let root = dir.path();
     let source = format!(
-        "{IMPORTS}export let same(a: number, b: number) -> boolean = {{\n    dequal(record(a), record(b))\n}}\n"
+        "{IMPORTS}export fn same(a: number, b: number): boolean {{\n    dequal(record(a), record(b))\n}}\n"
     );
     fs::write(root.join("main.fl"), source).expect("write Floe source");
     compile(root, "main.fl");
@@ -147,7 +147,7 @@ fn checker_distinguishes_local_number_from_package_boolean() {
     let dir = mixed_project();
     let root = dir.path();
     let source =
-        format!("{IMPORTS}export let wrong() -> boolean = {{\n    record(1) == dequal(1, 2)\n}}\n");
+        format!("{IMPORTS}export fn wrong(): boolean {{\n    record(1) == dequal(1, 2)\n}}\n");
     fs::write(root.join("main.fl"), source).expect("write Floe source");
     let output = build(root);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -188,10 +188,10 @@ fn module_request(project: &Path, file: &str, flags: &[&str]) -> Output {
 fn portable_library_retains_es_checks_on_each_bundler_host() {
     let project = fixture(&[
         ("floe.jsonc", r#"{"runtime":"es"}"#),
-        ("index.fl", "export let x = 1\n"),
+        ("index.fl", "export const x = 1\n"),
         (
             "host.fl",
-            "export let title() -> string = { document.title }\n",
+            "export fn title(): string { document.title }\n",
         ),
     ]);
     for platform in ["client", "ssr", "bun"] {
@@ -209,11 +209,11 @@ fn bundler_disambiguates_targets_without_bypassing_other_checks() {
             "floe.jsonc",
             r#"{"environments":{"web":"browser","server":"es","edge":"worker"}}"#,
         ),
-        ("shared.fl", "export let x = 1\n"),
-        ("only.web.fl", "export let x = 1\n"),
+        ("shared.fl", "export const x = 1\n"),
+        ("only.web.fl", "export const x = 1\n"),
         (
             "unsafe.fl",
-            "export let title() -> string = { document.title }\n",
+            "export fn title(): string { document.title }\n",
         ),
     ]);
     let request = |file, flags: &[&str]| module_request(project.path(), file, flags);
@@ -252,7 +252,7 @@ fn client_and_ssr_resolve_the_same_specifier_to_different_files() {
             "floe.jsonc",
             r#"{"environments":{"web":"browser","server":"es"}}"#,
         ),
-        ("shared.fl", "import \"linked\"\nexport let x = 1\n"),
+        ("shared.fl", "import \"linked\"\nexport const x = 1\n"),
         (
             "linked/package.json",
             r#"{"exports":{".":{"browser":"./browser.ts","default":"./server.ts"}}}"#,
@@ -277,7 +277,7 @@ fn client_and_ssr_resolve_the_same_specifier_to_different_files() {
 fn bundler_reports_opaque_edges_without_corrupting_module_json() {
     let project = fixture(&[
         ("floe.jsonc", r#"{"runtime":"browser"}"#),
-        ("main.fl", "import \"./bridge.ts\"\nexport let x = 1\n"),
+        ("main.fl", "import \"./bridge.ts\"\nexport const x = 1\n"),
         ("bridge.ts", "const path = './plugin.js'; import(path);"),
     ]);
     let result = module_request(project.path(), "main.fl", &["--platform", "client"]);
@@ -296,7 +296,7 @@ fn bundler_checks_against_hoisted_package_signatures() {
     fs::create_dir(&app).unwrap();
     fs::write(app.join("package.json"), "{}").unwrap();
     let request = |ty: &str| {
-        fs::write(app.join("main.fl"), format!("import trusted {{ dequal }} from \"dequal\"\nexport let same() -> {ty} = {{ dequal(1, 1) }}\n")).unwrap();
+        fs::write(app.join("main.fl"), format!("import trusted {{ dequal }} from \"dequal\"\nexport fn same(): {ty} {{ dequal(1, 1) }}\n")).unwrap();
         Command::new(env!("CARGO_BIN_EXE_floe"))
             .current_dir(&app)
             .args(["build", "--module-json", "main.fl"])
@@ -317,13 +317,13 @@ fn bundler_runtime_resolves_only_the_alias_import_not_matching_data() {
         ),
         (
             "src/math.fl",
-            "export let inc(n: number) -> number = { n + 1 }\n",
+            "export fn inc(n: number): number { n + 1 }\n",
         ),
         (
             "main.fl",
             r##"import { inc } from "#math"
-export let label() -> string = { "#math" }
-export let answer() -> number = { inc(41) }
+export fn label(): string { "#math" }
+export fn answer(): number { inc(41) }
 "##,
         ),
     ]);
@@ -353,14 +353,14 @@ export let answer() -> number = { inc(41) }
 #[test]
 fn bundler_module_tracks_transitive_edits_without_publishing() {
     let project = fixture(&[
-        ("src/leaf.fl", "export let value() -> number = { 41 }\n"),
+        ("src/leaf.fl", "export fn value(): number { 41 }\n"),
         (
             "src/math.fl",
-            "import { value } from \"./leaf\"\nexport let inc() -> number = { value() + 1 }\n",
+            "import { value } from \"./leaf\"\nexport fn inc(): number { value() + 1 }\n",
         ),
         (
             "src/main.fl",
-            "import { inc } from \"./math\"\nexport let result() -> number = { inc() }\n",
+            "import { inc } from \"./math\"\nexport fn result(): number { inc() }\n",
         ),
     ]);
     let root = project.path();
@@ -395,7 +395,7 @@ fn bundler_module_tracks_transitive_edits_without_publishing() {
     );
     fs::write(
         root.join("src/math.fl"),
-        "export let inc() -> string = { \"no\" }\n",
+        "export fn inc(): string { \"no\" }\n",
     )
     .unwrap();
     let failed = request("src/main.fl");
@@ -433,8 +433,8 @@ fn guarded_match_evaluates_its_subject_once() {
             "main.fl",
             r#"import trusted { record } from "./counter"
 type Choice = | Hit(number) | Miss(number)
-let subject() -> Choice = { Hit(record(4)) }
-export let pick() -> number = {
+fn subject(): Choice { Hit(record(4)) }
+export fn pick(): number {
     match subject() {
         Hit(n) when n < 0 -> 0,
         Hit(n) when n > 0 -> n + 1,
@@ -462,21 +462,21 @@ fn match_guards_keep_bindings_scoped_and_subject_effects_once() {
             "main.fl",
             r#"import trusted { record } from "./counter"
 type Choice = | Hit(number) | Miss(number)
-export let scoped() -> number = {
-    let n = 20
+export fn scoped(): number {
+    const n = 20
     match Hit(record(4)) {
         Hit(n) when record(n) < 0 -> 0,
         _ when record(n) > 0 -> n,
         _ -> -1,
     }
 }
-export let wildcard() -> number = {
+export fn wildcard(): number {
     match record(7) { _ -> 9 }
 }
-export let ranges() -> number = {
+export fn ranges(): number {
     match record(3) { 1..5 -> 8, _ -> 0 }
 }
-export let shadow(n: number) -> number = {
+export fn shadow(n: number): number {
     match n { n -> n + 1 }
 }
 "#,
@@ -503,8 +503,8 @@ fn match_guards_preserve_async_subject_guard_and_fallthrough() {
         (
             "main.fl",
             r#"import trusted { later } from "./counter"
-export async let pick() -> number = {
-    let n = 20
+export async fn pick(): number {
+    const n = 20
     match (later(4) |> await) {
         n when (later(n) |> await) < 0 -> 0,
         _ -> later(n) |> await,
@@ -529,19 +529,19 @@ fn same_named_variants_keep_their_payloads_across_modules() {
         (
             "left.fl",
             "export type Left = | Item(number, number) | Missing\n\
-                     export let left() -> Left = { Item(3, 5) }\n",
+                     export fn left(): Left { Item(3, 5) }\n",
         ),
         (
             "right.fl",
             "export type Right = | Item(string) | Other\n\
-                      export let right() -> Right = { Item(\"hi\") }\n",
+                      export fn right(): Right { Item(\"hi\") }\n",
         ),
         (
             "main.fl",
             "import { left } from \"./left\"\n\
                      import { right } from \"./right\"\n\
-                     export let both() = { (left(), right()) }\n\
-                     export let builtin() -> Result<number, string> = { Ok(11) }\n",
+                     export fn both() { (left(), right()) }\n\
+                     export fn builtin(): Result<number, string> { Ok(11) }\n",
         ),
     ]);
     for file in ["left.fl", "right.fl", "main.fl"] {
@@ -565,7 +565,7 @@ fn user_ok_constructor_keeps_its_union_layout() {
     let dir = fixture(&[(
         "main.fl",
         "export type Left = | Ok(number, number) | Missing\n\
-                                    export let left() -> Left = { Ok(3, 5) }\n",
+                                    export fn left(): Left { Ok(3, 5) }\n",
     )]);
     compile(dir.path(), "main.fl");
     let result = run_checked(
@@ -582,10 +582,10 @@ fn user_option_and_result_names_keep_unit_and_payload_layouts() {
         r#"
 export type Choice = | Some(number) | None | Ok | Err(string)
 export typealias ChoiceAlias = Choice
-export let some() -> ChoiceAlias = { Some(7) }
-export let none() -> Choice = { None }
-export let ok() -> Choice = { Ok }
-export let err() -> Choice = { Err("bad") }
+export fn some(): ChoiceAlias { Some(7) }
+export fn none(): Choice { None }
+export fn ok(): Choice { Ok }
+export fn err(): Choice { Err("bad") }
 "#,
     )]);
     compile(dir.path(), "main.fl");
@@ -635,15 +635,15 @@ fn untrusted_calls_convert_values_throws_and_rejections() {
             "main.fl",
             r#"import { sync, later } from "risky"
 import trusted { record } from "./counter"
-export let call(n: number) -> Result<number, Error> = { sync(record(n)) }
-export async let delay(n: number) -> Result<number, Error> = { later(record(n)) |> await }
+export fn call(n: number): Result<number, Error> { sync(record(n)) }
+export async fn delay(n: number): Result<number, Error> { later(record(n)) |> await }
 "#,
         ),
         (
             "trusted.fl",
             r#"import trusted { sync } from "risky"
 import trusted { record } from "./counter"
-export let direct(n: number) -> number = { sync(record(n)) }
+export fn direct(n: number): number { sync(record(n)) }
 "#,
         ),
     ]);
@@ -689,7 +689,7 @@ fn namespace_member_is_callable() {
         (
             "main.fl",
             "import trusted { MathBox } from \"./math\"\n\
-                     export let run(n: number) -> number = { MathBox.double(n) }\n",
+                     export fn run(n: number): number { MathBox.double(n) }\n",
         ),
     ]);
     let root = dir.path();
@@ -711,7 +711,7 @@ fn namespace_member_is_callable() {
 
 #[test]
 fn array_take_rejects_a_string_count_at_the_argument() {
-    let source = "export let take() -> Array<number> = { [1, 2, 3] |> Array.take(2) }\n";
+    let source = "export fn take(): Array<number> { [1, 2, 3] |> Array.take(2) }\n";
     let invalid = source.replace("take(2)", "take(\"two\")");
     let dir = fixture(&[("main.fl", source), ("bad.fl", &invalid)]);
     let root = dir.path();
@@ -737,7 +737,7 @@ fn recursive_alias_is_a_bounded_build_error() {
     let dir = fixture(&[(
         "main.fl",
         "typealias Tree = Array<Tree>\n\
-                                    export let identity(x: Tree) -> Tree = { x }\n",
+                                    export fn identity(x: Tree): Tree { x }\n",
     )]);
     // Bound the child so a regression cannot hang the test runner.
     let output = Command::new("node")

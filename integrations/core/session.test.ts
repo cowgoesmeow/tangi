@@ -13,23 +13,23 @@ test.skipIf(!compiler)("real module host coalesces, rereads dependencies, retrie
   const options = { compiler: resolve(compiler!) };
   try {
     await writeFile(join(root, "package.json"), '{"name":"session-fixture"}');
-    await writeFile(join(root, "dep.fl"), "export let value = 1\n");
-    await writeFile(join(root, "main.fl"), 'import { value } from "./dep"\nexport let answer = value + 1\n');
+    await writeFile(join(root, "dep.fl"), "export const value = 1\n");
+    await writeFile(join(root, "main.fl"), 'import { value } from "./dep"\nexport const answer = value + 1\n');
     const results = await Promise.all(Array.from({ length: 8 }, () => host.loadModule("main.fl", root, options)));
     expect(results.every(result => result === results[0])).toBe(true);
     expect(results[0].code).toContain("answer");
     expect(results[0].dependencies).toContain(join(root, "dep.fl"));
-    await writeFile(join(root, "dep.fl"), 'export let value = "changed"\n');
+    await writeFile(join(root, "dep.fl"), 'export const value = "changed"\n');
     const changed = await host.loadModule("dep.fl", root, options);
     expect(changed.code).toContain('"changed"');
-    await writeFile(join(root, "main.fl"), "export let =\n");
+    await writeFile(join(root, "main.fl"), "export const =\n");
     await expect(host.loadModule("main.fl", root, options)).rejects.toThrow("expected identifier");
     await expect(host.loadModule("main.fl", root, options)).rejects.toThrow(join(root, "main.fl"));
-    await writeFile(join(root, "other.fl"), "export let missing = unknown_value\n");
+    await writeFile(join(root, "other.fl"), "export const missing = unknown_value\n");
     const otherError = await host.loadModule("other.fl", root, options).catch(error => String(error));
     expect(otherError).toContain("unknown_value");
     expect(otherError).not.toContain("expected identifier");
-    await writeFile(join(root, "main.fl"), "export let recovered = 42\n");
+    await writeFile(join(root, "main.fl"), "export const recovered = 42\n");
     expect((await host.loadModule("main.fl", root, options)).code).toContain("recovered");
     host.close();
     expect((await host.loadModule("main.fl", root, options)).code).toBe((await loadModule("main.fl", root, options)).code);
@@ -45,19 +45,19 @@ test.skipIf(!compiler)("esbuild host rebuild sees imported Floe edits and recove
   let context: esbuild.BuildContext | undefined;
   try {
     await writeFile(join(root, "package.json"), '{"name":"esbuild-session-fixture"}');
-    await writeFile(join(root, "main.fl"), 'import { value } from "./dep"\nexport let answer = value\n');
-    await writeFile(join(root, "dep.fl"), "export let value = 1\n");
+    await writeFile(join(root, "main.fl"), 'import { value } from "./dep"\nexport const answer = value\n');
+    await writeFile(join(root, "dep.fl"), "export const value = 1\n");
     context = await esbuild.context({
       absWorkingDir: root, entryPoints: ["main.fl"], bundle: true, write: false,
       format: "esm", logLevel: "silent",
       plugins: [floe({ root, compiler: resolve(compiler!) })],
     });
     expect((await context.rebuild()).outputFiles![0].text).toContain("value = 1");
-    await writeFile(join(root, "dep.fl"), "export let value = 27\n");
+    await writeFile(join(root, "dep.fl"), "export const value = 27\n");
     expect((await context.rebuild()).outputFiles![0].text).toContain("value = 27");
-    await writeFile(join(root, "dep.fl"), "export let =\n");
+    await writeFile(join(root, "dep.fl"), "export const =\n");
     await expect(context.rebuild()).rejects.toThrow();
-    await writeFile(join(root, "dep.fl"), "export let value = 35\n");
+    await writeFile(join(root, "dep.fl"), "export const value = 35\n");
     expect((await context.rebuild()).outputFiles![0].text).toContain("value = 35");
   } finally {
     await context?.dispose();
@@ -73,7 +73,7 @@ test.skipIf(!compiler)("worker roots and runtime targets remain isolated across 
     for (const [index, root] of roots.entries()) {
       await writeFile(join(root, "package.json"), "{}");
       await writeFile(join(root, "floe.jsonc"), '{"environments":{"web":"browser","server":"es"}}');
-      await writeFile(join(root, "only.web.fl"), `export let rootValue = ${index + 71}\n`);
+      await writeFile(join(root, "only.web.fl"), `export const rootValue = ${index + 71}\n`);
     }
     const client = { ...options, platform: "client" as const };
     const server = { ...options, platform: "ssr" as const };

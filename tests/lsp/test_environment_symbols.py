@@ -12,7 +12,7 @@ def test_runtime_declarations_follow_file_selection(lsp, tmp_path):
     }''')
     web = (tmp_path / 'build.web.fl').as_uri()
     shared = (tmp_path / 'build.fl').as_uri()
-    source = 'export let version = buildNumber'
+    source = 'export const version = buildNumber'
     pos = source.index('buildNumber')
     assert not open_and_diagnose(lsp, web, source).errors
     labels = completion_labels(lsp.completion(web, 0, pos + 4))

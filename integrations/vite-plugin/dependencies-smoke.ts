@@ -32,14 +32,14 @@ try {
   await symlink(library, join(root, "node_modules/@fixture/library"), "dir");
   await mkdir(join(root, "src"));
   await writeFile(join(root, "floe.jsonc"), '{"runtime":"browser"}');
-  await writeFile(join(root, "src/nested.fl"), "export let title() -> string = { document.title }\n");
+  await writeFile(join(root, "src/nested.fl"), "export fn title(): string { document.title }\n");
   const source = join(root, "entry.fl");
-  const good = 'import trusted { value } from "@fixture/library"\nexport let answer() -> number = { value() }\n';
+  const good = 'import trusted { value } from "@fixture/library"\nexport fn answer(): number { value() }\n';
   await writeFile(source, good);
   let onUpdate: ((file: string) => void) | undefined;
   const observer = { name: "observe-hmr", handleHotUpdate({ file }: { file: string }) { onUpdate?.(file); } };
   const firstFailure = join(root, "broken.fl");
-  await writeFile(firstFailure, "export let broken( = {\n");
+  await writeFile(firstFailure, "export fn broken( = {\n");
   // Wait for stable saves so a fast parse failure and repair aren't collapsed
   // into a single change event by the filesystem watcher's throttle.
   server = await createServer({
@@ -82,13 +82,13 @@ try {
   await edit(declaration, () => writeFile(declaration, "export declare function value(): number;\n"));
   await transform();
   // Source failures must also recover without recreating the dev server.
-  await edit(source, () => writeFile(source, "export let answer( = {\n"));
+  await edit(source, () => writeFile(source, "export fn answer( = {\n"));
   await assert.rejects(() => server!.transformRequest("/entry.fl"), { message: /Floe compilation failed/ });
   await edit(source, () => writeFile(source, good));
   await transform();
   // Cover a module whose very first compile failed (no dependency metadata).
   await assert.rejects(() => server!.transformRequest("/broken.fl"), { message: /Floe compilation failed/ });
-  await edit(firstFailure, () => writeFile(firstFailure, "export let broken() -> number = { 7 }\n"), firstFailure);
+  await edit(firstFailure, () => writeFile(firstFailure, "export fn broken(): number { 7 }\n"), firstFailure);
   assert.ok((await server.transformRequest("/broken.fl"))?.code.includes("broken"));
   console.log("Vite dependency smoke passed: declarations, configs, locks, workspace metadata, errors, recovery, maps");
 } finally {

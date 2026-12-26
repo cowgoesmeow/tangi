@@ -154,7 +154,7 @@ mod tests {
 
     #[test]
     fn analyses_a_trivial_module_without_errors() {
-        let m = analyse_module("let _x = 42", ModuleInputs::default());
+        let m = analyse_module("const _x = 42", ModuleInputs::default());
         let errors: Vec<_> = m
             .diagnostics
             .iter()
@@ -175,8 +175,8 @@ mod tests {
     fn analyses_populate_reference_tracker() {
         let m = analyse_module(
             r#"
-let greet(n: string) -> string = { n }
-let _a = greet("a")
+fn greet(n: string): string { n }
+const _a = greet("a")
 "#,
             ModuleInputs::default(),
         );

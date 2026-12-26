@@ -8,12 +8,12 @@ type CardProps = {
     title: string,
 }
 
-let Badge() -> JSX.Element = {
+fn Badge(): JSX.Element {
     <span>New</span>
 }
 
-export let Card(props: CardProps) -> JSX.Element = {
-    let (_open, _setOpen) = useState(false)
+export fn Card(props: CardProps): JSX.Element {
+    const (_open, _setOpen) = useState(false)
 
     <div>
         <h2>{props.title}</h2>

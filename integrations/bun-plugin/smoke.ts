@@ -24,13 +24,13 @@ try {
     name: "@fixture/library", type: "module",
     exports: { ".": { floe: "./index.fl", import: "./index.js" } },
   }));
-  await writeFile(join(library, "index.fl"), "export let offset() -> number = { 0 }\n");
+  await writeFile(join(library, "index.fl"), "export fn offset(): number { 0 }\n");
   await writeFile(join(library, "index.js"), "export const offset = () => 999;\n");
-  await writeFile(dependency, "export let value() -> number = { 42 }\n");
-  await writeFile(module, 'import { value } from "./dependency"\nimport { offset } from "@fixture/library"\nexport let answer() -> number = { value() + offset() }\n');
-  await writeFile(join(src, "native.fl"), "export let native() -> number = { 999 }\n");
+  await writeFile(dependency, "export fn value(): number { 42 }\n");
+  await writeFile(module, 'import { value } from "./dependency"\nimport { offset } from "@fixture/library"\nexport fn answer(): number { value() + offset() }\n');
+  await writeFile(join(src, "native.fl"), "export fn native(): number { 999 }\n");
   await writeFile(join(src, "native.ts"), "export const native = () => 7;\n");
-  await writeFile(join(src, "javascript.fl"), "export let javascript() -> number = { 999 }\n");
+  await writeFile(join(src, "javascript.fl"), "export fn javascript(): number { 999 }\n");
   await writeFile(join(src, "javascript.js"), "export const javascript = () => 8;\n");
   const entry = join(src, "entry.ts");
   await writeFile(entry, `import { answer } from "./answer.fl";
@@ -87,13 +87,13 @@ await import(${JSON.stringify(pathToFileURL(runtimeEntry).href)});
   await runtime([42, 7, 8]);
   await bundle([42, 42, 7, 8]);
   // Reuse exactly the same plugin after a dependency-only edit.
-  await writeFile(dependency, "export let value() -> number = { 43 }\n");
+  await writeFile(dependency, "export fn value(): number { 43 }\n");
   await bundle([43, 43, 7, 8]);
   await runtime([43, 7, 8]);
-  await writeFile(module, "export let answer() -> number = { 44 }\n");
+  await writeFile(module, "export fn answer(): number { 44 }\n");
   await bundle([44, 44, 7, 8]);
   await runtime([44, 7, 8]);
-  await writeFile(module, "export let answer( -> = {\n");
+  await writeFile(module, "export fn answer( -> = {\n");
   let diagnostics = "";
   try {
     const result = await Bun.build({ entrypoints: [entry], target: "bun", plugins: [plugin], throw: false });
@@ -108,7 +108,7 @@ await import(${JSON.stringify(pathToFileURL(runtimeEntry).href)});
   assert.notEqual(status, 0, "Invalid Floe must fail runtime import");
   assert.match(stderr, /answer\.fl/);
   // A failure must not poison subsequent builds.
-  await writeFile(module, "export let answer() -> number = { 45 }\n");
+  await writeFile(module, "export fn answer(): number { 45 }\n");
   await bundle([45, 45, 7, 8]);
   console.log("Bun runtime, builds, precedence, root discovery, rebuilds and diagnostics passed");
 } finally {

@@ -272,13 +272,13 @@ def test_ambient_declaration_edit_refreshes_cached_session(lsp, tmp_path):
 def test_edit_burst_publishes_latest_buffer_diagnostics(lsp, tmp_path):
     (tmp_path / "package.json").write_text("{}")
     uri = (tmp_path / "main.fl").as_uri()
-    assert not open_doc(lsp, uri, "export let value = 1", timeout=5.0).errors
+    assert not open_doc(lsp, uri, "export const value = 1", timeout=5.0).errors
     for version in range(2, 10):
         lsp.send(
             "textDocument/didChange",
             {
                 "textDocument": {"uri": uri, "version": version},
-                "contentChanges": [{"text": "export let value: number = true"}],
+                "contentChanges": [{"text": "export const value: number = true"}],
             },
             notification=True,
         )
@@ -286,7 +286,7 @@ def test_edit_burst_publishes_latest_buffer_diagnostics(lsp, tmp_path):
         "textDocument/didChange",
         {
             "textDocument": {"uri": uri, "version": 10},
-            "contentChanges": [{"text": "export let value: number = 42"}],
+            "contentChanges": [{"text": "export const value: number = 42"}],
         },
         notification=True,
     )

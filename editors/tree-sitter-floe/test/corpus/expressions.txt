@@ -2,7 +2,7 @@
 Pipe expression
 ===
 
-let result = text |> String.trim
+const result = text |> String.trim
 
 ---
 
@@ -21,7 +21,7 @@ let result = text |> String.trim
 Chained pipe expression
 ===
 
-let count(todos: Array<Todo>) -> number = {
+fn count(todos: Array<Todo>): number {
     todos
         |> Array.filter(.done == false)
         |> Array.length
@@ -97,7 +97,7 @@ match len {
 Arrow closure
 ===
 
-let f = (x) -> x
+const f = (x) => x
 
 ---
 
@@ -114,7 +114,7 @@ let f = (x) -> x
 Zero-arg arrow closure
 ===
 
-let f = () -> handleAdd()
+const f = () => handleAdd()
 
 ---
 
@@ -131,7 +131,7 @@ let f = () -> handleAdd()
 Call expression
 ===
 
-let r = foo(1, 2)
+const r = foo(1, 2)
 
 ---
 
@@ -153,7 +153,7 @@ let r = foo(1, 2)
 Labeled arguments
 ===
 
-let t = Todo(id: v4(), text: text, done: false)
+const t = Todo(id: v4(), text: text, done: false)
 
 ---
 
@@ -183,7 +183,7 @@ let t = Todo(id: v4(), text: text, done: false)
 Member expression
 ===
 
-let v = obj.field
+const v = obj.field
 
 ---
 
@@ -199,7 +199,7 @@ let v = obj.field
 Variant expression
 ===
 
-let f = Filter.All
+const f = Filter.All
 
 ---
 
@@ -214,7 +214,7 @@ let f = Filter.All
 Dot shorthand
 ===
 
-let f = .done == true
+const f = .done == true
 
 ---
 
@@ -232,7 +232,7 @@ let f = .done == true
 Binary expression
 ===
 
-let r = a + b * c
+const r = a + b * c
 
 ---
 
@@ -254,7 +254,7 @@ let r = a + b * c
 Unary expression
 ===
 
-let r = !done
+const r = !done
 
 ---
 
@@ -270,7 +270,7 @@ let r = !done
 Template literal
 ===
 
-let s = `hello ${name}`
+const s = `hello ${name}`
 
 ---
 
@@ -288,7 +288,7 @@ let s = `hello ${name}`
 Tagged template expression
 ===
 
-let q = sql`select ${id}`
+const q = sql`select ${id}`
 
 ---
 
@@ -308,7 +308,7 @@ let q = sql`select ${id}`
 Array literal
 ===
 
-let a = [1, 2, 3]
+const a = [1, 2, 3]
 
 ---
 
@@ -328,7 +328,7 @@ let a = [1, 2, 3]
 Return statement
 ===
 
-let foo() -> number = {
+fn foo(): number {
     return 42
 }
 
@@ -349,7 +349,7 @@ let foo() -> number = {
 Spread in constructor
 ===
 
-let t = Todo(..old, done: true)
+const t = Todo(..old, done: true)
 
 ---
 
@@ -369,7 +369,7 @@ let t = Todo(..old, done: true)
 Use as identifier in call position (React 19 use() hook)
 ===
 
-let data = use(promise)
+const data = use(promise)
 
 ---
 
@@ -388,7 +388,7 @@ let data = use(promise)
 Use as identifier in member position
 ===
 
-let x = foo.use
+const x = foo.use
 
 ---
 
@@ -419,7 +419,7 @@ import { use } from "react"
 Member named after a JavaScript reserved word
 ===
 
-let target = payload.for
+const target = payload.for
 
 ---
 
@@ -435,7 +435,7 @@ let target = payload.for
 Named argument labelled with a JavaScript reserved word
 ===
 
-let e = render(for: "name")
+const e = render(for: "name")
 
 ---
 
@@ -456,7 +456,7 @@ let e = render(for: "name")
 Named argument labelled with a Floe keyword
 ===
 
-let x = render(match: "a")
+const x = render(match: "a")
 
 ---
 

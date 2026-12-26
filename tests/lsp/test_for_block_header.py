@@ -22,11 +22,11 @@ SINGLE_FILE = """\
 type Container = { label: string }
 
 trait Greeter {
-    let hello(self) -> string
+    fn hello(self): string
 }
 
 impl Greeter for Container {
-    let hello(self) -> string = {
+    fn hello(self): string {
         self.label
     }
 }
@@ -62,14 +62,14 @@ class TestForBlockHeaderGotoDef:
     def test_goto_trait_in_header_cross_file(self, lsp, tmp_path):
         trait_src = (
             "export trait Greeter {\n"
-            "    let hello(self) -> string\n"
+            "    fn hello(self): string\n"
             "}\n"
         )
         impl_src = (
             'import { Greeter } from "./greeter"\n'
             "export type MyGreeter = { prefix: string }\n"
             "impl Greeter for MyGreeter {\n"
-            "    let hello(self) -> string = { self.prefix }\n"
+            "    fn hello(self): string { self.prefix }\n"
             "}\n"
         )
         trait_path = tmp_path / "greeter.fl"
@@ -96,20 +96,20 @@ class TestDependentRecheck:
         the language server was restarted."""
         trait_src_v1 = (
             "export trait Greeter {\n"
-            "    let hello(self) -> string\n"
+            "    fn hello(self): string\n"
             "}\n"
         )
         trait_src_v2 = (
             "export trait Greeter {\n"
-            "    let hello(self) -> string\n"
-            "    let bye(self) -> string\n"
+            "    fn hello(self): string\n"
+            "    fn bye(self): string\n"
             "}\n"
         )
         impl_src = (
             'import { Greeter } from "./greeter"\n'
             "export type MyGreeter = { prefix: string }\n"
             "impl Greeter for MyGreeter {\n"
-            "    let hello(self) -> string = { self.prefix }\n"
+            "    fn hello(self): string { self.prefix }\n"
             "}\n"
         )
         trait_path = tmp_path / "greeter.fl"

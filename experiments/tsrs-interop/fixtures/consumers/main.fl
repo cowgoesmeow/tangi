@@ -1,25 +1,25 @@
 import trusted { selected, inserted, increment, stream, doubled } from "./sdk"
 
-export let kysely(id: number) -> string = {
-    let row = selected(id)
+export fn kysely(id: number): string {
+    const row = selected(id)
 
     `${row.query}:${row.name}:${row.id}`
 }
 
-export let drizzle(name: string) -> string = {
-    let row = inserted(name)
+export fn drizzle(name: string): string {
+    const row = inserted(name)
 
     `${row.table}:${row.name}`
 }
 
-export let zustand(step: number) -> number = {
+export fn zustand(step: number): number {
     increment(step).count
 }
 
-export async let ai(text: string) -> string = {
+export async fn ai(text: string): string {
     stream(text) |> Promise.await
 }
 
-export let effect(value: number) -> number = {
+export fn effect(value: number): number {
     doubled(value)
 }

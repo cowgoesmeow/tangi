@@ -4,12 +4,12 @@ type Env = {
     greeting: string,
 }
 
-export let build() -> Router<Env> = {
+export fn build(): Router<Env> {
     router<Env>()
-        |> get("/hello", (_c) -> Response("hello"))
-        |> post("/echo", (_c) -> Response("echo"))
+        |> get("/hello", (_c) => Response("hello"))
+        |> post("/echo", (_c) => Response("echo"))
 }
 
-export let serve(request: Request, env: Env) -> unknown = {
+export fn serve(request: Request, env: Env): unknown {
     handle(build(), request, env)
 }

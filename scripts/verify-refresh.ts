@@ -25,7 +25,7 @@ for (const name of ["react", "tanstack"]) {
   const helper = "src/refreshStep.fl";
   const { createServer } = await import(Bun.resolveSync("vite", app));
   const server = await createServer({ server: { host: "127.0.0.1", port: 0 } });
-  writeFileSync(helper, "export let step() -> number = { 2 }\n", { flag: "wx" });
+  writeFileSync(helper, "export fn step(): number { 2 }\n", { flag: "wx" });
   try {
     await server.listen();
     const url = server.resolvedUrls.local[0];
@@ -44,9 +44,9 @@ for (const name of ["react", "tanstack"]) {
     await wait("step 2: 5");
     await click();
     await wait("step 2: 7");
-    writeFileSync(helper, "export let step() -> number = { 3 }\n");
+    writeFileSync(helper, "export fn step(): number { 3 }\n");
     await wait("step 3: 7");
-    const hooks = edited.replace("    <button", "    let (extra, setExtra) = useState<number>(1)\n    <button")
+    const hooks = edited.replace("    <button", "    const (extra, setExtra) = useState<number>(1)\n    <button")
       .replace("count + step()", "count + step() + extra");
     writeFileSync(counter, hooks);
     await wait("step 3: 0");

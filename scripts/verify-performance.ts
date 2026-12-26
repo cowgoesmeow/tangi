@@ -19,9 +19,9 @@ execFileSync("taskset", ["-apc", cpus, String(process.pid)]);
 delete process.env.FLOE_SERVICE;
 console.error(`Performance controls: CPUs ${cpus}, ${rounds} pairs, independent workspaces, staged executables`);
 const root = mkdtempSync(join(tmpdir(), "floe-perf-"));
-const source = (n: number) => `export let step(x: number) -> number = { x + ${n} }\n`;
+const source = (n: number) => `export fn step(x: number): number { x + ${n} }\n`;
 const cases = Array.from({ length: 50 }, (_, i) => i);
-const mixed = (n: number) => `import trusted { identity } from "./identity"\nexport let step(x: number) -> number = { identity(x) + ${n} }\n`;
+const mixed = (n: number) => `import trusted { identity } from "./identity"\nexport fn step(x: number): number { identity(x) + ${n} }\n`;
 interface Fixture { binary: string; dir: string; runner: string; samples: Samples }
 
 async function measure({ binary, dir, runner, samples }: Fixture) {

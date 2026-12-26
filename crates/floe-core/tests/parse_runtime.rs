@@ -80,7 +80,7 @@ fn parse_accepts_a_valid_value_through_a_type_alias() {
     let output = compile_and_run(
         "typealias Id = string\n\
          \n\
-         export let parseId(raw: unknown) -> Result<Id, Error> = { parse<Id>(raw) }\n",
+         export fn parseId(raw: unknown): Result<Id, Error> { parse<Id>(raw) }\n",
         "const good = parseId(\"hello\");\n\
          console.log(good.ok);\n\
          console.log(parseId(42).ok);\n",
@@ -98,7 +98,7 @@ fn parse_accepts_a_valid_value_through_an_alias_chain() {
         "typealias Name = string\n\
          typealias Label = Name\n\
          \n\
-         export let parseLabel(raw: unknown) -> Result<Label, Error> = { parse<Label>(raw) }\n",
+         export fn parseLabel(raw: unknown): Result<Label, Error> { parse<Label>(raw) }\n",
         "console.log(parseLabel(\"hello\").ok);\n\
          console.log(parseLabel(42).ok);\n",
     );
@@ -114,7 +114,7 @@ fn parse_accepts_a_valid_value_through_an_opaque_type() {
     let output = compile_and_run(
         "opaque type HashedPw = string\n\
          \n\
-         export let parsePw(raw: unknown) -> Result<HashedPw, Error> = { parse<HashedPw>(raw) }\n",
+         export fn parsePw(raw: unknown): Result<HashedPw, Error> { parse<HashedPw>(raw) }\n",
         "console.log(parsePw(\"hunter2\").ok);\n\
          console.log(parsePw(42).ok);\n",
     );
@@ -130,7 +130,7 @@ fn parse_accepts_a_valid_array_of_an_aliased_element() {
     let output = compile_and_run(
         "typealias Id = string\n\
          \n\
-         export let parseIds(raw: unknown) -> Result<Array<Id>, Error> = { parse<Array<Id>>(raw) }\n",
+         export fn parseIds(raw: unknown): Result<Array<Id>, Error> { parse<Array<Id>>(raw) }\n",
         "console.log(parseIds([\"a\", \"b\"]).ok);\n\
          console.log(parseIds([1]).ok);\n",
     );
@@ -146,7 +146,7 @@ fn parse_refuses_a_value_that_is_not_a_tuple() {
     let output = compile_and_run(
         "typealias Pair = (number, number)\n\
          \n\
-         export let parsePair(raw: unknown) -> Result<Pair, Error> = { parse<Pair>(raw) }\n",
+         export fn parsePair(raw: unknown): Result<Pair, Error> { parse<Pair>(raw) }\n",
         "console.log(parsePair([1, 2]).ok);\n\
          console.log(parsePair(\"nope\").ok);\n\
          console.log(parsePair([1]).ok);\n\
@@ -168,8 +168,8 @@ mod finite_record_validation {
             r#"
 type Row = { id: number, label: Option<string> }
 type User = { left: Row, right: Row }
-export let direct(raw: unknown) = { parse<User>(raw) }
-export let piped(raw: unknown) = { raw |> parse<User> }
+export fn direct(raw: unknown) { parse<User>(raw) }
+export fn piped(raw: unknown) { raw |> parse<User> }
 "#,
             r#"
 const row = { id: 1 };
@@ -191,7 +191,7 @@ console.log(JSON.stringify(inputs.map(value => [direct(value).ok, piped(value).o
             r#"
 typealias Method = OneOf<"GET", "POST">
 typealias Pair = (Method, Array<number>)
-export let decode(raw: unknown) = { parse<Pair>(raw) }
+export fn decode(raw: unknown) { parse<Pair>(raw) }
 "#,
             r#"
 console.log(JSON.stringify([["GET",[1]],["POST",[]],["PATCH",[]],["GET",["1"]],["GET"],["GET",[],0]].map(value => decode(value).ok)));
@@ -204,7 +204,7 @@ console.log(JSON.stringify([["GET",[1]],["POST",[]],["PATCH",[]],["GET",["1"]],[
 #[test]
 fn parse_accepts_anything_for_unknown() {
     let output = compile_and_run(
-        "export let parseAny(raw: unknown) -> Result<unknown, Error> = { parse<unknown>(raw) }\n",
+        "export fn parseAny(raw: unknown): Result<unknown, Error> { parse<unknown>(raw) }\n",
         "console.log(parseAny(42).ok);\n\
          console.log(parseAny(\"text\").ok);\n",
     );

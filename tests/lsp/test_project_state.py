@@ -19,9 +19,10 @@ def lsp(request):
     client.shutdown()
 
 
-GOOD = 'export let value() -> number = { 1 }\n'
-BAD = 'export let value() -> string = { "s" }\n'
-MAIN = 'import { value } from "./dep"\nexport let run() -> number = { value() }\n'
+GOOD = 'export fn value(): number { 1 }\n'
+BAD = 'export fn value(): string { "s" }\n'
+MAIN = 'import { value } from "./dep"\nexport fn run(): number { value() }\n'
+VALUE_COLUMN = MAIN.splitlines()[1].index("value()")
 
 
 def errors(lsp, uri):
@@ -74,7 +75,7 @@ def test_react_19_jsx_signature_keeps_hook_types(lsp, tmp_path):
 def test_watched_foreign_declaration_replaces_prior_diagnostics(lsp, tmp_path):
     lib = tmp_path / "lib.d.ts"
     main = (tmp_path / "app.fl").as_uri()
-    source = 'import trusted { twice } from "./lib"\nexport let run() -> number = { twice(1) }\n'
+    source = 'import trusted { twice } from "./lib"\nexport fn run(): number { twice(1) }\n'
     lib.write_text("export declare function twice(n: number): number;")
     assert not open_and_diagnose(lsp, main, source).errors
     lib.write_text("export declare function twice(n: string): number;")
@@ -93,9 +94,9 @@ def test_awaited_local_generic_rejects_result_pipe_on_plain_payload(lsp, tmp_pat
     )
     source = '''import { Feed, readNext } from "./sdk"
 type Delta = { text: string }
-let message(error: Error) -> string = { error.message }
-export async let advance(feed: Feed<Delta>) -> Result<string, string> = {
-    let _delta = readNext(feed) |> await |> Result.mapErr(message)?
+fn message(error: Error): string { error.message }
+export async fn advance(feed: Feed<Delta>): Result<string, string> {
+    const _delta = readNext(feed) |> await |> Result.mapErr(message)?
     Ok("done")
 }'''
     diagnostics = open_and_diagnose(lsp, (tmp_path / "chat.fl").as_uri(), source).errors
@@ -106,7 +107,7 @@ export async let advance(feed: Feed<Delta>) -> Result<string, string> = {
 
 
 def test_diagnostic_utf16_range_after_astral_character(lsp, tmp_path):
-    source = 'let result = ["\U0001f600", missing]\n'
+    source = 'const result = ["\U0001f600", missing]\n'
     diagnostics = open_and_diagnose(lsp, (tmp_path / "unicode.fl").as_uri(), source)
     error = next(d for d in diagnostics.errors if "missing" in d["message"])
     start = len(source[:source.index("missing")].encode("utf-16-le")) // 2
@@ -132,11 +133,11 @@ def test_local_ts_default_reexport_infers_scoped_generics_and_callbacks(
     )
     source = '''import create from "./index"
 import { Box, map, text } from "./index"
-let wrap<T>(value: T) -> Box<T> = { create(value) }
-export let numberValue() -> number = {
-    map(wrap(41), (value) -> Box(value + 1)).value.value
+fn wrap<T>(value: T): Box<T> { create(value) }
+export fn numberValue(): number {
+    map(wrap(41), (value) => Box(value + 1)).value.value
 }
-export let stringValue() -> string = { text(Box(ARGUMENT)) }
+export fn stringValue(): string { text(Box(ARGUMENT)) }
 '''.replace("ARGUMENT", argument)
     diagnostics = open_and_diagnose(
         lsp, (tmp_path / "main.fl").as_uri(), source
@@ -201,7 +202,7 @@ def test_workspace_floe_navigation_and_sibling_source_lifecycle(lsp, tmp_path, s
     main = (app / "main.fl").as_uri()
     assert not open_and_diagnose(lsp, main, source).errors
     assert definition_uri(lsp, main, 0, source.index(specifier) + 2) == dep.as_uri()
-    assert definition_uri(lsp, main, 1, 33) == dep.as_uri()
+    assert definition_uri(lsp, main, 1, VALUE_COLUMN) == dep.as_uri()
 
     lsp.open_doc(dep.as_uri(), BAD)
     assert errors(lsp, main)
@@ -233,14 +234,14 @@ def test_workspace_manifest_retargets_live_source_and_recovers_after_deletion(ls
     manifest.write_text(original.replace("./src/index.fl", "./src/other.fl"))
     watched(lsp, manifest)
     assert errors(lsp, main)
-    assert definition_uri(lsp, main, 1, 33) == second.as_uri()
+    assert definition_uri(lsp, main, 1, VALUE_COLUMN) == second.as_uri()
     manifest.unlink()
     watched(lsp, manifest, 3)
     assert errors(lsp, main)
     manifest.write_text(original)
     watched(lsp, manifest, 1)
     assert not errors(lsp, main)
-    assert definition_uri(lsp, main, 1, 33) == first.as_uri()
+    assert definition_uri(lsp, main, 1, VALUE_COLUMN) == first.as_uri()
 
 
 @pytest.mark.parametrize("result", ["any", "unknown"])
@@ -249,12 +250,12 @@ def test_opaque_workspace_initializer_requires_validation(lsp, tmp_path, result)
     dep = package / "src/index.ts"
     dep.write_text(f"export function value(): {result} {{ return 1; }}\n")
     main = (app / "main.fl").as_uri()
-    source = 'import trusted { value } from "@demo/shared"\nexport let answer = value()\n'
+    source = 'import trusted { value } from "@demo/shared"\nexport const answer = value()\n'
     diagnostics = open_and_diagnose(lsp, main, source).errors
     [error] = [d for d in diagnostics if d["code"] == "E059"]
     assert "typed wrapper" in error["message"]
-    assert error["range"] == {"start": {"line": 1, "character": 20},
-                              "end": {"line": 1, "character": 27}}
+    assert error["range"] == {"start": {"line": 1, "character": 22},
+                              "end": {"line": 1, "character": 29}}
     dep.write_text("export function value(): number { return 1; }\n")
     watched(lsp, dep)
     assert not errors(lsp, main)
@@ -265,7 +266,7 @@ def test_component_ref_is_checked_at_the_floe_attribute(lsp, tmp_path):
         'export function Panel(props: { ref: { current: number } }) { return null; }\n'
     )
     source = ('import trusted { Panel } from "./sdk"\n'
-              'export let view() -> JSX.Element = { <Panel ref={"bad"} /> }\n')
+              'export fn view(): JSX.Element { <Panel ref={"bad"} /> }\n')
     main = (tmp_path / "view.fl").as_uri()
     diagnostics = open_and_diagnose(lsp, main, source).errors
     [error] = [d for d in diagnostics if d["code"] == "TS2322"]
@@ -281,11 +282,11 @@ def test_workspace_typescript_navigation_and_sibling_invalidation(lsp, tmp_path,
     good = "export function value(): number { return 1; }\n"
     dep.write_text(good)
     source = ('import trusted { value } from "@demo/shared"\n'
-              'export let run() -> number = { value() }\n')
+              'export fn run(): number { value() }\n')
     main = (app / "main.fl").as_uri()
     assert not open_and_diagnose(lsp, main, source).errors
     assert definition_uri(lsp, main, 0, source.index("@demo/shared") + 2) == dep.as_uri()
-    assert definition_uri(lsp, main, 1, 33) == dep.as_uri()
+    assert definition_uri(lsp, main, 1, VALUE_COLUMN) == dep.as_uri()
     dep.write_text("export function value(): string { return 'bad'; }\n")
     watched(lsp, dep)
     assert errors(lsp, main)
@@ -312,11 +313,11 @@ def test_workspace_alias_config_changes_and_deletion_recheck_importer(lsp, tmp_p
     source = MAIN.replace("./dep", "#shared")
     main = (app / "main.fl").as_uri()
     assert not open_and_diagnose(lsp, main, source).errors
-    assert definition_uri(lsp, main, 1, 33) == good.as_uri()
+    assert definition_uri(lsp, main, 1, VALUE_COLUMN) == good.as_uri()
     configure("../shared/src/bad.fl")
     watched(lsp, config)
     assert errors(lsp, main)
-    assert definition_uri(lsp, main, 1, 33) == bad.as_uri()
+    assert definition_uri(lsp, main, 1, VALUE_COLUMN) == bad.as_uri()
     config.unlink()
     watched(lsp, config, 3)
     assert errors(lsp, main)
@@ -329,7 +330,7 @@ def test_jsonc_changes_recheck_shared_buffers_without_cross_target_leaks(lsp, tm
     base = tmp_path / "base.jsonc"
     base.write_text('{"environments":{"web":"browser","lib":"es"}}')
     (tmp_path / "floe.jsonc").write_text('{\n// Inherit the targets.\n"extends":"./base.jsonc",\n}')
-    source = "export let title() -> string = { document.title }"
+    source = "export fn title(): string { document.title }"
     web = (tmp_path / "title.web.fl").as_uri()
     shared = (tmp_path / "title.fl").as_uri()
     assert not open_and_diagnose(lsp, web, source).errors
@@ -359,7 +360,7 @@ def test_rejected_watch_registration_refreshes_declarations_on_edit(request, tmp
 
         lib = app / "lib.d.ts"
         uri = (app / "main.fl").as_uri()
-        source = 'import trusted { twice } from "./lib"\nexport let run() -> number = { twice(1) }\n'
+        source = 'import trusted { twice } from "./lib"\nexport fn run(): number { twice(1) }\n'
         lib.write_text("export declare function twice(n: number): number;")
         assert not open_and_diagnose(client, uri, source).errors
         for version, ty in [(2, "string"), (3, "number")]:
@@ -406,7 +407,7 @@ def test_workspace_watch_registration_includes_sibling_packages(request, tmp_pat
 def test_unicode_diagnostics_agree_with_cli_and_recover_on_unsaved_edits(lsp, tmp_path, request):
     path = tmp_path / "unicode.fl"
     uri = path.as_uri()
-    bad = 'let result = ["𝄞", missing]\n'
+    bad = 'const result = ["𝄞", missing]\n'
     path.write_text(bad)
     binary = Path(request.config.getoption("--floe-bin")).resolve()
     result = subprocess.run([binary, "check", path], cwd=tmp_path, capture_output=True, text=True)
@@ -420,7 +421,7 @@ def test_unicode_diagnostics_agree_with_cli_and_recover_on_unsaved_edits(lsp, tm
     assert f"unicode.fl:1:{bad.index('missing') + 1}" in output
     start = len(bad.split("missing")[0].encode("utf-16-le")) // 2
     assert error["range"]["start"] == {"line": 0, "character": start}
-    for version, text, failed in [(2, 'let result = [', True), (3, 'let result = ["𝄞"]\n', False)]:
+    for version, text, failed in [(2, 'const result = [', True), (3, 'const result = ["𝄞"]\n', False)]:
         lsp.send("textDocument/didChange", {
             "textDocument": {"uri": uri, "version": version},
             "contentChanges": [{"text": text}],
@@ -431,10 +432,10 @@ def test_unicode_diagnostics_agree_with_cli_and_recover_on_unsaved_edits(lsp, tm
 
 def test_import_definition_ignores_comments_prefixes_and_nested_bindings(lsp, tmp_path):
     path = tmp_path / "dep.fl"
-    path.write_text('// export let value\nexport let valueExtra() -> number = {\n    let value = 2\n    value\n}\n' + GOOD)
+    path.write_text('// export const value\nexport fn valueExtra(): number {\n    const value = 2\n    value\n}\n' + GOOD)
     uri = (tmp_path / "main.fl").as_uri()
     assert not open_and_diagnose(lsp, uri, MAIN).errors
-    location = lsp.goto_definition(uri, 1, 33)["result"]
+    location = lsp.goto_definition(uri, 1, VALUE_COLUMN)["result"]
     assert location["uri"] == path.as_uri()
-    assert location["range"] == {"start": {"line": 5, "character": 11},
-                                 "end": {"line": 5, "character": 16}}
+    assert location["range"] == {"start": {"line": 5, "character": 10},
+                                 "end": {"line": 5, "character": 15}}

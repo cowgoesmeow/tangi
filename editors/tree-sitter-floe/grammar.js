@@ -41,6 +41,11 @@ module.exports = grammar({
     [$.const_declaration, $.tagged_template_expression],
     [$.const_declaration, $.member_expression],
     [$.const_declaration, $.index_expression],
+    [$.let_declaration, $.binary_expression],
+    [$.let_declaration, $.call_expression],
+    [$.let_declaration, $.tagged_template_expression],
+    [$.let_declaration, $.member_expression],
+    [$.let_declaration, $.index_expression],
     [$.use_declaration, $.binary_expression],
     [$.use_declaration, $.call_expression],
     [$.use_declaration, $.tagged_template_expression],
@@ -56,7 +61,6 @@ module.exports = grammar({
     [$.assert_statement, $.binary_expression],
     [$.assert_statement, $.index_expression],
     [$.primary_expression, $.lambda_parameter],
-    [$.unit_value, $.arrow_closure],
     [$.impl_block],
   ],
 
@@ -154,12 +158,12 @@ module.exports = grammar({
 
     trait_method: ($) =>
       seq(
-        "let",
+        "fn",
         field("name", $.identifier),
         optional(field("type_parameters", $.type_parameters)),
         field("parameters", $.parameter_list),
-        optional(seq("->", field("return_type", $._type_expression))),
-        optional(seq("=", field("body", $.block))),
+        optional(seq(":", field("return_type", $._type_expression))),
+        optional(field("body", $.block)),
       ),
 
     self: (_$) => "self",
@@ -195,12 +199,11 @@ module.exports = grammar({
     function_declaration: ($) =>
       seq(
         optional("async"),
-        "let",
+        "fn",
         field("name", choice($.identifier, $.type_identifier)),
         optional(field("type_parameters", $.type_parameters)),
         field("parameters", $.parameter_list),
-        optional(seq("->", field("return_type", $._type_expression))),
-        "=",
+        optional(seq(":", field("return_type", $._type_expression))),
         field("body", $.block),
       ),
 
@@ -404,7 +407,7 @@ module.exports = grammar({
 
     const_declaration: ($) =>
       seq(
-        "let",
+        "const",
         choice(
           $.identifier,
           $.object_pattern,
@@ -416,13 +419,22 @@ module.exports = grammar({
         $._expression,
       ),
 
+    let_declaration: ($) =>
+      seq(
+        "let",
+        field("name", $.identifier),
+        optional(seq(":", $._type_expression)),
+        "=",
+        $._expression,
+      ),
+
     object_pattern: ($) =>
       seq("{", commaSep1($.identifier), "}"),
 
     tuple_pattern: ($) =>
       seq("(", commaSep1($.identifier), optional(","), ")"),
 
-    // `let [a, b] = ...` is not valid Floe (use tuple form `(a, b)` instead).
+    // `const [a, b] = ...` is not valid Floe (use tuple form `(a, b)` instead).
     // Parsing it as a dedicated node gives the LSP a targeted diagnostic
     // anchor rather than a generic ERROR.
     invalid_array_pattern: ($) =>
@@ -483,7 +495,6 @@ module.exports = grammar({
         $.jsx_self_closing,
         $.jsx_fragment,
         $.block,
-        $.assignment_expression,
         $.collect_expression,
         $.return_statement,
       ),
@@ -817,7 +828,7 @@ module.exports = grammar({
           "(",
           commaSep($.lambda_parameter),
           ")",
-          "->",
+          "=>",
           field("body", $._expression),
         ),
       ),
@@ -894,15 +905,15 @@ module.exports = grammar({
 
     // ── Blocks ──────────────────────────────────────────────
 
-    block: ($) => seq("{", repeat($._item), "}"),
+    block: ($) => seq("{", repeat(choice($._item, $.let_declaration, $.assignment_statement)), "}"),
 
     // ── Statements ──────────────────────────────────────────
 
     return_statement: ($) =>
       prec.right(seq("return", optional($._expression))),
 
-    assignment_expression: ($) =>
-      prec.right("assign", seq(field("left", $._expression), "=", field("right", $._expression))),
+    assignment_statement: ($) =>
+      prec.right("assign", seq(field("left", $.identifier), "=", field("right", $._expression))),
 
     collect_expression: ($) =>
       seq("collect", $.block),

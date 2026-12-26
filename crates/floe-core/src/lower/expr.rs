@@ -758,11 +758,11 @@ impl Lowerer<'_> {
         &mut self,
         node: &SyntaxNode,
     ) -> Option<Expr> {
-        // For `(params) -> body` arrows, find token expr after the `->`.
+        // The lambda body can be a single token after `=>`.
         let mut found_arrow = false;
         for token in node.children_with_tokens() {
             if let Some(token) = token.as_token() {
-                if token.kind() == SyntaxKind::THIN_ARROW {
+                if token.kind() == SyntaxKind::FAT_ARROW {
                     found_arrow = true;
                     continue;
                 }

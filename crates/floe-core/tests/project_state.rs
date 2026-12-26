@@ -4,9 +4,9 @@ use std::time::Instant;
 use floe_core::build::PackageCompiler;
 use floe_core::parser::Parser;
 
-const MAIN: &str = "import { value } from \"./dep\"\nexport let run() -> number = { value() }\n";
-const NUMBER: &str = "export let value() -> number = { 1 }\n";
-const STRING: &str = "export let value() -> string = { \"x\" }\n";
+const MAIN: &str = "import { value } from \"./dep\"\nexport fn run(): number { value() }\n";
+const NUMBER: &str = "export fn value(): number { 1 }\n";
+const STRING: &str = "export fn value(): string { \"x\" }\n";
 
 #[cfg(feature = "native")]
 #[test]
@@ -22,7 +22,7 @@ fn configured_checks_isolate_shared_and_targeted_files_across_edits() {
     )
     .unwrap();
     let compiler = PackageCompiler::new(root.into()).in_revision();
-    let source = "export let title() -> string = { document.title }";
+    let source = "export fn title(): string { document.title }";
     let web = root.join("title.web.fl");
     let shared = root.join("title.fl");
     for path in [&web, &shared, &web] {
@@ -38,7 +38,7 @@ fn configured_checks_isolate_shared_and_targeted_files_across_edits() {
             );
         }
     }
-    let diagnostics = compiler.check_file(&shared, "export let x = absentName");
+    let diagnostics = compiler.check_file(&shared, "export const x = absentName");
     assert_eq!(
         diagnostics
             .iter()
@@ -89,10 +89,10 @@ fn launcher_only_typescript_does_not_hide_bundled_libraries() {
     let file = root.join("main.fl");
     let diagnostics = compiler.check_file(
         &file,
-        "import trusted { data } from \"./sdk\"\nexport let label() -> string = { data.name }",
+        "import trusted { data } from \"./sdk\"\nexport fn label(): string { data.name }",
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let errors = compiler.check_file(&file, "export let title() -> string = { document.title }");
+    let errors = compiler.check_file(&file, "export fn title(): string { document.title }");
     assert!(
         errors.iter().any(|d| d.message.contains("document")),
         "{errors:?}"
@@ -150,7 +150,7 @@ fn reused_queries_match_clean_calls_across_success_error_and_recovery() {
     let path = root.join("main.fl");
     for arg in ["1", "\"bad\"", "2", "2"] {
         let source = format!(
-            "import trusted {{ twice }} from \"./lib\"\nexport let go() -> number = {{ twice({arg}) }}\n"
+            "import trusted {{ twice }} from \"./lib\"\nexport fn go(): number {{ twice({arg}) }}\n"
         );
         let actual = warm.compile_file(&path, source.clone());
         let clean = PackageCompiler::new(root.into()).compile_file(&path, source);
@@ -196,7 +196,7 @@ fn compare_mixed_graph(rounds: usize) {
     for i in 0..16 {
         fs::write(
             root.join(format!("n{i}.fl")),
-            format!("export let n{i}() -> number = {{ {i} }}\n"),
+            format!("export fn n{i}(): number {{ {i} }}\n"),
         )
         .unwrap();
         writeln!(imports, "import {{ n{i} }} from \"./n{i}\"").unwrap();
@@ -233,7 +233,7 @@ fn compare_mixed_graph(rounds: usize) {
         );
     };
     for round in 0..rounds {
-        let source = format!("{imports}export let run() -> number = {{ inc({round}) + {sum} }}\n");
+        let source = format!("{imports}export fn run(): number {{ inc({round}) + {sum} }}\n");
         fs::write(&dep, NUMBER).unwrap();
         compare("cold", None, &source, false);
         let revision = PackageCompiler::new(root.into()).in_revision();
@@ -303,7 +303,7 @@ fn profile_revision() {
     .unwrap();
     let path = root.join("main.fl");
     let native =
-        "import trusted { twice } from \"./lib\"\nexport let go() -> number = { twice(1) }\n";
+        "import trusted { twice } from \"./lib\"\nexport fn go(): number { twice(1) }\n";
     for (name, source, reuse) in [
         ("Floe + local import", MAIN, true),
         ("TSRS new", native, false),
@@ -345,7 +345,7 @@ fn profile_revision() {
 fn diamond_imports_deduplicate_the_definition_not_the_import_route() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let definitions = "export type Todo = { text: string }\nexport trait Display { let display(self) -> string }\nimpl Display for Todo { let display(self) -> string = { self.text } }\n";
+    let definitions = "export type Todo = { text: string }\nexport trait Display { fn display(self): string }\nimpl Display for Todo { fn display(self): string { self.text } }\n";
     fs::write(root.join("types.fl"), definitions).unwrap();
     let other = root.join("other.fl");
     fs::write(
@@ -355,7 +355,7 @@ fn diamond_imports_deduplicate_the_definition_not_the_import_route() {
     .unwrap();
     let compiler = PackageCompiler::new(root.into());
     let main = root.join("main.fl");
-    let source = "import { Display, Todo } from \"./types\"\nimport { Another } from \"./other\"\nexport let unwrap(item: Another) -> Todo = { item.item }\n";
+    let source = "import { Display, Todo } from \"./types\"\nimport { Another } from \"./other\"\nexport fn unwrap(item: Another): Todo { item.item }\n";
     let diagnostics = compiler.check_file(&main, source);
     assert!(
         diagnostics

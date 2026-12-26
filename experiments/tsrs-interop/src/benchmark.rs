@@ -35,7 +35,7 @@ pub fn run(mode: Mode, root: &Path) -> Result<Value> {
             ("'floe'", 32)
         };
         let source = format!(
-            "import {{ identity }} from './identity';\nexport let probe = identity({arg}); // {i}"
+            "import {{ identity }} from './identity';\nexport const probe = identity({arg}); // {i}"
         );
         let position = source.find("probe").context("missing probe")?;
         let changes = json!({"ensurePrograms":true,"fileSystem":{"kind":"layer","files":{(file.to_str().context("path")?):source}}});

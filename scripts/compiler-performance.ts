@@ -17,7 +17,7 @@ assert(Number.isInteger(rounds) && rounds >= 2 && rounds <= 10);
 const binaries = [process.env.FLOE_BASELINE, process.env.FLOE ?? "target/ci/floe"]
   .filter((binary): binary is string => !!binary).map(binary => resolve(binary));
 const results = [];
-const base = (value: number) => `export let base(x: number) -> number = { x + ${value} }\n`;
+const base = (value: number) => `export fn base(x: number): number { x + ${value} }\n`;
 for (const binary of binaries) {
   const root = mkdtempSync(join(tmpdir(), "floe-compiler-perf-"));
   const samples: Record<string, number[]> = {};
@@ -41,7 +41,7 @@ for (const binary of binaries) {
       // Exercise shared ancestor probes as well as a shared dependency.
       mkdirSync(join(root, `src/group-${n}`));
       writeFileSync(join(root, `src/group-${n}/use.fl`),
-        `import { base } from "../base"\nexport let use${n}(x: number) -> number = { base(x) + ${n} }\n`);
+        `import { base } from "../base"\nexport fn use${n}(x: number): number { base(x) + ${n} }\n`);
     }
     for (const command of ["check", "build"]) {
       for (let n = 0; n < rounds; n++) {
@@ -102,7 +102,7 @@ for (const binary of binaries) {
       run(`check_service_${n === 0 ? "first" : "repeat"}`, ["check", "src"], service);
       await verifyService(n);
     }
-    writeFileSync(join(root, "src/base.fl"), 'export let base(x: number) -> number = { "wrong" }\n');
+    writeFileSync(join(root, "src/base.fl"), 'export fn base(x: number): number { "wrong" }\n');
     const failure = Bun.spawnSync([binary, "check", "src"], {
       cwd: root, env: { ...process.env, FLOE_SERVICE: service }, stdout: "pipe", stderr: "pipe",
     });

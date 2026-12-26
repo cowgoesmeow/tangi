@@ -3,7 +3,7 @@
 
 export type ProductId = ProductId(number)
 
-export let productIdValue(id: ProductId) -> number = {
+export fn productIdValue(id: ProductId): number {
     match id {
         ProductId(n) -> n,
     }
@@ -124,30 +124,30 @@ export typealias ProductSummary = {
 // ── Traits ─────────────────────────────────────────────
 
 export trait Display {
-    let display(self) -> string
+    fn display(self): string
 }
 
 export trait Discountable {
-    let effectivePrice(self) -> number
+    fn effectivePrice(self): number
 }
 
 // ── Impls (colocated because the orphan rule requires Trait OR Type to be local,
 //    and all of Display, Discountable, Product are declared here)
 
 impl Display for Product {
-    let display(self) -> string = {
+    fn display(self): string {
         `${self.title} - $${self.price}`
     }
 }
 
 impl Discountable for Product {
-    let effectivePrice(self) -> number = {
+    fn effectivePrice(self): number {
         self.price * (1 - self.discountPercentage / 100)
     }
 }
 
 impl Display for ApiError {
-    let display(self) -> string = {
+    fn display(self): string {
         self |> match {
             Network(Timeout { ms }) -> `Request timed out after ${ms}ms`,
             Network(DnsFailure { host }) -> `Cannot resolve ${host}`,

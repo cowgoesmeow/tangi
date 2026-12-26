@@ -27,7 +27,7 @@ fn shared_exports_compare_public_types_not_internal_values() {
     .unwrap();
     let compiler = PackageCompiler::new(root.to_owned()).in_revision();
     let shared = root.join("public.fl");
-    let exposed = "export let result = platformValue";
+    let exposed = "export const result = platformValue";
     for name in ["left", "right"] {
         let errors = compiler.check_file(&root.join(format!("public.{name}.fl")), exposed);
         assert!(errors.is_empty(), "{errors:?}");
@@ -43,7 +43,7 @@ fn shared_exports_compare_public_types_not_internal_values() {
         "{errors:?}"
     );
     assert!(compiler.compile_file(&shared, exposed.into()).has_errors());
-    let stable = "let _internal = platformValue\nexport let result = 1";
+    let stable = "const _internal = platformValue\nexport const result = 1";
     let errors = compiler.check_file(&shared, stable);
     assert!(errors.is_empty(), "{errors:?}");
 }
@@ -59,12 +59,12 @@ fn signatures_ignore_incidental_transitive_names_in_either_import_order() {
         fs::write(root.join("types.fl"), data).unwrap();
         fs::write(
             root.join("b.fl"),
-            format!("{data}\nexport let other() -> Data = {{ Data {{ value: \"other\" }} }}"),
+            format!("{data}\nexport fn other(): Data {{ Data {{ value: \"other\" }} }}"),
         )
         .unwrap();
-        fs::write(root.join("a.fl"), format!("{first}\n{second}\nexport let make() -> Data = {{ Data {{ value: \"ok\" }} }}\nexport let text() -> string = {{ other().value }}")).unwrap();
+        fs::write(root.join("a.fl"), format!("{first}\n{second}\nexport fn make(): Data {{ Data {{ value: \"ok\" }} }}\nexport fn text(): string {{ other().value }}")).unwrap();
         let errors = PackageCompiler::new(root.to_owned()).in_revision().check_file(&root.join("main.fl"),
-            "import { Data } from \"./types\"\nimport { make } from \"./a\"\nexport let read() -> Data = { make() }");
+            "import { Data } from \"./types\"\nimport { make } from \"./a\"\nexport fn read(): Data { make() }");
         assert!(errors.is_empty(), "{errors:?}");
     }
 }
@@ -75,15 +75,15 @@ fn nested_and_forwarded_signatures_use_type_origins_not_syntax_or_function_paths
     let root = tmp.path();
     let data = "export type Data = { value: string }";
     fs::write(root.join("types.fl"), data).unwrap();
-    fs::write(root.join("a.fl"), "import { Data } from \"./types\"\ntype Wrapper = { child: Data }\nexport let make() -> Data = { Data { value: \"ok\" } }\nexport let wrap() -> Wrapper = { Wrapper { child: make() } }").unwrap();
+    fs::write(root.join("a.fl"), "import { Data } from \"./types\"\ntype Wrapper = { child: Data }\nexport fn make(): Data { Data { value: \"ok\" } }\nexport fn wrap(): Wrapper { Wrapper { child: make() } }").unwrap();
     fs::write(
         root.join("b.fl"),
-        format!("{data}\nexport let other() -> Data = {{ Data {{ value: \"other\" }} }}"),
+        format!("{data}\nexport fn other(): Data {{ Data {{ value: \"other\" }} }}"),
     )
     .unwrap();
     let compiler = PackageCompiler::new(root.to_owned()).in_revision();
     let path = root.join("main.fl");
-    let source = "import { Data } from \"./types\"\nimport { make, wrap } from \"./a\"\nimport { other } from \"./b\"\nexport let read() -> Data = { make() }\nexport let nested() -> Data = { wrap().child }\nexport let text() -> string = { other().value }";
+    let source = "import { Data } from \"./types\"\nimport { make, wrap } from \"./a\"\nimport { other } from \"./b\"\nexport fn read(): Data { make() }\nexport fn nested(): Data { wrap().child }\nexport fn text(): string { other().value }";
     let good = compiler.check_file(&path, source);
     assert!(good.is_empty(), "{good:?}");
     let bad = compiler.check_file(&path, &source.replace("{ make() }", "{ other() }"));
@@ -97,15 +97,15 @@ fn nested_and_forwarded_signatures_use_type_origins_not_syntax_or_function_paths
 fn selected_record_stays_nominal_when_another_producer_shadows_it() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    fs::write(root.join("a.fl"), "export type Data = { value: string }\nexport let make() -> Data = { Data { value: \"ok\" } }\nexport let item: Data = Data { value: \"ok\" }").unwrap();
+    fs::write(root.join("a.fl"), "export type Data = { value: string }\nexport fn make(): Data { Data { value: \"ok\" } }\nexport const item: Data = Data { value: \"ok\" }").unwrap();
     fs::write(
         root.join("b.fl"),
-        "type Data = { value: number }\nexport let other() -> Data = { Data { value: 1 } }",
+        "type Data = { value: number }\nexport fn other(): Data { Data { value: 1 } }",
     )
     .unwrap();
     let compiler = PackageCompiler::new(root.to_owned()).in_revision();
     let path = root.join("main.fl");
-    let source = "import { Data, make, item } from \"./a\"\nimport { other } from \"./b\"\nexport let read() -> Data = { make() }\nexport let constant() -> Data = { item }\nexport let pair() -> (string, number) = { (make().value, other().value) }";
+    let source = "import { Data, make, item } from \"./a\"\nimport { other } from \"./b\"\nexport fn read(): Data { make() }\nexport fn constant(): Data { item }\nexport fn pair(): (string, number) { (make().value, other().value) }";
     let good = compiler.check_file(&path, source);
     assert!(good.is_empty(), "{good:?}");
     let bad = compiler.check_file(&path, &source.replace("{ make() }", "{ other() }"));
@@ -121,7 +121,7 @@ fn nested_annotations_keep_each_producers_inner_type() {
     let root = tmp.path();
     for (name, ty, literal) in [("Left", "string", "\"ok\""), ("Right", "number", "1")] {
         fs::write(root.join(format!("{name}.fl")), format!(
-            "type Inner = {{ value: {ty} }}\ntype {name} = {{ child: Inner }}\nexport let item: {name} = {name} {{ child: Inner {{ value: {literal} }} }}"
+            "type Inner = {{ value: {ty} }}\ntype {name} = {{ child: Inner }}\nexport const item: {name} = {name} {{ child: Inner {{ value: {literal} }} }}"
         )).unwrap();
     }
     fs::write(
@@ -130,7 +130,7 @@ fn nested_annotations_keep_each_producers_inner_type() {
     )
     .unwrap();
     let errors = PackageCompiler::new(root.to_owned()).in_revision().check_file(&root.join("main.fl"),
-        "import { left, right } from \"./both\"\nexport let pair() -> (string, number) = { (left.child.value, right.child.value) }");
+        "import { left, right } from \"./both\"\nexport fn pair(): (string, number) { (left.child.value, right.child.value) }");
     assert!(errors.is_empty(), "{errors:?}");
 }
 
@@ -143,7 +143,7 @@ fn annotated_values_keep_field_types_through_renamed_exports() {
             fs::write(
             root.join(file),
             format!(
-                "{visibility}type Data = {{ value: {ty} }}\nexport let item: Data = Data {{ value: {literal} }}"
+                "{visibility}type Data = {{ value: {ty} }}\nexport const item: Data = Data {{ value: {literal} }}"
             ),
         )
         .unwrap();
@@ -155,7 +155,7 @@ fn annotated_values_keep_field_types_through_renamed_exports() {
         .unwrap();
         let compiler = PackageCompiler::new(root.to_owned()).in_revision();
         let path = root.join("main.fl");
-        let source = "import { left as first, right } from \"./both\"\nexport let read() -> (string, number) = { (first.value, right.value) }";
+        let source = "import { left as first, right } from \"./both\"\nexport fn read(): (string, number) { (first.value, right.value) }";
         let good = compiler.check_file(&path, source);
         assert!(good.is_empty(), "{good:?}");
         let bad = compiler.check_file(
@@ -168,7 +168,7 @@ fn annotated_values_keep_field_types_through_renamed_exports() {
         );
         let direct = compiler.check_file(
             &root.join("direct.fl"),
-            "import { Data, item } from \"./a\"\nexport let read() -> Data = { item }",
+            "import { Data, item } from \"./a\"\nexport fn read(): Data { item }",
         );
         if visibility.is_empty() {
             assert!(
@@ -186,19 +186,19 @@ fn imported_generic_records_keep_transitive_private_fields_in_producer_scope() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(
         tmp.path().join("producer.fl"),
-        "type Detail = { label: string }\ntype Meta = { detail: Detail }\ntype Box<T> = { value: T, meta: Meta }\nexport let read(box: Box<string>) -> string = { box.value }",
+        "type Detail = { label: string }\ntype Meta = { detail: Detail }\ntype Box<T> = { value: T, meta: Meta }\nexport fn read(box: Box<string>): string { box.value }",
     )
     .unwrap();
     let compiler = PackageCompiler::new(tmp.path().to_owned());
     let path = tmp.path().join("main.fl");
     for local in ["", "typealias Meta = { detail: number }\n"] {
         let source = format!(
-            "import {{ read }} from \"./producer\"\n{local}let _result = read({{ value: \"ok\", meta: {{ detail: {{ label: \"producer\" }} }} }})"
+            "import {{ read }} from \"./producer\"\n{local}const _result = read({{ value: \"ok\", meta: {{ detail: {{ label: \"producer\" }} }} }})"
         );
         let result = compiler.compile_file(&path, source);
         assert!(!result.has_errors(), "{:?}", result.diagnostics);
         let bad = format!(
-            "import {{ read }} from \"./producer\"\n{local}let _result = read({{ value: \"ok\", meta: {{ detail: 42 }} }})"
+            "import {{ read }} from \"./producer\"\n{local}const _result = read({{ value: \"ok\", meta: {{ detail: 42 }} }})"
         );
         assert!(compiler.compile_file(&path, bad).has_errors());
     }
@@ -209,13 +209,13 @@ fn imported_recursive_generic_records_have_bounded_private_dependency_resolution
     let tmp = tempfile::tempdir().unwrap();
     fs::write(
         tmp.path().join("producer.fl"),
-        "type Meta = { next: Option<Meta> }\ntype Box<T> = { value: T, meta: Meta }\nexport let read(box: Box<string>) -> string = { box.value }",
+        "type Meta = { next: Option<Meta> }\ntype Box<T> = { value: T, meta: Meta }\nexport fn read(box: Box<string>): string { box.value }",
     )
     .unwrap();
     let compiler = PackageCompiler::new(tmp.path().to_owned());
     let result = compiler.compile_file(
         &tmp.path().join("main.fl"),
-        "import { read } from \"./producer\"\nlet _result = read({ value: \"ok\", meta: { next: None } })".into(),
+        "import { read } from \"./producer\"\nconst _result = read({ value: \"ok\", meta: { next: None } })".into(),
     );
     assert!(!result.has_errors(), "{:?}", result.diagnostics);
 }
@@ -227,7 +227,7 @@ fn imported_generic_signatures_isolate_each_producers_private_types() {
         fs::write(
             tmp.path().join(format!("{module}.fl")),
             format!(
-                "type Meta = {{ label: {label_type} }}\ntype Box{suffix}<T> = {{ value: T, meta: Meta }}\nexport let read{suffix}(box: Box{suffix}<string>) -> string = {{ box.value }}"
+                "type Meta = {{ label: {label_type} }}\ntype Box{suffix}<T> = {{ value: T, meta: Meta }}\nexport fn read{suffix}(box: Box{suffix}<string>): string {{ box.value }}"
             ),
         )
         .unwrap();
@@ -258,14 +258,14 @@ fn imported_generic_signatures_isolate_each_producers_private_types() {
             "import { forwardedA as readA, readB } from \"./chain\"".into(),
         ] {
             let valid = format!(
-                "{imports}\nlet _a = readA({{ value: \"ok\", meta: {{ label: \"a\" }} }})\nlet _b = readB({{ value: \"ok\", meta: {{ label: 42 }} }})"
+                "{imports}\nconst _a = readA({{ value: \"ok\", meta: {{ label: \"a\" }} }})\nconst _b = readB({{ value: \"ok\", meta: {{ label: 42 }} }})"
             );
             let path = tmp.path().join("main.fl");
             let result = compiler.compile_file(&path, valid);
             assert!(!result.has_errors(), "{:?}", result.diagnostics);
             for (reader, label) in [("readA", "42"), ("readB", "\"a\"")] {
                 let invalid = format!(
-                    "{imports}\nlet _bad = {reader}({{ value: \"ok\", meta: {{ label: {label} }} }})"
+                    "{imports}\nconst _bad = {reader}({{ value: \"ok\", meta: {{ label: {label} }} }})"
                 );
                 assert!(compiler.compile_file(&path, invalid).has_errors());
             }

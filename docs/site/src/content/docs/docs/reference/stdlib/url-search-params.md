@@ -24,18 +24,18 @@ Read-only access to query-string parameters. Get one via `URL.searchParams` from
 ## Examples
 
 ```floe
-let p = URLSearchParams.parse("a=1&b=2&a=3")
+const p = URLSearchParams.parse("a=1&b=2&a=3")
 
-let first = p |> URLSearchParams.get("a")        // Some("1")
-let all = p |> URLSearchParams.getAll("a")       // ["1", "3"]
-let n = p |> URLSearchParams.size                // 3
-let s = p |> URLSearchParams.toString            // "a=1&b=2&a=3"
+const first = p |> URLSearchParams.get("a")        // Some("1")
+const all = p |> URLSearchParams.getAll("a")       // ["1", "3"]
+const n = p |> URLSearchParams.size                // 3
+const s = p |> URLSearchParams.toString            // "a=1&b=2&a=3"
 ```
 
 Build from a tuple list:
 
 ```floe
-let p = URLSearchParams.fromArray([("q", "floe"), ("page", "2")])
+const p = URLSearchParams.fromArray([("q", "floe"), ("page", "2")])
 p |> URLSearchParams.toString    // "q=floe&page=2"
 ```
 

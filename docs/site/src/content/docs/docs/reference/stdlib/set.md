@@ -31,26 +31,26 @@ Data comes first: `Set.diff(a, b)` is equivalent to `a |> Set.diff(b)`.
 
 ```floe
 // Create a set from an array
-let tags = Set.fromArray(["urgent", "bug", "frontend"])
+const tags = Set.fromArray(["urgent", "bug", "frontend"])
 
 // All operations are immutable
-let updated = tags
+const updated = tags
   |> Set.add("backend")
   |> Set.remove("frontend")
 
 // Check membership
-let isUrgent = tags |> Set.has("urgent")   // true
+const isUrgent = tags |> Set.has("urgent")   // true
 
 // Set operations
-let teamA = Set.fromArray(["alice", "bob", "carol"])
-let teamB = Set.fromArray(["bob", "carol", "dave"])
+const teamA = Set.fromArray(["alice", "bob", "carol"])
+const teamB = Set.fromArray(["bob", "carol", "dave"])
 
-let everyone = Set.union(teamA, teamB)       // {"alice", "bob", "carol", "dave"}
-let overlap = Set.intersect(teamA, teamB)    // {"bob", "carol"}
-let onlyA = Set.diff(teamA, teamB)           // {"alice"}
+const everyone = Set.union(teamA, teamB)       // {"alice", "bob", "carol", "dave"}
+const overlap = Set.intersect(teamA, teamB)    // {"bob", "carol"}
+const onlyA = Set.diff(teamA, teamB)           // {"alice"}
 
 // Convert back to array
-let tagList = tags |> Set.toArray
+const tagList = tags |> Set.toArray
 ```
 
 ## Audit and compatibility decisions
@@ -60,8 +60,8 @@ The audit retains `size`, `has`, `intersect` and `diff`; no `length`, `contains`
 Membership, removal, deduplication and set algebra use JavaScript Set equality: objects compare by identity, NaN equals NaN, and positive/negative zero are the same element. `remove` now also removes NaN correctly. New sets preserve iteration order; map results keep the first occurrence of each output.
 
 ```floe
-let categories = Set.fromArray([1, 2, 3])
-  |> Set.map((n) -> if n > 1 { "many" } else { "one" })
+const categories = Set.fromArray([1, 2, 3])
+  |> Set.map((n) => if n > 1 { "many" } else { "one" })
   |> Set.toArray // ["one", "many"]
-let high = Set.fromArray([1, 2, 3]) |> Set.filter((n) -> n > 1)
+const high = Set.fromArray([1, 2, 3]) |> Set.filter((n) => n > 1)
 ```

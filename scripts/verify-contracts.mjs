@@ -30,7 +30,7 @@ function checkStandalone(compiler) {
   // No tsconfig, environment config or installed TypeScript: keep this graph cacheable.
   const invoke = (...args) => execFileSync(compiler, args, { cwd: cached });
   for (const factor of [2, 2, 3, 2]) {
-    writeFileSync(join(cached, 'src/index.fl'), `export let scale(n: number) -> number = { n * ${factor} }\n`);
+    writeFileSync(join(cached, 'src/index.fl'), `export fn scale(n: number): number { n * ${factor} }\n`);
     invoke('build', 'src', '--emit', 'js', '--out-dir', 'out');
     const stamps = readdirSync(join(cached, '.floe/cache')).filter(file => /^standalone-.*\.stamp$/.test(file));
     assert.equal(stamps.length, 1, 'expected a standalone build receipt');
@@ -80,7 +80,7 @@ function checkStandalone(compiler) {
     build(compiler, true);
     run(process.execPath, 'consumer.mjs');
     const files = published();
-    write('lib/sample.fl', 'export let invalid: number = "wrong"\n');
+    write('lib/sample.fl', 'export const invalid: number = "wrong"\n');
     build(compiler, false);
     assert.equal(read('package.json'), manifest);
     assert.deepEqual(published(), files, 'failed build modified published output');

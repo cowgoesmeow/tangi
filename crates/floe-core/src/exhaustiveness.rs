@@ -652,7 +652,7 @@ mod tests {
     fn unconstrained_large_tuple_positions_are_not_enumerated() {
         let diagnostics = check(
             "type Flag = Flag(boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean)\n\
-             let f(x: (boolean, Flag, Flag, Flag, Flag, Flag)) = { match x { \
+             fn f(x: (boolean, Flag, Flag, Flag, Flag, Flag)) { match x { \
              (true, _, _, _, _, _) -> 1, (false, _, _, _, _, _) -> 0 } }",
         );
         assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
@@ -662,7 +662,7 @@ mod tests {
     fn coverage_budget_bounds_constrained_outer_product() {
         let diagnostics = check(
             "type Flag = Flag(boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean)\n\
-             let f(x: (Flag, Flag, Flag, Flag, Flag)) = { match x { \
+             fn f(x: (Flag, Flag, Flag, Flag, Flag)) { match x { \
              (Flag(true, _, _, _, _, _, _, _), _, _, _, _) -> 1, \
              (_, Flag(true, _, _, _, _, _, _, _), _, _, _) -> 2, \
              (_, _, Flag(true, _, _, _, _, _, _, _), _, _) -> 3, \
@@ -675,26 +675,26 @@ mod tests {
     #[test]
     fn unknown_payload_accepts_irrefutable_destructuring() {
         for source in [
-            "type Id = Id(number)\ntype Status = Confirmed { id: Id } | Pending\nlet f(x: Status) = { match x { Confirmed { id: Id(n) } -> n, Pending -> 0 } }",
-            "type Flag = | Enabled { on: boolean, n: number } | Empty\nlet f(x: Flag) = { match x { Empty -> 0, Enabled { n, on: true } -> n, Enabled { on: false, n } -> 0 } }",
-            "let f(x: Option<Array<number>>) = { match x { Some([..xs]) -> 1, None -> 0 } }",
-            "let f(x: Option<(number, number)>) = { match x { Some((a, b)) -> a, None -> 0 } }",
-            "type Pair = { a: number, b: (number, number) }\nlet f(x: Option<Pair>) = { match x { Some({ a, b: (b, c) }) -> a, None -> 0 } }",
+            "type Id = Id(number)\ntype Status = Confirmed { id: Id } | Pending\nfn f(x: Status) { match x { Confirmed { id: Id(n) } -> n, Pending -> 0 } }",
+            "type Flag = | Enabled { on: boolean, n: number } | Empty\nfn f(x: Flag) { match x { Empty -> 0, Enabled { n, on: true } -> n, Enabled { on: false, n } -> 0 } }",
+            "fn f(x: Option<Array<number>>) { match x { Some([..xs]) -> 1, None -> 0 } }",
+            "fn f(x: Option<(number, number)>) { match x { Some((a, b)) -> a, None -> 0 } }",
+            "type Pair = { a: number, b: (number, number) }\nfn f(x: Option<Pair>) { match x { Some({ a, b: (b, c) }) -> a, None -> 0 } }",
         ] {
             let diagnostics = check(source);
             assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
         }
         let diagnostics = check(
-            "let f(x: Option<(number, number)>) = { match x { Some((0, b)) -> b, None -> 0 } }",
+            "fn f(x: Option<(number, number)>) { match x { Some((0, b)) -> b, None -> 0 } }",
         );
         assert!(has_error(&diagnostics, ErrorCode::NonExhaustiveMatch));
         let diagnostics = check(
-            "type Flag = | Enabled { on: boolean, n: number } | Empty\nlet f(x: Flag) = { match x { Empty -> 0, Enabled { n, on: true } -> n } }",
+            "type Flag = | Enabled { on: boolean, n: number } | Empty\nfn f(x: Flag) { match x { Empty -> 0, Enabled { n, on: true } -> n } }",
         );
         assert!(has_error(&diagnostics, ErrorCode::NonExhaustiveMatch));
         for pattern in ["[]", "[head, ..tail]"] {
             let diagnostics = check(&format!(
-                "let f(x: Option<Array<number>>) = {{ match x {{ Some({pattern}) -> 1, None -> 0 }} }}"
+                "fn f(x: Option<Array<number>>) {{ match x {{ Some({pattern}) -> 1, None -> 0 }} }}"
             ));
             assert!(has_error(&diagnostics, ErrorCode::NonExhaustiveMatch));
         }
@@ -715,7 +715,7 @@ mod tests {
         assert!(budget.0.get() < 1024);
         let diagnostics = check(
             "type Chain = Next(Chain) | End\n\
-             let f(x: Chain) = { match x { Next(_) -> 1, End -> 0 } }",
+             fn f(x: Chain) { match x { Next(_) -> 1, End -> 0 } }",
         );
         assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
     }
@@ -730,7 +730,7 @@ mod tests {
         ] {
             let source = format!(
                 "type Tree = Branch(Tree, Tree) | Leaf\n\
-                 let f(x: Tree) = {{ match x {{ {arms} }} }}"
+                 fn f(x: Tree) {{ match x {{ {arms} }} }}"
             );
             let diagnostics = check(&source);
             assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
@@ -742,7 +742,7 @@ mod tests {
         ] {
             let source = format!(
                 "type Tree = Branch(Tree, Tree) | Leaf\n\
-                 let f(x: Tree) = {{ match x {{ {arms} }} }}"
+                 fn f(x: Tree) {{ match x {{ {arms} }} }}"
             );
             assert!(has_error(&check(&source), ErrorCode::NonExhaustiveMatch));
         }
@@ -752,7 +752,7 @@ mod tests {
     fn repeated_restrictive_arms_share_constructor_enumeration() {
         let repeated = "Some(true) -> 1, ".repeat(128);
         let source = format!(
-            "let f(x: Option<boolean>) = {{ match x {{ \
+            "fn f(x: Option<boolean>) {{ match x {{ \
              {repeated} Some(false) -> 0, None -> 0 }} }}"
         );
         let diagnostics = check(&source);
@@ -780,9 +780,9 @@ mod tests {
     #[test]
     fn nested_boolean_payload_coverage() {
         for source in [
-            "let f(x: Option<boolean>) = { match x { Some(true) -> 1, Some(false) -> 2, None -> 0 } }",
-            "type Inner = On(boolean) | Off\nlet f(x: Option<Inner>) = { match x { Some(On(true)) -> 1, Some(On(false)) -> 2, Some(Off) -> 3, None -> 0 } }",
-            "type Flag = On(boolean) | Off\nlet f(x: (Flag, boolean)) = { match x { (On(true), _) -> 1, (On(false), _) -> 2, (Off, _) -> 0 } }",
+            "fn f(x: Option<boolean>) { match x { Some(true) -> 1, Some(false) -> 2, None -> 0 } }",
+            "type Inner = On(boolean) | Off\nfn f(x: Option<Inner>) { match x { Some(On(true)) -> 1, Some(On(false)) -> 2, Some(Off) -> 3, None -> 0 } }",
+            "type Flag = On(boolean) | Off\nfn f(x: (Flag, boolean)) { match x { (On(true), _) -> 1, (On(false), _) -> 2, (Off, _) -> 0 } }",
         ] {
             let diagnostics = check(source);
             assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
@@ -792,10 +792,10 @@ mod tests {
     #[test]
     fn restrictive_and_guarded_payloads_leave_missing_cases() {
         for source in [
-            "let f(x: Option<boolean>) = { match x { Some(true) -> 1, None -> 0 } }",
-            "let f(x: Option<boolean>) = { match x { Some(true) -> 1, Some(false) when false -> 2, None -> 0 } }",
-            "type Inner = On(boolean) | Off\nlet f(x: Option<Inner>) = { match x { Some(On(true)) -> 1, Some(Off) -> 3, None -> 0 } }",
-            "type Flag = On(boolean) | Off\nlet f(x: (Flag, boolean)) = { match x { (On(true), _) -> 1, (Off, _) -> 0 } }",
+            "fn f(x: Option<boolean>) { match x { Some(true) -> 1, None -> 0 } }",
+            "fn f(x: Option<boolean>) { match x { Some(true) -> 1, Some(false) when false -> 2, None -> 0 } }",
+            "type Inner = On(boolean) | Off\nfn f(x: Option<Inner>) { match x { Some(On(true)) -> 1, Some(Off) -> 3, None -> 0 } }",
+            "type Flag = On(boolean) | Off\nfn f(x: (Flag, boolean)) { match x { (On(true), _) -> 1, (Off, _) -> 0 } }",
         ] {
             assert!(has_error(&check(source), ErrorCode::NonExhaustiveMatch));
         }
@@ -807,7 +807,7 @@ mod tests {
     fn wildcard_is_exhaustive() {
         let diags = check(
             r#"
-let x = match 42 {
+const x = match 42 {
     1 -> "one",
     _ -> "other",
 }
@@ -820,7 +820,7 @@ let x = match 42 {
     fn binding_is_exhaustive() {
         let diags = check(
             r#"
-let x = match 42 {
+const x = match 42 {
     n -> n + 1,
 }
 "#,
@@ -832,8 +832,8 @@ let x = match 42 {
     fn bool_both_branches_exhaustive() {
         let diags = check(
             r#"
-let x: boolean = true
-let y = match x {
+const x: boolean = true
+const y = match x {
     true -> "yes",
     false -> "no",
 }
@@ -847,7 +847,7 @@ let y = match x {
         let diags = check(
             r#"
 type Color = | Red | Green | Blue
-let _f(c: Color) -> string = {
+fn _f(c: Color): string {
     match c {
         Red -> "r",
         Green -> "g",
@@ -863,7 +863,7 @@ let _f(c: Color) -> string = {
     fn option_both_variants_exhaustive() {
         let diags = check(
             r#"
-let _f(x: Option<number>) -> number = {
+fn _f(x: Option<number>): number {
     match x {
         Some(n) -> n,
         None -> 0,
@@ -879,7 +879,7 @@ let _f(x: Option<number>) -> number = {
         let diags = check(
             r#"
 type Method = "GET" | "POST" | "PUT"
-let _f(m: Method) -> string = {
+fn _f(m: Method): string {
     match m {
         "GET" -> "get",
         "POST" -> "post",
@@ -895,7 +895,7 @@ let _f(m: Method) -> string = {
     fn array_empty_and_nonempty_exhaustive() {
         let diags = check(
             r#"
-let _f(xs: Array<number>) -> number = {
+fn _f(xs: Array<number>): number {
     match xs {
         [] -> 0,
         [first, ..rest] -> first,
@@ -912,8 +912,8 @@ let _f(xs: Array<number>) -> number = {
     fn bool_missing_false() {
         let diags = check(
             r#"
-let x: boolean = true
-let y = match x {
+const x: boolean = true
+const y = match x {
     true -> "yes",
 }
 "#,
@@ -926,7 +926,7 @@ let y = match x {
         let diags = check(
             r#"
 type Color = | Red | Green | Blue
-let _f(c: Color) -> string = {
+fn _f(c: Color): string {
     match c {
         Red -> "r",
         Green -> "g",
@@ -941,7 +941,7 @@ let _f(c: Color) -> string = {
     fn number_without_catchall() {
         let diags = check(
             r#"
-let x = match 42 {
+const x = match 42 {
     1 -> "one",
     2 -> "two",
 }
@@ -954,8 +954,8 @@ let x = match 42 {
     fn string_without_catchall() {
         let diags = check(
             r#"
-let x: string = "hello"
-let y = match x {
+const x: string = "hello"
+const y = match x {
     "hello" -> 1,
     "world" -> 2,
 }
@@ -969,7 +969,7 @@ let y = match x {
         let diags = check(
             r#"
 type Method = "GET" | "POST" | "PUT" | "DELETE"
-let _f(m: Method) -> string = {
+fn _f(m: Method): string {
     match m {
         "GET" -> "get",
         "POST" -> "post",
@@ -985,7 +985,7 @@ let _f(m: Method) -> string = {
         let diags = check(
             r#"
 type Status = "ok" | "error" | "pending"
-let _f(s: Status) -> number = {
+fn _f(s: Status): number {
     match s {
         "ok" -> 1,
         _ -> 0,
@@ -1000,7 +1000,7 @@ let _f(s: Status) -> number = {
     fn array_missing_empty_case() {
         let diags = check(
             r#"
-let _f(xs: Array<number>) -> number = {
+fn _f(xs: Array<number>): number {
     match xs {
         [first, ..rest] -> first,
     }
@@ -1014,7 +1014,7 @@ let _f(xs: Array<number>) -> number = {
     fn array_missing_nonempty_case() {
         let diags = check(
             r#"
-let _f(xs: Array<number>) -> number = {
+fn _f(xs: Array<number>): number {
     match xs {
         [] -> 0,
     }
@@ -1030,8 +1030,8 @@ let _f(xs: Array<number>) -> number = {
     fn tuple_bool_bool_exhaustive() {
         let diags = check(
             r#"
-let x: (boolean, boolean) = (true, false)
-let y = match x {
+const x: (boolean, boolean) = (true, false)
+const y = match x {
     (true, true) -> 1,
     (true, false) -> 2,
     (false, true) -> 3,
@@ -1046,8 +1046,8 @@ let y = match x {
     fn tuple_bool_bool_missing_combination() {
         let diags = check(
             r#"
-let x: (boolean, boolean) = (true, false)
-let y = match x {
+const x: (boolean, boolean) = (true, false)
+const y = match x {
     (true, true) -> 1,
     (true, false) -> 2,
     (false, true) -> 3,
@@ -1061,8 +1061,8 @@ let y = match x {
     fn tuple_with_unbounded_needs_catchall() {
         let diags = check(
             r#"
-let x: (number, boolean) = (1, true)
-let y = match x {
+const x: (number, boolean) = (1, true)
+const y = match x {
     (1, true) -> 1,
     (2, false) -> 2,
 }
@@ -1075,8 +1075,8 @@ let y = match x {
     fn tuple_wildcard_exhaustive() {
         let diags = check(
             r#"
-let x: (number, boolean) = (1, true)
-let y = match x {
+const x: (number, boolean) = (1, true)
+const y = match x {
     _ -> 0,
 }
 "#,

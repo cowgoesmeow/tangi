@@ -57,7 +57,7 @@ export function inlineFloe(createHighlighter) {
       if (node.tagName === 'pre') return;
       if (node.tagName === 'code' && node.children.length === 1 && node.children[0].type === 'text') {
         const text = node.children[0].value;
-        if (!text.includes("\n") && /^(?:if|else|match|let|export|type|_)(?:\b|$)|\|>|->|^[\w.]+\(.*\)$|^(?:Option|Result|Array)<|^(?:Some|None|Ok|Err)$/.test(text)) nodes.push(node);
+        if (!text.includes("\n") && /^(?:if|else|match|fn|const|let|export|type|_)(?:\b|$)|\|>|->|=>|^[\w.]+\(.*\)$|^(?:Option|Result|Array)<|^(?:Some|None|Ok|Err)$/.test(text)) nodes.push(node);
         return;
       }
       node.children?.forEach(collect);

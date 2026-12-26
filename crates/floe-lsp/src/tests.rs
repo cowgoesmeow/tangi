@@ -34,13 +34,13 @@ fn imported_generic_private_fields_use_producer_scope_in_editor_diagnostics() {
 
     let path = std::env::temp_dir().join("floe-private-generic-editor/main.fl");
     let producer = path.parent().unwrap().join("producer.fl");
-    let dependency = "typealias Detail = { label: string }\ntypealias Meta = { detail: Detail }\ntypealias Box<T> = { value: T, meta: Meta }\nexport let read(box: Box<string>) -> string = { box.value }";
+    let dependency = "typealias Detail = { label: string }\ntypealias Meta = { detail: Detail }\ntypealias Box<T> = { value: T, meta: Meta }\nexport fn read(box: Box<string>): string { box.value }";
     for (payload, valid) in [
         ("{ detail: { label: \"producer\" } }", true),
         ("{ detail: 42 }", false),
     ] {
         let source = format!(
-            "import {{ read }} from \"./producer\"\ntypealias Meta = {{ detail: number }}\nlet _result = read({{ value: \"ok\", meta: {payload} }})"
+            "import {{ read }} from \"./producer\"\ntypealias Meta = {{ detail: number }}\nconst _result = read({{ value: \"ok\", meta: {payload} }})"
         );
         let program = Parser::new(&source).parse_program().unwrap();
         let (resolved_imports, _) = resolve_imports_cached(
@@ -79,8 +79,8 @@ fn imported_generic_signatures_isolate_producers_in_editor_diagnostics() {
     let b = path.parent().unwrap().join("b.fl");
     let barrel_path = path.parent().unwrap().join("barrel.fl");
     let chain_path = path.parent().unwrap().join("chain.fl");
-    let producer_a = "type Meta = { label: string }\ntype BoxA<T> = { value: T, meta: Meta }\nexport let readA(box: BoxA<string>) -> string = { box.value }";
-    let producer_b = "type Meta = { label: number }\ntype BoxB<T> = { value: T, meta: Meta }\nexport let readB(box: BoxB<string>) -> string = { box.value }";
+    let producer_a = "type Meta = { label: string }\ntype BoxA<T> = { value: T, meta: Meta }\nexport fn readA(box: BoxA<string>): string { box.value }";
+    let producer_b = "type Meta = { label: number }\ntype BoxB<T> = { value: T, meta: Meta }\nexport fn readB(box: BoxB<string>): string { box.value }";
     for imports in [
         "import { readA } from \"./a\"\nimport { readB } from \"./b\"",
         "import { readB } from \"./b\"\nimport { readA } from \"./a\"",
@@ -97,7 +97,7 @@ fn imported_generic_signatures_isolate_producers_in_editor_diagnostics() {
                 ("\"a\"", "\"a\"", false),
             ] {
                 let source = format!(
-                    "{imports}\nlet _a = readA({{ value: \"ok\", meta: {{ label: {label_a} }} }})\nlet _b = readB({{ value: \"ok\", meta: {{ label: {label_b} }} }})"
+                    "{imports}\nconst _a = readA({{ value: \"ok\", meta: {{ label: {label_a} }} }})\nconst _b = readB({{ value: \"ok\", meta: {{ label: {label_b} }} }})"
                 );
                 let program = Parser::new(&source).parse_program().unwrap();
                 let (resolved_imports, _) = resolve_imports_cached(
@@ -146,7 +146,7 @@ fn branching_generic_expansion_reports_an_editor_diagnostic() {
         nested = format!("Pair<{nested}>");
     }
     let source = format!(
-        "typealias Pair<T> = {{ left: T, right: T }}\nlet identity(value: {nested}) -> {nested} = {{ value }}"
+        "typealias Pair<T> = {{ left: T, right: T }}\nfn identity(value: {nested}): {nested} {{ value }}"
     );
     let analysed = analyse::analyse_module(&source, ModuleInputs::default());
     let diagnostics = FloeLsp::convert_diagnostics(&source, &analysed.diagnostics);
@@ -160,7 +160,7 @@ fn branching_generic_expansion_reports_an_editor_diagnostic() {
 
 #[test]
 fn generic_record_diagnostics_reject_bad_payload_without_unbound_parameter() {
-    let source = "typealias Box<T> = { value: T }\nlet good: Box<string> = { value: \"ok\" }\nlet bad: Box<number> = { value: \"wrong\" }";
+    let source = "typealias Box<T> = { value: T }\nconst good: Box<string> = { value: \"ok\" }\nconst bad: Box<number> = { value: \"wrong\" }";
     let analysed = analyse::analyse_module(source, ModuleInputs::default());
     let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
     assert!(
@@ -179,7 +179,7 @@ fn generic_record_diagnostics_reject_bad_payload_without_unbound_parameter() {
 
 #[test]
 fn diagnostic_batch_preserves_unsorted_unicode_ranges() {
-    let source = "let a = \"😀\";\r\nlet b = \"é\";\n";
+    let source = "const a = \"😀\";\r\nconst b = \"é\";\n";
     let spans = [
         (source.len(), source.len()),
         (11, 12),
@@ -204,7 +204,7 @@ fn diagnostic_batch_preserves_unsorted_unicode_ranges() {
 
 #[test]
 fn type_mismatches_preserve_offending_values_and_actionable_help() {
-    let source = "let take(value: number) -> number = { value }\nlet assigned: number = \"bad\"\nlet returned() -> number = { \"wrong\" }\nlet called = take(\"argument\")\n";
+    let source = "fn take(value: number): number { value }\nconst assigned: number = \"bad\"\nfn returned(): number { \"wrong\" }\nconst called = take(\"argument\")\n";
     let analysed = analyse::analyse_module(source, ModuleInputs::default());
     let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
     for (value, context, help) in [
@@ -243,8 +243,8 @@ fn type_mismatches_preserve_offending_values_and_actionable_help() {
 #[test]
 fn type_mismatches_pin_named_and_partial_arguments_to_the_value() {
     for source in [
-        "let take(first: number, second: string) -> number = { first }\nlet bad = take(second: \"ok\", first: \"bad\")",
-        "let take(first: number, second: string) -> number = { first }\nlet bad = take(\"bad\", _)",
+        "fn take(first: number, second: string): number { first }\nconst bad = take(second: \"ok\", first: \"bad\")",
+        "fn take(first: number, second: string): number { first }\nconst bad = take(\"bad\", _)",
     ] {
         let analysed = analyse::analyse_module(source, ModuleInputs::default());
         let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
@@ -264,7 +264,7 @@ fn type_mismatches_pin_named_and_partial_arguments_to_the_value() {
 #[test]
 fn type_mismatches_only_suggest_option_wrapping_for_compatible_payloads() {
     for (value, wrapping) in [("1", true), ("\"bad\"", false)] {
-        let source = format!("let value: Option<number> = {value}");
+        let source = format!("const value: Option<number> = {value}");
         let analysed = analyse::analyse_module(&source, ModuleInputs::default());
         let diagnostic = analysed
             .diagnostics
@@ -286,7 +286,7 @@ fn type_mismatches_only_suggest_option_wrapping_for_compatible_payloads() {
 
 #[test]
 fn template_interpolation_diagnostics_retain_editor_range() {
-    let source = "let text = `😀\n${`nested ${1 +}`}`";
+    let source = "const text = `😀\n${`nested ${1 +}`}`";
     let (_, errors) = Parser::parse_lossy(source);
     assert!(!errors.is_empty());
     for error in errors {
@@ -300,7 +300,7 @@ fn template_interpolation_diagnostics_retain_editor_range() {
 #[test]
 fn imported_union_alias_diagnostics_keep_payload_checks() {
     use floe_core::interop::{DtsExport, TsType};
-    let source = "import { Status as State } from \"sdk\"\nlet identity(value: State) -> State = { value }\nlet bad = identity(true)";
+    let source = "import { Status as State } from \"sdk\"\nfn identity(value: State): State { value }\nconst bad = identity(true)";
     let mut inputs = ModuleInputs::default();
     inputs.externs.dts_imports.insert(
         "sdk".into(),
@@ -332,7 +332,7 @@ fn imported_union_alias_diagnostics_keep_payload_checks() {
 fn relative_ts_result_pattern_diagnostics_preserve_direct_import_semantics() {
     use floe_core::interop::{DtsExport, TsType};
     let source = r#"import { person } from "./person"
-let name() -> string = {
+fn name(): string {
     match person() {
         Ok(p) -> p.name,
         Err(_) -> "missing",
@@ -368,7 +368,7 @@ let name() -> string = {
 
 #[test]
 fn offset_to_position_first_line() {
-    let source = "let x = 42";
+    let source = "const x = 42";
     let pos = offset_to_position(source, 6);
     assert_eq!(pos.line, 0);
     assert_eq!(pos.character, 6);
@@ -376,15 +376,15 @@ fn offset_to_position_first_line() {
 
 #[test]
 fn offset_to_position_second_line() {
-    let source = "let x = 42\nlet y = 10";
-    let pos = offset_to_position(source, 19);
+    let source = "const x = 42\nconst y = 10";
+    let pos = offset_to_position(source, 21);
     assert_eq!(pos.line, 1);
     assert_eq!(pos.character, 8);
 }
 
 #[test]
 fn offset_to_range_basic() {
-    let source = "let x = 42";
+    let source = "const x = 42";
     let range = offset_to_range(source, 6, 7);
     assert_eq!(range.start.line, 0);
     assert_eq!(range.start.character, 6);
@@ -426,21 +426,21 @@ fn utf16_positions_after_astral_characters() {
 
 #[test]
 fn word_at_offset_basic() {
-    let source = "let hello = 42";
+    let source = "const hello = 42";
     assert_eq!(word_at_offset(source, 6), "hello");
     assert_eq!(word_at_offset(source, 8), "hello");
 }
 
 #[test]
 fn word_at_offset_at_boundary() {
-    let source = "let x = 42";
-    assert_eq!(word_at_offset(source, 0), "let");
+    let source = "const x = 42";
+    assert_eq!(word_at_offset(source, 0), "const");
 }
 
 #[test]
 fn word_prefix_at_offset_partial() {
-    let source = "let hel";
-    assert_eq!(word_prefix_at_offset(source, 7), "hel");
+    let source = "const hel";
+    assert_eq!(word_prefix_at_offset(source, source.len()), "hel");
 }
 
 #[test]
@@ -463,7 +463,7 @@ fn banned_keyword_produces_parse_error() {
 #[test]
 fn reserved_named_imports_index_local_names() {
     let source = "import trusted { type, type as arkType, default as factory } from \"pkg\"\n\
-                  export let build() = { (type(\"string\"), arkType(\"number\"), factory()) }";
+                  export fn build() { (type(\"string\"), arkType(\"number\"), factory()) }";
     let index = build_index(source);
     for name in ["type", "arkType", "factory"] {
         let symbols = index.find_by_name(name);
@@ -482,41 +482,41 @@ fn reserved_named_imports_index_local_names() {
 
 #[test]
 fn symbol_index_function() {
-    let source = "let add(a: number, b: number) -> number = { a + b }";
+    let source = "fn add(a: number, b: number): number { a + b }";
     let index = build_index(source);
     let syms = index.find_by_name("add");
     assert_eq!(syms.len(), 1);
     assert_eq!(syms[0].kind, SymbolKind::FUNCTION);
     assert_eq!(
-        syms[0].detail, "let add(a: number, b: number) -> number",
+        syms[0].detail, "fn add(a: number, b: number): number",
         "function detail should use => for return type, not :"
     );
 }
 
 #[test]
 fn symbol_index_function_no_return_type() {
-    let source = "let greet(name: string) = { Console.log(name) }";
+    let source = "fn greet(name: string) { Console.log(name) }";
     let index = build_index(source);
     let syms = index.find_by_name("greet");
     assert_eq!(syms.len(), 1);
     assert_eq!(
-        syms[0].detail, "let greet(name: string) -> ()",
+        syms[0].detail, "fn greet(name: string): ()",
         "function without return type should show the checker's inferred return"
     );
 }
 
 #[test]
 fn symbol_index_exported_function() {
-    let source = "export let hello() -> string = { \"hi\" }";
+    let source = "export fn hello(): string { \"hi\" }";
     let index = build_index(source);
     let syms = index.find_by_name("hello");
     assert_eq!(syms.len(), 1);
-    assert_eq!(syms[0].detail, "export let hello() -> string",);
+    assert_eq!(syms[0].detail, "export fn hello(): string",);
 }
 
 #[test]
 fn symbol_index_const() {
-    let source = "let x = 42";
+    let source = "const x = 42";
     let index = build_index(source);
     let syms = index.find_by_name("x");
     assert_eq!(syms.len(), 1);
@@ -601,8 +601,8 @@ fn pipe_context_detected() {
     assert!(is_pipe_context("users |> ", 9));
     assert!(is_pipe_context("users |>  ", 10));
     assert!(is_pipe_context("x |> f() |> ", 12));
-    assert!(!is_pipe_context("let x = 42", 10));
-    assert!(!is_pipe_context("let x = |", 9));
+    assert!(!is_pipe_context("const x = 42", 10));
+    assert!(!is_pipe_context("const x = |", 9));
 }
 
 #[test]
@@ -720,7 +720,7 @@ fn function_symbol_stores_first_param_type() {
     // Concrete types only — the index sources `first_param_type` from the
     // checker's resolved signature, so unbound generics like `T` without a
     // declared type parameter would surface as `<error>`.
-    let source = "let head(arr: Array<number>) -> number = { 0 }";
+    let source = "fn head(arr: Array<number>): number { 0 }";
     let index = build_index(source);
     let syms = index.find_by_name("head");
     assert_eq!(syms.len(), 1);
@@ -735,8 +735,8 @@ fn function_symbol_stores_first_param_type() {
 fn jsx_component_source() -> &'static str {
     r#"import { useState, JSX } from "react"
 
-export let Counter() -> JSX.Element = {
-    let (_count, setCount) = useState(0)
+export fn Counter(): JSX.Element {
+    const (_count, setCount) = useState(0)
 
     <div>
         <h1>Count</h1>
@@ -868,8 +868,8 @@ fn simulate_hover(source: &str, name: &str) -> Option<String> {
 fn hover_destructured_const_shows_type() {
     let source = r#"
 import { useState } from "react"
-export let App() -> JSX.Element = {
-    let (input, setInput) = useState("")
+export fn App(): JSX.Element {
+    const (input, setInput) = useState("")
     <div>{input}</div>
 }
 "#;
@@ -889,7 +889,7 @@ export let App() -> JSX.Element = {
 
 #[test]
 fn hover_simple_const_debug() {
-    let source = r#"let pee = "test""#;
+    let source = r#"const pee = "test""#;
     let hover = simulate_hover(source, "pee");
     assert!(hover.is_some());
     let detail = hover.unwrap();
@@ -903,8 +903,8 @@ fn hover_simple_const_debug() {
 #[test]
 fn shadow_error_in_checker() {
     let source = r#"
-let x = 5
-let x = 10
+const x = 5
+const x = 10
 "#;
     let (_index, _type_map) = build_index_and_types(source);
     let (diags, _, _, _) = floe_core::checker::Checker::new().check_with_types(
@@ -925,19 +925,19 @@ let x = 10
 #[test]
 fn hover_const_shows_inferred_type() {
     // const without explicit type annotation should show inferred type
-    let hover = simulate_hover("let x = 42", "x");
+    let hover = simulate_hover("const x = 42", "x");
     assert!(hover.is_some());
     let detail = hover.unwrap();
     assert!(
         detail.contains("number"),
-        "hover for let x = 42 should show 'number', got: {detail}"
+        "hover for const x = 42 should show 'number', got: {detail}"
     );
 }
 
 #[test]
 fn hover_const_with_annotation_shows_annotation() {
     // const with explicit type annotation should show the annotation
-    let hover = simulate_hover("let x: number = 42", "x");
+    let hover = simulate_hover("const x: number = 42", "x");
     assert!(hover.is_some());
     let detail = hover.unwrap();
     assert!(
@@ -948,33 +948,33 @@ fn hover_const_with_annotation_shows_annotation() {
 
 #[test]
 fn hover_const_string_shows_type() {
-    let hover = simulate_hover(r#"let msg = "hello""#, "msg");
+    let hover = simulate_hover(r#"const msg = "hello""#, "msg");
     assert!(hover.is_some());
     let detail = hover.unwrap();
     assert!(
         detail.contains("string"),
-        "hover for let msg = \"hello\" should show 'string', got: {detail}"
+        "hover for const msg = \"hello\" should show 'string', got: {detail}"
     );
 }
 
 #[test]
 fn hover_const_bool_shows_type() {
-    let hover = simulate_hover("let flag = true", "flag");
+    let hover = simulate_hover("const flag = true", "flag");
     assert!(hover.is_some());
     let detail = hover.unwrap();
     assert!(
         detail.contains("boolean"),
-        "hover for let flag = true should show 'boolean', got: {detail}"
+        "hover for const flag = true should show 'boolean', got: {detail}"
     );
 }
 
 #[test]
 fn hover_function_shows_signature() {
-    let hover = simulate_hover("let add(a: number, b: number) -> number = { a + b }", "add");
+    let hover = simulate_hover("fn add(a: number, b: number): number { a + b }", "add");
     assert!(hover.is_some());
     let detail = hover.unwrap();
     assert!(
-        detail.contains("let add"),
+        detail.contains("fn add"),
         "hover for function should show signature, got: {detail}"
     );
     assert!(
@@ -987,26 +987,26 @@ fn hover_function_shows_signature() {
 fn hover_const_function_value_shows_type() {
     // A const assigned to a function call should show the inferred return type
     let source = r#"
-let getNum() -> number = { 42 }
-let result = getNum()
+fn getNum(): number { 42 }
+const result = getNum()
 "#;
     let hover = simulate_hover(source, "result");
     assert!(hover.is_some());
     let detail = hover.unwrap();
     assert!(
         detail.contains("number"),
-        "hover for let result = getNum() should show inferred type 'number', got: {detail}"
+        "hover for const result = getNum() should show inferred type 'number', got: {detail}"
     );
 }
 
 #[test]
 fn hover_fn_with_return_type_shows_it() {
     // A function with explicit return type should show it
-    let hover = simulate_hover("let double(x: number) -> number = { x * 2 }", "double");
+    let hover = simulate_hover("fn double(x: number): number { x * 2 }", "double");
     assert!(hover.is_some());
     let detail = hover.unwrap();
     assert!(
-        detail.contains("-> number"),
+        detail.contains(": number"),
         "hover for fn with return type should show it, got: {detail}"
     );
 }
@@ -1014,7 +1014,7 @@ fn hover_fn_with_return_type_shows_it() {
 #[test]
 fn hover_fn_without_return_type_skips_unresolved() {
     // When the checker can't fully resolve the return type, don't show ?T variables
-    let hover = simulate_hover("let double(x: number) = { x * 2 }", "double");
+    let hover = simulate_hover("fn double(x: number) { x * 2 }", "double");
     assert!(hover.is_some());
     let detail = hover.unwrap();
     assert!(
@@ -1028,11 +1028,11 @@ fn unannotated_const_detail_includes_inferred_type() {
     // Symbol detail is enriched with the checker's inferred type at build
     // time so hover renders `Symbol.detail` directly without a separate
     // enrichment pass.
-    let source = "let x = 42";
+    let source = "const x = 42";
     let (index, type_map) = build_index_and_types(source);
     let syms = index.find_by_name("x");
     assert_eq!(syms.len(), 1);
-    assert_eq!(syms[0].detail, "let x: number");
+    assert_eq!(syms[0].detail, "const x: number");
     assert_eq!(type_map.get("x").map(|s| s.as_str()), Some("number"));
 }
 
@@ -1040,9 +1040,9 @@ fn unannotated_const_detail_includes_inferred_type() {
 fn hover_nested_const_shows_type() {
     // Reproduces #583: const inside nested fn shows no type on hover
     let source = r#"
-let outer() = {
-    let inner() = {
-        let s = "hello"
+fn outer() {
+    fn inner() {
+        const s = "hello"
     }
 }
 "#;
@@ -1058,9 +1058,9 @@ let outer() = {
 fn hover_nested_const_with_type_annotation() {
     // const with type annotation should show type even when nested
     let source = r#"
-let outer() = {
-    let inner() = {
-        let s: Option<number> = None
+fn outer() {
+    fn inner() {
+        const s: Option<number> = None
     }
 }
 "#;
@@ -1142,7 +1142,7 @@ fn jsx_tag_detected() {
     assert!(is_in_jsx_tag("<button on", 10));
     assert!(is_in_jsx_tag("<div className", 14));
     assert!(!is_in_jsx_tag("<button>content", 15));
-    assert!(!is_in_jsx_tag("let x = 42", 10));
+    assert!(!is_in_jsx_tag("const x = 42", 10));
 }
 
 #[test]
@@ -1169,7 +1169,7 @@ fn jsx_attribute_completions_all() {
 
 #[test]
 fn lambda_event_completions_on_change() {
-    let source = r#"<input onChange={(e) -> e.}"#;
+    let source = r#"<input onChange={(e) => e.}"#;
     let offset = source.len();
     let items = lambda_event_completions(source, offset, "");
     assert!(items.is_some(), "should provide event completions");
@@ -1180,7 +1180,7 @@ fn lambda_event_completions_on_change() {
 
 #[test]
 fn lambda_event_completions_target_value() {
-    let source = r#"<input onChange={(e) -> e.target.}"#;
+    let source = r#"<input onChange={(e) => e.target.}"#;
     let offset = source.len();
     let items = lambda_event_completions(source, offset, "");
     assert!(
@@ -1194,7 +1194,7 @@ fn lambda_event_completions_target_value() {
 
 #[test]
 fn lambda_event_completions_not_in_normal_lambda() {
-    let source = r#"let f(x) = x."#;
+    let source = r#"fn f(x) = x."#;
     let offset = source.len();
     let items = lambda_event_completions(source, offset, "");
     assert!(
@@ -1287,7 +1287,7 @@ fn exports_without_a_types_condition_reports_no_diagnostic() {
 
     let (diags, index) = enrich(
         r#"import trusted { toZonedTime } from "zoned"
-export let show() -> string = { toZonedTime("today", "UTC") }"#,
+export fn show(): string { toZonedTime("today", "UTC") }"#,
         root,
     );
 
@@ -1326,7 +1326,7 @@ fn a_package_without_any_declaration_file_is_not_e013() {
 
     let (diags, _) = enrich(
         r#"import trusted { value } from "jsonly"
-let _copy = value"#,
+const _copy = value"#,
         root,
     );
     assert!(
@@ -1374,7 +1374,7 @@ fn a_hoisted_node_modules_resolves_from_a_nested_project_directory() {
 
     let (diags, index) = enrich(
         r#"import trusted { shout } from "hoisted"
-export let run() -> string = { shout("hello") }"#,
+export fn run(): string { shout("hello") }"#,
         &nested,
     );
 
@@ -1435,7 +1435,7 @@ fn import_path_at_offset_not_on_path() {
 
 #[test]
 fn import_path_at_offset_non_import_line() {
-    let source = r#"let x = "hello""#;
+    let source = r#"const x = "hello""#;
     let result = import_path_at_offset(source, 12);
     assert_eq!(result, None);
 }
@@ -1463,14 +1463,14 @@ fn symbol_index_for_block_function_detail() {
     let source = r#"
 type Todo = { text: string, done: boolean }
 for Array<Todo> {
-    export let remaining(self) -> number = { 0 }
+    export fn remaining(self): number { 0 }
 }
 "#;
     let index = build_index(source);
     let syms = index.find_by_name("remaining");
     assert!(!syms.is_empty());
     assert_eq!(
-        syms[0].detail, "let remaining(self: Array<Todo>) -> number",
+        syms[0].detail, "fn remaining(self: Array<Todo>): number",
         "for-block function should show clean signature, not wrapped in for {{ }}"
     );
 }
@@ -1487,8 +1487,8 @@ fn import_path_at_offset_bare_import() {
 #[test]
 fn hover_inner_function_shows_unit_return() {
     let source = r#"
-export let outer() -> () = {
-    let handleAdd() = {
+export fn outer(): () {
+    fn handleAdd(): () {
         Console.log("hi")
     }
     handleAdd()
@@ -1499,8 +1499,8 @@ export let outer() -> () = {
     let detail = hover.unwrap();
     eprintln!("HOVER handleAdd: {detail}");
     assert!(
-        detail.contains("-> ()"),
-        "handleAdd hover should show -> (), got: {detail}"
+        detail.contains(": ()"),
+        "handleAdd hover should show : (), got: {detail}"
     );
 }
 
@@ -1540,9 +1540,9 @@ fn simulate_goto_def(source: &str, cursor_offset: usize) -> Option<(usize, usize
 
 #[test]
 fn goto_def_type_usage_in_annotation() {
-    let source = "type Color = | Red | Green | Blue\nlet pick(c: Color) -> string = { \"ok\" }\n";
+    let source = "type Color = | Red | Green | Blue\nfn pick(c: Color): string { \"ok\" }\n";
     // Find "Color" in let pick(c: Color)
-    let usage_offset = source.find("let pick(c: Color)").unwrap() + "let pick(c: ".len();
+    let usage_offset = source.find("fn pick(c: Color)").unwrap() + "fn pick(c: ".len();
     eprintln!(
         "Color usage at offset {usage_offset}, char: {:?}",
         &source[usage_offset..usage_offset + 5]
@@ -1556,7 +1556,7 @@ fn goto_def_type_usage_in_annotation() {
 
 #[test]
 fn goto_def_const_variable_usage() {
-    let source = "let first(x: number) -> number = { x + 1 }\nlet second(x: number) -> number = { x + 2 }\n\nlet a = first(1)\nlet b = second(a)\n";
+    let source = "fn first(x: number): number { x + 1 }\nfn second(x: number): number { x + 2 }\n\nconst a = first(1)\nconst b = second(a)\n";
     // Find "a" in second(a)
     let usage_offset = source.find("second(a)").unwrap() + "second(".len();
     eprintln!(
@@ -1572,7 +1572,7 @@ fn goto_def_const_variable_usage() {
 
 #[test]
 fn goto_def_union_variant_in_match() {
-    let source = "type Color = | Red | Green | Blue\nlet describe(c: Color) -> string = {\n    match c {\n        Red -> \"red\",\n        Green -> \"green\",\n        Blue -> \"blue\",\n    }\n}\n";
+    let source = "type Color = | Red | Green | Blue\nfn describe(c: Color): string {\n    match c {\n        Red -> \"red\",\n        Green -> \"green\",\n        Blue -> \"blue\",\n    }\n}\n";
     // Find "Red" in match arm
     let usage_offset = source.find("Red -> \"red\"").unwrap();
     eprintln!(
@@ -1590,7 +1590,7 @@ fn goto_def_union_variant_in_match() {
 fn type_map_has_field_entries_for_records() {
     let source = r#"
 type User = { name: string, age: number }
-let u = User(name: "a", age: 1)
+const u = User(name: "a", age: 1)
 "#;
     let (_, type_map) = build_index_and_types(source);
     assert_eq!(
@@ -1614,7 +1614,7 @@ let u = User(name: "a", age: 1)
 fn dot_access_completions_for_record_type() {
     let source = r#"
 type User = { name: string, age: number }
-let u = User(name: "a", age: 1)
+const u = User(name: "a", age: 1)
 "#;
     let (index, type_map) = build_index_and_types(source);
     let items = dot_access_completions("u", "", &type_map, &index, |_| None);
@@ -1692,13 +1692,13 @@ fn dot_access_completions_for_imported_generic_type() {
 
 #[test]
 fn end_position_no_trailing_newline() {
-    let pos = end_position("let x = 1");
-    assert_eq!(pos, Position::new(0, 9));
+    let pos = end_position("const x = 1");
+    assert_eq!(pos, Position::new(0, 11));
 }
 
 #[test]
 fn end_position_single_trailing_newline() {
-    let pos = end_position("let x = 1\n");
+    let pos = end_position("const x = 1\n");
     assert_eq!(pos, Position::new(1, 0));
 }
 
@@ -1707,7 +1707,7 @@ fn end_position_multiple_trailing_newlines_covers_all() {
     // The previous implementation using `str::lines()` returned (2, 0) here,
     // leaving the final "\n" outside the edit range — which caused the
     // formatter to leave two trailing newlines after applying the TextEdit.
-    let pos = end_position("let x = 1\n\n\n");
+    let pos = end_position("const x = 1\n\n\n");
     assert_eq!(pos, Position::new(3, 0));
 }
 
@@ -1721,8 +1721,8 @@ fn end_position_multiline_no_trailing_newline() {
 fn end_position_utf16_surrogate_pair_on_last_line() {
     // "𝕊" (U+1D54A) is encoded as two UTF-16 code units — LSP character
     // offsets must count code units, not chars.
-    let pos = end_position("let s = \"𝕊\"");
-    assert_eq!(pos, Position::new(0, 12));
+    let pos = end_position("const s = \"𝕊\"");
+    assert_eq!(pos, Position::new(0, 14));
 }
 
 #[test]
@@ -1737,8 +1737,8 @@ fn fluent_method_hover_uses_the_instantiated_receiver() {
     )
     .unwrap();
     let source = r#"import trusted { decoder } from "./sdk"
-export let read(input: string) -> string = {
-    let schema = decoder("example").min(2)
+export fn read(input: string): string {
+    const schema = decoder("example").min(2)
     schema.parse(input)
 }"#;
     let compiler = PackageCompiler::new(dir.path().to_owned());
@@ -2027,13 +2027,13 @@ async fn scheduling_project_discovery_transfers_published_dependency_ownership()
         std::fs::create_dir(&nested).unwrap();
         std::fs::write(
             dir.path().join("dep.fl"),
-            "export let value() -> number = { 42 }",
+            "export fn value(): number { 42 }",
         )
         .unwrap();
         let uri = Url::from_file_path(nested.join("main.fl")).unwrap();
-        let source = "import { value } from \"../dep\"\nlet answer = value()";
+        let source = "import { value } from \"../dep\"\nconst answer = value()";
         server
-            .edit_document(keeper, "let keep_parent = true", 1, true)
+            .edit_document(keeper, "const keep_parent = true", 1, true)
             .await;
         scheduling_diagnostic(&mut wire).await;
         server.edit_document(uri.clone(), source, 1, true).await;
@@ -2052,7 +2052,7 @@ async fn scheduling_project_discovery_transfers_published_dependency_ownership()
                 if keep_import {
                     source
                 } else {
-                    "let detached = true"
+                    "const detached = true"
                 },
                 2,
                 false,
@@ -2085,10 +2085,10 @@ async fn scheduling_repeated_project_changes_release_retired_state() {
     let uri = Url::from_file_path(nested.join("main.fl")).unwrap();
     std::fs::write(
         dir.path().join("dep.fl"),
-        "export let value() -> number = { 42 }",
+        "export fn value(): number { 42 }",
     )
     .unwrap();
-    let source = "import { value } from \"../dep\"\nexport let answer: number = value()";
+    let source = "import { value } from \"../dep\"\nexport const answer: number = value()";
     let mut retired_project = None::<std::sync::Weak<Project>>;
     let mut retired_source = None::<std::sync::Weak<str>>;
     for version in 1..=64 {
@@ -2138,7 +2138,7 @@ async fn scheduling_repeated_edit_bursts_publish_only_latest_diagnostics() {
     let (server, mut wire, transport) = scheduling_server().await;
     let (_dir, uri) = scheduling_project();
     server
-        .edit_document(uri.clone(), "let answer = 0", 0, true)
+        .edit_document(uri.clone(), "const answer = 0", 0, true)
         .await;
     scheduling_diagnostic(&mut wire).await;
     let project = server.inputs.lock().await.open[&uri].project.clone();
@@ -2151,9 +2151,9 @@ async fn scheduling_repeated_edit_bursts_publish_only_latest_diagnostics() {
             let uri = uri.clone();
             tokio::spawn(async move {
                 let source = if edit == 8 && round % 2 == 0 {
-                    "export let answer: number = \"wrong\""
+                    "export const answer: number = \"wrong\""
                 } else {
-                    "export let answer: number = 42"
+                    "export const answer: number = 42"
                 };
                 server
                     .edit_document(uri, source, round * 8 + edit, false)
@@ -2199,7 +2199,7 @@ async fn scheduling_repeated_project_visits_release_closed_sessions() {
     for _ in 0..32 {
         let (_dir, uri) = scheduling_project();
         server
-            .edit_document(uri.clone(), "export let answer = 42", 1, true)
+            .edit_document(uri.clone(), "export const answer = 42", 1, true)
             .await;
         let publication = scheduling_diagnostic(&mut wire).await;
         assert_eq!(publication["uri"], uri.as_str());
@@ -2238,13 +2238,13 @@ async fn scheduling_close_during_project_transfer_releases_published_owner() {
     std::fs::create_dir(&nested).unwrap();
     std::fs::write(
         dir.path().join("dep.fl"),
-        "export let value() -> number = { 42 }",
+        "export fn value(): number { 42 }",
     )
     .unwrap();
     let uri = Url::from_file_path(nested.join("main.fl")).unwrap();
-    let source = "import { value } from \"../dep\"\nlet answer = value()";
+    let source = "import { value } from \"../dep\"\nconst answer = value()";
     server
-        .edit_document(keeper, "let keep_parent = true", 1, true)
+        .edit_document(keeper, "const keep_parent = true", 1, true)
         .await;
     scheduling_diagnostic(&mut wire).await;
     server.edit_document(uri.clone(), source, 1, true).await;
@@ -2253,7 +2253,7 @@ async fn scheduling_close_during_project_transfer_releases_published_owner() {
     std::fs::write(nested.join("tsconfig.json"), "{}").unwrap();
     let child_uri = Url::from_file_path(nested.join("keeper.fl")).unwrap();
     server
-        .edit_document(child_uri.clone(), "let keep_child = true", 1, true)
+        .edit_document(child_uri.clone(), "const keep_child = true", 1, true)
         .await;
     scheduling_diagnostic(&mut wire).await;
     let child = server.inputs.lock().await.open[&child_uri].project.clone();
@@ -2285,11 +2285,11 @@ async fn scheduling_failed_resolver_retains_only_current_dependency_graph() {
     .unwrap();
     for version in 1..=4 {
         let dependency = dir.path().join(format!("dep{version}.fl"));
-        std::fs::write(&dependency, "export let value() -> number = { 42 }").unwrap();
+        std::fs::write(&dependency, "export fn value(): number { 42 }").unwrap();
         server
             .edit_document(
                 uri.clone(),
-                format!("import {{ value }} from \"./dep{version}\"\nlet answer = value()"),
+                format!("import {{ value }} from \"./dep{version}\"\nconst answer = value()"),
                 version,
                 version == 1,
             )
@@ -2318,7 +2318,7 @@ async fn scheduling_failed_resolver_retains_only_current_dependency_graph() {
     }
     let project = server.inputs.lock().await.open[&uri].project.clone();
     server
-        .edit_document(uri.clone(), "let detached = true", 5, false)
+        .edit_document(uri.clone(), "const detached = true", 5, false)
         .await;
     assert_eq!(scheduling_diagnostic(&mut wire).await["version"], 5);
     assert!(scheduling_syntax_paths(&*project.analysis.lock().await).is_empty());
@@ -2334,14 +2334,14 @@ async fn scheduling_close_prunes_after_compiler_acquisition_before_analysis() {
     let keeper = Url::from_file_path(dir.path().join("keeper.fl")).unwrap();
     std::fs::write(
         dir.path().join("dep.fl"),
-        "export let value() -> number = { 42 }",
+        "export fn value(): number { 42 }",
     )
     .unwrap();
-    let source = "import { value } from \"./dep\"\nlet answer = value()";
+    let source = "import { value } from \"./dep\"\nconst answer = value()";
     server.edit_document(uri.clone(), source, 1, true).await;
     scheduling_diagnostic(&mut wire).await;
     server
-        .edit_document(keeper, "let keep_project = true", 1, true)
+        .edit_document(keeper, "const keep_project = true", 1, true)
         .await;
     scheduling_diagnostic(&mut wire).await;
     let project = server.inputs.lock().await.open[&uri].project.clone();
@@ -2374,7 +2374,7 @@ async fn scheduling_shared_dependency_cache_lifetime_is_project_local() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("shared.fl"),
-        "export let value() -> number = { 42 }",
+        "export fn value(): number { 42 }",
     )
     .unwrap();
     let mut uris = Vec::new();
@@ -2386,7 +2386,7 @@ async fn scheduling_shared_dependency_cache_lifetime_is_project_local() {
         server
             .edit_document(
                 uri.clone(),
-                "import { value } from \"../shared\"\nlet answer = value()",
+                "import { value } from \"../shared\"\nconst answer = value()",
                 1,
                 true,
             )
@@ -2407,7 +2407,7 @@ async fn scheduling_shared_dependency_cache_lifetime_is_project_local() {
     assert_eq!(scheduling_syntax_paths(&*a.analysis.lock().await), shared);
     assert_eq!(scheduling_syntax_paths(&*b.analysis.lock().await), shared);
     server
-        .edit_document(uris[0].clone(), "let detached = true", 2, false)
+        .edit_document(uris[0].clone(), "const detached = true", 2, false)
         .await;
     scheduling_diagnostic(&mut wire).await;
     assert!(scheduling_syntax_paths(&*a.analysis.lock().await).is_empty());
@@ -2429,10 +2429,10 @@ async fn scheduling_syntax_lifetime_tracks_live_imports_and_revalidates_reopened
         let name = format!("dep{version}");
         std::fs::write(
             dir.path().join(format!("{name}.fl")),
-            "export let value() -> number = { 42 }",
+            "export fn value(): number { 42 }",
         )
         .unwrap();
-        let source = format!("import {{ value }} from \"./{name}\"\nlet answer: number = value()");
+        let source = format!("import {{ value }} from \"./{name}\"\nconst answer: number = value()");
         // Same compiler and input sequence without editor lifetime pruning.
         // This is a retained-tree comparison, not an allocator/RSS estimate.
         FloeLsp::analyse_document(
@@ -2474,7 +2474,7 @@ async fn scheduling_syntax_lifetime_tracks_live_imports_and_revalidates_reopened
 
     // A second document keeps the same dependency alive when the first closes.
     let other = Url::from_file_path(dir.path().join("other.fl")).unwrap();
-    let source = "import { value } from \"./dep8\"\nlet answer: number = value()";
+    let source = "import { value } from \"./dep8\"\nconst answer: number = value()";
     server.edit_document(other.clone(), source, 1, true).await;
     scheduling_diagnostic(&mut wire).await;
     server.forget_document(&uri).await;
@@ -2484,7 +2484,7 @@ async fn scheduling_syntax_lifetime_tracks_live_imports_and_revalidates_reopened
         retained
     );
     server
-        .edit_document(other.clone(), "let detached = true", 2, false)
+        .edit_document(other.clone(), "const detached = true", 2, false)
         .await;
     scheduling_diagnostic(&mut wire).await;
     assert!(scheduling_syntax_paths(&*project.analysis.lock().await).is_empty());
@@ -2492,7 +2492,7 @@ async fn scheduling_syntax_lifetime_tracks_live_imports_and_revalidates_reopened
     // The released tree must not supply stale signatures after reopening.
     std::fs::write(
         dir.path().join("dep8.fl"),
-        "export let value() -> string = { \"fresh\" }",
+        "export fn value(): string { \"fresh\" }",
     )
     .unwrap();
     server.edit_document(other.clone(), source, 3, false).await;
@@ -2529,15 +2529,15 @@ async fn scheduling_close_prunes_trees_populated_by_obsolete_worker() {
     let other = Url::from_file_path(dir.path().join("other.fl")).unwrap();
     std::fs::write(
         dir.path().join("dep.fl"),
-        "export let value() -> number = { 42 }",
+        "export fn value(): number { 42 }",
     )
     .unwrap();
     server
-        .edit_document(other, "let keep_project = true", 1, true)
+        .edit_document(other, "const keep_project = true", 1, true)
         .await;
     scheduling_diagnostic(&mut wire).await;
     server
-        .edit_document(uri.clone(), "let answer = 1", 1, true)
+        .edit_document(uri.clone(), "const answer = 1", 1, true)
         .await;
     scheduling_diagnostic(&mut wire).await;
     let project = server.inputs.lock().await.open[&uri].project.clone();
@@ -2549,7 +2549,7 @@ async fn scheduling_close_prunes_trees_populated_by_obsolete_worker() {
             server
                 .edit_document(
                     uri,
-                    "import { value } from \"./dep\"\nlet answer = value()",
+                    "import { value } from \"./dep\"\nconst answer = value()",
                     2,
                     false,
                 )
@@ -2571,7 +2571,7 @@ async fn scheduling_close_prunes_trees_populated_by_obsolete_worker() {
 #[tokio::test]
 async fn scheduling_idle_compiler_has_no_debounce_timer() {
     let input = Input {
-        source: Arc::from("let answer = 1"),
+        source: Arc::from("const answer = 1"),
         version: 1,
         project: Arc::default(),
         root: PathBuf::new(),
@@ -2604,7 +2604,7 @@ async fn scheduling_unrelated_project_and_reads_remain_responsive() {
     let (_a, a) = scheduling_project();
     let (_b, b) = scheduling_project();
     server
-        .edit_document(a.clone(), "let answer = 42", 1, true)
+        .edit_document(a.clone(), "const answer = 42", 1, true)
         .await;
     scheduling_diagnostic(&mut wire).await;
     let project = server.inputs.lock().await.open[&a].project.clone();
@@ -2613,19 +2613,19 @@ async fn scheduling_unrelated_project_and_reads_remain_responsive() {
         let server = server.clone();
         let a = a.clone();
         tokio::spawn(async move {
-            server.edit_document(a, "let answer = 43", 2, false).await;
+            server.edit_document(a, "const answer = 43", 2, false).await;
         })
     };
     reached.await.unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         server
-            .edit_document(b.clone(), "let independent = 1", 1, true)
+            .edit_document(b.clone(), "const independent = 1", 1, true)
             .await;
         let hover = server
             .hover(tower_lsp::lsp_types::HoverParams {
                 text_document_position_params: tower_lsp::lsp_types::TextDocumentPositionParams {
                     text_document: tower_lsp::lsp_types::TextDocumentIdentifier { uri: b.clone() },
-                    position: Position::new(0, 5),
+                    position: Position::new(0, 7),
                 },
                 work_done_progress_params: Default::default(),
             })
@@ -2649,7 +2649,7 @@ async fn scheduling_rapid_edits_discard_inflight_and_queued_versions() {
     let (server, mut wire, transport) = scheduling_server().await;
     let (_dir, uri) = scheduling_project();
     server
-        .edit_document(uri.clone(), "let answer = 1", 1, true)
+        .edit_document(uri.clone(), "const answer = 1", 1, true)
         .await;
     scheduling_diagnostic(&mut wire).await;
     let project = server.inputs.lock().await.open[&uri].project.clone();
@@ -2659,7 +2659,7 @@ async fn scheduling_rapid_edits_discard_inflight_and_queued_versions() {
         let uri = uri.clone();
         tokio::spawn(async move {
             server
-                .edit_document(uri, format!("let answer = {version}"), version, false)
+                .edit_document(uri, format!("const answer = {version}"), version, false)
                 .await;
         })
     };
@@ -2690,7 +2690,7 @@ async fn scheduling_rapid_edits_discard_inflight_and_queued_versions() {
     assert_eq!(scheduling_diagnostic(&mut wire).await["version"], 4);
     assert_eq!(
         server.documents.read().await[&uri].content.as_ref(),
-        "let answer = 4"
+        "const answer = 4"
     );
     transport.abort();
 }
@@ -2704,7 +2704,7 @@ fn scheduling_superseded_parse_skips_semantic_work() {
         &mut cache,
         &HashMap::new(),
         &uri,
-        &Arc::from("let answer = 42"),
+        &Arc::from("const answer = 42"),
         1,
         || {
             polls.set(polls.get() + 1);
@@ -2723,7 +2723,7 @@ async fn scheduling_unrelated_overlay_does_not_repeat_semantic_analysis() {
     let (server, mut wire, transport) = scheduling_server().await;
     let (dir, uri) = scheduling_project();
     server
-        .edit_document(uri.clone(), "let answer = 1", 1, true)
+        .edit_document(uri.clone(), "const answer = 1", 1, true)
         .await;
     scheduling_diagnostic(&mut wire).await;
     let project = server.inputs.lock().await.open[&uri].project.clone();
@@ -2732,7 +2732,7 @@ async fn scheduling_unrelated_overlay_does_not_repeat_semantic_analysis() {
         let server = server.clone();
         let uri = uri.clone();
         tokio::spawn(async move {
-            server.edit_document(uri, "let answer = 2", 2, false).await;
+            server.edit_document(uri, "const answer = 2", 2, false).await;
         })
     };
     reached.await.unwrap();
@@ -2742,7 +2742,7 @@ async fn scheduling_unrelated_overlay_does_not_repeat_semantic_analysis() {
         let other = other.clone();
         tokio::spawn(async move {
             server
-                .edit_document(other, "let independent = true", 1, true)
+                .edit_document(other, "const independent = true", 1, true)
                 .await;
         })
     };
@@ -2767,7 +2767,7 @@ async fn scheduling_close_and_reopen_do_not_resurrect_old_analysis() {
     let (server, mut wire, transport) = scheduling_server().await;
     let (_dir, uri) = scheduling_project();
     server
-        .edit_document(uri.clone(), "let old = 1", 1, true)
+        .edit_document(uri.clone(), "const old = 1", 1, true)
         .await;
     scheduling_diagnostic(&mut wire).await;
     let project = server.inputs.lock().await.open[&uri].project.clone();
@@ -2775,7 +2775,7 @@ async fn scheduling_close_and_reopen_do_not_resurrect_old_analysis() {
     let editing = {
         let server = server.clone();
         let uri = uri.clone();
-        tokio::spawn(async move { server.edit_document(uri, "let old = 2", 2, false).await })
+        tokio::spawn(async move { server.edit_document(uri, "const old = 2", 2, false).await })
     };
     reached.await.unwrap();
     server.forget_document(&uri).await;
@@ -2786,7 +2786,7 @@ async fn scheduling_close_and_reopen_do_not_resurrect_old_analysis() {
     let reopening = {
         let server = server.clone();
         let uri = uri.clone();
-        tokio::spawn(async move { server.edit_document(uri, "let fresh = true", 1, true).await })
+        tokio::spawn(async move { server.edit_document(uri, "const fresh = true", 1, true).await })
     };
     scheduling_accepted(&server, &uri, 1).await;
     resume.send(()).unwrap();
@@ -2795,7 +2795,7 @@ async fn scheduling_close_and_reopen_do_not_resurrect_old_analysis() {
     assert_eq!(scheduling_diagnostic(&mut wire).await["version"], 1);
     assert_eq!(
         server.documents.read().await[&uri].content.as_ref(),
-        "let fresh = true"
+        "const fresh = true"
     );
     transport.abort();
 }
@@ -2805,13 +2805,13 @@ async fn scheduling_dependency_recheck_uses_latest_overlay_and_version() {
     let (server, mut wire, transport) = scheduling_server().await;
     let (dir, uri) = scheduling_project();
     let dependency = Url::from_file_path(dir.path().join("dep.fl")).unwrap();
-    let original = "export let value() -> number = { 1 }";
+    let original = "export fn value(): number { 1 }";
     std::fs::write(dir.path().join("dep.fl"), original).unwrap();
     server
         .edit_document(dependency.clone(), original, 1, true)
         .await;
     scheduling_diagnostic(&mut wire).await;
-    let source = "import { value } from \"./dep\"\nexport let result() -> number = { value() }";
+    let source = "import { value } from \"./dep\"\nexport fn result(): number { value() }";
     server.edit_document(uri.clone(), source, 1, true).await;
     assert_eq!(
         scheduling_diagnostic(&mut wire).await["diagnostics"],
@@ -2832,7 +2832,7 @@ async fn scheduling_dependency_recheck_uses_latest_overlay_and_version() {
             server
                 .edit_document(
                     dependency,
-                    "export let value() -> string = { \"changed\" }",
+                    "export fn value(): string { \"changed\" }",
                     2,
                     false,
                 )
@@ -2880,12 +2880,12 @@ async fn scheduling_edit_diagnostics_p95_probe() {
     let (server, mut wire, transport) = scheduling_server().await;
     let (_dir, uri) = scheduling_project();
     server
-        .edit_document(uri.clone(), "let answer = 0", 0, true)
+        .edit_document(uri.clone(), "const answer = 0", 0, true)
         .await;
     scheduling_diagnostic(&mut wire).await;
     let (_other_dir, other_uri) = scheduling_project();
     server
-        .edit_document(other_uri.clone(), "let busy = 1", 1, true)
+        .edit_document(other_uri.clone(), "const busy = 1", 1, true)
         .await;
     scheduling_diagnostic(&mut wire).await;
     let other_project = server.inputs.lock().await.open[&other_uri].project.clone();
@@ -2897,7 +2897,7 @@ async fn scheduling_edit_diagnostics_p95_probe() {
         server
             .edit_document(
                 uri.clone(),
-                format!("let answer = {version}"),
+                format!("const answer = {version}"),
                 version,
                 false,
             )
@@ -2923,7 +2923,7 @@ async fn scheduling_protocol_open_change_read_and_close() {
             "jsonrpc": "2.0", "method": "textDocument/didOpen",
             "params": { "textDocument": {
                 "uri": uri, "languageId": "floe", "version": 1,
-                "text": "export let answer() -> number = { 42 }"
+                "text": "export fn answer(): number { 42 }"
             }}
         }),
     )
@@ -2935,7 +2935,7 @@ async fn scheduling_protocol_open_change_read_and_close() {
             "jsonrpc": "2.0", "method": "textDocument/didChange",
             "params": {
                 "textDocument": { "uri": uri, "version": 3 },
-                "contentChanges": [{ "text": "export let answer() -> string = { \"fresh\" }" }]
+                "contentChanges": [{ "text": "export fn answer(): string { \"fresh\" }" }]
             }
         }),
     )
@@ -2990,7 +2990,7 @@ async fn scheduling_watch_during_first_analysis_rechecks_unindexed_dependency() 
     let (dir, uri) = scheduling_project();
     let path = dir.path().join("dep.fl");
     let dependency = Url::from_file_path(&path).unwrap();
-    std::fs::write(&path, "export let value() -> number = { 1 }").unwrap();
+    std::fs::write(&path, "export fn value(): number { 1 }").unwrap();
     // Install the project gate before opening the first importer.
     let project = Arc::new(Project::default());
     server
@@ -3007,7 +3007,7 @@ async fn scheduling_watch_during_first_analysis_rechecks_unindexed_dependency() 
             server
                 .edit_document(
                     uri,
-                    "import { value } from \"./dep\"\nexport let result() -> number = { value() }",
+                    "import { value } from \"./dep\"\nexport fn result(): number { value() }",
                     1,
                     true,
                 )
@@ -3015,7 +3015,7 @@ async fn scheduling_watch_during_first_analysis_rechecks_unindexed_dependency() 
         })
     };
     reached.await.unwrap();
-    std::fs::write(&path, "export let value() -> string = { \"changed\" }").unwrap();
+    std::fs::write(&path, "export fn value(): string { \"changed\" }").unwrap();
     {
         let projects = server.projects.lock().await.clone();
         server
@@ -3055,7 +3055,7 @@ async fn scheduling_foreign_churn_revalidates_saved_and_edited_importers() {
     )
     .unwrap();
     let source =
-        "import { identity } from \"./identity\"\nexport let answer() -> number = { identity(42) }";
+        "import { identity } from \"./identity\"\nexport fn answer(): number { identity(42) }";
     server.edit_document(uri.clone(), source, 1, true).await;
     assert_eq!(
         scheduling_diagnostic(&mut wire).await["diagnostics"],
@@ -3144,7 +3144,7 @@ async fn scheduling_foreign_watch_rejects_an_in_flight_clean_result() {
     )
     .unwrap();
     let source =
-        "import { identity } from \"./identity\"\nexport let answer() -> number = { identity(42) }";
+        "import { identity } from \"./identity\"\nexport fn answer(): number { identity(42) }";
     server.edit_document(uri.clone(), source, 1, true).await;
     scheduling_diagnostic(&mut wire).await;
     let project = server.inputs.lock().await.open[&uri].project.clone();
@@ -3200,7 +3200,7 @@ async fn pipe_projections_offer_typed_fields_hover_and_definition() {
             "{ profile: { name: \"Ada\" }, email: \"a@b\" }"
         };
         let prelude = format!(
-            "{keyword} Profile = {{ name: string }}\n{keyword} User = {{ profile: Profile, email: string }}\nlet user: User = {value}\nlet greet(name: string) -> string = {{ name }}\ntype Other = {{ name: number, age: number }}\nlet profile = Other {{ name: 7, age: 8 }}\n"
+            "{keyword} Profile = {{ name: string }}\n{keyword} User = {{ profile: Profile, email: string }}\nconst user: User = {value}\nfn greet(name: string): string {{ name }}\ntype Other = {{ name: number, age: number }}\nconst profile = Other {{ name: 7, age: 8 }}\n"
         );
         for (stage, suffix, expected) in [
             ("user |> _.", "_.", "profile"),
@@ -3208,9 +3208,9 @@ async fn pipe_projections_offer_typed_fields_hover_and_definition() {
             ("user |> _.profile.", "_.profile.", "name"),
             ("user |> greet(_.profile.na)", "_.profile.na", "name"),
             ("user |> _.profile.ag", "_.profile.ag", ""),
-            ("<input onChange={(e) -> e.} />", "e.", "target"),
+            ("<input onChange={(e) => e.} />", "e.", "target"),
         ] {
-            let content: Arc<str> = format!("{prelude}let _result = {stage}").into();
+            let content: Arc<str> = format!("{prelude}const _result = {stage}").into();
             let offset = content.rfind(suffix).unwrap() + suffix.len();
             let (doc, _) =
                 FloeLsp::analyse_document(&mut None, &HashMap::new(), &uri, &content, 1, || false)
@@ -3247,8 +3247,8 @@ async fn pipe_projections_offer_typed_fields_hover_and_definition() {
             );
         }
         for statement in [
-            "let _result = user |> greet(_.profile.name)",
-            "test \"projection\" { let _result = user |> greet(_.profile.name)\nassert _result == \"Ada\" }",
+            "const _result = user |> greet(_.profile.name)",
+            "test \"projection\" { const _result = user |> greet(_.profile.name)\nassert _result == \"Ada\" }",
         ] {
             let content: Arc<str> = format!("{prelude}{statement}").into();
             let offset = content.rfind("name").unwrap() + 1;
@@ -3312,7 +3312,7 @@ async fn definition_at_receiver_end_still_targets_the_binding() {
     let (server, _wire, transport) = scheduling_server().await;
     let uri = Url::parse("untitled:receiver.fl").unwrap();
     let content: Arc<str> =
-        "type User = { name: string }\nlet user = User { name: \"Ada\" }\nlet _name = user.name"
+        "type User = { name: string }\nconst user = User { name: \"Ada\" }\nconst _name = user.name"
             .into();
     let offset = content.rfind(".name").unwrap();
     let (doc, _) =
@@ -3348,11 +3348,11 @@ async fn pipe_projections_resolve_fields_from_imported_return_types() {
     let (server, _wire, transport) = scheduling_server().await;
     let directory = tempfile::tempdir().unwrap();
     let producer_path = directory.path().join("producer.fl");
-    let producer = "type Profile = { name: string }\ntype User = { profile: Profile }\nexport let getUser() -> User = { User { profile: Profile { name: \"Ada\" } } }\n";
+    let producer = "type Profile = { name: string }\ntype User = { profile: Profile }\nexport fn getUser(): User { User { profile: Profile { name: \"Ada\" } } }\n";
     std::fs::write(&producer_path, producer).unwrap();
     let uri = Url::from_file_path(directory.path().join("consumer.fl")).unwrap();
     let content: Arc<str> =
-        "import { getUser } from \"./producer\"\nlet _name = getUser() |> _.profile.name".into();
+        "import { getUser } from \"./producer\"\nconst _name = getUser() |> _.profile.name".into();
     let (doc, diagnostics) =
         FloeLsp::analyse_document(&mut None, &HashMap::new(), &uri, &content, 1, || false).unwrap();
     assert!(
@@ -3397,14 +3397,14 @@ async fn stdlib_audit_completions_include_new_pipe_operations() {
     let (server, _wire, transport) = scheduling_server().await;
     let uri = Url::parse("untitled:stdlib-audit").unwrap();
     for (content, label) in [
-        ("let _value = String.to", "toArray"),
-        ("let _value = String.replace", "replaceAll"),
-        ("let _value = Map.map", "mapValues"),
-        ("let _value = Set.fi", "filter"),
-        ("let _value = Option.unwrap", "unwrapOrElse"),
-        ("let _value = Result.unwrap", "unwrapOrElse"),
+        ("const _value = String.to", "toArray"),
+        ("const _value = String.replace", "replaceAll"),
+        ("const _value = Map.map", "mapValues"),
+        ("const _value = Set.fi", "filter"),
+        ("const _value = Option.unwrap", "unwrapOrElse"),
+        ("const _value = Result.unwrap", "unwrapOrElse"),
         (
-            "let value = Set.fromArray([1, 2])\nlet _value = value |> ma",
+            "const value = Set.fromArray([1, 2])\nconst _value = value |> ma",
             "map",
         ),
     ] {
@@ -3444,7 +3444,7 @@ async fn scheduling_recheck_batch_does_not_block_independent_project() {
     let (_b_dir, b) = scheduling_project();
     for uri in [&a, &b] {
         server
-            .edit_document(uri.clone(), "let answer = 1", 1, true)
+            .edit_document(uri.clone(), "const answer = 1", 1, true)
             .await;
         scheduling_diagnostic(&mut wire).await;
     }
@@ -3470,11 +3470,11 @@ async fn scheduling_duplicate_queued_rechecks_share_fresh_analysis() {
     let (server, mut wire, transport) = scheduling_server().await;
     let (dir, uri) = scheduling_project();
     let dependency = dir.path().join("dep.fl");
-    std::fs::write(&dependency, "export let value() -> number = { 1 }").unwrap();
+    std::fs::write(&dependency, "export fn value(): number { 1 }").unwrap();
     server
         .edit_document(
             uri.clone(),
-            "import { value } from \"./dep\"\nlet answer: number = value()",
+            "import { value } from \"./dep\"\nconst answer: number = value()",
             1,
             true,
         )
@@ -3484,7 +3484,7 @@ async fn scheduling_duplicate_queued_rechecks_share_fresh_analysis() {
     let held = project.analysis.lock().await;
     std::fs::write(
         &dependency,
-        "export let value() -> string = { \"changed\" }",
+        "export fn value(): string { \"changed\" }",
     )
     .unwrap();
     let rechecking = {
@@ -3532,17 +3532,17 @@ async fn scheduling_duplicate_queued_rechecks_share_fresh_analysis() {
 fn scheduling_dependency_overlay_uses_canonical_file_url_identity() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("dep.fl");
-    std::fs::write(&path, "export let value = 1").unwrap();
+    std::fs::write(&path, "export const value = 1").unwrap();
     let canonical = path.canonicalize().unwrap();
     let uri = Url::from_file_path(&canonical).unwrap();
     // On Windows this round trip drops the canonical verbatim prefix.
     let client_uri = Url::from_file_path(uri.to_file_path().unwrap()).unwrap();
-    let source: Arc<str> = Arc::from("export let value = \"unsaved\"");
+    let source: Arc<str> = Arc::from("export const value = \"unsaved\"");
     let unrelated = Url::from_file_path(dir.path().join("other.fl")).unwrap();
     let retained = FloeLsp::dependency_overlays(
         HashMap::from([
             (client_uri.clone(), source.clone()),
-            (unrelated.clone(), Arc::from("let unrelated = true")),
+            (unrelated.clone(), Arc::from("const unrelated = true")),
         ]),
         &HashSet::from([canonical]),
     );
@@ -3555,14 +3555,14 @@ async fn scheduling_background_batch_yields_to_same_project_edit() {
     let (server, mut wire, transport) = scheduling_server().await;
     let (dir, foreground) = scheduling_project();
     server
-        .edit_document(foreground.clone(), "let answer = 1", 1, true)
+        .edit_document(foreground.clone(), "const answer = 1", 1, true)
         .await;
     scheduling_diagnostic(&mut wire).await;
     let mut batch = Vec::new();
     for name in ["a", "b", "c", "d"] {
         let uri = Url::from_file_path(dir.path().join(format!("{name}.fl"))).unwrap();
         server
-            .edit_document(uri.clone(), "let background = 1", 1, true)
+            .edit_document(uri.clone(), "const background = 1", 1, true)
             .await;
         scheduling_diagnostic(&mut wire).await;
         batch.push(uri);
@@ -3592,7 +3592,7 @@ async fn scheduling_background_batch_yields_to_same_project_edit() {
         let foreground = foreground.clone();
         tokio::spawn(async move {
             server
-                .edit_document(foreground, "let answer: number = \"wrong\"", 2, false)
+                .edit_document(foreground, "const answer: number = \"wrong\"", 2, false)
                 .await;
         })
     };
@@ -3681,7 +3681,7 @@ async fn scheduling_typescript_completion_releases_documents_before_checker_wait
     tokio::task::yield_now().await;
     tokio::time::timeout(
         std::time::Duration::from_secs(1),
-        server.edit_document(uri.clone(), "let newest = 42", 2, false),
+        server.edit_document(uri.clone(), "const newest = 42", 2, false),
     )
     .await
     .expect("TypeScript completion blocked edit publication");
@@ -3712,7 +3712,7 @@ async fn scheduling_open_linked_package_prefers_bare_import_over_relative_path()
         r#"{"name":"@demo/widgets","exports":{".":{"floe":"./index.fl"}}}"#,
     )
     .unwrap();
-    let source = "export let publicWidget = 1\n";
+    let source = "export const publicWidget = 1\n";
     let entry = package.join("index.fl");
     std::fs::write(&entry, source).unwrap();
     std::fs::write(
@@ -3787,7 +3787,7 @@ async fn record_literal_completion_offers_only_missing_keys() {
     .into_iter()
     .enumerate()
     {
-        let marked = format!("{declarations}let _user = {literal}");
+        let marked = format!("{declarations}const _user = {literal}");
         let offset = marked.find('|').unwrap();
         let source = marked.replacen('|', "", 1);
         server
@@ -3863,7 +3863,7 @@ async fn record_literal_completion_preserves_existing_colon_and_value_context() 
     .enumerate()
     {
         let marked = format!(
-            "type User = {{ name: string, age: number }}\nlet value = \"Ada\"\nlet _user = {literal}"
+            "type User = {{ name: string, age: number }}\nconst value = \"Ada\"\nconst _user = {literal}"
         );
         let offset = marked.find('|').unwrap();
         let source = marked.replacen('|', "", 1);

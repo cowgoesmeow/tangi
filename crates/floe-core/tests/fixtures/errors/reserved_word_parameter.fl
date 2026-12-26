@@ -1,1 +1,1 @@
-let label(for: string) -> string = { "submit" }
+fn label(for: string): string { "submit" }

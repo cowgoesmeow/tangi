@@ -4,7 +4,7 @@ Example imports, exports and generic references
 import trusted { Suspense, use as reactUse } from "react"
 import from "./helpers"
 export type Row = { ...Base, type: string, match: number, }
-export let build() -> Array<Row> = {
+export fn build(): Array<Row> {
     router<Row>()
     data |> parse<Array<Row>>
 }
@@ -64,13 +64,13 @@ export let build() -> Array<Row> = {
 ==================
 Tuple and array patterns with piped match
 ==================
-let choose(pair: (string, number)) -> number = {
+fn choose(pair: (string, number)): number {
     pair |> match {
         ("", 0) -> 0,
         (_, n) -> n,
     }
 }
-let first(items: Array<number>) = {
+fn first(items: Array<number>) {
     match items {
         [] -> 0,
         [head, .._] -> head,
@@ -139,8 +139,8 @@ Test and collect blocks preserve comments and contextual properties
 ==================
 test "collect values" {
     // Bindings inside tests are regular statements.
-    let result = collect {
-        let name = parse<string>(input)?
+    const result = collect {
+        const name = parse<string>(input)?
         /* Named fields and keyword properties remain contextual. */
         Row { type: name, match: 1, ..base }
     }
@@ -210,12 +210,12 @@ test "collect values" {
 ==================
 JSX after comparisons and tuple member access
 ==================
-let View() -> JSX.Element = {
-    let active = count > 0
-    let pair = (active, 1)
+fn View(): JSX.Element {
+    const active = count > 0
+    const pair = (active, 1)
     <div data-state="ready">
         <>{pair.0 |> match { true -> <span />, false -> <span /> }}</>
-        <button onClick={({ reset }) -> reset()} />
+        <button onClick={({ reset }) => reset()} />
     </div>
 }
 
@@ -294,7 +294,7 @@ let View() -> JSX.Element = {
 Punned arguments in a formatted call
 ==================
 
-let result = fetchProducts(category:)
+const result = fetchProducts(category:)
 
 ---
 

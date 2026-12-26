@@ -31,7 +31,7 @@ console.log(result.message);
 ```floe
 import { greet } from "$NAME"
 
-export let welcome(name: string) -> string = {
+export fn welcome(name: string): string {
     greet(name).message
 }
 ```

@@ -25,11 +25,11 @@ bunx --package @vscode/vsce@4.1.1 vsce package --no-dependencies
 ### Syntax Highlighting
 
 Full TextMate grammar for `.fl` files:
-- Keywords (`let`, `match`, `type`, `typealias`, `for`, `trait`, `impl`, etc.)
+- Keywords (`fn`, `const`, `let`, `match`, `type`, `typealias`, `for`, `trait`, `impl`, etc.)
 - Operators (`|>`, `->`, `?`)
 - JSX elements and attributes
 - Template literals with interpolation
-- Banned-keyword highlighting (visual warning for `const`, `var`, `function`, `fn`, `class`, etc. — `fn` is reserved and rejected with a "use `let`" error)
+- Banned-keyword highlighting (visual warning for `var`, `function`, `class`, etc.)
 
 ### Language Server
 
@@ -64,7 +64,7 @@ change wait for that document's current analysis, not for unrelated projects.
 
 | Prefix | Description |
 |--------|-------------|
-| `let` | Function declaration (def-form) |
+| `fn` | Function declaration |
 | `efn` | Exported function |
 | `afn` | Async function |
 | `match` | Match expression |

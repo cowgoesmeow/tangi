@@ -8,48 +8,61 @@ use std::process::Command;
 #[test]
 fn conditionals_evaluate_once_and_only_selected_branches_in_both_modes() {
     let source = r#"
-export let choose(test: (number) -> boolean, branch: (number) -> number) = {
+fn twice(n: number): number { n * 2 }
+export fn dispatch(debug: boolean): number {
+    const increment = (n: number) => n + 1
+    let handler = twice
+    const invoke = () => handler(20)
+    if debug { handler = increment } else {}
+    invoke()
+}
+export fn update(next: Option<number>): Option<number> {
+    let n = 0
+    n = next?
+    Some(n + 1)
+}
+export fn choose(test: (number) -> boolean, branch: (number) -> number) {
     if test(1) { branch(10) } else if test(2) { branch(20) } else { branch(30) }
 }
-export let equivalent(test: (number) -> boolean, branch: (number) -> number) = {
+export fn equivalent(test: (number) -> boolean, branch: (number) -> number) {
     match test(1) {
         true -> branch(10),
         false -> match test(2) { true -> branch(20), false -> branch(30) },
     }
 }
-export let inverted(flag: boolean) = {
+export fn inverted(flag: boolean) {
     if match flag { true -> false, _ -> true } { 1 } else { 2 }
 }
-export let priority(missing: boolean, current: Option<boolean>) -> number = {
+export fn priority(missing: boolean, current: Option<boolean>): number {
     if missing { -1 } else if current |> Option.unwrapOr(false) { 1 } else { 0 }
 }
-export let scoped(flag: boolean) = {
-    2 * (if flag { let value = 3
-value + 1 } else { let value = 5
+export fn scoped(flag: boolean) {
+    2 * (if flag { const value = 3
+value + 1 } else { const value = 5
 value + 1 })
 }
-export async let chooseAsync(first: boolean, test: (number) -> Promise<boolean>, branch: (number) -> Promise<number>) = {
+export async fn chooseAsync(first: boolean, test: (number) -> Promise<boolean>, branch: (number) -> Promise<number>) {
     if first { 10 } else if test(2) |> Promise.await {
-        let value = branch(20) |> Promise.await
+        const value = branch(20) |> Promise.await
         value
     } else { 30 }
 }
-export let fallible(first: Option<number>, second: Option<number>, flag: boolean) -> Option<number> = {
+export fn fallible(first: Option<number>, second: Option<number>, flag: boolean): Option<number> {
     Some(if flag { first? } else { second? })
 }
-export let fallibleCondition(first: Option<boolean>, second: Option<boolean>) -> Option<number> = {
+export fn fallibleCondition(first: Option<boolean>, second: Option<boolean>): Option<number> {
     Some(if first? { 1 } else if second? { 2 } else { 3 })
 }
-let fixed = true
-export let narrowed = if fixed { 1 } else if fixed { 2 } else { 3 }
-export let guardedUnit(flag: boolean, guard: (number) -> boolean, effect: (number) -> ()) -> () = {
+const fixed = true
+export const narrowed = if fixed { 1 } else if fixed { 2 } else { 3 }
+export fn guardedUnit(flag: boolean, guard: (number) -> boolean, effect: (number) -> ()): () {
     match flag {
         true when guard(1) -> {},
-        true when guard(2) -> { let ignored = effect(2) },
+        true when guard(2) -> { const ignored = effect(2) },
         _ -> effect(3),
     }
 }
-export let nestedGuardedUnit(flag: boolean, guard: (number) -> boolean, effect: (number) -> ()) -> () = {
+export fn nestedGuardedUnit(flag: boolean, guard: (number) -> boolean, effect: (number) -> ()): () {
     match flag {
         true when guard(0) -> {
             match flag {
@@ -77,6 +90,8 @@ export let nestedGuardedUnit(flag: boolean, guard: (number) -> boolean, effect: 
     let emitted = Codegen::new().preview_lowering(&typed);
     assert!(emitted.diagnostics.is_empty(), "{:?}", emitted.diagnostics);
     let driver = r#"
+if (dispatch(false) !== 40 || dispatch(true) !== 21) throw Error("captured handler");
+if (update(41) !== 42 || update(undefined) != null) throw Error("assignment propagation");
 const results = [];
 for (const [fn, flag, selected, expected] of [
   [guardedUnit, true, 1, ["guard:1"]],

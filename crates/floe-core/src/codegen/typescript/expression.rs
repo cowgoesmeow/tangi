@@ -768,7 +768,7 @@ impl<'a> TypeScriptGenerator<'a> {
         for (i, item) in items.iter().enumerate() {
             inner.push(pretty::line());
             let (expr, binding) = match &item.kind {
-                ItemKind::Const(decl) => (&decl.value, Some(&decl.binding)),
+                ItemKind::Const(decl) => (&decl.value, Some(decl)),
                 ItemKind::Expr(expr) => (expr, None),
                 _ => {
                     inner.push(self.emit_item(item));
@@ -796,14 +796,15 @@ impl<'a> TypeScriptGenerator<'a> {
             inner.push(pretty::str(format!(
                 "; if (!{temp}.ok) $errors.push({temp}.error);"
             )));
-            if let Some(binding) = binding {
+            if let Some(decl) = binding {
+                let binding = &decl.binding;
                 let fallback = match binding {
                     ConstBinding::Name(_) => "undefined",
                     ConstBinding::Tuple(_) => "[]",
                     ConstBinding::Object(_) => "{}",
                 };
                 inner.push(pretty::line());
-                inner.push(pretty::str("const "));
+                inner.push(pretty::str(if decl.mutable { "let " } else { "const " }));
                 inner.push(self.emit_binding(binding));
                 inner.push(pretty::str(format!(
                     " = {temp}.ok ? {temp}.value : {fallback} as any;"
@@ -874,7 +875,7 @@ impl<'a> TypeScriptGenerator<'a> {
 /// item (glb #1516).
 pub(super) fn collect_block_is_async(items: &[TypedItem]) -> bool {
     items.iter().any(|item| match &item.kind {
-        ItemKind::Expr(e) => expr_contains_await(e),
+        ItemKind::Expr(e) | ItemKind::Assign { value: e, .. } => expr_contains_await(e),
         ItemKind::Const(c) => expr_contains_await(&c.value),
         _ => false,
     })

@@ -7,7 +7,7 @@ type Payload = {
     if: string,
 }
 
-let make() -> Payload = {
+fn make(): Payload {
     Payload {
         for: "name",
         class: "row",
@@ -16,9 +16,9 @@ let make() -> Payload = {
     }
 }
 
-let target(p: Payload) -> string = { p.for }
+fn target(p: Payload): string { p.for }
 
-let style(p: Payload) -> string = { p.class }
+fn style(p: Payload): string { p.class }
 
 // A word Floe reserves names a property too.
 type Widget = {
@@ -26,4 +26,4 @@ type Widget = {
     self: string,
 }
 
-let pick(w: Widget) -> string = { w.match }
+fn pick(w: Widget): string { w.match }

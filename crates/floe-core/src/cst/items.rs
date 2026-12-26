@@ -51,7 +51,7 @@ impl<'src> CstParser<'src> {
                     .start_node_at(checkpoint, SyntaxKind::ERROR.into());
                 self.error(
                     "`export default` must be followed by a named binding; \
-                     bind the value first with `let name = ...` and write `export default name`",
+                     bind the value first with `const name = ...` and write `export default name`",
                 );
                 self.bump();
                 while !self.at_end() && !self.preceded_by_newline() {
@@ -73,25 +73,21 @@ impl<'src> CstParser<'src> {
                     .start_node_at(checkpoint, SyntaxKind::ERROR.into());
                 self.error(
                     "`export function` and `export class` are not supported; \
-                     use `let name = ...` then `export default name`",
+                     use `fn name(params) { ... }` or `const name = ...`",
                 );
                 self.bump();
                 self.builder.finish_node();
             }
-            Some(TokenKind::Let) => {
+            Some(TokenKind::Const | TokenKind::Let) => {
                 self.builder
                     .start_node_at(checkpoint, SyntaxKind::ITEM.into());
                 self.parse_const_decl();
                 self.builder.finish_node();
             }
-            Some(TokenKind::Async) => {
-                // `async let name = ...` — async function binding. The
-                // `async` token must live inside the FUNCTION_DECL node so
-                // `lower_function` picks it up; open the item first, then
-                // let `parse_const_decl` absorb the `async` prefix.
+            Some(TokenKind::Fn | TokenKind::Async) => {
                 self.builder
                     .start_node_at(checkpoint, SyntaxKind::ITEM.into());
-                self.parse_const_decl();
+                self.parse_function_decl(false);
                 self.builder.finish_node();
             }
             Some(TokenKind::Opaque | TokenKind::Type | TokenKind::Typealias) => {
@@ -345,33 +341,12 @@ impl<'src> CstParser<'src> {
     // ── Const Declaration ────────────────────────────────────────
 
     fn parse_const_decl(&mut self) {
-        // `let NAME = ...` has two shapes: value binding or function binding.
-        // If the RHS looks like a function literal (generics, or parens + body),
-        // lift it into a FUNCTION_DECL CST so existing checker machinery
-        // (default params, generic type params) continues to apply.
-        let checkpoint = self.builder.checkpoint();
-        // Optional `async` prefix — only legal when the RHS is a function
-        // binding; the checkpoint-replay below drops it into FUNCTION_DECL.
-        if self.at(&TokenKind::Async) {
-            self.bump();
-            self.eat_trivia();
-        }
-        self.expect(&TokenKind::Let);
+        self.builder.start_node(SyntaxKind::CONST_DECL.into());
+        self.bump(); // const or let
         self.eat_trivia();
-
-        if self.looks_like_let_function_binding() {
-            self.builder
-                .start_node_at(checkpoint, SyntaxKind::FUNCTION_DECL.into());
-            self.expect_binding_name();
-            self.eat_trivia();
-            self.parse_let_function_body();
-            self.builder.finish_node();
-            return;
+        if self.looks_like_named_function() {
+            self.error("named functions use `fn name(params): Type { ... }`, not a value-binding keyword");
         }
-
-        self.builder
-            .start_node_at(checkpoint, SyntaxKind::CONST_DECL.into());
-
         if self.at(&TokenKind::LeftBracket) {
             // Array destructure `[a, b]` is not a valid const binding: on
             // arrays the runtime length isn't in the type, and on tuples it
@@ -411,13 +386,8 @@ impl<'src> CstParser<'src> {
         self.builder.finish_node();
     }
 
-    /// After `let`, detect def-form `NAME [<generics>] (params) ...` shape.
-    /// In def-form, params follow immediately after the name (with optional
-    /// generics in between) — no `=` between them.
-    fn looks_like_let_function_binding(&self) -> bool {
-        // Shape detection only. `expect_binding_name` rejects a reserved
-        // word later, so `let for(x) = ...` still reads as def-form and
-        // reports one clear error.
+    /// Recognize a declaration-shaped name for an actionable legacy diagnostic.
+    fn looks_like_named_function(&self) -> bool {
         if !self.at_property_name() {
             return false;
         }
@@ -446,9 +416,17 @@ impl<'src> CstParser<'src> {
         )
     }
 
-    /// Parse def-form body: `[<generics>] (params) [-> Ret] = body`.
-    fn parse_let_function_body(&mut self) {
-        // Optional `<generics>`
+    fn parse_function_decl(&mut self, signature_only: bool) {
+        self.builder.start_node(SyntaxKind::FUNCTION_DECL.into());
+        if self.at(&TokenKind::Async) {
+            self.bump();
+            self.eat_trivia();
+        }
+        self.expect(&TokenKind::Fn);
+        self.eat_trivia();
+        self.expect_binding_name();
+        self.eat_trivia();
+        // Optional `<generics>`.
         if self.at(&TokenKind::LessThan) {
             self.bump(); // <
             self.eat_trivia();
@@ -463,28 +441,36 @@ impl<'src> CstParser<'src> {
         self.expect(&TokenKind::RightParen);
         self.eat_trivia();
 
-        // Optional `-> ReturnType`.
         if self.at(&TokenKind::ThinArrow) {
+            self.error("function return annotations use `: Type`, not `-> Type`");
+            self.bump();
+            self.eat_trivia();
+            self.parse_type_expr();
+            self.eat_trivia();
+        } else if self.at(&TokenKind::Colon) {
             self.bump();
             self.eat_trivia();
             self.parse_type_expr();
             self.eat_trivia();
         }
 
-        self.expect(&TokenKind::Equal);
-        self.eat_trivia();
-
+        let legacy_body = self.at(&TokenKind::Equal);
+        if legacy_body {
+            self.error("function bodies follow the signature directly: `fn name(params) { ... }`");
+            self.bump();
+            self.eat_trivia();
+        }
         if self.at(&TokenKind::LeftBrace) {
             self.parse_block_expr();
-        } else {
-            // Expression body — wrap into a synthetic BLOCK_EXPR { EXPR_ITEM }
-            // so the lowerer treats it like a one-expression block.
-            self.builder.start_node(SyntaxKind::BLOCK_EXPR.into());
+        } else if legacy_body {
+            // Retain the expression boundary so check --fix can insert braces.
             self.builder.start_node(SyntaxKind::EXPR_ITEM.into());
             self.parse_expr();
             self.builder.finish_node();
-            self.builder.finish_node();
+        } else if !signature_only {
+            self.error("expected a braced function body: `fn name(params) { ... }`");
         }
+        self.builder.finish_node();
     }
 
     // ── Use Declaration ─────────────────────────────────────────
@@ -890,11 +876,11 @@ impl<'src> CstParser<'src> {
                 self.bump();
                 self.eat_trivia();
             }
-            if self.at(&TokenKind::Let) || self.at(&TokenKind::Async) {
-                self.parse_for_block_function();
+            if self.at(&TokenKind::Fn) || self.at(&TokenKind::Async) {
+                self.parse_function_decl(false);
                 self.eat_trivia();
             } else {
-                self.error("expected `let` inside for block");
+                self.error("expected `fn name(params) { ... }` inside for block");
                 self.bump();
                 self.eat_trivia();
             }
@@ -935,11 +921,11 @@ impl<'src> CstParser<'src> {
                     self.bump();
                     self.eat_trivia();
                 }
-                if self.at(&TokenKind::Let) || self.at(&TokenKind::Async) {
-                    self.parse_for_block_function();
+                if self.at(&TokenKind::Fn) || self.at(&TokenKind::Async) {
+                    self.parse_function_decl(false);
                     self.eat_trivia();
                 } else {
-                    self.error("expected `let` inside impl block");
+                    self.error("expected `fn name(params) { ... }` inside impl block");
                     self.bump();
                     self.eat_trivia();
                 }
@@ -967,11 +953,11 @@ impl<'src> CstParser<'src> {
 
         // Parse method declarations inside the trait
         while !self.at(&TokenKind::RightBrace) && !self.at_end() {
-            if self.at(&TokenKind::Let) {
-                self.parse_trait_method();
+            if self.at(&TokenKind::Fn) || self.at(&TokenKind::Async) {
+                self.parse_function_decl(true);
                 self.eat_trivia();
             } else {
-                self.error("expected `let` inside trait");
+                self.error("expected `fn name(params): Type` inside trait");
                 self.bump();
                 self.eat_trivia();
             }
@@ -982,99 +968,6 @@ impl<'src> CstParser<'src> {
         self.builder.finish_node();
     }
 
-    fn parse_trait_method(&mut self) {
-        self.builder.start_node(SyntaxKind::FUNCTION_DECL.into());
-
-        self.expect(&TokenKind::Let);
-        self.eat_trivia();
-        self.expect_binding_name();
-        self.eat_trivia();
-
-        self.expect(&TokenKind::LeftParen);
-        self.eat_trivia();
-        self.parse_comma_separated(Self::parse_for_block_param, &TokenKind::RightParen);
-        self.expect(&TokenKind::RightParen);
-        self.eat_trivia();
-
-        // Optional return type
-        if self.at(&TokenKind::ThinArrow) {
-            self.bump();
-            self.eat_trivia();
-            self.parse_type_expr();
-            self.eat_trivia();
-        }
-
-        // Optional body (default implementation): `= { ... }`
-        if self.at(&TokenKind::Equal) {
-            self.bump();
-            self.eat_trivia();
-            self.parse_block_expr();
-        }
-
-        self.builder.finish_node();
-    }
-
-    fn parse_for_block_function(&mut self) {
-        self.builder.start_node(SyntaxKind::FUNCTION_DECL.into());
-
-        // Optional `async` prefix
-        if self.at(&TokenKind::Async) {
-            self.bump(); // async
-            self.eat_trivia();
-        }
-
-        self.expect(&TokenKind::Let);
-        self.eat_trivia();
-        self.expect_binding_name();
-        self.eat_trivia();
-
-        self.expect(&TokenKind::LeftParen);
-        self.eat_trivia();
-        self.parse_comma_separated(Self::parse_for_block_param, &TokenKind::RightParen);
-        self.expect(&TokenKind::RightParen);
-        self.eat_trivia();
-
-        // Optional return type
-        if self.at(&TokenKind::ThinArrow) {
-            self.bump();
-            self.eat_trivia();
-            self.parse_type_expr();
-            self.eat_trivia();
-        }
-
-        self.expect(&TokenKind::Equal);
-        self.eat_trivia();
-        self.parse_block_expr();
-
-        self.builder.finish_node();
-    }
-
-    fn parse_for_block_param(&mut self) {
-        self.builder.start_node(SyntaxKind::PARAM.into());
-
-        if self.at(&TokenKind::SelfKw) {
-            // `self` parameter — bump as an ident-like token
-            self.bump();
-        } else {
-            self.expect_binding_name();
-            self.eat_trivia();
-
-            if self.at(&TokenKind::Colon) {
-                self.bump();
-                self.eat_trivia();
-                self.parse_type_expr();
-                self.eat_trivia();
-            }
-
-            if self.at(&TokenKind::Equal) {
-                self.bump();
-                self.eat_trivia();
-                self.parse_expr();
-            }
-        }
-
-        self.builder.finish_node();
-    }
 
     // ── Test Blocks ──────────────────────────────────────────────
 
@@ -1095,7 +988,7 @@ impl<'src> CstParser<'src> {
         // Parse test body: let bindings, assert statements, and expressions
         while !self.at(&TokenKind::RightBrace) && !self.at_end() {
             let prev_pos = self.pos;
-            if self.at(&TokenKind::Let) {
+            if self.at(&TokenKind::Const) || self.at(&TokenKind::Let) {
                 let checkpoint = self.builder.checkpoint();
                 self.builder
                     .start_node_at(checkpoint, SyntaxKind::ITEM.into());

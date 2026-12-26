@@ -4,8 +4,8 @@ type CounterProps = {
     label: string,
 }
 
-export let FloeCounter(props: CounterProps) -> JSX.Element = {
-    let (count, setCount) = useState<number>(0)
+export fn FloeCounter(props: CounterProps): JSX.Element {
+    const (count, setCount) = useState<number>(0)
 
-    <button type="button" onClick={() -> setCount(count + 1)}>{`${props.label}: ${count}`}</button>
+    <button type="button" onClick={() => setCount(count + 1)}>{`${props.label}: ${count}`}</button>
 }

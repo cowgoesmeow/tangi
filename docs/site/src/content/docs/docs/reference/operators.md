@@ -48,10 +48,10 @@ field. The input is evaluated once before the stage arguments, which run
 left-to-right. `.field` remains a callback accessor.
 
 ```floe
-let a = x |> f          // f(x)
-let b = x |> f(a, _)    // f(a, x)
-let c = x |> f |> g     // g(f(x))
-let d = x |> match {
+const a = x |> f          // f(x)
+const b = x |> f(a, _)    // f(a, x)
+const c = x |> f |> g     // g(f(x))
+const d = x |> match {
     Ok(v) -> v,
     Err(_) -> 0,
 }
@@ -84,7 +84,9 @@ The `?` operator unwraps `Ok(value)` or `Some(value)`, and returns early with `E
 
 | Operator | Context | Meaning |
 |----------|---------|---------|
-| `->` | Closures, match arms, return types, function types | `(x) -> x + 1`, `Ok(x) -> x`, `let add(a, b) -> number`, `(string) -> number` |
+| `=>` | Anonymous functions | `(x) => x + 1` |
+| `->` | Match arms and function types | `Ok(x) -> x`, `(string) -> number` |
+| `=` | Mutable-local reassignment statement | `count = count + 1` (inside a function with `let count`) |
 | `.field` | Dot shorthand | `.name` (implicit field-access closure) |
 | `\|>` | Pipes | `data \|> transform` |
 

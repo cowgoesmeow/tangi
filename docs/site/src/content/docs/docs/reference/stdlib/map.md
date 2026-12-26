@@ -32,27 +32,27 @@ Data comes first: `Map.set(config, key, value)` is equivalent to `config |> Map.
 
 ```floe
 // Create a map from key-value pairs
-let config = Map.fromArray([("host", "localhost"), ("port", "8080")])
+const config = Map.fromArray([("host", "localhost"), ("port", "8080")])
 
 // All operations are immutable
-let updated = config
+const updated = config
   |> Map.set("port", "3000")
   |> Map.set("debug", "true")
 
 // Safe lookup returns Option
-let port = Map.get(config, "port")   // Some("8080")
-let missing = Map.get(config, "foo") // None
+const port = Map.get(config, "port")   // Some("8080")
+const missing = Map.get(config, "foo") // None
 
 // Check membership
-let hasHost = config |> Map.has("host")   // true
+const hasHost = config |> Map.has("host")   // true
 
 // Convert to arrays
-let keys = config |> Map.keys      // ["host", "port"]
-let values = config |> Map.values  // ["localhost", "8080"]
+const keys = config |> Map.keys      // ["host", "port"]
+const values = config |> Map.values  // ["localhost", "8080"]
 
 // Merge maps (second map's values win on key conflict)
-let defaults = Map.fromArray([("port", "80"), ("host", "0.0.0.0")])
-let merged = Map.merge(defaults, config)
+const defaults = Map.fromArray([("port", "80"), ("host", "0.0.0.0")])
+const merged = Map.merge(defaults, config)
 // Map { "port" -> "8080", "host" -> "localhost" }
 ```
 
@@ -60,14 +60,14 @@ let merged = Map.merge(defaults, config)
 
 `size`, `has`, `set`, `remove` and `merge` keep their established names and argument order. `mapValues` names what changes; unlike mapping entry tuples, it cannot accidentally replace keys. Its callback and `filter` receive **value, then key**. Use `Map.entries` with array operations when transforming keys.
 
-Callbacks may omit unused trailing parameters: `scores |> Map.filter((score) -> score > 1)` ignores the key, and `Map.mapValues(scores, () -> 0)` ignores both inputs. This works with inline callbacks and named functions, in direct calls and pipes.
+Callbacks may omit unused trailing parameters: `scores |> Map.filter((score) => score > 1)` ignores the key, and `Map.mapValues(scores, () => 0)` ignores both inputs. This works with inline callbacks and named functions, in direct calls and pipes.
 
 `mapValues` and `filter` visit a snapshot of entries taken before the first callback. If a JavaScript callback mutates the source Map, newly inserted entries are not visited, and original entries retain their snapshotted values and order.
 
 All key operations use JavaScript Map equality: object keys compare by identity, NaN equals NaN, and positive/negative zero are the same key. `remove` now uses that same rule, including removal of NaN keys, without changing the source map. Missing-key removal returns an unchanged-content copy.
 
 ```floe
-let scores = Map.fromArray([("alice", 3), ("bob", 1)])
-let labels = scores |> Map.mapValues((score, name) -> `${name}: ${score}`)
-let winners = scores |> Map.filter((score) -> score > 1)
+const scores = Map.fromArray([("alice", 3), ("bob", 1)])
+const labels = scores |> Map.mapValues((score, name) => `${name}: ${score}`)
+const winners = scores |> Map.filter((score) => score > 1)
 ```

@@ -13,9 +13,9 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 /// `bogusName` resolves to nothing, so checked emission reports E002.
-const BROKEN: &str = "export let main() -> number = { bogusName(1) }\n";
+const BROKEN: &str = "export fn main(): number { bogusName(1) }\n";
 
-const SOUND: &str = "export let main() -> number = { 1 }\n";
+const SOUND: &str = "export fn main(): number { 1 }\n";
 
 /// Write `source` into a fresh directory and run
 /// `floe build --emit-stdout` over the file.
@@ -139,7 +139,7 @@ fn build_stdin_still_prints_a_sound_file_and_exits_zero() {
 
 #[test]
 fn checker_errors_do_not_reach_either_stdout_consumer() {
-    let source = "export let mismatch() -> boolean = { 1 == \"hello\" }\n";
+    let source = "export fn mismatch(): boolean { 1 == \"hello\" }\n";
     for output in [build_emit_stdout(source), build_stdin(source)] {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(1), "{stderr}");
@@ -150,7 +150,7 @@ fn checker_errors_do_not_reach_either_stdout_consumer() {
 
 #[test]
 fn type_mismatches_explain_arguments_returns_and_bindings() {
-    let source = "let take(value: number) -> number = { value }\nlet assigned: number = \"bad\"\nlet returned() -> number = { \"wrong\" }\nlet called = take(\"argument\")\n";
+    let source = "fn take(value: number): number { value }\nconst assigned: number = \"bad\"\nfn returned(): number { \"wrong\" }\nconst called = take(\"argument\")\n";
     let output = build_emit_stdout(source);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{stderr}");

@@ -35,15 +35,15 @@ fn identically_spelled_private_defaults_from_different_producers_conflict() {
     let root = tempfile::tempdir().unwrap();
     fs::write(
         root.path().join("left.fl"),
-        "let seed = 7\nexport type Left = { count: number = seed }",
+        "const seed = 7\nexport type Left = { count: number = seed }",
     )
     .unwrap();
     fs::write(
         root.path().join("right.fl"),
-        "let seed = 8\nexport type Right = { count: number = seed }",
+        "const seed = 8\nexport type Right = { count: number = seed }",
     )
     .unwrap();
-    let source = "import { Left } from \"./left\"\nimport { Right } from \"./right\"\ntypealias Both = Left & Right\nlet value = Both {}";
+    let source = "import { Left } from \"./left\"\nimport { Right } from \"./right\"\ntypealias Both = Left & Right\nconst value = Both {}";
     let output = PackageCompiler::new(root.path().to_owned())
         .in_revision()
         .compile_file(&root.path().join("main.fl"), source.into());
@@ -71,7 +71,7 @@ fn recursive_records_keep_scoped_defaults_and_explicit_termination() {
         ),
         (
             "producer",
-            "let seed = 7\nexport type Tree = { children: Array<Tree>, count: number = seed }",
+            "const seed = 7\nexport type Tree = { children: Array<Tree>, count: number = seed }",
         ),
         ("barrel", "export { Tree as Forwarded } from \"./producer\""),
         (
@@ -82,14 +82,14 @@ import { Forwarded as Again } from "./barrel"
 import { Left } from "./left"
 import { Right } from "./right"
 typealias Combined = Left & Right
-export let omitted = Combined {}
-let seed = 900
+export const omitted = Combined {}
+const seed = 900
 typealias Both = Renamed & Again
-export let direct = Renamed { children: [] }
-export let forwarded = Again { children: [] }
-export let intersected = Both { children: [] }
+export const direct = Renamed { children: [] }
+export const forwarded = Again { children: [] }
+export const intersected = Both { children: [] }
 type Node = { child: Option<Node> = Some(Node { child: None }) }
-export let terminated = Node {}
+export const terminated = Node {}
 "#,
         ),
     ];
