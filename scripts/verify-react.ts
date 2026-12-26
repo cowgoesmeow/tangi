@@ -1,6 +1,6 @@
 // Networked, opt-in. Use a disposable destination so browser checks can follow.
 import { strict as assert } from "node:assert";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const destination = process.argv[2];
@@ -46,7 +46,7 @@ for (const template of ["react", "tanstack"]) {
     const entry = join(app, react ? "src/App.tsx" : "src/routes/index.tsx");
     const source = readFileSync(entry, "utf8");
     try {
-      writeFileSync(entry, source.replace('label="Floe count"', 'label={42}'));
+      writeFileSync(entry, source.replace('title="Publish with Floe"', 'title={42}'));
       const invalid = Bun.spawnSync(check, { cwd: app });
       assert.notEqual(invalid.exitCode, 0);
       assert.match(invalid.stdout.toString() + invalid.stderr.toString(), /TS2322:.*number.*string/);
@@ -54,6 +54,40 @@ for (const template of ["react", "tanstack"]) {
       writeFileSync(entry, source);
     }
     run(app, ...check);
+    // Execute emitted domain code as a real typed consumer, without browser globals.
+    const probe = join(app, "verify-domain.ts");
+    try {
+      writeFileSync(probe, `
+import { strict as assert } from "node:assert";
+import { initialReview, transition, statusLabel, canSubmit, canApprove, pendingTitles, submitAction, approveAction, resetAction } from "./.floe/src/review.ts";
+  const Submit = submitAction(), Approve = approveAction(), Reset = resetAction();
+  let state = initialReview();
+  assert.equal(statusLabel(state), "Draft");
+  assert.equal(canSubmit(state), true);
+  assert.equal(canApprove(state), false);
+  assert.equal(statusLabel(transition(state, Approve)), "Draft");
+  state = transition(state, Submit);
+  assert.equal(statusLabel(state), "In review");
+  assert.equal(canSubmit(state), false);
+  assert.equal(canApprove(state), true);
+  assert.equal(statusLabel(transition(state, Submit)), "In review");
+  state = transition(state, Approve);
+  assert.equal(statusLabel(state), "Published");
+  assert.equal(canSubmit(state), false);
+  assert.equal(canApprove(state), false);
+  assert.equal(statusLabel(transition(state, Submit)), "Published");
+  assert.equal(statusLabel(transition(state, Approve)), "Published");
+  assert.equal(statusLabel(transition(state, Reset)), "Draft");
+  assert.equal(statusLabel(transition(transition(initialReview(), Submit), Reset)), "Draft");
+  const items = [{ title: "First", complete: false }, { title: "Done", complete: true }, { title: "Last", complete: false }];
+  assert.deepEqual(pendingTitles(items), ["First", "Last"]);
+  assert.deepEqual(pendingTitles([]), []);
+  assert.deepEqual(items, [{ title: "First", complete: false }, { title: "Done", complete: true }, { title: "Last", complete: false }]);
+`);
+      run(app, "bun", probe);
+    } finally {
+      unlinkSync(probe);
+    }
     console.log("Verified", app);
   }
 }

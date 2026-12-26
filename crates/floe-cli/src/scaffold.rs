@@ -36,7 +36,8 @@ enum Layout {
     Workspace,
 }
 
-const COUNTER: &str = include_str!("scaffold/FloeCounter.fl");
+const REVIEW: &str = include_str!("scaffold/review.fl");
+const REVIEW_UI: &str = include_str!("scaffold/FloeReview.tsx");
 const CORE: &str = include_str!("../../../integrations/core/src/index.ts");
 const VITE: &str = include_str!("../../../integrations/vite-plugin/src/index.ts");
 
@@ -299,7 +300,8 @@ fn integrate(plan: &mut Plan<'_>, template: Framework, fresh: Option<Layout>) ->
         "vite.config.ts",
         config,
         app,
-        "src/FloeCounter.fl",
+        "src/review.fl",
+        "src/FloeReview.tsx",
         "floe/core.ts",
         "floe/vite.ts",
         ".gitignore",
@@ -317,7 +319,8 @@ fn integrate(plan: &mut Plan<'_>, template: Framework, fresh: Option<Layout>) ->
     plan.edit("vite.config.ts", |s| bundler::integrate(s, tanstack))?;
     plan.edit(config, typescript::integrate)?;
     plan.edit(app, |s| entry::integrate(s, tanstack))?;
-    plan.create("src/FloeCounter.fl", COUNTER)?;
+    plan.create("src/review.fl", REVIEW)?;
+    plan.create("src/FloeReview.tsx", REVIEW_UI)?;
     // Ship the matching integration sources inside the standalone binary.
     // Vite bundles these two TS files with its config, not with the client.
     plan.create("floe/core.ts", CORE)?;

@@ -1,0 +1,68 @@
+export type ReviewState = Draft | InReview | Published
+
+export type ReviewAction = Submit | Approve | Reset
+
+export type ChecklistItem = {
+    title: string,
+    complete: boolean,
+}
+
+export fn initialReview(): ReviewState {
+    Draft
+}
+
+export fn submitAction(): ReviewAction {
+    Submit
+}
+
+export fn approveAction(): ReviewAction {
+    Approve
+}
+
+export fn resetAction(): ReviewAction {
+    Reset
+}
+
+export fn transition(state: ReviewState, action: ReviewAction): ReviewState {
+    match action {
+        Submit -> match state {
+            Draft -> InReview,
+            InReview -> InReview,
+            Published -> Published,
+        },
+        Approve -> match state {
+            Draft -> Draft,
+            InReview -> Published,
+            Published -> Published,
+        },
+        Reset -> Draft,
+    }
+}
+
+export fn statusLabel(state: ReviewState): string {
+    match state {
+        Draft -> "Draft",
+        InReview -> "In review",
+        Published -> "Published",
+    }
+}
+
+export fn canSubmit(state: ReviewState): boolean {
+    match state {
+        Draft -> true,
+        InReview -> false,
+        Published -> false,
+    }
+}
+
+export fn canApprove(state: ReviewState): boolean {
+    match state {
+        Draft -> false,
+        InReview -> true,
+        Published -> false,
+    }
+}
+
+export fn pendingTitles(items: Array<ChecklistItem>): Array<string> {
+    items |> filter((item) => !item.complete) |> map(.title)
+}
