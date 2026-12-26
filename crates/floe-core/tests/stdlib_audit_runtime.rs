@@ -110,6 +110,12 @@ export const shadowedUtility: Exclude = 7
 export const emptyLiteral = Array.filterMap([], (n) => Some(1))
 export fn emptyLiteralReturn(): Array<number> { Array.filterMap([], (n) => Some(1)) }
 export fn emptyLiteralPipe(): Array<number> { [] |> Array.filterMap((n) => Some(1)) }
+export fn buckets(xs: Array<number>): Array<Array<number>> {
+    Array.filterMap(xs, (n) => Some([]))
+}
+export fn selectedBuckets(xs: Array<number>): Array<Array<number>> {
+    xs |> Array.filterMap((n) => if n > 0 { Some([]) } else { None })
+}
 type Box<T> = { value: T }
 export fn boxed<T>(xs: Array<T>) {
     Array.filterMap(xs, (x) => Some(Box { value: x }))
@@ -149,6 +155,12 @@ equal(shadowedUtility, 7);
 equal(emptyLiteral, []);
 equal(emptyLiteralReturn(), []);
 equal(emptyLiteralPipe(), []);
+const nested: number[][] = buckets([1, 2]);
+equal(nested, [[], []]);
+assert(nested[0] !== nested[1]);
+equal(buckets([]), []);
+equal(selectedBuckets([-1, 0, 1, 2]), [[], []]);
+equal(selectedBuckets([]), []);
 equal(boxed([undefined, null, 0, false, ""]),
     [{ value: undefined }, { value: null }, { value: 0 }, { value: false }, { value: "" }]);
 equal(boxed([]), []);

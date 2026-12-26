@@ -397,7 +397,7 @@ impl TypeScriptGenerator<'_> {
             .stdlib
             .lookup(&dispatch.receiver, &dispatch.method)?
             .codegen
-            != "$floeFilterMap($0, $1)"
+            != crate::stdlib::ARRAY_FILTER_MAP_CODEGEN
         {
             return None;
         }
@@ -455,7 +455,7 @@ impl TypeScriptGenerator<'_> {
                 pretty::str("; const $result: "),
                 result_type,
                 pretty::str(format!(
-                    " = []; for (const {} of $array) {{ const $mapped = ",
+                    " = []; for (const {} of $array) {{ const $mapped: (typeof $result)[number] | undefined = ",
                     param.name
                 )),
                 this.emit_expr(body),
