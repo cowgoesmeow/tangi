@@ -535,6 +535,58 @@ impl<'a> Plan<'a> {
         })
     }
 
+    fn render_binding(
+        &mut self,
+        expr: &Expr,
+        binding: Option<NamedBinding<'_>>,
+        scope: &[&str],
+        generic: bool,
+        guarded: bool,
+    ) -> Option<usize> {
+        // A guarded annotation describes the caught Result, but the query
+        // must still return the raw call type. Propagation selects that raw type.
+        if guarded
+            && let Some(NamedBinding {
+                name,
+                annotation: Some(annotation),
+                propagated: false,
+            }) = binding
+        {
+            let end = self.render_call(expr, None, scope, generic)?;
+            let start = self.source.len();
+            writeln!(
+                self.source,
+                "const {name}:{} = $caught($result{});",
+                type_expr_to_ts(annotation),
+                expr.id.0
+            )
+            .ok()?;
+            self.regions.push((start..self.source.len(), expr.span));
+            return Some(end);
+        }
+        self.render_call(expr, binding, scope, generic)
+    }
+
+    // The native query sees a successful foreign return before automatic
+    // Result wrapping. Local Result/Option operations need full projection.
+    fn propagates_foreign_call(inner: &Expr, caught: &[&str]) -> bool {
+        matches!(inner.kind, ExprKind::Call { .. })
+            && call_root(inner).is_some_and(|root| caught.contains(&root))
+    }
+
+    fn probe_root<'e>(
+        expr: &'e Expr,
+        binding: &'e Expr,
+        references: &mut HashSet<ExprId>,
+    ) -> Option<&'e str> {
+        if let ExprKind::Construct { type_name, .. } = &expr.kind {
+            references.insert(expr.id);
+            Some(type_name)
+        } else {
+            call_root(binding)
+        }
+    }
+
     fn collect_calls(&mut self, program: &'a Program, imports: &Imports<'a>) -> Option<()> {
         let mut references = HashSet::new();
         let mut unused: HashSet<_> = imports.keys().copied().collect();
@@ -560,15 +612,8 @@ impl<'a> Plan<'a> {
                     }
                     return;
                 }
-                // Native calls describe the successful foreign return, before
-                // Floe adds Result. `?` therefore preserves that same query.
-                // Local Result/Option operations still need full projection.
                 if let ExprKind::Unwrap(inner) = &expr.kind {
-                    if !matches!(inner.kind, ExprKind::Call { .. })
-                        || !call_root(inner).is_some_and(|root| caught.contains(&root))
-                    {
-                        valid = false;
-                    }
+                    valid &= Self::propagates_foreign_call(inner, &caught);
                     return;
                 }
                 if let ExprKind::Identifier(name) = &expr.kind
@@ -580,12 +625,7 @@ impl<'a> Plan<'a> {
                 let Some((binding, member, args)) = Self::call_parts(expr, imports) else {
                     return;
                 };
-                let root = if let ExprKind::Construct { type_name, .. } = &expr.kind {
-                    references.insert(expr.id);
-                    type_name.as_str()
-                } else if let Some(root) = call_root(binding) {
-                    root
-                } else {
+                let Some(root) = Self::probe_root(expr, binding, &mut references) else {
                     return;
                 };
                 let import = imports.get(root).copied();
@@ -609,42 +649,17 @@ impl<'a> Plan<'a> {
                     return;
                 };
                 let name = names.get(&expr.id).copied();
-                // npm calls are projected before Floe's automatic Result wrapping.
-                // Their binding annotation describes that wrapped value, not the
-                // raw TypeScript return. The Floe checker validates it afterwards.
-                let untrusted = name.is_some_and(|binding| {
-                    !binding.propagated && binding.annotation.is_some() && caught.contains(&root)
-                });
-                // Query the raw initializer separately; subsequent calls see
-                // the same guarded binding contract as generated Floe code.
-                let projected_binding = if untrusted { None } else { name };
+                let guarded = caught.contains(&root);
                 let Some(end) =
-                    self.attempt(|plan| plan.render_call(expr, projected_binding, scope, generic))
+                    self.attempt(|plan| plan.render_binding(expr, name, scope, generic, guarded))
                 else {
                     valid = false;
                     return;
                 };
-                if untrusted
-                    && let Some(NamedBinding {
-                        name,
-                        annotation: Some(annotation),
-                        ..
-                    }) = name
-                {
-                    let start = self.source.len();
-                    writeln!(
-                        self.source,
-                        "const {name}:{} = $caught($result{});",
-                        type_expr_to_ts(annotation),
-                        expr.id.0
-                    )
-                    .expect("writing to a string cannot fail");
-                    self.regions.push((start..self.source.len(), expr.span));
-                }
                 if let Some(NamedBinding { name, .. }) = name {
                     scope.push(name);
                     bindings.push(name);
-                    if caught.contains(&root) {
+                    if guarded {
                         caught.push(name);
                     }
                 }
@@ -658,20 +673,30 @@ impl<'a> Plan<'a> {
                     end,
                 });
             });
-            if !module_scope {
-                bindings.truncate(inherited);
-                self.reads.bindings.truncate(inherited_reads);
-                caught.truncate(inherited_caught);
+            if module_scope {
+                continue;
             }
-            if scope.is_some() && !module_scope {
+            bindings.truncate(inherited);
+            self.reads.bindings.truncate(inherited_reads);
+            caught.truncate(inherited_caught);
+            if scope.is_some() {
                 self.source.push_str("}\n");
             }
         }
-        (valid
-            && !self.calls.is_empty()
+        valid.then_some(())?;
+        self.all_imports_accounted_for(program, &unused, references.len())
+    }
+
+    fn all_imports_accounted_for(
+        &self,
+        program: &Program,
+        unused: &HashSet<&str>,
+        reference_count: usize,
+    ) -> Option<()> {
+        (!self.calls.is_empty()
             && unused.iter().all(|name| references_type(program, name))
-            && self.calls.iter().filter(|c| c.import.is_some()).count() == references.len())
-        .then_some(())
+            && self.calls.iter().filter(|c| c.import.is_some()).count() == reference_count)
+            .then_some(())
     }
 
     fn scope<'s>(

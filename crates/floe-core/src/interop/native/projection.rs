@@ -41,6 +41,34 @@ impl ForeignType<'_> {
         self.project_literal(expr, optional)
     }
 
+    fn project_array_literal(
+        &self,
+        elements: &[crate::parser::ast::Expr],
+    ) -> Result<TsType, String> {
+        use crate::parser::ast::ExprKind;
+        let mut projected = self.project()?;
+        if let TsType::Tuple(parts) = &mut projected {
+            for (part, element) in parts.iter_mut().zip(elements) {
+                if matches!(part, TsType::StringLiteral(_))
+                    && matches!(element.kind, ExprKind::String(_))
+                {
+                    *part = TsType::Primitive("string".into());
+                }
+            }
+        }
+        if let TsType::Tuple(parts) = &projected
+            && let Some(first) = parts.first()
+            && parts.len() == elements.len()
+            && parts.iter().all(|part| part == first)
+        {
+            // Const generic inference contextualizes an array literal as a
+            // tuple in TS. Floe keeps that expression as an array; retain
+            // its homogeneous element contract after TS checked positions.
+            return Ok(TsType::Array(Box::new(first.clone())));
+        }
+        Ok(projected)
+    }
+
     fn project_literal(
         &self,
         expr: &crate::parser::ast::Expr,
@@ -69,27 +97,7 @@ impl ForeignType<'_> {
         if let ExprKind::Array(elements) = &expr.kind
             && self.tuple
         {
-            let mut projected = self.project()?;
-            if let TsType::Tuple(parts) = &mut projected {
-                for (part, element) in parts.iter_mut().zip(elements) {
-                    if matches!(part, TsType::StringLiteral(_))
-                        && matches!(element.kind, ExprKind::String(_))
-                    {
-                        *part = TsType::Primitive("string".into());
-                    }
-                }
-            }
-            if let TsType::Tuple(parts) = &projected
-                && let Some(first) = parts.first()
-                && parts.len() == elements.len()
-                && parts.iter().all(|part| part == first)
-            {
-                // Const generic inference contextualizes an array literal as a
-                // tuple in TS. Floe keeps that expression as an array; retain
-                // its homogeneous element contract after TS checked positions.
-                return Ok(TsType::Array(Box::new(first.clone())));
-            }
-            return Ok(projected);
+            return self.project_array_literal(elements);
         }
         // A callback may ignore trailing library context parameters. They never
         // cross the boundary, and expanding them can pull in the entire SDK.
