@@ -40,6 +40,24 @@ export fn invalid(value: string, flag: boolean): Key {{ {body} }}
 }
 
 #[test]
+fn literal_union_function_returns_reject_invalid_partial_and_piped_literals() {
+    for expression in [
+        r#"select("wrong", _)"#,
+        r#""wrong" |> select(true)"#,
+        r#""wrong" |> select(_, true)"#,
+        r#""wrong" |> single"#,
+    ] {
+        let source = format!(r#"
+typealias Key = OneOf<"a", "b">
+fn single(key: Key): Key {{ key }}
+fn select(key: Key, flag: boolean): Key {{ if flag {{ key }} else {{ "b" }} }}
+export fn invalid() {{ {expression} }}
+"#);
+        assert!(has_error(&check(&source), ErrorCode::TypeMismatch), "{expression}");
+    }
+}
+
+#[test]
 fn literal_union_function_returns_are_visible_to_editor() {
     let program = Parser::new(r#"export fn key(flag: boolean) {
         if flag { "imgUrl" } else { "backgroundImgUrl" }

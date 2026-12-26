@@ -782,6 +782,7 @@ struct ImportGraph {
     // A diamond must not consume two revisions of the same dependency.
     // Cross-analysis cache entries are still validated on the first read.
     syntax: HashMap<PathBuf, std::sync::Arc<Program>>,
+    literal_evidence: HashMap<PathBuf, crate::checker::ExprTypeMap>,
     // Resolution-local only: a later analysis must observe newly created configs.
     configs: HashMap<PathBuf, Option<PathBuf>>,
     // Filesystem observations belong to this graph, never the persistent syntax
@@ -1040,6 +1041,26 @@ fn resolve_single_import<'a>(
     result
 }
 
+// A conservative demand filter, not an inference rule. Numeric/boolean
+// expressions cannot supply literal-string contracts and need no extra check.
+fn may_return_literal(expr: &crate::parser::ast::Expr, branch: bool) -> bool {
+    use crate::parser::ast::ExprKind;
+    match &expr.kind {
+        ExprKind::String(_) => branch,
+        ExprKind::Number(_) | ExprKind::Bool(_)
+        | ExprKind::Binary { .. } | ExprKind::TemplateLiteral(_) => false,
+        ExprKind::Block(items) => items.last().is_some_and(|item| {
+            matches!(&item.kind, ItemKind::Expr(expr) if may_return_literal(expr, branch))
+        }),
+        ExprKind::If { branches, otherwise } => {
+            branches.iter().any(|branch| may_return_literal(&branch.body, true))
+                || may_return_literal(otherwise, true)
+        }
+        ExprKind::Match { arms, .. } => arms.iter().any(|arm| may_return_literal(&arm.body, true)),
+        _ => true,
+    }
+}
+
 /// Extract exports from syntax using the current dependency graph.
 #[allow(clippy::cognitive_complexity)]
 #[allow(clippy::too_many_lines)]
@@ -1191,6 +1212,20 @@ fn resolve_from_source<'a>(
         }
     }
 
+    // Capture producer evidence before merging consumes dependency bindings.
+    // Cache within this graph only: editor overlays/config changes start a new graph.
+    let needs_literal_evidence = program.items.iter().any(|item| {
+        matches!(&item.kind, ItemKind::Function(decl)
+            if decl.exported && decl.return_type.is_none()
+                && may_return_literal(&decl.body, false))
+    });
+    if needs_literal_evidence && !graph.literal_evidence.contains_key(resolved_path) {
+        let types = crate::checker::Checker::with_imports(transitive.clone())
+            .check_with_types(program).2;
+        graph.literal_evidence.insert(resolved_path.to_owned(), types);
+    }
+    let inferred_types = graph.literal_evidence.get(resolved_path);
+
     // Merge in source order. The same source can occur in multiple imports.
     let mut bound_types = Vec::new();
     let mut bound_origins = Vec::new();
@@ -1300,11 +1335,6 @@ fn resolve_from_source<'a>(
     // Track exported type names so we don't duplicate them
     let mut exported_type_names: HashSet<String> = HashSet::new();
 
-    // Imported inferred contracts must use the producer's checker, not a second
-    // syntactic inference rule. Only request evidence when a signature needs it.
-    let inferred_types = program.items.iter().any(|item| {
-        matches!(&item.kind, ItemKind::Function(decl) if decl.exported && decl.return_type.is_none())
-    }).then(|| crate::checker::Checker::with_imports(transitive.clone()).check_with_types(program).2);
 
     for item in &program.items {
         let name = match &item.kind {
@@ -1337,13 +1367,20 @@ fn resolve_from_source<'a>(
             ItemKind::Function(decl) if decl.exported => {
                 let mut function = ImportedFunction::from(decl);
                 if function.return_type.is_none()
-                    && let Some(ty) = inferred_types.as_ref().and_then(|types| types.get(&decl.body.id))
-                    && let Some(values) = match ty.as_ref() {
-                        crate::checker::Type::StringLiteral(value) => Some(vec![value.as_str()]),
-                        ty => ty.as_string_literal_variants(),
+                    && let Some(ty) = inferred_types.and_then(|types| types.get(&decl.body.id))
+                    && let (Some(values), promise) = {
+                        let (payload, promise) = match ty.as_ref() {
+                            crate::checker::Type::Promise(inner) => (inner.as_ref(), true),
+                            ty => (ty, decl.async_fn || crate::checker::body_has_promise_await(&decl.body)),
+                        };
+                        let values = match payload {
+                            crate::checker::Type::StringLiteral(value) => Some(vec![value.as_str()]),
+                            ty => ty.as_string_literal_variants(),
+                        };
+                        (values, promise)
                     }
                 {
-                    function.return_type = Some(TypeExpr {
+                    let literal = TypeExpr {
                         kind: TypeExprKind::Named {
                             name: "OneOf".to_string(),
                             type_args: values.into_iter().map(|value| TypeExpr {
@@ -1353,6 +1390,18 @@ fn resolve_from_source<'a>(
                             bounds: Vec::new(),
                         },
                         span: decl.body.span,
+                    };
+                    function.return_type = Some(if promise {
+                        TypeExpr {
+                            kind: TypeExprKind::Named {
+                                name: "Promise".to_string(),
+                                type_args: vec![literal],
+                                bounds: Vec::new(),
+                            },
+                            span: decl.body.span,
+                        }
+                    } else {
+                        literal
                     });
                 }
                 imports.function_decls.push(function);

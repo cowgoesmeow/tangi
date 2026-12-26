@@ -201,7 +201,14 @@ impl Checker {
                     }
                     return awaited_ty;
                 }
-                self.check_pipe_right(&left_ty, right)
+                let literal = match &left.kind {
+                    ExprKind::String(value) => Some(value.clone()),
+                    _ => None,
+                };
+                self.with_context(
+                    |ctx| ctx.pipe_input_literal = literal,
+                    |this| this.check_pipe_right(&left_ty, right),
+                )
             }
             ExprKind::Unwrap(inner) => self.check_unwrap(inner, expr.span),
             ExprKind::Call {
@@ -1297,6 +1304,7 @@ impl Checker {
 
         // Save pipe context before checking callee (which would consume it)
         let piped_ty = self.ctx.pipe_input_type.take();
+        let piped_literal = self.ctx.pipe_input_literal.take();
         let piped_ty_was_none = piped_ty.is_none();
 
         // Infer lambda param type from piped array element type
@@ -1539,6 +1547,22 @@ impl Checker {
                 };
                 let param_at =
                     |i: usize| params.get(source_slots.as_ref().map_or(i, |slots| slots[i]));
+                // Refine all supplied arguments before ordinary/partial checking
+                // and generic inference. Pipe holes carry the input's evidence.
+                for (index, actual) in arg_types.iter_mut().enumerate() {
+                    let Some(expected) = param_at(index) else { continue };
+                    if !self.resolve_type_to_concrete(expected).is_string_literal_union() {
+                        continue;
+                    }
+                    let source = index.checked_sub(param_offset).and_then(|i| args.get(i));
+                    if (index < param_offset || source.is_some_and(is_hole))
+                        && let Some(value) = &piped_literal
+                    {
+                        *actual = Type::StringLiteral(value.clone());
+                    } else if let Some(Arg::Positional(expr) | Arg::Named { value: expr, .. }) = source {
+                        *actual = self.refine_literal_result(expr, actual.clone());
+                    }
+                }
                 // Resolve generics
                 let generic_params = Self::collect_generic_params(&params, &return_type);
                 let return_type = if !generic_params.is_empty() {
@@ -1604,12 +1628,6 @@ impl Checker {
                         let e = match arg {
                             Arg::Positional(e) | Arg::Named { value: e, .. } => e,
                         };
-                        if let Some(expected) = param_at(i + param_offset)
-                            && self.resolve_type_to_concrete(expected).is_string_literal_union()
-                        {
-                            arg_types[i + param_offset] =
-                                self.refine_literal_result(e, arg_types[i + param_offset].clone());
-                        }
                         if let ExprKind::DotShorthand { field, predicate } = &e.kind
                             && let Some(Type::Function {
                                 params: fn_params, ..
@@ -2057,8 +2075,14 @@ impl Checker {
                 Type::Bool
             }
             BinOp::Add => {
+                let mut is_string = |ty: &Type| {
+                    let concrete = self.resolve_type_to_concrete(ty);
+                    matches!(concrete, Type::String | Type::StringLiteral(_))
+                        || concrete.is_string_literal_union()
+                };
+                let string_concat = is_string(&left_ty) || is_string(&right_ty);
                 // Rule 12: String concat with + warning
-                if matches!(left_ty, Type::String) || matches!(right_ty, Type::String) {
+                if string_concat {
                     self.emit_warning_with_help(
                         "use template literal instead of `+` for string concatenation",
                         span,
@@ -2069,7 +2093,7 @@ impl Checker {
                 }
                 if matches!(left_ty, Type::Number) && matches!(right_ty, Type::Number) {
                     Type::Number
-                } else if matches!(left_ty, Type::String) || matches!(right_ty, Type::String) {
+                } else if string_concat {
                     Type::String
                 } else {
                     left_ty
@@ -3379,6 +3403,12 @@ impl Checker {
                     let (inst_params, inst_ret) =
                         hydrator::instantiate_signature(&params, &return_type, &mut self.next_var);
                     if let Some(first_param) = inst_params.first() {
+                        let expects_literal = self.resolve_type_to_concrete(first_param)
+                            .is_string_literal_union();
+                        let literal = self.ctx.pipe_input_literal.as_ref()
+                            .filter(|_| expects_literal)
+                            .map(|value| Type::StringLiteral(value.clone()));
+                        let left_ty = literal.as_ref().unwrap_or(left_ty);
                         let unified = unify::unify(first_param, left_ty).is_ok();
                         let resolved_first = first_param.resolved();
                         if !unified && !self.types_compatible(&resolved_first, left_ty) {

@@ -69,6 +69,79 @@ console.log(JSON.stringify([keys, a, b, c]));
 }
 
 #[test]
+fn literal_union_review_async_wrappers_concat_partial_and_pipes() {
+    let dir = fixture(&[
+        ("keys.fl", r#"
+export typealias Key = OneOf<"a", "b">
+export fn choose(flag: boolean) { if flag { "a" } else { "b" } }
+export async fn later(flag: boolean) { if flag { "a" } else { "b" } }
+export fn select(key: Key, flag: boolean): Key { if flag { key } else { "b" } }
+export fn concat(flag: boolean) {
+    const key = if flag { "a" } else { "b" }
+    key + key
+}
+"#),
+        ("left.fl", r#"
+import { choose, later } from "./keys"
+export fn wrapped(flag: boolean) { choose(flag) }
+export fn wrappedAsync(flag: boolean) { later(flag) }
+export fn awaited(flag: boolean) { later(flag) |> await }
+"#),
+        ("right.fl", r#"
+import { choose } from "./keys"
+export fn other(flag: boolean) { choose(flag) }
+"#),
+        ("main.fl", r#"
+import { Key, select, later } from "./keys"
+import { wrapped, wrappedAsync, awaited } from "./left"
+import { other } from "./right"
+fn single(key: Key): Key { key }
+export fn result(flag: boolean): Key { wrapped(flag) }
+export fn resultOther(flag: boolean): Key { other(flag) }
+export fn promise(flag: boolean) { wrappedAsync(flag) }
+export fn asyncDirect(flag: boolean): Promise<Key> { later(flag) |> await }
+export fn inferredAwait(flag: boolean): Promise<Key> { awaited(flag) |> await }
+export fn partial(): Key {
+    const applied = select("a", _)
+    applied(true)
+}
+export fn piped(): Key { "a" |> select(true) }
+export fn pipedHole(): Key { "a" |> select(_, true) }
+export fn bare(): Key { "a" |> single }
+"#),
+    ]);
+    for file in ["keys.fl", "left.fl", "right.fl", "main.fl"] {
+        compile(dir.path(), file);
+    }
+    let actual = run_checked(dir.path(), r#"
+import { result, resultOther, promise, asyncDirect, inferredAwait, partial, piped, pipedHole, bare } from './main';
+import { concat } from './keys';
+type Key = 'a' | 'b';
+const a: Key = result(true);
+const b: Key = resultOther(false);
+const pending: Promise<Key> = promise(true);
+const direct: Promise<Key> = asyncDirect(false);
+const awaited: Promise<Key> = inferredAwait(true);
+// @ts-expect-error async selectors must not be synchronous
+const sync: Key = promise(true);
+// @ts-expect-error concatenation is not a literal-key union
+const narrow: Key = concat(true);
+Promise.all([pending, direct, awaited]).then(values =>
+    console.log(JSON.stringify([a, b, values, partial(), piped(), pipedHole(), bare(), concat(true)])));
+"#);
+    assert_eq!(actual.trim(), r#"["a","b",["a","b","a"],"a","a","a","a","aa"]"#);
+    let output = std::process::Command::new("node")
+        .current_dir(dir.path())
+        .arg(super::modules().join("typescript/bin/tsc"))
+        .args(["--strict", "--declaration", "--emitDeclarationOnly", "--target", "es2022",
+            "--module", "node16", "--outDir", "types", "main.ts"])
+        .output().unwrap();
+    super::success(output);
+    std::fs::copy(dir.path().join("driver.ts"), dir.path().join("types/driver.ts")).unwrap();
+    super::success(super::typecheck(&dir.path().join("types"), "driver.ts"));
+}
+
+#[test]
 fn nested_result_returns_stop_at_the_first_failure_in_source_order() {
     let dir = fixture(&[
         ("counter.ts", RECORDER),

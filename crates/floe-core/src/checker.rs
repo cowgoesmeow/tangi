@@ -186,6 +186,7 @@ pub(crate) struct CheckContext {
     pub inside_lambda: bool,
     /// The return type of the current function (for ? validation).
     pub current_return_type: Option<Type>,
+    pub pipe_input_literal: Option<String>,
     /// Whether we are currently inside a `collect` block.
     pub inside_collect: bool,
     /// The error type collected from `?` operations inside a `collect` block.
