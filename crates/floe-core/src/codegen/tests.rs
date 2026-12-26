@@ -37,6 +37,54 @@ fn emit_typed(input: &str) -> String {
     output.code.trim().to_string()
 }
 
+#[test]
+fn captured_match_preserves_effects_reentrancy_and_errors() {
+    let output = emit_typed(
+        r#"
+fn choose(source: () -> number): number {
+    match source() { 0 -> 10, 1 -> 20, _ -> 30 }
+}
+fn conditional(enabled: boolean, source: () -> number): number {
+    if enabled { match source() { 0 -> 10, _ -> 30 } } else { 40 }
+}
+fn twice(left: () -> number, right: () -> number): number {
+    choose(left) + choose(right)
+}
+type Defaults = { value: number = match 1 + 1 { 2 -> 7, _ -> 0 } }
+fn defaults(): number {
+    const first = Defaults {}
+    const second = Defaults {}
+    first.value + second.value
+}
+"#,
+    );
+    let script = format!(
+        r#"
+{output}
+const assert = require("node:assert/strict");
+const log = [];
+assert.equal(twice(() => {{ log.push("left"); return 0; }},
+                   () => {{ log.push("right"); return 1; }}), 30);
+assert.deepEqual(log, ["left", "right"]);
+assert.equal(conditional(false, () => {{ throw new Error("unselected"); }}), 40);
+assert.equal(choose(() => choose(() => 0) === 10 ? 1 : 0), 20);
+const failure = new Error("identity");
+assert.throws(() => choose(() => {{ throw failure; }}), error => error === failure);
+assert.equal(choose(() => 0), 10);
+assert.equal(defaults(), 14);
+"#,
+    );
+    let result = std::process::Command::new("bun")
+        .args(["--eval", &script])
+        .output()
+        .expect("Bun must be available for generated TypeScript regression");
+    assert!(
+        result.status.success(),
+        "{}\n{output}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
 // ── Basic Expressions ────────────────────────────────────────
 
 #[test]
@@ -1171,9 +1219,15 @@ fn await_before_member_access_is_parenthesized() {
 #[test]
 fn match_evaluates_the_comparison_before_testing_patterns() {
     let result = emit("const _x = match 5 > 0 { true -> \"yes\", false -> \"no\" }");
+    let script = format!("{result}\nif (_x !== 'yes') throw new Error('comparison precedence');");
+    let execution = std::process::Command::new("bun")
+        .args(["--eval", &script])
+        .output()
+        .expect("Bun must be available for generated TypeScript regression");
     assert!(
-        result.contains("= 5 > 0;") && result.contains(" === true"),
-        "match must compare the boolean result, got: {result}"
+        execution.status.success(),
+        "{}",
+        String::from_utf8_lossy(&execution.stderr)
     );
 }
 

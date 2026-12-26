@@ -44,27 +44,7 @@ impl<'a> TypeScriptGenerator<'a> {
             && let PatternKind::Binding(name) = &arm.pattern.kind
         {
             let subject = self.emit_expr(subject);
-            let emitted_name = format!("$projection{}", self.next_projection_binding);
-            self.next_projection_binding += 1;
-            self.projection_bindings.push(emitted_name.clone());
-            // Defaults can clone a lowered projection. Give each emitted
-            // occurrence its own binding while preserving lexical shadowing.
-            let previous = self
-                .projection_aliases
-                .insert(name.clone(), emitted_name.clone());
-            let body = self.emit_expr(&arm.body);
-            if let Some(previous) = previous {
-                self.projection_aliases.insert(name.clone(), previous);
-            } else {
-                self.projection_aliases.remove(name);
-            }
-            return pretty::concat([
-                pretty::str(format!("({emitted_name} = ")),
-                subject,
-                pretty::str(", "),
-                body,
-                pretty::str(")"),
-            ]);
+            return self.emit_expression_capture(name, subject, |this| this.emit_expr(&arm.body));
         }
         let plan = self.ctx.lowering.matches.plan(subject.id);
         let lowered_subject = plan.and_then(|plan| plan.subject.as_ref());
@@ -73,10 +53,22 @@ impl<'a> TypeScriptGenerator<'a> {
         if scoped_arms {
             return self.emit_scoped_match(subject, reference, arms, lowered_subject.is_some());
         }
-        let body = self.emit_match_arms(reference, arms, 0);
         if lowered_subject.is_none() {
-            return body;
+            return self.emit_match_arms(reference, arms, 0);
         }
+        // A synchronous capture needs no closure. Reuse projection scopes, but
+        // allocate a fresh name per emission: record defaults can clone a match.
+        // Async matches retain their suspension and assimilation behavior.
+        if !expr_contains_await(subject)
+            && !arms_contain_await(arms)
+            && let ExprKind::Identifier(name) = &reference.kind
+        {
+            let value = self.emit_expr(subject);
+            return self.emit_expression_capture(name, value, |this| {
+                this.emit_match_arms(reference, arms, 0)
+            });
+        }
+        let body = self.emit_match_arms(reference, arms, 0);
         let name = self.emit_expr_string(reference);
         let value = self.emit_expr_string(subject);
         let body = Self::doc_to_string(&body);
@@ -88,6 +80,33 @@ impl<'a> TypeScriptGenerator<'a> {
         pretty::str(format!(
             "{prefix} const {name} = {value}; return {body}; }})()"
         ))
+    }
+
+    fn emit_expression_capture(
+        &mut self,
+        name: &str,
+        value: Document,
+        emit: impl FnOnce(&mut Self) -> Document,
+    ) -> Document {
+        let emitted_name = format!("$projection{}", self.next_projection_binding);
+        self.next_projection_binding += 1;
+        self.projection_bindings.push(emitted_name.clone());
+        let previous = self
+            .projection_aliases
+            .insert(name.to_string(), emitted_name.clone());
+        let body = emit(self);
+        if let Some(previous) = previous {
+            self.projection_aliases.insert(name.to_string(), previous);
+        } else {
+            self.projection_aliases.remove(name);
+        }
+        pretty::concat([
+            pretty::str(format!("({emitted_name} = ")),
+            value,
+            pretty::str(", "),
+            body,
+            pretty::str(")"),
+        ])
     }
 
     fn emit_scoped_match(
