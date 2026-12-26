@@ -178,30 +178,7 @@ impl Checker {
                         .iter()
                         .any(|param| param.type_ann.is_none() && param.name != "self")))
         {
-            let return_type = return_type.deep_resolved();
-            let mut missing = false;
-            let result = annotation(&return_type, decl.body.span, &mut |id| {
-                names
-                    .get(&id)
-                    .or_else(|| bound_names.get(&id))
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        missing = true;
-                        String::new()
-                    })
-            });
-            if !missing && let Some(result) = result {
-                self.expr_types
-                    .resolution_mut()
-                    .inferred_returns
-                    .insert(decl.body.id, result);
-                if async_adoption {
-                    self.expr_types
-                        .resolution_mut()
-                        .inferred_async_overloads
-                        .insert(decl.body.id);
-                }
-            }
+            self.record_inferred_return(decl, return_type, &names, &bound_names, async_adoption);
         }
         let resolution = self.expr_types.resolution_mut();
         resolution.generic_scopes.insert(
@@ -211,6 +188,35 @@ impl Checker {
         resolution.generic_names.extend(names);
         if !generics.is_empty() {
             resolution.inferred_generics.insert(decl.body.id, generics);
+        }
+    }
+
+    fn record_inferred_return(
+        &mut self,
+        decl: &FunctionDecl,
+        return_type: &Type,
+        names: &HashMap<u64, String>,
+        bound_names: &HashMap<u64, String>,
+        async_adoption: bool,
+    ) {
+        let return_type = return_type.deep_resolved();
+        let mut missing = false;
+        let result = annotation(&return_type, decl.body.span, &mut |id| {
+            names
+                .get(&id)
+                .or_else(|| bound_names.get(&id))
+                .cloned()
+                .unwrap_or_else(|| {
+                    missing = true;
+                    String::new()
+                })
+        });
+        if !missing && let Some(result) = result {
+            let resolution = self.expr_types.resolution_mut();
+            resolution.inferred_returns.insert(decl.body.id, result);
+            if async_adoption {
+                resolution.inferred_async_overloads.insert(decl.body.id);
+            }
         }
     }
 
@@ -280,9 +286,8 @@ fn annotation(
         Type::Undefined => named("undefined", &[])?,
         Type::Unit => named(crate::type_layout::TYPE_UNIT, &[])?,
         Type::Never => named("never", &[])?,
-        Type::Named(name) => named(name, &[])?,
+        Type::Named(name) | Type::Opaque { name, .. } => named(name, &[])?,
         Type::Applied { name, args } => named(name, &args.iter().collect::<Vec<_>>())?,
-        Type::Opaque { name, .. } => named(name, &[])?,
         Type::Foreign { name, args, .. }
             if args.is_empty()
                 && name.split('.').all(|part| {

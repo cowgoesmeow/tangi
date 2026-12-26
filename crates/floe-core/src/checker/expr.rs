@@ -3541,19 +3541,7 @@ impl Checker {
                 (name.clone(), variable)
             })
             .collect();
-        let context = self.ctx.expected_type.clone();
-        if let Some(context) = context {
-            let result = Type::Applied {
-                name: owner.clone(),
-                args: params
-                    .iter()
-                    .map(|name| Type::Named(name.clone()))
-                    .collect(),
-            };
-            Self::visit_generic_evidence(&result, &context, params, &mut |name, evidence| {
-                let _ = unify::unify(&substitutions[name], evidence);
-            });
-        }
+        self.constrain_variant_from_context(owner, params, &substitutions);
         let mut positional = 0;
         let mut inputs = Vec::with_capacity(args.len());
         for arg in args {
@@ -3618,6 +3606,26 @@ impl Checker {
                 .iter()
                 .map(|name| substitutions[name].clone())
                 .collect(),
+        }
+    }
+
+    fn constrain_variant_from_context(
+        &self,
+        owner: &str,
+        params: &[String],
+        substitutions: &HashMap<String, Type>,
+    ) {
+        if let Some(context) = &self.ctx.expected_type {
+            let result = Type::Applied {
+                name: owner.to_owned(),
+                args: params
+                    .iter()
+                    .map(|name| Type::Named(name.clone()))
+                    .collect(),
+            };
+            Self::visit_generic_evidence(&result, context, params, &mut |name, evidence| {
+                let _ = unify::unify(&substitutions[name], evidence);
+            });
         }
     }
 

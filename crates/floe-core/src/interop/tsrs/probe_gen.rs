@@ -2016,72 +2016,77 @@ pub(super) fn type_decl_with_variants_to_ts(
             format!("type {name}{type_params} = {};", type_expr_to_ts(ty))
         }
         TypeDef::Union(variants) => {
-            // Use the same discriminant and payload layout as TypeScript emission.
-            // A value namespace keeps qualified fieldless constructors available
-            // without turning their object representation into a string enum.
-            let members: Vec<String> = variants
-                .iter()
-                .map(|variant| {
-                    let mut fields = vec![format!(
-                        "{}: \"{}\"",
-                        crate::type_layout::TAG_FIELD,
-                        variant.name
-                    )];
-                    for (index, field) in variant.fields.iter().enumerate() {
-                        let field_name = field.name.clone().unwrap_or_else(|| {
-                            crate::type_layout::positional_field_name(index, variant.fields.len())
-                        });
-                        fields.push(format!("{field_name}: {}", type_expr_to_ts(&field.type_ann)));
-                    }
-                    format!("{{ {} }}", fields.join("; "))
-                })
-                .collect();
-            let mut declaration =
-                format!("type {name}{type_params} = {};", members.join(" | "));
-            for (variant, member) in variants.iter().zip(&members) {
-                if !bare_variants.contains(variant.name.as_str()) {
-                    continue;
-                }
-                if variant.fields.is_empty() {
-                    declaration.push_str(&format!(
-                        "\ndeclare const {}: {member};",
-                        variant.name
-                    ));
-                    continue;
-                }
-                let parameters: Vec<String> = variant
-                    .fields
-                    .iter()
-                    .enumerate()
-                    .map(|(index, field)| {
-                        format!("arg{index}: {}", type_expr_to_ts(&field.type_ann))
-                    })
-                    .collect();
-                declaration.push_str(&format!(
-                    "\ndeclare function {}{type_params}({}): {member};",
-                    variant.name,
-                    parameters.join(", ")
-                ));
-            }
-            let constants: Vec<String> = variants
-                .iter()
-                .zip(&members)
-                .filter(|(variant, _)| variant.fields.is_empty())
-                .map(|(variant, member)| format!("readonly {}: {member};", variant.name))
-                .collect();
-            if !constants.is_empty() {
-                declaration.push_str(&format!(
-                    "\ndeclare const {name}: {{ {} }};",
-                    constants.join(" ")
-                ));
-            }
-            declaration
+            union_decl_to_ts(&name, &type_params, variants, bare_variants)
         }
         TypeDef::StringLiteralUnion(variants) => {
             let members: Vec<String> = variants.iter().map(|v| format!("\"{v}\"")).collect();
             format!("type {name}{type_params} = {};", members.join(" | "))
         }
     }
+}
+
+fn union_decl_to_ts(
+    name: &str,
+    type_params: &str,
+    variants: &[crate::parser::ast::Variant],
+    bare_variants: &HashSet<&str>,
+) -> String {
+    // Use the same discriminant and payload layout as TypeScript emission.
+    // A value namespace keeps qualified fieldless constructors available
+    // without turning their object representation into a string enum.
+    let members: Vec<String> = variants
+        .iter()
+        .map(|variant| {
+            let mut fields = vec![format!(
+                "{}: \"{}\"",
+                crate::type_layout::TAG_FIELD,
+                variant.name
+            )];
+            for (index, field) in variant.fields.iter().enumerate() {
+                let field_name = field.name.clone().unwrap_or_else(|| {
+                    crate::type_layout::positional_field_name(index, variant.fields.len())
+                });
+                fields.push(format!("{field_name}: {}", type_expr_to_ts(&field.type_ann)));
+            }
+            format!("{{ {} }}", fields.join("; "))
+        })
+        .collect();
+    let mut declaration = format!("type {name}{type_params} = {};", members.join(" | "));
+    for (variant, member) in variants.iter().zip(&members) {
+        if !bare_variants.contains(variant.name.as_str()) {
+            continue;
+        }
+        if variant.fields.is_empty() {
+            declaration.push_str(&format!("\ndeclare const {}: {member};", variant.name));
+            continue;
+        }
+        let parameters: Vec<String> = variant
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(index, field)| {
+                format!("arg{index}: {}", type_expr_to_ts(&field.type_ann))
+            })
+            .collect();
+        declaration.push_str(&format!(
+            "\ndeclare function {}{type_params}({}): {member};",
+            variant.name,
+            parameters.join(", ")
+        ));
+    }
+    let constants: Vec<String> = variants
+        .iter()
+        .zip(&members)
+        .filter(|(variant, _)| variant.fields.is_empty())
+        .map(|(variant, member)| format!("readonly {}: {member};", variant.name))
+        .collect();
+    if !constants.is_empty() {
+        declaration.push_str(&format!(
+            "\ndeclare const {name}: {{ {} }};",
+            constants.join(" ")
+        ));
+    }
+    declaration
 }
 
 /// Convert a Floe TypeExpr to a TypeScript type string.

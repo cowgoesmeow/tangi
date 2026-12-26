@@ -247,6 +247,12 @@ pub(crate) struct TraitRegistry {
 
 // ── Checker ──────────────────────────────────────────────────────
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SignatureScope {
+    Local,
+    Imported,
+}
+
 /// The Floe type checker.
 pub struct Checker {
     env: TypeEnv,
@@ -360,7 +366,7 @@ pub struct Checker {
     expanding_types: Vec<String>,
     shadowed_import_types: HashSet<String>,
     nominal_import_types: HashSet<String>,
-    resolving_import_signatures: bool,
+    signature_scope: SignatureScope,
     /// Shared by a root annotation and all of its generic substitutions.
     type_resolution_depth: usize,
     type_resolution_budget: Option<usize>,
@@ -621,7 +627,7 @@ impl Checker {
             expanding_types: Vec::new(),
             shadowed_import_types: HashSet::new(),
             nominal_import_types: HashSet::new(),
-            resolving_import_signatures: false,
+            signature_scope: SignatureScope::Local,
             type_resolution_depth: 0,
             type_resolution_budget: Some(4096),
             type_resolution_span: Span::new(0, 0, 0, 0),
@@ -985,7 +991,7 @@ impl Checker {
         }
 
         // Register value signatures from resolved imports.
-        self.resolving_import_signatures = true;
+        self.signature_scope = SignatureScope::Imported;
         for (source, resolved) in resolved_imports.iter() {
             // Hydrate each signature against its producer's declarations, not
             // whichever identically named private type another import registered.
@@ -1092,7 +1098,7 @@ impl Checker {
                 );
             }
         }
-        self.resolving_import_signatures = false;
+        self.signature_scope = SignatureScope::Local;
         self.nominal_import_types.clear();
 
         // First pass: register all type declarations and traits

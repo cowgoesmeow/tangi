@@ -761,6 +761,31 @@ fn expected_outputs(sources: &Files, prefix: &Path, mode: Emit) -> Result<BTreeS
     Ok(expected)
 }
 
+impl Cache {
+    fn select_layout(&mut self, layout: &OutputLayout<'_>) {
+        if let Some((prefix, directory)) = &self.layout {
+            if prefix == layout.prefix && directory == layout.directory {
+                return;
+            }
+            self.sources.clear();
+            self.outputs.clear();
+        }
+        self.layout = Some((layout.prefix.to_owned(), layout.directory.to_owned()));
+    }
+}
+
+fn check_helper_collision(sources: &Files, prefix: &Path) -> Result<()> {
+    for path in sources.keys() {
+        let path = output_path(path, prefix)?.with_extension("js");
+        ensure!(
+            path != Path::new("floe-helpers.js"),
+            "helper output collision: {}",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
 fn artifacts_with_selection(
     cwd: &Path,
     inputs: Vec<CompiledFile>,
@@ -771,16 +796,8 @@ fn artifacts_with_selection(
     selected: Option<BTreeSet<PathBuf>>,
 ) -> Result<Files> {
     let prefix = layout.prefix;
-    if let Some(cache) = cache.as_deref_mut()
-        && !cache.layout.as_ref().is_some_and(|(prefix, directory)| {
-            prefix == layout.prefix && directory == layout.directory
-        })
-    {
-        if cache.layout.is_some() {
-            cache.sources.clear();
-            cache.outputs.clear();
-        }
-        cache.layout = Some((layout.prefix.to_owned(), layout.directory.to_owned()));
+    if let Some(cache) = cache.as_deref_mut() {
+        cache.select_layout(&layout);
     }
     let helpers = mode == Emit::Js && crate::helpers::enabled_at(cwd)?;
     if inputs.is_empty() {
@@ -802,14 +819,7 @@ fn artifacts_with_selection(
         sources, originals, ..
     } = graph;
     if helpers {
-        for path in sources.keys() {
-            let path = output_path(path, prefix)?.with_extension("js");
-            ensure!(
-                path != Path::new("floe-helpers.js"),
-                "helper output collision: {}",
-                path.display()
-            );
-        }
+        check_helper_collision(&sources, prefix)?;
     }
     let mut emitted = if selected.as_ref().is_some_and(BTreeSet::is_empty) {
         // The in-memory cache already validated this complete source graph.
