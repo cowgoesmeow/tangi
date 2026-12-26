@@ -16,9 +16,27 @@ Prioritize readable application code, predictable inference, TypeScript adoption
 | 0.23 | Language ergonomics | Audit real programs; improve async, records, composition, collections and domain modelling across editor tools. |
 | 0.24 | TypeScript ecosystem | Delegate JSX to existing tooling. Check typed boundaries, validation, framework integration, migration and runtime testing. |
 | 0.25 | Semi-production readiness | Compare generated code with handwritten TypeScript, qualify cache safety, upgrade and rollback, and document support limits. |
-| 0.26 | TypeScript interop and editor distribution | Preserve generic types across TypeScript boundaries and ship the VS Code extension with every public release. |
+| 0.26 | Everyday language and release reliability | Check inference, interop, failure handling and tools together in real applications. Rehearse clean installation and recovery. |
 
-## 0.26 acceptance
+## 0.26 release decision
+
+Plan for a long interval before the next release. A developer should be able to pin 0.26, build and debug an application, deploy its JavaScript and recover from a failed upgrade without needing an unreleased compiler. This is not a 1.0 freeze or a promise of ongoing support.
+
+Start the [Wavelength rehearsal](https://github.com/cowgoesmeow/privfloe/issues/379) early. Use friction in real code to decide whether to improve inference, a standard-library operation, a diagnostic or an example. Prefer existing syntax and keep JSX and routing with framework tooling. Repeat the rehearsal on the final archives.
+
+### Before approval
+
+- **Correctness:** block on reproducible wrong code, crashes, hangs, lost edits, stale output or unexplained changes to accepted 0.25 source, public declarations or runtime behavior. Test feature combinations and rejected inputs, not just individual constructs. Check values, effects, failure identity and evaluation order through both JS and strict TS consumers.
+- **Daily use:** build, format, test, edit, debug and recover a mixed project from a clean checkout. Check CLI and editor agreement, real dependency changes, stack traces and bounded memory during repeated edits. Run the website tutorials with the candidate.
+- **Performance:** compare with the published 0.25 binary on the same host. Require all nine budgets; explain regressions and report all five stretch targets separately. Reject optimizations that change behavior.
+- **Distribution:** test the packaged extension and all three CLI archives with checksums. Rehearse 0.25 → 0.26 → 0.25 with empty initial caches, a failed edit and an offline deployment rollback. Keep the old manifest, lockfile, compiler and application artifact together. Record guest and native evidence separately.
+- **Decision:** record exact versions, commands, results, remaining limits and working alternatives in [compatibility](COMPATIBILITY.md) and [measurements](BASELINE.md). Require independent review of the final integrated head and explicit approval before publishing. Do not rely on a later patch to complete a supported workflow.
+
+### After publication
+
+Download the public assets afresh. Verify checksums, mise selection, VSIX installation and the live getting-started instructions. Keep a versioned recovery guide so the release can be used without following the development branch.
+
+### Generic interop and editor distribution
 
 Compile an unannotated identity function and an inferred generic variant wrapper with strict TypeScript callers ([#361](https://github.com/cowgoesmeow/privfloe/issues/361)). Check a generic variant wrapping a TypeScript call without losing its payload type or rejecting valid source ([#367](https://github.com/cowgoesmeow/privfloe/issues/367)). Verify both paths together, including incompatible payloads and qualified enum access.
 
