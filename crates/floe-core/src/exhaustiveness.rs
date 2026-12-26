@@ -108,7 +108,8 @@ impl Coverage<'_> {
         depth: usize,
     ) -> Vec<TupleSlotValue> {
         let names = (self.field_names)(owner, name).map(std::sync::Arc::<[String]>::from);
-        if patterns.iter().any(|pattern| {
+        // A nested wildcard may cover only one combination of sibling fields.
+        if depth == 0 && patterns.iter().any(|pattern| {
             let PatternKind::Variant { name: variant, fields: payload } = &pattern.kind else {
                 return false;
             };
@@ -664,6 +665,18 @@ mod tests {
                 "type Row = {{ active: boolean, ignored: number }}\nfn f(x: Row) {{ match x {{ {arms} }} }}"
             ));
             assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
+        }
+    }
+
+    #[test]
+    fn nested_wildcards_only_cover_their_sibling_partition() {
+        for guard in ["", " when false"] {
+            let diagnostics = check(&format!(
+                "fn f(x: (Option<boolean>, boolean)) {{ match x {{ \
+                 (Some(_), true) -> 1, (Some(true), false) -> 2, \
+                 (Some(false), false){guard} -> 3, (None, _) -> 0 }} }}"
+            ));
+            assert_eq!(has_error(&diagnostics, ErrorCode::NonExhaustiveMatch), !guard.is_empty(), "{diagnostics:?}");
         }
     }
 
