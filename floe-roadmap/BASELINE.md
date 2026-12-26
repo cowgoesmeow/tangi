@@ -27,6 +27,24 @@ A median increase above 20% fails. Timings with at least 20 samples also fail wh
 
 ## 0.22 qualification
 
+Linux x64, published 0.21 versus the stripped archive from `144a7dfddd34`. Medians (min–max) for five standalone rounds, twelve alternating editor pairs and six dependency-change pairs. Each version uses its own source syntax.
+
+| Workload | 0.21 | 0.22 | Stretch target |
+|---|---:|---:|---:|
+| First 1,000-file build | 267.73 ms (262.17–272.71) | 257.14 ms (251.61–269.19) | < 250 ms |
+| Repeat 1,000-file build | 33.57 ms (32.82–36.85) | 37.42 ms (33.90–38.35) | < 40 ms |
+| Warm 50-file CLI check | 4.91 ms (4.48–5.04) | 5.33 ms (5.06–5.71) | < 4 ms |
+| Editor burst peak RSS | 60.24 MiB (44.98–86.32) | 68.25 MiB (55.89–92.30) | < 50 MiB |
+| Dependency churn peak RSS | 88.91 MiB (81.47–91.35) | 90.26 MiB (79.88–97.34) | < 100 MiB |
+| First 50-file build | 38.12 ms (36.54–39.63) | 38.41 ms (37.18–40.45) | — |
+| Repeat 50-file build | 5.46 ms (5.11–5.87) | 6.01 ms (5.87–6.41) | — |
+
+All nine mandatory budgets passed on CPUs 0 and 1 at six pairs. Median cold build (16.60 → 16.78 ms), 25-file check (17.22 → 17.38 ms), local edit (0.128 → 0.145 ms), foreign edit (0.364 → 0.366 ms), hover (0.041 → 0.043 ms), 50-suite run (144.35 → 146.49 ms) and test peak RSS (30,246 → 30,292 KiB) rose. Runtime (0.623 → 0.619 ms) and server peak RSS (48,508 → 48,422 KiB) fell slightly. Two of five stretch targets passed. The large first build improved by 4%, but repeat builds and standalone checks slowed and editor memory did not improve.
+
+On 0.22 alone, seven measured alternating TypeScript-backed runs took 22.82 ms standalone versus 5.16 ms with the service for checks, and 43.95 versus 24.15 ms for builds (medians). An initial run with a fixture-directory collision was discarded and repeated in isolation.
+
+Node v22.23.5 filterMap emitted 2,231 → 2,211 bytes; the bundle stayed at 581 bytes. Inline batches of 8 and 1,024 took 2.172 → 2.149 and 1.302 → 1.301 ms; factory batches took 1.818 → 1.812 and 1.160 → 1.175 ms. Sampled bytes per call were 235 → 234 and 10,677 → 10,566 inline, 180 → 181 and 10,485 → 10,496 for factories. Small differences are not evidence of a general speedup.
+
 The in-process probe in `crates/floe-core/tests/project_state.rs` compares fresh analysis with a clean check in the same project. With five samples in the unoptimized CI profile, 50 independent files took 6,632 → 21 µs (median); 50 files sharing a dependency took 9,339 → 3,111 µs. A synthetic large-body dependency probe reduced serialized data from 7,387,950 to 10,300 bytes and RSS growth from 7,840 to 576 KiB. These are isolated results, not standalone CLI or editor timings.
 
 ## 0.21 qualification

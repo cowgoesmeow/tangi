@@ -25,6 +25,12 @@ Keep the previous binary pin, package lock, API snapshot and deployable output t
 
 ## Release evidence
 
+### 0.22 candidate
+
+The three archives built from compiler revision `144a7dfddd34` passed checksum verification and isolated mise installation, upgrade from 0.21 and rollback. Linux x64 ran natively. Linux ARM64 ran under QEMU and Windows x64 under Wine, both in Kiri. All nine stages passed strict declaration checks and Node/Bun consumers. The upgrade previewed and applied syntax migration; rollback restored the previous sources. Native Windows and ARM64 results and public 0.22 downloads remain unverified.
+
+The packaged CLI built fresh and existing React and TanStack apps. In Chromium, the new TanStack app hydrated and its Floe counter advanced from 0 to 1.
+
 1. Run `bun run verify` with the checkout dependencies and browser prerequisites. It checks the paired examples in the language reference, failure paths, strict emitted TypeScript and editor integrations. Run the package, migration and adoption checks too. A supported program must not need a source edit just to satisfy the candidate.
 2. On Linux x64 glibc, run `bun run dist:matrix` then `bun run verify:compatibility`. The second command needs recent mise with local `http:` archive support, curl, unzip, Node, Bun and the Kiri image built by the first command. Keep the [0.12 corpus](../tests/compatibility/0.12) unchanged across releases. Add a new case rather than replacing an old consumer to accommodate drift.
 3. Each platform's mise installs its checksummed, unpublished archive in a clean home. Linux ARM64 runs under QEMU and Windows x64 under Wine in offline Kiri containers. Each installed compiler checks the project and builds ESM, source maps and declarations. The Linux host checks the same strict NodeNext consumer against each output and runs it with Node and Bun. This does not test GitHub asset selection, native Windows shell activation or ARM hardware. Wine can reject unversioned symlinks; the exact version must resolve through mise.
