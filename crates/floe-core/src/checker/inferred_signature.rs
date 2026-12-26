@@ -76,9 +76,9 @@ impl Checker {
                     op,
                     span,
                 } => {
-                    if (left.is_unbound() || right.is_unbound())
-                        && !string_concat
+                    if !string_concat
                         && !matches!(op, BinOp::Eq | BinOp::NotEq)
+                        && [&left, &right].into_iter().any(Type::is_unbound)
                     {
                         let operation = match op {
                             BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq => {
@@ -303,7 +303,7 @@ fn annotation(
             type_args: Vec::new(),
             bounds: Vec::new(),
         },
-        Type::Array(inner) => TypeExprKind::Array(Box::new(annotation(inner, span, generic)?)),
+        Type::Array(inner) => named(crate::type_layout::TYPE_ARRAY, &[inner])?,
         Type::Promise(inner) => named("Promise", &[inner])?,
         Type::Settable(inner) => named("Settable", &[inner])?,
         Type::Set { element } => named("Set", &[element])?,

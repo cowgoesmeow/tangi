@@ -639,3 +639,117 @@ defaultNumber("wrong");
         assert!(output.has_errors(), "invalid local async contract accepted: {source}");
     }
 }
+
+#[test]
+fn inferred_array_results_preserve_compound_element_types() {
+    let root = tempfile::tempdir().unwrap();
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let output = compiler.compile_file(
+        &root.path().join("producer.fl"),
+        r#"
+export fn keep(xs: Array<Option<number>>, flag = true) { xs }
+export fn results(xs: Array<Result<number, string>>, flag = true) { xs }
+export fn callbacks(xs: Array<(number) -> number>, flag = true) { xs }
+"#
+        .into(),
+    );
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    std::fs::write(root.path().join("producer.ts"), output.code).unwrap();
+    let consumer = r#"
+import { keep, results, callbacks } from "./producer";
+const optional: Array<number | null | undefined> = keep([1, null, undefined]);
+const result: Array<{ ok: true; value: number } | { ok: false; error: string }> = results([{ ok: true, value: 1 }]);
+const functions: Array<(value: number) => number> = callbacks([(value: number) => value + 1]);
+// @ts-expect-error a nullable numeric element must not become an untyped array
+keep(["wrong"]);
+// @ts-expect-error a function element's result must retain its numeric contract
+callbacks([(value: number) => String(value)]);
+"#;
+    std::fs::write(root.path().join("consumer.ts"), consumer).unwrap();
+    tsc(root.path(), &["--noEmit"], "consumer.ts");
+    tsc(
+        root.path(),
+        &[
+            "--declaration",
+            "--emitDeclarationOnly",
+            "--outDir",
+            "declarations",
+        ],
+        "producer.ts",
+    );
+    std::fs::write(root.path().join("declarations/consumer.ts"), consumer).unwrap();
+    tsc(
+        &root.path().join("declarations"),
+        &["--noEmit"],
+        "consumer.ts",
+    );
+}
+
+#[test]
+fn returned_lambdas_do_not_escape_unresolved_input_diagnostics() {
+    let root = tempfile::tempdir().unwrap();
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    for (index, (source, message, blame)) in [
+        (
+            "export fn make() { (value) => value.name }",
+            "member access",
+            "name",
+        ),
+        ("export fn make() { (a, b) => a + b }", "arithmetic", "+"),
+        (
+            "export fn make() { const selected = (value) => value.name\nselected }",
+            "member access",
+            "name",
+        ),
+        (
+            "export fn make() { () => (value) => value.name }",
+            "member access",
+            "name",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let output = compiler.compile_file(
+            &root.path().join(format!("unresolved{index}.fl")),
+            source.into(),
+        );
+        assert!(
+            output.has_errors(),
+            "unresolved returned lambda was accepted: {source}"
+        );
+        let diagnostic = output
+            .diagnostics
+            .iter()
+            .find(|d| {
+                d.message.starts_with("cannot infer a parameter type from ")
+                    && d.message.ends_with(message)
+            })
+            .unwrap();
+        assert!(
+            source[diagnostic.span.start..diagnostic.span.end].contains(blame),
+            "{diagnostic:?}"
+        );
+    }
+    let valid = compiler.compile_file(
+        &root.path().join("typed.fl"),
+        r#"
+export fn make(): (number, number) -> number { (a, b) => a + b }
+"#
+        .into(),
+    );
+    assert!(!valid.has_errors(), "{:?}", valid.diagnostics);
+    std::fs::write(root.path().join("typed.ts"), valid.code).unwrap();
+    std::fs::write(
+        root.path().join("consumer.ts"),
+        r#"
+import { make } from "./typed";
+const add = make();
+const sum: number = add(1, 2);
+// @ts-expect-error contextual numeric inputs must remain checked
+add("one", 2);
+"#,
+    )
+    .unwrap();
+    tsc(root.path(), &["--noEmit"], "consumer.ts");
+}

@@ -921,6 +921,10 @@ impl Checker {
                         // In event handler context, infer Event type for the parameter
                         if self.ctx.event_handler_context && p.destructure.is_none() {
                             Type::Named("Event".to_string())
+                        } else if self.failed_foreign_argument_context {
+                            // No callback signature survived the foreign error.
+                            // Propagate that error instead of inventing fresh inputs.
+                            Type::Error
                         } else {
                             self.fresh_type_var()
                         }
@@ -2008,7 +2012,11 @@ impl Checker {
             }
             Type::Error => {
                 // Error already emitted upstream — suppress cascading diagnostics
+                let failed_foreign = self.is_failed_foreign_callee(callee);
+                let previous =
+                    std::mem::replace(&mut self.failed_foreign_argument_context, failed_foreign);
                 self.check_args_unchecked(args);
+                self.failed_foreign_argument_context = previous;
                 Type::Error
             }
             Type::Unknown => {
@@ -2037,6 +2045,17 @@ impl Checker {
                 );
                 Type::Error
             }
+        }
+    }
+    fn is_failed_foreign_callee(&self, callee: &Expr) -> bool {
+        if !self.foreign_query_failed {
+            return false;
+        }
+        match &callee.kind {
+            ExprKind::Identifier(name) => self.npm_imports.contains(name),
+            ExprKind::Member { object, .. } => self.is_failed_foreign_callee(object),
+            ExprKind::Call { callee, .. } => self.is_failed_foreign_callee(callee),
+            _ => false,
         }
     }
 
@@ -2279,19 +2298,21 @@ impl Checker {
             }
             _ => {}
         }
-        let string_concat = op == BinOp::Add && [&left_ty, &right_ty].into_iter().any(|ty| {
-            let concrete = self.resolve_type_to_concrete(ty);
-            matches!(concrete, Type::String | Type::StringLiteral(_))
-                || concrete.is_string_literal_union()
-        });
-        if left_ty.is_unbound() || right_ty.is_unbound() {
-            self.inferred_input_requirements.push(InputRequirement::Operation {
-                left: left_ty.clone(),
-                right: right_ty.clone(),
-                string_concat,
-                op,
-                span,
+        let string_concat = op == BinOp::Add
+            && [&left_ty, &right_ty].into_iter().any(|ty| {
+                let concrete = self.resolve_type_to_concrete(ty);
+                matches!(concrete, Type::String | Type::StringLiteral(_))
+                    || concrete.is_string_literal_union()
             });
+        if left_ty.is_unbound() || right_ty.is_unbound() {
+            self.inferred_input_requirements
+                .push(InputRequirement::Operation {
+                    left: left_ty.clone(),
+                    right: right_ty.clone(),
+                    string_concat,
+                    op,
+                    span,
+                });
         } else {
             self.validate_binary_operands(&left_ty, op, &right_ty, span);
         }
@@ -2362,15 +2383,14 @@ impl Checker {
         let valid = match op {
             BinOp::Eq | BinOp::NotEq => self.types_compatible(&left, &right),
             BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq => {
-                (left.is_numeric() && right.is_numeric())
-                    || (is_string(&left) && is_string(&right))
+                (left.is_numeric() && right.is_numeric()) || (is_string(&left) && is_string(&right))
             }
             BinOp::Add => {
                 (left.is_numeric() && right.is_numeric())
                     || ((is_string(&left) || is_string(&right))
-                        && [&left, &right].iter().all(|ty| {
-                            is_string(ty) || ty.is_numeric() || matches!(ty, Type::Bool)
-                        }))
+                        && [&left, &right]
+                            .iter()
+                            .all(|ty| is_string(ty) || ty.is_numeric() || matches!(ty, Type::Bool)))
             }
             BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
                 left.is_numeric() && right.is_numeric()

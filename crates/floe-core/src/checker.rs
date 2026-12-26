@@ -289,6 +289,7 @@ pub struct Checker {
     /// Failed native queries already have mapped diagnostics. Do not retry
     /// unresolved bindings as unchecked foreign functions.
     pub(crate) foreign_query_failed: bool,
+    failed_foreign_argument_context: bool,
     /// Generic type parameter metadata (name + optional default) captured
     /// from .d.ts declarations, keyed by the generic's simple name
     /// (e.g. "Context"). Used to pad partial type argument lists with
@@ -599,6 +600,7 @@ impl Checker {
             dts_imports: HashMap::new(),
             foreign_calls: HashMap::new(),
             foreign_query_failed: false,
+            failed_foreign_argument_context: false,
             dts_generic_params: HashMap::new(),
             probe_consumed: HashSet::new(),
             name_types: HashMap::new(),
