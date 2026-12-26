@@ -9,6 +9,26 @@ use std::fs;
 mod generated_programs;
 
 #[test]
+fn nested_record_pattern_checks_the_payload_and_binds_the_renamed_field() {
+    let dir = fixture(&[("main.fl", r#"
+export type Row = { data: (boolean, number) }
+export fn classify(x: Option<Row>): number {
+    match x {
+        Some({ data: (true, n) }) -> n + 1,
+        Some({ data: (false, n) }) -> n,
+        None -> 0,
+    }
+}
+"#)]);
+    success(build_file(dir.path(), "main.fl"));
+    let values = run_checked(dir.path(), r#"
+import { classify } from './main';
+console.log(classify({ data: [true, 4] }), classify({ data: [false, 4] }), classify(null));
+"#);
+    assert_eq!(values.trim(), "5 4 0");
+}
+
+#[test]
 fn correctness_generated_runtime_matches_independent_rust_semantics() {
     for seed in generated_programs::seeds() {
         let cases = generated_programs::cases(seed);

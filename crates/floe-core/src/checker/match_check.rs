@@ -164,8 +164,10 @@ impl Checker {
                 }
             }
             PatternKind::Record { fields } => {
-                for (_, pat) in fields {
-                    self.check_pattern(pat, &Type::Unknown);
+                let ty = self.env.resolve_to_concrete(subject_ty, &expr::simple_resolve_type_expr);
+                for (field, pat) in fields {
+                    let field_ty = self.resolve_member_type(&ty, field, pat.span);
+                    self.check_pattern(pat, &field_ty);
                 }
             }
             PatternKind::StringPattern { segments } => {

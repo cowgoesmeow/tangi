@@ -4009,7 +4009,7 @@ impl Checker {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn resolve_member_type(&mut self, obj_ty: &Type, field: &str, span: Span) -> Type {
+    pub(super) fn resolve_member_type(&mut self, obj_ty: &Type, field: &str, span: Span) -> Type {
         // Rule 6: No property access on unnarrowed unions
         if obj_ty.is_result() {
             self.emit_error_with_help(

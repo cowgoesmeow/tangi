@@ -851,7 +851,7 @@ impl<'src> CstParser<'src> {
                 self.bump(); // {
                 self.eat_trivia();
                 self.parse_comma_separated(
-                    Self::parse_record_pattern_field,
+                    Self::parse_named_variant_pattern_field,
                     &TokenKind::RightBrace,
                 );
                 self.expect(&TokenKind::RightBrace);
@@ -962,20 +962,6 @@ impl<'src> CstParser<'src> {
         }
 
         self.builder.finish_node();
-    }
-
-    /// Parse `name` (shorthand binding) or `field: pattern` (rename or nest).
-    fn parse_record_pattern_field(&mut self) {
-        if self.peek_is(&TokenKind::Colon) {
-            self.expect_property_name();
-            self.eat_trivia();
-            self.bump(); // :
-            self.eat_trivia();
-            self.parse_pattern();
-            return;
-        }
-
-        self.expect_shorthand_name();
     }
 
     /// Parse a named-field entry inside a brace-form variant pattern:

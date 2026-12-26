@@ -18,6 +18,8 @@ use crate::parser::ast::{LiteralPattern, MatchArm, Pattern, PatternKind};
 enum TupleSlotValue {
     Bool(bool),
     Variant(String, Vec<Self>),
+    Tuple(Vec<Self>),
+    Record(Vec<(String, Self)>),
     Unknown,
     StringLiteral(String),
 }
@@ -159,6 +161,19 @@ fn constructor_values(
     depth: usize,
     budget: &CoverageBudget,
 ) -> Vec<TupleSlotValue> {
+    product_values(fields.iter(), resolve_named, depth, budget, |values| {
+        TupleSlotValue::Variant(name.to_owned(), values)
+    })
+}
+
+fn product_values<'a>(
+    fields: impl ExactSizeIterator<Item = &'a Type>,
+    resolve_named: &dyn Fn(&Type) -> Type,
+    depth: usize,
+    budget: &CoverageBudget,
+    wrap: impl Fn(Vec<TupleSlotValue>) -> TupleSlotValue,
+) -> Vec<TupleSlotValue> {
+    let width = fields.len();
     if !budget.spend(1) {
         return vec![TupleSlotValue::Unknown];
     }
@@ -166,11 +181,8 @@ fn constructor_values(
     for ty in fields {
         let values = nested_values(ty, resolve_named, depth + 1, budget);
         let product_size = products.len().saturating_mul(values.len());
-        if product_size > 256 || !budget.spend(product_size) {
-            return vec![TupleSlotValue::Variant(
-                name.to_owned(),
-                fields.iter().map(|_| TupleSlotValue::Unknown).collect(),
-            )];
+        if product_size > 256 || !budget.spend(product_size.saturating_mul(width)) {
+            return vec![TupleSlotValue::Unknown];
         }
         products = products
             .into_iter()
@@ -183,10 +195,7 @@ fn constructor_values(
             })
             .collect();
     }
-    products
-        .into_iter()
-        .map(|fields| TupleSlotValue::Variant(name.to_owned(), fields))
-        .collect()
+    products.into_iter().map(wrap).collect()
 }
 
 fn nested_values(
@@ -199,6 +208,17 @@ fn nested_values(
         return vec![TupleSlotValue::Unknown];
     }
     let resolved = resolve_named(ty);
+    match &resolved {
+        Type::Tuple(items) => {
+            return product_values(items.iter(), resolve_named, depth, budget, TupleSlotValue::Tuple);
+        }
+        Type::Record(fields) => {
+            return product_values(fields.iter().map(|(_, ty)| ty), resolve_named, depth, budget, |values| {
+                TupleSlotValue::Record(fields.iter().map(|(name, _)| name.clone()).zip(values).collect())
+            });
+        }
+        _ => {}
+    }
     if let Type::Union { variants, .. } = &resolved {
         let values: Vec<_> = variants
             .iter()
@@ -584,7 +604,9 @@ fn finite_values_for_type(
             TupleSlotValue::Bool(true),
             TupleSlotValue::Bool(false),
         ]),
-        Type::Union { .. } => Some(nested_values(ty, resolve_named, 0, budget)),
+        Type::Union { .. } | Type::Tuple(_) | Type::Record(_) => {
+            Some(nested_values(ty, resolve_named, 0, budget))
+        }
         _ if ty.is_string_literal_union() => {
             let variants = ty.as_string_literal_variants().unwrap();
             Some(
@@ -618,6 +640,16 @@ fn pattern_covers_value(
         PatternKind::Literal(LiteralPattern::String(s)) => {
             matches!(value, TupleSlotValue::StringLiteral(v) if v == s)
         }
+        PatternKind::Tuple(patterns) => {
+            matches!(value, TupleSlotValue::Tuple(values) if patterns.len() == values.len()
+                && patterns.iter().zip(values).all(|(p, v)| pattern_covers_value(p, v, budget)))
+        }
+        PatternKind::Record { fields } => {
+            matches!(value, TupleSlotValue::Record(values) if fields.iter().all(|(key, p)| {
+                values.iter().find(|(name, _)| name == key)
+                    .is_some_and(|(_, v)| pattern_covers_value(p, v, budget))
+            }))
+        }
         PatternKind::Variant { name, fields } => {
             let TupleSlotValue::Variant(value_name, values) = value else {
                 return false;
@@ -647,6 +679,27 @@ mod tests {
     use super::*;
     use crate::checker::Checker;
     use crate::parser::Parser;
+
+    #[test]
+    fn nested_record_and_tuple_partitions_require_every_unguarded_case() {
+        for (ty, yes, no) in [
+            ("(boolean, number)", "(true, _)", "(false, _)"),
+            ("Row", "{ data: (true, _), n }", "{ n, data: (false, _) }"),
+        ] {
+            for guard in ["", " when false"] {
+                let source = format!(
+                    "type Row = {{ n: number, data: (boolean, number) }}\n\
+                     fn f(x: Option<{ty}>) {{ match x {{ Some({yes}) -> 1, Some({no}){guard} -> 2, None -> 0 }} }}"
+                );
+                let diagnostics = check(&source);
+                if guard.is_empty() {
+                    assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
+                } else {
+                    assert!(has_error(&diagnostics, ErrorCode::NonExhaustiveMatch), "{source}: {diagnostics:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn unconstrained_large_tuple_positions_are_not_enumerated() {
