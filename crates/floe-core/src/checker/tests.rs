@@ -766,6 +766,109 @@ const _x = HashedPassword("abc")
 }
 
 #[test]
+fn opaque_local_nominal_constructors_are_allowed() {
+    let diags = check(
+        r#"
+opaque type Password = Password(string)
+opaque type Secret = { value: string }
+const _password = Password("abc")
+const _secret = Secret { value: "abc" }
+"#,
+    );
+    assert!(!has_error(&diags, ErrorCode::OpaqueConstruction), "{diags:?}");
+}
+
+#[test]
+fn operators_reject_invalid_concrete_operands() {
+    for expression in [
+        "true + false", "true - false", "true * false", "true / false",
+        "true % false", "true < false", "true <= false", "true > false",
+        "true >= false", r#"1 < "two""#, r#""one" - "two""#,
+    ] {
+        let diags = check(&format!("const _result = {expression}"));
+        assert!(has_error(&diags, ErrorCode::TypeMismatch), "{expression}: {diags:?}");
+    }
+}
+
+#[test]
+fn deferred_operators_allow_generic_string_concatenation() {
+    for expression in [r#""id:" + value"#, r#"value + "!""#] {
+        let diags = check(&format!("export fn label(value) {{ {expression} }}"));
+        assert!(!has_error(&diags, ErrorCode::TypeMismatch), "{diags:?}");
+        assert!(diags.iter().any(|d| d.message.contains("template literal")));
+    }
+}
+
+#[test]
+fn deferred_operators_revalidate_resolved_operands() {
+    for operator in ["+", "<", "<=", ">", ">="] {
+        let diags = check(&format!(
+            "fn boolean(value: boolean): boolean {{ value }}\n\
+             fn invalid(a, b) {{\nconst result = a {operator} b\n\
+             const x = boolean(a)\nconst y = boolean(b)\nresult\n}}"
+        ));
+        assert!(
+            has_error_containing(&diags, "operator cannot be applied"),
+            "{operator}: {diags:?}"
+        );
+    }
+}
+
+#[test]
+fn deferred_operators_preserve_equality_type_checks() {
+    let diags = check(
+        r#"
+fn boolean(value: boolean): boolean { value }
+fn number(value: number): number { value }
+fn invalid(a, b) {
+    const result = a == b
+    const x = boolean(a)
+    const y = number(b)
+    result
+}
+"#,
+    );
+    assert!(has_error(&diags, ErrorCode::InvalidComparison), "{diags:?}");
+    let diags = check("fn equal(value) { value == value }");
+    assert!(!has_error(&diags, ErrorCode::TypeMismatch), "{diags:?}");
+}
+
+#[test]
+fn operators_reject_equality_between_distinct_nominal_types() {
+    for operator in ["==", "!="] {
+        let diags = check(&format!(
+            "type User = {{ id: number }}\n\
+             type Order = {{ id: number }}\n\
+             fn same(a: User, b: Order) {{ a {operator} b }}"
+        ));
+        assert!(has_error(&diags, ErrorCode::InvalidComparison), "{diags:?}");
+    }
+}
+
+#[test]
+fn operators_accept_valid_numeric_and_string_operands() {
+    let diags = check(
+        r#"
+fn negate(value) { -value }
+fn add(value) { value + 1 }
+fn text(value: string): string { value }
+fn compare(a, b) {
+    const result = a < b
+    const x = text(a)
+    const y = text(b)
+    result
+}
+const _negative: number = negate(2)
+const _sum: number = add(2)
+const _comparison = compare("a", "b")
+const _numeric = 1 < 2
+const _text = "a" + "b"
+"#,
+    );
+    assert!(!has_error(&diags, ErrorCode::TypeMismatch), "{diags:?}");
+}
+
+#[test]
 fn opaque_type_allows_underlying_type_in_defining_module() {
     let diags = check(
         r#"

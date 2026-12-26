@@ -648,20 +648,29 @@ impl SourceMapLocation<'_> {
         map.get_sources()
             .enumerate()
             .map(|(index, source)| {
-                let path = Path::new(source.as_ref());
+                // File paths omit URL query and fragment identifiers. A single
+                // component can supply several independently mapped modules.
+                let tail = source.strip_prefix(r"\\?\").unwrap_or(source);
+                let suffix = tail
+                    .find(['?', '#'])
+                    .map_or(source.len(), |i| source.len() - tail.len() + i);
+                let path = Path::new(&source[..suffix]);
                 let resolved = if base.scheme() == "file" && path.is_absolute() {
-                    url::Url::from_file_path(floe_core::environment::absolute(path))
-                        .map_err(|()| anyhow!("invalid source-map path {source}"))?
+                    let file = url::Url::from_file_path(floe_core::environment::absolute(path))
+                        .map_err(|()| anyhow!("invalid source-map path {source}"))?;
+                    file.join(&source[suffix..])?
                 } else {
                     base.join(source)?
                 };
                 if resolved.scheme() != "file" {
                     return Ok(resolved.into());
                 }
-                match resolved.to_file_path() {
+                let mut name = match resolved.to_file_path() {
                     Ok(path) => self.source_name(&path, Some(index)),
                     Err(()) => self.virtual_name(Path::new(resolved.path()), Some(index)),
-                }
+                }?;
+                name.push_str(&resolved[url::Position::AfterPath..]);
+                Ok(name)
             })
             .collect()
     }
@@ -1442,6 +1451,50 @@ mod source_map_tests {
             package: Path::new(r"\\?\UNC\server\share\package"),
         };
         assert_eq!(unc.source_name(unc.module, None).unwrap(), "../src/worker.fl");
+        for (root, path) in [
+            (&location, r"\\?\C:\package\src\Component.vue?type=script"),
+            (&unc, r"\\?\UNC\server\share\package\src\Component.vue?type=script"),
+        ] {
+            let json = serde_json::json!({
+                "version": 3, "sources": [path], "names": [], "mappings": "AAAA"
+            });
+            let map = SourceMap::from_json_string(&json.to_string()).unwrap();
+            let peer = SourceMapLocation {
+                parent: root.parent,
+                module: &root.module.with_extension("ts"),
+                package: root.package,
+            };
+            assert_eq!(peer.sources(&map).unwrap(), ["../src/Component.vue?type=script"]);
+        }
+    }
+
+    #[test]
+    fn upstream_component_sections_keep_distinct_source_identities() {
+        let package = floe_core::environment::absolute(Path::new("component-project"));
+        let module = package.join("src/peer.ts");
+        let parent = package.join("dist");
+        let location = SourceMapLocation {
+            parent: &parent,
+            module: &module,
+            package: &package,
+        };
+        let map = SourceMap::from_json_string(
+            r#"{
+                "version":3,
+                "sources":["./Component.vue?type=script#setup","./Component.vue?type=template","./Component.vue#style"],
+                "sourcesContent":["script","template","style"],
+                "names":[],"mappings":"AAAA;ACAA;ACAA"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            location.sources(&map).unwrap(),
+            [
+                "../src/Component.vue?type=script#setup",
+                "../src/Component.vue?type=template",
+                "../src/Component.vue#style",
+            ]
+        );
     }
 
     #[test]

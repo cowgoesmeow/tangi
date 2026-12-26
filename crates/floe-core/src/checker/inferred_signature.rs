@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use crate::lexer::span::Span;
 use crate::parser::ast::{
-    FnTypeParam, FunctionDecl, RecordField, TypeExpr, TypeExprKind, TypeParam,
+    BinOp, FnTypeParam, FunctionDecl, RecordField, TypeExpr, TypeExprKind, TypeParam,
 };
 
 use super::{Checker, ErrorCode, Type};
@@ -16,9 +16,11 @@ pub(super) enum InputRequirement {
         span: Span,
     },
     Operation {
-        ty: Type,
+        left: Type,
+        right: Type,
+        string_concat: bool,
+        op: BinOp,
         span: Span,
-        operation: &'static str,
     },
 }
 
@@ -73,13 +75,30 @@ impl Checker {
                     }
                 }
                 InputRequirement::Operation {
-                    ty,
+                    left,
+                    right,
+                    string_concat,
+                    op,
                     span,
-                    operation,
                 } => {
-                    if let Some(id) = ty.var_id()
-                        && params.iter().any(|param| contains_variable(param, id))
+                    if !string_concat
+                        && !matches!(op, BinOp::Eq | BinOp::NotEq)
+                        && [&left, &right].into_iter().any(|ty| {
+                            ty.is_unbound() && ty.var_id().is_some_and(|id| {
+                                params.iter().any(|param| contains_variable(param, id))
+                            })
+                        })
                     {
+                        let operation = match op {
+                            BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq => {
+                                "relational comparison"
+                            }
+                            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                                "arithmetic"
+                            }
+                            BinOp::And | BinOp::Or => "logical operation",
+                            BinOp::Eq | BinOp::NotEq => unreachable!(),
+                        };
                         self.emit_error_with_help(
                             format!("cannot infer a parameter type from {operation}"),
                             span,
@@ -87,6 +106,8 @@ impl Checker {
                             "the input has no inferred concrete type",
                             "add an explicit parameter type annotation",
                         );
+                    } else {
+                        self.validate_binary_operands(&left, op, &right, span);
                     }
                 }
             }
