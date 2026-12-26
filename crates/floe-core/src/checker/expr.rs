@@ -2238,10 +2238,16 @@ impl Checker {
             }
             _ => {}
         }
+        let string_concat = op == BinOp::Add && [&left_ty, &right_ty].into_iter().any(|ty| {
+            let concrete = self.resolve_type_to_concrete(ty);
+            matches!(concrete, Type::String | Type::StringLiteral(_))
+                || concrete.is_string_literal_union()
+        });
         if left_ty.is_unbound() || right_ty.is_unbound() {
             self.inferred_input_requirements.push(InputRequirement::Operation {
                 left: left_ty.clone(),
                 right: right_ty.clone(),
+                string_concat,
                 op,
                 span,
             });
@@ -2265,12 +2271,6 @@ impl Checker {
                 Type::Bool
             }
             BinOp::Add => {
-                let mut is_string = |ty: &Type| {
-                    let concrete = self.resolve_type_to_concrete(ty);
-                    matches!(concrete, Type::String | Type::StringLiteral(_))
-                        || concrete.is_string_literal_union()
-                };
-                let string_concat = is_string(&left_ty) || is_string(&right_ty);
                 // Rule 12: String concat with + warning
                 if string_concat {
                     self.emit_warning_with_help(

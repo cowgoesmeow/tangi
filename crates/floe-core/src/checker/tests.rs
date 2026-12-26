@@ -791,6 +791,15 @@ fn operators_reject_invalid_concrete_operands() {
 }
 
 #[test]
+fn deferred_operators_allow_generic_string_concatenation() {
+    for expression in [r#""id:" + value"#, r#"value + "!""#] {
+        let diags = check(&format!("export fn label(value) {{ {expression} }}"));
+        assert!(!has_error(&diags, ErrorCode::TypeMismatch), "{diags:?}");
+        assert!(diags.iter().any(|d| d.message.contains("template literal")));
+    }
+}
+
+#[test]
 fn deferred_operators_revalidate_resolved_operands() {
     for operator in ["+", "<", "<=", ">", ">="] {
         let diags = check(&format!(

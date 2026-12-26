@@ -18,6 +18,7 @@ pub(super) enum InputRequirement {
     Operation {
         left: Type,
         right: Type,
+        string_concat: bool,
         op: BinOp,
         span: Span,
     },
@@ -71,10 +72,12 @@ impl Checker {
                 InputRequirement::Operation {
                     left,
                     right,
+                    string_concat,
                     op,
                     span,
                 } => {
                     if (left.is_unbound() || right.is_unbound())
+                        && !string_concat
                         && !matches!(op, BinOp::Eq | BinOp::NotEq)
                     {
                         let operation = match op {
