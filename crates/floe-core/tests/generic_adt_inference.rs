@@ -543,3 +543,64 @@ fn piped_constructor_context_rejects_incompatible_slots() {
         assert!(output.has_errors(), "{name} accepted an incompatible piped input");
     }
 }
+
+#[test]
+fn piped_local_member_constructors_use_the_member_signature() {
+    let root = tempfile::tempdir().unwrap();
+    let source = r#"
+export type Reply<T> = Ready(T) | Missing
+type Operations = { accept: (Result<number, string>, string) -> Result<number, string> }
+fn accept(value: Result<number, string>, note: string): Result<number, string> { value }
+fn render(value: Result<number, string>, note: string): Reply<string> { Ready(note) }
+const ops = { accept: accept, render: render }
+const nested = { service: { ops: ops } }
+export const result: Result<number, string> = Ok(1) |> ops.accept("note")
+export const nestedResult: Result<number, string> = Ok(2) |> nested.service.ops.accept("note")
+export const placeholder: Result<number, string> = Ok(3) |> nested.service.ops.accept(_, "note")
+export const grouped: Result<number, string> = Ok(4) |> (ops.accept)("note")
+export fn changedResult(): Reply<string> { Ok(5) |> ops.render("rendered") }
+export fn declared(): Result<number, string> {
+    const declared: Operations = Operations { accept: accept }
+    Ok(6) |> declared.accept("declared")
+}
+export fn local(): Result<number, string> {
+    const localOps = { accept: accept }
+    Ok(7) |> localOps.accept("local")
+}
+export fn computed(): Result<number, string> {
+    let calls = 0
+    const factory = () => { calls = calls + 1
+        ops }
+    const value = Ok(8) |> factory().accept("computed")
+    if calls == 1 { value } else { Err("receiver evaluated more than once") }
+}
+"#;
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let output = compiler.compile_file(&root.path().join("members.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    std::fs::write(root.path().join("members.ts"), output.code).unwrap();
+    std::fs::write(root.path().join("driver.ts"), r#"
+import * as members from './members.ts';
+for (const [result, expected] of [
+    [members.result, 1], [members.nestedResult, 2], [members.placeholder, 3],
+    [members.grouped, 4], [members.declared(), 6], [members.local(), 7],
+    [members.computed(), 8],
+] as const) {
+    if (!result.ok || result.value !== expected) throw Error('member pipe input');
+}
+const changed: members.Reply<string> = members.changedResult();
+if (changed.__tag !== 'Ready' || changed.value !== 'rendered') throw Error('member result isolation');
+"#).unwrap();
+    check_strict_consumer(root.path());
+    let run = std::process::Command::new("bun").arg(root.path().join("driver.ts")).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    for (name, expression) in [
+        ("member", "Ok(\"wrong\") |> ops.accept(\"note\")"),
+        ("nested", "Ok(\"wrong\") |> nested.service.ops.accept(_, \"note\")"),
+        ("different_result", "Ok(\"wrong\") |> ops.render(\"note\")"),
+    ] {
+        let bad = format!("{source}\nfn bad() {{ {expression} }}");
+        let output = compiler.compile_file(&root.path().join(format!("bad_{name}.fl")), bad);
+        assert!(output.has_errors(), "{name} accepted an incompatible member input");
+    }
+}

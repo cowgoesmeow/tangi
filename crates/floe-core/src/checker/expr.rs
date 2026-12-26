@@ -3475,26 +3475,37 @@ impl Checker {
             .insert(expr.id, constructor);
     }
 
+    fn pipe_callee_context(&self, callee: &Expr) -> Option<Type> {
+        match &callee.kind {
+            ExprKind::Identifier(name) => self.env.lookup(name).cloned(),
+            ExprKind::Grouped(inner) => self.pipe_callee_context(inner),
+            ExprKind::Call { callee, .. } => match self.pipe_callee_context(callee)?.resolved() {
+                Type::Function { return_type, .. } => Some((*return_type).clone()),
+                _ => None,
+            },
+            ExprKind::Member { object, field } => {
+                if let ExprKind::Identifier(module) = &object.kind
+                    && let Some(signature) = self.stdlib.lookup(module, field)
+                {
+                    return Some(Type::Function {
+                        params: signature.params.clone(),
+                        required_params: signature.params.len(),
+                        return_type: Arc::new(signature.return_type.clone()),
+                    });
+                }
+                let receiver = self.pipe_callee_context(object)?;
+                Some(self.resolve_member_type_silent(&receiver, field))
+            }
+            _ => None,
+        }
+    }
+
     fn pipe_input_context(&mut self, right: &Expr) -> Option<Type> {
         let (callee, args) = match &right.kind {
             ExprKind::Call { callee, args, .. } => (callee.as_ref(), args.as_slice()),
             _ => (right, &[][..]),
         };
-        let signature = match &callee.kind {
-            ExprKind::Identifier(name) => self.env.lookup(name).cloned(),
-            ExprKind::Member { object, field } => {
-                if let ExprKind::Identifier(module) = &object.kind {
-                    self.stdlib.lookup(module, field).map(|signature| Type::Function {
-                        params: signature.params.clone(),
-                        required_params: signature.params.len(),
-                        return_type: Arc::new(signature.return_type.clone()),
-                    })
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        }?;
+        let signature = self.pipe_callee_context(callee)?;
         let signature = self.resolve_type_to_concrete(&signature);
         let Type::Function { params, return_type, .. } = signature else {
             return None;
