@@ -118,7 +118,9 @@ impl Checker {
                 bounds,
             } => {
                 if name == "OneOf" {
-                    return Type::TsUnion(type_args.iter().map(|arg| self.resolve_type(arg)).collect());
+                    return Type::TsUnion(
+                        type_args.iter().map(|arg| self.resolve_type(arg)).collect(),
+                    );
                 }
                 // Store bounds information for later trait bound checking
                 if !bounds.is_empty() {
@@ -614,6 +616,22 @@ impl Checker {
                                     .collect(),
                             )
                         }
+                        super::TypeDef::Union(variants) => Type::Union {
+                            name: name.to_string(),
+                            variants: variants
+                                .iter()
+                                .map(|variant| {
+                                    (
+                                        variant.name.clone(),
+                                        variant
+                                            .fields
+                                            .iter()
+                                            .map(|field| self.resolve_type(&field.type_ann))
+                                            .collect(),
+                                    )
+                                })
+                                .collect(),
+                        },
                         super::TypeDef::Alias(alias) => self.resolve_type(alias),
                         _ => Type::Named(name.to_string()),
                     };
