@@ -15,6 +15,8 @@ const ROLLDOWN: &str = include_str!("../../../../integrations/rolldown-plugin/sr
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum Target {
+    /// Configure #floe/* package imports for JS builds and watch mode
+    Imports,
     React,
     Tanstack,
     /// Register .fl imports with bun --preload ./floe/preload.ts
@@ -54,7 +56,7 @@ pub(crate) fn add(targets: &[Target], dry_run: bool) -> Result<()> {
         integrate(&mut plan, framework, None)?;
     } else if targets
         .iter()
-        .any(|t| !matches!(t, Target::Oxfmt | Target::Oxlint))
+        .any(|t| !matches!(t, Target::Imports | Target::Oxfmt | Target::Oxlint))
     {
         let package =
             fs::read_to_string("package.json").context("run floe add in a package directory")?;
@@ -67,12 +69,18 @@ pub(crate) fn add(targets: &[Target], dry_run: bool) -> Result<()> {
         );
         plan.create("floe/core.ts", CORE)?;
     }
-    if has(Target::Oxfmt) || has(Target::Oxlint) {
+    if has(Target::Imports) || has(Target::Oxfmt) || has(Target::Oxlint) {
         ensure!(
             !root.join("package.json").is_symlink(),
             "refusing to follow symlink: package.json"
         );
-        plan.edit("package.json", |source| quality_scripts(source, targets))?;
+        if has(Target::Imports) {
+            Project::load()?;
+            plan.edit("package.json", package_imports)?;
+        }
+        if has(Target::Oxfmt) || has(Target::Oxlint) {
+            plan.edit("package.json", |source| quality_scripts(source, targets))?;
+        }
     }
     if has(Target::Bun) || has(Target::BunBuild) || has(Target::Bunup) {
         plugin(&mut plan, "bun", BUN)?;
@@ -120,6 +128,67 @@ pub(crate) fn add(targets: &[Target], dry_run: bool) -> Result<()> {
         )?;
     }
     plan.apply(dry_run)
+}
+
+/// Install a package-private mapping. Keep unrelated import conditions in
+/// source order: Node takes the first matching condition.
+pub(super) fn package_imports(source: &str) -> Result<String> {
+    let mut pkg: Value = serde_json::from_str(source)?;
+    let package = pkg.as_object_mut().context("expected a package object")?;
+    ensure!(
+        package.get("type").is_none_or(|kind| kind == "module"),
+        "#floe imports require ESM output; cannot change an existing CommonJS package"
+    );
+    let settings = package
+        .entry("floe")
+        .or_insert_with(|| serde_json::json!({}));
+    let settings = settings
+        .as_object_mut()
+        .context("cannot replace a floe source entry with build settings")?;
+    let emit = settings.entry("emit").or_insert_with(|| "js".into());
+    ensure!(emit == "js", "#floe imports require floe.emit to be js");
+    let output = settings.entry("outDir").or_insert_with(|| "dist".into());
+    let dir = output.as_str().context("expected a string floe.outDir")?;
+    let dir = dir.trim_start_matches("./").trim_end_matches('/');
+    ensure!(
+        !dir.is_empty()
+            && dir
+                .split('/')
+                .all(|part| !matches!(part, "" | "." | ".." | "node_modules"))
+            && !dir.contains(['*', '?', '#', '%', '\\']),
+        "invalid package import directory: {dir}"
+    );
+    let target = serde_json::json!({
+        "types": format!("./{dir}/*.d.ts"),
+        "default": format!("./{dir}/*.js"),
+    });
+    let imports = package
+        .entry("imports")
+        .or_insert_with(|| serde_json::json!({}));
+    let imports = imports
+        .as_object_mut()
+        .context("expected an imports object in package.json")?;
+    const KEY: &str = "#floe/*";
+    for (key, value) in imports.iter() {
+        if key == KEY {
+            ensure!(
+                value == &target || value == &target["default"],
+                "conflicting package import: {key}"
+            );
+        } else {
+            let prefix = key
+                .split_once('*')
+                .map_or(key.as_str(), |(prefix, _)| prefix);
+            ensure!(
+                !prefix.starts_with("#floe/")
+                    && !(key.contains('*') && "#floe/".starts_with(prefix)),
+                "conflicting package import: {key}"
+            );
+        }
+    }
+    imports.entry(KEY).or_insert(target);
+    let source = super::typescript::replace_field(source, "floe", &pkg["floe"])?;
+    super::typescript::replace_field(&source, "imports", &pkg["imports"])
 }
 
 fn quality_scripts(source: &str, targets: &[Target]) -> Result<String> {
@@ -171,7 +240,7 @@ fn quality_scripts(source: &str, targets: &[Target]) -> Result<String> {
             scripts.insert(name.to_owned(), Value::String(command));
         }
     }
-    super::typescript::replace_scripts(source, &pkg["scripts"])
+    super::typescript::replace_field(source, "scripts", &pkg["scripts"])
 }
 
 fn plugin(plan: &mut Plan<'_>, name: &str, source: &str) -> Result<()> {

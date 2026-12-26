@@ -241,7 +241,7 @@ fn package(source: &str, fresh: Option<Layout>) -> Result<String> {
     if fresh.is_some() {
         return Ok(serde_json::to_string_pretty(&pkg)? + "\n");
     }
-    typescript::replace_scripts(source, &pkg["scripts"])
+    typescript::replace_field(source, "scripts", &pkg["scripts"])
 }
 
 struct Plan<'a> {

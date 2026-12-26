@@ -14,7 +14,7 @@ bun run build
 node --experimental-strip-types test/consumer.ts
 ```
 
-Use Node 22.6+ for the TypeScript smoke test. Both runtimes should print `Hello, Floe!`. `bun run dev` watches Floe sources and writes TypeScript into `.floe/`, not the production package. Run `bun run build` again after changing exports. It writes ESM and declarations under `dist/`.
+Use Node 22.6+ for the TypeScript smoke test. Both runtimes should print `Hello, Floe!`. `bun run dev` watches the same sources as `bun run build`. Both write ESM and declarations under `dist/`. Within this package, import `src/ice.fl` as `#floe/ice` after building. Node, Bun and TypeScript resolve the alias through `package.json`; keep the manifest beside `dist/` when deploying.
 
 ## Consume this package
 

@@ -33,6 +33,10 @@ function replay(dir: string) {
     const output = run(dir, ...command.split(" "));
     if (command.includes("test")) assert.match(output, /Hello, Floe!/);
   }
+  const alias = "test/local.ts";
+  write(dir, alias, 'import { greet, type Greeting } from "#floe/index"; const result: Greeting = greet("Ada"); console.log(result.message);');
+  assert.equal(run(dir, "bun", alias), "Hello, Ada!");
+  assert.equal(run(dir, "node", "--experimental-strip-types", alias), "Hello, Ada!");
   const test = "test/consumer.ts";
   const valid = readFileSync(join(dir, test), "utf8");
   write(dir, test, valid.replace('greet("Floe")', 'greet(42)'));

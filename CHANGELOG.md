@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Standalone and library projects can import `src/ice.fl` as `#floe/ice` from JavaScript and TypeScript. `floe build` and `floe watch` share `dist/`. Run `floe add imports` to enable this in an existing ESM package.
+
 ### Private fork release `0.24.0-privfloe.1`
 
 - Annotated foreign calls retain TypeScript’s selected overload and literal discriminants, including generic, mapped and conditional returns. An explicit record annotation checks the whole record even when you read only one property.

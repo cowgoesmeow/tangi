@@ -615,7 +615,9 @@ No prebuild is needed for `floe check` or the Floe Vite plugin. Keep the develop
 
 Use a normal Floe import for `.fl`. A TS or TSX sibling can expose `./src/index.ts` or `./src/index.tsx` under the same condition; the usual foreign-call rules apply. Exact and wildcard subpaths respect the package export map. For conventional `dist/foo.js` targets Floe can infer a unique `foo` source in the package root or `src`. Set `floe` explicitly if several files match.
 
-Each package uses its own tsconfig aliases. A path alias does not create a runtime package. For deployment, use package names, build dependencies before consumers and publish JavaScript and declarations. Omit development conditions when publishing without sources. Plain Node and tsc use the built exports. Watch mode writes TypeScript into `.floe`, not the distribution directory.
+Each package uses its own tsconfig aliases. A path alias does not create a runtime package. For deployment, use package names, build dependencies before consumers and publish JavaScript and declarations. Omit development conditions when publishing without sources. Plain Node and tsc use the built exports. Standalone and library starters configure `floe build` and `floe watch` to write JavaScript and declarations to `dist/`. Within the package, import `src/ice.fl` with `import { aboveZero } from "#floe/ice"`. No runtime loader is required. TypeScript resolves package imports with `NodeNext`, `Node16` or `bundler` resolution.
+
+For an existing ESM package, preview `floe add imports --dry-run`, then run `floe add imports`. This sets the package defaults to JS and `dist/` unless you already chose an output directory. It preserves unrelated aliases and rejects conflicts. Run `floe build` once or keep `floe watch` running. The `#floe/*` alias is private to the package; consumers still use its exports. React and TanStack starters keep source imports through Vite. `.floe/` still holds local caches and, in TypeScript output mode, generated sources and declarations. Do not deploy it.
 
 For React 19 TypeScript apps, Bun runs the official generator and installs dependencies unless `--workspace` is set:
 
