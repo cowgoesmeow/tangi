@@ -95,7 +95,7 @@ impl CacheStore {
         *COMPILER
     }
 
-    /// Hash every byte with bounded memory. Large executables use four fixed
+    /// Hash every byte with bounded memory. Large executables use eight fixed
     /// content partitions, so independent hash work can overlap without mapping
     /// the executable or trusting its timestamps. Partitioning never depends on
     /// the host's CPU count: the same bytes must always have the same identity.
@@ -107,7 +107,7 @@ impl CacheStore {
         }
         let file = std::sync::Mutex::new(file);
         let parts = std::thread::scope(|scope| -> std::io::Result<_> {
-            let workers = [1, 2, 3].map(|part| {
+            let workers = [1, 2, 3, 4, 5, 6, 7].map(|part| {
                 let file = &file;
                 std::thread::Builder::new()
                     .spawn_scoped(scope, move || Self::partition_fingerprint(file, len, part))
@@ -115,12 +115,14 @@ impl CacheStore {
             let first = Self::partition_fingerprint(&file, len, 0);
             // Join every successfully started worker even if another read or
             // spawn failed. No partial fingerprint may escape on any error.
-            let [second, third, fourth] = workers.map(|worker| {
+            let [second, third, fourth, fifth, sixth, seventh, eighth] = workers.map(|worker| {
                 worker?
                     .join()
                     .map_err(|_| std::io::Error::other("executable fingerprint worker panicked"))?
             });
-            Ok([first?, second?, third?, fourth?])
+            Ok([
+                first?, second?, third?, fourth?, fifth?, sixth?, seventh?, eighth?,
+            ])
         })?;
         // A short partition is an error, and growth must not be silently omitted.
         // Metadata only bounds the work; it never substitutes for content reads.
@@ -172,8 +174,8 @@ impl CacheStore {
             .map_err(|_| std::io::Error::other("executable fingerprint reader poisoned"))?
             .try_clone()?;
 
-        let start = (len / 4) * part;
-        let end = if part == 3 { len } else { start + len / 4 };
+        let start = (len / 8) * part;
+        let end = if part == 7 { len } else { start + len / 8 };
         let mut offset = start;
         let mut hash = xxhash_rust::xxh3::Xxh3Default::new();
         // Worker and caller stacks may be smaller than one read buffer.
@@ -624,7 +626,10 @@ mod tests {
                 &iface(source, HashMap::new(), false),
             )
             .unwrap();
-        for offset in [0, len / 4 - 1, len / 4, len / 2, 3 * (len / 4), len - 1] {
+        for offset in std::iter::once(0)
+            .chain((1..8).flat_map(|part| [(len / 8) * part - 1, (len / 8) * part]))
+            .chain(std::iter::once(len - 1))
+        {
             file.seek(SeekFrom::Start(offset)).unwrap();
             file.write_all(&[1]).unwrap();
             let changed = CacheStore::file_fingerprint(&path).unwrap();
@@ -647,7 +652,7 @@ mod tests {
         file.set_len(len / 2).unwrap();
         let file = std::sync::Mutex::new(std::fs::File::open(&path).unwrap());
         assert_eq!(
-            CacheStore::partition_fingerprint(&file, len, 3)
+            CacheStore::partition_fingerprint(&file, len, 7)
                 .unwrap_err()
                 .kind(),
             std::io::ErrorKind::UnexpectedEof

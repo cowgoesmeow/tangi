@@ -101,8 +101,9 @@ pub fn analyse_parsed(
     inputs: ModuleInputs,
 ) -> AnalysedModule {
     let _check = crate::timings::CHECK.start();
+    let resolved_imports = Arc::new(inputs.resolved_imports);
     let mut checker = Checker::from_context(
-        inputs.resolved_imports.clone(),
+        Arc::clone(&resolved_imports),
         inputs.externs.dts_imports,
         inputs.externs.ambient,
     );
@@ -117,6 +118,12 @@ pub fn analyse_parsed(
     let name_type_map = checker.take_name_type_map();
     let shadowed_keywords = checker.take_shadowed_keyword_exprs();
     let references = std::mem::take(&mut checker.references);
+    // Transfer the answers, then retire scopes and inference tables before
+    // allocating the typed tree. Both phases share one immutable import
+    // context rather than cloning every transitive declaration.
+    drop(checker);
+    let resolved_imports =
+        Arc::try_unwrap(resolved_imports).expect("checker released its import context");
     let mut members = Vec::new();
     crate::walk::walk_program(&program, &mut |expr| {
         if let crate::parser::ast::ExprKind::Member { object, .. } = &expr.kind
@@ -135,13 +142,13 @@ pub fn analyse_parsed(
         &expr_types,
         &invalid_exprs,
         &shadowed_keywords,
-        &inputs.resolved_imports,
+        &resolved_imports,
     );
     AnalysedModule {
         program: typed,
         diagnostics,
         references,
-        resolved_imports: inputs.resolved_imports,
+        resolved_imports,
         name_types,
         name_type_map,
         members,
