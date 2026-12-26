@@ -1849,7 +1849,7 @@ impl Checker {
                                 // Ordinary arguments establish callback context even when
                                 // they appear later in source order. Contextual callbacks
                                 // themselves cannot establish an independent origin.
-                                if matches!(expr.kind, ExprKind::Arrow { .. }) {
+                                if matches!(expr.kind, ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. }) {
                                     return None;
                                 }
                                 let location = expr.span;

@@ -734,3 +734,26 @@ def test_imported_generic_named_variant_uses_declared_field_names(lsp, tmp_path)
     fixed = apply_action(source, uri, action)
     assert "Data { payload: _ } -> todo" in fixed
     assert not open_doc(lsp, uri, fixed).errors
+
+
+def test_generic_conflict_does_not_blame_contextual_shorthand(lsp, request, tmp_path):
+    import subprocess
+
+    source = (
+        "type Box = { count: number }\n"
+        "fn combine<T>(map: (number) -> T, project: (T) -> number, value: T): T { value }\n"
+        'const answer = combine((n) => "wrong", .count, Box { count: 1 })\n'
+    )
+    path = tmp_path / "main.fl"
+    path.write_text(source)
+    diagnostic = next(d for d in open_doc(lsp, path.as_uri(), source).errors if "argument 1" in d["message"])
+    assert "argument 3 at 3:" in diagnostic["message"]
+    assert "argument 2 at" not in diagnostic["message"]
+    assert "constrains a shared type variable" in diagnostic["message"]
+    cli = subprocess.run(
+        [request.config.getoption("--floe-bin"), "check", str(path)],
+        capture_output=True, text=True,
+    )
+    assert cli.returncode != 0
+    assert "argument 3 at 3:" in cli.stderr
+    assert "argument 2 at" not in cli.stderr
