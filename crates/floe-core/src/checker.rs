@@ -7,6 +7,7 @@ pub mod error_codes;
 mod expr;
 mod hydrator;
 mod imports;
+mod inferred_signature;
 mod items;
 mod match_check;
 pub mod prelude;
@@ -31,6 +32,7 @@ pub use prelude::UNKNOWN;
 pub use printer::TypeDisplay;
 pub use problems::Problems;
 pub use type_var::any_nested as type_any_nested;
+pub use type_var::map_children as map_type_children;
 pub use type_var::substitute_params;
 pub use types::Type;
 
@@ -153,9 +155,9 @@ pub(crate) fn body_has_promise_await<T>(expr: &Expr<T>) -> bool {
             } => branches.iter().any(|b| walk(&b.condition) || walk(&b.body)) || walk(otherwise),
             ExprKind::Match { subject, arms } => {
                 walk(subject)
-                    || arms.iter().any(|arm| {
-                        arm.guard.as_ref().is_some_and(walk) || walk(&arm.body)
-                    })
+                    || arms
+                        .iter()
+                        .any(|arm| arm.guard.as_ref().is_some_and(walk) || walk(&arm.body))
             }
             ExprKind::Array(items) | ExprKind::Tuple(items) => items.iter().any(walk),
             // Don't recurse into nested arrows — they're separate async contexts
@@ -245,6 +247,12 @@ pub(crate) struct TraitRegistry {
 
 // ── Checker ──────────────────────────────────────────────────────
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SignatureScope {
+    Local,
+    Imported,
+}
+
 /// The Floe type checker.
 pub struct Checker {
     env: TypeEnv,
@@ -253,6 +261,7 @@ pub struct Checker {
     /// them to `ExprKind::Invalid` so codegen skips broken subtrees.
     invalid_exprs: HashSet<ExprId>,
     next_var: u64,
+    inferred_input_requirements: Vec<inferred_signature::InputRequirement>,
     /// Standard library function registry.
     stdlib: StdlibRegistry,
     /// Maps expression IDs to their resolved types.
@@ -286,6 +295,7 @@ pub struct Checker {
     /// Failed native queries already have mapped diagnostics. Do not retry
     /// unresolved bindings as unchecked foreign functions.
     pub(crate) foreign_query_failed: bool,
+    failed_foreign_argument_context: bool,
     /// Generic type parameter metadata (name + optional default) captured
     /// from .d.ts declarations, keyed by the generic's simple name
     /// (e.g. "Context"). Used to pad partial type argument lists with
@@ -356,7 +366,7 @@ pub struct Checker {
     expanding_types: Vec<String>,
     shadowed_import_types: HashSet<String>,
     nominal_import_types: HashSet<String>,
-    resolving_import_signatures: bool,
+    signature_scope: SignatureScope,
     /// Shared by a root annotation and all of its generic substitutions.
     type_resolution_depth: usize,
     type_resolution_budget: Option<usize>,
@@ -580,6 +590,7 @@ impl Checker {
             problems: Problems::new(),
             invalid_exprs: HashSet::new(),
             next_var: 0,
+            inferred_input_requirements: Vec::new(),
             stdlib: StdlibRegistry::new(),
             expr_types: ExprTypeMap::new(),
             argument_slots: HashMap::new(),
@@ -595,6 +606,7 @@ impl Checker {
             dts_imports: HashMap::new(),
             foreign_calls: HashMap::new(),
             foreign_query_failed: false,
+            failed_foreign_argument_context: false,
             dts_generic_params: HashMap::new(),
             probe_consumed: HashSet::new(),
             name_types: HashMap::new(),
@@ -615,7 +627,7 @@ impl Checker {
             expanding_types: Vec::new(),
             shadowed_import_types: HashSet::new(),
             nominal_import_types: HashSet::new(),
-            resolving_import_signatures: false,
+            signature_scope: SignatureScope::Local,
             type_resolution_depth: 0,
             type_resolution_budget: Some(4096),
             type_resolution_span: Span::new(0, 0, 0, 0),
@@ -979,7 +991,7 @@ impl Checker {
         }
 
         // Register value signatures from resolved imports.
-        self.resolving_import_signatures = true;
+        self.signature_scope = SignatureScope::Imported;
         for (source, resolved) in resolved_imports.iter() {
             // Hydrate each signature against its producer's declarations, not
             // whichever identically named private type another import registered.
@@ -1045,6 +1057,13 @@ impl Checker {
                     .as_ref()
                     .map(|t| self.resolve_type(t))
                     .unwrap_or(Type::Unknown);
+                // Explicit async annotations describe the awaited payload. Inferred
+                // interfaces may already carry the full promise type.
+                let return_type = if func.async_fn {
+                    return_type.async_return_type()
+                } else {
+                    return_type
+                };
                 let param_types: Vec<_> = func
                     .params
                     .iter()
@@ -1079,7 +1098,7 @@ impl Checker {
                 );
             }
         }
-        self.resolving_import_signatures = false;
+        self.signature_scope = SignatureScope::Local;
         self.nominal_import_types.clear();
 
         // First pass: register all type declarations and traits
@@ -1202,6 +1221,7 @@ impl Checker {
         for item in &program.items {
             self.check_item(item);
         }
+        self.complete_type_arguments();
 
         self.check_default_exports(program);
 

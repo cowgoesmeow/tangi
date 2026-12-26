@@ -813,7 +813,7 @@ impl<'a> TypeScriptGenerator<'a> {
         Self::function_block(declarations, contents)
     }
 
-    fn function_block(declarations: Option<Document>, contents: Document) -> Document {
+    pub(super) fn function_block(declarations: Option<Document>, contents: Document) -> Document {
         let contents = if let Some(declarations) = declarations {
             pretty::concat([pretty::line(), declarations, contents])
         } else {

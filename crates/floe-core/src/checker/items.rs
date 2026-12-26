@@ -118,7 +118,9 @@ impl Checker {
                         }
                     }
                 }
-                ItemKind::Expr(e) | ItemKind::Assign { value: e, .. } => walk::walk_expr(e, &mut |e| self.flag_nested_default(e)),
+                ItemKind::Expr(e) | ItemKind::Assign { value: e, .. } => {
+                    walk::walk_expr(e, &mut |e| self.flag_nested_default(e))
+                }
                 _ => {}
             }
         }
@@ -153,7 +155,11 @@ impl Checker {
                 // diagnostics fire with full-program context.
             }
             ItemKind::Const(decl) => self.check_const(decl, item.span),
-            ItemKind::Assign { name, target, value } => self.check_assignment(name, *target, value),
+            ItemKind::Assign {
+                name,
+                target,
+                value,
+            } => self.check_assignment(name, *target, value),
             ItemKind::Function(decl) => self.check_function(decl, item.span),
             ItemKind::TypeDecl(decl) => self.validate_type_decl_annotations(decl),
             ItemKind::ForBlock(block) => self.check_for_block(block, item.span),
@@ -176,12 +182,18 @@ impl Checker {
     }
 
     fn check_assignment(&mut self, name: &str, target: Span, value: &Expr) {
-        let Some((def, written)) = self.env.lookup_def_span(name)
-            .and_then(|def| self.unused.mutable.get_mut(&def).map(|written| (def, written)))
-        else {
+        let Some((def, written)) = self.env.lookup_def_span(name).and_then(|def| {
+            self.unused
+                .mutable
+                .get_mut(&def)
+                .map(|written| (def, written))
+        }) else {
             self.emit_error_with_help(
-                format!("cannot assign to `{name}`"), target, ErrorCode::InvalidAssignment,
-                "not a mutable local binding", "declare a local variable with `let` before assigning to it",
+                format!("cannot assign to `{name}`"),
+                target,
+                ErrorCode::InvalidAssignment,
+                "not a mutable local binding",
+                "declare a local variable with `let` before assigning to it",
             );
             self.check_expr(value);
             return;
@@ -201,9 +213,15 @@ impl Checker {
 
     pub(crate) fn check_const(&mut self, decl: &ConstDecl, span: Span) {
         if decl.mutable {
-            if decl.exported || (self.ctx.current_return_type.is_none() && !self.ctx.inside_lambda) {
-                self.emit_error_with_help("mutable bindings must be local to a function", span,
-                    ErrorCode::InvalidAssignment, "invalid `let` declaration", "use `const` for a module binding");
+            if decl.exported || (self.ctx.current_return_type.is_none() && !self.ctx.inside_lambda)
+            {
+                self.emit_error_with_help(
+                    "mutable bindings must be local to a function",
+                    span,
+                    ErrorCode::InvalidAssignment,
+                    "invalid `let` declaration",
+                    "use `const` for a module binding",
+                );
             } else {
                 self.unused.mutable.insert(span, false);
             }
@@ -217,7 +235,10 @@ impl Checker {
             self.ctx.expected_type = Some(dt.clone());
         }
 
-        let value_type = if declared_type.as_ref().is_some_and(Type::is_string_literal_union) {
+        let value_type = if declared_type
+            .as_ref()
+            .is_some_and(Type::is_string_literal_union)
+        {
             self.check_literal_result(&decl.value)
         } else {
             self.check_expr(&decl.value)
@@ -259,8 +280,10 @@ impl Checker {
         );
 
         // A mutable initializer describes the first value, not every future write.
-        if decl.mutable && declared_type.is_none()
-            && (final_type.is_string_literal_union() || matches!(final_type, Type::StringLiteral(_)))
+        if decl.mutable
+            && declared_type.is_none()
+            && (final_type.is_string_literal_union()
+                || matches!(final_type, Type::StringLiteral(_)))
         {
             final_type = Type::String;
         }
@@ -279,7 +302,9 @@ impl Checker {
 
         match &decl.binding {
             ConstBinding::Name(name) => {
-                if !decl.mutable { self.record_alias(&decl.value, span); }
+                if !decl.mutable {
+                    self.record_alias(&decl.value, span);
+                }
                 self.define_const_binding(name, final_type, decl.exported, span);
             }
             ConstBinding::Tuple(names) => {
@@ -547,6 +572,7 @@ impl Checker {
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::cognitive_complexity)]
     pub(crate) fn check_function(&mut self, decl: &FunctionDecl, span: Span) {
+        let outer_inferred_inputs = std::mem::take(&mut self.inferred_input_requirements);
         // Hydrate the fn's generic type parameters into `Generic` vars. Each
         // unconstrained name (`T`, `U`, …) becomes a unique Generic variable
         // shared across every occurrence inside the signature. Trait-bounded
@@ -562,12 +588,20 @@ impl Checker {
                     continue;
                 }
                 let g = hydrator.generic_for(&tp.name, &mut self.next_var);
-                self.expr_types.resolution_mut().generic_names.insert(
-                    g.var_id().expect("hydrated generic"), tp.name.clone(),
-                );
+                self.expr_types
+                    .resolution_mut()
+                    .generic_names
+                    .insert(g.var_id().expect("hydrated generic"), tp.name.clone());
                 self.active_type_params.insert(tp.name.clone(), g);
             }
         }
+        self.imported_fn_type_params.insert(
+            decl.name.clone(),
+            decl.type_params
+                .iter()
+                .filter_map(|param| self.active_type_params.get(&param.name).cloned())
+                .collect(),
+        );
 
         // Register generic type parameters so they're recognized during type resolution
         for tp in &decl.type_params {
@@ -715,17 +749,15 @@ impl Checker {
             // scope-merge never reaches them. Matches the equivalent insert
             // for lambda params in `check_arrow`.
             self.name_types.insert(param.name.clone(), ty.to_string());
-
-            // For destructured params, define the individual field names in scope
-            if let Some(ref destructure) = param.destructure {
-                self.define_destructured_bindings(destructure, ty, param.span);
-            }
         }
 
         // Type-check default parameter values
         for (param, ty) in decl.params.iter().zip(param_types.iter()) {
             if let Some(default_expr) = &param.default {
                 let default_ty = self.check_expr_with_expected(default_expr, Some(ty.clone()));
+                if param.type_ann.is_none() {
+                    let _ = super::unify::unify(ty, &default_ty);
+                }
                 if !self.types_compatible(ty, &default_ty) {
                     self.emit_error(
                         format!(
@@ -738,25 +770,55 @@ impl Checker {
                     );
                 }
             }
+            if let Some(destructure) = &param.destructure {
+                let resolved = ty.resolved();
+                if param.type_ann.is_none() && resolved.is_undetermined() {
+                    self.emit_error_with_help(
+                        "cannot infer a destructured parameter type",
+                        param.span,
+                        ErrorCode::TypeMismatch,
+                        "destructuring requires a known record or tuple shape",
+                        "add an explicit parameter type annotation",
+                    );
+                }
+                self.define_destructured_bindings(destructure, &resolved, param.span);
+            }
         }
 
         // Check body
-        let body_type = if self.ctx.current_return_type.as_ref().is_some_and(|ty| {
-            ty.is_string_literal_union() || matches!(ty, Type::StringLiteral(_))
-        }) {
-            self.check_literal_result(&decl.body)
-        } else {
-            self.check_expr(&decl.body)
-        };
+        let body_type =
+            if self.ctx.current_return_type.as_ref().is_some_and(|ty| {
+                ty.is_string_literal_union() || matches!(ty, Type::StringLiteral(_))
+            }) {
+                self.check_literal_result(&decl.body)
+            } else {
+                self.check_expr(&decl.body)
+            };
         let uses_await = super::body_has_promise_await(&decl.body);
+        // An explicit async payload contract constrains a still-unknown value
+        // before adoption turns it into a deferred `Awaited` application.
+        if decl.async_fn
+            && decl.return_type.is_some()
+            && body_type.is_unbound()
+            && let Type::Promise(payload) = &return_type
+            && super::unify::unify(&body_type, payload).is_err()
+        {
+            self.emit_error_with_help(
+                "async return payload cannot satisfy its annotation",
+                last_expr_span(&decl.body),
+                ErrorCode::TypeMismatch,
+                format!("expected `{payload}`"),
+                "add an explicit parameter type annotation",
+            );
+        }
 
         // Unify the body type with the declared/fresh return type. This
         // propagates inference into the return var and triggers the occurs
         // check on recursive types like `fn bad(x) { [x, bad(x)] }` where
         // unifying `return_var` with `Array<return_var>` would build an
         // infinite type.
-        let effective_body_type = if decl.async_fn {
-            Type::Promise(Arc::new(body_type.clone()))
+        let effective_body_type = if decl.async_fn || uses_await {
+            body_type.async_return_type()
         } else {
             body_type.clone()
         };
@@ -773,17 +835,28 @@ impl Checker {
                 "recursive type has no finite form",
             );
         }
+        self.validate_inferred_inputs();
+        self.inferred_input_requirements = outer_inferred_inputs;
 
         // When no return type annotation, infer from body and update the function type.
         // Body type may itself be an unbound type variable (e.g. `fn id(x) { x }`);
         // we still want to register and generalise in that case so the fn becomes
         // polymorphic at call sites.
         let body_is_error = matches!(body_type, Type::Error);
+        if !decl.async_fn
+            && !uses_await
+            && !body_is_error
+            && matches!(return_type.resolved(), Type::Promise(_))
+            && !matches!(body_type.resolved(), Type::Promise(_))
+        {
+            self.expr_types
+                .resolution_mut()
+                .implicit_async
+                .insert(decl.body.id);
+        }
         if decl.return_type.is_none() && !body_is_error {
-            // If the body uses await, or the function is declared `async`,
-            // wrap the inferred return type in Promise<T>
-            let inferred_return = if uses_await || decl.async_fn {
-                Type::Promise(Arc::new(body_type.clone()))
+            let inferred_return = if decl.async_fn || uses_await {
+                body_type.async_return_type()
             } else {
                 body_type.clone()
             };
@@ -797,11 +870,25 @@ impl Checker {
                 return_type: Arc::new(inferred_return),
                 required_params,
             });
+            self.record_inferred_signature(decl, &fn_type);
             // Update in the name_types map for hover display
             self.name_types
                 .insert(decl.name.clone(), fn_type.to_string());
             // Mark for updating in outer scope after pop
             self.env.define_in_parent_scope(&decl.name, fn_type);
+        }
+        if decl.return_type.is_some() && !body_is_error {
+            let signature = super::hydrator::generalise(&Type::Function {
+                params: param_types.clone(),
+                return_type: Arc::new(if decl.async_fn {
+                    return_type.async_return_type()
+                } else {
+                    return_type.clone()
+                }),
+                required_params,
+            });
+            self.record_inferred_signature(decl, &signature);
+            self.env.define_in_parent_scope(&decl.name, signature);
         }
 
         // Check return type compatibility
@@ -834,10 +921,17 @@ impl Checker {
                 );
             }
 
-            // For functions with Promise<T> return type, unwrap Promise since
-            // the body type is the inner value (async wrapping is automatic)
+            let body_type = if decl.async_fn || uses_await {
+                body_type.awaited_type().deep_resolved()
+            } else {
+                body_type.deep_resolved()
+            };
+            // Promise annotations support implicit async payload bodies as well as
+            // forwarding an existing promise without erasing its payload contract.
             let effective_declared = match &resolved {
-                Type::Promise(inner) => inner.as_ref().clone(),
+                Type::Promise(inner) if !matches!(body_type.resolved(), Type::Promise(_)) => {
+                    inner.as_ref().clone()
+                }
                 _ => resolved.clone(),
             };
             if !self.types_compatible(&effective_declared, &body_type)

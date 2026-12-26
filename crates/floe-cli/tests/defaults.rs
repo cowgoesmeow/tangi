@@ -385,6 +385,30 @@ fn standalone_build_rechecks_dot_prefixed_siblings() {
 }
 
 #[test]
+fn large_repeat_build_restores_missing_outputs_but_preserves_manual_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for i in 0..131 {
+        put(root, &format!("src/m{i:03}.fl"), SOURCE);
+    }
+    let args = ["build", "src", "--out-dir", "out", "--timings=json"];
+    success(root, &args);
+    let warm = success(root, &args);
+    let timings: serde_json::Value = serde_json::from_slice(&warm.stderr).unwrap();
+    assert_eq!(timings["phases_ms"]["emit"], 0.0);
+    let last = root.join("out/src/m130.ts");
+    let expected = fs::read(&last).unwrap();
+    fs::remove_file(&last).unwrap();
+    success(root, &args);
+    assert_eq!(fs::read(&last).unwrap(), expected);
+    fs::write(&last, vec![b'x'; expected.len()]).unwrap();
+    let failed = run(root, &args);
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("owned output was modified"));
+    assert_eq!(fs::read(&last).unwrap(), vec![b'x'; expected.len()]);
+}
+
+#[test]
 fn standalone_cache_ignores_unrelated_typescript_and_rejects_forged_code() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

@@ -808,6 +808,78 @@ fn test() {
     }
 
     #[test]
+    fn generic_floe_signatures_preserve_foreign_argument_checking() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        std::fs::write(
+            root.join("producer.fl"),
+            "export fn identity(value) { value }",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("sdk.ts"),
+            "export function requireNumber(value: number): number { return value; }",
+        )
+        .unwrap();
+        for argument in ["42", "\"wrong\""] {
+            let source = format!(
+                r#"
+import {{ identity }} from "./producer.fl"
+import trusted {{ requireNumber }} from "./sdk"
+fn localIdentity<T>(value: T): T {{ value }}
+const imported = requireNumber(identity({argument}))
+const local = requireNumber(localIdentity({argument}))
+"#
+            );
+            let program = Parser::new(&source).parse_program().unwrap();
+            let imported = crate::resolve::resolve_imports(
+                &root.join("consumer.fl"),
+                &program,
+                &Default::default(),
+            );
+            let probe = generate_probe(
+                &program,
+                &imported,
+                &HashMap::from([("./sdk".into(), root.join("sdk.ts"))]),
+            );
+            std::fs::write(root.join("probe.ts"), probe).unwrap();
+            let checked = std::process::Command::new("node")
+                .arg(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../node_modules/typescript/bin/tsc"),
+                )
+                .args([
+                    "--strict",
+                    "--skipLibCheck",
+                    "--noEmit",
+                    "--target",
+                    "esnext",
+                    "--module",
+                    "esnext",
+                    "--moduleResolution",
+                    "bundler",
+                ])
+                .arg(root.join("probe.ts"))
+                .output()
+                .unwrap();
+            let diagnostics = String::from_utf8_lossy(&checked.stdout);
+            if argument == "42" {
+                assert!(
+                    checked.status.success(),
+                    "{diagnostics}{}",
+                    String::from_utf8_lossy(&checked.stderr)
+                );
+            } else {
+                assert!(
+                    !checked.status.success(),
+                    "invalid generic arguments were accepted"
+                );
+                assert_eq!(diagnostics.matches("TS2345").count(), 2, "{diagnostics}",);
+            }
+        }
+    }
+
+    #[test]
     fn generate_probe_includes_relative_ts_imports() {
         let source = r#"import { newDate } from "../utils/date"
 const year = newDate()"#;

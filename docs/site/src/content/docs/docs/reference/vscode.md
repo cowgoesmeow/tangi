@@ -6,19 +6,67 @@ The Floe VS Code extension provides syntax highlighting, LSP integration, and co
 
 ## Installation
 
-### From Open VSX
+### From a fork release
 
-Install from [Open VSX](https://open-vsx.org/extension/floeorg/floe), or search for "Floe" in the VS Code extensions panel.
+Download `floe-vscode-0.26.0-privfloe.1.vsix` and `SHA256SUMS` from the
+[public downloads](https://github.com/cowgoesmeow/floe-releases/releases).
+Verify the VSIX checksum before installing:
 
-### From Source
+```bash
+vsix=floe-vscode-0.26.0-privfloe.1.vsix
+awk -v file="$vsix" '$2 == file { hash = $1; count++ }
+  END { if (count != 1) exit 1; print hash "  " file }' SHA256SUMS |
+  sha256sum --strict -c - && code --install-extension "./$vsix" --force
+```
+
+The fork identity is `cowgoesmeow.privfloe`, not upstream `floeorg.floe`.
+Disable or uninstall the upstream extension to avoid competing language servers.
+The platform-independent VSIX does not contain a compiler: install the matching
+CLI release on `PATH`, or set `floe.serverPath` to its absolute executable path.
+Nothing is published to an extension registry.
+
+The VS Code version for `MAJOR.MINOR.PATCH-privfloe.REBUILD` is
+`MAJOR.MINOR.(PATCH * 1000 + REBUILD)`: release `0.26.0-privfloe.1` becomes
+`0.26.1`. Patch and rebuild components must be less than 1000; rebuild starts at 1.
+The manifest also records the exact release as `floeRelease`.
+
+### Upgrade and rollback
+
+Keep the previous verified CLI and VSIX. Install the new matching CLI and VSIX
+with the command above, run **Developer: Reload Window**, then **Floe: Restart
+Language Server**. Open a `.fl` file and check diagnostics, completion and formatting.
+To roll back, install the previous verified VSIX with `--force`, restore its matching
+CLI (including `floe.serverPath`), and reload the window. Installing the VSIX alone
+does not upgrade or select your CLI.
+
+### Build and verify locally
 
 ```bash
 bun install --frozen-lockfile
-cd editors/vscode
-bun run bundle
-bunx --package @vscode/vsce@4.1.1 vsce package --no-dependencies
-# Then install the .vsix file
+bun run dist:vsix
+CARGO_TARGET_DIR=target/vsix CARGO_BUILD_JOBS=3 RUSTFLAGS='-D warnings' \
+  cargo build --profile ci --locked -p floe
+bun run verify:vsix
 ```
+
+`dist/release/floe-vscode-<release>.vsix` is built from an explicit runtime-file
+allowlist, including licenses and dependency notices, without sources, maps,
+credentials or compiler binaries. `verify:vsix` downloads disposable VS Code
+1.110.0 on Linux x64 if necessary (requires curl, tar and xvfb-run); `VSCODE`
+can select another disposable CLI, and `FLOE` selects the exact matching compiler.
+It installs into temporary user-data and extension directories, tests the installed
+artifact's TextMate keyword/string tokens, language detection, LSP diagnostics,
+symbol completion, formatting and restart, then upgrades the same profile and
+repeats. It never uses your normal editor profile. By default the lower-version
+fixture is built from the current runtime to test installer/version transitions.
+For a real prior-release runtime, set `PREVIOUS_VSIX` and `PREVIOUS_RELEASE`.
+
+`bun run dist:matrix` includes the VSIX with all three CLI archives in
+`SHA256SUMS`. `bun run verify:release-assets` rejects missing, extra, duplicate,
+modified or stale VSIX entries and invalid checksum sets. Local publishing runs
+these gates and the editor smoke before upload; after publication it downloads
+all public assets into a fresh directory and repeats the checks. Publication
+requires explicit approval.
 
 ## Features
 
@@ -88,5 +136,13 @@ change wait for that document's current analysis, not for unrelated projects.
 ## Troubleshooting
 
 **Diagnostics not showing:** Make sure `floe` is installed and in your PATH. Check `floe.serverPath` in settings.
+
+**Wrong compiler or upgrade not taking effect:** Check `floe --version` in the
+environment that launches VS Code, and any `floe.serverPath` override. Reload the
+window after replacing a VSIX; use **Floe: Restart Language Server** after changing
+the compiler path. Check **Output → Floe Language Server** and set
+`floe.trace.server` to `"verbose"` when reporting an LSP problem. On Linux, ensure
+the executable has execute permission. A mise shim needs an active project/global
+tool selection; using the resolved absolute compiler path avoids that ambiguity.
 
 **Extension not activating:** Ensure the file has a `.fl` extension. The extension activates on the `floe` language ID.

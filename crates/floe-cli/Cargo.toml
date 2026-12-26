@@ -24,6 +24,7 @@ getrandom = "0.4"
 globset = "0.4"
 notify.workspace = true
 tokio.workspace = true
+url = "2"
 
 oxc_allocator.workspace = true
 oxc_ast.workspace = true

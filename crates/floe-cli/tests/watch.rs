@@ -102,6 +102,27 @@ impl Drop for Watch {
     }
 }
 
+// Inline map paths are relative to each output file. Compare their resolved
+// source URLs and every other field, including mappings and embedded content.
+fn emitted_file(path: &Path) -> Option<(String, Option<serde_json::Value>)> {
+    let source = match std::fs::read_to_string(path) {
+        Ok(source) => source,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => panic!("{}: {error}", path.display()),
+    };
+    let Some((code, trailer)) = source.rsplit_once("//# sourceMappingURL=data:application/json;") else {
+        return Some((source, None));
+    };
+    let (encoding, bytes) = trailer.trim_end().split_once("base64,").unwrap();
+    let decoded = base64_simd::STANDARD.decode_to_vec(bytes).unwrap();
+    let mut map: serde_json::Value = serde_json::from_slice(&decoded).unwrap();
+    let base = url::Url::from_file_path(path).unwrap();
+    for name in map["sources"].as_array_mut().unwrap() {
+        *name = base.join(name.as_str().unwrap()).unwrap().to_string().into();
+    }
+    Some((format!("{code}{encoding}"), Some(map)))
+}
+
 fn assert_clean(root: &Path, scope: &str, output: &str, names: &[&str]) {
     let clean = tempfile::tempdir().unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_floe"))
@@ -117,8 +138,8 @@ fn assert_clean(root: &Path, scope: &str, output: &str, names: &[&str]) {
     );
     for name in names {
         assert_eq!(
-            std::fs::read(root.join(output).join(name)).ok(),
-            std::fs::read(clean.path().join(name)).ok(),
+            emitted_file(&root.join(output).join(name)),
+            emitted_file(&clean.path().join(name)),
             "{name}"
         );
     }

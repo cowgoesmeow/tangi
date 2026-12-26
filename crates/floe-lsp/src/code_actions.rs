@@ -259,6 +259,7 @@ impl FloeLsp {
             return Ok(None);
         }
         let source = doc.content.clone();
+        let snapshot = source.clone();
         let version = doc.version;
         let overlays = docs
             .iter()
@@ -282,7 +283,9 @@ impl FloeLsp {
             .read()
             .await
             .get(&uri)
-            .is_none_or(|doc| doc.version != version)
+            .is_none_or(|doc| {
+                doc.version != version || !std::sync::Arc::ptr_eq(&doc.content, &snapshot)
+            })
         {
             return Ok(None);
         }
@@ -402,9 +405,16 @@ fn validated_actions(
             )
         })
     });
-    actions.sort_by_key(|candidate| {
-        matches!(candidate,
-        CodeActionOrCommand::CodeAction(action) if action.disabled.is_some())
+    actions.sort_by(|left, right| {
+        fn key(candidate: &CodeActionOrCommand) -> (bool, &str) {
+            match candidate {
+                CodeActionOrCommand::CodeAction(action) => {
+                    (action.disabled.is_some(), action.title.as_str())
+                }
+                CodeActionOrCommand::Command(command) => (false, command.title.as_str()),
+            }
+        }
+        key(left).cmp(&key(right))
     });
     actions
 }
@@ -520,6 +530,21 @@ fn action(
     })
 }
 
+// Keep references lazy: expanding shared declaration graphs here can grow
+// exponentially before the exhaustiveness check gets to apply its budget.
+fn qualify_match_type(ty: &Type, module: &str, names: &std::collections::HashSet<&str>) -> Type {
+    floe_core::checker::map_type_children(ty, &mut |ty| match ty {
+        Type::Named(name) if names.contains(name.as_str()) => {
+            Some(Type::Named(format!("{module}::{name}")))
+        }
+        Type::Applied { name, args } if names.contains(name.as_str()) => Some(Type::Applied {
+            name: format!("{module}::{name}"),
+            args: args.iter().map(|arg| qualify_match_type(arg, module, names)).collect(),
+        }),
+        _ => None,
+    })
+}
+
 // Resolve nominal match subjects through their actual module, not an
 // unrelated same-spelled type in another open document.
 fn match_type(
@@ -534,6 +559,19 @@ fn match_type(
         Type::Applied { name, args } => (name, args.as_ref()),
         _ => return ty.clone(),
     };
+    if let Some((module, local)) = name.rsplit_once("::")
+        && let Ok(target) = Url::from_file_path(module)
+    {
+        let local = if args.is_empty() {
+            Type::Named(local.to_owned())
+        } else {
+            Type::Applied {
+                name: local.to_owned(),
+                args: args.into(),
+            }
+        };
+        return match_type(docs, &target, &local, seen);
+    }
     if !seen.insert((uri.clone(), name.clone())) {
         return ty.clone();
     }
@@ -541,12 +579,23 @@ fn match_type(
         return ty.clone();
     };
     if let Some(program) = &doc.typed_program {
+        let module = uri.to_file_path().ok();
         for item in &program.items {
             if let ItemKind::TypeDecl(decl) = &item.kind
                 && decl.name == *name
             {
+                let names = program.items.iter().filter_map(|item| match &item.kind {
+                    ItemKind::TypeDecl(decl) => Some(decl.name.as_str()),
+                    _ => None,
+                }).chain(doc.index.symbols.iter()
+                    .filter(|symbol| symbol.import_source.is_some())
+                    .map(|symbol| symbol.name.as_str()))
+                    .filter(|name| !decl.type_params.iter().any(|param| param.as_str() == *name))
+                    .collect();
                 let resolve = |expr: &floe_core::parser::ast::TypedTypeExpr| {
                     let ty = floe_core::checker::simple_resolve_type_expr(expr);
+                    let ty = module.as_ref().and_then(|path| path.to_str())
+                        .map_or_else(|| ty.clone(), |module| qualify_match_type(&ty, module, &names));
                     if args.is_empty() {
                         ty
                     } else {
@@ -587,8 +636,19 @@ fn match_type(
             }
         }
     }
+    imported_match_type(docs, uri, doc, name, ty, seen)
+}
+
+fn imported_match_type(
+    docs: &HashMap<Url, Document>,
+    uri: &Url,
+    doc: &Document,
+    name: &str,
+    ty: &Type,
+    seen: &mut std::collections::HashSet<(Url, String)>,
+) -> Type {
     for symbol in &doc.index.symbols {
-        if symbol.name != *name {
+        if symbol.name != name {
             continue;
         }
         let Some(source) = &symbol.import_source else {
@@ -618,6 +678,11 @@ fn named_variant_fields(
     seen: &mut std::collections::HashSet<Url>,
 ) -> Option<Vec<String>> {
     use floe_core::parser::ast::TypeDef;
+    if let Some((module, local)) = owner.rsplit_once("::")
+        && let Ok(target) = Url::from_file_path(module)
+    {
+        return named_variant_fields(docs, &target, local, variant, seen);
+    }
     if !seen.insert(uri.clone()) {
         return None;
     }
@@ -911,5 +976,38 @@ mod tests {
         assert!(!contains_comment(
             "import { unused } from \"https://example.test/helper\""
         ));
+    }
+
+    #[test]
+    fn shared_generic_match_graph_keeps_module_qualified_references_lazy() {
+        let uri = Url::from_file_path(std::env::temp_dir().join("floe-lazy-match.fl")).unwrap();
+        let mut source = String::new();
+        for level in 0..8 {
+            let next = level + 1;
+            source.push_str(&format!(
+                "type Level{level}<T> = Branch{level}(Level{next}<T>, Level{next}<T>) | Empty{level}\n"
+            ));
+        }
+        source.push_str("type Level8<T> = Leaf(T) | Empty8\n");
+        let source = std::sync::Arc::from(source);
+        let (doc, _) = FloeLsp::analyse_document(
+            &mut None, &HashMap::new(), &uri, &source, 1, || false,
+        ).unwrap();
+        let docs = HashMap::from([(uri.clone(), doc)]);
+        let ty = Type::Applied { name: "Level0".into(), args: vec![Type::Bool].into() };
+        let resolved = match_type(&docs, &uri, &ty, &mut std::collections::HashSet::new());
+        let Type::Union { variants, .. } = resolved else {
+            panic!("expected the outer union");
+        };
+        let expected = Type::Applied {
+            name: format!("{}::Level1", uri.to_file_path().unwrap().display()),
+            args: vec![Type::Bool].into(),
+        };
+        assert_eq!(variants[0].1, vec![expected.clone(), expected.clone()]);
+        // The coverage callback can request the next level without eagerly
+        // materializing both copies of the rest of the declaration graph.
+        let nested = match_type(&docs, &uri, &expected, &mut std::collections::HashSet::new());
+        assert!(matches!(nested, Type::Union { variants, .. }
+            if matches!(&variants[0].1[0], Type::Applied { name, .. } if name.ends_with("::Level2"))));
     }
 }
