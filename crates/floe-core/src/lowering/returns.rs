@@ -50,11 +50,13 @@ pub enum Step {
     },
     If {
         name: String,
+        ty: std::sync::Arc<crate::checker::Type>,
         branches: Vec<(Plan, Plan)>,
         otherwise: Plan,
     },
     Match {
         name: String,
+        ty: std::sync::Arc<crate::checker::Type>,
         subject: TypedExpr,
         arms: Vec<Arm>,
     },
@@ -204,6 +206,7 @@ impl Builder<'_> {
         Plan {
             steps: vec![Step::If {
                 name,
+                ty: expr.ty.clone(),
                 branches,
                 otherwise,
             }],
@@ -264,6 +267,7 @@ impl Builder<'_> {
                 let name = self.name();
                 steps.push(Step::Match {
                     name: name.clone(),
+                    ty: expr.ty.clone(),
                     subject,
                     arms,
                 });

@@ -411,6 +411,12 @@ impl TypeContext {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CaptureContext {
+    Expression,
+    ControlFlow,
+}
+
 /// Mutable emission state for the TypeScript generator.
 pub(crate) struct TypeScriptGenerator<'a> {
     pub(super) ctx: &'a TypeContext,
@@ -436,8 +442,8 @@ pub(crate) struct TypeScriptGenerator<'a> {
     pub(super) projection_bindings: Vec<String>,
     pub(super) projection_aliases: HashMap<String, String>,
     pub(super) next_projection_binding: usize,
-    /// Preserve tuple shape when emitting unannotated control-flow temporaries.
-    pub(super) contextualize_tuples: bool,
+    /// Control-flow captures need to retain their checked contextual shape.
+    pub(super) capture_context: CaptureContext,
 }
 
 impl<'a> TypeScriptGenerator<'a> {
@@ -456,7 +462,7 @@ impl<'a> TypeScriptGenerator<'a> {
             projection_bindings: Vec::new(),
             projection_aliases: HashMap::new(),
             next_projection_binding: 0,
-            contextualize_tuples: false,
+            capture_context: CaptureContext::Expression,
         }
     }
 
