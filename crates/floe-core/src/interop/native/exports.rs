@@ -286,10 +286,20 @@ impl<'a> View<'a> {
                         .checker
                         .get_global_symbol_exported("Map", SymbolFlags::Type, None)
             {
-                return TsType::StandardMap {
-                    key: Box::new(self.project(args[0], depth + 1)),
-                    value: Box::new(self.project(args[1], depth + 1)),
-                };
+                let key = self.project(args[0], depth + 1);
+                let value = self.project(args[1], depth + 1);
+                if map_argument_preserves_representation(&key)
+                    && map_argument_preserves_representation(&value)
+                {
+                    return TsType::StandardMap {
+                        key: Box::new(key),
+                        value: Box::new(value),
+                    };
+                }
+                // Nullable arguments need exact null/undefined identity, which
+                // Floe Option deliberately does not preserve. Keep the existing
+                // structural TS surface rather than admit unsound Map.* calls.
+                return self.object_fields(t, None, depth);
             }
             // Preserve a reference alias both at its declaration and at use
             // sites. Feed<T> can hide AsyncIterator's extra default arguments.
@@ -347,6 +357,10 @@ impl<'a> View<'a> {
         {
             return TsType::Named(n.into());
         }
+        self.object_fields(t, name, depth)
+    }
+
+    fn object_fields(&mut self, t: P<Type>, name: Option<&str>, depth: usize) -> TsType {
         let properties = self.checker.get_properties_of_type_exported(t);
         if properties.len() > self.remaining {
             return name.map_or(TsType::Unknown, |n| TsType::Named(n.into()));
@@ -364,6 +378,47 @@ impl<'a> View<'a> {
                 })
                 .collect(),
         )
+    }
+}
+
+/// Map operations pass keys and values through without boundary conversion.
+/// Only expose the native Map identity when wrapping preserves those arguments.
+fn map_argument_preserves_representation(ty: &TsType) -> bool {
+    match ty {
+        TsType::Null | TsType::Undefined | TsType::NumberLiteral(_) | TsType::BooleanLiteral(_) => {
+            false
+        }
+        TsType::Array(inner) | TsType::Rest(inner) => map_argument_preserves_representation(inner),
+        TsType::Generic { args, .. } | TsType::Tuple(args) => {
+            args.iter().all(map_argument_preserves_representation)
+        }
+        // Object unions can be merged to their common fields at the boundary,
+        // which would erase constraints on values written back into this Map.
+        TsType::Union(parts) => parts.iter().all(|part| {
+            matches!(part, TsType::Primitive(_) | TsType::StringLiteral(_))
+                && map_argument_preserves_representation(part)
+        }),
+        TsType::Object(fields) => fields
+            .iter()
+            .all(|field| !field.optional && map_argument_preserves_representation(&field.ty)),
+        TsType::StandardMap { key, value } => {
+            map_argument_preserves_representation(key)
+                && map_argument_preserves_representation(value)
+        }
+        TsType::Function {
+            params,
+            return_type,
+        } => {
+            params
+                .iter()
+                .all(|p| !p.optional && map_argument_preserves_representation(&p.ty))
+                && map_argument_preserves_representation(return_type)
+        }
+        TsType::IndexedAccess { .. } | TsType::Unknown | TsType::Any | TsType::This => false,
+        TsType::Primitive(name) => {
+            matches!(name.as_str(), "string" | "number" | "boolean" | "void")
+        }
+        TsType::Named(_) | TsType::StringLiteral(_) => true,
     }
 }
 

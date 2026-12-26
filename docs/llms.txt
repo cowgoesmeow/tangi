@@ -666,6 +666,10 @@ const merged = Map.merge(defaults, config)
 // Map.get(states, key) -> Option<string>; Map.has(states, key) -> boolean.
 // Direct TS methods states.get(key)/states.has(key) remain available.
 // Wrong keys/values are rejected; ReadonlyMap and structural fakes are not Map.
+// Literal-union keys/values accept matching literals, not wider strings.
+// Local aliases keep typed native methods; native set/delete/clear mutate.
+// Nullable key/value maps remain structural TS types, not Floe Map.* inputs:
+// Option conflates null/undefined, but JavaScript Map keys distinguish them.
 
 // Record<K, V> — plain-object maps (from TS Record<string, T> interop)
 // Use Record.* instead of Map.* for imported TS lookup tables and dictionaries

@@ -74,6 +74,10 @@ export fn present(key: string): boolean { Map.has(states, key) }
 
 Wrong key or value types are rejected. Direct TypeScript methods such as `states.get(key)` and `states.has(key)` remain available; use the immutable `Map.*` operations when you want Floe's copy-on-update behavior. `ReadonlyMap` and objects or local interfaces that merely resemble a Map are not accepted as mutable `Map<K, V>` inputs.
 
+Literal-union keys and values accept matching literal arguments in direct calls and pipes, but not wider `string` parameters. Local aliases (`const local = states`) keep typed native methods such as `local.get(key)`, `local.set(key, value)` and `local.size`; native `set`, `delete` and `clear` mutate their receiver.
+
+Maps whose key or value types require lossy boundary wrapping, including nullable keys or values, remain on the structural TypeScript surface and cannot be passed to Floe `Map.*`. In particular, `null` and `undefined` are distinct JavaScript Map keys; Floe's `Option` must not silently conflate them.
+
 ## Audit and compatibility decisions
 
 `size`, `has`, `set`, `remove` and `merge` keep their established names and argument order. `mapValues` names what changes; unlike mapping entry tuples, it cannot accidentally replace keys. Its callback and `filter` receive **value, then key**. Use `Map.entries` with array operations when transforming keys.

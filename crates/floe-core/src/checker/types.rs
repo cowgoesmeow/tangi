@@ -199,6 +199,50 @@ impl Type {
         }
     }
 
+    /// Native Map methods remain typed when an imported value is locally aliased
+    /// and no import-name probe is available. These are JavaScript methods, not
+    /// the immutable Floe Map module operations.
+    pub(super) fn map_member_type(&self, field: &str) -> Option<Type> {
+        let Type::Map { key, value } = self else {
+            return None;
+        };
+        let (params, return_type) = match field {
+            "size" => return Some(Type::Number),
+            "get" => (vec![(**key).clone()], Type::option_of((**value).clone())),
+            "has" | "delete" => (vec![(**key).clone()], Type::Bool),
+            "set" => (vec![(**key).clone(), (**value).clone()], self.clone()),
+            "clear" => (vec![], Type::Unit),
+            "keys" | "values" | "entries" => {
+                let item = match field {
+                    "keys" => (**key).clone(),
+                    "values" => (**value).clone(),
+                    _ => Type::Tuple(vec![(**key).clone(), (**value).clone()]),
+                };
+                (
+                    vec![],
+                    Type::foreign_application("MapIterator".into(), vec![item]),
+                )
+            }
+            "forEach" => (
+                vec![
+                    Type::Function {
+                        params: vec![(**value).clone(), (**key).clone(), self.clone()],
+                        return_type: Arc::new(Type::Unit),
+                        required_params: 3,
+                    },
+                    Type::Unknown,
+                ],
+                Type::Unit,
+            ),
+            _ => return None,
+        };
+        Some(Type::Function {
+            required_params: if field == "forEach" { 1 } else { params.len() },
+            params,
+            return_type: Arc::new(return_type),
+        })
+    }
+
     /// True if this resolves to any foreign type (trusted or untrusted).
     pub fn is_foreign(&self) -> bool {
         matches!(self.resolved(), Type::Foreign { .. })

@@ -55,6 +55,10 @@ export fn keys(): Array<string> { Map.keys(states) }
  "#,
     );
     assert!(!result.has_errors(), "{:?}", result.diagnostics);
+    assert_typescript(&dir, &result);
+}
+
+fn assert_typescript(dir: &tempfile::TempDir, result: &floe_core::build::CompiledFile) {
     fs::write(dir.path().join("main.ts"), &result.code).unwrap();
     let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../node_modules/typescript/bin/tsc");
@@ -117,6 +121,138 @@ fn imported_maps_reject_wrong_keys_values_and_mutable_map_impostors() {
             &format!("import {{ {name} }} from \"./{module}\""),
             body,
         );
+        assert!(result.has_errors(), "accepted {body}");
+    }
+}
+
+#[test]
+fn imported_literal_maps_accept_evidence_without_widening_arbitrary_strings() {
+    let dir = fixture();
+    fs::write(
+        dir.path().join("literal.ts"),
+        r#"
+export const states = new Map<"ready" | "pending", "yes" | "no">();
+"#,
+    )
+    .unwrap();
+    let imports = "import { states } from \"./literal\"";
+    let result = compile(
+        dir.path(),
+        imports,
+        r#"
+export fn direct(): boolean { Map.has(states, "ready") }
+export fn piped(): boolean { states |> Map.has("pending") }
+export fn lookup() { Map.get(states, "ready") }
+export fn update() { Map.set(states, "ready", "yes") }
+export fn updatePiped() { states |> Map.set("pending", "no") }
+export fn pipedKey(): boolean { "ready" |> Map.has(states, _) }
+export fn pipedValue() { "yes" |> Map.set(states, "ready", _) }
+"#,
+    );
+    assert!(!result.has_errors(), "{:?}", result.diagnostics);
+    assert_typescript(&dir, &result);
+    for body in [
+        "export fn wrong(): boolean { Map.has(states, \"missing\") }",
+        "export fn wrong(): boolean { states |> Map.has(\"missing\") }",
+        "export fn wide(key: string): boolean { Map.has(states, key) }",
+        "export fn wide(key: string): boolean { states |> Map.has(key) }",
+        "export fn wrong() { Map.set(states, \"ready\", \"maybe\") }",
+        "export fn wrong() { states |> Map.set(\"ready\", \"maybe\") }",
+        "export fn wrong(): boolean { \"missing\" |> Map.has(states, _) }",
+        "export fn wide(key: string): boolean { key |> Map.has(states, _) }",
+        "export fn wrong() { \"maybe\" |> Map.set(states, \"ready\", _) }",
+        "export fn wide(value: string) { Map.set(states, \"ready\", value) }",
+    ] {
+        let result = compile(dir.path(), imports, body);
+        assert!(result.has_errors(), "accepted {body}");
+    }
+}
+
+#[test]
+fn local_map_aliases_keep_native_member_signatures() {
+    let dir = fixture();
+    let imports = "import { states } from \"./states\"";
+    let result = compile(
+        dir.path(),
+        imports,
+        r#"
+const local = states
+export fn lookup(key: string): Option<string> { local.get(key) }
+export fn present(key: string): boolean { local.has(key) }
+export fn size(): number { local.size }
+export fn update(key: string, value: string): Map<string, string> { local.set(key, value) }
+export fn remove(key: string): boolean { local.delete(key) }
+export fn clear() { local.clear() }
+export fn visit(callback: (string, string, Map<string, string>) -> ()) { local.forEach(callback) }
+export fn visitWithThis(callback: (string, string, Map<string, string>) -> (), context: string) { local.forEach(callback, context) }
+"#,
+    );
+    assert!(!result.has_errors(), "{:?}", result.diagnostics);
+    assert_typescript(&dir, &result);
+    for body in [
+        "const local = states\nexport fn wrongKey(): Option<string> { local.get(1) }",
+        "const local = states\nexport fn wrongResult(): Option<number> { local.get(\"ready\") }",
+        "const local = states\nexport fn wrongSet() { local.set(\"ready\", 1) }",
+    ] {
+        let result = compile(dir.path(), imports, body);
+        assert!(result.has_errors(), "accepted {body}");
+    }
+}
+
+#[test]
+fn nullable_map_arguments_do_not_acquire_lossy_floe_map_identity() {
+    let dir = fixture();
+    for (key, value, body) in [
+        (
+            "string | null",
+            "number",
+            "export fn lookup(key: Option<string>): boolean { Map.has(states, key) }",
+        ),
+        (
+            "string | undefined",
+            "number",
+            "export fn lookup(key: Option<string>): boolean { states |> Map.has(key) }",
+        ),
+        (
+            "string | null | undefined",
+            "number",
+            "export fn lookup(key: Option<string>): boolean { Map.has(states, key) }",
+        ),
+        (
+            "string",
+            "string | null",
+            "export fn update(value: Option<string>) { Map.set(states, \"ready\", value) }",
+        ),
+        (
+            "string",
+            "string | null | undefined",
+            "export fn update(value: Option<string>) { states |> Map.set(\"ready\", value) }",
+        ),
+    ] {
+        // A type alias must not turn the conservative structural fallback into
+        // an opaque foreign value that stdlib validation accepts.
+        fs::write(dir.path().join("nullable.ts"), format!(
+            "type NullableMap = Map<{key}, {value}>;\nexport const states: NullableMap = new Map();"
+        )).unwrap();
+        let result = compile(dir.path(), "import { states } from \"./nullable\"", body);
+        assert!(result.has_errors(), "accepted Map<{key}, {value}>: {body}");
+    }
+}
+
+#[test]
+fn imported_maps_do_not_match_plain_records_or_different_merge_values() {
+    let dir = fixture();
+    for (imports, body) in [
+        (
+            "import { states } from \"./states\"",
+            "export fn wrong(): Option<string> { Record.get(states, \"ready\") }",
+        ),
+        (
+            "import { states, inferred } from \"./states\"",
+            "export fn wrong(): Map<string, string> { Map.merge(states, inferred) }",
+        ),
+    ] {
+        let result = compile(dir.path(), imports, body);
         assert!(result.has_errors(), "accepted {body}");
     }
 }

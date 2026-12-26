@@ -1569,9 +1569,8 @@ impl Checker {
                 .zip(resolved_type_args.iter().cloned())
                 .collect();
             let mut trailing = Vec::new();
-            let mut remaining_explicit = resolved_type_args
-                .iter()
-                .skip(declared.map_or(0, Vec::len));
+            let mut remaining_explicit =
+                resolved_type_args.iter().skip(declared.map_or(0, Vec::len));
             // Instantiate once, retaining the shared inference variables so the
             // typed call can emit the missing trailing type arguments.
             if let Some(declared) = declared {
@@ -1605,10 +1604,10 @@ impl Checker {
                 )
             });
             if !trailing.is_empty() {
-                self.expr_types
-                    .resolution_mut()
-                    .pending_type_args
-                    .insert(callee.id, (span, trailing, self.ctx.current_function.clone()));
+                self.expr_types.resolution_mut().pending_type_args.insert(
+                    callee.id,
+                    (span, trailing, self.ctx.current_function.clone()),
+                );
             }
             signature
         } else {
@@ -4112,6 +4111,14 @@ impl Checker {
     // a value denotes the function, not the result of invoking it.
     fn check_stdlib_value(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {
         let actual = self.check_expr_with_expected(expr, expected.cloned());
+        let actual = if expected.is_some_and(|ty| {
+            self.resolve_type_to_concrete(&ty.deep_resolved())
+                .is_string_literal_union()
+        }) {
+            self.refine_literal_result(expr, actual)
+        } else {
+            actual
+        };
         let Some(Type::Function { params, .. }) = expected else {
             return actual;
         };
@@ -4181,7 +4188,17 @@ impl Checker {
         position: usize,
         span: Span,
     ) {
-        if unify::unify(param, input).is_ok() {
+        let expects_literal = self
+            .resolve_type_to_concrete(&param.deep_resolved())
+            .is_string_literal_union();
+        let literal = self
+            .ctx
+            .pipe_input_literal
+            .as_ref()
+            .filter(|_| expects_literal)
+            .map(|value| Type::StringLiteral(value.clone()));
+        let input = literal.as_ref().unwrap_or(input);
+        if unify::unify(param, input).is_ok() && !expects_literal {
             return;
         }
         let expected = param.deep_resolved();
@@ -4497,10 +4514,7 @@ impl Checker {
                 Self::visit_generic_evidence(p, a, generics, visit);
             }
             (Type::Map { key: pk, value: pv }, Type::Map { key: ak, value: av })
-            | (
-                Type::RecordMap { key: pk, value: pv },
-                Type::RecordMap { key: ak, value: av },
-            ) => {
+            | (Type::RecordMap { key: pk, value: pv }, Type::RecordMap { key: ak, value: av }) => {
                 Self::visit_generic_evidence(pk, ak, generics, visit);
                 Self::visit_generic_evidence(pv, av, generics, visit);
             }
@@ -4789,6 +4803,9 @@ impl Checker {
             }
             other => other.clone(),
         };
+        if let Some(member) = concrete.map_member_type(field) {
+            return member;
+        }
         if let Type::Record(fields) = &concrete
             && let Some((_, ty)) = fields.iter().find(|(n, _)| n == field)
         {
@@ -4868,6 +4885,9 @@ impl Checker {
 
         // Resolve Named types to their concrete definition
         let concrete = self.resolve_type_to_concrete(obj_ty);
+        if let Some(member) = concrete.map_member_type(field) {
+            return member;
+        }
         if let Type::Record(fields) = &concrete {
             return self.check_record_field_access(fields, field, obj_ty, span);
         }

@@ -497,3 +497,32 @@ export fn method(key: string): Option<string> { states.get(key) }
     dep.write_text(declaration)
     watched(lsp, dep)
     assert not errors(lsp, main)
+
+
+def test_imported_literal_map_supports_stdlib_and_aliased_native_calls(lsp, tmp_path):
+    (tmp_path / "states.ts").write_text(
+        'export const states = new Map<"ready" | "pending", "yes" | "no">();'
+    )
+    source = '''import { states } from "./states"
+const local = states
+export fn direct(): boolean { Map.has(states, "ready") }
+export fn piped(): boolean { states |> Map.has("pending") }
+export fn update() { states |> Map.set("ready", "yes") }
+export fn method() { local.get("pending") }
+'''
+    assert not open_and_diagnose(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+
+
+@pytest.mark.parametrize("key,value,body", [
+    ("string | null", "number", 'export fn bad(key: Option<string>): boolean { Map.has(states, key) }'),
+    ("string | null | undefined", "number", 'export fn bad(key: Option<string>): boolean { states |> Map.has(key) }'),
+    ("string", "string | null", 'export fn bad(value: Option<string>) { Map.set(states, "ready", value) }'),
+])
+def test_imported_nullable_map_is_not_a_lossy_floe_map(lsp, tmp_path, key, value, body):
+    (tmp_path / "states.ts").write_text(
+        f'type Aliased = Map<{key}, {value}>; export const states: Aliased = new Map();'
+    )
+    source = f'import {{ states }} from "./states"\n{body}\n'
+    diagnostics = open_and_diagnose(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    assert diagnostics
+    assert any(d["range"]["start"]["line"] == 1 for d in diagnostics), diagnostics
