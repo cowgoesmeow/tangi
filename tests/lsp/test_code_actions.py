@@ -141,6 +141,7 @@ fn choose(value: Choice): number {
     ("type Choice = Ready(boolean) | Done\n", "Choice", "Ready(true) -> 1, Ready(false) -> 2", "Done -> todo", "Ready(_) -> todo"),
     ("type Choice = Ready(Option<boolean>) | Done\n", "Choice", "Ready(Some(true)) -> 1, Done -> 0", "Ready(_) -> todo", "Done -> todo"),
     ("", "boolean", "true when false -> 1, false -> 0", "true -> todo", "false -> todo"),
+    ('typealias Choice = OneOf<"yes", "no">\n', "Choice", '"yes" when false -> 1, "no" -> 0', '"yes" -> todo', '"no" -> todo'),
 ])
 def test_missing_match_branches_cover_restrictive_payloads(lsp, declaration, subject, arms, generated, covered):
     source = f"{declaration}fn choose(value: {subject}): number {{ match value {{ {arms} }} }}\n"
