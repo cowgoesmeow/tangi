@@ -873,7 +873,11 @@ impl Checker {
             })
             .collect();
         let was_inside = std::mem::replace(&mut self.ctx.inside_lambda, true);
+        let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
+        let outer_errors = self.ctx.collect_err_type.take();
         let return_type = self.check_expr(body);
+        self.ctx.inside_collect = outer_collect;
+        self.ctx.collect_err_type = outer_errors;
         self.ctx.inside_lambda = was_inside;
         self.env.pop_scope();
         let required_params = param_types.len();
@@ -1038,6 +1042,7 @@ impl Checker {
         // and E is the error type from ? operations
         self.env.push_scope();
         let prev_inside_collect = self.ctx.inside_collect;
+        let outer_errors = self.ctx.collect_err_type.take();
         self.ctx.inside_collect = true;
         let mut last_type = Type::Unit;
         let mut err_type: Option<Type> = None;
@@ -1063,7 +1068,7 @@ impl Checker {
         }
 
         self.ctx.inside_collect = prev_inside_collect;
-        self.ctx.collect_err_type = None;
+        self.ctx.collect_err_type = outer_errors;
         self.env.pop_scope();
 
         let e = err_type.unwrap_or(Type::Unknown);
