@@ -601,25 +601,60 @@ void main();
         fs::write(root.join("browser.cjs"), r#"const { chromium } = require(process.argv[2] + '/node_modules/playwright');
 const http = require('node:http');
 const fs = require('node:fs');
+const assert = require('node:assert/strict');
 (async () => {
+  const modules = new Map(['driver.js', 'main.js', 'model.js', 'counter.js']
+    .map(name => ['/' + name, fs.readFileSync(__dirname + '/esm/' + name)]));
   const server = http.createServer((req, res) => {
+    const body = modules.get(req.url);
+    if (!body) { res.writeHead(404); res.end(); return; }
     res.setHeader('Content-Type', 'text/javascript');
-    res.end(fs.readFileSync(__dirname + '/esm' + req.url));
-  }).listen(0, '127.0.0.1');
-  await new Promise(resolve => server.once('listening', resolve));
-  const browser = await chromium.launch({headless:true});
+    res.end(body);
+  });
+  let browser;
   try {
+    server.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    for (const path of ['/missing.js', '/../package.json', '/%2e%2e/package.json', '/main.js?query']) {
+      const status = await new Promise((resolve, reject) => {
+        http.get(origin + path, response => { response.resume(); resolve(response.statusCode); }).on('error', reject);
+      });
+      assert.equal(status, 404, path);
+    }
+    browser = await chromium.launch({headless:true,
+      ...(process.argv[3] ? {executablePath: process.argv[3]} : {})});
     const page = await browser.newPage();
     const output = page.waitForEvent('console', {timeout: 10000});
-    await page.goto('http://127.0.0.1:' + server.address().port + '/driver.js');
-    await page.evaluate(url => import(url), 'http://127.0.0.1:' + server.address().port + '/driver.js');
+    await page.goto(origin + '/driver.js');
+    await page.evaluate(url => import(url), origin + '/driver.js');
     console.log((await output).text());
-  } finally { await browser.close(); server.close(); }
+  } finally {
+    try { if (browser) await browser.close(); }
+    finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+  }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 "#).unwrap();
         let actual = super::success(Command::new("node").current_dir(root)
             .args(["browser.cjs", &project]).output().unwrap());
         assert_eq!(actual.trim(), expected, "Chromium emitted ESM");
+        let failure = Command::new("node").current_dir(root).args([
+            "-e",
+            r#"const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const result = spawnSync(process.execPath, ['browser.cjs', process.argv[1], process.argv[2]],
+  {encoding:'utf8', timeout:15000});
+assert.equal(result.error, undefined, String(result.error));
+assert.equal(result.status, 1, result.stderr);
+assert.match(result.stderr, /executable doesn't exist/);
+"#,
+            &project,
+            root.join("missing-chromium").to_str().unwrap(),
+        ]).output().unwrap();
+        super::success(failure);
     }
 }
 
