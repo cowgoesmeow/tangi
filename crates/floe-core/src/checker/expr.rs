@@ -1500,26 +1500,6 @@ impl Checker {
                     );
                 }
 
-                // Resolve generics
-                let generic_params = Self::collect_generic_params(&params, &return_type);
-                let return_type = if !generic_params.is_empty() {
-                    let substitutions = if !resolved_type_args.is_empty() {
-                        generic_params
-                            .into_iter()
-                            .zip(resolved_type_args.iter().cloned())
-                            .collect()
-                    } else {
-                        Self::infer_generic_params(&generic_params, &params, &arg_types)
-                    };
-                    if substitutions.is_empty() {
-                        return_type.as_ref().clone()
-                    } else {
-                        Self::substitute_generics(&return_type, &substitutions)
-                    }
-                } else {
-                    return_type.as_ref().clone()
-                };
-
                 let param_offset = piped_prefix;
                 let source_slots = if args.iter().any(|arg| matches!(arg, Arg::Named { .. })) {
                     self.argument_slots.get(&callee.id).map(|slots| {
@@ -1536,6 +1516,26 @@ impl Checker {
                 };
                 let param_at =
                     |i: usize| params.get(source_slots.as_ref().map_or(i, |slots| slots[i]));
+                // Resolve generics
+                let generic_params = Self::collect_generic_params(&params, &return_type);
+                let return_type = if !generic_params.is_empty() {
+                    let substitutions = if !resolved_type_args.is_empty() {
+                        generic_params
+                            .into_iter()
+                            .zip(resolved_type_args.iter().cloned())
+                            .collect()
+                    } else {
+                        Self::infer_generic_params(&generic_params, param_at, &arg_types)
+                    };
+                    if substitutions.is_empty() {
+                        return_type.as_ref().clone()
+                    } else {
+                        Self::substitute_generics(&return_type, &substitutions)
+                    }
+                } else {
+                    return_type.as_ref().clone()
+                };
+
                 if has_placeholder && piped_ty_was_none {
                     // Partial application: type-check non-placeholder args, return function
                     for (i, arg_ty) in arg_types.iter().enumerate() {
@@ -1620,19 +1620,38 @@ impl Checker {
                         }
                     }
 
-                    // Pass 2 for arrow args (deferred during pass 1 above):
-                    // now that `params` is resolved, set lambda_param_hints
-                    // from the expected callback type so destructured params
-                    // get the right field types and the body return-type
-                    // infers against the hinted shape.
-                    for (i, arg) in args.iter().enumerate() {
-                        let e = match arg {
-                            Arg::Positional(e) | Arg::Named { value: e, .. } => e,
-                        };
-                        if !matches!(e.kind, ExprKind::Arrow { .. }) {
-                            continue;
+                    // Prefer callbacks whose input types are known. Each result can
+                    // unlock another callback, regardless of source or parameter order.
+                    // If there is a cycle, check in source order for diagnostics.
+                    let mut callbacks = args.iter().enumerate().filter_map(|(i, arg)| {
+                        let (Arg::Positional(e) | Arg::Named { value: e, .. }) = arg;
+                        matches!(e.kind, ExprKind::Arrow { .. }).then_some((i + param_offset, e))
+                    });
+                    let first = callbacks.next();
+                    let mut pending = Vec::new();
+                    if let Some(second) = callbacks.next() {
+                        pending.extend(first);
+                        pending.push(second);
+                        pending.extend(callbacks);
+                    }
+                    let mut single = first.filter(|_| pending.is_empty());
+                    let mut last_slot = 0;
+                    while let Some((idx, e)) = single.take().or_else(|| {
+                        if pending.is_empty() {
+                            return None;
                         }
-                        let idx = i + param_offset;
+                        let ready = pending.iter().position(|(idx, _)| {
+                            !matches!(param_at(*idx), Some(Type::Function { params, .. })
+                                if params.iter().any(|ty| super::type_var::any_nested(ty, &Type::is_undetermined)))
+                        });
+                        Some(pending.remove(ready.unwrap_or(0)))
+                    }) {
+                        let slot = source_slots.as_ref().map_or(idx, |slots| slots[idx]);
+                        if slot < last_slot {
+                            // TS contextual inference runs left-to-right in emitted slot order.
+                            self.expr_types.resolution_mut().callback_hints.insert(e.id);
+                        }
+                        last_slot = last_slot.max(slot);
                         if let Some(param_ty) = param_at(idx)
                             && let Type::Function {
                                 params: fn_params, ..
@@ -3691,14 +3710,16 @@ impl Checker {
 
     /// Infer generic params by matching argument types against parameter types.
     /// e.g., param `S` with arg `string` → S = string
-    fn infer_generic_params(
+    fn infer_generic_params<'a>(
         generic_params: &[String],
-        param_types: &[Type],
+        param_at: impl Fn(usize) -> Option<&'a Type>,
         arg_types: &[Type],
     ) -> HashMap<String, Type> {
         let mut subs = HashMap::new();
-        for (param_ty, arg_ty) in param_types.iter().zip(arg_types.iter()) {
-            Self::unify_for_inference(param_ty, arg_ty, generic_params, &mut subs);
+        for (i, arg_ty) in arg_types.iter().enumerate() {
+            if let Some(param_ty) = param_at(i) {
+                Self::unify_for_inference(param_ty, arg_ty, generic_params, &mut subs);
+            }
         }
         subs
     }

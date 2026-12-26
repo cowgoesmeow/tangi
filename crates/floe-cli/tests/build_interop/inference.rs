@@ -1106,3 +1106,35 @@ export fn make(): Row { Row { text: loadPerson().text } }
         "published unknown as string"
     );
 }
+
+#[test]
+fn imported_callbacks_follow_parameter_dependencies_in_named_pipes() {
+    let dir = fixture(&[
+        ("compose.fl", r#"
+export fn compose<T, U, V>(value: T, first: (T) -> U, second: (U) -> V): V {
+    second(first(value))
+}
+export fn reversed<T, U, V>(value: T, second: (U) -> V, first: (T) -> U): V {
+    second(first(value))
+}
+"#),
+        ("main.fl", r#"
+import { compose, reversed } from "./compose"
+type Profile = { name: string }
+type User = { profile: Profile }
+export const direct = compose(second: (user) => user.profile.name, value: "Ada", first: (name) => User { profile: Profile { name } })
+export const piped = "Lin" |> compose(second: (user) => user.profile.name, first: (name) => User { profile: Profile { name } })
+export const reverse = "Sam" |> reversed(first: (name) => User { profile: Profile { name } }, second: (user) => user.profile.name)
+export const identity = (pair: (string, string)) => pair
+export const tuple = reversed("Ada", (pair) => pair[0], (name) => (name, name))
+"#),
+    ]);
+    compile(dir.path(), "compose.fl");
+    compile(dir.path(), "main.fl");
+    let result = run_checked(dir.path(), r#"
+import { direct, piped, reverse, tuple, identity } from './main';
+const names: string[] = [direct, piped, reverse, tuple, identity(["Id", "B"] as const)[0]];
+console.log(names.join(','));
+"#);
+    assert_eq!(result.trim(), "Ada,Lin,Sam,Ada,Id");
+}
