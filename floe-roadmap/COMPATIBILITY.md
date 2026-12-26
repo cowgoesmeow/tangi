@@ -25,6 +25,10 @@ Keep the previous binary pin, package lock, API snapshot and deployable output t
 
 ## Release evidence
 
+### 0.24 consumer rehearsal
+
+Wavelength’s email confirmation workflow uses Floe to reject unusable links, enforce the seven-day limit and sequence asynchronous updates. TypeScript retains schema validation, database transactions, date conversion and service calls. An absent request and a missing user produce different messages. A rejected operation propagates without running later writes. An already-confirmed but active request remains eligible at exactly seven days, matching the existing behavior.
+
 ### 0.23 candidate
 
 The three archives from `2357cf8cbea4` passed checksum verification, isolated mise install, upgrade from published 0.22 and rollback. All nine stages passed strict declaration checks and Node/Bun consumers. Linux x64 ran natively; Kiri ran ARM64 under QEMU and Windows x64 under Wine. Native Windows and ARM64 installation and public asset selection remain unverified.

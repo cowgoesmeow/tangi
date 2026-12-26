@@ -18,9 +18,8 @@ trap 'rm -rf -- "$work"' EXIT
   curl -fsSL "$base-linux-arm64-musl.tar.gz" -o arm.tar.gz
   curl -fsSL "$base-windows-x64.zip" -o win.zip
   sha256sum -c <<'SUMS'
-2044b4171deda46491aa37f38e380267e9269fdd801a4ce03b1e4a781b327db6  floe-linux-arm64.tar.gz
-94f0a9926694e5c6232015c96b158c625ed84c911a3c130b6a61ef4995734814  floe-linux-x64.tar.gz
-04cb66b27891bc0760ae72643f535c376cfb03e065780f67fa5fb8bef7ca23bc  floe-windows-x64.zip
+1e655f5f145789f076b2865b06b47a8f84db26ecc9449c9b864babf938a1957d  arm.tar.gz
+90b88ee8a472536d1c13b41060e951d966923f3cc11490c5a5fa49326aa62e00  win.zip
 SUMS
   tar -xzf arm.tar.gz mise/bin/mise
   unzip -q win.zip 'mise/bin/*.exe'
