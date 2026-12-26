@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { asset, editorVersion, packVsix, verifyVsix, verifyCurrentVsix } from "./pack-vsix";
-import { verifyReleaseAssets } from "./verify-release-assets";
+import { verifyInstallerPins, verifyReleaseAssets } from "./verify-release-assets";
 
 test("release version mapping preserves rebuild order and rejects collisions", () => {
   expect(editorVersion("0.27.0-privfloe.1")).toBe("0.27.1");
@@ -27,6 +27,14 @@ test("release allowlist fails closed for missing, stale, leaked and duplicate as
     execFileSync("zip", ["-Xq", join(dir, "floe-windows-x64.zip"), "floe.exe", "LICENSE", "THIRD-PARTY-NOTICES"], { cwd: source });
     sums();
     verifyReleaseAssets(dir);
+    const binarySha256 = createHash("sha256").update("fixture\n").digest("hex");
+    const pins = Object.fromEntries(["floe-linux-x64.tar.gz", "floe-linux-arm64.tar.gz", "floe-windows-x64.zip"].map(archive => [
+      archive, { archive, sha256: createHash("sha256").update(readFileSync(join(dir, archive))).digest("hex"), binarySha256 },
+    ]));
+    await verifyInstallerPins(dir, pins);
+    const windows = pins["floe-windows-x64.zip"];
+    await expect(verifyInstallerPins(dir, { win: { ...windows, sha256: binarySha256 } })).rejects.toThrow("Installer archive mismatch");
+    await expect(verifyInstallerPins(dir, { win: { ...windows, binarySha256: windows.sha256 } })).rejects.toThrow("Installer binary mismatch");
     await verifyCurrentVsix(join(dir, asset));
     const original = readFileSync(join(dir, "SHA256SUMS"), "utf8");
     writeFileSync(join(dir, "SHA256SUMS"), original + original.split("\n")[0] + "\n");

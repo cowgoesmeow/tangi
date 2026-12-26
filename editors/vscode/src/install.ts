@@ -9,7 +9,7 @@ import { Transform } from "node:stream";
 
 export const bundledVersion = "0.26.0-privfloe.1";
 
-const releases: Record<string, { archive: string; sha256: string; binarySha256: string }> = {
+export const releases: Record<string, { archive: string; sha256: string; binarySha256: string }> = {
   "linux-x64": {
     archive: "floe-linux-x64.tar.gz",
     sha256: "93b8d39da3db3465e37dc2a50900045c5c520aad1a7c8c4198ce31ec02fdd7ef",
