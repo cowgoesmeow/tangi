@@ -138,7 +138,7 @@ fn framework(
         Layout::Independent => "Run bun run dev in the app.",
     };
     if dry_run {
-        println!("Integrate the Floe Vite plugin, strict TypeScript and src/FloeCounter.fl.");
+        println!("Integrate the Floe Vite plugin, strict TypeScript, src/review.fl and src/FloeReview.tsx.");
         if layout == Layout::Independent {
             println!("Install dependencies with bun install.");
         }
@@ -315,6 +315,15 @@ fn integrate(plan: &mut Plan<'_>, template: Framework, fresh: Option<Layout>) ->
         !root.join("floe").exists() || root.join("floe").is_dir(),
         "expected floe/ directory"
     );
+    // Vite and TypeScript resolve extensionless imports in different orders.
+    for suffix in ["", ".mjs", ".js", ".mts", ".ts", ".jsx", ".json"] {
+        let sibling = root.join(format!("src/FloeReview{suffix}"));
+        ensure!(
+            !sibling.is_file() && !sibling.is_symlink(),
+            "conflicting module: {}",
+            sibling.display()
+        );
+    }
     plan.edit("package.json", |s| package(s, fresh))?;
     plan.edit("vite.config.ts", |s| bundler::integrate(s, tanstack))?;
     plan.edit(config, typescript::integrate)?;

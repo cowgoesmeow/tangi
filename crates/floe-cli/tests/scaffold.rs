@@ -374,6 +374,12 @@ fn plan_checks_conflicts_before_writing_and_reruns_are_clean() {
         run(root, &["add", template], false);
         assert_eq!(read("src/review.fl"), "user data");
         fs::remove_file(root.join("src/review.fl")).unwrap();
+        for sibling in ["src/FloeReview.ts", "src/FloeReview.js"] {
+            write(sibling, "export const existing = 1");
+            run(root, &["add", template], false);
+            assert_eq!(read(sibling), "export const existing = 1");
+            fs::remove_file(root.join(sibling)).unwrap();
+        }
         run(root, &["add", template, "--dry-run"], true);
         assert_eq!(read("package.json"), PACKAGE);
         assert!(!root.join("src/review.fl").exists());

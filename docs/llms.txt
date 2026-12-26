@@ -1389,7 +1389,7 @@ bun floe/bun-build.ts src/index.fl   # or bun floe/esbuild-build.ts src/index.fl
 # bun run vite build | bun run tsdown | bun run bunup. tsdown uses Rolldown; Bunup uses Bun.
 # Publish: bundle the JS from floe build src --emit js, ship matching .d.ts; do not compile twice.
 # React apps: bun run floe:fmt / floe:check / floe:build / dev / build
-# TSX imports { FloeCounter } from "./FloeCounter.fl"; rootDirs: ["./src", "./.floe/src"]
+# TSX imports { transition } from "./review.fl"; rootDirs: ["./src", "./.floe/src"]
 floe lsp                     # editor server: linked imports, TS definitions/docs/signatures, UTF-16 ranges
 ```
 

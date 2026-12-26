@@ -667,7 +667,7 @@ cd my-app
 bun run floe:fmt
 bun run floe:check
 bun run floe:build
-bun run dev      # click Floe count, then edit src/FloeCounter.fl
+bun run dev      # submit a review, then edit src/review.fl
 bun run build    # production build; also generates Start's route tree
 ```
 
