@@ -147,6 +147,9 @@ export fn direct(xs: Array<number>, test: (number) -> boolean) { Array.count(xs,
 export fn piped(xs: Array<number>, test: (number) -> boolean) { xs |> Array.count(test) }
 typealias Predicate = (number) -> boolean
 export fn ordered(xs: () -> Array<number>, test: () -> Predicate) { xs() |> Array.count(test()) }
+export const countBoth = Array.count(_, _)
+export const countAll = Array.count(_, () => true)
+export fn countMatching(test: (number) -> boolean) { Array.count(_, test) }
 export fn forResults(xs: Array<Result<number, string>>) { Array.count(xs, _) }
 export fn forPairs(xs: Array<(number, string)>) { Array.count(xs, _) }
 export const countWith = Array.count([1, 2, 3], _)
@@ -155,6 +158,10 @@ export const positive = [-1, 0, 3] |> Array.count((value) => value > 0)
         r#"
 const oddCount: number = countWith(n => n % 2 !== 0);
 equal(oddCount, 2);
+equal(countAll([0, 1, 2]), 3);
+equal(countBoth([1, 0], n => n > 0), 1);
+equal(countBoth(["", "yes"], s => s.length > 0), 1);
+equal(countMatching(n => n > 1)([0, 1, 2]), 1);
 equal(forResults([{ok: true, value: 1}, {ok: false, error: "bad"}])(item => item.ok), 1);
 equal(forPairs([[2, "ok"], [0, "skip"]])(pair => pair[0] > 0 && pair[1] === "ok"), 1);
 const result: number = positive;
