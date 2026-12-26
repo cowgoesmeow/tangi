@@ -138,7 +138,9 @@ fn framework(
         Layout::Independent => "Run bun run dev in the app.",
     };
     if dry_run {
-        println!("Integrate the Floe Vite plugin, strict TypeScript, src/review.fl and src/FloeReview.tsx.");
+        println!(
+            "Integrate the Floe Vite plugin, strict TypeScript, src/review.fl and src/FloeReview.tsx."
+        );
         if layout == Layout::Independent {
             println!("Install dependencies with bun install.");
         }
@@ -181,6 +183,10 @@ fn framework(
 
 fn package(source: &str, fresh: Option<Layout>) -> Result<String> {
     let mut pkg: Value = serde_json::from_str(source).context("invalid package.json")?;
+    ensure!(
+        pkg.pointer("/floe/emit").is_none_or(|emit| emit == "ts"),
+        "React and TanStack require TypeScript output for .fl imports"
+    );
     for key in ["react", "react-dom"] {
         let version = pkg["dependencies"][key]
             .as_str()

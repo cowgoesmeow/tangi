@@ -192,17 +192,37 @@ fn conflicting_imports_abort_the_entire_plan() {
     let root = tmp.path();
     let manifest = root.join("package.json");
     for conflict in [
-        r##"{"imports":{"#floe/*":"./other/*"}}"##,
-        r##"{"imports":{"#floe/ice":"./mine.js"}}"##,
-        r##"{"imports":{"#*":"./mine/*"}}"##,
-        r#"{"floe":{"emit":"ts"}}"#,
-        r#"{"floe":"./src/index.fl"}"#,
+        r##"{"type":"module","imports":{"#floe/*":"./other/*"}}"##,
+        r##"{"type":"module","imports":{"#floe/ice":"./mine.js"}}"##,
+        r##"{"type":"module","imports":{"#*":"./mine/*"}}"##,
+        r#"{"type":"module","floe":{"emit":"ts"}}"#,
+        r#"{"type":"module","floe":"./src/index.fl"}"#,
+        "{}",
         r#"{"type":"commonjs"}"#,
     ] {
         fs::write(&manifest, conflict).unwrap();
         run(root, &["add", "bun", "imports"], false);
         assert_eq!(fs::read_to_string(&manifest).unwrap(), conflict);
         assert!(!root.join("floe").exists());
+    }
+}
+
+#[test]
+fn imports_preflight_checks_the_proposed_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = root.join("package.json");
+    let original = r#"{"type":"module"}"#;
+    fs::write(&manifest, original).unwrap();
+    fs::create_dir(root.join("dist")).unwrap();
+    fs::write(root.join("dist/package.json"), "{}").unwrap();
+    run(root, &["add", "imports"], false);
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), original);
+    #[cfg(unix)]
+    {
+        fs::rename(root.join("dist"), root.join("moved")).unwrap();
+        std::os::unix::fs::symlink("moved", root.join("dist")).unwrap();
+        run(root, &["add", "imports", "--dry-run"], false);
     }
 }
 
@@ -451,6 +471,8 @@ fn plan_checks_conflicts_before_writing_and_reruns_are_clean() {
         assert_eq!(read("vite.config.ts"), config);
         assert_eq!(read(entry), body);
         assert!(!root.join("floe").exists());
+        run(root, &["add", template, "imports"], false);
+        assert!(!root.join("src/FloeReview.tsx").exists());
         let args = ["add", template, "oxfmt", "oxlint"];
         run(root, &args, true);
         let second = run(root, &args, true);

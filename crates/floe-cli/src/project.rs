@@ -178,7 +178,7 @@ impl Project {
     }
 }
 
-fn check_boundary(root: &Path, path: &Path, kind: &str) -> Result<()> {
+pub(super) fn check_boundary(root: &Path, path: &Path, kind: &str) -> Result<()> {
     for dir in path.ancestors().take_while(|dir| *dir != root) {
         ensure!(
             !dir.is_symlink() && !dir.join("package.json").is_file(),
