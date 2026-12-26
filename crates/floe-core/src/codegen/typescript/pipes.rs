@@ -76,6 +76,13 @@ impl TypeScriptGenerator<'_> {
             Type::Named(name) if self.ctx.type_defs.contains_key(name) => {
                 Some(intrinsic_parameter(ty))
             }
+            Type::Applied { name, args } if self.ctx.type_defs.contains_key(name) => {
+                let params = args
+                    .iter()
+                    .map(|arg| self.callback_input(arg))
+                    .collect::<Option<Vec<_>>>()?;
+                Some(format!("{}<{}>", crate::record_resolution::display_name(name), params.join(", ")))
+            }
             Type::String | Type::Number | Type::Bool => Some(intrinsic_parameter(ty)),
             Type::Union { .. } if ty.is_option() => Some(format!(
                 "({}) | null | undefined",

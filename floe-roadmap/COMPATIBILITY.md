@@ -17,13 +17,60 @@ Before accepting a change, build the same consumer with both compilers. A source
 
 The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 0.12 library through its package exports. Run `node scripts/verify-contracts.mjs /absolute/candidate/floe /absolute/previous/floe` on Linux. It keeps the same project and caches through install, upgrade and rollback, checks the public API in both directions and compiles the strict client each time. Each stage changes and restores an implementation without changing the source length or public API, checks successful and failed timing reports, compares every published file after a broken edit, runs the client with Bun, repairs the source and reruns it with Node. The single-binary form checks one stage during `bun run verify`. CLI helper tests also cover opt-out, collisions and variant exhaustiveness.
 
+## 0.25 support matrix
+
+| Project | Supported path | Boundary |
+|---|---|---|
+| ESM app on Node or Bun | Standalone starter or `floe add imports` in a module package, then `floe build` | Ship the manifest and JS tree together. No CommonJS output or runtime compiler. |
+| Mixed Floe and TypeScript workspace | Local `#floe/*` imports inside each package, public exports across packages, strict NodeNext callers | Check linked sources during development; build producers and install packed artifacts for deployment. |
+| React 19 and TanStack | Vite adapters and source imports with TS declarations | Framework owns JSX, routing and refresh; don't switch the starter to JS aliases. |
+| Compiler distribution | Pinned mise archives for Linux x64 and ARM64 glibc, Windows x64 | ARM64 and Windows guest checks are not native host validation. No current macOS archive. |
+
 ## Upgrade and rollback
+
+From 0.24, keep existing build scripts until the new compiler and real callers pass. Package aliases are opt-in for existing projects. Preview the [package changes](../docs/site/src/content/docs/docs/reference/configuration.md#package-imports-and-deployment) from the member directory. If rolling back, restore its manifest and scripts with the pin: 0.24 has no `add imports` command. A rollback drill should exercise the restored artifact before any rebuild.
 
 For the 0.22 syntax change, preview with `floe check src --fix --dry-run`, then apply `floe check src --fix` on a clean branch. Review local bindings for intentional reassignment. Roll back the source changes with the compiler pin: 0.21 cannot parse `fn` or `=>` closures.
 
 Keep the previous binary pin, package lock, API snapshot and deployable output together. Before changing the pin, run `floe api snapshot --output public-api.json` for each public package. Check the same sources with the candidate, rebuild into a fresh output directory and run `floe api check public-api.json`. Typecheck actual callers and exercise runtime behavior separately: declarations cannot tell whether a key was omitted or whether a function ran twice. If a contract fails, restore the previous application and toolchain together. Do not mix generated trees or reuse caches from another compiler version.
 
 ## Release evidence
+
+### 0.25 candidate
+
+The three archives passed install → upgrade from 0.24 → rollback, including declarations and Node/Bun consumers. Linux x64 ran natively; Kiri ran Linux ARM64 under QEMU and Windows x64 under Wine. These are guest checks, not native ARM or Windows signoff. React and TanStack refresh and recovery ran in Chromium. A packed mixed-language workspace exercised public exports and strict callers outside the source tree.
+
+A 0.24 starter built with its original package script, then used `floe add imports` and the candidate's default build. A type error preserved the previous output. Node and Bun ran the previous, upgraded and restored deployments with an empty PATH and no source tree. Restoring the old manifest and build options reproduced the previous deployable files. A separate forced termination during publication recovered after a conflicting handwritten edit was moved aside. Concurrent Windows builds, a rejected edit and a subsequent clean build passed under Wine.
+
+### 0.25 consumer rehearsal
+
+In the existing `wavelength-floe` workspace, search activity recording now uses
+`packages/core/src/floe/search-activity.fl` for the activity model, volunteer-role
+acceptance, business-profile classification, action selection, location/context
+projection and history-before-action sequencing. This is separate from the
+confirmation and PIPL migrations. Nest injection, authentication, query decoding,
+filter permissions, search execution, transactions and service calls remain
+TypeScript. A small TypeScript primitive adapts native decimal `parseInt` into an
+optional number; Floe decides whether that result enables volunteer activity.
+The existing non-user-initiated path still skips activity without another await.
+
+Published `0.24.0-privfloe.1` generated and built the core package without changing
+the toolchain pin. The previous TypeScript policy and the Floe policy agreed on
+448 role/business/location combinations, including absent/null values, empty
+strings, zero, signed and whitespace-prefixed roles, numeric prefixes, invalid
+roles and false-like business flags. Six additional total/query cases preserve
+verbatim text and JavaScript numeric string conversion. Six core tests passed
+(463 assertions), including deferred filter reads, identical history rejection,
+action failure and a fire-and-forget action callback. Five tests exercised the
+actual `SearchWorkflows.getResult` consumer (12 assertions): success, non-user
+searches, search failure, history failure and missing authentication. Both core
+and backend typechecks passed, as did warning-free type-aware lint on the changed
+files. Node consumed the emitted public domain exports and independently passed
+all 448 combinations, deferred-history ordering and rejection identity.
+
+Rebuilding with the candidate archive passed the same six core and five workflow tests, the broader 87-test consumer suite and three additional workflow checks. Restoring the pinned compiler reproduced the original generated output. The pin stayed on 0.24. This was a local rehearsal with isolated search and transaction boundaries, not a production rollout or a test of exact Promise scheduling.
+
+Known limits: [unannotated parameters](https://github.com/cowgoesmeow/privfloe/issues/361) and [generic tagged unions in foreign-call probes](https://github.com/cowgoesmeow/privfloe/issues/367) can still fail checking. Both also reproduce on 0.24.
 
 ### 0.24 candidate
 

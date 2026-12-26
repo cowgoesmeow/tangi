@@ -39,16 +39,27 @@ impl Checker {
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::cognitive_complexity)]
     pub(super) fn check_pattern(&mut self, pattern: &Pattern, subject_ty: &Type) {
+        if matches!(pattern.kind, PatternKind::Variant { .. } | PatternKind::Record { .. })
+            && let Type::Applied { name, .. } | Type::Named(name) = subject_ty
+            && !self.local_type_names.contains(name)
+            && self.env.lookup_type(name).is_some_and(|info| info.opaque)
+        {
+            self.emit_error(
+                format!("cannot destructure opaque type `{subject_ty}` outside its defining module"),
+                pattern.span,
+                ErrorCode::TypeMismatch,
+                "opaque representation is private",
+            );
+            return;
+        }
         // Resolve Named types to their actual definitions via the type namespace for
         // structural checking (variant matching, field access, etc.). Keep the original
         // Named type for bindings so hover shows the declared type name, not expanded fields.
         // Keep Named if the resolved type is Unknown (foreign npm types with no definition).
         let resolved_ty;
         let binding_ty = subject_ty; // original type, used for env binding
-        let subject_ty = if let Type::Named(_) = subject_ty {
-            let concrete = self
-                .env
-                .resolve_to_concrete(subject_ty, &expr::simple_resolve_type_expr);
+        let subject_ty = if matches!(subject_ty, Type::Named(_) | Type::Applied { .. }) {
+            let concrete = self.resolve_type_to_concrete(subject_ty);
             if matches!(concrete, Type::Unknown) {
                 subject_ty
             } else {

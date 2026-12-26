@@ -37,6 +37,190 @@ fn emit_typed(input: &str) -> String {
     output.code.trim().to_string()
 }
 
+#[test]
+fn captured_match_preserves_effects_reentrancy_and_errors() {
+    let output = emit_typed(
+        r#"
+fn choose(source: () -> number): number {
+    match source() { 0 -> 10, 1 -> 20, _ -> 30 }
+}
+fn conditional(enabled: boolean, source: () -> number): number {
+    if enabled { match source() { 0 -> 10, _ -> 30 } } else { 40 }
+}
+fn twice(left: () -> number, right: () -> number): number {
+    choose(left) + choose(right)
+}
+type Defaults = { value: number = match 1 + 1 { 2 -> 7, _ -> 0 } }
+fn defaults(): number {
+    const first = Defaults {}
+    const second = Defaults {}
+    first.value + second.value
+}
+"#,
+    );
+    let script = format!(
+        r#"
+{output}
+const assert = require("node:assert/strict");
+const log = [];
+assert.equal(twice(() => {{ log.push("left"); return 0; }},
+                   () => {{ log.push("right"); return 1; }}), 30);
+assert.deepEqual(log, ["left", "right"]);
+assert.equal(conditional(false, () => {{ throw new Error("unselected"); }}), 40);
+assert.equal(choose(() => choose(() => 0) === 10 ? 1 : 0), 20);
+const failure = new Error("identity");
+assert.throws(() => choose(() => {{ throw failure; }}), error => error === failure);
+assert.equal(choose(() => 0), 10);
+assert.equal(defaults(), 14);
+"#,
+    );
+    let result = std::process::Command::new("bun")
+        .args(["--eval", &script])
+        .output()
+        .expect("Bun must be available for generated TypeScript regression");
+    assert!(
+        result.status.success(),
+        "{}\n{output}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn captured_match_names_are_hygienic_in_strict_typescript() {
+    let dir = tempfile::tempdir().unwrap();
+    let modules = [
+        (
+            "bindings.ts",
+            r#"
+const $projection0 = 7
+export fn moduleValue(source: () -> number): number {
+    match source() { 0 -> $projection0, _ -> 8 }
+}
+export fn parameter($projection1: number, source: () -> number): number {
+    match source() { 0 -> $projection1, _ -> 8 }
+}
+export fn local(source: () -> number): number {
+    const $projection2 = 9
+    const ($projection3, $projection4) = (10, 11)
+    match source() { 0 -> $projection2 + $projection3 + $projection4, _ -> 8 }
+}
+export fn arrow(source: () -> number): number {
+    const read = ($projection5: number) => match source() { 0 -> $projection5, _ -> 8 }
+    read(12)
+}
+"#,
+        ),
+        (
+            "unused-parameter.ts",
+            r#"
+export fn unusedParameter($projection0: number, source: () -> number): number {
+    match source() { 0 -> 7, _ -> 8 }
+}
+"#,
+        ),
+        (
+            "unused-local.ts",
+            r#"
+export fn unusedLocal(source: () -> number): number {
+    const $projection0 = 7
+    match source() { 0 -> 7, _ -> 8 }
+}
+"#,
+        ),
+        (
+            "other-temporaries.ts",
+            r#"
+const $match2 = 19
+export fn other(source: () -> number): number {
+    match source() { 0 -> $match2, _ -> 8 }
+}
+"#,
+        ),
+        (
+            "imported.ts",
+            r#"
+import trusted { $projection0 } from "./dependency"
+export fn imported(source: () -> number): number {
+    match source() { 0 -> $projection0, _ -> 8 }
+}
+"#,
+        ),
+        (
+            "default.ts",
+            r#"
+import $projection0 from "./dependency"
+export default $projection0
+const chosen = match 1 + 1 { 2 -> 7, _ -> 0 }
+"#,
+        ),
+        ("left.ts", "const left = match 1 + 1 { 2 -> 7, _ -> 0 }"),
+        ("right.ts", "const right = match 1 + 1 { 2 -> 9, _ -> 0 }"),
+    ];
+    for (name, source) in modules {
+        std::fs::write(dir.path().join(name), emit_typed(source)).unwrap();
+    }
+    std::fs::write(
+        dir.path().join("dependency.ts"),
+        "export const $projection0 = 13; export default 23;",
+    )
+    .unwrap();
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let checked = std::process::Command::new("node")
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--noEmit",
+            "--skipLibCheck",
+            "--target",
+            "es2022",
+            "--module",
+            "esnext",
+            "--moduleResolution",
+            "bundler",
+        ])
+        .args(modules.map(|(name, _)| dir.path().join(name)))
+        .current_dir(dir.path())
+        .output()
+        .expect("Node and the checkout TypeScript dependency must be available");
+    assert!(
+        checked.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let runner = format!(
+        r#"
+import assert from "node:assert/strict";
+import {{ moduleValue, parameter, local, arrow }} from {:?};
+import {{ other }} from {:?};
+import {{ imported }} from {:?};
+import value from {:?};
+assert.equal(value, 23);
+const source = () => 0;
+assert.equal(moduleValue(source), 7);
+assert.equal(parameter(17, source), 17);
+assert.equal(local(source), 30);
+assert.equal(arrow(source), 12);
+assert.equal(other(source), 19);
+assert.equal(imported(source), 13);
+"#,
+        dir.path().join("bindings.ts"),
+        dir.path().join("other-temporaries.ts"),
+        dir.path().join("imported.ts"),
+        dir.path().join("default.ts"),
+    );
+    let execution = std::process::Command::new("bun")
+        .args(["--eval", &runner])
+        .output()
+        .expect("Bun must be available for generated TypeScript regression");
+    assert!(
+        execution.status.success(),
+        "{}",
+        String::from_utf8_lossy(&execution.stderr)
+    );
+}
+
 // ── Basic Expressions ────────────────────────────────────────
 
 #[test]
@@ -531,14 +715,14 @@ fn pipe_into_match_with_guard() {
 
 #[test]
 fn ok_constructor() {
-    assert_eq!(emit("Ok(42)"), "{ ok: true as const, value: 42 };");
+    assert_eq!(emit("Ok(42)"), "({ ok: true as const, value: 42 });");
 }
 
 #[test]
 fn err_constructor() {
     assert_eq!(
         emit(r#"Err("not found")"#),
-        r#"{ ok: false as const, error: "not found" };"#
+        r#"({ ok: false as const, error: "not found" });"#
     );
 }
 
@@ -560,7 +744,7 @@ fn none_literal() {
 fn constructor_named() {
     assert_eq!(
         emit(r#"User(name: "Ryan", email: e)"#),
-        r#"{ name: "Ryan", email: e };"#
+        r#"({ name: "Ryan", email: e });"#
     );
 }
 
@@ -568,7 +752,7 @@ fn constructor_named() {
 fn constructor_with_spread() {
     assert_eq!(
         emit(r#"User(name: "New", ..user)"#),
-        r#"{ ...user, name: "New" };"#
+        r#"({ ...user, name: "New" });"#
     );
 }
 
@@ -1171,9 +1355,15 @@ fn await_before_member_access_is_parenthesized() {
 #[test]
 fn match_evaluates_the_comparison_before_testing_patterns() {
     let result = emit("const _x = match 5 > 0 { true -> \"yes\", false -> \"no\" }");
+    let script = format!("{result}\nif (_x !== 'yes') throw new Error('comparison precedence');");
+    let execution = std::process::Command::new("bun")
+        .args(["--eval", &script])
+        .output()
+        .expect("Bun must be available for generated TypeScript regression");
     assert!(
-        result.contains("= 5 > 0;") && result.contains(" === true"),
-        "match must compare the boolean result, got: {result}"
+        execution.status.success(),
+        "{}",
+        String::from_utf8_lossy(&execution.stderr)
     );
 }
 
@@ -3684,21 +3874,40 @@ fn untrusted_call_keeps_awaiting_arguments_outside_the_boundary() {
         r#"
 import { someFn } from "untrusted-pkg"
 
-async fn g(): number { 1 }
-
-export async fn wrap(): Result<number, Error> {
-    someFn(g() |> Promise.await)
+export async fn wrap(input: Promise<number>): Result<number, Error> {
+    someFn(input |> Promise.await)
 }
 "#,
     );
-    assert!(
-        result.contains("})(someFn))((await g()))"),
-        "the argument must await in the caller, outside the catch, got: {result}"
-    );
-    assert!(
-        !result.contains("return async"),
-        "a synchronous target must not acquire a promise boundary, got: {result}"
-    );
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("node_modules/untrusted-pkg");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("package.json"),
+        r#"{"type":"module","exports":"./index.ts"}"#).unwrap();
+    std::fs::write(package.join("index.ts"), r#"
+export let calls = 0;
+export function someFn(value: number): number {
+    calls += 1;
+    if (typeof value !== 'number') throw Error('argument was not awaited');
+    if (value < 0) throw Error('target failure');
+    return value + 1;
+}
+"#).unwrap();
+    std::fs::write(dir.path().join("generated.ts"), result).unwrap();
+    std::fs::write(dir.path().join("driver.ts"), r#"
+import assert from 'node:assert/strict';
+import { wrap } from './generated.ts';
+import { calls } from 'untrusted-pkg';
+assert.deepEqual(await wrap(Promise.resolve(1)), { ok: true, value: 2 });
+const failed = await wrap(Promise.resolve(-1));
+assert.equal(failed.ok, false);
+assert.equal(failed.error.message, 'target failure');
+const reason = Error('input failure');
+await assert.rejects(wrap(Promise.reject(reason)), error => error === reason);
+assert.equal(calls, 2);
+"#).unwrap();
+    let run = std::process::Command::new("bun").arg(dir.path().join("driver.ts")).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
 }
 
 // ── Codegen reports what it cannot emit (#1493) ────────────────

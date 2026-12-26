@@ -180,9 +180,10 @@ impl Checker {
             (Type::String, Type::StringLiteral(_)) | (Type::StringLiteral(_), Type::String) => {
                 Type::String
             }
-            (Type::StringLiteral(a), Type::StringLiteral(b)) if a != b => {
-                Type::TsUnion(vec![Type::StringLiteral(a.clone()), Type::StringLiteral(b.clone())])
-            }
+            (Type::StringLiteral(a), Type::StringLiteral(b)) if a != b => Type::TsUnion(vec![
+                Type::StringLiteral(a.clone()),
+                Type::StringLiteral(b.clone()),
+            ]),
             (Type::Foreign { name: a_name, .. }, Type::Foreign { name: b_name, .. })
                 if a_name != b_name && same_foreign_base(a_name, b_name) =>
             {
@@ -550,11 +551,17 @@ impl Checker {
                     _ => true,
                 }
             }
+            Type::Applied { name, args } => {
+                matches!(actual, Type::Applied { name: other, args: actual }
+                    if name == other && args.len() == actual.len()
+                    && args.iter().zip(actual.iter()).all(|(expected, actual)|
+                        self.types_compatible_inner(expected, actual, false)))
+            }
             Type::Union {
                 name: exp_name,
                 variants: expected_variants,
             } => match actual {
-                Type::Union { name, variants } if !unknown_is_absence => {
+                Type::Union { name, variants } => {
                     name == exp_name
                         && expected_variants.len() == variants.len()
                         && expected_variants.iter().all(|(name, fields)| {
@@ -569,7 +576,7 @@ impl Checker {
                                 })
                         })
                 }
-                Type::Named(n) | Type::Union { name: n, .. } => n == exp_name,
+                Type::Named(n) => n == exp_name,
                 _ => false,
             },
 

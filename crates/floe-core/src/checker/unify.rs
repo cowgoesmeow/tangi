@@ -129,7 +129,14 @@ pub fn unify(a: &Type, b: &Type) -> Result<(), UnifyError> {
 
         (Type::StringLiteral(x), Type::StringLiteral(y)) if x == y => Ok(()),
 
-        (Type::Named(x), Type::Named(y)) if x == y => Ok(()),
+        (Type::Named(x) | Type::Union { name: x, .. }, Type::Named(y))
+        | (Type::Named(x), Type::Union { name: y, .. }) if x == y => Ok(()),
+        (Type::Applied { name: x, args: xs }, Type::Applied { name: y, args: ys })
+            if x == y && xs.len() == ys.len() =>
+        {
+            for (x, y) in xs.iter().zip(ys.iter()) { unify(x, y)?; }
+            Ok(())
+        }
 
         (Type::Promise(x), Type::Promise(y))
         | (Type::Array(x), Type::Array(y))
@@ -269,7 +276,7 @@ fn occurs_in(var: &super::type_var::TypeVarRef, ty: &Type) -> bool {
         Type::Map { key, value } | Type::RecordMap { key, value } => {
             occurs_in(var, key) || occurs_in(var, value)
         }
-        Type::Foreign { args, .. } => args.iter().any(|arg| occurs_in(var, arg)),
+        Type::Applied { args, .. } | Type::Foreign { args, .. } => args.iter().any(|arg| occurs_in(var, arg)),
         Type::Tuple(items) => items.iter().any(|t| occurs_in(var, t)),
         Type::Record(fields) => fields.iter().any(|(_, t)| occurs_in(var, t)),
         Type::Union { variants, .. } => variants

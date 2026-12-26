@@ -146,6 +146,12 @@ impl TypeEnv {
         resolve_type_fn: &dyn Fn(&crate::parser::ast::TypeExpr) -> Type,
     ) -> Type {
         match ty {
+            Type::Applied { name, args } => {
+                let Some(info) = self.lookup_type(name) else { return ty.clone() };
+                self.resolve_type_def(name, info, &|expression| {
+                    super::type_var::substitute_params(&resolve_type_fn(expression), &info.type_params, args)
+                })
+            }
             Type::Named(name) | Type::Foreign { name, .. } => {
                 if let Some(info) = self.lookup_type(name) {
                     self.resolve_type_def(name, info, resolve_type_fn)

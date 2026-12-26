@@ -76,6 +76,12 @@ pub enum Type {
     Undefined,
     /// A named/user-defined type (locally defined in Floe)
     Named(String),
+    /// A nominal generic application. Keeping arguments on references makes
+    /// recursive ADT edges finite without erasing their specialization.
+    Applied {
+        name: String,
+        args: Arc<[Type]>,
+    },
     /// A foreign type from npm imports — structure unknown to Floe,
     /// but TypeScript validated it at the source. `untrusted` is set for
     /// imports from non-trusted packages: codegen wraps their calls in
@@ -430,6 +436,8 @@ impl PartialEq for Type {
             (Type::Named(a), Type::Named(b))
             | (Type::Foreign { name: a, .. }, Type::Foreign { name: b, .. })
             | (Type::StringLiteral(a), Type::StringLiteral(b)) => a == b,
+            (Type::Applied { name: a, args: xs }, Type::Applied { name: b, args: ys }) =>
+                a == b && xs == ys,
             (Type::Promise(a), Type::Promise(b))
             | (Type::Settable(a), Type::Settable(b))
             | (Type::Array(a), Type::Array(b))

@@ -34,7 +34,7 @@ impl<'a> TypeScriptGenerator<'a> {
         pretty::str(out)
     }
 
-    pub(super) fn emit_match(&mut self, subject: &TypedExpr, arms: &[TypedMatchArm]) -> Document {
+    pub(super) fn emit_match(&mut self, subject: &TypedExpr, arms: &[TypedMatchArm], jsx_root: bool) -> Document {
         // Projection lowering creates one synthetic irrefutable binding. Keep
         // its value and all stage arguments in the enclosing await context:
         // an async IIFE would assimilate a promise returned by the stage.
@@ -44,39 +44,59 @@ impl<'a> TypeScriptGenerator<'a> {
             && let PatternKind::Binding(name) = &arm.pattern.kind
         {
             let subject = self.emit_expr(subject);
-            let emitted_name = format!("$projection{}", self.next_projection_binding);
-            self.next_projection_binding += 1;
-            self.projection_bindings.push(emitted_name.clone());
-            // Defaults can clone a lowered projection. Give each emitted
-            // occurrence its own binding while preserving lexical shadowing.
-            let previous = self
-                .projection_aliases
-                .insert(name.clone(), emitted_name.clone());
-            let body = self.emit_expr(&arm.body);
-            if let Some(previous) = previous {
-                self.projection_aliases.insert(name.clone(), previous);
-            } else {
-                self.projection_aliases.remove(name);
-            }
-            return pretty::concat([
-                pretty::str(format!("({emitted_name} = ")),
-                subject,
-                pretty::str(", "),
-                body,
-                pretty::str(")"),
-            ]);
+            let body = self.emit_expression_capture(name, subject, |this| this.emit_expr(&arm.body));
+            return Self::capture_at(body, jsx_root);
         }
         let plan = self.ctx.lowering.matches.plan(subject.id);
         let lowered_subject = plan.and_then(|plan| plan.subject.as_ref());
         let scoped_arms = plan.is_some_and(|plan| plan.scoped_arms);
-        let reference = lowered_subject.unwrap_or(subject);
+        let hygienic_reference = lowered_subject.and_then(|reference| {
+            let ExprKind::Identifier(name) = &reference.kind else {
+                return None;
+            };
+            self.reserved_capture_names.contains(name).then(|| {
+                TypedExpr::synthetic_with_type(
+                    ExprKind::Identifier(self.fresh_capture_name()),
+                    reference.ty.clone(),
+                    reference.span,
+                )
+            })
+        });
+        let reference = hygienic_reference
+            .as_ref()
+            .or(lowered_subject)
+            .unwrap_or(subject);
         if scoped_arms {
             return self.emit_scoped_match(subject, reference, arms, lowered_subject.is_some());
         }
-        let body = self.emit_match_arms(reference, arms, 0);
         if lowered_subject.is_none() {
-            return body;
+            return self.emit_match_arms(reference, arms, 0);
         }
+        // A synchronous capture needs no closure. Reuse projection scopes, but
+        // allocate a fresh name per emission: record defaults can clone a match.
+        // Async matches retain their suspension and assimilation behavior.
+        if !expr_contains_await(subject) && !arms_contain_await(arms) {
+            let value = self.emit_expr(subject);
+            let name = self.fresh_capture_name();
+            self.projection_bindings.push(name.clone());
+            // Use a distinct synthetic reference, not a string alias: a user
+            // identifier such as `$match2` in an arm is not the captured subject.
+            let reference = TypedExpr::synthetic_with_type(
+                ExprKind::Identifier(name.clone()),
+                reference.ty.clone(),
+                reference.span,
+            );
+            let body = self.emit_match_arms(&reference, arms, 0);
+            let capture = pretty::concat([
+                pretty::str(format!("({name} = ")),
+                value,
+                pretty::str(", "),
+                body,
+                pretty::str(")"),
+            ]);
+            return Self::capture_at(capture, jsx_root);
+        }
+        let body = self.emit_match_arms(reference, arms, 0);
         let name = self.emit_expr_string(reference);
         let value = self.emit_expr_string(subject);
         let body = Self::doc_to_string(&body);
@@ -88,6 +108,42 @@ impl<'a> TypeScriptGenerator<'a> {
         pretty::str(format!(
             "{prefix} const {name} = {value}; return {body}; }})()"
         ))
+    }
+
+    // TS18007 rejects a comma expression directly inside JSX, even in
+    // parentheses. Wrap only that sequence, never a containing expression.
+    fn capture_at(body: Document, jsx_root: bool) -> Document {
+        if jsx_root {
+            pretty::concat([body, pretty::str(" satisfies unknown")])
+        } else {
+            body
+        }
+    }
+
+    fn emit_expression_capture(
+        &mut self,
+        name: &str,
+        value: Document,
+        emit: impl FnOnce(&mut Self) -> Document,
+    ) -> Document {
+        let emitted_name = self.fresh_capture_name();
+        self.projection_bindings.push(emitted_name.clone());
+        let previous = self
+            .projection_aliases
+            .insert(name.to_string(), emitted_name.clone());
+        let body = emit(self);
+        if let Some(previous) = previous {
+            self.projection_aliases.insert(name.to_string(), previous);
+        } else {
+            self.projection_aliases.remove(name);
+        }
+        pretty::concat([
+            pretty::str(format!("({emitted_name} = ")),
+            value,
+            pretty::str(", "),
+            body,
+            pretty::str(")"),
+        ])
     }
 
     fn emit_scoped_match(
@@ -586,7 +642,7 @@ fn project_pattern_type(
                 project_pattern_type(ctx, &resolved, variant, field, index)
             }
         }
-        Type::Named(name) => {
+        Type::Named(name) | Type::Applied { name, .. } => {
             if let Some(variant) = variant
                 && let Some(crate::parser::ast::TypeDef::Union(variants)) = ctx.type_defs.get(name)
             {
@@ -594,13 +650,13 @@ fn project_pattern_type(
                     .and_then(|item| {
                         field.map_or_else(|| item.fields.get(index), |name| item.fields.iter().find(|item| item.name.as_deref() == Some(name)))
                     })
-                    .map_or(Type::Unknown, |item| crate::parse_validation::expression_type(&item.type_ann));
+                    .map_or(Type::Unknown, |item| ctx.pattern_field_type(subject, &item.type_ann));
             }
             if let Some(field) = field {
                 return crate::record_resolution::fields_for_emission(name, |name| {
                     ctx.type_defs.get(name).map(|def| (Vec::new(), def.clone()))
                 }).and_then(|fields| fields.into_iter().find(|item| item.name == field))
-                    .map_or(Type::Unknown, |item| crate::parse_validation::expression_type(&item.type_ann));
+                    .map_or(Type::Unknown, |item| ctx.pattern_field_type(subject, &item.type_ann));
             }
             Type::Unknown
         }

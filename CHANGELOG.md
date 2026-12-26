@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.25.0-privfloe.1`
+
+- Standalone and library projects can import `src/ice.fl` as `#floe/ice` from JavaScript and TypeScript. `floe build` and `floe watch` share `dist/`. Run `floe add imports` to enable this in an existing ESM package.
+- Generic variant constructors use the expected type and payloads together. Conflicting arguments are diagnosed before emission.
+- Forward a Result to a TypeScript consumer accepting modern Error objects, including optional unknown causes. Strict checks still reject incompatible payloads.
+- Synchronous matches can capture a computed subject once without creating a closure. The [benchmarks](floe-roadmap/BASELINE.md) compare generated code with handwritten TypeScript.
+- Builds serialize output changes and recover interrupted publication on the next build. Keep recovery directories until the build succeeds; conflicting manual edits stop recovery.
+- Sibling imports skip redundant configuration searches. Editor snapshots release code generation data after checking.
+
 ### Private fork release `0.24.0-privfloe.1`
 
 - Annotated foreign calls retain TypeScript’s selected overload and literal discriminants, including generic, mapped and conditional returns. An explicit record annotation checks the whole record even when you read only one property.

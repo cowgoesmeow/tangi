@@ -12,8 +12,8 @@
   },
   "scripts": {$START
     "fmt": "floe fmt src",
-    "dev": "floe watch src",
-    "build": "floe build src --emit js --out-dir dist",
+    "dev": "floe watch",
+    "build": "floe build",
     "check": "floe check src && bun run build && tsc --noEmit",
     "test": "bun run check && bun test/consumer.ts"
   },

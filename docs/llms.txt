@@ -1380,6 +1380,7 @@ floe init apps/web --template react --workspace  # also tanstack or standalone
 # Package builds export dist/index.js and index.d.ts. See generated integration.md.
 floe init my-app --template react     # previous default: Vite React 19, installs with Bun
 floe init my-app --template tanstack  # TanStack Start
+floe add imports             # existing ESM package: #floe/ice → compiled src/ice.fl; floe build or floe watch
 floe add react --dry-run     # preview in an existing starter; no installs or writes
 floe add tanstack            # or floe add react; current app, no install
 # Vite 8 + @vitejs/plugin-react 6: plugins: [floe(), react({ include: /\.(?:[jt]sx?|fl)$/ })] for Fast Refresh.
