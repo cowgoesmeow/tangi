@@ -19,6 +19,8 @@ The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 
 
 ## Upgrade and rollback
 
+For the 0.22 syntax change, preview with `floe check src --fix --dry-run`, then apply `floe check src --fix` on a clean branch. Review local bindings for intentional reassignment. Roll back the source changes with the compiler pin: 0.21 cannot parse `fn` or `=>` closures.
+
 Keep the previous binary pin, package lock, API snapshot and deployable output together. Before changing the pin, run `floe api snapshot --output public-api.json` for each public package. Check the same sources with the candidate, rebuild into a fresh output directory and run `floe api check public-api.json`. Typecheck actual callers and exercise runtime behavior separately: declarations cannot tell whether a key was omitted or whether a function ran twice. If a contract fails, restore the previous application and toolchain together. Do not mix generated trees or reuse caches from another compiler version.
 
 ## Release evidence
@@ -41,7 +43,7 @@ On an authorized Windows x64 machine with Node and mise on `PATH`, copy only `sc
 ```powershell
 node --version
 mise --version
-node .\verify-native.mjs 0.19.0-privfloe.1 0.20.0-privfloe.1
+node .\verify-native.mjs 0.20.0-privfloe.1 0.21.0-privfloe.1
 if ($LASTEXITCODE -ne 0) { throw 'Floe qualification failed' }
 ```
 

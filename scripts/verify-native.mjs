@@ -21,9 +21,13 @@ try {
   const run = (command, ...args) => execFileSync(command, args, { cwd, env, encoding: 'utf8', timeout: 120000 }).trim();
   const tool = 'github:cowgoesmeow/floe-releases';
   writeFileSync(join(cwd, 'package.json'), '{"type":"module"}');
-  writeFileSync(join(cwd, 'sample.fl'), 'export fn twice(n: number): number { n * 2 }\n');
-  writeFileSync(join(cwd, 'main.fl'), 'import { twice } from "./sample"\nexport const answer = twice(21)\n');
   for (const [step, version] of [versions[0], versions[1], versions[0]].entries()) {
+    const [major, minor] = version.split('.').map(Number);
+    const legacy = major === 0 && minor < 22;
+    writeFileSync(join(cwd, 'sample.fl'), legacy
+      ? 'export let twice(n: number) -> number = { n * 2 }\n'
+      : 'export fn twice(n: number): number { n * 2 }\n');
+    writeFileSync(join(cwd, 'main.fl'), `import { twice } from "./sample"\nexport ${legacy ? 'let' : 'const'} answer = twice(21)\n`);
     const spec = `${tool}@${version}`;
     if (step < 2) run('mise', 'install', spec);
     const floe = (...args) => run('mise', 'exec', spec, '--', 'floe', ...args);

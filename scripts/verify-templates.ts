@@ -117,7 +117,7 @@ try {
   const api = readFileSync(join(domain, "src/index.fl"), "utf8");
   write(domain, "src/index.fl", api + `
 export type Status = | Ready(number) | Waiting
-export let currentStatus() -> Status = { Ready(42) }
+export fn currentStatus(): Status { Ready(42) }
 `);
   run(repo, "bun", "install");
   mkdirSync(join(app, "src"));
@@ -126,7 +126,7 @@ export let currentStatus() -> Status = { Ready(42) }
   samples.forEach((source, i) => write(app, "src/sample" + i + ".fl", source + "\n"));
   write(app, "app.ts", blocks(domain, "ts")[0]);
   write(app, "src/abi.fl", `import { Status, currentStatus } from "@local/domain"
-export let count() -> number = {
+export fn count(): number {
     match currentStatus() {
         Ready(n) -> n,
         Waiting -> 0,
