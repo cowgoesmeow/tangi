@@ -1,4 +1,4 @@
-use crate::parser::ast::{JsxChild, JsxElementKind, JsxProp, TypedJsxChild, TypedJsxElement};
+use crate::parser::ast::{JsxChild, JsxElementKind, JsxProp, TypedExpr, TypedJsxChild, TypedJsxElement};
 use crate::pretty::{self, Document};
 
 use super::generator::TypeScriptGenerator;
@@ -22,13 +22,13 @@ impl<'a> TypeScriptGenerator<'a> {
                             docs.push(pretty::str(name));
                             if let Some(value) = value {
                                 docs.push(pretty::str("={"));
-                                docs.push(self.emit_expr(value));
+                                docs.push(self.emit_jsx_expr(value));
                                 docs.push(pretty::str("}"));
                             }
                         }
                         JsxProp::Spread { expr, .. } => {
                             docs.push(pretty::str("{..."));
-                            docs.push(self.emit_expr(expr));
+                            docs.push(self.emit_jsx_expr(expr));
                             docs.push(pretty::str("}"));
                         }
                     }
@@ -50,6 +50,17 @@ impl<'a> TypeScriptGenerator<'a> {
         }
     }
 
+    fn emit_jsx_expr(&mut self, expr: &TypedExpr) -> Document {
+        let before = self.projection_bindings.len();
+        let body = self.emit_expr(expr);
+        if self.projection_bindings.len() == before {
+            return body;
+        }
+        // TS18007 rejects a comma expression directly inside JSX, even in
+        // parentheses. A type-only wrapper keeps awaits and evaluation in place.
+        pretty::concat([pretty::str("("), body, pretty::str(") satisfies unknown")])
+    }
+
     fn emit_jsx_children(&mut self, children: &[TypedJsxChild]) -> Document {
         let mut docs = Vec::new();
         for child in children {
@@ -57,7 +68,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 JsxChild::Text(text) => docs.push(pretty::str(text)),
                 JsxChild::Expr(expr) => {
                     docs.push(pretty::str("{"));
-                    docs.push(self.emit_expr(expr));
+                    docs.push(self.emit_jsx_expr(expr));
                     docs.push(pretty::str("}"));
                 }
                 JsxChild::Element(element) => docs.push(self.emit_jsx(element)),
