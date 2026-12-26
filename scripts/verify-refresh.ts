@@ -14,7 +14,7 @@ const wait = async (text: string) => {
     throw new Error(`Expected ${text}; got ${await browser("snapshot", "-i")}`, { cause: error });
   }
 };
-const click = (text: string) => browser("get", "role", "button", "click", "--name", text, "--exact");
+const click = (text: string) => browser("find", "role", "button", "click", "--name", text, "--exact");
 const origin = () => browser("eval", "performance.timeOrigin");
 
 for (const name of ["react", "tanstack"]) {
@@ -36,7 +36,7 @@ for (const name of ["react", "tanstack"]) {
     await browser("wait", "--fn", `Object.keys(document.querySelector('input[type=checkbox]') ?? {}).some(k => k.startsWith('__reactProps$'))`);
     const document = await origin();
     assert.equal((await browser("eval", `Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Submit for review').disabled`)).trim(), "true");
-    await browser("get", "role", "checkbox", "check", "--name", "Content reviewed");
+    await browser("find", "role", "checkbox", "check", "--name", "Content reviewed");
     await wait("Ready to submit");
     await click("Submit for review");
     await wait("In review");
@@ -55,7 +55,7 @@ for (const name of ["react", "tanstack"]) {
     await browser("wait", "vite-error-overlay");
     writeFileSync(domain, logic);
     await wait("Remaining: Review the content");
-    await browser("get", "role", "checkbox", "check", "--name", "Content reviewed");
+    await browser("find", "role", "checkbox", "check", "--name", "Content reviewed");
     await click("Submit for review");
     await click("Publish");
     await wait("Published");
