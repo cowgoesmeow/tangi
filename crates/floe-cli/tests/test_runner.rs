@@ -1774,7 +1774,7 @@ fn serial_suites_observe_earlier_host_changes_to_typed_inputs() {
     assert!(!output.status.success(), "{}", text(&output));
     assert!(text(&output).contains("PASS mutate"), "{}", text(&output));
     assert!(
-        text(&output).contains("expected `number`, found `string`"),
+        text(&output).contains("TS2322") && text(&output).contains("b.fl:2:"),
         "{}",
         text(&output)
     );

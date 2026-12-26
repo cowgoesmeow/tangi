@@ -319,7 +319,7 @@ fn integrate(plan: &mut Plan<'_>, template: Framework, fresh: Option<Layout>) ->
     for suffix in ["", ".mjs", ".js", ".mts", ".ts", ".jsx", ".json"] {
         let sibling = root.join(format!("src/FloeReview{suffix}"));
         ensure!(
-            !sibling.is_file() && !sibling.is_symlink(),
+            !sibling.try_exists()? && !sibling.is_symlink(),
             "conflicting module: {}",
             sibling.display()
         );

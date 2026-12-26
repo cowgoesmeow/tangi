@@ -374,6 +374,12 @@ fn plan_checks_conflicts_before_writing_and_reruns_are_clean() {
         run(root, &["add", template], false);
         assert_eq!(read("src/review.fl"), "user data");
         fs::remove_file(root.join("src/review.fl")).unwrap();
+        fs::create_dir(root.join("src/FloeReview")).unwrap();
+        write("src/FloeReview/index.tsx", "export const existing = 1");
+        run(root, &["add", template], false);
+        assert_eq!(read("src/FloeReview/index.tsx"), "export const existing = 1");
+        assert!(!root.join("src/FloeReview.tsx").exists());
+        fs::remove_dir_all(root.join("src/FloeReview")).unwrap();
         for sibling in ["src/FloeReview.ts", "src/FloeReview.js"] {
             write(sibling, "export const existing = 1");
             run(root, &["add", template], false);
