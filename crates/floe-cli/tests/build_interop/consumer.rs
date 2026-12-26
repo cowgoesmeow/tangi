@@ -19,24 +19,292 @@ fn build_js(root: &Path) -> Output {
 }
 
 #[test]
+fn commonjs_deferred_requires_are_not_protected_by_the_exporting_try() {
+    for loader in [
+        "try { exports.load = () => require('./missing.cjs'); } catch {}",
+        "try { exports.load = function () { return require('./missing.cjs'); }; } catch {}",
+        "try { exports.load = function (value = require('./missing.cjs')) { return value; }; } catch {}",
+        "try { exports.load = (value = require('./missing.cjs')) => value; } catch {}",
+        "try { exports.Loader = class { dependency = require('./missing.cjs'); }; } catch {}",
+        "try { exports.Loader = class { accessor dependency = require('./missing.cjs'); }; } catch {}",
+    ] {
+        let dir = fixture(&[
+            ("package.json", r#"{"type":"module"}"#),
+            (
+                "src/main.fl",
+                "import trusted { load } from \"./loader.cjs\"\nexport fn answer(): number { load() }\n",
+            ),
+            ("src/loader.cjs", loader),
+            (
+                "src/loader.d.cts",
+                "export declare function load(): number;\n",
+            ),
+        ]);
+        let result = build_js(dir.path());
+        assert!(!result.status.success(), "{loader}: {result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr)
+                .contains("unresolved relative module ./missing.cjs"),
+            "{loader}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn commonjs_class_definition_loads_keep_their_enclosing_catch() {
+    for loader in [
+        "try { exports.Loader = class { static dependency = require('./missing.cjs'); }; } catch {}",
+        "try { exports.Loader = class { [require('./missing.cjs')] = 1; }; } catch {}",
+        "try { exports.Loader = class { static accessor dependency = require('./missing.cjs'); }; } catch {}",
+        "try { exports.Loader = class { accessor [require('./missing.cjs')] = 1; }; } catch {}",
+    ] {
+        let dir = fixture(&[
+            ("package.json", r#"{"type":"module"}"#),
+            (
+                "src/main.fl",
+                "import trusted { load } from \"./loader.cjs\"\nexport fn answer(): number { load() }\n",
+            ),
+            ("src/loader.cjs", loader),
+            (
+                "src/loader.d.cts",
+                "export declare function load(): number;\n",
+            ),
+        ]);
+        success(build_js(dir.path()));
+    }
+}
+
+#[test]
+fn commonjs_helper_named_loader_does_not_collide_with_generated_helpers() {
+    let dir = fixture(&[
+        (
+            "package.json",
+            r#"{"type":"module","floe":{"emitHelpers":true}}"#,
+        ),
+        (
+            "src/main.fl",
+            "import trusted { compute } from \"./floe-helpers.cjs\"\nexport fn answer(): number { compute() }\n",
+        ),
+        ("src/floe-helpers.cjs", "exports.compute = () => 42;\n"),
+        (
+            "src/floe-helpers.d.cts",
+            "export declare function compute(): number;\n",
+        ),
+    ]);
+    let root = dir.path();
+    success(build_js(root));
+    assert!(root.join("dist/floe-helpers.js").is_file());
+    assert_eq!(
+        fs::read_to_string(root.join("dist/floe-helpers.cjs")).unwrap(),
+        "exports.compute = () => 42;\n"
+    );
+    for runtime in ["node", "bun"] {
+        let run = Command::new(runtime)
+            .current_dir(root)
+            .args([
+                "--input-type=module",
+                "-e",
+                "import { answer } from './dist/main.js'; console.log(answer());",
+            ])
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{runtime}: {run:?}");
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "42");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn commonjs_symlinked_loader_alias_is_rejected_instead_of_emitting_a_broken_path() {
+    let dir = fixture(&[
+        ("package.json", r#"{"type":"module"}"#),
+        (
+            "src/main.fl",
+            "import trusted { compute } from \"./alias.cjs\"\nexport fn answer(): number { compute() }\n",
+        ),
+        ("src/actual.cjs", "exports.compute = () => 42;\n"),
+        (
+            "src/alias.d.cts",
+            "export declare function compute(): number;\n",
+        ),
+        (
+            "src/actual.d.cts",
+            "export declare function compute(): number;\n",
+        ),
+    ]);
+    std::os::unix::fs::symlink("actual.cjs", dir.path().join("src/alias.cjs")).unwrap();
+    let result = build_js(dir.path());
+    assert!(!result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("symlinked CommonJS module aliases are unsupported"),
+        "{result:?}"
+    );
+    assert!(!dir.path().join("dist/main.js").exists());
+}
+
+#[test]
+fn commonjs_loaders_keep_runtime_paths_and_typed_companions() {
+    let dir = fixture(&[
+        ("package.json", r#"{"type":"module"}"#),
+        (
+            "src/app/main.fl",
+            "import trusted { twice } from \"../native/index.cjs\"\nexport fn answer(): number { twice(21) }\n",
+        ),
+        (
+            "src/native/index.cjs",
+            "try { require('./probe.wasi.cjs'); } catch {}\nconst { factor } = require('./nested/factor.cjs');\nexports.twice = n => n * factor;\nif (false) require(process.env.NATIVE_BINDING);\n",
+        ),
+        (
+            "src/native/index.d.cts",
+            "export declare function twice(n: number): number;\n",
+        ),
+        ("src/native/nested/factor.cjs", "exports.factor = 2;\n"),
+        (
+            "src/native/nested/factor.d.cts",
+            "export declare const factor: number;\n",
+        ),
+        (
+            "src/native/nested/factor.fl",
+            "export const floeFactor = 5\n",
+        ),
+        (
+            "src/native/binding.node",
+            "native assets must not be discovered",
+        ),
+        (
+            "src/native/unrequested.cjs",
+            "throw new Error('must not discover me');\n",
+        ),
+    ]);
+    let root = dir.path();
+    success(build_js(root));
+    for path in [
+        "native/index.cjs",
+        "native/index.d.cts",
+        "native/nested/factor.cjs",
+        "native/nested/factor.d.cts",
+    ] {
+        assert_eq!(
+            fs::read(root.join("src").join(path)).unwrap(),
+            fs::read(root.join("dist").join(path)).unwrap()
+        );
+    }
+    assert!(!root.join("dist/native/unrequested.cjs").exists());
+    assert!(!root.join("dist/native/binding.node").exists());
+    assert!(root.join("dist/native/nested/factor.js").is_file());
+    assert!(!root.join("dist/native/index.js").exists());
+    for runtime in ["node", "bun"] {
+        let run = Command::new(runtime)
+            .current_dir(root)
+            .args([
+                "--input-type=module",
+                "-e",
+                "import { answer } from './dist/app/main.js'; console.log(answer());",
+            ])
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{runtime}: {run:?}");
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "42");
+    }
+    fs::write(
+        root.join("src/native/nested/factor.cjs"),
+        "exports.factor = 3;\n",
+    )
+    .unwrap();
+    success(build_js(root));
+    let run = Command::new("node")
+        .current_dir(root)
+        .args([
+            "--input-type=module",
+            "-e",
+            "import { answer } from './dist/app/main.js'; console.log(answer());",
+        ])
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "63");
+}
+
+#[test]
+fn commonjs_deployment_rejects_loaders_outside_root_and_output_collisions() {
+    let dir = fixture(&[
+        ("package.json", r#"{"type":"module"}"#),
+        (
+            "src/app/main.fl",
+            "import trusted { value } from \"../native/index.cjs\"\nexport fn answer(): number { value() }\n",
+        ),
+        ("src/native/index.cjs", "exports.value = () => 42;\n"),
+        (
+            "src/native/index.d.cts",
+            "export declare function value(): number;\n",
+        ),
+    ]);
+    let root = dir.path();
+    let outside = Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root)
+        .args([
+            "build",
+            "src/app/main.fl",
+            "--emit",
+            "js",
+            "--out-dir",
+            "dist",
+            "--root-dir",
+            "src/app",
+        ])
+        .output()
+        .unwrap();
+    assert!(!outside.status.success(), "{outside:?}");
+    assert!(
+        String::from_utf8_lossy(&outside.stderr).contains("outside --root-dir"),
+        "{outside:?}"
+    );
+    fs::create_dir_all(root.join("dist/native")).unwrap();
+    fs::write(root.join("dist/native/index.cjs"), "user-owned loader").unwrap();
+    let collision = build_js(root);
+    assert!(!collision.status.success(), "{collision:?}");
+    assert_eq!(
+        fs::read_to_string(root.join("dist/native/index.cjs")).unwrap(),
+        "user-owned loader"
+    );
+}
+
+#[test]
 fn array_count_generics_survive_js_module_rewriting() {
     let root = fixture(&[
         ("package.json", r#"{"type":"module"}"#),
-        ("src/count.fl", r#"
+        (
+            "src/count.fl",
+            r#"
 export fn positives(xs: Array<number>) { xs |> Array.count((x) => x > 0) }
 export const matching = Array.count(_, _)
-"#),
+"#,
+        ),
     ]);
     let build = build_js(root.path());
-    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
     let run = Command::new("node")
         .current_dir(root.path())
-        .args(["--input-type=module", "-e", r#"
+        .args([
+            "--input-type=module",
+            "-e",
+            r#"
 import { positives, matching } from './dist/count.js';
 console.log(positives([-1, 0, 3]), matching(['a', '', 'b'], s => s.length > 0));
-"#])
-        .output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "1 2", "{run:?}");
+"#,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "1 2",
+        "{run:?}"
+    );
 }
 
 fn project() -> tempfile::TempDir {
