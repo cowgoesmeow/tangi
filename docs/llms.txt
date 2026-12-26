@@ -546,6 +546,12 @@ match user.nickname {
 
 // Option helpers
 user.nickname |> Option.unwrapOr(user.name)
+// unwrapOr's fallback is eager; use unwrapOrElse for deferred computation.
+// Generated TypeScript can use ?? for unknown-result option reads/calls with a
+// primitive or local immutable fallback. Known Some/None expressions keep a
+// conditional to avoid TypeScript's always/never-nullish operand diagnostics.
+// Effectful or imported fallbacks keep the existing eager evaluation plan.
+// Option.unwrapOr(Map.get(map, key), "") needs no continuation wrapper.
 user.nickname |> Option.unwrapOrElse(() => computeName())  // None only
 user.nickname |> Option.toResultElse(() => "missing nickname")  // compute Err only for None
 count |> Result.unwrapOrElse((e) => recover(e))             // Err only
