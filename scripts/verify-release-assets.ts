@@ -6,8 +6,14 @@ import { resolve, join } from "node:path";
 import { bundledVersion, releases } from "../editors/vscode/src/install";
 import { asset, release, verifyVsix, verifyCurrentVsix } from "./pack-vsix";
 
+const archives = {
+  "linux-x64": "floe-linux-x64.tar.gz",
+  "linux-arm64": "floe-linux-arm64.tar.gz",
+  "win32-x64": "floe-windows-x64.zip",
+};
+
 export function verifyReleaseAssets(dir: string) {
-  const expected = ["floe-linux-x64.tar.gz", "floe-linux-arm64.tar.gz", "floe-windows-x64.zip", asset].sort();
+  const expected = [...Object.values(archives), asset].sort();
   assert.deepEqual(readdirSync(dir).sort(), [...expected, "SHA256SUMS"].sort(), "Unexpected or missing release assets");
   const lines = readFileSync(join(dir, "SHA256SUMS"), "utf8").trim().split("\n");
   const names: string[] = [];
@@ -35,6 +41,8 @@ export function verifyReleaseAssets(dir: string) {
 // The publisher rebuilds the native archives from the tag. A self-consistent
 // SHA256SUMS alone cannot prove that the extension will accept that rebuild.
 export async function verifyInstallerPins(dir: string, pins: typeof releases) {
+  const mapping = Object.fromEntries(Object.entries(pins).map(([platform, pin]) => [platform, pin.archive]));
+  assert.deepEqual(mapping, archives, "Installer platform mapping mismatch");
   for (const [platform, pin] of Object.entries(pins)) {
     const path = join(dir, pin.archive);
     const archive = createHash("sha256");

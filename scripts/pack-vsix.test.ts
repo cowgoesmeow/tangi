@@ -28,13 +28,20 @@ test("release allowlist fails closed for missing, stale, leaked and duplicate as
     sums();
     verifyReleaseAssets(dir);
     const binarySha256 = createHash("sha256").update("fixture\n").digest("hex");
-    const pins = Object.fromEntries(["floe-linux-x64.tar.gz", "floe-linux-arm64.tar.gz", "floe-windows-x64.zip"].map(archive => [
-      archive, { archive, sha256: createHash("sha256").update(readFileSync(join(dir, archive))).digest("hex"), binarySha256 },
-    ]));
+    const pin = (archive: string) => ({
+      archive, sha256: createHash("sha256").update(readFileSync(join(dir, archive))).digest("hex"), binarySha256,
+    });
+    const linux = { "linux-x64": pin("floe-linux-x64.tar.gz"), "linux-arm64": pin("floe-linux-arm64.tar.gz") };
+    const windows = pin("floe-windows-x64.zip");
+    const pins = { ...linux, "win32-x64": windows };
     await verifyInstallerPins(dir, pins);
-    const windows = pins["floe-windows-x64.zip"];
-    await expect(verifyInstallerPins(dir, { win: { ...windows, sha256: binarySha256 } })).rejects.toThrow("Installer archive mismatch");
-    await expect(verifyInstallerPins(dir, { win: { ...windows, binarySha256: windows.sha256 } })).rejects.toThrow("Installer binary mismatch");
+    for (const invalid of [linux, { ...linux, "windows-x64": windows }, {
+      ...pins, "linux-x64": linux["linux-arm64"], "linux-arm64": linux["linux-x64"],
+    }]) {
+      await expect(verifyInstallerPins(dir, invalid)).rejects.toThrow("Installer platform mapping mismatch");
+    }
+    await expect(verifyInstallerPins(dir, { ...linux, "win32-x64": { ...windows, sha256: binarySha256 } })).rejects.toThrow("Installer archive mismatch");
+    await expect(verifyInstallerPins(dir, { ...linux, "win32-x64": { ...windows, binarySha256: windows.sha256 } })).rejects.toThrow("Installer binary mismatch");
     await verifyCurrentVsix(join(dir, asset));
     const original = readFileSync(join(dir, "SHA256SUMS"), "utf8");
     writeFileSync(join(dir, "SHA256SUMS"), original + original.split("\n")[0] + "\n");
