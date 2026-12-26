@@ -11,5 +11,5 @@ export fn button(): JSX.Element {
 }
 
 export fn prevent(): JSX.Element {
-    <button onClick={(event) -> event.preventDefault()}>Stop</button>
+    <button onClick={(event) => event.preventDefault()}>Stop</button>
 }
