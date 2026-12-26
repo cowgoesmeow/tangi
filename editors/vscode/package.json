@@ -1,14 +1,14 @@
 {
-  "name": "floe",
-  "displayName": "Floe",
+  "name": "privfloe",
+  "displayName": "Privfloe",
   "description": "Language support for Floe (.fl) - syntax highlighting, diagnostics, and LSP integration",
-  "version": "0.1.0-alpha.5",
+  "version": "0.26.1",
   "license": "MIT",
-  "publisher": "floeorg",
+  "publisher": "cowgoesmeow",
   "icon": "icons/floe-icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/floeorg/floe"
+    "url": "https://github.com/cowgoesmeow/floe-releases"
   },
   "engines": {
     "vscode": "^1.85.0"

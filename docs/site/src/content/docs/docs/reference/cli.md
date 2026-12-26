@@ -25,7 +25,7 @@ zip and unzip. Start Kiri, run `bun install --frozen-lockfile`, then
 run downloads the builder image and Rust targets. Kiri caches them and the
 cross-build output under `target/kiri` and in its image store.
 
-`dist/release/` contains `SHA256SUMS` and these standalone CLI archives:
+`dist/release/` contains `SHA256SUMS`, `floe-vscode-<release>.vsix` and these standalone CLI archives:
 
 | Platform | Archive | Local verification |
 |---|---|---|
@@ -36,6 +36,12 @@ cross-build output under `target/kiri` and in its image store.
 Verify the archive against `SHA256SUMS`, extract it, and put `floe`
 (`floe.exe` on Windows) on `PATH`. Test filesystem watching and editor
 integration on the target machine before relying on them.
+
+The VSIX is platform-independent and contains no compiler. Install and upgrade it
+using the [editor guide](./vscode/). The local release gate requires exactly the three
+CLI archives, the versioned VSIX and `SHA256SUMS`; unexpected or stale files fail
+before upload. mise continues to install only the platform-specific CLI archive,
+not the VSIX.
 
 ## Commands
 
