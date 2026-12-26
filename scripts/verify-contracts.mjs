@@ -23,7 +23,7 @@ function rollbackBaseline() {
     snapshot.files[snapshot.entries['./helpers']], ts.ScriptTarget.Latest);
   const existing = new Set(helpers(original).statements.map(node => node.name?.text));
   const file = helpers(candidate);
-  const additions = new Set(['Variant', 'assertNever']);
+  const additions = new Set(['Variant', 'assertNever', 'toNullable']);
   candidate.files[candidate.entries['./helpers']] = file.statements
     .filter(node => !additions.has(node.name?.text) || existing.has(node.name.text))
     .map(node => node.getFullText(file)).join('');
