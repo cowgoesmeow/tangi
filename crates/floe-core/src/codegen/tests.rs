@@ -1634,7 +1634,10 @@ fn stdlib_option_map() {
 
 #[test]
 fn stdlib_option_unwrap_or() {
-    assert_eq!(emit("Option.unwrapOr(None, 0)"), "((undefined) ?? (0));");
+    assert_eq!(
+        emit("Option.unwrapOr(None, 0)"),
+        "undefined != null ? undefined : 0;"
+    );
 }
 
 #[test]
@@ -1765,6 +1768,14 @@ export fn numbers(value: Option<Array<number>>, fallback: Array<number>): Array<
 }
 export fn zero(load: () -> Option<number>): number { Option.unwrapOr(load(), 42) }
 export fn flag(load: () -> Option<boolean>): boolean { Option.unwrapOr(load(), true) }
+export const none = Option.unwrapOr(None, 0)
+export const some = Option.unwrapOr(Some(1), 0)
+export const someFalse = Option.unwrapOr(Some(false), true)
+export const someEmpty = Option.unwrapOr(Some(""), "fallback")
+export const pipedNone = None |> Option.unwrapOr(0)
+export const pipedSome = Some(1) |> Option.unwrapOr(0)
+export const conditionalSome = Option.unwrapOr(if true { Some(1) } else { Some(2) }, 0)
+export fn wrapped(load: () -> number): number { Option.unwrapOr(Some(load()), 0) }
 "#;
     assert_eq!(
         run_projection_checked(source, r#"
@@ -1773,6 +1784,11 @@ if (item(undefined, fallback) !== fallback) throw Error("identity");
 const values = [1, 2];
 if (numbers(undefined, values) !== values) throw Error("array identity");
 if (zero(() => 0) !== 0 || flag(() => false) !== false) throw Error("falsey");
+if (none !== 0 || some !== 1 || pipedNone !== 0 || pipedSome !== 1 ||
+    someFalse !== false || someEmpty !== "") throw Error("constructor branches");
+let wrappedCalls = 0;
+if (conditionalSome !== 1 || wrapped(() => { wrappedCalls++; return 3; }) !== 3 ||
+    wrappedCalls !== 1) throw Error("non-coalesced expressions");
 console.log("ok");
 "#),
         "ok\n"

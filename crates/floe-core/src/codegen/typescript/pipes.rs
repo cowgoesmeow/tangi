@@ -87,6 +87,42 @@ impl TypeScriptGenerator<'_> {
         }
     }
 
+    /// TypeScript diagnoses syntactically always/never-nullish operands of ??,
+    /// even when the Floe expression has an Option type (Some erases its tag).
+    /// Restrict this optimization to reads and calls that emit unknown-result
+    /// syntax, plus Map.get's explicitly nullable conditional.
+    fn coalescible_operand(&self, expr: &TypedExpr) -> bool {
+        if self.ctx.resolution.constructors.contains_key(&expr.id) {
+            return false;
+        }
+        match &expr.kind {
+            ExprKind::Identifier(_) => self.ctx.resolution.references.contains_key(&expr.id),
+            ExprKind::Member { .. } | ExprKind::Index { .. } => true,
+            ExprKind::Call { .. } => self.coalescible_invocation(expr),
+            ExprKind::Pipe { right, .. } => self.coalescible_invocation(right),
+            _ => false,
+        }
+    }
+
+    fn coalescible_invocation(&self, stage: &TypedExpr) -> bool {
+        let callee = match &stage.kind {
+            ExprKind::Call { callee, .. } => callee.as_ref(),
+            _ => stage,
+        };
+        if self.ctx.resolution.constructors.contains_key(&stage.id)
+            || self.ctx.resolution.constructors.contains_key(&callee.id)
+        {
+            return false;
+        }
+        self.ctx
+            .resolution
+            .dispatch
+            .get(&callee.id)
+            .is_none_or(|dispatch| {
+                !dispatch.stdlib || (dispatch.receiver == "Map" && dispatch.method == "get")
+            })
+    }
+
     pub(super) fn callback_input(&self, ty: &Type) -> Option<String> {
         match ty {
             Type::Var(_) => self
@@ -224,7 +260,12 @@ impl TypeScriptGenerator<'_> {
         // only when it cannot call, throw, allocate, or observe a mutation.
         let coalesce = !partial
             && dispatch.is_some_and(|d| d.receiver == "Option" && d.method == "unwrapOr")
-            && plan.slots.get(1).copied().is_some_and(stable);
+            && plan.slots.get(1).copied().is_some_and(stable)
+            && plan.slots.first().is_some_and(|input| match input {
+                Input::Pipe => pipe.is_some_and(|expr| self.coalescible_operand(expr)),
+                Input::Argument(i) => self.coalescible_operand(value(&args[*i])),
+                _ => false,
+            });
         if coalesce {
             template = Some("(($0) ?? ($1))");
         }

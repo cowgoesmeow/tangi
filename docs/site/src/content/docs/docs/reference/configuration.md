@@ -121,8 +121,10 @@ TypeScript error. These functions consume already-typed values, not arbitrary JS
 `Option.unwrapOr` evaluates its fallback eagerly, even when the option is present.
 Use `Option.unwrapOrElse` when fallback computation should run only for None.
 
-For a primitive literal or local immutable fallback binding, generated TypeScript
-can use nullish coalescing without a continuation wrapper. For example,
+For an unknown-result option read or call and a primitive literal or local
+immutable fallback binding, generated TypeScript can use nullish coalescing
+without a continuation wrapper. Known Some/None expressions retain conditional
+output to satisfy TypeScript's always/never-nullish operand checks. For example,
 `Option.unwrapOr(Map.get(map, key), "")` with simple local bindings emits
 `((map.has(key) ? map.get(key) : undefined) ?? (""))`.
 The lookup is evaluated once and preserves the `has`-then-`get` order. Calls,
