@@ -1278,6 +1278,10 @@ undefined explicitly instead of applying Option helpers.
 Tagged unions: isTag(value,tag); exhaustive matchTag(value,{Variant: v => ...})
 passes the narrowed variant itself, supporting named/positional/empty layouts.
 New variants require new handlers at typecheck time. No arbitrary-JSON validation.
+`Variant<Union, "Tag">` selects a generated variant's payload shape.
+`assertNever(value)` requires `never`, making incomplete switches compile errors.
+`isTag` narrows literal tags; dynamic union-valued tags return boolean without
+excluding variants from the false branch.
 
 ## CLI Commands
 
