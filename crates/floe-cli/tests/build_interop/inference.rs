@@ -35,7 +35,16 @@ export fn run(): number {
     compile(dir.path(), "main.fl");
     let result = run_checked(dir.path(), "import { run } from './main'; console.log(run());");
     assert_eq!(result.trim(), "8");
-    assert_record_rejected(&source.replace("{ points }", "{ missing }"), "missing");
+    let structural = source.replace("type Row =", "typealias Row =")
+        .replace("Row { name:", "{ name:");
+    let dir = fixture(&[("main.fl", &structural)]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(dir.path(), "import { run } from './main'; console.log(run());");
+    assert_eq!(result.trim(), "8");
+    assert_record_rejected(
+        &source.replace("({ points }) => points + 2", "({ missing }) => 0"),
+        "field `missing` does not exist",
+    );
     assert_record_rejected(
         "type Row = { name: string, points: number }\nexport fn bad() { Row { ..{ name: \"Ada\" } } }",
         "missing required field `points`",
