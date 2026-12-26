@@ -30,6 +30,6 @@ Console.warn("careful")
 
 // Timing
 Console.time("fetch")
-let data = fetchData()?
+const data = fetchData()?
 Console.timeEnd("fetch")
 ```

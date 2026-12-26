@@ -1,5 +1,7 @@
 ; ── Keywords ──────────────────────────────────────────────
 "let" @keyword
+"const" @keyword
+"fn" @keyword
 "async" @keyword
 "type" @keyword
 "typealias" @keyword
@@ -56,7 +58,7 @@
 (function_declaration
   name: (type_identifier) @function)
 
-; Generic function type parameters: let identity<T>(...)
+; Generic function type parameters: fn identity<T>(...)
 (function_declaration
   type_parameters: (type_parameters
     (type_identifier) @type.parameter))
@@ -87,12 +89,10 @@
   name: (identifier) @variable.parameter)
 
 ; ── Arrow closure ────────────────────────────────────────
-(arrow_closure "->" @operator)
+(arrow_closure "=>" @operator)
 
-; ── Function type / return type arrow ─────────────────────
+; ── Function type arrow ─────────────────────
 (function_type "->" @operator)
-(function_declaration "->" @operator)
-(trait_method "->" @operator)
 
 ; ── Dot shorthand ────────────────────────────────────────
 (dot_shorthand

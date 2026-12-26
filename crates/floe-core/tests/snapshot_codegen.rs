@@ -76,9 +76,9 @@ export typealias Person = { name: string, age: number }
 export typealias OptionalPerson = Partial<Person>
 export typealias People = Array<Person>
 export typealias PersonIndex = Record<string, Person>
-export let identity<T>(value: T) -> T = { value }
-export let greet(person: Person) -> string = { person.name }
-export let optional(value: Option<string>) -> Option<string> = { value }
+export fn identity<T>(value: T): T { value }
+export fn greet(person: Person): string { person.name }
+export fn optional(value: Option<string>): Option<string> { value }
 export type Outcome = Found { person: Person } | Missing
 "#,
     );
@@ -280,7 +280,7 @@ fn snapshot_jsx_element_import() {
 #[cfg(feature = "native")]
 #[test]
 fn unexported_component_leaves_the_dts_import_out() {
-    let code = compile("let Badge() -> JSX.Element = { <span /> }\nexport let value = 1");
+    let code = compile("fn Badge(): JSX.Element { <span /> }\nexport const value = 1");
     let dts = declarations(code);
     assert!(
         dts.contains("value") && !dts.contains("JSX") && !dts.contains("Badge"),
@@ -346,8 +346,8 @@ fn snapshot_structural_equality() {
 fn snapshot_optional_record_contract() {
     let output = compile(
         r#"type Row = { id: Option<number>, name: string }
-export let same(x: Row, y: Row) -> boolean = { x == y }
-export let decode(raw: unknown) -> Result<Row, Error> = { parse<Row>(raw) }"#,
+export fn same(x: Row, y: Row): boolean { x == y }
+export fn decode(raw: unknown): Result<Row, Error> { parse<Row>(raw) }"#,
     );
     insta::assert_snapshot!(output);
 }
@@ -386,7 +386,7 @@ fn snapshot_trusted_import() {
 fn reserved_named_imports_preserve_runtime_bindings() {
     let output = compile(
         "import trusted { type, type as arkType, default as factory } from \"pkg\"\n\
-         export let build() = { (type(\"string\"), arkType(\"number\"), factory()) }",
+         export fn build() { (type(\"string\"), arkType(\"number\"), factory()) }",
     );
     assert!(
         output.contains("import { type as type, type as arkType, default as factory }"),
@@ -424,12 +424,12 @@ fn snapshot_trait_constrained_generics_cross_file() {
 import { Repo } from "./repo"
 import { DrizzleRepo } from "./impl"
 
-let doWork<R: Repo>(repo: R, id: number) -> string = {
+fn doWork<R: Repo>(repo: R, id: number): string {
     repo |> findById(id)
 }
 
-export let run() -> string = {
-    let repo = DrizzleRepo(db: "x")
+export fn run(): string {
+    const repo = DrizzleRepo(db: "x")
     doWork(repo, 1)
 }
 "#,
@@ -438,7 +438,7 @@ export let run() -> string = {
                 "repo",
                 r#"
 export trait Repo {
-    let findById(self, id: number) -> string
+    fn findById(self, id: number): string
 }
 "#,
             ),
@@ -449,7 +449,7 @@ import { Repo } from "./repo"
 export type DrizzleRepo = { db: string }
 
 impl Repo for DrizzleRepo {
-    export let findById(self, id: number) -> string = {
+    export fn findById(self, id: number): string {
         "found"
     }
 }
@@ -475,11 +475,11 @@ fn snapshot_trait_impl_across_modules() {
 export type Product = { price: number, off: number }
 
 export trait Discountable {
-    let effectivePrice(self) -> number
+    fn effectivePrice(self): number
 }
 
 impl Discountable for Product {
-    let effectivePrice(self) -> number = {
+    fn effectivePrice(self): number {
         self.price * (1 - self.off / 100)
     }
 }
@@ -497,7 +497,7 @@ impl Discountable for Product {
         r#"
 import { Product, Discountable } from "./types"
 
-export let saving(p: Product) -> number = {
+export fn saving(p: Product): number {
     p.price - (p |> effectivePrice)
 }
 "#,
@@ -523,7 +523,7 @@ fn snapshot_trait_import_emits_no_binding() {
 import { Label } from "./label"
 import { Tag } from "./tag"
 
-export let render(t: Tag) -> string = {
+export fn render(t: Tag): string {
     t |> label
 }
 "#,
@@ -532,7 +532,7 @@ export let render(t: Tag) -> string = {
                 "label",
                 r#"
 export trait Label {
-    let label(self) -> string
+    fn label(self): string
 }
 "#,
             ),
@@ -544,7 +544,7 @@ import { Label } from "./label"
 export type Tag = { name: string }
 
 impl Label for Tag {
-    let label(self) -> string = {
+    fn label(self): string {
         self.name
     }
 }
@@ -560,8 +560,8 @@ fn snapshot_trait_constrained_generics() {
     let output = compile(
         r#"
 trait Repo {
-  let create(self, input: string) -> string
-  let findById(self, id: number) -> string
+  fn create(self, input: string): string
+  fn findById(self, id: number): string
 }
 
 type DrizzleRepo = {
@@ -569,16 +569,16 @@ type DrizzleRepo = {
 }
 
 impl Repo for DrizzleRepo {
-  export let create(self, input: string) -> string = {
+  export fn create(self, input: string): string {
     input
   }
 
-  export let findById(self, id: number) -> string = {
+  export fn findById(self, id: number): string {
     "found"
   }
 }
 
-let doWork<R: Repo>(repo: R, input: string) -> string = {
+fn doWork<R: Repo>(repo: R, input: string): string {
   repo |> create(input)
 }
 "#,

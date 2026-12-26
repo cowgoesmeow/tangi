@@ -4,7 +4,7 @@ use std::process::Command;
 fn measurements_follow_actual_work_without_polluting_artifacts() {
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join("main.fl");
-    std::fs::write(&file, "export let n = 1\ntest \"one\" { assert n == 1 }").unwrap();
+    std::fs::write(&file, "export const n = 1\ntest \"one\" { assert n == 1 }").unwrap();
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_floe"))
             .current_dir(root.path())

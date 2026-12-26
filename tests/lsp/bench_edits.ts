@@ -83,9 +83,9 @@ try {
   const trials = Number(process.env.FLOE_LSP_TRIALS ?? 5);
   if (![functions, burst, trials].every(value => Number.isSafeInteger(value) && value >= 1)) throw new Error("Expected positive function, burst and trial counts");
   const foreign = process.env.FLOE_LSP_AMBIENT === "1"
-    ? 'import { identity } from "./identity"\nlet foreign: number = identity(42)\n'
+    ? 'import { identity } from "./identity"\nconst foreign: number = identity(42)\n'
     : "";
-  const source = foreign + Array.from({ length: functions }, (_, i) => `export let f${i}(x: number) -> number = { x + ${i} }`).join("\n") + "\n";
+  const source = foreign + Array.from({ length: functions }, (_, i) => `export fn f${i}(x: number): number { x + ${i} }`).join("\n") + "\n";
   send("textDocument/didOpen", { textDocument: { uri, languageId: "floe", version: 1, text: source } });
   await flush();
   const initial = await receive(message => message.method === "textDocument/publishDiagnostics" && message.params?.version === 1);
@@ -110,7 +110,7 @@ try {
     for (let edit = 0; edit < burst; edit++) {
       version++;
       start = performance.now();
-      send("textDocument/didChange", { textDocument: { uri, version }, contentChanges: [{ text: source + `let newest = ${version}\n` }] });
+      send("textDocument/didChange", { textDocument: { uri, version }, contentChanges: [{ text: source + `const newest = ${version}\n` }] });
       await flush();
       if (edit + 1 < burst) await Bun.sleep(1);
     }

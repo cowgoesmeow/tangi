@@ -49,17 +49,17 @@ fn previous_signature(program: &Program) -> String {
 #[test]
 fn preserves_invalidation_contract() {
     let sources = [
-        "export let f(x: number) -> number = { x + 1 }",
-        "export let f(x: number) -> number = { x + 2 }",
-        "export let f(x: string) -> string = { x }",
-        "export let f(x: number = 1) -> number = { x }",
-        "export let f(x: number = 2) -> number = { x }",
-        "export let f(x: number) = { x + 1 }",
-        "export let f(x: number) = { x + 2 }",
-        "export let value = 1",
-        "export let value = 2",
-        "import { value } from \"./first\"\nexport let f() -> number = { value }",
-        "import { value } from \"./second\"\nexport let f() -> number = { value }",
+        "export fn f(x: number): number { x + 1 }",
+        "export fn f(x: number): number { x + 2 }",
+        "export fn f(x: string): string { x }",
+        "export fn f(x: number = 1): number { x }",
+        "export fn f(x: number = 2): number { x }",
+        "export fn f(x: number) { x + 1 }",
+        "export fn f(x: number) { x + 2 }",
+        "export const value = 1",
+        "export const value = 2",
+        "import { value } from \"./first\"\nexport fn f(): number { value }",
+        "import { value } from \"./second\"\nexport fn f(): number { value }",
     ];
     let signatures: Vec<_> = sources
         .iter()
@@ -79,7 +79,7 @@ fn preserves_invalidation_contract() {
 #[test]
 #[ignore = "targeted signature time measurement"]
 fn signature_profile() {
-    let mut source = String::from("export let f(x: number) -> number = {\n");
+    let mut source = String::from("export fn f(x: number): number {\n");
     for index in 0..500 {
         source.push_str(&format!("let local{index} = x + {index}\n"));
     }

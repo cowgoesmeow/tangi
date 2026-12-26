@@ -4,30 +4,30 @@ import trusted { isValid } from "date-fns/isValid"
 import trusted { object, string as textSchema, safeParse } from "valibot"
 import trusted { greet, denied, forbiddenStatus } from "./sdk"
 
-let person = arkType({ name: "string", age: "number >= 0" })
+const person = arkType({ name: "string", age: "number >= 0" })
 
-let eventSchema = object({ title: textSchema() })
+const eventSchema = object({ title: textSchema() })
 
-export let validEvent(title: string, date: string) -> boolean = {
-    let event = safeParse(eventSchema, { title: title })
+export fn validEvent(title: string, date: string): boolean {
+    const event = safeParse(eventSchema, { title: title })
 
     event.success && isValid(parseISO(date))
 }
 
-export let label(name: string, age: number) -> string = {
+export fn label(name: string, age: number): string {
     person.assert({ name: name, age: age }).name
 }
 
-export let errorStatus() -> number = {
+export fn errorStatus(): number {
     forbiddenStatus()
 }
 
-export async let greeting(name: string, age: number) -> string = {
-    let result = greet(name, age) |> Promise.await
+export async fn greeting(name: string, age: number): string {
+    const result = greet(name, age) |> Promise.await
 
     `${result.label}:${result.age}`
 }
 
-export async let forbidden() -> string = {
+export async fn forbidden(): string {
     denied() |> Promise.await
 }

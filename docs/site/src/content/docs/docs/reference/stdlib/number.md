@@ -21,10 +21,10 @@ Safe numeric operations. Parsing returns `Result` instead of `NaN`.
 
 ```floe
 // Safe parsing - no more NaN surprises
-let result = "42" |> Number.parse
+const result = "42" |> Number.parse
 // Ok(42)
 
-let bad = "not a number" |> Number.parse
+const bad = "not a number" |> Number.parse
 // Err(ParseError)
 
 // Must handle the Result
@@ -34,5 +34,5 @@ match Number.parse(input) {
 }
 
 // Clamp to range
-let score = rawScore |> Number.clamp(0, 100)
+const score = rawScore |> Number.clamp(0, 100)
 ```

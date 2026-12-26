@@ -145,6 +145,69 @@ fn corrections(
     edits
 }
 
+/// Recover old declaration heads first. The CST then distinguishes lambda
+/// arrows from match arms and function types, even with nested parameters.
+fn migrate_declarations(source: &str) -> Option<String> {
+    use floe_core::cst::CstParser;
+    use floe_core::lexer::{Lexer, token::TokenKind};
+    use floe_core::syntax::SyntaxKind as K;
+
+    let mut tokens = Lexer::new(source).tokenize_with_trivia();
+    let mut legacy_functions = false;
+    for i in 0..tokens.len() {
+        if tokens[i].kind != TokenKind::Let { continue; }
+        let mut next = tokens[i + 1..].iter().filter(|t| !t.kind.is_trivia());
+        if next.next().is_some_and(|t| t.kind.can_bind())
+            && next.next().is_some_and(|t| matches!(t.kind, TokenKind::LeftParen | TokenKind::LessThan)) {
+            legacy_functions = true;
+            tokens[i].kind = TokenKind::Fn;
+        }
+    }
+    let root = CstParser::new(source, tokens).parse().syntax();
+    let has_assignment = root.descendants().any(|node| node.kind() == K::ASSIGNMENT);
+    let mut edits = Vec::new();
+    for node in root.descendants() {
+        let expression_body = (node.kind() == K::FUNCTION_DECL)
+            .then(|| node.children().find(|c| c.kind() == K::EXPR_ITEM)).flatten();
+        if let Some(body) = &expression_body {
+            // Trailing trivia belongs after the closing brace, including line comments.
+            let mut last = body.last_token()?;
+            while last.kind().is_trivia() {
+                last = last.prev_token()?;
+            }
+            let end = usize::from(last.text_range().end());
+            edits.push(suggestions::Edit { start: end, end, expected: String::new(), replacement: " }".into() });
+        }
+        for token in node.children_with_tokens().filter_map(|child| child.into_token()) {
+            let replacement = match (node.kind(), token.kind()) {
+                (K::FUNCTION_DECL, K::KW_FN) if token.text() == "let" => "fn",
+                (K::FUNCTION_DECL, K::THIN_ARROW) => ":",
+                (K::FUNCTION_DECL, K::EQUAL) if expression_body.is_some() => {
+                    if source[usize::from(token.text_range().end())..].starts_with(char::is_whitespace) {
+                        " {"
+                    } else {
+                        " { "
+                    }
+                }
+                (K::FUNCTION_DECL, K::EQUAL) => "",
+                (K::ARROW_EXPR, K::THIN_ARROW) => "=>",
+                (K::CONST_DECL, K::KW_LET) if (legacy_functions && !has_assignment) || node.parent().and_then(|item| item.parent()).is_some_and(|p| matches!(p.kind(), K::PROGRAM | K::TEST_BLOCK)) => "const",
+                _ => continue,
+            };
+            let range = token.text_range();
+            let mut start = usize::from(range.start());
+            let end = usize::from(range.end());
+            if matches!(token.kind(), K::THIN_ARROW | K::EQUAL) && node.kind() == K::FUNCTION_DECL {
+                start = source[..start].trim_end_matches([' ', '\t']).len();
+            }
+            edits.push(suggestions::Edit { start, end, expected: source[start..end].to_owned(), replacement: replacement.to_owned() });
+        }
+    }
+    if edits.is_empty() { return None; }
+    edits.sort_by_key(|edit| edit.start);
+    suggestions::apply(source, &edits)
+}
+
 pub(super) fn run(project: &Project, dry_run: bool) -> Result<()> {
     let snapshots = capture(project)?;
     let mut failed = 0;
@@ -152,6 +215,12 @@ pub(super) fn run(project: &Project, dry_run: bool) -> Result<()> {
     for (file, source, _, diagnostics) in &snapshots {
         if floe_core::environment::is_config_file(file) {
             crate::validate_config_file(file)?;
+            continue;
+        }
+        if errors(diagnostics) && let Some(candidate) = migrate_declarations(source) {
+            println!("{}: migrate declarations and lambdas", file.display());
+            // Validate together so imports see the migrated dependency, not its old syntax.
+            plans.push((file, source, candidate));
             continue;
         }
         let root = floe_core::find_project_dir(file.parent().context("source has no parent")?);
@@ -284,9 +353,9 @@ mod tests {
     fn stale_replacement_preserves_newer_source() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("main.fl");
-        std::fs::write(&path, "let newer = 2\n").unwrap();
-        assert!(replace(&path, "let old = 1\n", "let fixed = 1\n").is_err());
-        assert_eq!(std::fs::read_to_string(path).unwrap(), "let newer = 2\n");
+        std::fs::write(&path, "const newer = 2\n").unwrap();
+        assert!(replace(&path, "const old = 1\n", "const fixed = 1\n").is_err());
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "const newer = 2\n");
     }
 
     #[cfg(unix)]
@@ -295,16 +364,16 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("main.fl");
-        std::fs::write(&path, "let old = 1\n").unwrap();
+        std::fs::write(&path, "const old = 1\n").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
-        replace(&path, "let old = 1\n", "let fixed = 1\n").unwrap();
+        replace(&path, "const old = 1\n", "const fixed = 1\n").unwrap();
         assert_eq!(
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o640
         );
         let alias = root.path().join("alias.fl");
         std::fs::hard_link(&path, &alias).unwrap();
-        assert!(replace(&path, "let fixed = 1\n", "let changed = 2\n").is_err());
-        assert_eq!(std::fs::read_to_string(alias).unwrap(), "let fixed = 1\n");
+        assert!(replace(&path, "const fixed = 1\n", "const changed = 2\n").is_err());
+        assert_eq!(std::fs::read_to_string(alias).unwrap(), "const fixed = 1\n");
     }
 }

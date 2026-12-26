@@ -19,9 +19,9 @@ class TestReferences:
 
     def test_const_def_and_usage(self, lsp):
         open_doc(lsp, URI, F.MULTIPLE_FNS)
-        line, col = at(F.MULTIPLE_FNS, "let a")
-        # Cursor on the `a` of `let a = first(1)` — usage is on next line.
-        refs = result_list(lsp.references(URI, line, col + 4))
+        line, col = at(F.MULTIPLE_FNS, "a = first")
+        # Cursor on the `a` of `const a = first(1)` — usage is on next line.
+        refs = result_list(lsp.references(URI, line, col))
         assert len(refs) >= 2, f"Got {len(refs)} refs"
 
     def test_no_decl_when_include_declaration_false(self, lsp):

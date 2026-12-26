@@ -6,7 +6,7 @@ from . import fixtures as F
 
 class TestEdgeCases:
     def test_incomplete_expression_keeps_earlier_symbols(self, lsp):
-        source = "let answer = 42\nlet copy = answer\nlet pending = answer +"
+        source = "const answer = 42\nconst copy = answer\nconst pending = answer +"
         result = open_doc(lsp, URI, source)
         assert result.errors
         assert "number" in hover_text(lsp.hover(URI, 1, 13))
@@ -63,10 +63,10 @@ class TestRapidUpdates:
         stages = [
             "let ",
             "let test",
-            "let test(",
-            "let test() ",
-            "let test() {",
-            "let test() { 42 }",
+            "fn test(",
+            "fn test() ",
+            "fn test() {",
+            "fn test() { 42 }",
         ]
         for stage in stages:
             lsp.open_doc(self.URI, stage)

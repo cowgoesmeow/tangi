@@ -20,11 +20,11 @@ export type ApiError = Network(NetworkError) | Missing
     fs::write(root.join("main.fl"), r#"
 import { ProductId, OrderId, SortOrder, NetworkError, ApiError } from "./types"
 import trusted { state } from "./sdk"
-export let product() -> ProductId = { ProductId(Math.floor(2.5)) }
-export let order() -> OrderId = { OrderId(Math.floor(3.5)) }
-export let error() -> ApiError = { ApiError.Network(NetworkError.RequestFailed(message: "offline")) }
-export let change() -> SortOrder = {
-    let (value, setValue) = state<SortOrder>(Rating)
+export fn product(): ProductId { ProductId(Math.floor(2.5)) }
+export fn order(): OrderId { OrderId(Math.floor(3.5)) }
+export fn error(): ApiError { ApiError.Network(NetworkError.RequestFailed(message: "offline")) }
+export fn change(): SortOrder {
+    const (value, setValue) = state<SortOrder>(Rating)
     setValue(Recent)
     value
 }

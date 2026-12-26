@@ -659,7 +659,18 @@ impl Checker {
             return ok;
         }
         match ty {
-            _ if ty.is_option() => ty.unwrap_option(),
+            _ if ty.is_option() => {
+                if self.ctx.inside_collect {
+                    self.emit_error_with_help(
+                        "`collect` requires a `Result` for `?`",
+                        span,
+                        ErrorCode::InvalidTryOperator,
+                        "an absent option has no error to collect",
+                        "match the option and convert None to an explicit Err before collecting",
+                    );
+                }
+                ty.unwrap_option()
+            }
             _ => {
                 self.emit_error(
                     format!("`?` can only be used on `Result` or `Option`, found `{ty}`"),
@@ -861,7 +872,13 @@ impl Checker {
                 ty
             })
             .collect();
+        let was_inside = std::mem::replace(&mut self.ctx.inside_lambda, true);
+        let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
+        let outer_errors = self.ctx.collect_err_type.take();
         let return_type = self.check_expr(body);
+        self.ctx.inside_collect = outer_collect;
+        self.ctx.collect_err_type = outer_errors;
+        self.ctx.inside_lambda = was_inside;
         self.env.pop_scope();
         let required_params = param_types.len();
         Type::Function {
@@ -1025,6 +1042,7 @@ impl Checker {
         // and E is the error type from ? operations
         self.env.push_scope();
         let prev_inside_collect = self.ctx.inside_collect;
+        let outer_errors = self.ctx.collect_err_type.take();
         self.ctx.inside_collect = true;
         let mut last_type = Type::Unit;
         let mut err_type: Option<Type> = None;
@@ -1050,7 +1068,7 @@ impl Checker {
         }
 
         self.ctx.inside_collect = prev_inside_collect;
-        self.ctx.collect_err_type = None;
+        self.ctx.collect_err_type = outer_errors;
         self.env.pop_scope();
 
         let e = err_type.unwrap_or(Type::Unknown);
@@ -1482,26 +1500,6 @@ impl Checker {
                     );
                 }
 
-                // Resolve generics
-                let generic_params = Self::collect_generic_params(&params, &return_type);
-                let return_type = if !generic_params.is_empty() {
-                    let substitutions = if !resolved_type_args.is_empty() {
-                        generic_params
-                            .into_iter()
-                            .zip(resolved_type_args.iter().cloned())
-                            .collect()
-                    } else {
-                        Self::infer_generic_params(&generic_params, &params, &arg_types)
-                    };
-                    if substitutions.is_empty() {
-                        return_type.as_ref().clone()
-                    } else {
-                        Self::substitute_generics(&return_type, &substitutions)
-                    }
-                } else {
-                    return_type.as_ref().clone()
-                };
-
                 let param_offset = piped_prefix;
                 let source_slots = if args.iter().any(|arg| matches!(arg, Arg::Named { .. })) {
                     self.argument_slots.get(&callee.id).map(|slots| {
@@ -1518,6 +1516,26 @@ impl Checker {
                 };
                 let param_at =
                     |i: usize| params.get(source_slots.as_ref().map_or(i, |slots| slots[i]));
+                // Resolve generics
+                let generic_params = Self::collect_generic_params(&params, &return_type);
+                let return_type = if !generic_params.is_empty() {
+                    let substitutions = if !resolved_type_args.is_empty() {
+                        generic_params
+                            .into_iter()
+                            .zip(resolved_type_args.iter().cloned())
+                            .collect()
+                    } else {
+                        Self::infer_generic_params(&generic_params, param_at, &arg_types)
+                    };
+                    if substitutions.is_empty() {
+                        return_type.as_ref().clone()
+                    } else {
+                        Self::substitute_generics(&return_type, &substitutions)
+                    }
+                } else {
+                    return_type.as_ref().clone()
+                };
+
                 if has_placeholder && piped_ty_was_none {
                     // Partial application: type-check non-placeholder args, return function
                     for (i, arg_ty) in arg_types.iter().enumerate() {
@@ -1602,19 +1620,38 @@ impl Checker {
                         }
                     }
 
-                    // Pass 2 for arrow args (deferred during pass 1 above):
-                    // now that `params` is resolved, set lambda_param_hints
-                    // from the expected callback type so destructured params
-                    // get the right field types and the body return-type
-                    // infers against the hinted shape.
-                    for (i, arg) in args.iter().enumerate() {
-                        let e = match arg {
-                            Arg::Positional(e) | Arg::Named { value: e, .. } => e,
-                        };
-                        if !matches!(e.kind, ExprKind::Arrow { .. }) {
-                            continue;
+                    // Prefer callbacks whose input types are known. Each result can
+                    // unlock another callback, regardless of source or parameter order.
+                    // If there is a cycle, check in source order for diagnostics.
+                    let mut callbacks = args.iter().enumerate().filter_map(|(i, arg)| {
+                        let (Arg::Positional(e) | Arg::Named { value: e, .. }) = arg;
+                        matches!(e.kind, ExprKind::Arrow { .. }).then_some((i + param_offset, e))
+                    });
+                    let first = callbacks.next();
+                    let mut pending = Vec::new();
+                    if let Some(second) = callbacks.next() {
+                        pending.extend(first);
+                        pending.push(second);
+                        pending.extend(callbacks);
+                    }
+                    let mut single = first.filter(|_| pending.is_empty());
+                    let mut last_slot = 0;
+                    while let Some((idx, e)) = single.take().or_else(|| {
+                        if pending.is_empty() {
+                            return None;
                         }
-                        let idx = i + param_offset;
+                        let ready = pending.iter().position(|(idx, _)| {
+                            !matches!(param_at(*idx), Some(Type::Function { params, .. })
+                                if params.iter().any(|ty| super::type_var::any_nested(ty, &Type::is_undetermined)))
+                        });
+                        Some(pending.remove(ready.unwrap_or(0)))
+                    }) {
+                        let slot = source_slots.as_ref().map_or(idx, |slots| slots[idx]);
+                        if slot < last_slot {
+                            // TS contextual inference runs left-to-right in emitted slot order.
+                            self.expr_types.resolution_mut().callback_hints.insert(e.id);
+                        }
+                        last_slot = last_slot.max(slot);
                         if let Some(param_ty) = param_at(idx)
                             && let Type::Function {
                                 params: fn_params, ..
@@ -1631,6 +1668,17 @@ impl Checker {
                         if let Some(param_ty) = param_at(idx) {
                             let _ = unify::unify(param_ty, &actual_ty);
                         }
+                        if !pending.is_empty()
+                            && matches!(&actual_ty, Type::Function { return_type, .. }
+                                if matches!(return_type.as_ref(), Type::Tuple(_)))
+                            && let Some(Type::Function { return_type, .. }) = param_at(idx)
+                            && pending.iter().any(|(next, _)| {
+                                matches!(param_at(*next), Some(Type::Function { params, .. })
+                                    if params.iter().any(|input| Self::shares_inference_variable(return_type, input)))
+                            })
+                        {
+                            self.expr_types.resolution_mut().callback_hints.insert(e.id);
+                        }
                         if idx < arg_types.len() {
                             arg_types[idx] = actual_ty;
                         }
@@ -1645,10 +1693,35 @@ impl Checker {
                     for (_, arg_ty, param_ty) in pairs.clone() {
                         let _ = unify::unify(param_ty, arg_ty);
                     }
-                    for (i, arg_ty, param_ty) in pairs {
+                    for (i, arg_ty, param_ty) in pairs.clone() {
                         let resolved_param = param_ty.deep_resolved();
                         if !self.types_compatible(&resolved_param, arg_ty) {
                             let (msg, label) = self.type_mismatch_detail(&resolved_param, arg_ty);
+                            let conflicting = self.conflicting_inference_variable(param_ty, arg_ty);
+                            let origin = pairs.clone().find_map(|(previous, actual, expected)| {
+                                if previous >= i
+                                    || !conflicting.as_ref().is_some_and(|variable| Self::shares_inference_variable(variable, expected))
+                                    || super::type_var::any_nested(actual, &|ty| {
+                                        matches!(ty, Type::Unknown | Type::Error | Type::Var(_))
+                                    })
+                                    || !self.types_compatible(&expected.deep_resolved(), actual)
+                                {
+                                    return None;
+                                }
+                                let argument = previous.checked_sub(param_offset)
+                                    .and_then(|index| args.get(index))?;
+                                let (Arg::Positional(expr) | Arg::Named { value: expr, .. }) = argument;
+                                // Arrow bodies receive contextual hints after ordinary arguments
+                                // unify. Their inferred inputs cannot establish an earlier origin.
+                                if matches!(expr.kind, ExprKind::Arrow { .. }) {
+                                    return None;
+                                }
+                                let location = expr.span;
+                                Some(format!(
+                                    "argument {} at {}:{} constrains a shared type variable with `{actual}`; pass arguments satisfying the same inferred type",
+                                    previous + 1, location.line, location.column
+                                ))
+                            });
                             self.emit_error_with_help(
                                 format!("argument {} to `{callee_name}`: {}", i + 1, msg),
                                 i.checked_sub(param_offset)
@@ -1658,7 +1731,7 @@ impl Checker {
                                     }),
                                 ErrorCode::TypeMismatch,
                                 label,
-                                "pass a value of the parameter's expected type",
+                                origin.as_deref().unwrap_or("pass a value of the parameter's expected type"),
                             );
                         }
                     }
@@ -1996,7 +2069,7 @@ impl Checker {
                 (name.clone(), ty)
             })
             .collect();
-        let conflicts = self.constrain_record_inputs(fields, params, inputs, &substitutions);
+        let (conflicts, origins) = self.constrain_record_inputs(fields, params, inputs, &substitutions);
 
         let resolved_fields = if params.is_empty() {
             std::borrow::Cow::Borrowed(fields)
@@ -2050,18 +2123,58 @@ impl Checker {
                 } else {
                     ""
                 };
-                self.emit_error(
+                let mut diagnostic = super::Diagnostic::error(
                     format!(
                         "field `{}`{origin}: expected `{expected}`, found `{}`",
                         input.name, input.ty
                     ),
                     input.span,
-                    ErrorCode::TypeMismatch,
-                    format!("expected `{expected}`"),
-                );
+                )
+                .with_error_code(ErrorCode::TypeMismatch)
+                .with_label(format!("expected `{expected}`"));
+                if let Some(help) = origins.get(&index) {
+                    diagnostic = diagnostic.with_help(help);
+                }
+                self.problems.push(diagnostic);
             }
         }
         (!params.is_empty()).then(|| Type::Record(resolved_fields.into_owned()))
+    }
+
+    /// Compare allocation identity without resolving away the inference variables.
+    fn shares_inference_variable(left: &Type, right: &Type) -> bool {
+        super::type_var::any_nested(left, &|left| {
+            let Type::Var(left) = left else { return false };
+            super::type_var::any_nested(right, &|right| {
+                matches!(right, Type::Var(right) if Arc::ptr_eq(left, right))
+            })
+        })
+    }
+
+    /// Recover only variables whose own evidence conflicts, not variables in an
+    /// unrelated part of an otherwise-invalid argument. No provenance work is
+    /// performed until normal compatibility checking has already failed.
+    fn conflicting_inference_variable(&self, parameter: &Type, actual: &Type) -> Option<Type> {
+        let mut variables = HashMap::new();
+        let symbolic = super::type_var::map_children(parameter, &mut |ty| {
+            if !matches!(ty, Type::Var(_)) {
+                return None;
+            }
+            let name = format!("$inference{}", variables.len());
+            variables.insert(name.clone(), ty.clone());
+            Some(Type::Named(name))
+        });
+        let names = variables.keys().cloned().collect::<Vec<_>>();
+        let mut conflicting = None;
+        Self::visit_generic_evidence(&symbolic, actual, &names, &mut |name, evidence| {
+            let variable = &variables[name];
+            if conflicting.is_none()
+                && !self.types_compatible(&variable.deep_resolved(), evidence)
+            {
+                conflicting = Some(variable.clone());
+            }
+        });
+        conflicting
     }
 
     fn constrain_record_inputs(
@@ -2070,11 +2183,12 @@ impl Checker {
         params: &[String],
         inputs: &[RecordFieldInput<'_>],
         substitutions: &HashMap<String, Type>,
-    ) -> Vec<bool> {
+    ) -> (Vec<bool>, HashMap<usize, String>) {
         use super::type_var;
         let mut conflicts = vec![false; inputs.len()];
+        let mut origins = HashMap::new();
         if params.is_empty() {
-            return conflicts;
+            return (conflicts, origins);
         }
         for (index, input) in inputs.iter().enumerate() {
             let (_, expected) = fields
@@ -2097,10 +2211,38 @@ impl Checker {
                 };
                 if unify::unify(&substitutions[name], &evidence).is_err() {
                     conflicts[index] = true;
+                    if !origins.contains_key(&index) {
+                        for previous in &inputs[..index] {
+                            let Some((_, template)) = fields.iter().find(|(field, _)| field == &previous.name) else {
+                                continue;
+                            };
+                            let actual = self.record_input_type(
+                                previous.expr, &previous.ty, RecordInputPurpose::Inference,
+                            );
+                            let mut constraint = None;
+                            Self::visit_generic_evidence(template, &actual, params, &mut |generic, evidence| {
+                                if generic == name
+                                    && !type_var::any_nested(evidence, &|ty| matches!(ty, Type::Unknown | Type::Error | Type::Var(_)))
+                                    && self.types_compatible(&substitutions[name].deep_resolved(), evidence)
+                                {
+                                    constraint = Some(format!(
+                                        "type parameter `{name}` was constrained to `{evidence}` by field `{}`{} at {}:{}; use compatible values for fields sharing `{name}`",
+                                        previous.name,
+                                        if previous.expr.is_none() { " from spread" } else { "" },
+                                        previous.span.line, previous.span.column,
+                                    ));
+                                }
+                            });
+                            if let Some(help) = constraint {
+                                origins.insert(index, help);
+                                break;
+                            }
+                        }
+                    }
                 }
             });
         }
-        conflicts
+        (conflicts, origins)
     }
 
     /// Literal absence gives no inference constraint, but proves safe bottom
@@ -3578,14 +3720,16 @@ impl Checker {
 
     /// Infer generic params by matching argument types against parameter types.
     /// e.g., param `S` with arg `string` → S = string
-    fn infer_generic_params(
+    fn infer_generic_params<'a>(
         generic_params: &[String],
-        param_types: &[Type],
+        param_at: impl Fn(usize) -> Option<&'a Type>,
         arg_types: &[Type],
     ) -> HashMap<String, Type> {
         let mut subs = HashMap::new();
-        for (param_ty, arg_ty) in param_types.iter().zip(arg_types.iter()) {
-            Self::unify_for_inference(param_ty, arg_ty, generic_params, &mut subs);
+        for (i, arg_ty) in arg_types.iter().enumerate() {
+            if let Some(param_ty) = param_at(i) {
+                Self::unify_for_inference(param_ty, arg_ty, generic_params, &mut subs);
+            }
         }
         subs
     }
@@ -3996,7 +4140,7 @@ impl Checker {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn resolve_member_type(&mut self, obj_ty: &Type, field: &str, span: Span) -> Type {
+    pub(super) fn resolve_member_type(&mut self, obj_ty: &Type, field: &str, span: Span) -> Type {
         // Rule 6: No property access on unnarrowed unions
         if obj_ty.is_result() {
             self.emit_error_with_help(
@@ -4589,5 +4733,21 @@ pub fn simple_resolve_type_expr<T>(type_expr: &crate::parser::ast::TypeExpr<T>) 
                 resolved.into_iter().next().unwrap_or(Type::Unknown)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod inference_conflict_tests {
+    use super::*;
+
+    #[test]
+    fn inference_conflict_variable_identity_is_not_the_numeric_id() {
+        let left = Type::unbound(1);
+        let unrelated = Type::unbound(1);
+        assert!(!Checker::shares_inference_variable(&left, &unrelated));
+        assert!(Checker::shares_inference_variable(
+            &Type::Array(Arc::new(left.clone())),
+            &left,
+        ));
     }
 }

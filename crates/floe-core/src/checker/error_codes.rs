@@ -154,6 +154,8 @@ pub enum ErrorCode {
     /// Codegen reached an expression the checker had already rejected,
     /// so there is no TypeScript it can stand for.
     UnemittableExpression,
+    InvalidAssignment,
+    UnnecessaryMutability,
 }
 
 impl ErrorCode {
@@ -223,6 +225,8 @@ impl ErrorCode {
             Self::StructuralImpl => "E057",
             Self::UnvalidatableParseType => "E058",
             Self::UnemittableExpression => "E059",
+            Self::InvalidAssignment => "E060",
+            Self::UnnecessaryMutability => "W008",
         }
     }
 }

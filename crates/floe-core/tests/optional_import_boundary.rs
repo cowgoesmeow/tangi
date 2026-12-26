@@ -23,15 +23,15 @@ export function read(present: boolean): { label?: string | undefined; clear?: st
 import trusted { inspect, nested, read } from "./foreign"
 typealias Input = { label: Option<string>, clear: Settable<string> }
 type Label = { label: Option<string> }
-export let relay(value: Input) -> string = { inspect(value) }
-export let relayNested(values: Array<Label>) -> string = { nested(values) }
-export let readBack() -> Input = {
-  let value = read(true)
+export fn relay(value: Input): string { inspect(value) }
+export fn relayNested(values: Array<Label>): string { nested(values) }
+export fn readBack(): Input {
+  const value = read(true)
   { label: value.label, clear: value.clear }
 }
-export let readMissingBack() = { read(false) }
-export let readRequiredBack() -> Input = {
-  let value = read(false)
+export fn readMissingBack() { read(false) }
+export fn readRequiredBack(): Input {
+  const value = read(false)
   { label: value.label, clear: value.clear }
 }
 "#;

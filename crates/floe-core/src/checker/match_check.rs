@@ -138,10 +138,10 @@ impl Checker {
                 // Ok/Err destructuring emits a Result discriminant check. A
                 // plain value (including a relative TS return) has no such tag.
                 if !handled
-                    && matches!(
+                    && (matches!(subject_ty, Type::Record(_)) || matches!(
                         name.as_str(),
                         crate::type_layout::VARIANT_OK | crate::type_layout::VARIANT_ERR
-                    )
+                    ))
                     && !matches!(subject_ty, Type::Error | Type::Var(_))
                 {
                     self.emit_error_with_help(
@@ -149,7 +149,11 @@ impl Checker {
                         pattern.span,
                         ErrorCode::TypeMismatch,
                         "variant pattern does not match the subject type",
-                        "match Ok/Err on a Result; relative TypeScript calls return values directly. Use `parse<T>(value)` to validate data first",
+                        if matches!(subject_ty, Type::Record(_)) {
+                            "match the fields of the record directly"
+                        } else {
+                            "match Ok/Err on a Result; relative TypeScript calls return values directly. Use `parse<T>(value)` to validate data first"
+                        },
                     );
                     for pat in fields.patterns() {
                         self.check_pattern(pat, &Type::Error);
@@ -164,8 +168,10 @@ impl Checker {
                 }
             }
             PatternKind::Record { fields } => {
-                for (_, pat) in fields {
-                    self.check_pattern(pat, &Type::Unknown);
+                let ty = self.env.resolve_to_concrete(subject_ty, &expr::simple_resolve_type_expr);
+                for (field, pat) in fields {
+                    let field_ty = self.resolve_member_type(&ty, field, pat.span);
+                    self.check_pattern(pat, &field_ty);
                 }
             }
             PatternKind::StringPattern { segments } => {

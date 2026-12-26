@@ -65,6 +65,19 @@ fn linear(template: &str, count: usize) -> bool {
 }
 
 impl TypeScriptGenerator<'_> {
+    pub(super) fn callback_input(&self, ty: &Type) -> Option<String> {
+        match ty {
+            Type::Named(name) if self.ctx.type_defs.contains_key(name) => Some(intrinsic_parameter(ty)),
+            Type::String | Type::Number | Type::Bool => Some(intrinsic_parameter(ty)),
+            Type::Array(inner) => Some(format!("Array<{}>", self.callback_input(inner)?)),
+            Type::Tuple(items) => {
+                let parts = items.iter().map(|item| self.callback_input(item)).collect::<Option<Vec<_>>>()?;
+                Some(format!("readonly [{}]", parts.join(", ")))
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn emit_pipe(&mut self, left: &TypedExpr, right: &TypedExpr) -> Document {
         self.emit_invocation(right, Some(left))
     }

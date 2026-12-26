@@ -22,7 +22,7 @@ fn source(root: &Path) {
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
         root.join("src/main.fl"),
-        "export let answer() -> number = { 42 }\n",
+        "export fn answer(): number { 42 }\n",
     )
     .unwrap();
 }
@@ -123,7 +123,7 @@ fn excluded_member_and_unresolved_import_fail_without_artifacts() {
     .unwrap();
     fs::write(
         member.join("src/main.fl"),
-        "import { absent } from \"./missing.fl\"\nexport let answer() -> number = { absent() }\n",
+        "import { absent } from \"./missing.fl\"\nexport fn answer(): number { absent() }\n",
     )
     .unwrap();
     let text = doctor(&member, false);

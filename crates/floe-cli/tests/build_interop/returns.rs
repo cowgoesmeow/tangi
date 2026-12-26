@@ -7,14 +7,14 @@ fn nested_result_returns_stop_at_the_first_failure_in_source_order() {
         (
             "main.fl",
             r#"import trusted { record } from "./counter"
-let join(a: number, b: number, c: number) -> number = { a + b + c }
-export let invoke(input: Result<number, string>) -> Result<number, string> = {
+fn join(a: number, b: number, c: number): number { a + b + c }
+export fn invoke(input: Result<number, string>): Result<number, string> {
     Ok(join(record(1), input?, record(2)))
 }
-export let binary(first: Result<number, string>, second: Result<number, string>) -> Result<number, string> = {
+export fn binary(first: Result<number, string>, second: Result<number, string>): Result<number, string> {
     Ok(record(3) + first? + record(4) + second? + record(5))
 }
-export let nested(input: Result<Result<number, string>, string>) -> Result<number, string> = {
+export fn nested(input: Result<Result<number, string>, string>): Result<number, string> {
     Ok((input?)? + record(6))
 }
 "#,
@@ -55,16 +55,16 @@ fn lazy_match_and_boolean_paths_do_not_run_unselected_unwraps() {
         (
             "main.fl",
             r#"import trusted { record } from "./counter"
-export let choose(flag: boolean, input: Result<number, string>) -> Result<number, string> = {
+export fn choose(flag: boolean, input: Result<number, string>): Result<number, string> {
     match flag {
         true -> Ok(input? + record(10)),
         false -> Ok(record(20))
     }
 }
-export let andThen(flag: boolean, input: Result<number, string>) -> Result<boolean, string> = {
+export fn andThen(flag: boolean, input: Result<number, string>): Result<boolean, string> {
     Ok(flag && input? > 0 && record(30) > 0)
 }
-export let orElse(flag: boolean, input: Result<number, string>) -> Result<boolean, string> = {
+export fn orElse(flag: boolean, input: Result<number, string>): Result<boolean, string> {
     Ok(flag || input? > 0 || record(40) > 0)
 }
 "#,
@@ -102,8 +102,8 @@ fn option_returns_accept_falsy_payloads_and_canonicalize_absence() {
         (
             "main.fl",
             r#"import trusted { record } from "./counter"
-export let option(input: Option<number>) -> Option<number> = { Some(record(1) + input? + record(2)) }
-export let boolean(input: Option<boolean>) -> Option<boolean> = { Some(input?) }
+export fn option(input: Option<number>): Option<number> { Some(record(1) + input? + record(2)) }
+export fn boolean(input: Option<boolean>): Option<boolean> { Some(input?) }
 "#,
         ),
     ]);
@@ -131,19 +131,19 @@ fn asynchronous_nested_returns_keep_await_in_the_enclosing_async_function() {
         (
             "main.fl",
             r#"import trusted { record } from "./counter"
-export async let nested(input: Promise<Result<number, string>>) -> Result<number, string> = {
+export async fn nested(input: Promise<Result<number, string>>): Result<number, string> {
     Ok(record(1) + (input |> await)? + record(2))
 }
-export async let lazy(flag: boolean, input: Promise<Result<number, string>>) -> Result<number, string> = {
+export async fn lazy(flag: boolean, input: Promise<Result<number, string>>): Result<number, string> {
     match flag {
         true -> Ok((input |> await)? + record(3)),
         false -> Ok(record(4))
     }
 }
-export async let option(input: Promise<Option<number>>) -> Option<number> = {
+export async fn option(input: Promise<Option<number>>): Option<number> {
     Some((input |> await)? + record(5))
 }
-export async let shortCircuit(flag: boolean, input: Promise<Result<number, string>>) -> Result<boolean, string> = {
+export async fn shortCircuit(flag: boolean, input: Promise<Result<number, string>>): Result<boolean, string> {
     Ok(flag && (input |> await)? > 0 && record(6) > 0)
 }
 "#,
@@ -186,9 +186,9 @@ main().catch(e => { throw e; });
 #[test]
 fn incompatible_question_mark_returns_are_e005() {
     for source in [
-        "export let run(input: Option<number>) -> Result<number, string> = { Ok(input?) }",
-        "export let run(input: Result<number, string>) -> Option<number> = { Some(input?) }",
-        "export let run(input: Result<number, number>) -> Result<number, string> = { Ok(input?) }",
+        "export fn run(input: Option<number>): Result<number, string> { Ok(input?) }",
+        "export fn run(input: Result<number, string>): Option<number> { Some(input?) }",
+        "export fn run(input: Result<number, number>): Result<number, string> { Ok(input?) }",
     ] {
         let dir = fixture(&[("main.fl", source)]);
         rejected(dir.path(), "main.fl", &["E005"]);
@@ -200,10 +200,10 @@ fn collect_preserves_tuple_bindings_and_accumulates_independent_failures() {
     let dir = fixture(&[(
         "main.fl",
         r#"
-export let both(pair: Result<(number, number), string>, other: Result<number, string>) -> Result<number, Array<string>> = {
+export fn both(pair: Result<(number, number), string>, other: Result<number, string>): Result<number, Array<string>> {
     collect {
-        let (a, b) = pair?
-        let c = 1 + other?
+        const (a, b) = pair?
+        const c = 1 + other?
         a + b + c
     }
 }

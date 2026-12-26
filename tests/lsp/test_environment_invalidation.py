@@ -8,8 +8,8 @@ from .conftest import LspClient, diag_errors, open_and_diagnose
 
 
 PUBLISH = "textDocument/publishDiagnostics"
-GOOD = 'export let value() -> number = { 1 }\n'
-BAD = 'export let value() -> string = { "bad" }\n'
+GOOD = 'export fn value(): number { 1 }\n'
+BAD = 'export fn value(): string { "bad" }\n'
 
 
 @pytest.fixture
@@ -46,7 +46,7 @@ def test_server_dependency_edit_does_not_republish_client(lsp, tmp_path, extensi
     dep.write_text(GOOD if extension == "fl" else "export function value(): number { return 1; }\n")
     server = (tmp_path / "main.server.fl").as_uri()
     client = (tmp_path / "main.client.fl").as_uri()
-    source = 'import { value } from "./dep.server"\nexport let run() -> number = { value() }\n'
+    source = 'import { value } from "./dep.server"\nexport fn run(): number { value() }\n'
     assert not open_and_diagnose(lsp, server, source).errors
     assert not open_and_diagnose(lsp, client, GOOD).errors
     lsp.drain_notifications(PUBLISH)
@@ -62,7 +62,7 @@ def test_create_delete_and_rename_recover_missing_server_import(lsp, tmp_path):
     renamed = tmp_path / "old.server.fl"
     server = (tmp_path / "main.server.fl").as_uri()
     client = (tmp_path / "main.client.fl").as_uri()
-    source = 'import { value } from "./dep.server"\nexport let run() -> number = { value() }\n'
+    source = 'import { value } from "./dep.server"\nexport fn run(): number { value() }\n'
     assert open_and_diagnose(lsp, server, source).errors
     assert not open_and_diagnose(lsp, client, GOOD).errors
     lsp.drain_notifications(PUBLISH)
@@ -84,7 +84,7 @@ def test_watched_disk_edit_keeps_open_dependency_overlay(lsp, tmp_path):
     dep.write_text(GOOD)
     server = (tmp_path / "main.server.fl").as_uri()
     assert not open_and_diagnose(lsp, dep.as_uri(), GOOD).errors
-    source = 'import { value } from "./dep.server"\nexport let run() -> number = { value() }\n'
+    source = 'import { value } from "./dep.server"\nexport fn run(): number { value() }\n'
     assert not open_and_diagnose(lsp, server, source).errors
     lsp.drain_notifications(PUBLISH)
     dep.write_text(BAD)
@@ -101,7 +101,7 @@ def test_project_inputs_recover_unchanged_open_document(lsp, tmp_path, filename)
     declaration.write_text("declare const ambientValue: number;\n")
     config.write_text('{"extends":"./base.jsonc"}')
     main = (tmp_path / "main.fl").as_uri()
-    assert not open_and_diagnose(lsp, main, 'export let run() -> number = { ambientValue }\n').errors
+    assert not open_and_diagnose(lsp, main, 'export fn run(): number { ambientValue }\n').errors
     lsp.drain_notifications(PUBLISH)
     declaration.write_text("declare const ambientValue: string;\n")
     path = tmp_path / filename

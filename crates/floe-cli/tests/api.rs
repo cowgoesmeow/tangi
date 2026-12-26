@@ -101,7 +101,7 @@ fn api_real_typescript_to_floe_migration_is_read_only() {
     let baseline = fs::read(root.join("floe-api.json")).unwrap();
     fs::write(
         root.join("index.fl"),
-        "export let twice(value: number) -> number = { value * 2 }\n",
+        "export fn twice(value: number): number { value * 2 }\n",
     )
     .unwrap();
     fs::write(
@@ -115,7 +115,7 @@ fn api_real_typescript_to_floe_migration_is_read_only() {
     assert!(!root.join("__floe_api_emit__").exists());
     fs::write(
         root.join("index.fl"),
-        "export let twice(value: number, required: number) -> number = { value + required }\n",
+        "export fn twice(value: number, required: number): number { value + required }\n",
     )
     .unwrap();
     assert!(!run(root, &["api", "check"]).status.success());
@@ -317,7 +317,7 @@ fn api_floe_only_tsconfig_inputs_and_jsx_overlays() {
     .unwrap();
     fs::write(
         root.join("src/index.fl"),
-        "export let twice(value: number) -> number = { value * 2 }\n",
+        "export fn twice(value: number): number { value * 2 }\n",
     )
     .unwrap();
     fs::write(
@@ -330,12 +330,12 @@ fn api_floe_only_tsconfig_inputs_and_jsx_overlays() {
     // JSX needs the TSX virtual filename for both roots and transitive imports.
     fs::write(
         root.join("src/view.fl"),
-        "export let View() = { <div /> }\n",
+        "export fn View() { <div /> }\n",
     )
     .unwrap();
     fs::write(
         root.join("src/index.fl"),
-        "import { View } from \"./view.fl\"\nexport let App() = { <View /> }\n",
+        "import { View } from \"./view.fl\"\nexport fn App() { <View /> }\n",
     )
     .unwrap();
     fs::create_dir_all(root.join("node_modules/@types/react")).unwrap();

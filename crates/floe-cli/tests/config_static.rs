@@ -22,9 +22,9 @@ fn browser_build_accepts_literal_and_narrowed_boolean_conditions() {
     run(root, &["config", "init", "--runtime", "browser"], true);
     fs::write(
         root.join("main.fl"),
-        r#"export let result = if true { 1 } else { 2 }
-export let other = if false { 1 } else { 2 }
-export let choose(flag: boolean) -> number = {
+        r#"export const result = if true { 1 } else { 2 }
+export const other = if false { 1 } else { 2 }
+export fn choose(flag: boolean): number {
     if flag { if flag { 3 } else { 4 } } else { 5 }
 }
 "#,
@@ -143,7 +143,7 @@ fn show_resolves_all_targets_and_validate_checks_inherited_files() {
     fs::write(
         root.join("floe.config.fl"),
         r#"import { defineConfig } from "floe/config"
-let config = defineConfig({
+const config = defineConfig({
     extends: "./base.jsonc",
     environments: { web: { runtime: "browser", include: ["src/**"] }, api: "node" },
 })
@@ -186,8 +186,8 @@ fn static_config_is_checked_formatted_and_never_emitted() {
     let root = tmp.path();
     fs::write(root.join("package.json"), "{}").unwrap();
     fs::write(root.join("base.jsonc"), r#"{"conditions":["development"]}"#).unwrap();
-    fs::write(root.join("floe.config.fl"), "import { defineConfig } from \"floe/config\"\nlet runtime=\"browser\"\nlet config=defineConfig({extends: \"./base.jsonc\", runtime: runtime})\nexport default config\n").unwrap();
-    fs::write(root.join("main.fl"), "export let answer = 42\n").unwrap();
+    fs::write(root.join("floe.config.fl"), "import { defineConfig } from \"floe/config\"\nconst runtime=\"browser\"\nconst config=defineConfig({extends: \"./base.jsonc\", runtime: runtime})\nexport default config\n").unwrap();
+    fs::write(root.join("main.fl"), "export const answer = 42\n").unwrap();
     run(root, &["check", "floe.config.fl"], true);
     run(root, &["check", "."], true);
     run(root, &["fmt", "floe.config.fl"], true);
@@ -215,8 +215,8 @@ fn static_config_is_checked_formatted_and_never_emitted() {
 fn native_config_wins_without_parsing_shadowed_jsonc() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    fs::write(root.join("floe.config.fl"), "import { defineConfig } from \"floe/config\"\nlet config = defineConfig({runtime: \"browser\"})\nexport default config\n").unwrap();
-    fs::write(root.join("main.fl"), "export let title = document.title\n").unwrap();
+    fs::write(root.join("floe.config.fl"), "import { defineConfig } from \"floe/config\"\nconst config = defineConfig({runtime: \"browser\"})\nexport default config\n").unwrap();
+    fs::write(root.join("main.fl"), "export const title = document.title\n").unwrap();
     fs::write(root.join("floe.jsonc"), "not valid jsonc").unwrap();
     for args in [
         &["env", "main.fl"],
@@ -255,7 +255,7 @@ fn native_config_wins_without_parsing_shadowed_jsonc() {
 fn dynamic_configuration_is_rejected_without_running_it() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    fs::write(root.join("floe.config.fl"), "import { defineConfig } from \"floe/config\"\nlet config = defineConfig({runtime: readRuntime()})\nexport default config\n").unwrap();
+    fs::write(root.join("floe.config.fl"), "import { defineConfig } from \"floe/config\"\nconst config = defineConfig({runtime: readRuntime()})\nexport default config\n").unwrap();
     for args in [
         vec!["check", "floe.config.fl"],
         vec!["build", "floe.config.fl"],

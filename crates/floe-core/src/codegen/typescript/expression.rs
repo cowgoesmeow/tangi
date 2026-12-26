@@ -90,8 +90,34 @@ impl<'a> TypeScriptGenerator<'a> {
                     docs.push(pretty::str("async "));
                 }
                 docs.push(pretty::str("("));
-                docs.push(self.emit_params(params));
-                docs.push(pretty::str(") => "));
+                if self.ctx.resolution.callback_hints.contains(&expr.id)
+                    && let crate::checker::Type::Function { params: inputs, .. } = expr.ty.as_ref()
+                {
+                    for (i, param) in params.iter().enumerate() {
+                        if i > 0 {
+                            docs.push(pretty::str(", "));
+                        }
+                        docs.push(self.emit_param(param));
+                        if param.type_ann.is_none() && param.default.is_none()
+                            && let Some(input) = inputs.get(i)
+                            && let Some(name) = self.callback_input(input)
+                        {
+                            docs.push(pretty::str(format!(": {name}")));
+                        }
+                    }
+                } else {
+                    docs.push(self.emit_params(params));
+                }
+                docs.push(pretty::str(")"));
+                // Generic inference otherwise widens a tuple literal to an array
+                // before a dependent callback gets a chance to constrain it.
+                if !async_fn && self.ctx.resolution.callback_hints.contains(&expr.id)
+                    && matches!(body.ty.as_ref(), crate::checker::Type::Tuple(_))
+                    && let Some(result) = self.callback_input(&body.ty)
+                {
+                    docs.push(pretty::str(format!(": {result}")));
+                }
+                docs.push(pretty::str(" => "));
                 if matches!(body.kind, ExprKind::Block(_))
                     || crate::lowering::returns::has_unwrap(body)
                 {
@@ -768,14 +794,14 @@ impl<'a> TypeScriptGenerator<'a> {
         for (i, item) in items.iter().enumerate() {
             inner.push(pretty::line());
             let (expr, binding) = match &item.kind {
-                ItemKind::Const(decl) => (&decl.value, Some(&decl.binding)),
-                ItemKind::Expr(expr) => (expr, None),
+                ItemKind::Const(decl) => (&decl.value, Some(decl)),
+                ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => (expr, None),
                 _ => {
                     inner.push(self.emit_item(item));
                     continue;
                 }
             };
-            let tail = binding.is_none() && i + 1 == items.len();
+            let tail = matches!(item.kind, ItemKind::Expr(_)) && i + 1 == items.len();
             if tail && crate::lowering::returns::has_unwrap(expr) {
                 inner.push(pretty::str(
                     "if ($errors.length) return { ok: false as const, error: $errors };",
@@ -796,18 +822,21 @@ impl<'a> TypeScriptGenerator<'a> {
             inner.push(pretty::str(format!(
                 "; if (!{temp}.ok) $errors.push({temp}.error);"
             )));
-            if let Some(binding) = binding {
+            if let Some(decl) = binding {
+                let binding = &decl.binding;
                 let fallback = match binding {
                     ConstBinding::Name(_) => "undefined",
                     ConstBinding::Tuple(_) => "[]",
                     ConstBinding::Object(_) => "{}",
                 };
                 inner.push(pretty::line());
-                inner.push(pretty::str("const "));
+                inner.push(pretty::str(if decl.mutable { "let " } else { "const " }));
                 inner.push(self.emit_binding(binding));
                 inner.push(pretty::str(format!(
                     " = {temp}.ok ? {temp}.value : {fallback} as any;"
                 )));
+            } else if let ItemKind::Assign { name, .. } = &item.kind {
+                inner.push(pretty::str(format!(" else {{ {name} = {temp}.value; }}")));
             } else if tail {
                 result = pretty::str(format!("{temp}.ok ? {temp}.value : undefined as never"));
             }
@@ -874,7 +903,7 @@ impl<'a> TypeScriptGenerator<'a> {
 /// item (glb #1516).
 pub(super) fn collect_block_is_async(items: &[TypedItem]) -> bool {
     items.iter().any(|item| match &item.kind {
-        ItemKind::Expr(e) => expr_contains_await(e),
+        ItemKind::Expr(e) | ItemKind::Assign { value: e, .. } => expr_contains_await(e),
         ItemKind::Const(c) => expr_contains_await(&c.value),
         _ => false,
     })

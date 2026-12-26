@@ -49,14 +49,14 @@ export function argument(mode: number, position: number): number {
             "main.fl",
             r#"import { sync, later, nested } from "risky"
 import trusted { argument } from "./arguments"
-export let call(mode: number) -> Result<number, Error> = { sync(argument(mode, 1), argument(mode, 2)) }
-export async let delay(mode: number) -> Result<number, Error> = { later(argument(mode, 1), argument(mode, 2)) |> await }
-export let payload() -> Result<Result<number, string>, Error> = { nested() }
-export async let piped(mode: number) -> Result<number, Error> = {
+export fn call(mode: number): Result<number, Error> { sync(argument(mode, 1), argument(mode, 2)) }
+export async fn delay(mode: number): Result<number, Error> { later(argument(mode, 1), argument(mode, 2)) |> await }
+export fn payload(): Result<Result<number, string>, Error> { nested() }
+export async fn piped(mode: number): Result<number, Error> {
     argument(mode, 1) |> later(argument(mode, 2)) |> await
 }
-export async let captured(mode: number) -> Result<number, Error> = {
-    let invoke = later(argument(mode, 1), _)
+export async fn captured(mode: number): Result<number, Error> {
+    const invoke = later(argument(mode, 1), _)
     invoke(argument(mode, 2)) |> await
 }
 "#,
@@ -65,8 +65,8 @@ export async let captured(mode: number) -> Result<number, Error> = {
             "trusted.fl",
             r#"import trusted { sync, later } from "risky"
 import trusted { argument } from "./arguments"
-export let call(mode: number) -> number = { sync(argument(mode, 1), argument(mode, 2)) }
-export async let delay(mode: number) -> number = { later(argument(mode, 1), argument(mode, 2)) |> await }
+export fn call(mode: number): number { sync(argument(mode, 1), argument(mode, 2)) }
+export async fn delay(mode: number): number { later(argument(mode, 1), argument(mode, 2)) |> await }
 "#,
         ),
     ])
@@ -193,10 +193,10 @@ fn untrusted_generic_rest_calls_preserve_types_and_source_names() {
         (
             "main.fl",
             r#"import { first } from "generic"
-export let call(select: string, args: string, error: string, receiver: string) -> Result<string, Error> = {
+export fn call(select: string, args: string, error: string, receiver: string): Result<string, Error> {
     first<string>(select, args, error, receiver)
 }
-export let inferred(select: number, args: number, error: number, receiver: number) -> Result<number, Error> = {
+export fn inferred(select: number, args: number, error: number, receiver: number): Result<number, Error> {
     first(select, args, error, receiver)
 }
 "#,
@@ -226,7 +226,7 @@ fn trusted_and_untrusted_calls_still_require_numeric_arguments() {
     let dir = project();
     for trust in ["", "trusted "] {
         let source = format!(
-            "import {trust}{{ sync, later }} from \"risky\"\nexport let invalid() -> number = {{ sync(\"wrong\", 2) }}\nexport async let invalidAsync() -> number = {{ later(\"wrong\", 2) |> await }}\n"
+            "import {trust}{{ sync, later }} from \"risky\"\nexport fn invalid(): number {{ sync(\"wrong\", 2) }}\nexport async fn invalidAsync(): number {{ later(\"wrong\", 2) |> await }}\n"
         );
         std::fs::write(dir.path().join("bad.fl"), &source).expect("invalid source");
         let output = super::build_file(dir.path(), "bad.fl");

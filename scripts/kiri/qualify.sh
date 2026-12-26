@@ -33,6 +33,10 @@ compile_version() {
   bin=$("${installer[@]}" which --tool "http:floe@$release" floe | tr -d '\r')
   local cli=("${runner[@]}" "$bin")
   [[ $("${cli[@]}" --version | tr -d '\r') == "floe $release" ]]
+  if [[ $output == upgrade/dist ]]; then
+    "${cli[@]}" check "source files" --fix --dry-run
+    "${cli[@]}" check "source files" --fix
+  fi
   "${cli[@]}" check "source files"
   "${cli[@]}" build "source files" --emit js --out-dir "$output"
   for stem in index sample; do
@@ -43,7 +47,9 @@ mv src "source files"
 install_version "$4" "$previous"
 compile_version "$previous" install/dist
 install_version "$archives" "$version"
+cp -R "source files" original
 compile_version "$version" upgrade/dist
+cp original/*.fl "source files/"
 compile_version "$previous" rollback/dist
 for stem in index sample; do
   for suffix in js d.ts; do cmp "install/dist/$stem.$suffix" "rollback/dist/$stem.$suffix"; done

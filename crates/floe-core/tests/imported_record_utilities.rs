@@ -17,11 +17,11 @@ import { Customer } from "./crm"
 typealias Editable<T> = Partial<Omit<T, "id">>
 typealias Public = Pick<Customer, OneOf<"id", "name">>
 export typealias Selected<K> = Pick<Customer, Extract<K, "name">>
-export let display(customer: Public) -> string = { customer.name }
-export let update(customer: Editable<Customer>) -> Option<string> = { customer.name }
-export let nickname(customer: Required<Customer>) -> Option<string> = { customer.nickname }
-export let note(customer: Partial<Customer>) -> Settable<string> = { customer.note }
-export let partialNickname(customer: Partial<Customer>) -> Option<string> = { customer.nickname }
+export fn display(customer: Public): string { customer.name }
+export fn update(customer: Editable<Customer>): Option<string> { customer.name }
+export fn nickname(customer: Required<Customer>): Option<string> { customer.nickname }
+export fn note(customer: Partial<Customer>): Settable<string> { customer.note }
+export fn partialNickname(customer: Partial<Customer>): Option<string> { customer.nickname }
 "#;
     fs::write(root.join("main.fl"), source).unwrap();
     let compiled = PackageCompiler::new(root.to_owned())
@@ -99,7 +99,7 @@ fn configured_typescript_libs_do_not_hide_record_utility_checks_or_user_shadows(
     let source = r#"
 import { Customer } from "./crm"
 typealias Public = Pick<Customer, "name">
-export let display(customer: Public) -> string = { customer.name }
+export fn display(customer: Public): string { customer.name }
 "#;
     let path = root.join("main.fl");
     fs::write(&path, source).unwrap();
@@ -150,7 +150,7 @@ void name;
 
     let shadow = r#"
 typealias Pick<T> = { payload: T }
-export let payload(value: Pick<number>) -> number = { value.payload }
+export fn payload(value: Pick<number>): number { value.payload }
 "#;
     fs::write(&path, shadow).unwrap();
     let compiled = PackageCompiler::new(root.to_owned())

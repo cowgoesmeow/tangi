@@ -5,9 +5,9 @@ title: Types
 ## Primitives
 
 ```floe
-let name: string = "Alice"
-let age: number = 30
-let active: boolean = true
+const name: string = "Alice"
+const age: number = 30
+const active: boolean = true
 ```
 
 ## Declaring Types
@@ -46,7 +46,7 @@ type User = {
 Construct records with **brace form**, `Type { field: value, ... }`:
 
 ```floe
-let user = User { name: "Alice", email: "a@b.com", age: 30 }
+const user = User { name: "Alice", email: "a@b.com", age: 30 }
 ```
 
 Brace form resolves the type name in the **type namespace** only. Paren-form
@@ -59,16 +59,16 @@ desugar to `{ name: name }`.
 When a required field is missing, the checker points out same-named bindings you can use as shorthand. For misspellings it suggests only fields not already supplied.
 
 ```floe
-let name = "Alice"
-let email = "a@b.com"
-let age = 30
-let user = User { name, email, age }
+const name = "Alice"
+const email = "a@b.com"
+const age = 30
+const user = User { name, email, age }
 ```
 
 Update with spread — explicit fields first, `..base` last, explicit wins:
 
 ```floe
-let updated = User { age: 31, ..user }
+const updated = User { age: 31, ..user }
 ```
 
 Two types with identical fields are NOT interchangeable. `User` is not `Product` even if both have `name: string`.
@@ -84,7 +84,7 @@ type Config = {
   retries: number = 3,
 }
 
-let c = Config { baseUrl: "https://api.com" }
+const c = Config { baseUrl: "https://api.com" }
 // timeout is 5000, retries is 3
 ```
 
@@ -123,7 +123,7 @@ Spreads work with generic types and `typeof`, including npm imports:
 ```floe
 import { tv, VariantProps } from "tailwind-variants"
 
-let cardVariants = tv({ base: "rounded-xl", variants: { padding: { sm: "p-4" } } })
+const cardVariants = tv({ base: "rounded-xl", variants: { padding: { sm: "p-4" } } })
 
 type CardProps = {
   ...VariantProps<typeof cardVariants>,
@@ -161,8 +161,8 @@ Use `Type.Variant` to qualify which sum a variant belongs to:
 ```floe
 type Filter = All | Active | Completed
 
-let f = Filter.All
-let g = Filter.Active
+const f = Filter.All
+const g = Filter.Active
 setFilter(Filter.Completed)
 ```
 
@@ -172,12 +172,12 @@ When two sums share a variant name, the compiler requires qualification:
 type Color = Red | Green | Blue
 type Light = Red | Yellow | Green
 
-let c = Red
+const c = Red
 // Error: variant `Red` is ambiguous — defined in both `Color` and `Light`
 // Help: use `Color.Red` or `Light.Red`
 
-let c = Color.Red   // OK
-let l = Light.Red   // OK
+const c = Color.Red   // OK
+const l = Light.Red   // OK
 ```
 
 Unambiguous variants can still be used bare. In match arms, bare variants always work because the type is known from the match subject:
@@ -200,11 +200,11 @@ type SaveError =
     | Api { message: string }
 
 // Bare variant name becomes an arrow function
-let toValidation = Validation
-// Equivalent to: (errors) -> Validation(errors: errors)
+const toValidation = Validation
+// Equivalent to: (errors) => Validation(errors: errors)
 
 // Qualified syntax works too
-let toApi = SaveError.Api
+const toApi = SaveError.Api
 
 // Most useful with higher-order functions like mapErr:
 result |> Result.mapErr(Validation)
@@ -226,8 +226,8 @@ Unit variants (no fields) are values, not functions.
 For operations that can fail:
 
 ```floe
-let result = Ok(42)
-let error = Err("something went wrong")
+const result = Ok(42)
+const error = Err("something went wrong")
 ```
 
 ### Option
@@ -235,8 +235,8 @@ let error = Err("something went wrong")
 For values that may be absent:
 
 ```floe
-let found = Some("hello")
-let missing = None
+const found = Some("hello")
+const missing = None
 ```
 
 ### Settable
@@ -257,7 +257,7 @@ type UpdateUser = {
 }
 
 // Set name, clear avatar, leave email alone
-let patch = UpdateUser { name: Value("Ryan"), avatar: Clear }
+const patch = UpdateUser { name: Value("Ryan"), avatar: Clear }
 ```
 
 #### What it compiles to
@@ -279,8 +279,8 @@ A required field (without a default) keeps its key: `type RequiredUpdate = { nam
 Propagate errors concisely:
 
 ```floe
-let getUsername(id: string) -> Result<string, Error> = {
-  let user = fetchUser(id)?   // returns Err early if it fails
+fn getUsername(id: string): Result<string, Error> {
+  const user = fetchUser(id)?   // returns Err early if it fails
   Ok(user.name)
 }
 ```
@@ -330,13 +330,13 @@ Labels never affect structural assignability — `(x: Int) -> Int`, `(y: Int) ->
 Anonymous lightweight product types:
 
 ```floe
-let point: (number, number) = (10, 20)
+const point: (number, number) = (10, 20)
 
-let divmod(a: number, b: number) -> (number, number) = {
+fn divmod(a: number, b: number): (number, number) {
   (a / b, a % b)
 }
 
-let (q, r) = divmod(10, 3)
+const (q, r) = divmod(10, 3)
 ```
 
 Tuples compile to TypeScript readonly tuples: `(number, string)` becomes `readonly [number, string]`.
@@ -363,7 +363,7 @@ typealias PartialUser = Partial<User>
 String-literal unions work with exhaustive matching:
 
 ```floe
-let describe(method: HttpMethod) -> string = {
+fn describe(method: HttpMethod): string {
     match method {
         "GET" -> "fetching",
         "POST" -> "creating",
@@ -380,7 +380,7 @@ For your own data, prefer tagged sums (`type Method = Get | Post`). Reach for `O
 | Code | Trigger | Fix |
 |---|---|---|
 | `E201` | Bare string-literal union (`type M = "a" \| "b"`) | Use `OneOf<"a", "b">` |
-| `E202` | Inline record in a function signature | Name the type: `type Arg = { ... }` then `let f(x: Arg) -> ...` |
+| `E202` | Inline record in a function signature | Name the type: `type Arg = { ... }` then `fn f(x: Arg): ...` |
 
 ## Differences from TypeScript
 

@@ -1,15 +1,15 @@
 import trusted { Panel, buttonRef, onButtonClick } from "./sdk"
 
-export let view(label: string) -> JSX.Element = {
+export fn view(label: string): JSX.Element {
     <Panel title={label} ref={buttonRef}>
         <span>{label}</span>
     </Panel>
 }
 
-export let button() -> JSX.Element = {
+export fn button(): JSX.Element {
     <button ref={buttonRef} onClick={onButtonClick}>Go</button>
 }
 
-export let prevent() -> JSX.Element = {
-    <button onClick={(event) -> event.preventDefault()}>Stop</button>
+export fn prevent(): JSX.Element {
+    <button onClick={(event) => event.preventDefault()}>Stop</button>
 }

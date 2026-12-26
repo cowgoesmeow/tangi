@@ -19,12 +19,11 @@ execFileSync("taskset", ["-apc", cpus, String(process.pid)]);
 delete process.env.FLOE_SERVICE;
 console.error(`Performance controls: CPUs ${cpus}, ${rounds} pairs, independent workspaces, staged executables`);
 const root = mkdtempSync(join(tmpdir(), "floe-perf-"));
-const source = (n: number) => `export let step(x: number) -> number = { x + ${n} }\n`;
 const cases = Array.from({ length: 50 }, (_, i) => i);
-const mixed = (n: number) => `import trusted { identity } from "./identity"\nexport let step(x: number) -> number = { identity(x) + ${n} }\n`;
-interface Fixture { binary: string; dir: string; runner: string; samples: Samples }
+interface Fixture { source: (n: number) => string; binary: string; dir: string; runner: string; samples: Samples }
 
-async function measure({ binary, dir, runner, samples }: Fixture) {
+async function measure({ source, binary, dir, runner, samples }: Fixture) {
+  const mixed = (n: number) => `import trusted { identity } from "./identity"\n${source(n).replace("x +", "identity(x) +")}`;
   const file = join(dir, "main.fl");
   const uri = pathToFileURL(file).href;
   const record = (key: Metric, value: number) => (samples[key] ??= []).push(value);
@@ -117,7 +116,10 @@ function fixture(path: string, label: string): Fixture {
   const binary = join(root, label + "-floe");
   copyFileSync(resolve(path), binary);
   chmodSync(binary, 0o700);
-  execFileSync(binary, ["--version"]);
+  const version = execFileSync(binary, ["--version"], { encoding: "utf8" });
+  const source = /^floe 0\.21\./.test(version)
+    ? (n: number) => `export let step(x: number) -> number = { x + ${n} }\n`
+    : (n: number) => `export fn step(x: number): number { x + ${n} }\n`;
   writeFileSync(join(dir, "package.json"), '{"type":"module"}');
   writeFileSync(join(dir, "tsconfig.json"), JSON.stringify({
     compilerOptions: { strict: true, target: "es2022", types: [], noEmit: true },
@@ -131,7 +133,7 @@ function fixture(path: string, label: string): Fixture {
   for (const i of cases) {
     writeFileSync(join(runner, `suites/item${i}.fl`), source(i) + `test "step-${i}" { assert step(1) == ${i + 1} }\n`);
   }
-  return { binary, dir, runner, samples: {} };
+  return { source, binary, dir, runner, samples: {} };
 }
 
 try {

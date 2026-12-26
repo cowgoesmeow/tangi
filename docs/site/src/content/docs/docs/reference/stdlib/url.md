@@ -28,9 +28,9 @@ URL parsing and field access. The Floe `URL` type is the same nominal `URL` as t
 ```floe
 match URL.parse("https://example.com/posts?id=42") {
     Ok(u) -> {
-        let host = u |> URL.host           // "example.com"
-        let path = u |> URL.pathname       // "/posts"
-        let id = u |> URL.searchParams |> URLSearchParams.get("id")
+        const host = u |> URL.host           // "example.com"
+        const path = u |> URL.pathname       // "/posts"
+        const id = u |> URL.searchParams |> URLSearchParams.get("id")
         Console.log(host, path, id)
     },
     Err(e) -> Console.error(e.message),

@@ -2,6 +2,6 @@ export type Greeting = {
     message: string,
 }
 
-export let greet(name: string) -> Greeting = {
+export fn greet(name: string): Greeting {
     Greeting { message: `Hello, ${name}!` }
 }

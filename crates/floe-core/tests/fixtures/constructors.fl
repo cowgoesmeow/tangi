@@ -3,9 +3,9 @@ type Point = {
     y: number,
 }
 
-let origin = Point(x: 0, y: 0)
-let moved = Point(x: 10, ..origin)
+const origin = Point(x: 0, y: 0)
+const moved = Point(x: 10, ..origin)
 
-let x = 5
-let y = 10
-let punned = Point(x:, y:)
+const x = 5
+const y = 10
+const punned = Point(x:, y:)

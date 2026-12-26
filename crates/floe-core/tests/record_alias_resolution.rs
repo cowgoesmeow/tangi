@@ -24,17 +24,17 @@ type LocalRecord<T> = { ...LocalBase, payload: T, count: number = 7 }
 typealias LocalOnly<T> = LocalRecord<T>
 type Empty = {}
 typealias EmptyAlias = Empty
-export let empty = EmptyAlias {}
-export let local = LocalOnly { required: Unchanged, optional: Unchanged, payload: "ok" }
+export const empty = EmptyAlias {}
+export const local = LocalOnly { required: Unchanged, optional: Unchanged, payload: "ok" }
 type Pair<A, B> = { first: A, second: B }
 typealias Swapped<A, B> = Pair<B, A>
 typealias Concrete = Swapped<string, number>
-export let pair = Concrete { first: 3, second: "ok" }
-export let nominal() -> RenamedRecord<string> = { RenamedRecord { required: Unchanged, payload: "ok" } }
-export let omitted = Fixed { required: Unchanged, payload: "ok" }
-export let explicit = Renamed { required: Unchanged, optional: Unchanged, payload: "ok" }
-export let forwarded = ThroughBarrel { required: Unchanged, payload: "ok", count: 9 }
-export let read() -> string = { omitted.payload }
+export const pair = Concrete { first: 3, second: "ok" }
+export fn nominal(): RenamedRecord<string> { RenamedRecord { required: Unchanged, payload: "ok" } }
+export const omitted = Fixed { required: Unchanged, payload: "ok" }
+export const explicit = Renamed { required: Unchanged, optional: Unchanged, payload: "ok" }
+export const forwarded = ThroughBarrel { required: Unchanged, payload: "ok", count: 9 }
+export fn read(): string { omitted.payload }
 "#;
     let compiler = PackageCompiler::new(root.to_owned()).in_revision();
     for (name, text) in [
@@ -91,7 +91,7 @@ if (omitted.count !== 7 || explicit.count !== 7 || forwarded.count !== 9 || read
         "{}",
         String::from_utf8_lossy(&ran.stderr)
     );
-    let bad = compiler.check_file(&root.join("bad.fl"), "import { Alias as Renamed } from \"./types\"\ntypealias Fixed = Renamed<number>\nlet bad = Fixed { required: Unchanged, payload: \"wrong\" }");
+    let bad = compiler.check_file(&root.join("bad.fl"), "import { Alias as Renamed } from \"./types\"\ntypealias Fixed = Renamed<number>\nconst bad = Fixed { required: Unchanged, payload: \"wrong\" }");
     assert!(
         bad.iter()
             .any(|d| d.message.contains("number") && d.message.contains("string")),
@@ -108,9 +108,9 @@ fn fixed_generic_constructor_preserves_member_specialization() {
 type Box<T> = { value: T }
 typealias Numeric = Box<number>
 typealias Count = Numeric
-let direct = Numeric { value: 1 }
-let chained = Count { value: 2 }
-export let read() -> number = { direct.value + chained.value }
+const direct = Numeric { value: 1 }
+const chained = Count { value: 2 }
+export fn read(): number { direct.value + chained.value }
 "#,
         )],
         "import { read } from './main.ts'; if (read() !== 3) throw Error('specialized fields');",
@@ -121,8 +121,8 @@ export let read() -> number = { direct.value + chained.value }
 fn constructor_alias_cycles_remain_diagnostic() {
     let dir = tempfile::tempdir().unwrap();
     for source in [
-        "typealias A = B\ntypealias B = A\nlet bad = A {}",
-        "typealias A<T> = B<T>\ntypealias B<T> = A<T>\nlet bad = A {}",
+        "typealias A = B\ntypealias B = A\nconst bad = A {}",
+        "typealias A<T> = B<T>\ntypealias B<T> = A<T>\nconst bad = A {}",
     ] {
         let diagnostics = PackageCompiler::new(dir.path().to_owned())
             .in_revision()
@@ -196,12 +196,12 @@ import { Update as First } from "./a"
 import { Update as Second } from "./b"
 type Update = { local: boolean }
 typealias LocalFirst<T> = First<T>
-export let first = LocalFirst { text: "ok", optional: Unchanged }
-export let second = Second { count: 3 }
-export let make(value: string) -> First<string> = { First { text: value } }
+export const first = LocalFirst { text: "ok", optional: Unchanged }
+export const second = Second { count: 3 }
+export fn make(value: string): First<string> { First { text: value } }
 "#;
     let barrel = "export { Update as One } from \"./a\"\nexport { Update as Two } from \"./b\"";
-    let consumer = "import { One as Left, Two as Right } from \"./barrel\"\nimport { make } from \"./main\"\nexport let left = Left { text: \"yes\" }\nexport let right = Right { count: 4 }\nexport let text() -> string = { make(\"from function\").text }";
+    let consumer = "import { One as Left, Two as Right } from \"./barrel\"\nimport { make } from \"./main\"\nexport const left = Left { text: \"yes\" }\nexport const right = Right { count: 4 }\nexport fn text(): string { make(\"from function\").text }";
     let dir = compile_fixture(
         &[
             ("a", a),
@@ -222,9 +222,9 @@ for (const value of [first, second, left, right]) if (Object.hasOwn(value, 'opti
     );
     let compiler = PackageCompiler::new(dir.path().to_owned()).in_revision();
     for source in [
-        "import { Update as First } from \"./a\"\nimport { Update as Second } from \"./b\"\nlet bad = First { count: 1 }",
-        "import { Update as First } from \"./a\"\nimport { Update as Second } from \"./b\"\nlet bad = Second { text: \"wrong\" }",
-        "import { make } from \"./main\"\nlet wrong: number = make(\"ok\").text",
+        "import { Update as First } from \"./a\"\nimport { Update as Second } from \"./b\"\nconst bad = First { count: 1 }",
+        "import { Update as First } from \"./a\"\nimport { Update as Second } from \"./b\"\nconst bad = Second { text: \"wrong\" }",
+        "import { make } from \"./main\"\nconst wrong: number = make(\"ok\").text",
     ] {
         let diagnostics = compiler.check_file(&dir.path().join("bad.fl"), source);
         assert!(
@@ -249,15 +249,15 @@ fn repeated_intersection_defaults_emit_once_and_conflicts_are_rejected() {
                 r#"import { A, Both } from "./types"
 type B = { count: number = 1 }
 typealias Local = A & B
-export let local = Local {}
-export let imported = Both {}"#,
+export const local = Local {}
+export const imported = Both {}"#,
             ),
         ],
         "import { local, imported } from './main.ts'; if (local.count !== 1 || imported.count !== 1) throw Error('intersection default');",
     );
     let errors = PackageCompiler::new(dir.path().to_owned()).in_revision().check_file(
         &dir.path().join("bad.fl"),
-        "type A = { count: number = 1 }\ntype B = { count: number = 2 }\ntypealias Both = A & B\nlet bad = Both {}",
+        "type A = { count: number = 1 }\ntype B = { count: number = 2 }\ntypealias Both = A & B\nconst bad = Both {}",
     );
     assert!(
         errors
@@ -277,8 +277,8 @@ type A = { required: Settable<string>, optional: Settable<string> = Unchanged }
 type B = { count: number = 8 }
 typealias Both = A & B
 typealias Again = Both
-export let missing = Both { required: Unchanged }
-export let explicit = Again { required: Unchanged, optional: Unchanged }
+export const missing = Both { required: Unchanged }
+export const explicit = Again { required: Unchanged, optional: Unchanged }
 "#,
         )],
         r#"
@@ -296,10 +296,10 @@ for (const value of [missing, explicit]) {
 fn record_aliases_keep_trait_factories_locally_and_across_imports() {
     let definitions = r#"
 export type Item = { text: string }
-export trait Display { let display(self) -> string }
-impl Display for Item { let display(self) -> string = { self.text } }
+export trait Display { fn display(self): string }
+impl Display for Item { fn display(self): string { self.text } }
 export typealias Alias = Item
-export let local = Alias { text: "local" }
+export const local = Alias { text: "local" }
 "#;
     compile_fixture(
         &[
@@ -310,7 +310,7 @@ export let local = Alias { text: "local" }
             ),
             (
                 "main",
-                "import { Item as Renamed, Alias as Imported } from \"./definitions\"\nimport { Forwarded } from \"./barrel\"\ntype Item = { own: number }\ntypealias Local = Imported\nexport let own = Item { own: 3 }\nexport let direct = Renamed { text: \"direct\" }\nexport let aliased = Local { text: \"alias\" }\nexport let forwarded = Forwarded { text: \"forwarded\" }",
+                "import { Item as Renamed, Alias as Imported } from \"./definitions\"\nimport { Forwarded } from \"./barrel\"\ntype Item = { own: number }\ntypealias Local = Imported\nexport const own = Item { own: 3 }\nexport const direct = Renamed { text: \"direct\" }\nexport const aliased = Local { text: \"alias\" }\nexport const forwarded = Forwarded { text: \"forwarded\" }",
             ),
         ],
         r#"
@@ -329,7 +329,7 @@ fn branching_constructor_alias_substitution_has_a_structural_budget() {
         source.push_str(&format!("typealias A{index}<T> = A{}<(T, T)>\n", index + 1));
     }
     source.push_str(
-        "typealias A24<T> = { value: T }\ntypealias Root = A0<number>\nlet bad = Root {}",
+        "typealias A24<T> = { value: T }\ntypealias Root = A0<number>\nconst bad = Root {}",
     );
     let dir = tempfile::tempdir().unwrap();
     let diagnostics = PackageCompiler::new(dir.path().to_owned())
@@ -356,7 +356,7 @@ export type Update<T> = {
     box: Box<T>,
 }
 export typealias Alias<T> = Update<T>
-export let payload() -> Payload = { Payload { text: "producer" } }
+export fn payload(): Payload { Payload { text: "producer" } }
 "#;
     let main = r#"
 import { Update as Remote, Alias as Direct, payload } from "./producer"
@@ -365,11 +365,11 @@ import { Wrapped } from "./middle"
 typealias Scalar = string
 type Payload = { count: number }
 typealias Box<T> = { wrong: T }
-export let direct = Direct { scalar: 1, payload: payload(), list: [2], box: { value: "ok" } }
-export let remote = Remote { scalar: 3, payload: payload(), list: [4], box: { value: true } }
-export let forwarded = Forwarded { scalar: 5, payload: payload(), list: [6], box: { value: 7 } }
-export let wrapped = Wrapped { scalar: 8, payload: payload(), list: [9], box: { value: 10 } }
-export let read() -> string = { direct.payload.text }
+export const direct = Direct { scalar: 1, payload: payload(), list: [2], box: { value: "ok" } }
+export const remote = Remote { scalar: 3, payload: payload(), list: [4], box: { value: true } }
+export const forwarded = Forwarded { scalar: 5, payload: payload(), list: [6], box: { value: 7 } }
+export const wrapped = Wrapped { scalar: 8, payload: payload(), list: [9], box: { value: 10 } }
+export fn read(): string { direct.payload.text }
 "#;
     let dir = compile_fixture(
         &[
@@ -424,7 +424,7 @@ fn captured_aliases_cannot_cross_opaque_record_boundaries() {
             ),
             (
                 "main",
-                "import { Public } from \"./secret\"\nimport { Forwarded } from \"./barrel\"\nexport let identity(value: Public) -> Public = { value }\nexport let forwarded(value: Forwarded) -> Forwarded = { value }",
+                "import { Public } from \"./secret\"\nimport { Forwarded } from \"./barrel\"\nexport fn identity(value: Public): Public { value }\nexport fn forwarded(value: Forwarded): Forwarded { value }",
             ),
         ],
         r#"
@@ -440,7 +440,7 @@ if (typeof identity !== 'function' || typeof forwarded !== 'function') throw Err
         ("./barrel", "ViaGeneric"),
     ] {
         let diagnostics = compiler.check_file(&dir.path().join("bad.fl"), &format!(
-            "import {{ {name} as Hidden }} from \"{source}\"\ntype Secret = {{ value: string }}\nlet forged = Hidden {{ value: \"forged\" }}"
+            "import {{ {name} as Hidden }} from \"{source}\"\ntype Secret = {{ value: string }}\nconst forged = Hidden {{ value: \"forged\" }}"
         ));
         assert!(
             diagnostics
@@ -462,9 +462,9 @@ fn renamed_unions_keep_one_nominal_variant_owner() {
                 r#"
 import { Status as Direct } from "./status"
 import { State as Forwarded } from "./barrel"
-export let value: Direct = Ready(3)
-export let forwarded: Forwarded = Ready(4)
-export let read(value: Direct) -> number = { match value { Ready(number) -> number, Waiting -> 0 } }
+export const value: Direct = Ready(3)
+export const forwarded: Forwarded = Ready(4)
+export fn read(value: Direct): number { match value { Ready(number) -> number, Waiting -> 0 } }
 "#,
             ),
         ],
@@ -477,7 +477,7 @@ if (read(value) !== 3 || read(forwarded) !== 4) throw Error('union alias identit
         .in_revision()
         .check_file(
             &dir.path().join("bad.fl"),
-            "import { Status as Direct } from \"./status\"\nlet bad: Direct = Ready(\"wrong\")",
+            "import { Status as Direct } from \"./status\"\nconst bad: Direct = Ready(\"wrong\")",
         );
     assert!(
         diagnostics
@@ -499,8 +499,8 @@ opaque type Token = string
 export typealias PublicSecret = Secret
 export typealias PublicToken = Token
 export type Envelope = { secret: Secret, token: Token }
-export let token(value: string) -> Token = { value }
-export let carry(secret: Secret, token: Token) -> Envelope = { Envelope { secret, token } }
+export fn token(value: string): Token { value }
+export fn carry(secret: Secret, token: Token): Envelope { Envelope { secret, token } }
 "#;
     let main = r#"
 import { Envelope as Remote, PublicSecret as Proof, PublicToken as Ticket, token, carry } from "./producer"
@@ -508,17 +508,17 @@ import { Forwarded } from "./barrel"
 typealias Secret = number
 typealias Token = number
 typealias Envelope = number
-export let rebuild(secret: Proof) -> Remote = { Remote { secret, token: token("issued") } }
-export let forwarded(secret: Proof) -> Forwarded = { Forwarded { secret, token: token("forwarded") } }
-export let typed(secret: Proof, ticket: Ticket) -> Remote = { Remote { secret, token: ticket } }
-export let returned(secret: Proof) -> Remote = { carry(secret, token("carried")) }
+export fn rebuild(secret: Proof): Remote { Remote { secret, token: token("issued") } }
+export fn forwarded(secret: Proof): Forwarded { Forwarded { secret, token: token("forwarded") } }
+export fn typed(secret: Proof, ticket: Ticket): Remote { Remote { secret, token: ticket } }
+export fn returned(secret: Proof): Remote { carry(secret, token("carried")) }
 "#;
     let dir = compile_fixture(
         &[
             ("producer", producer),
             (
                 "other",
-                "opaque type Token = string\nexport let issue() -> Token = { \"other\" }",
+                "opaque type Token = string\nexport fn issue(): Token { \"other\" }",
             ),
             (
                 "barrel",
@@ -538,9 +538,9 @@ if (rebuild(secret).token !== 'issued' || forwarded(secret).token !== 'forwarded
     );
     let compiler = PackageCompiler::new(dir.path().to_owned()).in_revision();
     for source in [
-        "import { Envelope as Remote, token } from \"./producer\"\ntypealias Secret = number\nlet bad = Remote { secret: 42, token: token(\"ok\") }",
-        "import { Envelope as Remote, PublicSecret as Proof } from \"./producer\"\ntypealias Token = number\nexport let bad(secret: Proof) -> Remote = { Remote { secret, token: 42 } }",
-        "import { Forwarded as Remote } from \"./barrel\"\nimport { PublicSecret as Proof } from \"./producer\"\nimport { issue } from \"./other\"\nexport let bad(secret: Proof) -> Remote = { Remote { secret, token: issue() } }",
+        "import { Envelope as Remote, token } from \"./producer\"\ntypealias Secret = number\nconst bad = Remote { secret: 42, token: token(\"ok\") }",
+        "import { Envelope as Remote, PublicSecret as Proof } from \"./producer\"\ntypealias Token = number\nexport fn bad(secret: Proof): Remote { Remote { secret, token: 42 } }",
+        "import { Forwarded as Remote } from \"./barrel\"\nimport { PublicSecret as Proof } from \"./producer\"\nimport { issue } from \"./other\"\nexport fn bad(secret: Proof): Remote { Remote { secret, token: issue() } }",
     ] {
         let diagnostics = compiler.check_file(&dir.path().join("bad.fl"), source);
         assert!(
@@ -560,10 +560,10 @@ type State = Ready(number) | Waiting
 type Node = { value: number, children: Array<Node> }
 export typealias PublicNode = Node
 export type Envelope = { state: State, node: Node }
-export let state() -> State = { Ready(7) }
-export let node() -> Node = { Node { value: 3, children: [] } }
-export let take(node: Node) -> number = { node.value }
-export let echo(value: Envelope) -> Envelope = { value }
+export fn state(): State { Ready(7) }
+export fn node(): Node { Node { value: 3, children: [] } }
+export fn take(node: Node): number { node.value }
+export fn echo(value: Envelope): Envelope { value }
 "#;
     let main = r#"
 import { Envelope as Remote, PublicNode as ImportedNode, state, node, take, echo } from "./producer"
@@ -571,12 +571,12 @@ import { Forwarded } from "./barrel"
 type State = Other(number) | OtherEmpty
 type Node = { value: number, children: Array<Node> }
 type Envelope = { wrong: boolean }
-export let actual = Remote { state: state(), node: node() }
-export let forwarded = Forwarded { state: state(), node: node() }
-export let rebuilt() -> number = { take(ImportedNode { value: 4, children: [] }) }
-export let typed(value: ImportedNode) -> number = { take(value) }
-export let roundtrip(value: Remote) -> Remote = { echo(value) }
-export let deep() -> number = { actual.node.value }
+export const actual = Remote { state: state(), node: node() }
+export const forwarded = Forwarded { state: state(), node: node() }
+export fn rebuilt(): number { take(ImportedNode { value: 4, children: [] }) }
+export fn typed(value: ImportedNode): number { take(value) }
+export fn roundtrip(value: Remote): Remote { echo(value) }
+export fn deep(): number { actual.node.value }
 "#;
     let dir = compile_fixture(
         &[

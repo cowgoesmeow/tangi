@@ -4,7 +4,7 @@
 
 Install the CLI with [mise](docs/site/src/content/docs/docs/guide/installation.md#install-the-compiler). The local tarballs below are for testing this checkout.
 
-**Private fork · `0.21.0-privfloe.1`.** On Linux x64 glibc, run `bun install --frozen-lockfile` then `bun run dist:verify`. Install from [local tarballs](docs/site/src/content/docs/docs/reference/cli.md#local-linux-packages), not upstream registries. See [migration and rollback](CHANGELOG.md#migration).
+**Private fork · `0.22.0-privfloe.1`.** On Linux x64 glibc, run `bun install --frozen-lockfile` then `bun run dist:verify`. Install from [local tarballs](docs/site/src/content/docs/docs/reference/cli.md#local-linux-packages), not upstream registries. See [migration and rollback](floe-roadmap/COMPATIBILITY.md#upgrade-and-rollback).
 
 A functional language that compiles to TypeScript. Pipes, pattern matching, Result/Option types, and typed npm interop.
 
@@ -20,7 +20,7 @@ use the same checked target. See the [CLI reference](docs/site/src/content/docs/
 Use `if` / `else` expressions for boolean choices and `match` for patterns:
 
 ```floe
-let label = if age < 13 {
+const label = if age < 13 {
   "child"
 } else if age < 18 {
   "teen"
@@ -45,20 +45,20 @@ type Status =
   | Failed(string)
   | Ready(Array<User>)
 
-export let Dashboard() -> JSX.Element = {
-  let (status, setStatus) = useState<Status>(Loading)
+export fn Dashboard(): JSX.Element {
+  const (status, setStatus) = useState<Status>(Loading)
 
   status |> match {
     Loading -> <Spinner />,
     Failed(msg) -> <Alert message={msg} />,
     Ready(users) -> {
-      let active = users
+      const active = users
         |> filter(.active)
         |> sortBy(.name)
 
       <div>
         <h2>{active |> length} active</h2>
-        {active |> map((u) ->
+        {active |> map((u) =>
           <Card key={u.name} title={u.name} badge={u.role} />
         )}
       </div>
@@ -66,6 +66,12 @@ export let Dashboard() -> JSX.Element = {
   }
 }
 ```
+
+Named functions use `fn name(params): T { ... }`; the result annotation is optional.
+Use `const` for immutable bindings and `let` only for mutable locals inside function
+bodies. Closures use `=>`; match arms and function types keep `->`.
+See the [syntax migration guide](docs/site/src/content/docs/docs/guide/from-typescript.md#migrating-older-floe-syntax)
+and [function-value reassignment example](docs/site/src/content/docs/docs/guide/functions.md#mutable-locals-and-function-values).
 
 ## Run the playground
 
@@ -102,7 +108,7 @@ Record regressions distinguish literal absence (`[]`, `None`) from genuine
 `unknown` inputs, including nested containers and named spreads. Unknown data
 must be validated before it can fill concrete fields; another field cannot prove
 its type. For aliased empty arrays, annotate the intended element type, for
-example `let values: Array<number> = []`, rather than asking construction to
+example `const values: Array<number> = []`, rather than asking construction to
 assume an `Array<unknown>` contains numbers. Records that preserve `unknown`
 without narrowing it remain valid.
 

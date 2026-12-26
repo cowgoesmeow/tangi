@@ -19,14 +19,28 @@ The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 
 
 ## Upgrade and rollback
 
+For the 0.22 syntax change, preview with `floe check src --fix --dry-run`, then apply `floe check src --fix` on a clean branch. Review local bindings for intentional reassignment. Roll back the source changes with the compiler pin: 0.21 cannot parse `fn` or `=>` closures.
+
 Keep the previous binary pin, package lock, API snapshot and deployable output together. Before changing the pin, run `floe api snapshot --output public-api.json` for each public package. Check the same sources with the candidate, rebuild into a fresh output directory and run `floe api check public-api.json`. Typecheck actual callers and exercise runtime behavior separately: declarations cannot tell whether a key was omitted or whether a function ran twice. If a contract fails, restore the previous application and toolchain together. Do not mix generated trees or reuse caches from another compiler version.
 
 ## Release evidence
+
+### 0.22 candidate
+
+The three archives built from compiler revision `144a7dfddd34` passed checksum verification and isolated mise installation, upgrade from 0.21 and rollback. Linux x64 ran natively. Linux ARM64 ran under QEMU and Windows x64 under Wine, both in Kiri. All nine stages passed strict declaration checks and Node/Bun consumers. The upgrade previewed and applied syntax migration; rollback restored the previous sources. Native Windows and ARM64 results and public 0.22 downloads remain unverified.
+
+The packaged CLI built fresh and existing React and TanStack apps. In Chromium, the new TanStack app hydrated and its Floe counter advanced from 0 to 1.
 
 1. Run `bun run verify` with the checkout dependencies and browser prerequisites. It checks the paired examples in the language reference, failure paths, strict emitted TypeScript and editor integrations. Run the package, migration and adoption checks too. A supported program must not need a source edit just to satisfy the candidate.
 2. On Linux x64 glibc, run `bun run dist:matrix` then `bun run verify:compatibility`. The second command needs recent mise with local `http:` archive support, curl, unzip, Node, Bun and the Kiri image built by the first command. Keep the [0.12 corpus](../tests/compatibility/0.12) unchanged across releases. Add a new case rather than replacing an old consumer to accommodate drift.
 3. Each platform's mise installs its checksummed, unpublished archive in a clean home. Linux ARM64 runs under QEMU and Windows x64 under Wine in offline Kiri containers. Each installed compiler checks the project and builds ESM, source maps and declarations. The Linux host checks the same strict NodeNext consumer against each output and runs it with Node and Bun. This does not test GitHub asset selection, native Windows shell activation or ARM hardware. Wine can reject unversioned symlinks; the exact version must resolve through mise.
 4. On each native target after publication, run `node scripts/verify-native.mjs PREVIOUS CURRENT` with exact published versions without `v`. This exercises GitHub asset selection through mise, separate builds in a Unicode path, execution and rollback. Record native host evidence independently of the archive tests.
+
+### 0.22 consumer rehearsal
+
+Wavelength's customer module moved seven business helpers to Floe. The live workspace uses published 0.21; the 0.22 conversion ran in a disposable copy. Both passed the core typecheck and 79 focused tests. Across the original, migrated and converted implementations, all 72 parity comparisons passed. Restoring the original customer implementation passed six customer tests.
+
+Keep the TypeScript class boundary, local calendar extraction and image mutation there for now. Floe widens literal return values, so the exact image-field union still comes from TypeScript. Generic payloads preserve nullable values without collapsing distinct absence states. Use explicit exported return types for isolated declarations.
 
 ## Native Windows handoff
 
@@ -35,7 +49,7 @@ On an authorized Windows x64 machine with Node and mise on `PATH`, copy only `sc
 ```powershell
 node --version
 mise --version
-node .\verify-native.mjs 0.19.0-privfloe.1 0.20.0-privfloe.1
+node .\verify-native.mjs 0.20.0-privfloe.1 0.21.0-privfloe.1
 if ($LASTEXITCODE -ne 0) { throw 'Floe qualification failed' }
 ```
 

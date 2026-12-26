@@ -9,7 +9,7 @@ The `match` expression lets you branch on the shape of data. The compiler ensure
 Use `if` / `else` for boolean choices, and `match` for patterns and exhaustive multi-way choices:
 
 ```floe
-let label = if age < 13 {
+const label = if age < 13 {
   "child"
 } else if age < 18 {
   "teen"
@@ -65,7 +65,7 @@ type Shape = | Circle { radius: number }
   | Rectangle { width: number, height: number }
   | Triangle { base: number, height: number }
 
-let area(shape: Shape) -> number = {
+fn area(shape: Shape): number {
   match shape {
     Circle { radius } -> 3.14159 * radius * radius,
     Rectangle { width, height } -> width * height,
@@ -83,7 +83,7 @@ type Shape = | Circle(number)
   | Rectangle(number, number)
   | Triangle(number, number)
 
-let area(shape: Shape) -> number = {
+fn area(shape: Shape): number {
   match shape {
     Circle(r) -> 3.14159 * r * r,
     Rectangle(w, h) -> w * h,
@@ -145,7 +145,7 @@ that limit is reached.
 Match strings with `{name}` captures to extract parts:
 
 ```floe
-let route(url: string) -> Page = {
+fn route(url: string): Page {
   match url {
     "/users/{id}" -> fetchUser(id),
     "/users/{id}/posts/{postId}" -> fetchPost(id, postId),
@@ -249,7 +249,7 @@ match value {
 You can pipe a value directly into `match` to combine pipelines with pattern matching:
 
 ```floe
-let label = price |> match {
+const label = price |> match {
     _ when _ < 10 -> "cheap",
     _ when _ < 100 -> "moderate",
     _ -> "expensive",
@@ -259,7 +259,7 @@ let label = price |> match {
 This works at the end of a pipeline chain:
 
 ```floe
-let label = product
+const label = product
     |> effectivePrice
     |> match {
         _ when _ < 10 -> "cheap",

@@ -4,13 +4,13 @@ type CreateTask = {
 
 export type TaskError = InvalidBody | EmptyTitle | TitleTooLong
 
-let invalidBody(_error: Error) -> TaskError = {
+fn invalidBody(_error: Error): TaskError {
     InvalidBody
 }
 
-export let taskTitle(input: unknown) -> Result<string, TaskError> = {
-    let task = input |> parse<CreateTask> |> Result.mapErr(invalidBody)?
-    let title = task.title |> trim
+export fn taskTitle(input: unknown): Result<string, TaskError> {
+    const task = input |> parse<CreateTask> |> Result.mapErr(invalidBody)?
+    const title = task.title |> trim
 
     match title |> String.length {
         0 -> Err(EmptyTitle),

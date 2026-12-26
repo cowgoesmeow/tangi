@@ -11,11 +11,11 @@ fn handler_calls_check_actual_arguments_including_local_bindings() {
     "#;
     let source = r#"import trusted { router, get, Context } from "./sdk"
 type Bindings = { DB: string }
-let handleCreate(c: Context<{ Bindings: Bindings }>) -> string = {
-    let status = 201
+fn handleCreate(c: Context<{ Bindings: Bindings }>): string {
+    const status = 201
     c.json("hi", status)
 }
-export let app = router<Bindings>() |> get("/c", handleCreate)"#;
+export const app = router<Bindings>() |> get("/c", handleCreate)"#;
     let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
     compile(dir.path(), "main.fl");
     assert_eq!(
@@ -32,14 +32,14 @@ export let app = router<Bindings>() |> get("/c", handleCreate)"#;
         assert!(errors.contains("main.fl:5:18"), "{errors}");
     }
     let standalone = r#"import trusted { Context } from "./sdk"
-export let create(message: string, c: Context<string>) -> string = { c.json(message, 201) }"#;
+export fn create(message: string, c: Context<string>): string { c.json(message, 201) }"#;
     let dir = fixture(&[("sdk.ts", sdk), ("main.fl", standalone)]);
     compile(dir.path(), "main.fl");
     let invalid = standalone.replace("201", "500");
     let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
     rejected(dir.path(), "main.fl", &["TS2345"]);
     let mixed = standalone.replace("{ Context }", "{ Context, router }")
-        + "\nexport let other() = { router<string>() }";
+        + "\nexport fn other() { router<string>() }";
     let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &mixed)]);
     compile(dir.path(), "main.fl");
     let invalid = mixed.replace("201", "500");
@@ -54,21 +54,41 @@ export function pick(x:string|number) { return x; }
 export function transform<T,U>(x:T, fn:(v:T)=>U):U { return fn(x); }";
 
 #[test]
+fn indexed_utility_overloads_preserve_the_selected_result() {
+    let dir = fixture(&[
+        ("sdk.ts", r#"
+type Row = Readonly<Pick<{ id: number; name: string; hidden: boolean }, 'id' | 'name'>>;
+export function read(key: 'id'): Row['id'];
+export function read(key: 'name'): Row['name'];
+export function read(key: keyof Row) { return ({id: 42, name: 'Ada'})[key]; }
+"#),
+        ("main.fl", r#"
+import trusted { read } from "./sdk"
+export fn id(): number { read("id") }
+export fn name(): string { read("name") }
+"#),
+    ]);
+    compile(dir.path(), "main.fl");
+    let output = run_checked(dir.path(), "import { id, name } from './main'; console.log(id(), name());");
+    assert_eq!(output.trim(), "42 Ada");
+}
+
+#[test]
 fn foreign_overloads_and_generics_are_instantiated_per_use() {
     let dir = fixture(&[
         ("lib.ts", LIB),
         ("index.ts", "export { identity, pick } from './lib';"),
-        ("math.fl", "export let inc(n: number) -> number = { n + 1 }"),
+        ("math.fl", "export fn inc(n: number): number { n + 1 }"),
         (
             "main.fl",
             r#"import { inc } from "./math"
 import trusted { identity, pick } from "./index"
-export let a(n: number) -> number = { inc(identity(n)) }
-export let b(s: string) -> string = { identity(s) }
-export let c(n: number) -> number = { pick(n) }
-export let d(s: string) -> string = { pick(s) }
-export let e(n: number) -> number = { identity({ x: n }).x }
-export let f(n: number) -> Array<number> = { identity([n, n + 1]) }
+export fn a(n: number): number { inc(identity(n)) }
+export fn b(s: string): string { identity(s) }
+export fn c(n: number): number { pick(n) }
+export fn d(s: string): string { pick(s) }
+export fn e(n: number): number { identity({ x: n }).x }
+export fn f(n: number): Array<number> { identity([n, n + 1]) }
 "#,
         ),
     ]);
@@ -90,7 +110,7 @@ fn foreign_overload_failures_are_reported_on_floe_source() {
         ("lib.ts", LIB),
         (
             "main.fl",
-            "import trusted { pick } from \"./lib\"\nexport let bad(x: boolean) -> number = { pick(x) }\n",
+            "import trusted { pick } from \"./lib\"\nexport fn bad(x: boolean): number { pick(x) }\n",
         ),
     ]);
     let error = rejected(dir.path(), "main.fl", &["TS2769"]);
@@ -107,12 +127,12 @@ export function read(): Person {
     return { label: "Ada", greet() { return this.label; } };
 }"#;
     let source = r#"import trusted { read } from "./sdk"
-export let direct() -> string = { read().label }
-export let bound() -> string = {
-    let person = read()
+export fn direct(): string { read().label }
+export fn bound(): string {
+    const person = read()
     person.label
 }
-export let greeting() -> string = { read().greet() }"#;
+export fn greeting(): string { read().greet() }"#;
     let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
     compile(dir.path(), "main.fl");
     assert_eq!(
@@ -124,10 +144,10 @@ export let greeting() -> string = { read().greet() }"#;
         "Ada Ada Ada"
     );
     for (body, codes) in [
-        ("bad() = { read().missing }", &["E021", "E059"][..]),
-        ("bad() -> number = { read().label }", &["E001"]),
+        ("bad() { read().missing }", &["E021", "E059"][..]),
+        ("bad(): number { read().label }", &["E001"]),
     ] {
-        let invalid = format!("import trusted {{ read }} from \"./sdk\"\nexport let {body}");
+        let invalid = format!("import trusted {{ read }} from \"./sdk\"\nexport fn {body}");
         let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
         rejected(dir.path(), "main.fl", codes);
     }
@@ -143,16 +163,16 @@ fn selected_paths_do_not_materialize_unrelated_unknown_fields() {
         export function select(input: { label: string; unused?: Row }): string { return input.label; }
     "#;
     let source = r#"import trusted { read, select } from "./sdk"
-export let selected() -> string = {
-    let row = read()
-    let nested = row.child
-    let alias = nested
+export fn selected(): string {
+    const row = read()
+    const nested = row.child
+    const alias = nested
     alias.label
 }
-export let optional() -> string = {
+export fn optional(): string {
     match read().extra { Some(v) -> v, None -> "none" }
 }
-export let input() -> string = { select({ label: "ok" }) }"#;
+export fn input(): string { select({ label: "ok" }) }"#;
     let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
     compile(dir.path(), "main.fl");
     assert_eq!(
@@ -163,11 +183,11 @@ export let input() -> string = { select({ label: "ok" }) }"#;
         ("read().child.payload", &["E059"][..]),
         ("read().missing", &["E021", "E059"]),
         (
-            "let row = read()\n    let label = row.label\n    row",
+            "const row = read()\n    const label = row.label\n    row",
             &["E059"],
         ),
     ] {
-        let invalid = format!("{source}\nexport let bad() = {{ {body} }}");
+        let invalid = format!("{source}\nexport fn bad() {{ {body} }}");
         let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
         rejected(dir.path(), "main.fl", codes);
     }
@@ -180,9 +200,9 @@ fn callback_field_reads_do_not_select_an_outer_binding_with_the_same_name() {
         export function apply(fn: (row: { age: number }) => number) { return fn({ age: 37 }); }
     "#;
     let source = r#"import trusted { read, apply } from "./sdk"
-export let label() -> string = {
-    let row = read()
-    let _age = apply((row) -> row.age)
+export fn label(): string {
+    const row = read()
+    const _age = apply((row) => row.age)
     row.label
 }"#;
     let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
@@ -209,13 +229,13 @@ export function read(): Person {
     return { label: "Ada", age: 37, payload: null, next() { return this }, get child() { return this } };
 }"#;
     let source = r#"import trusted { read } from "./sdk"
-let person = read()
-export let direct() -> string = { read().label }
-export let age() -> number = { person.age }
-export let label() -> string = { person.label }
-export let nested() -> string = { person.child.label }
-export let chained() -> string = {
-    let local = read()
+const person = read()
+export fn direct(): string { read().label }
+export fn age(): number { person.age }
+export fn label(): string { person.label }
+export fn nested(): string { person.child.label }
+export fn chained(): string {
+    const local = read()
     local.next().label
 }"#;
     let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
@@ -232,11 +252,11 @@ export let chained() -> string = {
         ("person.missing", &["E021", "E059"]),
         ("read().payload", &["E059"]),
         ("person.child.payload", &["E059"]),
-        ("let alias = person\n    alias.payload", &["E059"]),
-        ("let child = person.child\n    child.payload", &["E059"]),
+        ("const alias = person\n    alias.payload", &["E059"]),
+        ("const child = person.child\n    child.payload", &["E059"]),
         ("person.next().payload", &["E059"]),
     ] {
-        let invalid = format!("{source}\nexport let bad() = {{ {body} }}");
+        let invalid = format!("{source}\nexport fn bad() {{ {body} }}");
         let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
         rejected(dir.path(), "main.fl", codes);
     }
@@ -250,10 +270,10 @@ fn fluent_generic_methods_keep_their_own_receiver_and_check_results() {
             return { next() { return this }, get() { return value }, unchecked() { return value } };
         }"#;
     let source = r#"import trusted { reader } from "./sdk"
-let first = reader({ label: "Ada" }).next()
-export let label() -> string = { first.get().label }
-export let count() -> number = {
-    let other = reader(37)
+const first = reader({ label: "Ada" }).next()
+export fn label(): string { first.get().label }
+export fn count(): number {
+    const other = reader(37)
     other.next().get()
 }"#;
     let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
@@ -299,12 +319,12 @@ fn bound_nullable_results_adapt_to_the_consumers_wire_sentinel() {
         }
     "#;
     let source = r#"import trusted { read, consume, list, score, row, check, recursive, field } from "./sdk"
-let missing = read(false)
-let found = read(true)
-let values = list()
-let record = row()
-let node = recursive()
-export let result() -> number = { consume(missing) + consume(found) + score(values) + check(record) + field(node) }"#;
+const missing = read(false)
+const found = read(true)
+const values = list()
+const record = row()
+const node = recursive()
+export fn result(): number { consume(missing) + consume(found) + score(values) + check(record) + field(node) }"#;
     let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
     compile(dir.path(), "main.fl");
     assert_eq!(
@@ -327,8 +347,8 @@ fn recursive_builders_keep_methods_after_large_property_lists() {
          export function reader(): Reader {{ return {{ next() {{ return this }}, get() {{ return 42 }} }} }}"
     );
     let source = r#"import trusted { reader } from "./sdk"
-let first = reader()
-export let count() -> number = { first.next().get() }"#;
+const first = reader()
+export fn count(): number { first.next().get() }"#;
     let dir = fixture(&[("sdk.ts", &sdk), ("main.fl", source)]);
     compile(dir.path(), "main.fl");
     assert_eq!(
@@ -350,8 +370,8 @@ fn schema_builders_preserve_common_fields_without_exposing_opaque_payloads() {
         export function validate(s: Schema): Outcome { return { success: true, output: s.parse("ok") }; }
     "#;
     let source = r#"import trusted { schema, validate } from "./sdk"
-let builder = schema()
-export let valid() -> boolean = { validate(builder).success }"#;
+const builder = schema()
+export fn valid(): boolean { validate(builder).success }"#;
     let dir = fixture(&[("sdk.ts", sdk), ("main.fl", source)]);
     compile(dir.path(), "main.fl");
     assert_eq!(
@@ -378,7 +398,7 @@ fn foreign_any_is_not_an_unchecked_success() {
         ),
         (
             "main.fl",
-            "import trusted { unchecked } from \"./lib\"\nexport let bad() -> number = { unchecked() }\n",
+            "import trusted { unchecked } from \"./lib\"\nexport fn bad(): number { unchecked() }\n",
         ),
     ]);
     assert!(rejected(dir.path(), "main.fl", &["E059"]).contains("any or unknown"));
@@ -390,7 +410,7 @@ fn foreign_contextual_callback_retains_input_type() {
         ("lib.ts", LIB),
         (
             "main.fl",
-            "import trusted { transform } from \"./lib\"\nexport let run(n: number) -> number = { transform(n, (x) -> x + 1) }\n",
+            "import trusted { transform } from \"./lib\"\nexport fn run(n: number): number { transform(n, (x) => x + 1) }\n",
         ),
     ]);
     compile(dir.path(), "main.fl");
@@ -425,11 +445,11 @@ fn foreign_default_reexport_preserves_generic_scopes_and_type_value_names() {
             "main.fl",
             r#"import create from "./index"
 import { Box, map, text } from "./index"
-export let wrap<T>(value: T) -> Box<T> = { create(value) }
-export let numberValue() -> number = {
-    map(wrap(41), (value) -> Box(value + 1)).value.value
+export fn wrap<T>(value: T): Box<T> { create(value) }
+export fn numberValue(): number {
+    map(wrap(41), (value) => Box(value + 1)).value.value
 }
-export let stringValue() -> string = { text(Box("ok")) }
+export fn stringValue(): string { text(Box("ok")) }
 "#,
         ),
     ]);
@@ -453,7 +473,7 @@ fn foreign_default_reexport_rejects_inferred_wrong_generic_argument() {
             "main.fl",
             r#"import create from "./index"
 import { text } from "./index"
-export let bad() -> string = { text(create(1)) }
+export fn bad(): string { text(create(1)) }
 "#,
         ),
     ]);

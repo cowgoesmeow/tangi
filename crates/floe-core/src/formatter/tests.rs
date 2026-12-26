@@ -10,6 +10,19 @@ fn assert_fmt(input: &str, expected: &str) {
 }
 
 #[test]
+fn formats_new_function_forms_without_changing_function_values() {
+    let source = "export async fn identity<T>(x:T):T{let result=x\nresult=x\nconst callback:(T)->T=(value)=>value\ncallback(result)}";
+    let formatted = format(source).expect("new function syntax should format");
+    assert!(formatted.contains("export async fn identity<T>(x: T): T {"));
+    assert!(formatted.contains("let result = x"));
+    assert!(formatted.contains("result = x"));
+    assert!(formatted.contains("const callback: (T) -> T = (value) => value"));
+    assert_eq!(format(&formatted).as_deref(), Some(formatted.as_str()));
+    assert_fmt("trait Mapper{fn map<T>(self,x:T):T}",
+        "trait Mapper {\n    fn map<T>(self, x: T): T\n}");
+}
+
+#[test]
 fn file_of_comments_starts_on_the_first_line() {
     let source = "// notice\n\n/* license */\n";
     assert_eq!(format(source).as_deref(), Some(source));
@@ -18,24 +31,24 @@ fn file_of_comments_starts_on_the_first_line() {
 #[test]
 fn comments_stay_in_their_container_and_on_their_line() {
     for input in [
-        "// heading\n\nlet a = 1",
-        "let a = 1 // count\n\nlet b = 2 /* last */",
-        "let f() = {\n    let x = 1 /* count */\n\n    x // result\n}",
-        "let f(\n    // count\n    n: number, // value\n) = {\n    n\n}",
-        "let xs = [1]\n\nlet r = xs |> Array.map((x) -> {\n    // keep me\n    x\n})",
+        "// heading\n\nconst a = 1",
+        "const a = 1 // count\n\nconst b = 2 /* last */",
+        "fn f() {\n    const x = 1 /* count */\n\n    x // result\n}",
+        "fn f(\n    // count\n    n: number, // value\n) {\n    n\n}",
+        "const xs = [1]\n\nconst r = xs |> Array.map((x) => {\n    // keep me\n    x\n})",
         "match n {\n    // first\n    1 -> 2, // small\n    _ -> 0,\n    // end\n}",
         "type U = {\n    // first\n    id: string,\n    // end\n}",
-        "let xs = [\n    // first\n    1,\n    // end\n]",
-        "let pair = (\n    1,\n    // second\n    2,\n)",
-        "let u = U {\n    // first\n    id: 1,\n    // end\n}",
-        "let r = g(\n    // first\n    1, // count\n)",
-        "trait Display {\n    // signature\n    let display(self) -> string\n}",
-        "impl Display for U {\n    // implementation\n    let display(self) = {\n        self.id\n    }\n}",
-        "for U {\n    // method\n    let name(self) = {\n        self.id\n    }\n}",
+        "const xs = [\n    // first\n    1,\n    // end\n]",
+        "const pair = (\n    1,\n    // second\n    2,\n)",
+        "const u = U {\n    // first\n    id: 1,\n    // end\n}",
+        "const r = g(\n    // first\n    1, // count\n)",
+        "trait Display {\n    // signature\n    fn display(self): string\n}",
+        "impl Display for U {\n    // implementation\n    fn display(self) {\n        self.id\n    }\n}",
+        "for U {\n    // method\n    fn name(self) {\n        self.id\n    }\n}",
         "<Box\n    // attribute\n    id=\"x\"\n />",
         "import {\n    // member\n    thing,\n} from \"./things\"",
         "type R =\n    | Home\n    // away\n    | Away",
-        "let x = data\n    // map\n    |> process",
+        "const x = data\n    // map\n    |> process",
         "typealias Values = Array<\n    // element\n    string,\n>",
         "typealias Mapper = (\n    // input\n    number,\n) -> string",
     ] {
@@ -51,12 +64,12 @@ fn formats_test_assert_collect_and_object_bodies() {
         "test \"addition\" {\n    assert add(1, 2) == 3\n    assert add(-1, 1) == 0\n}",
     );
     assert_fmt(
-        "let f() = {\n  collect {\n    let n=a |> vn?\n    n\n  }\n}",
-        "let f() = {\n    collect {\n        let n = a |> vn?\n\n        n\n    }\n}",
+        "fn f() {\n  collect {\n    const n=a |> vn?\n    n\n  }\n}",
+        "fn f() {\n    collect {\n        const n = a |> vn?\n\n        n\n    }\n}",
     );
     assert_fmt(
-        "let r=g(\"a\",{\n        x: 1,\n          y: 2,\n})",
-        "let r = g(\"a\", { x: 1, y: 2 })",
+        "const r=g(\"a\",{\n        x: 1,\n          y: 2,\n})",
+        "const r = g(\"a\", { x: 1, y: 2 })",
     );
 }
 
@@ -120,29 +133,29 @@ fn fixture_formatting_is_stable_and_independent_of_indentation() {
 
 #[test]
 fn format_const() {
-    assert_fmt("let   x   =   42", "let x = 42");
+    assert_fmt("const   x   =   42", "const x = 42");
 }
 
 #[test]
 fn format_parse_preserves_direct_arguments_and_pipe_shorthand() {
     for value in ["input", "42", r#""text""#, "input.value", "read()"] {
-        let source = format!("let parsed = parse<string>({value})");
+        let source = format!("const parsed = parse<string>({value})");
         assert_fmt(&source, &source);
     }
-    let pipe = "let parsed = input |> parse<string>";
+    let pipe = "const parsed = input |> parse<string>";
     assert_fmt(pipe, pipe);
 }
 
 #[test]
 fn format_const_typed() {
-    assert_fmt("let x:number = 42", "let x: number = 42");
+    assert_fmt("const x:number = 42", "const x: number = 42");
 }
 
 #[test]
 fn format_function() {
     assert_fmt(
-        "let add( a:number,b:number ) -> number = {a+b}",
-        "let add(a: number, b: number) -> number = {\n    a + b\n}",
+        "fn add( a:number,b:number ): number {a+b}",
+        "fn add(a: number, b: number): number {\n    a + b\n}",
     );
 }
 
@@ -157,8 +170,8 @@ fn format_import() {
 #[test]
 fn format_export() {
     assert_fmt(
-        "export let add(a:number,b:number) -> number = {a+b}",
-        "export let add(a: number, b: number) -> number = {\n    a + b\n}",
+        "export fn add(a:number,b:number): number {a+b}",
+        "export fn add(a: number, b: number): number {\n    a + b\n}",
     );
 }
 
@@ -265,27 +278,27 @@ fn format_string_union_type_normalizes_spacing() {
 #[test]
 fn format_match() {
     assert_fmt(
-        "let x = match route {Home -> \"home\",NotFound -> \"404\"}",
-        "let x = match route {\n    Home -> \"home\",\n    NotFound -> \"404\",\n}",
+        "const x = match route {Home -> \"home\",NotFound -> \"404\"}",
+        "const x = match route {\n    Home -> \"home\",\n    NotFound -> \"404\",\n}",
     );
 }
 
 #[test]
 fn format_pipe() {
     assert_fmt(
-        "let _r = data|>transform|>format",
-        "let _r = data |> transform |> format",
+        "const _r = data|>transform|>format",
+        "const _r = data |> transform |> format",
     );
 }
 
 #[test]
 fn format_arrow() {
-    assert_fmt("let f(x) = x + 1", "let f(x) = x + 1");
+    assert_fmt("fn f(x) { x + 1 }", "fn f(x) {\n    x + 1\n}");
 }
 
 #[test]
 fn format_blank_lines_between_items() {
-    assert_fmt("let x = 1\nlet y = 2", "let x = 1\n\nlet y = 2");
+    assert_fmt("const x = 1\nconst y = 2", "const x = 1\n\nconst y = 2");
 }
 
 // ── JSX ─────────────────────────────────────────────────────
@@ -339,16 +352,16 @@ fn format_jsx_comment_only_child() {
 #[test]
 fn format_blank_line_before_final_expr_in_multi_stmt_fn() {
     assert_fmt(
-        "let load(id: string) -> number = {\n    let x = fetch(id)\n    let y = process(x)\n    x + y\n}",
-        "let load(id: string) -> number = {\n    let x = fetch(id)\n    let y = process(x)\n\n    x + y\n}",
+        "fn load(id: string): number {\n    const x = fetch(id)\n    const y = process(x)\n    x + y\n}",
+        "fn load(id: string): number {\n    const x = fetch(id)\n    const y = process(x)\n\n    x + y\n}",
     );
 }
 
 #[test]
 fn format_single_expr_fn_no_blank_line() {
     assert_fmt(
-        "let add(a: number, b: number) -> number = { a + b }",
-        "let add(a: number, b: number) -> number = {\n    a + b\n}",
+        "fn add(a: number, b: number): number { a + b }",
+        "fn add(a: number, b: number): number {\n    a + b\n}",
     );
 }
 
@@ -357,32 +370,32 @@ fn format_already_has_blank_line_no_double() {
     // Even if the input doesn't have one, the formatter always produces
     // the canonical output with exactly one blank line before the last expr
     assert_fmt(
-        "let f() -> number = {\n    let x = 1\n\n    x\n}",
-        "let f() -> number = {\n    let x = 1\n\n    x\n}",
+        "fn f(): number {\n    const x = 1\n\n    x\n}",
+        "fn f(): number {\n    const x = 1\n\n    x\n}",
     );
 }
 
 #[test]
 fn format_two_statement_block_gets_blank_line() {
     assert_fmt(
-        "let f() -> number = {\n    let x = 1\n    x\n}",
-        "let f() -> number = {\n    let x = 1\n\n    x\n}",
+        "fn f(): number {\n    const x = 1\n    x\n}",
+        "fn f(): number {\n    const x = 1\n\n    x\n}",
     );
 }
 
 #[test]
 fn format_match_arm_block_body_blank_line() {
     assert_fmt(
-        "let r = match x {\n    Some(v) -> {\n        let y = v + 1\n        y\n    },\n    None -> 0,\n}",
-        "let r = match x {\n    Some(v) -> {\n        let y = v + 1\n\n        y\n    },\n    None -> 0,\n}",
+        "const r = match x {\n    Some(v) -> {\n        const y = v + 1\n        y\n    },\n    None -> 0,\n}",
+        "const r = match x {\n    Some(v) -> {\n        const y = v + 1\n\n        y\n    },\n    None -> 0,\n}",
     );
 }
 
 #[test]
 fn format_lambda_block_body_blank_line() {
     assert_fmt(
-        "let f(x) = {\n    let y = x + 1\n    y\n}",
-        "let f(x) = {\n    let y = x + 1\n\n    y\n}",
+        "fn f(x) {\n    const y = x + 1\n    y\n}",
+        "fn f(x) {\n    const y = x + 1\n\n    y\n}",
     );
 }
 
@@ -408,21 +421,21 @@ fn format_named_arg_punning_already_punned() {
 #[test]
 fn format_tuple_type() {
     assert_fmt(
-        "let f() -> Result<(string, number), Error> = {}",
-        "let f() -> Result<(string, number), Error> = {}",
+        "fn f(): Result<(string, number), Error> {}",
+        "fn f(): Result<(string, number), Error> {}",
     );
 }
 
 #[test]
 fn format_unit_type() {
-    assert_fmt("let f() -> () = {}", "let f() -> () = {}");
+    assert_fmt("fn f(): () {}", "fn f(): () {}");
 }
 
 // ── Tuple expressions ──────────────────────────────────
 
 #[test]
 fn format_tuple_expr() {
-    assert_fmt("let x = (a, b)", "let x = (a, b)");
+    assert_fmt("const x = (a, b)", "const x = (a, b)");
 }
 
 #[test]
@@ -435,8 +448,12 @@ fn format_tuple_expr_in_ok() {
 #[test]
 fn format_match_tuple_pattern() {
     assert_fmt(
-        r#"let x = match point { (0, 0) -> "origin", (x, y) -> "other" }"#,
-        "let x = match point {\n    (0, 0) -> \"origin\",\n    (x, y) -> \"other\",\n}",
+        "const x = match row { { data: (true, n) } -> n, _ -> 0 }",
+        "const x = match row {\n    { data: (true, n) } -> n,\n    _ -> 0,\n}",
+    );
+    assert_fmt(
+        r#"const x = match point { (0, 0) -> "origin", (x, y) -> "other" }"#,
+        "const x = match point {\n    (0, 0) -> \"origin\",\n    (x, y) -> \"other\",\n}",
     );
 }
 
@@ -463,8 +480,8 @@ fn format_match_array_pattern_with_wildcard_rest() {
 #[test]
 fn format_piped_match() {
     assert_fmt(
-        r#"let x = value |> match { 1 -> "one", _ -> "other" }"#,
-        "let x = value |> match {\n    1 -> \"one\",\n    _ -> \"other\",\n}",
+        r#"const x = value |> match { 1 -> "one", _ -> "other" }"#,
+        "const x = value |> match {\n    1 -> \"one\",\n    _ -> \"other\",\n}",
     );
 }
 
@@ -472,14 +489,14 @@ fn format_piped_match() {
 
 #[test]
 fn format_call_with_type_args() {
-    assert_fmt("let x = Array<Todo>([])", "let x = Array<Todo>([])");
+    assert_fmt("const x = Array<Todo>([])", "const x = Array<Todo>([])");
 }
 
 // ── Const tuple destructuring ──────────────────────────
 
 #[test]
 fn format_const_tuple_destructure() {
-    assert_fmt("let (a, b) = getPoint()", "let (a, b) = getPoint()");
+    assert_fmt("const (a, b) = getPoint()", "const (a, b) = getPoint()");
 }
 
 // ── Comments ───────────────────────────────────────────
@@ -487,16 +504,16 @@ fn format_const_tuple_destructure() {
 #[test]
 fn format_preserves_top_level_comments() {
     assert_fmt(
-        "// section header\nlet x = 1",
-        "// section header\nlet x = 1",
+        "// section header\nconst x = 1",
+        "// section header\nconst x = 1",
     );
 }
 
 #[test]
 fn format_preserves_consecutive_comments() {
     assert_fmt(
-        "// line 1\n// line 2\nlet x = 1",
-        "// line 1\n// line 2\nlet x = 1",
+        "// line 1\n// line 2\nconst x = 1",
+        "// line 1\n// line 2\nconst x = 1",
     );
 }
 
@@ -505,32 +522,32 @@ fn format_preserves_consecutive_comments() {
 #[test]
 fn format_preserves_comment_in_block() {
     assert_fmt(
-        "let f() = {\n    // hello\n    let x = 1\n\n    x\n}",
-        "let f() = {\n    // hello\n    let x = 1\n\n    x\n}",
+        "fn f() {\n    // hello\n    const x = 1\n\n    x\n}",
+        "fn f() {\n    // hello\n    const x = 1\n\n    x\n}",
     );
 }
 
 #[test]
 fn format_preserves_comment_between_statements() {
     assert_fmt(
-        "let f() = {\n    let x = 1\n    // middle comment\n    let y = 2\n\n    x + y\n}",
-        "let f() = {\n    let x = 1\n    // middle comment\n    let y = 2\n\n    x + y\n}",
+        "fn f() {\n    const x = 1\n    // middle comment\n    const y = 2\n\n    x + y\n}",
+        "fn f() {\n    const x = 1\n    // middle comment\n    const y = 2\n\n    x + y\n}",
     );
 }
 
 #[test]
 fn format_preserves_comment_before_final_expr() {
     assert_fmt(
-        "let f() = {\n    let x = 1\n    // result\n    x\n}",
-        "let f() = {\n    let x = 1\n    // result\n\n    x\n}",
+        "fn f() {\n    const x = 1\n    // result\n    x\n}",
+        "fn f() {\n    const x = 1\n    // result\n\n    x\n}",
     );
 }
 
 #[test]
 fn format_preserves_block_comment_in_block() {
     assert_fmt(
-        "let f() = {\n    /* block comment */\n    let x = 1\n\n    x\n}",
-        "let f() = {\n    /* block comment */\n    let x = 1\n\n    x\n}",
+        "fn f() {\n    /* block comment */\n    const x = 1\n\n    x\n}",
+        "fn f() {\n    /* block comment */\n    const x = 1\n\n    x\n}",
     );
 }
 
@@ -563,8 +580,8 @@ fn format_preserves_comment_between_construct_args() {
 #[test]
 fn format_preserves_comment_between_array_elements() {
     assert_fmt(
-        "let xs = [1, /* skip */ 2, 3]",
-        "let xs = [\n    1,\n    /* skip */\n    2,\n    3,\n]",
+        "const xs = [1, /* skip */ 2, 3]",
+        "const xs = [\n    1,\n    /* skip */\n    2,\n    3,\n]",
     );
 }
 
@@ -579,16 +596,16 @@ fn format_preserves_comment_between_record_fields() {
 #[test]
 fn format_preserves_comment_between_function_params() {
     assert_fmt(
-        "let add(\n    a: number,\n    // second operand\n    b: number,\n) -> number = {\n    a + b\n}",
-        "let add(\n    a: number,\n    // second operand\n    b: number,\n) -> number = {\n    a + b\n}",
+        "fn add(\n    a: number,\n    // second operand\n    b: number,\n): number {\n    a + b\n}",
+        "fn add(\n    a: number,\n    // second operand\n    b: number,\n): number {\n    a + b\n}",
     );
 }
 
 #[test]
 fn format_preserves_doc_comment_before_definition() {
     assert_fmt(
-        "/// the global counter\nlet count = 0",
-        "/// the global counter\nlet count = 0",
+        "/// the global counter\nconst count = 0",
+        "/// the global counter\nconst count = 0",
     );
 }
 
@@ -606,20 +623,20 @@ fn idempotent_comment_between_record_fields() {
 
 #[test]
 fn format_tagged_template_simple() {
-    assert_fmt("let q = sql`select 1`", "let q = sql`select 1`");
+    assert_fmt("const q = sql`select 1`", "const q = sql`select 1`");
 }
 
 #[test]
 fn format_tagged_template_with_interpolation() {
     assert_fmt(
-        "let q = sql`${col} + ${delta}`",
-        "let q = sql`${col} + ${delta}`",
+        "const q = sql`${col} + ${delta}`",
+        "const q = sql`${col} + ${delta}`",
     );
 }
 
 #[test]
 fn format_tagged_template_member_tag() {
-    assert_fmt("let q = db.sql`select 1`", "let q = db.sql`select 1`");
+    assert_fmt("const q = db.sql`select 1`", "const q = db.sql`select 1`");
 }
 
 // ── Idempotency ────────────────────────────────────────
@@ -635,19 +652,19 @@ fn assert_idempotent(input: &str) {
 
 #[test]
 fn idempotent_tuple_type_in_result() {
-    assert_idempotent("let f(id: Id) -> Result<(Product, Array<Review>), Error> = { Ok((p, r)) }");
+    assert_idempotent("fn f(id: Id): Result<(Product, Array<Review>), Error> { Ok((p, r)) }");
 }
 
 #[test]
 fn idempotent_piped_match_with_tuple_patterns() {
     assert_idempotent(
-        r#"let url = (cat, search) |> match { ("", "") -> "a", (c, "") -> "b", (_, q) -> "c" }"#,
+        r#"const url = (cat, search) |> match { ("", "") -> "a", (c, "") -> "b", (_, q) -> "c" }"#,
     );
 }
 
 #[test]
 fn idempotent_generic_call() {
-    assert_idempotent("let (items, setItems) = Array<Todo>([])");
+    assert_idempotent("const (items, setItems) = Array<Todo>([])");
 }
 
 // ── Record spread ──────────────────────────────────────
@@ -663,8 +680,8 @@ fn format_record_spread() {
 #[test]
 fn format_spread_in_construct() {
     assert_fmt(
-        "let x = Todo(done: true, ..t)",
-        "let x = Todo(done: true, ..t)",
+        "const x = Todo(done: true, ..t)",
+        "const x = Todo(done: true, ..t)",
     );
 }
 
@@ -684,8 +701,8 @@ fn format_jsx_hyphenated_prop() {
 #[test]
 fn format_trailing_comments_between_items() {
     assert_fmt(
-        "let x = 1\n// section\nlet y = 2",
-        "let x = 1\n\n// section\nlet y = 2",
+        "const x = 1\n// section\nconst y = 2",
+        "const x = 1\n\n// section\nconst y = 2",
     );
 }
 
@@ -694,40 +711,40 @@ fn format_trailing_comments_between_items() {
 #[test]
 fn format_long_pipe_goes_vertical() {
     assert_fmt(
-        "let data = Http.get(`https://example.com/very/long/url/that/exceeds/width`)|>Promise.await?|>Http.json|>Promise.await?",
-        "let data = Http.get(`https://example.com/very/long/url/that/exceeds/width`)\n    |> Promise.await?\n    |> Http.json\n    |> Promise.await?",
+        "const data = Http.get(`https://example.com/very/long/url/that/exceeds/width`)|>Promise.await?|>Http.json|>Promise.await?",
+        "const data = Http.get(`https://example.com/very/long/url/that/exceeds/width`)\n    |> Promise.await?\n    |> Http.json\n    |> Promise.await?",
     );
 }
 
 #[test]
 fn format_short_pipe_stays_inline() {
     assert_fmt(
-        "let _r = data|>transform|>format",
-        "let _r = data |> transform |> format",
+        "const _r = data|>transform|>format",
+        "const _r = data |> transform |> format",
     );
 }
 
 #[test]
 fn format_long_fn_params_go_multiline() {
     assert_fmt(
-        "let fetchProducts(category: string = \"\", search: string = \"\", limit: number = 20, skip: number = 0) -> Result<number, Error> = {}",
-        "let fetchProducts(\n    category: string = \"\",\n    search: string = \"\",\n    limit: number = 20,\n    skip: number = 0,\n) -> Result<number, Error> = {}",
+        "fn fetchProducts(category: string = \"\", search: string = \"\", limit: number = 20, skip: number = 0): Result<number, Error> {}",
+        "fn fetchProducts(\n    category: string = \"\",\n    search: string = \"\",\n    limit: number = 20,\n    skip: number = 0,\n): Result<number, Error> {}",
     );
 }
 
 #[test]
 fn format_short_fn_params_stay_inline() {
     assert_fmt(
-        "let add(a: number, b: number) -> number = { a + b }",
-        "let add(a: number, b: number) -> number = {\n    a + b\n}",
+        "fn add(a: number, b: number): number { a + b }",
+        "fn add(a: number, b: number): number {\n    a + b\n}",
     );
 }
 
 #[test]
 fn format_long_call_args_go_multiline() {
     assert_fmt(
-        "let p = Product(id: ProductId(data.id), title: data.title, description: data.description, category: data.category, price: data.price)",
-        "let p = Product(\n    id: ProductId(data.id),\n    title: data.title,\n    description: data.description,\n    category: data.category,\n    price: data.price,\n)",
+        "const p = Product(id: ProductId(data.id), title: data.title, description: data.description, category: data.category, price: data.price)",
+        "const p = Product(\n    id: ProductId(data.id),\n    title: data.title,\n    description: data.description,\n    category: data.category,\n    price: data.price,\n)",
     );
 }
 
@@ -741,22 +758,22 @@ fn format_short_call_args_stay_inline() {
 #[test]
 fn format_preserves_blank_lines_between_statements() {
     assert_fmt(
-        "let f() = {\n    let a = 1\n\n    let b = 2\n\n    a + b\n}",
-        "let f() = {\n    let a = 1\n\n    let b = 2\n\n    a + b\n}",
+        "fn f() {\n    const a = 1\n\n    const b = 2\n\n    a + b\n}",
+        "fn f() {\n    const a = 1\n\n    const b = 2\n\n    a + b\n}",
     );
 }
 
 #[test]
 fn format_no_blank_line_when_source_has_none() {
     assert_fmt(
-        "let f() = {\n    let a = 1\n    let b = 2\n\n    a + b\n}",
-        "let f() = {\n    let a = 1\n    let b = 2\n\n    a + b\n}",
+        "fn f() {\n    const a = 1\n    const b = 2\n\n    a + b\n}",
+        "fn f() {\n    const a = 1\n    const b = 2\n\n    a + b\n}",
     );
 }
 
 #[test]
 fn format_preserves_blank_line_after_match_block() {
-    let src = "let f() = {\n    let url = x |> match {\n        1 -> \"a\",\n    }\n\n    let data = y\n\n    Ok(data)\n}";
+    let src = "fn f() {\n    const url = x |> match {\n        1 -> \"a\",\n    }\n\n    const data = y\n\n    Ok(data)\n}";
     assert_fmt(src, src);
 }
 
@@ -789,21 +806,21 @@ fn format_import_trusted_roundtrip() {
 #[test]
 fn format_destructured_param() {
     assert_fmt(
-        "let greet({name,age}:User) = {\n    name\n}",
-        "let greet({ name, age }: User) = {\n    name\n}",
+        "fn greet({name,age}:User) {\n    name\n}",
+        "fn greet({ name, age }: User) {\n    name\n}",
     );
 }
 
 #[test]
 fn format_destructured_arrow_param() {
-    assert_fmt("let f({x,y}) = x + y", "let f({ x, y }) = x + y");
+    assert_fmt("fn f({x,y}) { x + y }", "fn f({ x, y }) {\n    x + y\n}");
 }
 
 #[test]
 fn format_underscore_param() {
     assert_fmt(
-        "let f(_:number) -> number = {\n    42\n}",
-        "let f(_: number) -> number = {\n    42\n}",
+        "fn f(_:number): number {\n    42\n}",
+        "fn f(_: number): number {\n    42\n}",
     );
 }
 
@@ -811,12 +828,12 @@ fn format_underscore_param() {
 
 #[test]
 fn format_tuple_index_access() {
-    assert_fmt("let x = pair.0", "let x = pair.0");
+    assert_fmt("const x = pair.0", "const x = pair.0");
 }
 
 #[test]
 fn format_tuple_index_access_1() {
-    assert_fmt("let x = pair.1", "let x = pair.1");
+    assert_fmt("const x = pair.1", "const x = pair.1");
 }
 
 // ── JSX multi-line children ───────────────────────────────
@@ -901,21 +918,21 @@ fn idempotent_match_arm_jsx_multiline_props() {
 
 #[test]
 fn format_short_array_stays_inline() {
-    assert_fmt("let x = [1, 2, 3]", "let x = [1, 2, 3]");
+    assert_fmt("const x = [1, 2, 3]", "const x = [1, 2, 3]");
 }
 
 #[test]
 fn format_long_array_goes_multiline() {
     assert_fmt(
-        r#"let navItems: Array<NavItem> = [NavItem(to: "/", label: "Dashboard", icon: Grid), NavItem(to: "/board", label: "Board", icon: Columns), NavItem(to: "/backlog", label: "Backlog", icon: List)]"#,
-        "let navItems: Array<NavItem> = [\n    NavItem(to: \"/\", label: \"Dashboard\", icon: Grid),\n    NavItem(to: \"/board\", label: \"Board\", icon: Columns),\n    NavItem(to: \"/backlog\", label: \"Backlog\", icon: List),\n]",
+        r#"const navItems: Array<NavItem> = [NavItem(to: "/", label: "Dashboard", icon: Grid), NavItem(to: "/board", label: "Board", icon: Columns), NavItem(to: "/backlog", label: "Backlog", icon: List)]"#,
+        "const navItems: Array<NavItem> = [\n    NavItem(to: \"/\", label: \"Dashboard\", icon: Grid),\n    NavItem(to: \"/board\", label: \"Board\", icon: Columns),\n    NavItem(to: \"/backlog\", label: \"Backlog\", icon: List),\n]",
     );
 }
 
 #[test]
 fn idempotent_long_array_with_constructors() {
     assert_idempotent(
-        r#"let navItems: Array<NavItem> = [NavItem(to: "/", label: "Dashboard", icon: Grid), NavItem(to: "/board", label: "Board", icon: Columns), NavItem(to: "/backlog", label: "Backlog", icon: List)]"#,
+        r#"const navItems: Array<NavItem> = [NavItem(to: "/", label: "Dashboard", icon: Grid), NavItem(to: "/board", label: "Board", icon: Columns), NavItem(to: "/backlog", label: "Backlog", icon: List)]"#,
     );
 }
 
@@ -924,9 +941,9 @@ fn idempotent_long_array_with_constructors() {
 #[test]
 fn format_jsx_arrow_with_multiline_jsx_body_breaks_after_arrow() {
     assert_fmt(
-        r#"<nav className="flex-1 p-2">{items |> map((item) -> <NavLink key={item.to} to={item.to} className="flex items-center gap-3 px-3 py-2 rounded-md"><span>{item.icon}</span>{item.label}</NavLink>)}</nav>"#,
+        r#"<nav className="flex-1 p-2">{items |> map((item) => <NavLink key={item.to} to={item.to} className="flex items-center gap-3 px-3 py-2 rounded-md"><span>{item.icon}</span>{item.label}</NavLink>)}</nav>"#,
         r#"<nav className="flex-1 p-2">
-    {items |> map((item) ->
+    {items |> map((item) =>
         <NavLink
             key={item.to}
             to={item.to}
@@ -943,7 +960,7 @@ fn format_jsx_arrow_with_multiline_jsx_body_breaks_after_arrow() {
 #[test]
 fn idempotent_jsx_arrow_with_multiline_jsx_body() {
     assert_idempotent(
-        r#"<nav className="flex-1 p-2">{items |> map((item) -> <NavLink key={item.to} to={item.to} className="flex items-center gap-3 px-3 py-2 rounded-md"><span>{item.icon}</span>{item.label}</NavLink>)}</nav>"#,
+        r#"<nav className="flex-1 p-2">{items |> map((item) => <NavLink key={item.to} to={item.to} className="flex items-center gap-3 px-3 py-2 rounded-md"><span>{item.icon}</span>{item.label}</NavLink>)}</nav>"#,
     );
 }
 
@@ -951,8 +968,8 @@ fn idempotent_jsx_arrow_with_multiline_jsx_body() {
 fn format_jsx_arrow_simple_jsx_stays_inline() {
     // Arrow with inline JSX body should not break
     assert_fmt(
-        r#"<div>{items |> map((x) -> <span>{x}</span>)}</div>"#,
-        r#"<div>{items |> map((x) -> <span>{x}</span>)}</div>"#,
+        r#"<div>{items |> map((x) => <span>{x}</span>)}</div>"#,
+        r#"<div>{items |> map((x) => <span>{x}</span>)}</div>"#,
     );
 }
 
@@ -972,24 +989,24 @@ fn format_member_keyword_names() {
 #[test]
 fn format_object_destructure_preserves_rename() {
     assert_fmt(
-        "let { data: issues, isLoading: loading } = hook()",
-        "let { data: issues, isLoading: loading } = hook()",
+        "const { data: issues, isLoading: loading } = hook()",
+        "const { data: issues, isLoading: loading } = hook()",
     );
 }
 
 #[test]
 fn format_object_destructure_without_rename() {
     assert_fmt(
-        "let {  data ,  columns  } = hook()",
-        "let { data, columns } = hook()",
+        "const {  data ,  columns  } = hook()",
+        "const { data, columns } = hook()",
     );
 }
 
 #[test]
 fn format_object_destructure_mixed() {
     assert_fmt(
-        "let { data: items, isLoading } = hook()",
-        "let { data: items, isLoading } = hook()",
+        "const { data: items, isLoading } = hook()",
+        "const { data: items, isLoading } = hook()",
     );
 }
 
@@ -998,68 +1015,68 @@ fn format_object_destructure_mixed() {
 #[test]
 fn format_for_block_basic() {
     assert_fmt(
-        "for User {\n  let display(self) -> string = {\n  `${self.name}`\n}\n}",
-        "for User {\n    let display(self) -> string = {\n        `${self.name}`\n    }\n}",
+        "for User {\n  fn display(self): string {\n  `${self.name}`\n}\n}",
+        "for User {\n    fn display(self): string {\n        `${self.name}`\n    }\n}",
     );
 }
 
 #[test]
 fn format_for_block_with_trait() {
     assert_fmt(
-        "impl Display for User {\nlet display(self) -> string = {\n`${self.name}`\n}\n}",
-        "impl Display for User {\n    let display(self) -> string = {\n        `${self.name}`\n    }\n}",
+        "impl Display for User {\nfn display(self): string {\n`${self.name}`\n}\n}",
+        "impl Display for User {\n    fn display(self): string {\n        `${self.name}`\n    }\n}",
     );
 }
 
 #[test]
 fn format_for_block_with_export() {
     assert_fmt(
-        "for User {\n  export let display(self) -> string = {\n  `${self.name}`\n}\n}",
-        "for User {\n    export let display(self) -> string = {\n        `${self.name}`\n    }\n}",
+        "for User {\n  export fn display(self): string {\n  `${self.name}`\n}\n}",
+        "for User {\n    export fn display(self): string {\n        `${self.name}`\n    }\n}",
     );
 }
 
 #[test]
 fn format_for_block_multiple_methods() {
     assert_fmt(
-        "for User {\nlet name(self) -> string = { self.name }\nlet age(self) -> number = { self.age }\n}",
-        "for User {\n    let name(self) -> string = {\n        self.name\n    }\n\n    let age(self) -> number = {\n        self.age\n    }\n}",
+        "for User {\nfn name(self): string { self.name }\nfn age(self): number { self.age }\n}",
+        "for User {\n    fn name(self): string {\n        self.name\n    }\n\n    fn age(self): number {\n        self.age\n    }\n}",
     );
 }
 
 #[test]
 fn format_for_block_generic_type() {
     assert_fmt(
-        "for Array<Todo> {\nexport let remaining(self) -> number = {\nself |> filter(.done == false) |> length\n}\n}",
-        "for Array<Todo> {\n    export let remaining(self) -> number = {\n        self |> filter(.done == false) |> length\n    }\n}",
+        "for Array<Todo> {\nexport fn remaining(self): number {\nself |> filter(.done == false) |> length\n}\n}",
+        "for Array<Todo> {\n    export fn remaining(self): number {\n        self |> filter(.done == false) |> length\n    }\n}",
     );
 }
 
 #[test]
 fn format_trait_decl_basic() {
     assert_fmt(
-        "trait Display {\nlet display(self) -> string\n}",
-        "trait Display {\n    let display(self) -> string\n}",
+        "trait Display {\nfn display(self): string\n}",
+        "trait Display {\n    fn display(self): string\n}",
     );
 }
 
 #[test]
 fn format_trait_decl_with_default_impl() {
     assert_fmt(
-        "trait Eq {\nlet eq(self,other:Self) -> boolean\nlet neq(self,other:Self) -> boolean = {\n!(self |> eq(other))\n}\n}",
-        "trait Eq {\n    let eq(self, other: Self) -> boolean\n\n    let neq(self, other: Self) -> boolean = {\n        !(self |> eq(other))\n    }\n}",
+        "trait Eq {\nfn eq(self,other:Self): boolean\nfn neq(self,other:Self): boolean {\n!(self |> eq(other))\n}\n}",
+        "trait Eq {\n    fn eq(self, other: Self): boolean\n\n    fn neq(self, other: Self): boolean {\n        !(self |> eq(other))\n    }\n}",
     );
 }
 
 #[test]
 fn idempotent_for_block() {
-    let formatted = "impl Display for User {\n    export let display(self) -> string = {\n        `${self.name}`\n    }\n}";
+    let formatted = "impl Display for User {\n    export fn display(self): string {\n        `${self.name}`\n    }\n}";
     assert_fmt(formatted, formatted);
 }
 
 #[test]
 fn idempotent_trait_decl() {
-    let formatted = "trait Display {\n    let display(self) -> string\n}";
+    let formatted = "trait Display {\n    fn display(self): string\n}";
     assert_fmt(formatted, formatted);
 }
 
@@ -1074,17 +1091,17 @@ fn idempotent_block_comment_between_record_fields() {
 
 #[test]
 fn idempotent_line_comment_between_array_elements() {
-    assert_idempotent("let xs = [\n    1,\n    // skip\n    2,\n    3,\n]");
+    assert_idempotent("const xs = [\n    1,\n    // skip\n    2,\n    3,\n]");
 }
 
 #[test]
 fn idempotent_block_comment_between_array_elements() {
-    assert_idempotent("let xs = [\n    1,\n    /* skip */\n    2,\n    3,\n]");
+    assert_idempotent("const xs = [\n    1,\n    /* skip */\n    2,\n    3,\n]");
 }
 
 #[test]
 fn idempotent_line_comment_between_tuple_elements() {
-    assert_idempotent("let pair = (\n    1,\n    // second\n    2,\n)");
+    assert_idempotent("const pair = (\n    1,\n    // second\n    2,\n)");
 }
 
 #[test]
@@ -1094,18 +1111,18 @@ fn idempotent_block_comment_inside_construct_args() {
 
 #[test]
 fn idempotent_trailing_comment_at_end_of_function() {
-    assert_idempotent("let f() -> number = {\n    let x = 1\n\n    // return the answer\n    x\n}");
+    assert_idempotent("fn f(): number {\n    const x = 1\n\n    // return the answer\n    x\n}");
 }
 
 #[test]
 fn idempotent_doc_comment_before_const() {
-    assert_idempotent("/// the global counter\nlet count = 0");
+    assert_idempotent("/// the global counter\nconst count = 0");
 }
 
 #[test]
 fn idempotent_doc_comment_before_function() {
     assert_idempotent(
-        "/// adds two numbers\nlet add(a: number, b: number) -> number = {\n    a + b\n}",
+        "/// adds two numbers\nfn add(a: number, b: number): number {\n    a + b\n}",
     );
 }
 
@@ -1118,22 +1135,22 @@ fn idempotent_doc_comment_before_type() {
 
 #[test]
 fn idempotent_module_doc_comment_at_top() {
-    assert_idempotent("//// Todo domain module\n\nlet version = 1");
+    assert_idempotent("//// Todo domain module\n\nconst version = 1");
 }
 
 #[test]
 fn idempotent_module_doc_then_doc_then_plain() {
-    assert_idempotent("//// module header\n/// item doc\n// plain\nlet x = 1");
+    assert_idempotent("//// module header\n/// item doc\n// plain\nconst x = 1");
 }
 
 #[test]
 fn idempotent_blank_lines_between_definitions() {
-    assert_idempotent("let a = 1\n\nlet b = 2\n\nlet c = 3");
+    assert_idempotent("const a = 1\n\nconst b = 2\n\nconst c = 3");
 }
 
 #[test]
 fn idempotent_blank_lines_between_functions() {
-    assert_idempotent("let one() -> number = {\n    1\n}\n\nlet two() -> number = {\n    2\n}");
+    assert_idempotent("fn one(): number {\n    1\n}\n\nfn two(): number {\n    2\n}");
 }
 
 #[test]
@@ -1156,7 +1173,7 @@ fn idempotent_block_comment_between_call_args() {
 #[test]
 fn idempotent_line_comment_between_function_params() {
     assert_idempotent(
-        "let add(\n    a: number,\n    // second operand\n    b: number,\n) -> number = {\n    a + b\n}",
+        "fn add(\n    a: number,\n    // second operand\n    b: number,\n): number {\n    a + b\n}",
     );
 }
 
@@ -1172,40 +1189,40 @@ fn idempotent_todo_app_todo_fl() {
 
 #[test]
 fn format_zero_arg_closure_string_body() {
-    assert_fmt(r#"let f = () -> "poop""#, r#"let f = () -> "poop""#);
+    assert_fmt(r#"const f = () => "poop""#, r#"const f = () => "poop""#);
 }
 
 #[test]
 fn format_zero_arg_closure_with_alias_annotation() {
     assert_fmt(
-        "typealias F = () -> string\nlet f: F = () -> \"poop\"",
-        "typealias F = () -> string\n\nlet f: F = () -> \"poop\"",
+        "typealias F = () -> string\nconst f: F = () => \"poop\"",
+        "typealias F = () -> string\n\nconst f: F = () => \"poop\"",
     );
 }
 
 #[test]
 fn format_one_arg_closure_single_expression_body() {
-    assert_fmt("let f = (x) -> x + 1", "let f = (x) -> x + 1");
+    assert_fmt("const f = (x) => x + 1", "const f = (x) => x + 1");
 }
 
 #[test]
 fn format_zero_arg_closure_identifier_body() {
-    assert_fmt("let f = () -> x", "let f = () -> x");
+    assert_fmt("const f = () => x", "const f = () => x");
 }
 
 #[test]
 fn format_zero_arg_closure_block_body() {
-    assert_fmt(r#"let f = () -> { "x" }"#, "let f = () -> {\n    \"x\"\n}");
+    assert_fmt(r#"const f = () => { "x" }"#, "const f = () => {\n    \"x\"\n}");
 }
 
 #[test]
 fn idempotent_zero_arg_closure_with_alias() {
-    assert_idempotent("typealias F = () -> string\n\nlet f: F = () -> \"poop\"\n");
+    assert_idempotent("typealias F = () -> string\n\nconst f: F = () => \"poop\"\n");
 }
 
 #[test]
 fn idempotent_one_arg_closure_single_expression() {
-    assert_idempotent("let f = (x) -> x + 1\n");
+    assert_idempotent("const f = (x) => x + 1\n");
 }
 
 // ── use declarations ────────────────────────────────────────
@@ -1216,21 +1233,21 @@ fn use_decl_reformats_pipe_rhs() {
     // source indentations (7, 8, 1 spaces) to prove they are all rewritten.
     assert_fmt(
         concat!(
-            "let f() = {\n",
+            "fn f() {\n",
             "    use body <-\n",
             "       c.req.json()\n",
             "        |> await\n",
             "        |> parse<CreateBody>\n",
-            " |> Result.guard((_) -> c.json({ error: \"invalid body\" }, 400))\n",
+            " |> Result.guard((_) => c.json({ error: \"invalid body\" }, 400))\n",
             "    c.json(body, 200)\n",
             "}",
         ),
         concat!(
-            "let f() = {\n",
+            "fn f() {\n",
             "    use body <- c.req.json()\n",
             "        |> await\n",
             "        |> parse<CreateBody>\n",
-            "        |> Result.guard((_) -> c.json({ error: \"invalid body\" }, 400))\n",
+            "        |> Result.guard((_) => c.json({ error: \"invalid body\" }, 400))\n",
             "\n",
             "    c.json(body, 200)\n",
             "}",
@@ -1240,57 +1257,57 @@ fn use_decl_reformats_pipe_rhs() {
 
 #[test]
 fn use_decl_single_ident_idempotent() {
-    assert_idempotent("let f() = {\n    use x <- Option.guard(a, b)\n\n    x\n}\n");
+    assert_idempotent("fn f() {\n    use x <- Option.guard(a, b)\n\n    x\n}\n");
 }
 
 #[test]
 fn use_decl_paren_destructure() {
     assert_fmt(
-        "let f() = {\n    use (a,b) <- pair\n    a\n}",
-        "let f() = {\n    use (a, b) <- pair\n\n    a\n}",
+        "fn f() {\n    use (a,b) <- pair\n    a\n}",
+        "fn f() {\n    use (a, b) <- pair\n\n    a\n}",
     );
 }
 
 #[test]
 fn use_decl_brace_destructure() {
     assert_fmt(
-        "let f() = {\n    use {a,b} <- record\n    a\n}",
-        "let f() = {\n    use { a, b } <- record\n\n    a\n}",
+        "fn f() {\n    use {a,b} <- record\n    a\n}",
+        "fn f() {\n    use { a, b } <- record\n\n    a\n}",
     );
 }
 
 #[test]
 fn use_decl_brace_destructure_with_rename() {
     assert_fmt(
-        "let f() = {\n    use {a:x,b} <- record\n    x\n}",
-        "let f() = {\n    use { a: x, b } <- record\n\n    x\n}",
+        "fn f() {\n    use {a:x,b} <- record\n    x\n}",
+        "fn f() {\n    use { a: x, b } <- record\n\n    x\n}",
     );
 }
 
 #[test]
 fn use_decl_no_binding() {
     assert_fmt(
-        "let f() = {\n    use <- wrap()\n    done\n}",
-        "let f() = {\n    use <- wrap()\n\n    done\n}",
+        "fn f() {\n    use <- wrap()\n    done\n}",
+        "fn f() {\n    use <- wrap()\n\n    done\n}",
     );
 }
 
 #[test]
 fn format_conditionals_and_else_if_chains() {
     assert_fmt(
-        "let label=if age<13{\"child\"}else if age<18{\"teen\"}else{\"adult\"}",
-        "let label = if age < 13 {\n    \"child\"\n} else if age < 18 {\n    \"teen\"\n} else {\n    \"adult\"\n}",
+        "const label=if age<13{\"child\"}else if age<18{\"teen\"}else{\"adult\"}",
+        "const label = if age < 13 {\n    \"child\"\n} else if age < 18 {\n    \"teen\"\n} else {\n    \"adult\"\n}",
     );
     assert_fmt(
-        "let value=if ready{let x=1\nx+1}else{0}",
-        "let value = if ready {\n    let x = 1\n\n    x + 1\n} else {\n    0\n}",
+        "const value=if ready{const x=1\nx+1}else{0}",
+        "const value = if ready {\n    const x = 1\n\n    x + 1\n} else {\n    0\n}",
     );
 }
 
 #[test]
 fn format_conditional_comments_stay_at_branch_boundaries() {
     let source = concat!(
-        "let value = if /* condition */\n",
+        "const value = if /* condition */\n",
         "ready // then\n",
         "{\n",
         "    // selected\n",
@@ -1316,15 +1333,15 @@ fn format_conditional_jsx_child() {
 #[test]
 fn conditional_formatting_round_trips_nested_contexts() {
     for source in [
-        "let result = if a { if b { 1 } else { 2 } } else if c { 3 } else { 4 }",
-        "let result = (if ready { 1 } else { 2 }) + 3",
-        "let result = choose(if ready { 1 } else { 2 }, 3)",
-        "let result = if ready { [1, 2] } else { [3] } |> Array.map((x) -> x + 1)",
-        "let result = data |> choose((x) -> if x > 0 { x } else { 0 })",
-        "let result = if ready { <Button label=\"Ready\" /> } else { <Button label=\"Wait\" /> }",
+        "const result = if a { if b { 1 } else { 2 } } else if c { 3 } else { 4 }",
+        "const result = (if ready { 1 } else { 2 }) + 3",
+        "const result = choose(if ready { 1 } else { 2 }, 3)",
+        "const result = if ready { [1, 2] } else { [3] } |> Array.map((x) => x + 1)",
+        "const result = data |> choose((x) => if x > 0 { x } else { 0 })",
+        "const result = if ready { <Button label=\"Ready\" /> } else { <Button label=\"Wait\" /> }",
         "<div>{if ready { <span>Yes</span> } else if waiting { <span>Wait</span> } else { <span>No</span> }}</div>",
-        "let result = if ready {\n// branch\nlet x = load()\nx\n} /* between */ else if waiting { 1 } else {\n// fallback\n0\n}",
-        "let result = if ready { choose(firstArgument, secondArgument, thirdArgument, fourthArgument, fifthArgument, sixthArgument, seventhArgument) } else { 0 }",
+        "const result = if ready {\n// branch\nconst x = load()\nx\n} /* between */ else if waiting { 1 } else {\n// fallback\n0\n}",
+        "const result = if ready { choose(firstArgument, secondArgument, thirdArgument, fourthArgument, fifthArgument, sixthArgument, seventhArgument) } else { 0 }",
     ] {
         assert_idempotent(source);
     }
@@ -1333,8 +1350,8 @@ fn conditional_formatting_round_trips_nested_contexts() {
 #[test]
 fn pipe_projections_format_without_changing_scope() {
     assert_fmt(
-        "let result=user|>send(_.profile.name,_.email)",
-        "let result = user |> send(_.profile.name, _.email)",
+        "const result=user|>send(_.profile.name,_.email)",
+        "const result = user |> send(_.profile.name, _.email)",
     );
     assert_fmt("user|>_.profile.name", "user |> _.profile.name");
     assert_fmt(

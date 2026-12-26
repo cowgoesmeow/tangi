@@ -17,20 +17,20 @@ try {
   await writeFile(join(root, "src/mixed.ts"), 'import { answer } from "./answer.fl"; export const doubled = () => answer() * 2;');
   const dependency = join(root, "src/value.fl");
   const answer = join(root, "src/answer.fl");
-  await writeFile(dependency, "export let value() -> number = { 42 }\n");
-  await writeFile(answer, 'import { value } from "./value"\nexport let answer() -> number = { value() }\n');
-  await writeFile(join(root, "src/view.fl"), 'export let View() -> JSX.Element = { <div>Floe JSX smoke</div> }\n');
+  await writeFile(dependency, "export fn value(): number { 42 }\n");
+  await writeFile(answer, 'import { value } from "./value"\nexport fn answer(): number { value() }\n');
+  await writeFile(join(root, "src/view.fl"), 'export fn View(): JSX.Element { <div>Floe JSX smoke</div> }\n');
   const config = { root, configFile: false as const, plugins: [floe()], logLevel: "silent" as const };
   server = await createServer({ ...config, server: { port: 0 } });
   await server.listen();
   const transformed = await server.transformRequest("/src/answer.fl");
   assert.ok(transformed?.code.includes("answer"));
   assert.ok(transformed.map?.sources.some((source) => source.includes("answer.fl")), "map must point back to Floe");
-  assert.ok(!transformed.code.includes("->"), "Floe syntax must be compiled");
+  assert.ok(!transformed.code.includes("export fn answer"), "Floe syntax must be compiled");
   const mixed = await server.ssrLoadModule("/src/mixed.ts");
   assert.equal(mixed.doubled(), 84, "TypeScript and extensionless Floe resolution");
   const raw = await server.transformRequest("/src/answer.fl?raw");
-  assert.ok(raw?.code.includes("->"), "raw imports must remain raw");
+  assert.ok(raw?.code.includes("export fn answer"), "raw imports must remain raw");
 
   // Observe Vite's own watcher and HMR processing, including compiler-only
   // dependencies, rather than calling our hooks or invalidating by hand.
@@ -48,7 +48,7 @@ try {
       invalidation.resolve();
     }
   }, 20);
-  await writeFile(dependency, "export let value() -> number = { 43 }\n");
+  await writeFile(dependency, "export fn value(): number { 43 }\n");
   await invalidation.promise;
   assert.equal((await server.ssrLoadModule("/src/mixed.ts")).doubled(), 86);
   const sourceEdit = Promise.withResolvers<void>();
@@ -59,7 +59,7 @@ try {
     clearTimeout(sourceTimeout);
     sourceEdit.resolve();
   });
-  await writeFile(answer, "export let answer() -> number = { 47 }\n");
+  await writeFile(answer, "export fn answer(): number { 47 }\n");
   await sourceEdit.promise;
   await server.close();
   server = undefined;
@@ -81,7 +81,7 @@ try {
   assert.ok(chunks.some((chunk) => chunk.code.includes("47")), "production build must see source edits");
   assert.ok(chunks.some((chunk) => chunk.code.includes("Floe JSX smoke")), "production must lower JSX");
   assert.ok(chunks.some((chunk) => chunk.map?.sources.some((source) => source.endsWith("answer.fl"))), "production maps must retain Floe sources");
-  await writeFile(answer, "export let answer( = {\n");
+  await writeFile(answer, "export fn answer( = {\n");
   server = await createServer(config);
   await assert.rejects(() => server!.transformRequest("/src/answer.fl"), {
     message: /Floe compilation failed[\s\S]*answer\.fl/,
@@ -102,13 +102,13 @@ try {
   }));
   await writeFile(join(peer, "web.ts"), 'export const side = "web";');
   await writeFile(join(peer, "server.ts"), 'export const side = "server";');
-  await writeFile(answer, 'import trusted { side } from "runtime-peer"\nexport let answer() -> string = { side }\n');
+  await writeFile(answer, 'import trusted { side } from "runtime-peer"\nexport fn answer(): string { side }\n');
   server = await createServer({ ...config, server: { port: 0 }, optimizeDeps: { exclude: ["runtime-peer"] } });
   await server.listen();
   const client = await server.transformRequest("/src/answer.fl");
   assert.ok(client?.code.includes("/peer/web.ts"), client?.code);
   assert.equal((await server.ssrLoadModule("/src/answer.fl")).answer(), "server");
-  await writeFile(join(root, "src/private.server.fl"), "export let secret = 123\n");
+  await writeFile(join(root, "src/private.server.fl"), "export const secret = 123\n");
   await assert.rejects(() => server!.transformRequest("/src/private.server.fl"), { message: /unavailable for client/ });
   assert.equal((await server.ssrLoadModule("/src/private.server.fl")).secret, 123);
   console.log("Vite smoke passed: root, maps, mixed imports, HMR, JSX, production, diagnostics, client and SSR");

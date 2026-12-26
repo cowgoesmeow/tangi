@@ -6,9 +6,9 @@ fn option_preserves_falsy_values_and_maps_nullish_to_absence() {
     let dir = fixture(&[(
         "main.fl",
         r#"
-export let absent() -> Option<number> = { None }
-export let present() -> Option<number> = { Some(0) }
-export let classify(x: Option<number>) -> number = {
+export fn absent(): Option<number> { None }
+export fn present(): Option<number> { Some(0) }
+export fn classify(x: Option<number>): number {
     match x { Some(n) -> n, None -> -1 }
 }
 "#,
@@ -33,10 +33,10 @@ fn settable_distinguishes_omitted_clear_and_concrete_fields() {
         "main.fl",
         r#"
 export type Patch = { name: Settable<string> = Unchanged }
-export let omitted() -> Patch = { Patch {} }
-export let untouched() -> Patch = { Patch { name: Unchanged } }
-export let cleared() -> Patch = { Patch { name: Clear } }
-export let concrete() -> Patch = { Patch { name: Value("") } }
+export fn omitted(): Patch { Patch {} }
+export fn untouched(): Patch { Patch { name: Unchanged } }
+export fn cleared(): Patch { Patch { name: Clear } }
+export fn concrete(): Patch { Patch { name: Value("") } }
 "#,
     )]);
     compile(dir.path(), "main.fl");
@@ -61,8 +61,8 @@ fn nested_options_require_rejection() {
     let dir = fixture(&[(
         "main.fl",
         r#"
-export let outer() -> Option<Option<number>> = { None }
-export let inner() = { Some(None) }
+export fn outer(): Option<Option<number>> { None }
+export fn inner() { Some(None) }
 "#,
     )]);
     rejected(dir.path(), "main.fl", &["E001"; 2]);
@@ -72,7 +72,7 @@ export let inner() = { Some(None) }
 fn unit_cannot_be_distinguished_from_absence() {
     let dir = fixture(&[(
         "main.fl",
-        "export let outer() -> Option<()> = { None }\nexport let inner() = { Some(()) }\n",
+        "export fn outer(): Option<()> { None }\nexport fn inner() { Some(()) }\n",
     )]);
     rejected(dir.path(), "main.fl", &["E001"; 2]);
 }
@@ -85,23 +85,23 @@ fn exported_adt_and_newtype_layout_survives_nested_module_paths() {
             r#"
 export type Token = Token(string)
 export type Event = | Idle | Message(string) | Pair(number, boolean)
-export let token() -> Token = {
-    let id = Token("id")
+export fn token(): Token {
+    const id = Token("id")
     id
 }
-export let idle() -> Event = {
-    let event = Idle
+export fn idle(): Event {
+    const event = Idle
     event
 }
-export let message() -> Event = { Message("hi") }
-export let pair() -> Event = { Pair(3, false) }
+export fn message(): Event { Message("hi") }
+export fn pair(): Event { Pair(3, false) }
 "#,
         ),
         (
             "app/main.fl",
             r#"
 import { Token, token } from "../domain/types"
-export let read() -> Token = { token() }
+export fn read(): Token { token() }
 "#,
         ),
     ]);
@@ -162,9 +162,9 @@ fn structural_alias_accepts_literals_but_nominal_values_require_identity() {
         r#"
 typealias Coordinates = { x: number }
 type Point = { x: number }
-let structural(p: Coordinates) -> number = { p.x }
-let nominal(p: Point) -> number = { p.x }
-export let run() -> number = { structural({ x: 2 }) + nominal(Point { x: 3 }) }
+fn structural(p: Coordinates): number { p.x }
+fn nominal(p: Point): number { p.x }
+export fn run(): number { structural({ x: 2 }) + nominal(Point { x: 3 }) }
 "#,
     )]);
     compile(dir.path(), "main.fl");
@@ -178,13 +178,13 @@ export let run() -> number = { structural({ x: 2 }) + nominal(Point { x: 3 }) }
     );
 
     for source in [
-        "type Point = { x: number }\ntype Vector = { x: number }\nexport let wrong() -> Point = { Vector { x: 1 } }\n",
-        "type Point = { x: number }\nexport let wrong() -> Point = { { x: 1 } }\n",
-        "type UserId = UserId(string)\ntype Email = Email(string)\nexport let wrong() -> UserId = { Email(\"a\") }\n",
-        "type UserId = UserId(string)\nexport let wrong() -> UserId = { \"a\" }\n",
-        "type Event = | Message(string) | Idle\nexport let wrong() -> Event = { Message(1) }\n",
-        "export let wrong() -> Option<number> = { Some(\"a\") }\n",
-        "export let wrong() -> Settable<string> = { Value(1) }\n",
+        "type Point = { x: number }\ntype Vector = { x: number }\nexport fn wrong(): Point { Vector { x: 1 } }\n",
+        "type Point = { x: number }\nexport fn wrong(): Point { { x: 1 } }\n",
+        "type UserId = UserId(string)\ntype Email = Email(string)\nexport fn wrong(): UserId { Email(\"a\") }\n",
+        "type UserId = UserId(string)\nexport fn wrong(): UserId { \"a\" }\n",
+        "type Event = | Message(string) | Idle\nexport fn wrong(): Event { Message(1) }\n",
+        "export fn wrong(): Option<number> { Some(\"a\") }\n",
+        "export fn wrong(): Settable<string> { Value(1) }\n",
     ] {
         let invalid = fixture(&[("main.fl", source)]);
         let diagnostic = rejected(invalid.path(), "main.fl", &["E001"]);

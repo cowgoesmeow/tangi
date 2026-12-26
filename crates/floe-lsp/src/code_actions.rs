@@ -239,7 +239,8 @@ impl FloeLsp {
                         Type::Bool => "boolean",
                         _ => continue,
                     };
-                    if doc.content.get(annotation.start..annotation.end) == Some(replacement) {
+                    let current = doc.content[annotation.start..annotation.end].trim_end();
+                    if current == replacement {
                         continue;
                     }
                     actions.push(action(
@@ -248,7 +249,7 @@ impl FloeLsp {
                         diagnostic,
                         &format!("Change type to `{replacement}`"),
                         annotation.start,
-                        annotation.end,
+                        annotation.start + current.len(),
                         replacement.into(),
                     ));
                 }

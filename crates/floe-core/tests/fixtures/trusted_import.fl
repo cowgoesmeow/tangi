@@ -2,4 +2,4 @@ import trusted { capitalize, slugify } from "string-utils"
 
 import { trusted trim, fetchUser } from "some-lib"
 
-let name = capitalize("hello")
+const name = capitalize("hello")

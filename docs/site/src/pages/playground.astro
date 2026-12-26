@@ -409,7 +409,7 @@
 
         if (stream.match(/^[a-zA-Z_]\w*/)) {
           let w = stream.current();
-          if (['let','if','else','match','type','typealias','import','export','from','use','for','trait','impl','opaque','trusted','test','assert','when','async','await','self','todo','unreachable'].includes(w)) return 'keyword';
+          if (['fn','const','let','if','else','match','type','typealias','import','export','from','use','for','trait','impl','opaque','trusted','test','assert','when','async','await','self','todo','unreachable'].includes(w)) return 'keyword';
           if (['true','false'].includes(w)) return 'atom';
           if (w === '_') return 'placeholder';
           if (['Ok','Err','Some','None'].includes(w)) return 'variant';
@@ -448,18 +448,18 @@
 
     // ===== Default code =====
     // @floe-check
-    let defaultCode = `export let greet(name: string) -> string = {
+    const defaultCode = `export fn greet(name: string): string {
   \`Hello, \${name}!\`
 }
 
-export let message = "world"
+export const message = "world"
   |> greet
 
 type Color = | Red
   | Green
   | Blue
 
-export let describe(color: Color) -> string = {
+export fn describe(color: Color): string {
   match color {
     Red -> "red",
     Green -> "green",
@@ -467,7 +467,7 @@ export let describe(color: Color) -> string = {
   }
 }
 
-export let safeDivide(a: number, b: number) -> Result<number, string> = {
+export fn safeDivide(a: number, b: number): Result<number, string> {
   match b {
     0 -> Err("division by zero"),
     _ -> Ok(a / b),

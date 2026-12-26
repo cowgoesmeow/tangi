@@ -14,8 +14,8 @@ auto-catch by default and return `Result<T, Error>`.
 ```floe
 import { getPerson } from "./person"
 
-let person = getPerson() // TypeScript returns Person, not Result<Person, Error>
-let name = person.name  // declared fields keep their types
+const person = getPerson() // TypeScript returns Person, not Result<Person, Error>
+const name = person.name  // declared fields keep their types
 ```
 
 `match getPerson() { Ok(p) -> ..., Err(e) -> ... }` and `getPerson()?`
@@ -28,8 +28,8 @@ To validate local data, declare the shape and parse the returned value explicitl
 import { getPerson } from "./person"
 type Person = { name: string, age: number }
 
-let checkedName() -> Result<string, Error> = {
-  let person = parse<Person>(getPerson())?
+fn checkedName(): Result<string, Error> {
+  const person = parse<Person>(getPerson())?
   Ok(person.name)
 }
 ```
@@ -63,7 +63,7 @@ they contain the native compiler's required default library; otherwise it uses
 its bundled libraries. A launcher-only TypeScript installation does not hide
 usable libraries in an ancestor package.
 
-A direct call can also initialize a module binding, such as `export let width = stringWidth("Floe")` after `import trusted { stringWidth } from "bun"`. If a function returns `any` or `unknown`, validate the value in TypeScript before exporting it to Floe. Adding `trusted` does not validate the return type.
+A direct call can also initialize a module binding, such as `export const width = stringWidth("Floe")` after `import trusted { stringWidth } from "bun"`. If a function returns `any` or `unknown`, validate the value in TypeScript before exporting it to Floe. Adding `trusted` does not validate the return type.
 
 ## Fluent methods and schemas
 
@@ -72,10 +72,10 @@ Run `bun add zod` in the consuming package. The checker and language server read
 ```floe
 import trusted { z } from "zod"
 
-let userSchema = z.object({ label: z.string().trim().min(2), age: z.number() })
+const userSchema = z.object({ label: z.string().trim().min(2), age: z.number() })
 
-export let userLabel(label: string, age: number) -> string = {
-    let user = userSchema.parse({ label: label, age: age })
+export fn userLabel(label: string, age: number): string {
+    const user = userSchema.parse({ label: label, age: age })
 
     user.label
 }
@@ -96,7 +96,7 @@ export function validCount(value: string) {
 ```floe
 import trusted { validCount } from "./sdk"
 
-export let accepts(value: string) -> boolean = { validCount(value) }
+export fn accepts(value: string): boolean { validCount(value) }
 ```
 
 Here `safeParse` reports invalid input as data, so the adapter can return a boolean without throwing.
@@ -168,7 +168,7 @@ All npm imports are untrusted by default. The compiler auto-wraps calls in `Resu
 import { parseYaml } from "yaml-lib"
 
 // parseYaml is auto-wrapped — returns Result<T, Error>
-let result = parseYaml(input)
+const result = parseYaml(input)
 match result {
   Ok(data) -> process(data),
   Err(e) -> Console.error(e),
@@ -178,7 +178,7 @@ match result {
 Use `?` to unwrap the result concisely:
 
 ```floe
-let data = parseYaml(input)?  // unwraps or returns Err early
+const data = parseYaml(input)?  // unwraps or returns Err early
 ```
 
 ## `trusted` imports
@@ -188,7 +188,7 @@ For npm functions known to be safe (like React hooks, utility libraries), mark t
 ```floe
 import trusted { useState, useEffect } from "react"
 
-let (count, setCount) = useState(0)  // direct call, no wrapping
+const (count, setCount) = useState(0)  // direct call, no wrapping
 ```
 
 You can mark individual functions as trusted from a module:
@@ -197,7 +197,7 @@ You can mark individual functions as trusted from a module:
 import { trusted capitalize, fetchData } from "some-lib"
 
 capitalize("hello")             // direct call, no wrapping (trusted)
-let data = fetchData()        // Result<T, Error> — auto-wrapped (untrusted)
+const data = fetchData()        // Result<T, Error> — auto-wrapped (untrusted)
 ```
 
 ## Bridging TypeScript types
@@ -226,7 +226,7 @@ In Floe, wrap them in `OneOf<>`:
 ```floe
 typealias HttpMethod = OneOf<"GET", "POST", "PUT", "DELETE">
 
-let describe(method: HttpMethod) -> string = {
+fn describe(method: HttpMethod): string {
     match method {
         "GET" -> "fetching",
         "POST" -> "creating",
@@ -258,8 +258,8 @@ Record utilities retain known imported field types through generic aliases:
 import { Customer } from "./crm"
 typealias Public = Pick<Customer, "name">
 typealias Patch<T> = Partial<Omit<T, "id">>
-export let display(customer: Public) -> string = { customer.name }
-export let update(customer: Patch<Customer>) -> Option<string> = { customer.name }
+export fn display(customer: Public): string { customer.name }
+export fn update(customer: Patch<Customer>): Option<string> { customer.name }
 ```
 
 For known record shapes, `Pick` rejects keys absent from the source; `Omit`
@@ -282,7 +282,7 @@ Combine TypeScript types with `Intersect<>`:
 ```floe
 import { tv, VariantProps } from "tailwind-variants"
 
-let cardVariants = tv({ base: "rounded-xl", variants: { size: { sm: "p-2" } } })
+const cardVariants = tv({ base: "rounded-xl", variants: { size: { sm: "p-2" } } })
 typealias CardProps = Intersect<VariantProps<typeof cardVariants>, { className: string }>
 ```
 
@@ -370,14 +370,14 @@ React hooks work directly:
 ```floe
 import { useState, useEffect, useCallback } from "react"
 
-export let Counter() -> JSX.Element = {
-  let (count, setCount) = useState(0)
+export fn Counter(): JSX.Element {
+  const (count, setCount) = useState(0)
 
-  useEffect(() -> {
+  useEffect(() => {
     Console.log("count changed:", count)
   }, [count])
 
-  <button onClick={() -> setCount(count + 1)}>
+  <button onClick={() => setCount(count + 1)}>
     {`Count: ${count}`}
   </button>
 }
@@ -390,11 +390,11 @@ Third-party React components work as regular JSX:
 ```floe
 import { Button, Dialog } from "@radix-ui/react"
 
-export let MyPage() -> JSX.Element = {
-  let (open, setOpen) = useState(false)
+export fn MyPage(): JSX.Element {
+  const (open, setOpen) = useState(false)
 
   <div>
-    <Button onClick={() -> setOpen(true)}>Open</Button>
+    <Button onClick={() => setOpen(true)}>Open</Button>
     <Dialog open={open} onOpenChange={setOpen}>
       <p>Dialog content</p>
     </Dialog>
@@ -404,7 +404,7 @@ export let MyPage() -> JSX.Element = {
 
 For imported components with directly representable attributes and children, Floe checks React 19’s `ref` prop and children against the component’s TypeScript declaration. Errors point to the Floe attribute or child. Spreads and expressions that require local bindings can still use the compatibility checker. Keep a strict TypeScript consumer for your published API.
 
-Use `(event) -> event.preventDefault()` for common event operations. For element-specific access, export a typed handler from TSX (for example `MouseEventHandler<HTMLButtonElement>`) and pass it as `onClick={onButtonClick}`. Floe’s intrinsic `Event` does not model React’s element-specific `currentTarget`.
+Use `(event) => event.preventDefault()` for common event operations. For element-specific access, export a typed handler from TSX (for example `MouseEventHandler<HTMLButtonElement>`) and pass it as `onClick={onButtonClick}`. Floe’s intrinsic `Event` does not model React’s element-specific `currentTarget`.
 
 ## Globals (browser and runtime APIs)
 
@@ -418,9 +418,9 @@ Use `floe.jsonc` or `floe.config.fl` to select the APIs available to your packag
 ```
 
 ```floe
-let url = window.location.href
+const url = window.location.href
 navigator.clipboard.writeText("hello") |> await
-let width = window.innerWidth
+const width = window.innerWidth
 ```
 
 Profiles are `es`, `browser`, `node`, `bun` and `worker`. For example, `"runtime": "node"` selects Node rather than browser globals. Install the declarations required by your runtime.

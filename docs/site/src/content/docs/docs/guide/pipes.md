@@ -8,14 +8,14 @@ The pipe operator `|>` chains transformations left-to-right, making data flow re
 
 ```floe
 // Pipe the left side as the first argument to the right side
-let result = "hello" |> toUpperCase
+const result = "hello" |> toUpperCase
 // Compiles to: toUpperCase("hello")
 ```
 
 ## Chaining
 
 ```floe
-let result = users
+const result = users
   |> filter(.active)
   |> map(.name)
   |> sortWith(compareName)
@@ -35,13 +35,13 @@ The piped version reads like a recipe: take users, filter, map, sort, join.
 When the piped value isn't the first argument, use `_`:
 
 ```floe
-let add(a: number, b: number) -> number = { a + b }
-let result = 5 |> add(3, _)
+fn add(a: number, b: number): number { a + b }
+const result = 5 |> add(3, _)
 // Compiles to: add(3, 5)
 ```
 
 ```floe
-let result = value
+const result = value
   |> multiply(2)
   |> add(10, _)
   |> toString
@@ -84,12 +84,12 @@ todos |> Array.map(.text)
 users |> Array.sortBy(.name)
 ```
 
-`.field` creates an implicit closure. `.done == false` is shorthand for `(t) -> t.done == false`.
+`.field` creates an implicit closure. `.done == false` is shorthand for `(t) => t.done == false`.
 
 For anything more complex, use an arrow closure:
 
 ```floe
-todos |> Array.map((t) -> Todo(done: !t.done, ..t))
+todos |> Array.map((t) => Todo(done: !t.done, ..t))
 ```
 
 ## Method-Style Pipes
@@ -99,10 +99,10 @@ Pipes work with any function, including methods accessed via imports:
 ```floe
 import { map, filter, reduce } from "ramda"
 
-let total = orders
+const total = orders
   |> filter(.status == "complete")
   |> map(.amount)
-  |> reduce((sum, n) -> sum + n, 0, _)
+  |> reduce((sum, n) => sum + n, 0, _)
 ```
 
 ## Debugging with `tap`
@@ -110,11 +110,11 @@ let total = orders
 `tap` runs a side-effect function (like logging) without breaking the pipeline:
 
 ```floe
-let result = users
+const result = users
   |> Array.filter(.active)
   |> tap(Console.log)          // logs filtered users, passes them through
   |> Array.map(.name)
-  |> Array.sortWith((a, b) -> a |> String.localeCompare(b))
+  |> Array.sortWith((a, b) => a |> String.localeCompare(b))
 ```
 
 `Array.sort` takes an `Array<number>`, so a list of names sorts with
@@ -127,7 +127,7 @@ let result = users
 You can pipe a value directly into `match` to combine pipelines with pattern matching:
 
 ```floe
-let label = price |> match {
+const label = price |> match {
     _ when _ < 10 -> "cheap",
     _ when _ < 100 -> "moderate",
     _ -> "expensive",
@@ -137,7 +137,7 @@ let label = price |> match {
 This is equivalent to `match price { ... }` but lets you keep the pipeline flowing:
 
 ```floe
-let message = response.status
+const message = response.status
     |> match {
         200..299 -> "success",
         404 -> "not found",
@@ -149,7 +149,7 @@ let message = response.status
 It works at the end of a chain too:
 
 ```floe
-let label = product
+const label = product
     |> effectivePrice
     |> match {
         _ when _ < 10 -> "cheap",
@@ -172,11 +172,15 @@ Pipes replace nested function calls with a flat, left-to-right sequence:
 
 ## Operators
 
-Floe has two arrow-like operators:
+Floe separates closures, matching and piping:
 
 ```
-->    closures, match arms, return types, function types
-      (x) -> x + 1, Ok(x) -> x, let add(a, b) -> number, (string) -> number
+=>    anonymous functions
+      (x) => x + 1
+->    match arms and function types
+      Ok(x) -> x, (string) -> number
+:     named-function return annotation
+      fn add(a: number, b: number): number { a + b }
 |>    pipe data
       data |> transform
 ```

@@ -26,7 +26,7 @@ fn package() -> tempfile::TempDir {
 fn init(dir: tempfile::TempDir) -> tempfile::TempDir {
     fs::create_dir(dir.path().join("src")).unwrap();
     fs::write(dir.path().join("package.json"), r#"{"name":"@acme/users","version":"1.0.0","type":"module","files":["generated"],"floe":{"emit":"js","outDir":"generated"},"exports":{".":{"types":"./generated/index.d.ts","import":"./generated/index.js"}}}"#).unwrap();
-    fs::write(dir.path().join("src/index.fl"), "export let twice(n: number) -> number = { n * 2 }\nexport type State = | Ready { user: string } | Pair(number, boolean) | Empty\nexport let state() -> State = { Ready(user: \"Ada\") }\nexport let load(n: number) -> Result<number, string> = { if n > 0 { Ok(n) } else { Err(\"bad\") } }\nexport let nickname() -> Option<string> = { None }\n").unwrap();
+    fs::write(dir.path().join("src/index.fl"), "export fn twice(n: number): number { n * 2 }\nexport type State = | Ready { user: string } | Pair(number, boolean) | Empty\nexport fn state(): State { Ready(user: \"Ada\") }\nexport fn load(n: number): Result<number, string> { if n > 0 { Ok(n) } else { Err(\"bad\") } }\nexport fn nickname(): Option<string> { None }\n").unwrap();
     dir
 }
 #[test]
@@ -42,12 +42,12 @@ fn generated_helpers_are_owned_cached_and_opt_in() {
     let modified = fs::metadata(&path).unwrap().modified().unwrap();
     ok(floe(root, &["build"]));
     assert_eq!(modified, fs::metadata(&path).unwrap().modified().unwrap());
-    fs::write(root.join("src/index.fl"), "export let broken = missing\n").unwrap();
+    fs::write(root.join("src/index.fl"), "export const broken = missing\n").unwrap();
     assert!(!floe(root, &["build"]).status.success());
     assert!(path.exists());
     fs::write(
         root.join("src/index.fl"),
-        "export let twice(n: number) -> number = { n * 2 }\n",
+        "export fn twice(n: number): number { n * 2 }\n",
     )
     .unwrap();
     let text = fs::read_to_string(root.join("package.json"))
@@ -248,7 +248,7 @@ fn source_named_like_helper_is_rejected_without_replacing_previous_output() {
     let old = fs::read(root.join("generated/floe-helpers.js")).unwrap();
     fs::write(
         root.join("src/floe-helpers.fl"),
-        "export let collision = 1\n",
+        "export const collision = 1\n",
     )
     .unwrap();
     let output = floe(root, &["build"]);
@@ -318,7 +318,7 @@ fn partial_build_cannot_replace_source_owned_helpers_from_another_scope() {
         let root = dir.path();
         fs::create_dir_all(root.join(source_dir)).unwrap();
         let source = format!("{source_dir}/floe-helpers.fl");
-        fs::write(root.join(&source), "export let original = 7\n").unwrap();
+        fs::write(root.join(&source), "export const original = 7\n").unwrap();
         ok(floe(root, &["build", &source]));
         let paths = [
             "floe-helpers.js",
@@ -347,7 +347,7 @@ fn full_build_reclaims_obsolete_source_outputs_after_renaming() {
     let root = dir.path();
     fs::write(
         root.join("src/floe-helpers.fl"),
-        "export let original = 7\n",
+        "export const original = 7\n",
     )
     .unwrap();
     ok(floe(root, &["build"]));

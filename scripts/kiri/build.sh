@@ -29,7 +29,7 @@ cli=("${runner[@]}" "/out/${binary##*/}")
 "${cli[@]}" config init --runtime browser
 echo 'export const flag: boolean = true' > flag.ts
 printf '%s\n' 'import { flag } from "./flag"' \
-  'export let result = if flag { 1 } else { 2 }' > main.fl
+  'export const result = if flag { 1 } else { 2 }' > main.fl
 "${cli[@]}" check main.fl
 "${cli[@]}" build main.fl
 grep -q 'export const result' .floe/main.ts

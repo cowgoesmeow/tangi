@@ -21,8 +21,8 @@ Regular expression compilation and matching. The Floe `RegExp` type is the runti
 ```floe
 match RegExp.compile("^[a-z]+", "i") {
     Ok(r) -> {
-        let isWord = r |> RegExp.test("Hello")        // true
-        let captures = r |> RegExp.exec("Hello world")
+        const isWord = r |> RegExp.test("Hello")        // true
+        const captures = r |> RegExp.exec("Hello world")
         // captures: Some(["Hello"])
     },
     Err(e) -> Console.error(e.message),

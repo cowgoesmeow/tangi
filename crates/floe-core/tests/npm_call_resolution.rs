@@ -41,7 +41,7 @@ fn contextual_primitive_fields_use_native_member_evidence() {
     )
     .unwrap();
     let source = r#"import trusted { transform } from "./sdk"
-export let count() -> number = { transform((value) -> value.length) }
+export fn count(): number { transform((value) => value.length) }
 "#;
     let analysed = check(dir.path(), source);
     assert!(
@@ -59,7 +59,7 @@ export let count() -> number = { transform((value) -> value.length) }
         "{:?}",
         analysed.diagnostics
     );
-    let wrong_return = source.replace("count() -> number", "count() -> string");
+    let wrong_return = source.replace("count(): number", "count(): string");
     let analysed = check(dir.path(), &wrong_return);
     assert!(
         analysed
@@ -71,7 +71,7 @@ export let count() -> number = { transform((value) -> value.length) }
     );
     let ordinary = check(
         dir.path(),
-        "export let count(value: string) -> number = { value.length }",
+        "export fn count(value: string): number { value.length }",
     );
     assert!(
         ordinary
@@ -97,7 +97,7 @@ fn uppercase_imported_function_members_use_construct_return_type() {
     )
     .unwrap();
     let source = r#"import trusted { Factory } from "./sdk"
-export let name() -> string = { Factory().name }
+export fn name(): string { Factory().name }
 "#;
     let analysed = check(dir.path(), source);
     assert!(
@@ -105,7 +105,7 @@ export let name() -> string = { Factory().name }
         "{:?}",
         analysed.diagnostics
     );
-    let wrong_return = source.replace("name() -> string", "name() -> number");
+    let wrong_return = source.replace("name(): string", "name(): number");
     let analysed = check(dir.path(), &wrong_return);
     assert!(
         analysed
@@ -140,13 +140,13 @@ fn contextual_callback_returns_preserve_discriminants() {
     )
     .unwrap();
     let source = r#"import trusted { choose, select, expectReady } from "./sdk"
-let inferred() = { expectReady(choose(() -> { kind: "ready" })) }
-let selected() = { select(() -> { kind: "ready" }) }
+fn inferred() { expectReady(choose(() => { kind: "ready" })) }
+fn selected() { select(() => { kind: "ready" }) }
 "#;
     for (kind, expected) in [("ready", "number"), ("failed", "string")] {
         let variant = source.replace(
-            "select(() -> { kind: \"ready\"",
-            &format!("select(() -> {{ kind: \"{kind}\""),
+            "select(() => { kind: \"ready\"",
+            &format!("select(() => {{ kind: \"{kind}\""),
         );
         let result = resolve(dir.path(), &variant);
         assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
@@ -180,8 +180,8 @@ fn callback_optional_and_rest_inputs_keep_existing_projection() {
     .unwrap();
     fs::write(dir.path().join("sdk.d.ts"), "export function optional(cb: (value?: number) => number): number;\nexport function rest(cb: (...values: number[]) => number): number;").unwrap();
     let source = r#"import trusted { optional, rest } from "./sdk"
-let first() = { optional((value) -> 0) }
-let second() = { rest((value) -> value) }
+fn first() { optional((value) => 0) }
+fn second() { rest((value) => value) }
 "#;
     let result = resolve(dir.path(), source);
     assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
@@ -202,7 +202,7 @@ let second() = { rest((value) -> value) }
         matches!(input("optional"), TsType::Union(parts) if parts.contains(&TsType::Undefined))
     );
     assert!(matches!(input("rest"), TsType::Array(_)));
-    let bad = source.replace("(value) ->", "(value: string) ->");
+    let bad = source.replace("(value) =>", "(value: string) =>");
     let result = resolve(dir.path(), &bad);
     assert!(
         result
@@ -229,12 +229,12 @@ fn installed_npm_inference_and_mismatch_origins() {
     fs::write(dir.path().join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"types":[],"module":"NodeNext","moduleResolution":"NodeNext","skipLibCheck":true}}"#).unwrap();
     let source = r#"import trusted { z } from "zod"
 import trusted { format, getUnixTime } from "date-fns"
-let count() = { z.string().transform((value) -> value.length).parse("hello") }
-let label() = { z.number().transform((value) -> "ready").parse(42) }
-let formatted() = { format(0, "yyyy") }
-let seconds() = { getUnixTime(0) }
-let scalarLiteral() = { z.literal("ready").parse("ready") }
-let arrayLiteral() = { z.literal(["ready", "failed"]).parse("failed") }
+fn count() { z.string().transform((value) => value.length).parse("hello") }
+fn label() { z.number().transform((value) => "ready").parse(42) }
+fn formatted() { format(0, "yyyy") }
+fn seconds() { getUnixTime(0) }
+fn scalarLiteral() { z.literal("ready").parse("ready") }
+fn arrayLiteral() { z.literal(["ready", "failed"]).parse("failed") }
 "#;
     let result = resolve(dir.path(), source);
     assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
@@ -260,7 +260,7 @@ let arrayLiteral() = { z.literal(["ready", "failed"]).parse("failed") }
         );
     }
     let bad = r#"import trusted { format } from "date-fns"
-let bad() = { format(0, { invalid: "𐐀" }) }
+fn bad() { format(0, { invalid: "𐐀" }) }
 "#;
     let result = resolve(dir.path(), bad);
     let error = result
@@ -271,7 +271,7 @@ let bad() = { format(0, { invalid: "𐐀" }) }
     assert!(error.message.contains("string"), "{}", error.message);
     assert_eq!(error.span.start as usize, bad.find("{ invalid").unwrap());
     let bad_callback = r#"import trusted { z } from "zod"
-let bad() = { z.string().transform((value) -> value.missing).parse("hello") }
+fn bad() { z.string().transform((value) => value.missing).parse("hello") }
 "#;
     let result = resolve(dir.path(), bad_callback);
     let error = result
@@ -285,7 +285,7 @@ let bad() = { z.string().transform((value) -> value.missing).parse("hello") }
         bad_callback.find("value.missing").unwrap()
     );
     let bad_overload = r#"import trusted { z } from "zod"
-let bad() = { z.literal({ invalid: true }) }
+fn bad() { z.literal({ invalid: true }) }
 "#;
     let result = resolve(dir.path(), bad_overload);
     let error = result
@@ -299,10 +299,10 @@ let bad() = { z.literal({ invalid: true }) }
         "failed overloads must not supply fallback types"
     );
     let consumer = r#"import trusted { z } from "zod"
-export let scalar() -> string = { z.literal("ready").parse("ready") }
-export let alternatives() -> string = { z.literal(["ready", "failed"]).parse("failed") }
-export let transformed() -> number = { z.number().transform((value) -> value + 1).parse(42) }
-export let count() -> number = { z.string().transform((value) -> value.length).parse("hello") }
+export fn scalar(): string { z.literal("ready").parse("ready") }
+export fn alternatives(): string { z.literal(["ready", "failed"]).parse("failed") }
+export fn transformed(): number { z.number().transform((value) => value + 1).parse(42) }
+export fn count(): number { z.string().transform((value) => value.length).parse("hello") }
 "#;
     let analysed = check(dir.path(), consumer);
     assert!(
@@ -310,7 +310,7 @@ export let count() -> number = { z.string().transform((value) -> value.length).p
         "{:?}",
         analysed.diagnostics
     );
-    let incompatible = consumer.replace("alternatives() -> string", "alternatives() -> number");
+    let incompatible = consumer.replace("alternatives(): string", "alternatives(): number");
     let analysed = check(dir.path(), &incompatible);
     assert!(
         analysed

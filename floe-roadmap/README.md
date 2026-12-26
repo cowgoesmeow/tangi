@@ -1,6 +1,6 @@
 # Floe roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [0.20 results](https://github.com/cowgoesmeow/privfloe/tree/v0.20.0-privfloe.1/floe-roadmap)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [0.21 results](https://github.com/cowgoesmeow/privfloe/tree/v0.21.0-privfloe.1/floe-roadmap)
 
 Prioritize readable application code, predictable inference, TypeScript adoption and fast feedback. There is no 1.0 deadline. A missed stretch target guides the next round; it does not justify weakening compatibility or performance gates.
 
@@ -12,7 +12,10 @@ Prioritize readable application code, predictable inference, TypeScript adoption
 | 0.19 | TypeScript interop and migration | Exercise real declarations, optional and nullable inputs, generic utilities, discriminated unions and actionable migration diagnostics. Compile strict callers and compare Node and Bun behavior. |
 | 0.20 | Expressiveness and standard library | Audit pattern matching, guards and collection operations against application examples. Prefer existing syntax when it works. Check exhaustiveness, evaluation order, editor grammars and runtime parity. |
 | 0.21 | Compiler and emitted JavaScript performance | Profile first and incremental work separately. Measure generated size, allocations and execution on representative programs. Preserve side effects, source maps and tree shaking. |
-| 0.22 | Decide from usage | Review outstanding migration friction, regressions and unmet targets before choosing features. |
+| 0.22 | Everyday usability and inference | Migrate application logic, reduce annotations and adapters, improve matching, diagnostics and warm checks. |
+| 0.23 | Language ergonomics | Audit real programs; improve async, records, composition, collections and domain modelling across editor tools. |
+| 0.24 | TypeScript ecosystem | Delegate JSX to existing tooling. Check typed boundaries, validation, framework integration, migration and runtime testing. |
+| 0.25 | Semi-production readiness | Compare generated code with handwritten TypeScript, qualify cache safety, upgrade and rollback, and document support limits. |
 
 ## Performance targets
 
@@ -24,7 +27,7 @@ Prioritize readable application code, predictable inference, TypeScript adoption
 | Editor burst peak RSS | 59.65 MiB | < 50 MiB |
 | Dependency churn peak RSS | 104.06 MiB | < 100 MiB |
 
-Each release uses a fresh previous-version control on the same host. Record ranges, regressions and failed attempts alongside gains in [measurements](BASELINE.md). Keep all nine mandatory budgets. Revisit these targets after 0.21.
+Each release uses a fresh previous-version control on the same host. Record ranges, regressions and failed attempts alongside gains in [measurements](BASELINE.md). Keep all nine mandatory budgets. Revisit these targets at 0.25.
 
 ## Recurring checks
 

@@ -11,10 +11,49 @@ fn check(root: &Path, args: &[&str]) -> Output {
 }
 
 #[test]
+fn migrate_declarations_without_rewriting_types_patterns_comments_or_literals() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("main.fl");
+    let old = r#"// let old() -> number = { 1 }
+export let id<T>(x: T) -> T = x // keep this comment
+export let label = "let x = 1"
+export let run(f: (number) -> number) -> number = {
+    let inc = (n: number) -> n + 1
+    match true { true -> inc(f(2)), false -> 0 }
+}
+"#;
+    std::fs::write(&path, old).unwrap();
+    assert!(!check(root.path(), &["main.fl"]).status.success());
+    for args in [&["main.fl", "--fix", "--dry-run"][..], &["main.fl", "--fix"]] {
+        let output = check(root.path(), args);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        if args.contains(&"--dry-run") { assert_eq!(std::fs::read_to_string(&path).unwrap(), old); }
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), old
+        .replace("export let id<T>(x: T) -> T = x", "export fn id<T>(x: T): T { x }")
+        .replace("export let label", "export const label")
+        .replace("export let run", "export fn run")
+        .replace("number) -> number = {", "number): number {")
+        .replace("let inc", "const inc")
+        .replace("(n: number) ->", "(n: number) =>"));
+}
+
+#[test]
+fn migrate_standalone_test_bindings() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("main.test.fl");
+    let old = r#"test "one" { let n = 1 assert n == 1 }"#;
+    std::fs::write(&path, old).unwrap();
+    let output = check(root.path(), &["main.test.fl", "--fix"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), old.replace("let n", "const n"));
+}
+
+#[test]
 fn preview_preserves_source_then_applies_checked_spelling_and_plain_try() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("main.fl");
-    let source = "// λ😀 keep\nlet count = 1\nlet answer = coun + 1\nlet value() -> Option<number> = { Some(1?) }\n";
+    let source = "// λ😀 keep\nconst count = 1\nconst answer = coun + 1\nfn value(): Option<number> { Some(1?) }\n";
     std::fs::write(&path, source).unwrap();
     let preview = check(root.path(), &["main.fl", "--fix", "--dry-run"]);
     assert!(
@@ -42,7 +81,7 @@ fn preview_preserves_source_then_applies_checked_spelling_and_plain_try() {
 fn transposed_spelling_is_actionable_but_ties_and_invalid_calls_are_not() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("main.fl");
-    let source = "// λ😀 keep\nlet count = 1\nlet answer = coutn + 1\n";
+    let source = "// λ😀 keep\nconst count = 1\nconst answer = coutn + 1\n";
     std::fs::write(&path, source).unwrap();
     let diagnostic = check(root.path(), &["main.fl"]);
     assert!(!diagnostic.status.success());
@@ -66,8 +105,8 @@ fn transposed_spelling_is_actionable_but_ties_and_invalid_calls_are_not() {
         source.replace("coutn", "count")
     );
     for source in [
-        "let count = 1\nlet couth = 2\nlet answer = coutn\n",
-        "let count = 1\nlet answer = coutn(1)\n",
+        "const count = 1\nconst couth = 2\nconst answer = coutn\n",
+        "const count = 1\nconst answer = coutn(1)\n",
     ] {
         std::fs::write(&path, source).unwrap();
         assert!(!check(root.path(), &["main.fl", "--fix"]).status.success());
@@ -79,7 +118,7 @@ fn transposed_spelling_is_actionable_but_ties_and_invalid_calls_are_not() {
 fn record_field_corrections_are_receiver_scoped_and_checked() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("main.fl");
-    let source = "// λ😀 keep\ntype Stats = { count: number }\nlet stats = Stats { count: 1 }\nlet answer = stats.coutn + 1\n";
+    let source = "// λ😀 keep\ntype Stats = { count: number }\nconst stats = Stats { count: 1 }\nconst answer = stats.coutn + 1\n";
     std::fs::write(&path, source).unwrap();
     let diagnostic = check(root.path(), &["main.fl"]);
     assert!(String::from_utf8_lossy(&diagnostic.stderr).contains("did you mean field `count`?"));
@@ -101,9 +140,9 @@ fn record_field_corrections_are_receiver_scoped_and_checked() {
         source.replace(".coutn", ".count")
     );
     for source in [
-        "type Stats = { count: number, couth: number }\nlet stats = Stats { count: 1, couth: 2 }\nlet answer = stats.coutn\n",
-        "type Stats = { total: number }\ntype Other = { count: number }\nlet stats = Stats { total: 1 }\nlet answer = stats.coutn\n",
-        "type Stats = { count: number }\nlet stats = Stats { count: 1 }\nlet answer = stats.coutn(1)\n",
+        "type Stats = { count: number, couth: number }\nconst stats = Stats { count: 1, couth: 2 }\nconst answer = stats.coutn\n",
+        "type Stats = { total: number }\ntype Other = { count: number }\nconst stats = Stats { total: 1 }\nconst answer = stats.coutn\n",
+        "type Stats = { count: number }\nconst stats = Stats { count: 1 }\nconst answer = stats.coutn(1)\n",
     ] {
         std::fs::write(&path, source).unwrap();
         assert!(!check(root.path(), &["main.fl", "--fix"]).status.success());
@@ -116,11 +155,11 @@ fn unique_import_is_added_but_ambiguous_imports_are_not() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(
         root.path().join("helper.fl"),
-        "export let useful() -> number = { 1 }\n",
+        "export fn useful(): number { 1 }\n",
     )
     .unwrap();
     let path = root.path().join("main.fl");
-    let source = "// keep\nlet answer = useful()\n";
+    let source = "// keep\nconst answer = useful()\n";
     std::fs::write(&path, source).unwrap();
     let applied = check(root.path(), &[".", "--fix"]);
     assert!(
@@ -134,7 +173,7 @@ fn unique_import_is_added_but_ambiguous_imports_are_not() {
     );
     std::fs::write(
         root.path().join("other.fl"),
-        "export let useful() -> number = { 2 }\n",
+        "export fn useful(): number { 2 }\n",
     )
     .unwrap();
     std::fs::write(&path, source).unwrap();
@@ -147,11 +186,11 @@ fn semantic_choices_and_invalid_candidates_preserve_originals() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("main.fl");
     for source in [
-        "let count = 1\nlet answer = coun(1)\n",
-        "let count = 1\nlet coin = 2\nlet answer = coun\n",
-        "let greet() -> number = { \"hello\" }\n",
-        "let choose(value: boolean) -> number = { match value { true -> 1 } }\n",
-        "let count() -> number = { Some(1)? }\n",
+        "const count = 1\nconst answer = coun(1)\n",
+        "const count = 1\nconst coin = 2\nconst answer = coun\n",
+        "fn greet(): number { \"hello\" }\n",
+        "fn choose(value: boolean): number { match value { true -> 1 } }\n",
+        "fn count(): number { Some(1)? }\n",
     ] {
         std::fs::write(&path, source).unwrap();
         let output = check(root.path(), &["main.fl", "--fix"]);
@@ -164,7 +203,7 @@ fn semantic_choices_and_invalid_candidates_preserve_originals() {
 fn fixes_on_multiple_files_do_not_invalidate_their_own_snapshot() {
     let root = tempfile::tempdir().unwrap();
     for name in ["first.fl", "second.fl"] {
-        std::fs::write(root.path().join(name), "let count = 1\nlet answer = coun\n").unwrap();
+        std::fs::write(root.path().join(name), "const count = 1\nconst answer = coun\n").unwrap();
     }
     let output = check(root.path(), &[".", "--fix"]);
     assert!(
@@ -175,7 +214,7 @@ fn fixes_on_multiple_files_do_not_invalidate_their_own_snapshot() {
     for name in ["first.fl", "second.fl"] {
         assert_eq!(
             std::fs::read_to_string(root.path().join(name)).unwrap(),
-            "let count = 1\nlet answer = count\n"
+            "const count = 1\nconst answer = count\n"
         );
     }
 }
@@ -183,10 +222,10 @@ fn fixes_on_multiple_files_do_not_invalidate_their_own_snapshot() {
 #[test]
 fn exact_import_competing_with_local_spelling_requires_intent() {
     let root = tempfile::tempdir().unwrap();
-    let source = "let count = 1\nlet answer = coun\n";
+    let source = "const count = 1\nconst answer = coun\n";
     let path = root.path().join("main.fl");
     std::fs::write(&path, source).unwrap();
-    std::fs::write(root.path().join("helper.fl"), "export let coun = 2\n").unwrap();
+    std::fs::write(root.path().join("helper.fl"), "export const coun = 2\n").unwrap();
     let output = check(root.path(), &[".", "--fix"]);
     assert!(!output.status.success());
     assert_eq!(std::fs::read_to_string(path).unwrap(), source);
@@ -197,8 +236,8 @@ fn exact_import_competing_with_local_spelling_requires_intent() {
 fn combined_import_cycle_is_rejected_even_during_preview() {
     let root = tempfile::tempdir().unwrap();
     let sources = [
-        ("a.fl", "export let alpha() -> number = { bravo() }\n"),
-        ("b.fl", "export let bravo() -> number = { alpha() }\n"),
+        ("a.fl", "export fn alpha(): number { bravo() }\n"),
+        ("b.fl", "export fn bravo(): number { alpha() }\n"),
     ];
     for (name, source) in sources {
         std::fs::write(root.path().join(name), source).unwrap();
@@ -221,10 +260,10 @@ fn combined_import_cycle_is_rejected_even_during_preview() {
 #[test]
 fn tied_spellings_block_an_otherwise_unique_import() {
     let root = tempfile::tempdir().unwrap();
-    let source = "let count = 1\nlet coin = 2\nlet answer = coun\n";
+    let source = "const count = 1\nconst coin = 2\nconst answer = coun\n";
     let path = root.path().join("main.fl");
     std::fs::write(&path, source).unwrap();
-    std::fs::write(root.path().join("helper.fl"), "export let coun = 2\n").unwrap();
+    std::fs::write(root.path().join("helper.fl"), "export const coun = 2\n").unwrap();
     let output = check(root.path(), &[".", "--fix"]);
     assert!(!output.status.success());
     assert_eq!(std::fs::read_to_string(path).unwrap(), source);
@@ -236,7 +275,7 @@ fn callable_reexports_are_importable_and_participate_in_ambiguity() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(
         root.path().join("leaf.fl"),
-        "export let shared() -> number = { 1 }\n",
+        "export fn shared(): number { 1 }\n",
     )
     .unwrap();
     std::fs::write(
@@ -245,7 +284,7 @@ fn callable_reexports_are_importable_and_participate_in_ambiguity() {
     )
     .unwrap();
     let path = root.path().join("main.fl");
-    let source = "let answer = renamed()\n";
+    let source = "const answer = renamed()\n";
     std::fs::write(&path, source).unwrap();
     let output = check(root.path(), &[".", "--fix"]);
     assert!(
@@ -260,7 +299,7 @@ fn callable_reexports_are_importable_and_participate_in_ambiguity() {
     std::fs::write(&path, source).unwrap();
     std::fs::write(
         root.path().join("direct.fl"),
-        "export let renamed() -> number = { 2 }\n",
+        "export fn renamed(): number { 2 }\n",
     )
     .unwrap();
     assert!(!check(root.path(), &[".", "--fix"]).status.success());
@@ -275,7 +314,7 @@ fn fifo_source_is_rejected_without_opening_it() {
     let path = root.path().join("z_input.fl");
     std::fs::write(
         root.path().join("a.fl"),
-        "import { blocked } from \"./z_input\"\nlet answer = blocked\n",
+        "import { blocked } from \"./z_input\"\nconst answer = blocked\n",
     )
     .unwrap();
     assert!(
@@ -314,13 +353,13 @@ fn import_cannot_resolve_another_occurrences_spelling_choice() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("main.fl");
     for (export, call) in [
-        ("export let coun = 2\n", ""),
-        ("export let coun() -> number = { 2 }\n", "()"),
+        ("export const coun = 2\n", ""),
+        ("export fn coun(): number { 2 }\n", "()"),
     ] {
         std::fs::write(root.path().join("helper.fl"), export).unwrap();
         for params in ["count: number", "count: number, coin: number"] {
-            let first = format!("let first({params}) -> number = {{ coun{call} }}\n");
-            let second = format!("let second() -> number = {{ coun{call} }}\n");
+            let first = format!("fn first({params}): number {{ coun{call} }}\n");
+            let second = format!("fn second(): number {{ coun{call} }}\n");
             for source in [format!("{first}{second}"), format!("{second}{first}")] {
                 std::fs::write(&path, &source).unwrap();
                 for args in [&[".", "--fix", "--dry-run"][..], &[".", "--fix"][..]] {
@@ -344,11 +383,11 @@ fn environment_prefixed_fixes_preserve_preview_and_apply_all_corrections() {
     .unwrap();
     std::fs::write(
         root.path().join("helper.fl"),
-        "export let useful() -> number = { 2 }\n",
+        "export fn useful(): number { 2 }\n",
     )
     .unwrap();
     let path = root.path().join("main.server.fl");
-    let source = "let count = 1\nlet answer = coun + useful()\nlet wrapped() -> Option<number> = { Some(1?) }\n";
+    let source = "const count = 1\nconst answer = coun + useful()\nfn wrapped(): Option<number> { Some(1?) }\n";
     std::fs::write(&path, source).unwrap();
     let preview = check(root.path(), &[".", "--fix", "--dry-run"]);
     assert!(
@@ -376,7 +415,7 @@ fn environment_prefixed_fixes_preserve_preview_and_apply_all_corrections() {
 fn quoted_boolean_fix_preserves_other_strings() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("main.fl");
-    let source = r#"let label = if "false" { "true" } else { "false" }"#;
+    let source = r#"const label = if "false" { "true" } else { "false" }"#;
     std::fs::write(&path, source).unwrap();
     let applied = check(root.path(), &["main.fl", "--fix"]);
     assert!(applied.status.success(), "{applied:?}");
@@ -390,9 +429,9 @@ fn quoted_boolean_fix_preserves_other_strings() {
 fn valid_option_propagation_is_not_removed_after_dependency_changes() {
     let root = tempfile::tempdir().unwrap();
     let dependency = root.path().join("dependency.fl");
-    std::fs::write(&dependency, "export let value() -> number = { 1 }\n").unwrap();
+    std::fs::write(&dependency, "export fn value(): number { 1 }\n").unwrap();
     let path = root.path().join("main.fl");
-    let source = "import { value } from \"./dependency.fl\"\nlet run() -> Option<number> = { let x = value()?\nSome(1) }\n";
+    let source = "import { value } from \"./dependency.fl\"\nfn run(): Option<number> { const x = value()?\nSome(1) }\n";
     std::fs::write(&path, source).unwrap();
     let preview = check(root.path(), &["main.fl", "--fix", "--dry-run"]);
     assert!(
@@ -403,7 +442,7 @@ fn valid_option_propagation_is_not_removed_after_dependency_changes() {
     assert!(String::from_utf8_lossy(&preview.stdout).contains("Remove `?`"));
     std::fs::write(
         &dependency,
-        "export let value() -> Option<number> = { None }\n",
+        "export fn value(): Option<number> { None }\n",
     )
     .unwrap();
     let output = check(root.path(), &["main.fl", "--fix"]);
@@ -422,11 +461,11 @@ fn foreign_record_keys_and_partial_projections_are_not_fixed() {
     for (definition, source) in [
         (
             "export function stats(): { rate: number; 'rate-2024': number } { return { rate: 1, 'rate-2024': 2 }; }\n",
-            "import { stats } from \"./stats.ts\"\nlet run() -> number = { let value = stats()\nvalue.rate + value.rate2024 }\n",
+            "import { stats } from \"./stats.ts\"\nfn run(): number { const value = stats()\nvalue.rate + value.rate2024 }\n",
         ),
         (
             "export function stats(): { count: number; couth: number } { return { count: 1, couth: 2 }; }\n",
-            "import { stats } from \"./stats.ts\"\nlet run() -> number = { let value = stats()\nvalue.count + value.coutn }\n",
+            "import { stats } from \"./stats.ts\"\nfn run(): number { const value = stats()\nvalue.count + value.coutn }\n",
         ),
     ] {
         std::fs::write(root.path().join("stats.ts"), definition).unwrap();

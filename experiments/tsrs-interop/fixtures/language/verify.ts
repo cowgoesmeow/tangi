@@ -19,7 +19,7 @@ const positives = [
   ['constraint', 'number', 'constrained({ id: 7 }).id', 7],
   ['overloadNumber', 'number', 'overloaded(12)', 12],
   ['overloadString', 'string', 'overloaded("hello")', 'hello'],
-  ['callback', 'number', 'contextual((value) -> value * 2)', 42],
+  ['callback', 'number', 'contextual((value) => value * 2)', 42],
   ['readonlyField', 'number', 'fields().id', 7],
   ['conditionalText', 'string', 'conditional("hello")', 'text'],
   ['conditionalNumber', 'string', 'conditional(1)', 'other'],
@@ -36,7 +36,7 @@ try {
   assert.equal(linked.defaulted(), undefined);
   assert.equal(linked.fields().label, undefined);
   assert.equal(linked.nullable(null), null);
-  const combined = positives.map(([name, type, expression]) => `export let ${name}() -> ${type} = {\n    ${expression}\n}\n`).join('\n');
+  const combined = positives.map(([name, type, expression]) => `export fn ${name}(): ${type} {\n    ${expression}\n}\n`).join('\n');
   writeFileSync(join(workspace, 'combined.fl'), importsFor(combined) + combined);
   for (const stage of ["fmt", "check"]) {
     const result = run(cli, [stage, "combined.fl"]);
@@ -96,7 +96,7 @@ const unsafe: number = unsafeUnknown();
     ["default", "defaulted()", "E001", "string"],
     ["conditional", 'conditional("hello")', "E001"],
     ["overload", "overloaded(true)", "TS2769"],
-    ["callback", "contextual((value) -> value.toUpperCase())", "TS2339"],
+    ["callback", "contextual((value) => value.toUpperCase())", "TS2339"],
     ["optional", "fields().label", "E001", "string"],
     ["nullable", 'nullable(Some("hello"))', "E001", "string"],
     ["union", "result().value", "E021"],
@@ -105,7 +105,7 @@ const unsafe: number = unsafeUnknown();
   ];
   for (const [name, expression, code, type = "number"] of negatives) {
     const file = `${name}.fl`;
-    writeFileSync(join(workspace, file), importsFor(expression) + `export let invalid() -> ${type} = {\n    ${expression}\n}\n`);
+    writeFileSync(join(workspace, file), importsFor(expression) + `export fn invalid(): ${type} {\n    ${expression}\n}\n`);
     const checked = run(cli, ['check', file]);
     const diagnostic = clean(checked.stdout + checked.stderr);
     if (checked.status !== 1 || !diagnostic.includes(`[${code}]`) || !diagnostic.includes(`${file}:3:`) || !diagnostic.includes(expression)) failures.push(`${name} negative: status=${checked.status}\n${diagnostic}`);

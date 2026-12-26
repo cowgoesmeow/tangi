@@ -28,7 +28,7 @@ describe("@floeorg/register", () => {
       join(projectDir, "src", "providers", "thing.fl"),
       `import trusted { getThing } from "./thing-state"
 
-export let read() -> string = {
+export fn read(): string {
     getThing()
 }
 `,

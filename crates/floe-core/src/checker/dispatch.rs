@@ -89,10 +89,10 @@ mod tests {
             r#"
 type First = { id: number }
 type Second = { id: number }
-for First { let getId(self) -> number = { self.id } }
-for Second { let getId(self) -> number = { self.id } }
-let a = First { id: 1 } |> getId
-let b = getId(Second { id: 2 })
+for First { fn getId(self): number { self.id } }
+for Second { fn getId(self): number { self.id } }
+const a = First { id: 1 } |> getId
+const b = getId(Second { id: 2 })
 "#,
         );
         let first = facts
@@ -110,7 +110,7 @@ let b = getId(Second { id: 2 })
     #[test]
     fn bare_pipe_uses_array_declaration_not_instantiated_display_name() {
         let facts = dispatches(
-            "for Array<number> { let marker(self) -> number = { 1 } }\nlet x = [1] |> marker",
+            "for Array<number> { fn marker(self): number { 1 } }\nconst x = [1] |> marker",
         );
         assert!(
             facts
@@ -124,10 +124,10 @@ let b = getId(Second { id: 2 })
         let facts = dispatches(
             r#"
 type First = { id: number }
-for First { let getId(self) -> number = { self.id } }
-let run(getId: (First) -> number) -> number = {
-    let row = First { id: 1 }
-    let direct = getId(row)
+for First { fn getId(self): number { self.id } }
+fn run(getId: (First) -> number): number {
+    const row = First { id: 1 }
+    const direct = getId(row)
     direct + (row |> getId)
 }
 "#,

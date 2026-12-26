@@ -401,7 +401,7 @@ mod tests {
         for item in parse(dep).items {
             match item.kind {
                 ItemKind::TypeDecl(decl) => imports.type_decls.push(decl),
-                ItemKind::Function(decl) => imports.function_decls.push(decl),
+                ItemKind::Function(decl) => imports.function_decls.push((&decl).into()),
                 _ => {}
             }
         }
@@ -445,12 +445,12 @@ mod tests {
         let out = emit_with_dep(
             r#"
 import { h } from "./dep"
-export let f() -> number = { let unchanged = 7  let p1 = 1  let p2 = 2  Unchanged }
-export let g() -> number = { h(a: 9) }
+export fn f(): number { const unchanged = 7  const p1 = 1  const p2 = 2  Unchanged }
+export fn g(): number { h(a: 9) }
 "#,
             r#"
-export let pad(x: number = 1) -> number = { x }
-export let h(a: number, b: number = 222) -> number = { a + b }
+export fn pad(x: number = 1): number { x }
+export fn h(a: number, b: number = 222): number { a + b }
 "#,
         );
         assert!(
@@ -464,7 +464,7 @@ export let h(a: number, b: number = 222) -> number = { a + b }
         let mut program = parse(
             r#"
 import { Cfg } from "./dep"
-export let g() -> Cfg = { Cfg { a: 9 } }
+export fn g(): Cfg { Cfg { a: 9 } }
 "#,
         );
         let resolved = imports_from("export type Cfg = { a: number = 1, b: number = 2 + 3 }");
@@ -491,7 +491,7 @@ export let g() -> Cfg = { Cfg { a: 9 } }
 
     #[test]
     fn some_hands_its_id_to_the_expression_it_unwraps() {
-        let program = desugar("export let f(x: number) -> Option<number> = { Some(x) }");
+        let program = desugar("export fn f(x: number): Option<number> { Some(x) }");
         let mut ids = Vec::new();
         crate::walk::walk_program(&program, &mut |e: &Expr| {
             if matches!(&e.kind, ExprKind::Identifier(n) if n == "x") {
@@ -513,7 +513,7 @@ export let g() -> Cfg = { Cfg { a: 9 } }
         // A synthetic id here would emit `null` for a name the user
         // wrote, so `Clear` keeps its id.
         let out = emit_with_dep(
-            "export let f() -> number = { let clear = 7  Clear }",
+            "export fn f(): number { const clear = 7  Clear }",
             "export type Unused = { a: number = 1 }",
         );
         assert!(

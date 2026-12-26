@@ -2,7 +2,7 @@ import trusted { useState, Suspense } from "react"
 import trusted { useSuspenseQuery, QueryClient, QueryClientProvider, QueryErrorResetBoundary } from "@tanstack/react-query"
 import trusted { ErrorBoundary } from "react-error-boundary"
 
-let errorMessage(value: unknown) -> string = {
+fn errorMessage(value: unknown): string {
     match parse<{ message: string }>(value) {
         Ok(detail) -> detail.message,
         Err(_) -> match parse<string>(value) {
@@ -26,9 +26,9 @@ type User = {
     company: { name: string },
 }
 
-let queryClient = QueryClient({ defaultOptions: { queries: { staleTime: 60_000, retry: 1 } } })
+const queryClient = QueryClient({ defaultOptions: { queries: { staleTime: 60_000, retry: 1 } } })
 
-async let fetchUser(userId: number) -> Result<User, Error> = {
+async fn fetchUser(userId: number): Result<User, Error> {
     Http.get(`https://jsonplaceholder.typicode.com/users/${userId}`)
         |> Promise.await?
         |> Http.json
@@ -36,7 +36,7 @@ async let fetchUser(userId: number) -> Result<User, Error> = {
         |> parse<User>
 }
 
-async let fetchPosts(url: string) -> Result<Array<Post>, Error> = {
+async fn fetchPosts(url: string): Result<Array<Post>, Error> {
     Http.get(url) |> Promise.await? |> Http.json |> Promise.await? |> parse<Array<Post>>
 }
 
@@ -44,9 +44,9 @@ type PostAuthorProps = {
     userId: number,
 }
 
-let PostAuthor(props: PostAuthorProps) -> JSX.Element = {
-    let { data } = useSuspenseQuery(
-        { queryKey: ["user", props.userId], queryFn: () -> fetchUser(props.userId) },
+fn PostAuthor(props: PostAuthorProps): JSX.Element {
+    const { data } = useSuspenseQuery(
+        { queryKey: ["user", props.userId], queryFn: () => fetchUser(props.userId) },
     )
 
     <span className="text-indigo-400">
@@ -57,29 +57,29 @@ let PostAuthor(props: PostAuthorProps) -> JSX.Element = {
     </span>
 }
 
-let PostList() -> JSX.Element = {
-    let (selectedUserId, setSelectedUserId) = useState<Option<number>>(None)
+fn PostList(): JSX.Element {
+    const (selectedUserId, setSelectedUserId) = useState<Option<number>>(None)
 
-    let url = match selectedUserId {
+    const url = match selectedUserId {
         Some(uid) -> `https://jsonplaceholder.typicode.com/posts?userId=${uid}`,
         None -> "https://jsonplaceholder.typicode.com/posts?_limit=10",
     }
 
-    let { data } = useSuspenseQuery(
-        { queryKey: ["posts", selectedUserId], queryFn: () -> fetchPosts(url) },
+    const { data } = useSuspenseQuery(
+        { queryKey: ["posts", selectedUserId], queryFn: () => fetchPosts(url) },
     )
 
-    let posts = match data {
+    const posts = match data {
         Ok(p) -> p,
         Err(_) -> [],
     }
 
-    let userIds = [1, 2, 3, 4, 5]
+    const userIds = [1, 2, 3, 4, 5]
 
     <div>
         <div className="mb-6 flex flex-wrap gap-2">
             <button
-                onClick={() -> setSelectedUserId(None)}
+                onClick={() => setSelectedUserId(None)}
                 className={match selectedUserId {
                     None -> "rounded px-3 py-1 text-sm bg-indigo-600 text-white transition-colors",
                     _ -> "rounded px-3 py-1 text-sm bg-zinc-800 text-zinc-400 hover:text-zinc-200 transition-colors",
@@ -87,10 +87,10 @@ let PostList() -> JSX.Element = {
             >
                 All
             </button>
-            {userIds |> Array.map((id) ->
+            {userIds |> Array.map((id) =>
                 <button
                     key={id}
-                    onClick={() -> setSelectedUserId(Some(id))}
+                    onClick={() => setSelectedUserId(Some(id))}
                     className={match selectedUserId {
                         Some(selected) when selected == id -> "rounded px-3 py-1 text-sm bg-indigo-600 text-white transition-colors",
                         _ -> "rounded px-3 py-1 text-sm bg-zinc-800 text-zinc-400 hover:text-zinc-200 transition-colors",
@@ -101,7 +101,7 @@ let PostList() -> JSX.Element = {
             )}
         </div>
         <div className="space-y-4">
-            {posts |> Array.map((post) ->
+            {posts |> Array.map((post) =>
                 <article
                     key={post.id}
                     className="rounded-lg border border-zinc-800 bg-zinc-900/50 p-5"
@@ -126,11 +126,11 @@ let PostList() -> JSX.Element = {
     </div>
 }
 
-let LoadingSkeleton() -> JSX.Element = {
-    let skeletons = [1, 2, 3]
+fn LoadingSkeleton(): JSX.Element {
+    const skeletons = [1, 2, 3]
 
     <div className="space-y-4">
-        {skeletons |> Array.map((i) ->
+        {skeletons |> Array.map((i) =>
             <div
                 key={i}
                 className="animate-pulse rounded-lg border border-zinc-800 bg-zinc-900/50 p-5"
@@ -146,15 +146,15 @@ let LoadingSkeleton() -> JSX.Element = {
     </div>
 }
 
-export let PostsPage() -> JSX.Element = {
+export fn PostsPage(): JSX.Element {
     <QueryClientProvider client={queryClient}>
         <h1 className="mb-2 text-3xl font-bold">Posts</h1>
         <p className="mb-6 text-zinc-400">TanStack Query + Suspense demo using JSONPlaceholder API.</p>
         <QueryErrorResetBoundary>
-            {({ reset }) ->
+            {({ reset }) =>
                 <ErrorBoundary
                     onReset={reset}
-                    fallbackRender={({ resetErrorBoundary, error }) ->
+                    fallbackRender={({ resetErrorBoundary, error }) =>
                         <div
                             className="rounded-lg border border-red-900/50 bg-red-950/30 p-6 text-center"
                         >

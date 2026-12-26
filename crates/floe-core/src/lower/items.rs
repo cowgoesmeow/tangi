@@ -33,6 +33,17 @@ impl Lowerer<'_> {
                         span,
                     });
                 }
+                SyntaxKind::ASSIGNMENT => {
+                    let token = child.first_token()?;
+                    return Some(Item {
+                        kind: ItemKind::Assign {
+                            name: token.text().to_owned(),
+                            target: self.token_span(&token),
+                            value: self.lower_expr_after_eq(&child)?,
+                        },
+                        span,
+                    });
+                }
                 SyntaxKind::CONST_DECL => {
                     let decl = self.lower_const(&child, node)?;
                     return Some(Item {
@@ -269,6 +280,7 @@ impl Lowerer<'_> {
 
         Some(ConstDecl {
             exported,
+            mutable: self.has_keyword(node, SyntaxKind::KW_LET),
             binding: binding?,
             type_ann,
             value: value?,
