@@ -617,6 +617,7 @@ fn recover_file(
 }
 
 fn cleanup_recovery(staging: &Path, recovery: &Recovery, remove: bool) -> Result<()> {
+    let mut journal = None;
     let mut files = Vec::new();
     let mut directories = Vec::new();
     let stale = recovery.stale_count();
@@ -627,7 +628,7 @@ fn cleanup_recovery(staging: &Path, recovery: &Recovery, remove: bool) -> Result
         let name = item.file_name();
         if name == "recovery.json" && item.file_type()?.is_file() {
             let digest = fingerprint(&fs::read(&path)?);
-            files.push((path, digest));
+            journal = Some((path, digest));
         } else if (name == "fresh" || name == "backup") && item.file_type()?.is_dir() {
             for child in fs::read_dir(&path)? {
                 let child = child?;
@@ -670,16 +671,23 @@ fn cleanup_recovery(staging: &Path, recovery: &Recovery, remove: bool) -> Result
     if !remove {
         return Ok(());
     }
-    for (path, expected) in files {
+    let journal = journal.context("missing recovery journal")?;
+    let remove_checked = |(path, expected): (PathBuf, String)| -> Result<()> {
         inspect(&path)?;
         if fingerprint(&fs::read(&path)?) != expected {
             bail!("recovery staging entry was modified: {}", path.display());
         }
         fs::remove_file(path)?;
+        Ok(())
+    };
+    for file in files {
+        remove_checked(file)?;
     }
     for path in directories {
         fs::remove_dir(path)?;
     }
+    // Recovery discovers transactions by journal, even during cleanup.
+    remove_checked(journal)?;
     fs::remove_dir(staging)?;
     Ok(())
 }
