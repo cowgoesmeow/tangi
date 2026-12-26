@@ -64,6 +64,10 @@ tsconfig, including verbatimModuleSyntax; changed module evaluation or value/typ
 Migration async: `await` works in returned expressions, local constants and standalone statements
 before a final return, including `Promise<void>` functions ending in `return;`. Rejections propagate;
 nullable matches containing await remain unsupported to preserve suspension timing.
+This migration restriction is not a language restriction: Floe async functions
+support `|> await` in nullable match subjects, guards and arm blocks. Only the
+selected arm runs; non-awaiting arms add no suspension. Awaited `Result` values
+can use `(operation() |> await)?` to return errors from the enclosing function.
 
 Migration generics: unconstrained function, structural alias and interface parameters and explicit
 call type arguments are supported. Constraints, defaults and variance require manual review.

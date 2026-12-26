@@ -1152,3 +1152,123 @@ export const second = combine(() => (3, 4), () => 1)
     let output = run_checked(dir.path(), "import { first, second } from './main'; console.log(first, second);");
     assert_eq!(output.trim(), "1 4");
 }
+
+#[test]
+fn async_nullable_matches_preserve_laziness_suspensions_and_errors() {
+    let dir = fixture(&[("main.fl", r#"
+export async fn choose(value: Option<number>, work: (number) -> Promise<number>, mark: (string) -> ()): number {
+    const result = match value {
+        Some(n) -> {
+            mark("some")
+            work(n) |> await
+        },
+        None -> {
+            mark("none")
+            0
+        },
+    }
+    mark("after")
+    result
+}
+export async fn fallible(value: Option<number>, work: (number) -> Promise<Result<number, string>>, mark: (string) -> ()): Result<number, string> {
+    const result = match value {
+        Some(n) -> {
+            const checked = (work(n) |> await)?
+            checked + 1
+        },
+        None -> 0,
+    }
+    mark("after")
+    Ok(result)
+}
+export async fn subject(work: () -> Promise<Option<number>>, mark: (string) -> ()): number {
+    const result = match (work() |> await) {
+        Some(n) -> {
+            mark("some")
+            n
+        },
+        None -> 0,
+    }
+    mark("after")
+    result
+}
+export async fn guarded(value: Option<number>, work: (number) -> Promise<number>, mark: (string) -> ()): number {
+    match value {
+        Some(n) when (work(n) |> await) > 0 -> {
+            mark("selected")
+            n
+        },
+        _ -> {
+            mark("fallback")
+            0
+        },
+    }
+}
+export async fn retain(value: Option<number>, work: (number) -> Promise<number>, observe: (Promise<number>) -> ()): number {
+    const pending = match value {
+        Some(n) -> {
+            work(n) |> await
+            work(n)
+        },
+        None -> work(0),
+    }
+    observe(pending)
+    pending |> await
+}
+"#)]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(dir.path(), r#"
+import { choose, fallible, subject, guarded, retain } from './main';
+async function check() {
+    const events: string[] = [];
+    const mark = (s: string) => { events.push(s); };
+    const work = async (n: number) => { mark('work'); return n + 1; };
+    const absent: Promise<number> = choose(undefined, work, mark);
+    if (events.join() !== 'none,after') throw Error('absent arm suspended or eager work');
+    if (await absent !== 0) throw Error('absent value');
+    events.length = 0;
+    const present = choose(4, work, mark);
+    queueMicrotask(() => mark('tick'));
+    if (events.join() !== 'some,work') throw Error('work order');
+    if (await present !== 5 || events.join() !== 'some,work,after,tick')
+        throw Error('extra match suspension: ' + events);
+    events.length = 0;
+    const error = new Error('rejection');
+    try { await choose(1, () => Promise.reject(error), mark); throw Error('resolved'); }
+    catch (caught) { if (caught !== error) throw caught; }
+    if (events.join() !== 'some') throw Error('continued after rejection');
+    events.length = 0;
+    const failed = await fallible(1, async () => ({ ok: false as const, error: 'bad' }), mark);
+    if (failed.ok || failed.error !== 'bad' || events.length) throw Error('lost early return');
+    const passed = await fallible(1, async n => ({ ok: true as const, value: n }), mark);
+    if (!passed.ok || passed.value !== 2 || events.join() !== 'after') throw Error('success');
+    events.length = 0;
+    const selected = subject(async () => { mark('subject'); return 7; }, mark);
+    queueMicrotask(() => mark('tick'));
+    if (await selected !== 7 || events.join() !== 'subject,some,after,tick')
+        throw Error('subject evaluation or suspension: ' + events);
+    events.length = 0;
+    if (await guarded(undefined, work, mark) !== 0 || events.join() !== 'fallback')
+        throw Error('guard ran without its pattern');
+    events.length = 0;
+    if (await guarded(-2, work, mark) !== 0 || events.join() !== 'work,fallback')
+        throw Error('guard fallthrough');
+    events.length = 0;
+    if (await guarded(2, work, mark) !== 2 || events.join() !== 'work,selected')
+        throw Error('guard selected');
+    const promise = Promise.resolve(12);
+    for (const value of [undefined, 1]) {
+        let observed = false;
+        const answer = retain(value, () => promise, pending => {
+            if (pending !== promise) throw Error('match assimilated promise-valued arm');
+            observed = true;
+        });
+        if (value === undefined && !observed) throw Error('unselected await suspended');
+        if (await answer !== 12 || !observed) throw Error('promise result');
+    }
+    console.log('ok');
+}
+check().catch(error => { throw error; });
+"#);
+    assert_eq!(result.trim(), "ok");
+}

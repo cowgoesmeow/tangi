@@ -119,7 +119,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 }
                 docs.push(pretty::str(" => "));
                 if matches!(body.kind, ExprKind::Block(_))
-                    || crate::lowering::returns::has_unwrap(body)
+                    || crate::lowering::returns::needs_plan(body)
                 {
                     docs.push(self.emit_block_expr_with_return(body));
                 } else {
