@@ -56,6 +56,24 @@ const merged = Map.merge(defaults, config)
 // Map { "port" -> "8080", "host" -> "localhost" }
 ```
 
+## Imported TypeScript maps
+
+Exports backed by the standard TypeScript `Map<K, V>` retain their key and value types, whether inferred from `new Map(...)`, explicitly annotated, or named through a type alias.
+
+```typescript
+// states.ts
+export const states: Map<string, string> = new Map([["ready", "yes"]]);
+```
+
+```floe
+import { states } from "./states"
+
+export fn lookup(key: string): Option<string> { Map.get(states, key) }
+export fn present(key: string): boolean { Map.has(states, key) }
+```
+
+Wrong key or value types are rejected. Direct TypeScript methods such as `states.get(key)` and `states.has(key)` remain available; use the immutable `Map.*` operations when you want Floe's copy-on-update behavior. `ReadonlyMap` and objects or local interfaces that merely resemble a Map are not accepted as mutable `Map<K, V>` inputs.
+
 ## Audit and compatibility decisions
 
 `size`, `has`, `set`, `remove` and `merge` keep their established names and argument order. `mapValues` names what changes; unlike mapping entry tuples, it cannot accidentally replace keys. Its callback and `filter` receive **value, then key**. Use `Map.entries` with array operations when transforming keys.

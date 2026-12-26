@@ -660,6 +660,13 @@ const port = Map.get(config, "port")     // Option<string>
 const keys = config |> Map.keys          // Array<string>
 const merged = Map.merge(defaults, config)
 
+// Standard TS Map exports retain K/V for Map.* (inferred, annotated or aliased).
+// states.ts: export const states: Map<string, string> = new Map([["ready", "yes"]]);
+// Floe: import { states } from "./states"
+// Map.get(states, key) -> Option<string>; Map.has(states, key) -> boolean.
+// Direct TS methods states.get(key)/states.has(key) remain available.
+// Wrong keys/values are rejected; ReadonlyMap and structural fakes are not Map.
+
 // Record<K, V> — plain-object maps (from TS Record<string, T> interop)
 // Use Record.* instead of Map.* for imported TS lookup tables and dictionaries
 const icon = Record.get(ICONS, key)       // Option<string>  → compiles to ICONS[key]

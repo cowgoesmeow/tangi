@@ -33,6 +33,10 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
                 Type::foreign(name.clone())
             }
         }
+        TsType::StandardMap { key, value } => Type::Map {
+            key: Arc::new(wrap_boundary_type(key)),
+            value: Arc::new(wrap_boundary_type(value)),
+        },
 
         TsType::Generic { name, args } => {
             match name.as_str() {
@@ -204,7 +208,9 @@ pub(super) fn evaluate_indexed_access(object: &TsType, index: &TsType) -> Option
         (Tuple(items), NumberLiteral(n)) if *n >= 0.0 && n.fract() == 0.0 => {
             items.get(*n as usize).cloned()
         }
-        (Tuple(items), Primitive(name)) if name == "number" => union(items.iter().cloned().map(Some)),
+        (Tuple(items), Primitive(name)) if name == "number" => {
+            union(items.iter().cloned().map(Some))
+        }
         (Array(item), Primitive(name)) if name == "number" => Some(item.as_ref().clone()),
         (Array(item), NumberLiteral(_)) => Some(item.as_ref().clone()),
         (Any, _) => Some(Any),

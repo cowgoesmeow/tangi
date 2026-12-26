@@ -59,7 +59,11 @@ fn render_type(t: &TsType, floe: bool, exact_optional: bool) -> String {
                                     .filter(|part| !matches!(part, TsType::Undefined))
                                     .map(|part| render_type(part, false, exact_optional))
                                     .collect::<Vec<_>>();
-                                if types.is_empty() { "never".into() } else { types.join(" | ") }
+                                if types.is_empty() {
+                                    "never".into()
+                                } else {
+                                    types.join(" | ")
+                                }
                             }
                             TsType::Undefined => "never".into(),
                             _ => render_type(&f.ty, false, exact_optional),
@@ -77,6 +81,11 @@ fn render_type(t: &TsType, floe: bool, exact_optional: bool) -> String {
                 .map(|t| render_type(t, floe, exact_optional))
                 .collect::<Vec<_>>()
                 .join(", ")
+        ),
+        TsType::StandardMap { key, value } => format!(
+            "Map<{}, {}>",
+            render_type(key, floe, exact_optional),
+            render_type(value, floe, exact_optional)
         ),
         TsType::Function {
             params,
@@ -224,8 +233,10 @@ mod tests {
         let rendered = super::parameter_ty(&callback, false);
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("consumer.ts");
-        fs::write(&file, format!(
-            "declare const callback: {rendered};\n\
+        fs::write(
+            &file,
+            format!(
+                "declare const callback: {rendered};\n\
              const publicCallback: () => {{ label?: string }} = callback;\n\
              declare const originalCallback: () => {{ label?: string }};\n\
              const candidateCallback: typeof callback = originalCallback;\n\
@@ -233,13 +244,30 @@ mod tests {
              const label: string | undefined = result.label;\n\
              // @ts-expect-error a string payload must not become unchecked\n\
              const invalid: number = result.label;\n"
-        )).unwrap();
+            ),
+        )
+        .unwrap();
         let compiler = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../node_modules/typescript/bin/tsc");
-        let checked = Command::new("bun").arg(compiler)
-            .args(["--strict", "--exactOptionalPropertyTypes", "--noEmit", "--skipLibCheck", "--target", "ES2022"])
-            .arg(file).output().unwrap();
-        assert!(checked.status.success(), "{}{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
+        let checked = Command::new("bun")
+            .arg(compiler)
+            .args([
+                "--strict",
+                "--exactOptionalPropertyTypes",
+                "--noEmit",
+                "--skipLibCheck",
+                "--target",
+                "ES2022",
+            ])
+            .arg(file)
+            .output()
+            .unwrap();
+        assert!(
+            checked.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&checked.stdout),
+            String::from_utf8_lossy(&checked.stderr)
+        );
         let empty = TsType::Object(vec![ObjectField {
             name: "absent".into(),
             optional: true,

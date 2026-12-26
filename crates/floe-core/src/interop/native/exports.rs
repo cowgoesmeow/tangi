@@ -277,6 +277,20 @@ impl<'a> View<'a> {
             {
                 return TsType::Array(Box::new(self.project(item, depth + 1)));
             }
+            // Use the reference's actual symbol, not its alias or spelling:
+            // local Map interfaces and ReadonlyMap are not mutable stdlib Maps.
+            if args.len() == 2
+                && t.symbol().is_some()
+                && t.symbol()
+                    == self
+                        .checker
+                        .get_global_symbol_exported("Map", SymbolFlags::Type, None)
+            {
+                return TsType::StandardMap {
+                    key: Box::new(self.project(args[0], depth + 1)),
+                    value: Box::new(self.project(args[1], depth + 1)),
+                };
+            }
             // Preserve a reference alias both at its declaration and at use
             // sites. Feed<T> can hide AsyncIterator's extra default arguments.
             if let (Some(a), Some(n)) = (t.alias(), name)
