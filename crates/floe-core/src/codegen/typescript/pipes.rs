@@ -271,6 +271,13 @@ fn intrinsic_parameter(ty: &Type) -> String {
         Type::Number => "number".into(),
         Type::Bool => "boolean".into(),
         Type::Array(inner) => format!("Array<{}>", intrinsic_parameter(inner)),
+        Type::Function { params, return_type, required_params } => {
+            let inputs = params.iter().enumerate().map(|(index, param)| {
+                let optional = if index < *required_params { "" } else { "?" };
+                format!("arg{index}{optional}: {}", intrinsic_parameter(param))
+            }).collect::<Vec<_>>();
+            format!("({}) => {}", inputs.join(", "), intrinsic_parameter(return_type))
+        }
         Type::Named(name) => crate::record_resolution::display_name(name).to_owned(),
         _ => "unknown".into(),
     }
