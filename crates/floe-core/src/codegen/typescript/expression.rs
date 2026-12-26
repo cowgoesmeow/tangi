@@ -108,7 +108,15 @@ impl<'a> TypeScriptGenerator<'a> {
                 } else {
                     docs.push(self.emit_params(params));
                 }
-                docs.push(pretty::str(") => "));
+                docs.push(pretty::str(")"));
+                // Generic inference otherwise widens a tuple literal to an array
+                // before a dependent callback gets a chance to constrain it.
+                if !async_fn && matches!(body.ty.as_ref(), crate::checker::Type::Tuple(_))
+                    && let Some(result) = self.callback_input(&body.ty)
+                {
+                    docs.push(pretty::str(format!(": {result}")));
+                }
+                docs.push(pretty::str(" => "));
                 if matches!(body.kind, ExprKind::Block(_))
                     || crate::lowering::returns::has_unwrap(body)
                 {
