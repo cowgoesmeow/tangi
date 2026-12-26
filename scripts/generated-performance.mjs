@@ -18,8 +18,20 @@ export fn fromSource(left: () -> Array<number>, right: () -> Mapper) {
 export fn unused(): string { "TREE_SHAKE_ME" }
 `;
 
+const previousSource = `export let run(xs: Array<number>) -> Array<number> = {
+    Array.filterMap(xs, (n: number) -> if n % 2 == 0 { Some(n * 3) } else { None })
+}
+typealias Mapper = (number) -> Option<number>
+export let fromSource(left: () -> Array<number>, right: () -> Mapper) = {
+    Array.filterMap(left(), right())
+}
+export let unused() -> string = { "TREE_SHAKE_ME" }
+`;
+
 async function compile(binary, root) {
   const exec = (...args) => execFileSync(resolve(binary), args, { cwd: root, encoding: 'utf8' });
+  const version = exec('--version').trim();
+  writeFileSync(join(root, 'batch.fl'), /^floe 0\.21\./.test(version) ? previousSource : source);
   exec('build', 'batch.fl', '--emit', 'js', '--out-dir', 'lib');
   const js = readFileSync(join(root, 'lib/batch.js'), 'utf8');
   assert.match(js, /TREE_SHAKE_ME/);
@@ -33,7 +45,7 @@ async function compile(binary, root) {
   assert(mappings && sources.some(path => path.endsWith('batch.fl')));
   writeFileSync(join(root, 'out.mjs'), bundle.contents);
   const { run, fromSource } = await import(pathToFileURL(join(root, 'out.mjs')));
-  return { run, fromSource, version: exec('--version').trim(), js_bytes: Buffer.byteLength(js),
+  return { run, fromSource, version, js_bytes: Buffer.byteLength(js),
     bundle_bytes: bundle.contents.length, cases: [] };
 }
 
@@ -67,7 +79,6 @@ try {
     const root = mkdtempSync(join(tmpdir(), 'floe-generated-'));
     roots.push(root);
     writeFileSync(join(root, 'package.json'), '{"type":"module"}');
-    writeFileSync(join(root, 'batch.fl'), source);
     builds.push(await compile(binary, root));
   }
   for (const [mode, length] of [['inline', 8], ['inline', 1024], ['factories', 8], ['factories', 1024]]) {

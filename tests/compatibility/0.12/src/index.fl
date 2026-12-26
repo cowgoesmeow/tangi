@@ -1,16 +1,16 @@
 import { Sample, adjust } from "./sample"
 
-fn scale(value: number, factor: number): number { value * factor }
+let scale(value: number, factor: number) -> number = { value * factor }
 
-export fn reading(value: number, offset: number): Result<number, string> {
-    const n = Sample { value, offset } |> adjust?
+export let reading(value: number, offset: number) -> Result<number, string> = {
+    let n = Sample { value, offset } |> adjust?
     Ok(n |> scale(_, 2))
 }
 
-export fn label(name: Option<string>): string {
-    name |> Option.unwrapOrElse(() => "unknown")
+export let label(name: Option<string>) -> string = {
+    name |> Option.unwrapOrElse(() -> "unknown")
 }
 
-export fn split(text: string): Array<string> {
-    text |> String.toArray |> Array.from((ch, index) => `${index}:${ch}`)
+export let split(text: string) -> Array<string> = {
+    text |> String.toArray |> Array.from((ch, index) -> `${index}:${ch}`)
 }
