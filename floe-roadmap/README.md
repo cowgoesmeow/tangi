@@ -22,14 +22,12 @@ Prioritize readable application code, predictable inference, TypeScript adoption
 | Median workload | Published 0.17 reference | Stretch target |
 |---|---:|---:|
 | First 1,000-file build | 266.04 ms | < 250 ms |
-| Repeat 1,000-file build | 46.49 ms | < 40 ms |
+| Repeat 1,000-file build | 46.49 ms | < 32 ms |
 | Warm 50-file check | 5.08 ms | < 4 ms |
 | Editor burst peak RSS | 59.65 MiB | < 50 MiB |
-| Dependency churn peak RSS | 104.06 MiB | < 100 MiB |
+| Dependency churn peak RSS | 104.06 MiB | < 90 MiB |
 
 Each release uses a fresh previous-version control on the same host. Record ranges, regressions and failed attempts alongside gains in [measurements](BASELINE.md). Keep all nine mandatory budgets. Revisit these targets at 0.25.
-
-For 0.24, aim for repeat builds below 32 ms and dependency churn below 90 MiB. Keep the other three stretch targets and all nine mandatory budgets unchanged.
 
 ## Recurring checks
 
