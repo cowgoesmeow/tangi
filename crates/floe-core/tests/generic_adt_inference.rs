@@ -351,3 +351,286 @@ if (read(envelope()) !== 'record' || aliasRead(aliasEnvelope()) !== 'alias') thr
         assert!(output.has_errors(), "{name} projection erased its type argument");
     }
 }
+
+#[test]
+fn result_context_follows_named_slots_and_result_positions() {
+    let root = tempfile::tempdir().unwrap();
+    let source = r#"
+export type Reply<T> = Ready(T) | Missing
+export type Color = Red | Blue
+export type Pair<T> = Both(T, T) | Neither
+type Holder = { ignored: Reply<number>, selected: Reply<string> }
+fn accept(value: Result<number, string>): Result<number, string> { value }
+fn reordered(note: string, value: Result<number, string>): Result<number, string> { value }
+fn piped(seed: number, value: Result<number, string>): Result<number, string> { value }
+fn callback(action: () -> Result<number, string>): Result<number, string> { action() }
+fn numberToReply(value: Reply<number>): Reply<string> { Ready("pipe") }
+fn defaulted(value: Reply<number> = Ready(42)): Reply<string> { Ready("default") }
+export const result: Result<number, string> = accept(value: Ok(1))
+export const reorderedResult: Result<number, string> = reordered(value: Ok(2), note: "named")
+export const pipedResult: Result<number, string> = 7 |> piped(value: Ok(3))
+export const callbackResult: Result<number, string> = callback(action: () => Ok(4))
+export fn convert(): Reply<string> {
+    match Ready(42) { Ready(_) -> Ready("yes"), Missing -> Missing }
+}
+export fn guarded(): Reply<string> {
+    match Ready(42) {
+        Ready(_) when Ready(true) != Missing -> Ready("guard"),
+        _ -> Missing,
+    }
+}
+export fn conditional(): Reply<string> {
+    if Ready(true) != Missing { Ready("condition") } else { Missing }
+}
+export fn statement(): Reply<string> { Ready(42)
+    Ready("statement") }
+export fn pipeline(): Reply<string> { Ready(42) |> numberToReply }
+export fn member(): Reply<string> { ({ ignored: Ready(42), selected: Ready("member") }).selected }
+export fn indexed(): Reply<string> { (Ready(42), Ready("index"))[1] }
+export fn recordMember(): Reply<string> { Holder { ignored: Ready(42), selected: Ready("record") }.selected }
+export fn callTarget(): Reply<string> { ({ action: (value: Reply<number>) => Ready("call") }).action(Ready(42)) }
+export fn defaults(): Reply<string> { defaulted() }
+export fn color(): Reply<Color> { Ready(Red) }
+export fn colors(): Pair<Color> { Both(Red, Blue) }
+export fn colorArray(): Reply<Array<Color>> { Ready([Red, Blue]) }
+"#;
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let output = compiler.compile_file(&root.path().join("context.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    std::fs::write(root.path().join("context.ts"), output.code).unwrap();
+    std::fs::write(root.path().join("driver.ts"), r#"
+import * as context from './context.ts';
+for (const [result, expected] of [[context.result, 1], [context.reorderedResult, 2], [context.pipedResult, 3], [context.callbackResult, 4]] as const) {
+    if (!result.ok || result.value !== expected) throw Error('named Result context');
+}
+for (const [call, expected] of [
+    [context.convert, 'yes'], [context.guarded, 'guard'], [context.conditional, 'condition'],
+    [context.statement, 'statement'], [context.pipeline, 'pipe'], [context.member, 'member'],
+    [context.indexed, 'index'], [context.recordMember, 'record'], [context.callTarget, 'call'], [context.defaults, 'default'],
+] as const) {
+    const result: context.Reply<string> = call();
+    if (result.__tag !== 'Ready' || result.value !== expected) throw Error('non-result context');
+}
+const color: context.Reply<context.Color> = context.color();
+if (color.__tag !== 'Ready' || color.value.__tag !== 'Red') throw Error('nominal payload');
+const pair = context.colors();
+if (pair.__tag !== 'Both' || pair._0.__tag !== 'Red' || pair._1.__tag !== 'Blue') throw Error('nominal pair');
+const colors = context.colorArray();
+if (colors.__tag !== 'Ready' || colors.value[0].__tag !== 'Red' || colors.value[1].__tag !== 'Blue') throw Error('nested nominal payload');
+"#).unwrap();
+    check_strict_consumer(root.path());
+    let run = std::process::Command::new("bun").arg(root.path().join("driver.ts")).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+}
+
+#[test]
+fn contextual_inference_still_rejects_wrong_result_payloads() {
+    let root = tempfile::tempdir().unwrap();
+    for (name, body) in [
+        ("named", "fn accept(value: Result<number, string>): Result<number, string> { value }\nfn bad(): Result<number, string> { accept(value: Ok(\"wrong\")) }"),
+        ("match_arm", "fn bad(): Reply<string> { match Ready(42) { Ready(_) -> Ready(7), Missing -> Missing } }"),
+        ("if_arm", "fn bad(): Reply<string> { if true { Ready(7) } else { Missing } }"),
+        ("nominal", "fn bad(): Reply<Color> { Ready(Yellow) }"),
+        ("nominal_pair", "fn bad(): Pair<Color> { Both(Red, Yellow) }"),
+    ] {
+        let source = format!("type Reply<T> = Ready(T) | Missing\ntype Pair<T> = Both(T, T) | Neither\ntype Color = Red | Blue\ntype Shade = Yellow | Green\n{body}");
+        let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+        let output = compiler.compile_file(&root.path().join(format!("{name}.fl")), source);
+        assert!(output.has_errors(), "{name} accepted an incompatible result");
+    }
+}
+
+#[test]
+fn constructor_statements_and_tuple_projection_evaluate_payloads_once() {
+    let root = tempfile::tempdir().unwrap();
+    let source = r#"
+export type Reply<T> = Ready(T) | Missing
+type Holder = { value: number }
+export fn run(): (Reply<string>, number, Reply<string>, number) {
+    let count = 0
+    const tick = () => { count = count + 1
+        count }
+    Ready(tick())
+    Missing
+    Holder { value: tick() }
+    ({ value: tick() })
+    const before = count
+    const projected: Reply<string> = (Ready(tick()), Ready("tuple"))[1]
+    (Ready("statement"), before, projected, count)
+}
+"#;
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let output = compiler.compile_file(&root.path().join("statements.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    std::fs::write(root.path().join("statements.ts"), output.code).unwrap();
+    std::fs::write(root.path().join("driver.ts"), r#"
+import { run, type Reply } from './statements.ts';
+const [statement, before, projected, after] = run();
+const checked: Reply<string> = projected;
+if (statement.__tag !== 'Ready' || statement.value !== 'statement' || before !== 3) throw Error('statement evaluation');
+if (checked.__tag !== 'Ready' || checked.value !== 'tuple' || after !== 4) throw Error('tuple evaluation');
+"#).unwrap();
+    check_strict_consumer(root.path());
+    let run = std::process::Command::new("bun").arg(root.path().join("driver.ts")).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+}
+
+#[test]
+fn piped_constructors_use_the_destination_parameter_context() {
+    let root = tempfile::tempdir().unwrap();
+    let source = r#"
+export type Reply<T> = Ready(T) | Missing
+fn accept(value: Result<number, string>, note: string): Result<number, string> { value }
+fn last(note: string, value: Result<number, string>): Result<number, string> { value }
+fn twice(first: Result<number, string>, second: Result<number, string>): Result<number, string> { first }
+fn untypedFirst(first: unknown, second: Result<number, string>): string { "unknown" }
+fn render(value: Result<number, string>, note: string): string { note }
+fn convert(value: Reply<number>, note: string): Reply<string> { Ready(note) }
+fn optional(value: Option<Reply<number>>): Reply<string> { Ready("optional") }
+fn identity<T>(value: T): T { value }
+fn bare(value: Result<number, string>): Result<number, string> { value }
+export const result: Result<number, string> = Ok(1) |> accept("note")
+export const firstHole: Result<number, string> = Ok(2) |> accept(_, "note")
+export const lastHole: Result<number, string> = Ok(3) |> last("note", _)
+export const namedHole: Result<number, string> = Ok(4) |> last(value: _, note: "note")
+export const repeated: Result<number, string> = Ok(5) |> twice(_, _)
+export const generic: Result<number, string> = Ok(6) |> identity
+export const bareResult: Result<number, string> = Ok(7) |> bare
+export fn changedResult(): string { Ok(8) |> render("rendered") }
+export fn changedAdt(): Reply<string> { Ready(42) |> convert("converted") }
+export fn genericChain(): string { Ok(9) |> identity |> render("chain") }
+export fn repeatedUnknown(): string { Ok(10) |> untypedFirst(_, _) }
+export fn builtin(): boolean { Ok(11) |> Result.isOk }
+export fn optionalInput(): Reply<string> { Some(Missing) |> optional }
+"#;
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let output = compiler.compile_file(&root.path().join("pipe.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    std::fs::write(root.path().join("pipe.ts"), output.code).unwrap();
+    std::fs::write(root.path().join("driver.ts"), r#"
+import * as pipe from './pipe.ts';
+for (const [result, expected] of [
+    [pipe.result, 1], [pipe.firstHole, 2], [pipe.lastHole, 3], [pipe.namedHole, 4],
+    [pipe.repeated, 5], [pipe.generic, 6], [pipe.bareResult, 7],
+] as const) {
+    if (!result.ok || result.value !== expected) throw Error('piped Result payload');
+}
+if (pipe.changedResult() !== 'rendered' || pipe.genericChain() !== 'chain' || pipe.repeatedUnknown() !== 'unknown' || !pipe.builtin()) throw Error('stage result context');
+const converted: pipe.Reply<string> = pipe.changedAdt();
+if (converted.__tag !== 'Ready' || converted.value !== 'converted') throw Error('different ADT result');
+const optional = pipe.optionalInput();
+if (optional.__tag !== 'Ready' || optional.value !== 'optional') throw Error('nested constructor context');
+"#).unwrap();
+    check_strict_consumer(root.path());
+    let run = std::process::Command::new("bun").arg(root.path().join("driver.ts")).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+}
+
+#[test]
+fn piped_constructor_context_rejects_incompatible_slots() {
+    let root = tempfile::tempdir().unwrap();
+    for (name, body) in [
+        ("implicit", "fn stage(value: Result<number, string>, note: string): string { note }\nfn bad(): string { Ok(\"wrong\") |> stage(\"note\") }"),
+        ("placeholder", "fn stage(note: string, value: Result<number, string>): string { note }\nfn bad(): string { Ok(\"wrong\") |> stage(\"note\", _) }"),
+        ("named", "fn stage(note: string, value: Result<number, string>): string { note }\nfn bad(): string { Ok(\"wrong\") |> stage(value: _, note: \"note\") }"),
+        ("repeated", "fn stage(first: Result<number, string>, second: Result<number, boolean>): boolean { true }\nfn bad(): boolean { Ok(1) |> stage(_, _) }"),
+        ("adt", "fn stage(value: Reply<number>): Reply<string> { Ready(\"stage\") }\nfn bad(): Reply<string> { Ready(\"wrong\") |> stage }"),
+        ("optional", "fn stage(value: Option<Reply<number>>): string { \"stage\" }\nfn bad(): string { Some(Ready(\"wrong\")) |> stage }"),
+    ] {
+        let source = format!("type Reply<T> = Ready(T) | Missing\n{body}");
+        let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+        let output = compiler.compile_file(&root.path().join(format!("{name}.fl")), source);
+        assert!(output.has_errors(), "{name} accepted an incompatible piped input");
+    }
+}
+
+#[test]
+fn piped_local_member_constructors_use_the_member_signature() {
+    let root = tempfile::tempdir().unwrap();
+    let source = r#"
+export type Reply<T> = Ready(T) | Missing
+type Operations = { accept: (Result<number, string>, string) -> Result<number, string> }
+fn accept(value: Result<number, string>, note: string): Result<number, string> { value }
+fn render(value: Result<number, string>, note: string): Reply<string> { Ready(note) }
+const ops = { accept: accept, render: render }
+const nested = { service: { ops: ops } }
+export const result: Result<number, string> = Ok(1) |> ops.accept("note")
+export const nestedResult: Result<number, string> = Ok(2) |> nested.service.ops.accept("note")
+export const placeholder: Result<number, string> = Ok(3) |> nested.service.ops.accept(_, "note")
+export const grouped: Result<number, string> = Ok(4) |> (ops.accept)("note")
+export fn changedResult(): Reply<string> { Ok(5) |> ops.render("rendered") }
+export fn declared(): Result<number, string> {
+    const declared: Operations = Operations { accept: accept }
+    Ok(6) |> declared.accept("declared")
+}
+export fn local(): Result<number, string> {
+    const localOps = { accept: accept }
+    Ok(7) |> localOps.accept("local")
+}
+export const groupedFn: Result<number, string> = Ok(12) |> (accept)("note")
+export const selectedFn: Result<number, string> = Ok(13) |> (if true { accept } else { accept })("note")
+export const inline: Result<number, string> = Ok(9) |> ({ accept: accept }).accept("note")
+export const selected: Result<number, string> = Ok(10) |> (if true { ops } else { ops }).accept("note")
+export const indexed: Result<number, string> = Ok(11) |> (ops, nested)[0].accept("note")
+export fn computed(): Result<number, string> {
+    let calls = 0
+    const factory = () => { calls = calls + 1
+        ops }
+    const value = Ok(8) |> factory().accept("computed")
+    if calls == 1 { value } else { Err("receiver evaluated more than once") }
+}
+"#;
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let output = compiler.compile_file(&root.path().join("members.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    std::fs::write(root.path().join("members.ts"), output.code).unwrap();
+    std::fs::write(root.path().join("driver.ts"), r#"
+import * as members from './members.ts';
+for (const [result, expected] of [
+    [members.result, 1], [members.nestedResult, 2], [members.placeholder, 3],
+    [members.grouped, 4], [members.declared(), 6], [members.local(), 7],
+    [members.computed(), 8],
+    [members.inline, 9], [members.selected, 10], [members.indexed, 11],
+    [members.groupedFn, 12], [members.selectedFn, 13],
+] as const) {
+    if (!result.ok || result.value !== expected) throw Error('member pipe input');
+}
+const changed: members.Reply<string> = members.changedResult();
+if (changed.__tag !== 'Ready' || changed.value !== 'rendered') throw Error('member result isolation');
+"#).unwrap();
+    check_strict_consumer(root.path());
+    let run = std::process::Command::new("bun").arg(root.path().join("driver.ts")).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    for (name, expression) in [
+        ("member", "Ok(\"wrong\") |> ops.accept(\"note\")"),
+        ("nested", "Ok(\"wrong\") |> nested.service.ops.accept(_, \"note\")"),
+        ("different_result", "Ok(\"wrong\") |> ops.render(\"note\")"),
+        ("inline", "Ok(\"wrong\") |> ({ accept: accept }).accept(\"note\")"),
+    ] {
+        let bad = format!("{source}\nfn bad() {{ {expression} }}");
+        let output = compiler.compile_file(&root.path().join(format!("bad_{name}.fl")), bad);
+        assert!(output.has_errors(), "{name} accepted an incompatible member input");
+    }
+}
+
+#[test]
+fn computed_pipe_callee_diagnostics_are_reported_once() {
+    let root = tempfile::tempdir().unwrap();
+    let source = r#"
+fn accept(value: Result<number, string>, note: string): Result<number, string> { value }
+fn broken(): Result<number, string> {
+    Ok(1) |> ({ accept: accept, other: absentReceiverName }).accept("note")
+}
+"#;
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let output = compiler.compile_file(&root.path().join("broken.fl"), source.into());
+    assert_eq!(
+        output.diagnostics.iter().filter(|diagnostic| {
+            diagnostic.severity == floe_core::diagnostic::Severity::Error
+                && diagnostic.message.contains("absentReceiverName")
+        }).count(),
+        1,
+        "{:?}",
+        output.diagnostics,
+    );
+}

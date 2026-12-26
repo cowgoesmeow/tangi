@@ -83,12 +83,24 @@ impl<'a> TypeScriptGenerator<'a> {
 
             ExprKind::Member { object, field } => self.emit_member(object, field, &expr.ty),
 
-            ExprKind::Index { object, index } => pretty::concat([
-                self.emit_expr(object),
-                pretty::str("["),
-                self.emit_expr(index),
-                pretty::str("]"),
-            ]),
+            ExprKind::Index { object, index } => {
+                let mut receiver = object.as_ref();
+                while let ExprKind::Grouped(inner) = &receiver.kind {
+                    receiver = inner;
+                }
+                let previous = self.capture_context;
+                if matches!(receiver.kind, ExprKind::Tuple(_)) {
+                    self.capture_context = CaptureContext::ControlFlow;
+                }
+                let object = self.emit_expr(object);
+                self.capture_context = previous;
+                pretty::concat([
+                    object,
+                    pretty::str("["),
+                    self.emit_expr(index),
+                    pretty::str("]"),
+                ])
+            }
 
             ExprKind::Arrow {
                 async_fn,
