@@ -2,7 +2,7 @@
 
 Run from the repository root on Linux with GNU `time`, `/proc` and Bun. Use the actual binary, not a mise shim: the harness changes project directories. Keep both runs on the same host and use optimized release binaries.
 
-Run standalone and LSP probes from the matching checkout for each compiler. Run paired budgets and the generated-code comparison from the candidate checkout. Both 0.23 and 0.24 use the same declaration syntax.
+Run standalone and LSP probes from the matching checkout for each compiler. Run paired budgets and the generated-code comparison from the candidate checkout. Both 0.24 and 0.25 use the same declaration syntax.
 
 ```sh
 bun install --frozen-lockfile
@@ -24,6 +24,40 @@ Run `bun run verify:performance /absolute/path/to/previous/floe /absolute/path/t
 From 0.16 the Linux gate uses `taskset` on the first two permitted CPUs (one if restricted), copies both binaries into one temporary directory and gives each a separate project and test cache. The gate disables `FLOE_SERVICE` and reports the affinity on stderr. Choose a quiet pair with `taskset -c 3,4 bun run verify:performance ...` if those CPUs are available. For a longer investigation use `FLOE_PERF_PAIRS=36 bun scripts/verify-performance.ts PREVIOUS CANDIDATE` without the short gate's timeout. Keep the same thresholds and report standalone scale results separately.
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
+
+## 0.25 qualification
+
+Linux x64, published 0.24 versus the optimized archive from `cc29b7b584e8`. Medians (min–max) for five standalone rounds, twelve alternating editor pairs and six dependency-change pairs.
+
+| Workload | 0.24 | 0.25 | Stretch target |
+|---|---:|---:|---:|
+| First 1,000-file build | 270.60 ms (262.49–296.13) | 261.86 ms (249.99–266.23) | < 250 ms |
+| Repeat 1,000-file build | 30.54 ms (28.57–32.41) | 32.27 ms (31.54–32.46) | < 30 ms |
+| Warm 50-file CLI check | 4.90 ms (4.79–5.87) | 4.49 ms (3.98–4.72) | < 4 ms |
+| Editor burst peak RSS | 64.61 MiB (44.36–96.00) | 61.78 MiB (42.27–83.87) | < 50 MiB |
+| Dependency churn peak RSS | 96.35 MiB (88.57–119.80) | 92.71 MiB (81.02–101.98) | < 90 MiB |
+| First 50-file build | 39.23 ms (34.95–50.68) | 40.59 ms (39.07–42.46) | — |
+| Repeat 50-file build | 5.57 ms (5.51–6.32) | 5.17 ms (5.04–5.65) | — |
+
+None of the five stretch medians met the target. The first large build and warm check improved, but the repeat large build slowed by 1.73 ms. Keep these targets for the next round. Both editor medians fell with overlapping ranges. The 128-call snapshot fixture released at least 17,424 bytes of resolution entries; that is retained data, not a process RSS guarantee. For 100 sibling imports, parent configuration lookups fell from 312 to 212 on build and 105 to 5 on check.
+
+All nine mandatory budgets passed on CPUs 0 and 1 at six pairs. Cold build fell from 17.28 to 16.71 ms, the 25-file check from 17.66 to 17.29 ms, runtime from 0.750 to 0.572 ms and foreign edit from 0.397 to 0.367 ms. Local edit rose from 0.127 to 0.131 ms, hover from 0.041 to 0.043 ms and server peak from 48,636 to 48,894 KiB. The 50-suite run went from 149.90 to 150.38 ms and its peak from 30,234 to 30,308 KiB. On 0.25, standalone versus long-lived TypeScript-backed checks took 23.36 versus 4.21 ms; builds took 43.02 versus 24.93 ms.
+
+### Generated JavaScript versus handwritten TypeScript
+
+`bench:generated` workload medians in ms per batch, with V8 sampled allocation bytes per call in parentheses. Small differences are noisy; a zero sample does not prove zero allocation.
+
+| Workload | 0.24 | 0.25 | TypeScript |
+|---|---:|---:|---:|
+| Matching | 0.099 (95.14) | 0.071 (0.81) | 0.067 (2.42) |
+| Nested matching | 0.032 (0.27) | 0.027 (0.15) | 0.025 (0.13) |
+| Pipes | 0.031 (0.13) | 0.027 (0.14) | 0.025 (0.00) |
+| Partials | 0.038 (0.13) | 0.025 (0.00) | 0.024 (0.13) |
+| Collections | 0.750 (557.87) | 0.739 (561.29) | 0.588 (501.58) |
+| Records | 0.083 (40.37) | 0.057 (39.75) | 0.055 (43.44) |
+| Propagation | 0.621 (757.74) | 0.643 (771.95) | 0.667 (754.41) |
+
+The workload bundle shrank from 914 to 900 bytes versus 508 for TypeScript. Matching retained 77 bytes instead of 91. Collections account for most of the remaining gap (456 versus 94 retained bytes). Propagation slowed relative to 0.24.
 
 ## 0.24 qualification
 

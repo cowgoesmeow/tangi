@@ -31,7 +31,7 @@ Build a meaningful application feature with typed boundaries and no production c
 | Editor burst peak RSS | 59.65 MiB | < 50 MiB |
 | Dependency churn peak RSS | 104.06 MiB | < 90 MiB |
 
-Each release uses a fresh previous-version control on the same host. Record ranges, regressions and failed attempts alongside gains in [measurements](BASELINE.md). Keep all nine mandatory budgets. Revisit these targets at 0.25.
+Each release uses a fresh previous-version control on the same host. Record ranges, regressions and failed attempts alongside gains in [measurements](BASELINE.md). Keep all nine mandatory budgets. The [0.25 comparison](BASELINE.md#025-qualification) missed all five stretch targets. Retain them, with repeat large builds and collection overhead as priorities.
 
 ## Recurring checks
 

@@ -36,7 +36,13 @@ Keep the previous binary pin, package lock, API snapshot and deployable output t
 
 ## Release evidence
 
-### 0.25 consumer rehearsal on pinned 0.24
+### 0.25 candidate
+
+The three archives passed install → upgrade from 0.24 → rollback, including declarations and Node/Bun consumers. Linux x64 ran natively; Kiri ran Linux ARM64 under QEMU and Windows x64 under Wine. These are guest checks, not native ARM or Windows signoff. React and TanStack refresh and recovery ran in Chromium. A packed mixed-language workspace exercised public exports and strict callers outside the source tree.
+
+A 0.24 starter built with its original package script, then used `floe add imports` and the candidate's default build. A type error preserved the previous output. Node and Bun ran the previous, upgraded and restored deployments with an empty PATH and no source tree. Restoring the old manifest and build options reproduced the previous deployable files. A separate forced termination during publication recovered after a conflicting handwritten edit was moved aside. Concurrent Windows builds, a rejected edit and a subsequent clean build passed under Wine.
+
+### 0.25 consumer rehearsal
 
 In the existing `wavelength-floe` workspace, search activity recording now uses
 `packages/core/src/floe/search-activity.fl` for the activity model, volunteer-role
@@ -62,31 +68,9 @@ and backend typechecks passed, as did warning-free type-aware lint on the change
 files. Node consumed the emitted public domain exports and independently passed
 all 448 combinations, deferred-history ordering and rejection identity.
 
-Recheck from `/home/arslan/hobby/wavelength-floe`, without changing the pin:
+Rebuilding with the candidate archive passed the same six core and five workflow tests, the broader 87-test consumer suite and three additional workflow checks. Restoring the pinned compiler reproduced the original generated output. The pin stayed on 0.24. This was a local rehearsal with isolated search and transaction boundaries, not a production rollout or a test of exact Promise scheduling.
 
-```sh
-mise exec -- floe --version
-mise exec -- bun run --cwd packages/core build
-mise exec -- bun test packages/core/tests/unit/search-activity.test.ts
-mise exec -- bun run --cwd packages/core typecheck
-(cd apps/backend && NODE_ENV=TEST mise exec -- bun test src/app/workflows/search.workflows.spec.ts)
-mise exec -- bun run --cwd apps/backend typecheck
-```
-
-For the 0.25 candidate, run those commands inside
-`mise exec -- bash`, then prepend the candidate binary directory to `PATH` in
-that shell and check `floe --version` before building. Run the same focused lint
-with `oxlint --type-aware --deny-warnings` in each package on the new generated
-module, numeric primitive, tests and changed callers. Exit that shell and rebuild
-with pinned mise to restore the 0.24-generated output. No Wavelength source is
-copied into this repository, and no compiler regression fixture was needed.
-
-This evidence is local consumer adoption, not a 0.25 qualification or production
-rollout. Transaction and search boundaries in the workflow tests are isolated;
-no database, Docker or live services were used. Ordering and failure propagation
-were checked, not exact Promise microtask counts. All pre-existing workspace
-changes remain in place; no package pin, lockfile or deployment was changed by
-this rehearsal.
+Known limits: [unannotated parameters](https://github.com/cowgoesmeow/privfloe/issues/361) and [generic tagged unions in foreign-call probes](https://github.com/cowgoesmeow/privfloe/issues/367) can still fail checking. Both also reproduce on 0.24.
 
 ### 0.24 candidate
 
