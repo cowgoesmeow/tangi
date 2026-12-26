@@ -173,48 +173,25 @@ pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
                     .map(|f| {
                         let key = serde_json::Value::from(f.name.as_str());
                         let field = format!("{value}[{key}]");
-                        let nullable =
-                            matches!(&f.ty, TsType::Union(parts) if parts.contains(&TsType::Null));
-                        let converted = if f.optional && outbound {
-                            // The surrounding spread already excluded absence. Avoid
-                            // reintroducing undefined into an exact optional write.
-                            let payload = if let TsType::Union(parts) = &f.ty {
-                                convert_payload(parts, &field, outbound)
-                            } else {
-                                convert(&f.ty, &field, outbound)
-                            };
-                            if nullable {
-                                format!("({field} === null ? null : {payload})")
-                            } else {
-                                payload
-                            }
-                        } else if f.optional && nullable {
-                            format!(
-                                "({field} === null ? null : {})",
-                                convert(&f.ty, &field, outbound)
-                            )
-                        } else if f.optional && !f.ty.is_nullable() {
-                            // Parsed declarations can encode absence only in `?`, not
-                            // in the payload type. Guard before walking nested values.
-                            format!(
-                                "({field} == null ? undefined : {})",
-                                convert(&f.ty, &field, outbound)
-                            )
-                        } else {
-                            convert(&f.ty, &field, outbound)
-                        };
-                        if f.optional {
-                            // Option accepts both absence spellings, whereas Settable
-                            // preserves null as Clear on optional nullable properties.
-                            let absent = if !nullable {
-                                format!("{field} == null")
-                            } else {
-                                format!("{field} === undefined")
-                            };
-                            format!("...({absent} ? {{}} : {{ [{key}]: {converted} }})")
-                        } else {
-                            format!("[{key}]: {converted}")
+                        if !f.optional {
+                            return format!("[{key}]: {}", convert(&f.ty, &field, outbound));
                         }
+                        // Read an accessor once. The presence check narrows the same
+                        // value we convert, even when the getter is stateful.
+                        let (nullable, payload) = match &f.ty {
+                            TsType::Union(parts) => (
+                                parts.contains(&TsType::Null),
+                                convert_payload(parts, "$field", outbound),
+                            ),
+                            other => (matches!(other, TsType::Null), convert(other, "$field", outbound)),
+                        };
+                        let absent = if nullable { "=== undefined" } else { "== null" };
+                        let present = if nullable && payload != "$field" {
+                            format!("($field === null ? null : {payload})")
+                        } else {
+                            payload
+                        };
+                        format!("...(($field => $field {absent} ? {{}} : {{ [{key}]: {present} }})({field}))")
                     })
                     .collect::<Vec<_>>()
                     .join(", ")
@@ -262,6 +239,17 @@ mod tests {
             convert(&shape, "value", true),
             r#"
 const missing = bridge({});
+let reads = 0;
+const once = bridge({ get object() {
+  if (++reads !== 1) throw Error('repeated optional read');
+  return { label: null };
+} });
+if (reads !== 1 || once.object?.label !== undefined || !once.object) throw Error('optional read');
+const writeOnce = outbound({ get object() {
+  if (++reads !== 2) throw Error('repeated outbound read');
+  return { label: undefined };
+} });
+if (writeOnce.object?.label !== null) throw Error('outbound conversion');
 const readonlyContract: { tuple?: readonly [{ label: string | null | undefined }] | null | undefined } = bridge({});
 const mutableContract: { tuple?: [{ label: string | null | undefined }] | null | undefined } = bridge({ tuple: [{ label: 'mutable' }] });
 if (readonlyContract.tuple !== undefined || mutableContract.tuple?.[0].label !== 'mutable') throw Error('tuple contracts');
