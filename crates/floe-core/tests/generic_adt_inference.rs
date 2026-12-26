@@ -567,6 +567,8 @@ export fn local(): Result<number, string> {
     const localOps = { accept: accept }
     Ok(7) |> localOps.accept("local")
 }
+export const groupedFn: Result<number, string> = Ok(12) |> (accept)("note")
+export const selectedFn: Result<number, string> = Ok(13) |> (if true { accept } else { accept })("note")
 export const inline: Result<number, string> = Ok(9) |> ({ accept: accept }).accept("note")
 export const selected: Result<number, string> = Ok(10) |> (if true { ops } else { ops }).accept("note")
 export const indexed: Result<number, string> = Ok(11) |> (ops, nested)[0].accept("note")
@@ -589,6 +591,7 @@ for (const [result, expected] of [
     [members.grouped, 4], [members.declared(), 6], [members.local(), 7],
     [members.computed(), 8],
     [members.inline, 9], [members.selected, 10], [members.indexed, 11],
+    [members.groupedFn, 12], [members.selectedFn, 13],
 ] as const) {
     if (!result.ok || result.value !== expected) throw Error('member pipe input');
 }

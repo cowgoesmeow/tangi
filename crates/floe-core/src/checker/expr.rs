@@ -3495,10 +3495,14 @@ impl Checker {
         while let ExprKind::Grouped(inner) = &target.kind {
             target = inner;
         }
-        let ExprKind::Member { object, field } = &target.kind else {
+        // A bare identifier may dispatch on the input. All other ordinary
+        // callees, including grouped functions, can be checked before it.
+        if matches!(callee.kind, ExprKind::Identifier(_)) {
             return None;
-        };
-        if let ExprKind::Identifier(module) = &object.kind {
+        }
+        if let ExprKind::Member { object, field } = &target.kind
+            && let ExprKind::Identifier(module) = &object.kind
+        {
             if self.stdlib.lookup(module, field).is_some() {
                 return None;
             }
