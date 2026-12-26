@@ -1671,6 +1671,11 @@ impl Checker {
                         if !pending.is_empty()
                             && matches!(&actual_ty, Type::Function { return_type, .. }
                                 if matches!(return_type.as_ref(), Type::Tuple(_)))
+                            && let Some(Type::Function { return_type, .. }) = param_at(idx)
+                            && pending.iter().any(|(next, _)| {
+                                matches!(param_at(*next), Some(Type::Function { params, .. })
+                                    if params.iter().any(|input| Self::shares_inference_variable(return_type, input)))
+                            })
                         {
                             self.expr_types.resolution_mut().callback_hints.insert(e.id);
                         }
@@ -2137,7 +2142,6 @@ impl Checker {
     }
 
     /// Compare allocation identity without resolving away the inference variables.
-    /// Called only while explaining a failed constraint.
     fn shares_inference_variable(left: &Type, right: &Type) -> bool {
         super::type_var::any_nested(left, &|left| {
             let Type::Var(left) = left else { return false };

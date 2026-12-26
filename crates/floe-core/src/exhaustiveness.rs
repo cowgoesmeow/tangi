@@ -503,8 +503,7 @@ pub fn check_match_exhaustiveness<T>(
 
     if matches!(subject_ty, Type::Record(_))
         // Invalid constructor patterns already have a type error.
-        && arms.iter().all(|arm| matches!(arm.pattern.kind,
-            PatternKind::Record { .. } | PatternKind::Wildcard | PatternKind::Binding(_)))
+        && !arms.iter().any(|arm| matches!(arm.pattern.kind, PatternKind::Variant { .. }))
         && !coverage.product_is_covered(subject_ty, arms)
     {
             diagnostics.push(
@@ -657,6 +656,8 @@ mod tests {
 
     #[test]
     fn standalone_record_exhaustiveness_checks_literals_and_guards() {
+        let invalid = check("type Row = { active: boolean }\nfn f(x: Row) { match x { { active: true } -> 1, None -> 0 } }");
+        assert!(has_error(&invalid, ErrorCode::TypeMismatch), "{invalid:?}");
         for tail in ["", ", { active: false } when false -> 0"] {
             let diagnostics = check(&format!(
                 "type Row = {{ active: boolean }}\nfn f(x: Row) {{ match x {{ {{ active: true }} -> 1{tail} }} }}"
