@@ -19,6 +19,105 @@ fn build_js(root: &Path) -> Output {
 }
 
 #[test]
+fn commonjs_deferred_requires_are_not_protected_by_the_exporting_try() {
+    for loader in [
+        "try { exports.load = () => require('./missing.cjs'); } catch {}",
+        "try { exports.load = function () { return require('./missing.cjs'); }; } catch {}",
+        "try { exports.load = function (value = require('./missing.cjs')) { return value; }; } catch {}",
+        "try { exports.load = (value = require('./missing.cjs')) => value; } catch {}",
+    ] {
+        let dir = fixture(&[
+            ("package.json", r#"{"type":"module"}"#),
+            (
+                "src/main.fl",
+                "import trusted { load } from \"./loader.cjs\"\nexport fn answer(): number { load() }\n",
+            ),
+            ("src/loader.cjs", loader),
+            (
+                "src/loader.d.cts",
+                "export declare function load(): number;\n",
+            ),
+        ]);
+        let result = build_js(dir.path());
+        assert!(!result.status.success(), "{loader}: {result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr)
+                .contains("unresolved relative module ./missing.cjs"),
+            "{loader}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn commonjs_helper_named_loader_does_not_collide_with_generated_helpers() {
+    let dir = fixture(&[
+        (
+            "package.json",
+            r#"{"type":"module","floe":{"emitHelpers":true}}"#,
+        ),
+        (
+            "src/main.fl",
+            "import trusted { compute } from \"./floe-helpers.cjs\"\nexport fn answer(): number { compute() }\n",
+        ),
+        ("src/floe-helpers.cjs", "exports.compute = () => 42;\n"),
+        (
+            "src/floe-helpers.d.cts",
+            "export declare function compute(): number;\n",
+        ),
+    ]);
+    let root = dir.path();
+    success(build_js(root));
+    assert!(root.join("dist/floe-helpers.js").is_file());
+    assert_eq!(
+        fs::read_to_string(root.join("dist/floe-helpers.cjs")).unwrap(),
+        "exports.compute = () => 42;\n"
+    );
+    for runtime in ["node", "bun"] {
+        let run = Command::new(runtime)
+            .current_dir(root)
+            .args([
+                "--input-type=module",
+                "-e",
+                "import { answer } from './dist/main.js'; console.log(answer());",
+            ])
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{runtime}: {run:?}");
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "42");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn commonjs_symlinked_loader_alias_is_rejected_instead_of_emitting_a_broken_path() {
+    let dir = fixture(&[
+        ("package.json", r#"{"type":"module"}"#),
+        (
+            "src/main.fl",
+            "import trusted { compute } from \"./alias.cjs\"\nexport fn answer(): number { compute() }\n",
+        ),
+        ("src/actual.cjs", "exports.compute = () => 42;\n"),
+        (
+            "src/alias.d.cts",
+            "export declare function compute(): number;\n",
+        ),
+        (
+            "src/actual.d.cts",
+            "export declare function compute(): number;\n",
+        ),
+    ]);
+    std::os::unix::fs::symlink("actual.cjs", dir.path().join("src/alias.cjs")).unwrap();
+    let result = build_js(dir.path());
+    assert!(!result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("symlinked CommonJS module aliases are unsupported"),
+        "{result:?}"
+    );
+    assert!(!dir.path().join("dist/main.js").exists());
+}
+
+#[test]
 fn commonjs_loaders_keep_runtime_paths_and_typed_companions() {
     let dir = fixture(&[
         ("package.json", r#"{"type":"module"}"#),

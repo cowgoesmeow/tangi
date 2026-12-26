@@ -6,7 +6,9 @@ use floe_core::build::{CompiledFile, PackageCompiler};
 use floe_core::environment::{Environment, Runtime};
 use floe_core::interop::native::Project;
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{Argument, CallExpression, Expression, TryStatement};
+use oxc_ast::ast::{
+    Argument, CallExpression, Expression, FormalParameters, FunctionBody, TryStatement,
+};
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
 use oxc_sourcemap::{SourceMap, SourceMapBuilder};
@@ -195,6 +197,18 @@ struct CommonJsRequests {
 }
 
 impl<'a> Visit<'a> for CommonJsRequests {
+    fn visit_function_body(&mut self, node: &FunctionBody<'a>) {
+        let caught = std::mem::replace(&mut self.caught, false);
+        walk::walk_function_body(self, node);
+        self.caught = caught;
+    }
+
+    fn visit_formal_parameters(&mut self, node: &FormalParameters<'a>) {
+        let caught = std::mem::replace(&mut self.caught, false);
+        walk::walk_formal_parameters(self, node);
+        self.caught = caught;
+    }
+
     fn visit_try_statement(&mut self, node: &TryStatement<'a>) {
         let caught = self.caught;
         self.caught |= node.handler.is_some();
@@ -230,7 +244,7 @@ fn commonjs_dependencies(
     }
     let companion = file.with_extension("d.cts");
     if companion.is_file() {
-        targets.insert(companion.canonicalize()?);
+        targets.insert(canonical_module(&companion)?);
     }
     let arena = Allocator::default();
     let parsed = Parser::new(&arena, code, SourceType::cjs()).parse();
@@ -262,6 +276,28 @@ fn commonjs_dependencies(
         deployment_target(file, &name, targets)?;
     }
     Ok(())
+}
+
+fn canonical_module(path: &Path) -> Result<PathBuf> {
+    let canonical = path.canonicalize()?;
+    if copied_module(path) {
+        let mut lexical = PathBuf::new();
+        for component in path.components() {
+            match component {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    lexical.pop();
+                }
+                component => lexical.push(component),
+            }
+        }
+        ensure!(
+            lexical == canonical,
+            "symlinked CommonJS module aliases are unsupported: {}",
+            path.display()
+        );
+    }
+    Ok(canonical)
 }
 
 // A retained migration original is harmless until both implementations
@@ -886,6 +922,9 @@ impl Cache {
 
 fn check_helper_collision(sources: &Files, prefix: &Path) -> Result<()> {
     for path in sources.keys() {
+        if copied_module(path) {
+            continue;
+        }
         let path = output_path(path, prefix)?.with_extension("js");
         ensure!(
             path != Path::new("floe-helpers.js"),
@@ -1291,7 +1330,7 @@ pub(super) fn deployment_target(
             "{}: unresolved relative module {name}",
             file.display()
         );
-        pending.insert(target.canonicalize()?);
+        pending.insert(canonical_module(&target)?);
         return Ok(explicit.map(|stem| format!("{stem}.js")));
     }
     let stem = name.strip_suffix(".js").unwrap_or(name);
@@ -1316,7 +1355,7 @@ pub(super) fn deployment_target(
                 let path = base.join(&target);
                 if path.is_file() {
                     ensure!(found.is_none(), "ambiguous relative module {name}");
-                    found = Some((path.canonicalize()?, target));
+                    found = Some((canonical_module(&path)?, target));
                 }
             }
         }
