@@ -1028,6 +1028,31 @@ fn check_helper_collision(sources: &Files, prefix: &Path) -> Result<()> {
     Ok(())
 }
 
+fn emit_typescript_sources(
+    cwd: &Path,
+    graph: &SourceGraph,
+    mode: Emit,
+    selected: Option<&BTreeSet<PathBuf>>,
+) -> Result<Files> {
+    if selected.is_some_and(BTreeSet::is_empty) {
+        // The in-memory cache already validated this complete source graph.
+        return Ok(Files::new());
+    }
+    Project::open(cwd)
+        .map_err(anyhow::Error::msg)?
+        .emit_configured_sources(
+            graph
+                .sources
+                .iter()
+                .filter(|(path, _)| !copied_module(path))
+                .map(|(path, code)| (path, code.as_str())),
+            &graph.originals,
+            mode == Emit::Js,
+            selected,
+        )
+        .map_err(anyhow::Error::msg)
+}
+
 fn artifacts_with_selection(
     cwd: &Path,
     inputs: Vec<CompiledFile>,
@@ -1057,30 +1082,13 @@ fn artifacts_with_selection(
             .as_ref()
             .map(|cache| graph.selected(cwd, cache, dirty)),
     };
+    if helpers {
+        check_helper_collision(&graph.sources, prefix)?;
+    }
+    let mut emitted = emit_typescript_sources(cwd, &graph, mode, selected.as_ref())?;
     let SourceGraph {
         sources, originals, ..
     } = graph;
-    if helpers {
-        check_helper_collision(&sources, prefix)?;
-    }
-    let mut emitted = if selected.as_ref().is_some_and(BTreeSet::is_empty) {
-        // The in-memory cache already validated this complete source graph.
-        // No selected outputs means there is no native work to initialize.
-        Files::new()
-    } else {
-        Project::open(cwd)
-            .map_err(anyhow::Error::msg)?
-            .emit_configured_sources(
-                sources
-                    .iter()
-                    .filter(|(path, _)| !copied_module(path))
-                    .map(|(path, code)| (path, code.as_str())),
-                &originals,
-                mode == Emit::Js,
-                selected.as_ref(),
-            )
-            .map_err(anyhow::Error::msg)?
-    };
     let mut outputs = Files::new();
     for (path, code) in &sources {
         if selected
