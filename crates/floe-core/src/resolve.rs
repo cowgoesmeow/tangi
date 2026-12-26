@@ -730,6 +730,9 @@ pub(crate) fn resolve_imports_inner_with_cache<'a>(
         runtime::check(&root, config, environment, &mut graph, &mut cache, &overlay);
     }
     graph.dependencies.remove(&root);
+    if capture_edges {
+        normalize_resolution_edges(&mut graph.edges);
+    }
     (results, graph.dependencies, graph.diagnostics, graph.edges)
 }
 
@@ -760,8 +763,33 @@ pub(crate) fn discover_imports(
         &mut Some(cache),
         &|_| None,
     );
+    normalize_resolution_edges(&mut graph.edges);
     graph.dependencies.remove(&root);
     (graph.dependencies, graph.diagnostics, graph.edges)
+}
+
+/// Evidence describes distinct resolution decisions, not how many import paths
+/// reached a module. Full analysis can revisit a shared module while discovery
+/// visits it once; both must retain the same decisions, including conflicts.
+fn normalize_resolution_edges(edges: &mut ResolutionEdges) {
+    for edges in edges.values_mut() {
+        edges.sort_unstable_by(|a, b| {
+            let key = |edge: &runtime::Edge| {
+                (
+                    edge.span.start,
+                    edge.span.end,
+                    edge.span.line,
+                    edge.span.column,
+                    edge.erased,
+                )
+            };
+            a.source
+                .cmp(&b.source)
+                .then_with(|| a.path.cmp(&b.path))
+                .then_with(|| key(a).cmp(&key(b)))
+        });
+        edges.dedup();
+    }
 }
 
 /// Normalize unsaved paths too, so nested `../` imports match overlay keys.

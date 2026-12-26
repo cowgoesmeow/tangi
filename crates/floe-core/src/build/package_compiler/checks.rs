@@ -154,6 +154,59 @@ mod tests {
     }
 
     #[test]
+    fn multi_level_diamond_reuses_clean_check_and_preserves_edge_evidence() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::write(root.join("leaf.fl"), "export const value: number = 1\n").unwrap();
+        std::fs::write(root.join("shared.fl"), "export { value } from \"./leaf\"\n").unwrap();
+        for branch in ["left", "right"] {
+            std::fs::write(
+                root.join(format!("{branch}.fl")),
+                "export { value } from \"./shared\"\n",
+            )
+            .unwrap();
+        }
+        let source = "import { value as a } from \"./left\"\n\
+                      import { value as b } from \"./right\"\n\
+                      export const total: number = a + b\n";
+        let path = root.join("main.fl");
+        let compiler = PackageCompiler::new(root.into()).in_revision();
+        assert!(compiler.check_file(&path, source).is_empty());
+        // A diagnostics-only comparison would pass even if every warm query
+        // missed the receipt and silently repeated full analysis.
+        assert!(compiler.checked(&path, source));
+        let program = Parser::new(source).parse_program().unwrap();
+        let (_, dependencies, errors, expected_edges) = resolve::resolve_imports_inner_with_cache(
+            &path,
+            &program,
+            compiler.paths(),
+            Some(&mut compiler.syntax.borrow_mut()),
+            |_| None,
+            None,
+            true,
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let (actual_dependencies, errors, actual_edges) = resolve::discover_imports(
+            &path,
+            &program,
+            compiler.paths(),
+            &mut compiler.syntax.borrow_mut(),
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(actual_dependencies, dependencies);
+        assert!(
+            actual_edges == expected_edges,
+            "cold and warm resolution evidence differs"
+        );
+        std::fs::write(root.join("leaf.fl"), "export const value: string = \"x\"\n").unwrap();
+        assert!(!compiler.checked(&path, source));
+        assert_eq!(
+            compiler.check_file(&path, source),
+            PackageCompiler::new(root.into()).check_file(&path, source),
+        );
+    }
+
+    #[test]
     #[ignore = "small cached discovery comparison"]
     fn profile_cached_diamond_discovery() {
         let tmp = tempfile::tempdir().unwrap();
@@ -162,10 +215,15 @@ mod tests {
             .map(|i| format!("export const value{i}: number = {i}\n"))
             .collect();
         std::fs::write(root.join("leaf.fl"), declarations).unwrap();
+        std::fs::write(
+            root.join("shared.fl"),
+            "export { value0 } from \"./leaf\"\n",
+        )
+        .unwrap();
         for i in 0..6 {
             std::fs::write(
                 root.join(format!("branch{i}.fl")),
-                "export { value0 } from \"./leaf\"\n",
+                "export { value0 } from \"./shared\"\n",
             )
             .unwrap();
         }
@@ -211,7 +269,7 @@ mod tests {
             );
         }
         eprintln!(
-            "50 cached 7-dependency diamond discoveries: full={full:?}; discovery-only={:?}",
+            "50 cached 8-dependency multi-level diamond discoveries: full={full:?}; discovery-only={:?}",
             start.elapsed()
         );
     }
