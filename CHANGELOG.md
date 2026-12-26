@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Private fork release `0.22.0-privfloe.1`
 
 - Breaking syntax change: use `fn name(params): ResultType { body }`, `const` for immutable bindings, local `let` for reassignment and `=>` for closures. Preview migration with `floe check . --fix --dry-run`. Keep the old source and compiler together for rollback.
+- Named and piped generic calls infer callback inputs from other arguments, including imported functions. When constraints conflict, diagnostics point back to the argument or field that established the type.
+- Optional TypeScript properties are read once. Omission stays distinct from a nullable update, and indexed reads preserve optionality across literal keys and tuple positions.
+- Record patterns keep nested conditions and renamed bindings through formatting and compilation. Exhaustiveness checks cover finite tuple and record payloads; guarded arms still need an unguarded alternative.
+- Repeated checks reuse clean results for eligible projects. Imported functions retain signatures instead of whole bodies. See [measurements](floe-roadmap/BASELINE.md) and [upgrade and rollback](floe-roadmap/COMPATIBILITY.md#upgrade-and-rollback).
 
 ### Private fork release `0.21.0-privfloe.1`
 

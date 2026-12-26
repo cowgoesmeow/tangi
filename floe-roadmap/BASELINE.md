@@ -2,6 +2,8 @@
 
 Run from the repository root on Linux with GNU `time`, `/proc` and Bun. Use the actual binary, not a mise shim: the harness changes project directories. Keep both runs on the same host and use optimized release binaries.
 
+For the 0.21 → 0.22 comparison, run each standalone and LSP harness from its matching checkout: the numeric functions have the same behavior but the declaration syntax changed. Run the paired release gate and generated-code comparison from 0.22; these choose the source syntax per binary.
+
 ```sh
 bun install --frozen-lockfile
 FLOE=/absolute/path/to/previous/floe bun run bench:local > /tmp/previous.json
@@ -22,6 +24,10 @@ Run `bun run verify:performance /absolute/path/to/previous/floe /absolute/path/t
 From 0.16 the Linux gate uses `taskset` on the first two permitted CPUs (one if restricted), copies both binaries into one temporary directory and gives each a separate project and test cache. The gate disables `FLOE_SERVICE` and reports the affinity on stderr. Choose a quiet pair with `taskset -c 3,4 bun run verify:performance ...` if those CPUs are available. For a longer investigation use `FLOE_PERF_PAIRS=36 bun scripts/verify-performance.ts PREVIOUS CANDIDATE` without the short gate's timeout. Keep the same thresholds and report standalone scale results separately.
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
+
+## 0.22 qualification
+
+The in-process probe in `crates/floe-core/tests/project_state.rs` compares fresh analysis with a clean check in the same project. With five samples in the unoptimized CI profile, 50 independent files took 6,632 → 21 µs (median); 50 files sharing a dependency took 9,339 → 3,111 µs. A synthetic large-body dependency probe reduced serialized data from 7,387,950 to 10,300 bytes and RSS growth from 7,840 to 576 KiB. These are isolated results, not standalone CLI or editor timings.
 
 ## 0.21 qualification
 
