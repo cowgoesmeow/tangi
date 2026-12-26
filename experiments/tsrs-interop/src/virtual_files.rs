@@ -193,7 +193,7 @@ pub fn run(client: &mut Client, root: &Path) -> Result<Value> {
         let start = utf16_byte(&broken, number(d, "pos")? as usize)?;
         let end = utf16_byte(&broken, number(d, "end")? as usize)?;
         // A compiler-generated segment maps to the identifier in the original Floe buffer.
-        let floe = "// café 🦀\nlet unicodeCheck: Int = café\n";
+        let floe = "// café 🦀\nconst unicodeCheck: Int = café\n";
         let floe_start = floe.find("unicodeCheck").context("missing Floe segment")?;
         let generated_start = broken
             .find("unicodeCheck")

@@ -21,15 +21,15 @@ Pipe-friendly HTTP functions that return `Promise<Result<...>>` natively. As a s
 
 ```floe
 // Simple GET and parse JSON
-let data = Http.get("https://api.example.com/users") |> Promise.await? |> Http.json |> Promise.await?
+const data = Http.get("https://api.example.com/users") |> Promise.await? |> Http.json |> Promise.await?
 
 // POST with a body
-let result = Http.post("https://api.example.com/users", { name: "Alice" }) |> Promise.await?
+const result = Http.post("https://api.example.com/users", { name: "Alice" }) |> Promise.await?
 
 // Full pipeline
-let users = Http.get(url) |> Promise.await?
+const users = Http.get(url) |> Promise.await?
   |> Http.json |> Promise.await?
-  |> Result.map((data) -> Array.filter(data, .active))
+  |> Result.map((data) => Array.filter(data, .active))
 
 // Error handling with match
 match Http.get(url) |> Promise.await {

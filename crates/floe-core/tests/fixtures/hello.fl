@@ -1,1 +1,1 @@
-let greeting = "Hello, Floe!"
+const greeting = "Hello, Floe!"

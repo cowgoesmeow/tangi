@@ -163,7 +163,7 @@ mod tests {
 
     #[test]
     fn playground_prints_mapped_tsx_and_rejects_malformed_input() {
-        let output = compile_inner("export let Greeting() -> JSX.Element = { <div>Hello</div> }");
+        let output = compile_inner("export fn Greeting(): JSX.Element { <div>Hello</div> }");
         assert!(
             output.success && output.has_jsx,
             "{:?}",
@@ -176,7 +176,7 @@ mod tests {
         assert!(output.output.contains("<div>Hello</div>"));
         assert!(output.output.contains("sourceMappingURL="));
         assert!(!output.output.contains("@ts-nocheck"));
-        let broken = compile_inner("export let broken( = {");
+        let broken = compile_inner("export fn broken( = {");
         assert!(!broken.success && broken.output.is_empty());
         assert!(broken.diagnostics.iter().any(|d| d.line == 1));
     }

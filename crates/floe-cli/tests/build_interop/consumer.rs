@@ -23,11 +23,11 @@ fn project() -> tempfile::TempDir {
         ("package.json", r#"{"type":"module"}"#),
         (
             "src/nested/main.fl",
-            "import { inc } from \"../math\"\nimport trusted { twice } from \"../foreign/scale\"\nexport let compute(n: number) -> number = { twice(inc(n)) }\n",
+            "import { inc } from \"../math\"\nimport trusted { twice } from \"../foreign/scale\"\nexport fn compute(n: number): number { twice(inc(n)) }\n",
         ),
         (
             "src/math.fl",
-            "export let inc(n: number) -> number = { n + 1 }\n",
+            "export fn inc(n: number): number { n + 1 }\n",
         ),
         (
             "src/foreign/scale.ts",
@@ -155,7 +155,7 @@ fn js_directory_build_is_deterministic_prunes_deleted_modules_and_publishes_atom
     let root = dir.path();
     fs::write(
         root.join("src/nested/obsolete.fl"),
-        "export let old(n: number) -> number = { n }\n",
+        "export fn old(n: number): number { n }\n",
     )
     .unwrap();
     success(build_js(root));
@@ -175,12 +175,12 @@ fn js_directory_build_is_deterministic_prunes_deleted_modules_and_publishes_atom
     // A changed valid module must not be published before another module fails.
     fs::write(
         root.join("src/math.fl"),
-        "export let inc(n: number) -> number = { n + 100 }\n",
+        "export fn inc(n: number): number { n + 100 }\n",
     )
     .unwrap();
     fs::write(
         root.join("src/nested/invalid.fl"),
-        "export let invalid() -> number = { \"not a number\" }\n",
+        "export fn invalid(): number { \"not a number\" }\n",
     )
     .unwrap();
     let failed = build_js(root);
@@ -218,7 +218,7 @@ fn failed_foreign_typecheck_cannot_publish_a_partial_package() {
 fn strict_bundler_consumer_checks_the_mixed_source_and_inferred_declaration() {
     let dir = project();
     let root = dir.path();
-    fs::write(root.join("src/inferred.fl"), "export let answer = 42\n").unwrap();
+    fs::write(root.join("src/inferred.fl"), "export const answer = 42\n").unwrap();
     success(
         Command::new(env!("CARGO_BIN_EXE_floe"))
             .current_dir(root)
@@ -253,7 +253,7 @@ fn deployed_oxc_stack_points_to_the_floe_expression() {
         ("package.json", r#"{"type":"module"}"#),
         (
             "src/crash.fl",
-            "// λ and 𐐀\nexport let crash() -> number = {\n    unreachable\n}\n",
+            "// λ and 𐐀\nexport fn crash(): number {\n    unreachable\n}\n",
         ),
     ]);
     let root = dir.path();
@@ -324,7 +324,7 @@ fn transitive_foreign_dependency_cannot_escape_the_js_output_root() {
 
 #[test]
 fn nested_deployed_stack_maps_floe_expression_after_utf16_text() {
-    let source = "export let crash() -> number = { /* 𐐀 */ unreachable }\n";
+    let source = "export fn crash(): number { /* 𐐀 */ unreachable }\n";
     let column = source[..source.find("unreachable").unwrap()]
         .encode_utf16()
         .count()
@@ -335,7 +335,7 @@ fn nested_deployed_stack_maps_floe_expression_after_utf16_text() {
             ("src/nested/crash.fl", source),
             (
                 "src/main.fl",
-                "import { crash } from \"./nested/crash\"\nexport let call() -> number = { crash() }\n",
+                "import { crash } from \"./nested/crash\"\nexport fn call(): number { crash() }\n",
             ),
         ]);
         let root = dir.path();
@@ -372,14 +372,14 @@ fn migrated_optional_label_preserves_undefined_only_typescript_boundary() {
         ("package.json", r#"{"type":"module"}"#),
         (
             "src/labels.fl",
-            r#"export let label(kind: string) -> Option<string> = {
+            r#"export fn label(kind: string): Option<string> {
     match kind {
         "owner" -> Some("Owner"),
         "empty" -> Some(""),
         _ -> None,
     }
 }
-export let inverse(kind: string) -> string = {
+export fn inverse(kind: string): string {
     match kind {
         "owner" -> "member",
         "member" -> "owner",
@@ -387,8 +387,8 @@ export let inverse(kind: string) -> string = {
     }
 }
 export type Edit = { label: Settable<string> = Unchanged }
-export let edit(next: Settable<string>) -> Edit = { Edit { label: next } }
-export let revise(old: Edit, next: Settable<string>) -> Edit = { Edit { label: next, ..old } }
+export fn edit(next: Settable<string>): Edit { Edit { label: next } }
+export fn revise(old: Edit, next: Settable<string>): Edit { Edit { label: next, ..old } }
 "#,
         ),
         (

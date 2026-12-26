@@ -19,6 +19,7 @@ use crate::resolve::{self, ResolvedImports, TsconfigPaths};
 
 use super::cache::{CacheStore, ModuleInterface};
 
+mod checks;
 mod shared;
 
 /// External suites may also carry an environment suffix (`math.test.web.fl`).
@@ -58,6 +59,7 @@ pub struct PackageCompiler {
     ambient: bool,
     cache: Option<CacheStore>,
     syntax: RefCell<resolve::ResolveCache>,
+    checks: RefCell<checks::Checks>,
     config: Result<Option<Config>, String>,
     emit_target: Option<String>,
     resolvers: Option<RefCell<HashMap<String, TsrsResolver>>>,
@@ -84,6 +86,7 @@ impl PackageCompiler {
             ambient,
             cache: None,
             syntax: RefCell::default(),
+            checks: RefCell::default(),
             resolvers: None,
         }
     }
@@ -97,7 +100,11 @@ impl PackageCompiler {
     /// Rediscover configuration before reusing content-validated import syntax
     /// and native sessions. Configured targets may change under the same name.
     pub fn next_revision(self) -> Self {
+        let reuse_checks = self.closed_checks();
         let mut next = Self::new(self.project_dir).in_revision();
+        if reuse_checks && next.closed_checks() {
+            next.checks = self.checks;
+        }
         if self.syntax.borrow().len() <= 4096 {
             next.syntax = self.syntax;
         }
@@ -161,11 +168,7 @@ impl PackageCompiler {
     pub fn with_cache(mut self, cache_dir: PathBuf) -> Self {
         // Only persist closed Floe graphs. Ambient declarations and aliases
         // can depend on inputs outside the positive source dependency set.
-        if !self.ambient
-            && matches!(self.config, Ok(None))
-            && self.tsconfig_paths.mappings.is_empty()
-            && self.tsconfig_paths.base_url.is_none()
-        {
+        if self.closed_checks() {
             self.cache = Some(CacheStore::for_project(cache_dir, &self.project_dir));
         }
         self
@@ -214,6 +217,9 @@ impl PackageCompiler {
     /// the last clean analyse, skips the full pipeline and returns an
     /// empty diagnostic list.
     pub fn check_file(&self, path: &Path, source: &str) -> Vec<Diagnostic> {
+        if self.resolvers.is_some() && self.checked(path, source) {
+            return Vec::new();
+        }
         if self.cache.as_ref().is_some_and(|cache| {
             self.relative_source(path)
                 .is_some_and(|relative| cache.check(&relative, source))
@@ -221,7 +227,10 @@ impl PackageCompiler {
             return Vec::new();
         }
         match self.analyse_path(path, source) {
-            Ok(pass) => {
+            Ok(mut pass) => {
+                if self.resolvers.is_some() {
+                    self.remember_check(path, source, &mut pass);
+                }
                 if !pass.foreign && pass.analysed.diagnostics.is_empty() {
                     self.write_cache(
                         path,
@@ -486,7 +495,7 @@ impl PackageCompiler {
             .canonicalize()
             .unwrap_or_else(|_| path.parent().unwrap_or(Path::new(".")).to_path_buf());
         let target = selection.map(|(_, target)| target);
-        let (resolved, mut dep_paths, graph_diagnostics) =
+        let (resolved, mut dep_paths, mut graph_diagnostics, resolution_edges) =
             resolve::resolve_imports_inner_with_cache(
                 path,
                 &program,
@@ -494,13 +503,13 @@ impl PackageCompiler {
                 Some(&mut self.syntax.borrow_mut()),
                 overlay,
                 selection,
+                self.resolvers.is_some() && self.closed_checks(),
             );
-        let foreign = self.cache.is_some()
-            && program.items.iter().any(|item| match &item.kind {
-                ItemKind::Import(decl) => !resolved.contains_key(&decl.source),
-                ItemKind::ReExport(decl) => !resolved.contains_key(&decl.source),
-                _ => false,
-            });
+        let foreign = program.items.iter().any(|item| match &item.kind {
+            ItemKind::Import(decl) => !resolved.contains_key(&decl.source),
+            ItemKind::ReExport(decl) => !resolved.contains_key(&decl.source),
+            _ => false,
+        });
         let query = self.with_resolver(target, |resolver| {
             let mut result =
                 resolver.resolve_imports(&program, &resolved, &source_dir, &self.tsconfig_paths);
@@ -544,7 +553,6 @@ impl PackageCompiler {
             }
         };
         dep_paths.extend(tsrs_result.dependencies);
-        let mut graph_diagnostics = graph_diagnostics;
         if !is_test_module(path)
             && let Some(test) = dep_paths
                 .iter()
@@ -578,6 +586,7 @@ impl PackageCompiler {
             foreign,
             analysed,
             dep_paths,
+            resolution_edges,
             environment_globals: Vec::new(),
             environment_label: None,
         }
@@ -591,6 +600,7 @@ pub struct AnalysePass {
     pub analysed: analyse::AnalysedModule,
     /// Sources and resolution inputs reached during this analysis.
     pub dep_paths: std::collections::HashSet<PathBuf>,
+    resolution_edges: resolve::ResolutionEdges,
     /// Globals present in every selected ambient scope, for editor completion.
     pub environment_globals: Vec<String>,
     pub environment_label: Option<String>,
@@ -605,6 +615,7 @@ impl AnalysePass {
             foreign: false,
             analysed,
             dep_paths: Default::default(),
+            resolution_edges: Default::default(),
             environment_globals: Vec::new(),
             environment_label: None,
         }

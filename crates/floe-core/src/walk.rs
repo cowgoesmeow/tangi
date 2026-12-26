@@ -47,7 +47,7 @@ pub fn walk_item_mut<T, R: WalkDecision>(
     f: &mut impl FnMut(&mut Expr<T>) -> R,
 ) {
     match &mut item.kind {
-        ItemKind::Expr(expr) => walk_expr_mut(expr, f),
+        ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => walk_expr_mut(expr, f),
         ItemKind::Const(decl) => walk_expr_mut(&mut decl.value, f),
         ItemKind::Function(decl) => walk_function_mut(decl, f),
         ItemKind::ForBlock(block) => {
@@ -354,7 +354,7 @@ pub fn walk_item<'a, T>(item: &'a Item<T>, f: &mut impl FnMut(&'a Expr<T>)) {
                 }
             }
         }
-        ItemKind::Expr(expr) => {
+        ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => {
             walk_expr(expr, f);
         }
         _ => {}

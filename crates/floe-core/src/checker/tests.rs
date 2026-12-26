@@ -3,6 +3,77 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn inference_conflict_reports_call_constraint_location() {
+    let contextual = check(r#"fn f<T>(cb: (T) -> T, x: T, y: T): T { cb(x) }
+const bad = f((v) => v, 1, "wrong")"#);
+    assert!(contextual.iter().any(|d| d.message.contains("argument 3")
+        && d.help.as_deref().is_some_and(|h| h.contains("argument 2 at 2:"))), "{contextual:?}");
+    for (signature, arguments) in [
+        ("fn same<T>(first: T, second: T): T { first }", "1, \"wrong\""),
+        ("fn same<T>(first: Array<T>, second: Array<T>): Array<T> { first }", "[1], [\"wrong\"]"),
+    ] {
+        let source = format!("{signature}\nconst bad = same({arguments})");
+        let diagnostics = check(&source);
+        let error = diagnostics.iter().find(|d| d.message.contains("argument 2")).expect("conflicting argument");
+        let help = error.help.as_deref().expect("constraint help");
+        assert!(help.contains("argument 1 at 2:"), "{diagnostics:?}");
+        assert!(help.contains("number"), "{diagnostics:?}");
+        assert_eq!(error.span.line, 2);
+    }
+}
+
+#[test]
+fn inference_conflict_reports_record_constraint_not_empty_evidence() {
+    let diagnostics = check(
+        "type Row<T> = { empty: Array<T>, first: T, second: T }\n\
+         const bad = Row { empty: [], first: 1, second: \"wrong\" }",
+    );
+    let error = diagnostics.iter().find(|d| d.message.contains("field `second`")).expect("conflicting field");
+    let help = error.help.as_deref().expect("constraint help");
+    assert!(help.contains("type parameter `T`"), "{diagnostics:?}");
+    assert!(help.contains("field `first` at 2:"), "{diagnostics:?}");
+    assert!(!help.contains("field `empty`"), "{diagnostics:?}");
+    assert!(help.contains("number"), "{diagnostics:?}");
+}
+
+#[test]
+fn inference_conflict_does_not_invent_unrelated_call_origins() {
+    let diagnostics = check(
+        "fn distinct<T>(first: T, second: number): T { first }\n\
+         const bad = distinct(1, \"wrong\")",
+    );
+    let error = diagnostics.iter().find(|d| d.message.contains("argument 2")).expect("bad concrete argument");
+    assert!(!error.help.as_deref().unwrap_or("").contains("constrains"), "{diagnostics:?}");
+}
+
+#[test]
+fn inference_conflict_ignores_unrelated_tuple_component() {
+    let diagnostics = check(
+        "fn mixed<T>(first: T, second: (T, number)): T { first }\n\
+         const bad = mixed(1, (2, \"wrong\"))",
+    );
+    let error = diagnostics.iter().find(|d| d.message.contains("argument 2")).expect("bad concrete tuple component");
+    assert!(!error.help.as_deref().unwrap_or("").contains("constrains"), "{diagnostics:?}");
+}
+
+#[test]
+fn inference_conflict_record_spread_reports_real_constraint() {
+    let diagnostics = check(
+        "type Pair<T> = { first: T, second: T }\n\
+         type Tail = { second: string }\n\
+         const tail = Tail { second: \"wrong\" }\n\
+         const bad = Pair { first: 1, ..tail }",
+    );
+    let error = diagnostics
+        .iter()
+        .find(|d| d.message.contains("field `first`"))
+        .unwrap_or_else(|| panic!("conflicting spread field: {diagnostics:?}"));
+    let help = error.help.as_deref().expect("constraint help");
+    assert!(help.contains("field `second` from spread at 4:32"), "{diagnostics:?}");
+    assert!(help.contains("string"), "{diagnostics:?}");
+}
+
+#[test]
 fn generic_record_utilities_preserve_imported_fields_and_reject_invalid_keys() {
     let fixture = tempfile::tempdir().unwrap();
     let declarations = fixture.path().join("crm.d.ts");
@@ -16,11 +87,11 @@ fn generic_record_utilities_preserve_imported_fields_and_reject_invalid_keys() {
 import { Customer as CustomerRow } from "crm"
 typealias Public = Pick<CustomerRow, "name">
 typealias Editable<T> = Partial<Omit<T, "id">>
-export let display(customer: Public) -> string = { customer.name }
-export let update(customer: Editable<CustomerRow>) -> Option<string> = { customer.name }
-export let nickname(customer: Required<CustomerRow>) -> Option<string> = { customer.nickname }
-export let note(customer: Partial<CustomerRow>) -> Settable<string> = { customer.note }
-export let partialNickname(customer: Partial<CustomerRow>) -> Option<string> = { customer.nickname }
+export fn display(customer: Public): string { customer.name }
+export fn update(customer: Editable<CustomerRow>): Option<string> { customer.name }
+export fn nickname(customer: Required<CustomerRow>): Option<string> { customer.nickname }
+export fn note(customer: Partial<CustomerRow>): Settable<string> { customer.note }
+export fn partialNickname(customer: Partial<CustomerRow>): Option<string> { customer.nickname }
 "#;
     let run = |source: &str| {
         let program = Parser::new(source).parse_program().unwrap();
@@ -54,14 +125,14 @@ export let partialNickname(customer: Partial<CustomerRow>) -> Option<string> = {
     let multi_good = run(&multi_omit);
     assert!(error_messages(&multi_good).is_empty(), "{multi_good:?}");
     let multi_missing = run(&multi_omit.replace(
-        "-> Option<string> = { customer.name }",
-        "-> Option<string> = { customer.nickname }",
+        "): Option<string> { customer.name }",
+        "): Option<string> { customer.nickname }",
     ));
     assert!(
         has_error_containing(&multi_missing, "has no field `nickname`"),
         "{multi_missing:?}"
     );
-    let invalid_return = run(&source.replace("-> string", "-> number"));
+    let invalid_return = run(&source.replace("): string", "): number"));
     assert!(
         invalid_return.iter().any(|d| d.severity == Severity::Error),
         "{invalid_return:?}"
@@ -98,8 +169,8 @@ export let partialNickname(customer: Partial<CustomerRow>) -> Option<string> = {
         );
     }
     let nullable_return = run(&source.replace(
-        "-> Option<string> = { customer.nickname }",
-        "-> string = { customer.nickname }",
+        "): Option<string> { customer.nickname }",
+        "): string { customer.nickname }",
     ));
     assert!(
         nullable_return
@@ -115,13 +186,13 @@ fn builtin_collections_keep_arguments_in_annotations_aliases_and_record_reads() 
 type Collections = { mapping: Map<string, number>, members: Set<string> }
 typealias Mapping = Map<string, number>
 typealias Members = Set<string>
-export let direct(mapping: Map<string, number>, members: Set<string>) -> (Option<number>, boolean) = {
+export fn direct(mapping: Map<string, number>, members: Set<string>): (Option<number>, boolean) {
     (Map.get(mapping, "key"), Set.has(members, "key"))
 }
-export let aliased(mapping: Mapping, members: Members) -> (Option<number>, boolean) = {
+export fn aliased(mapping: Mapping, members: Members): (Option<number>, boolean) {
     (Map.get(mapping, "key"), Set.has(members, "key"))
 }
-export let fields(value: Collections) -> (Option<number>, boolean) = {
+export fn fields(value: Collections): (Option<number>, boolean) {
     (Map.get(value.mapping, "key"), Set.has(value.members, "key"))
 }
 "#;
@@ -133,9 +204,9 @@ export let fields(value: Collections) -> (Option<number>, boolean) = {
     ] {
         let diagnostics = check(&bad);
         for name in ["direct", "aliased", "fields"] {
-            let start = bad.find(&format!("export let {name}")).unwrap();
+            let start = bad.find(&format!("export fn {name}")).unwrap();
             let end = bad[start + 1..]
-                .find("export let ")
+                .find("export fn ")
                 .map_or(bad.len(), |offset| start + 1 + offset);
             assert!(
                 diagnostics.iter().any(|d| d.severity == Severity::Error
@@ -149,7 +220,7 @@ export let fields(value: Collections) -> (Option<number>, boolean) = {
 
 #[test]
 fn imported_union_alias_is_a_type_and_preserves_argument_checks() {
-    let program = Parser::new("import { Status as State } from \"sdk\"\nlet identity(value: State) -> State = { value }\nlet bad = identity(true)")
+    let program = Parser::new("import { Status as State } from \"sdk\"\nfn identity(value: State): State { value }\nconst bad = identity(true)")
         .parse_program().unwrap();
     let imports = std::collections::HashMap::from([(
         "sdk".to_string(),
@@ -171,6 +242,25 @@ fn imported_union_alias_is_a_type_and_preserves_argument_checks() {
         has_error_containing(&diagnostics, "boolean"),
         "{diagnostics:?}"
     );
+}
+
+#[test]
+fn reassignment_respects_lexical_bindings_and_types() {
+    for source in [
+        "export let bad = 1",
+        "fn f(x: number) { x = 2 }",
+        "fn f() { const n = 1\nn = 2 }",
+        "fn f() { missing = 1 }",
+        "fn f() { let n = 1\nconst change = (n: number) => { n = 2 }\nchange(n) }",
+        "fn f(x: Option<number>) { match x { Some(n) -> { n = 2 }, None -> () } }",
+    ] {
+        let diagnostics = check(source);
+        assert!(has_error(&diagnostics, ErrorCode::InvalidAssignment), "{source}: {diagnostics:?}");
+    }
+    let bad = check("fn f() { let n = 1\nn = false\nn }");
+    assert!(has_error(&bad, ErrorCode::TypeMismatch), "{bad:?}");
+    let unchanged = check("fn f() { let n = 1\nn }");
+    assert!(has_error(&unchanged, ErrorCode::UnnecessaryMutability));
 }
 
 fn check(source: &str) -> Vec<Diagnostic> {
@@ -210,18 +300,18 @@ fn has_warning_containing(diagnostics: &[Diagnostic], text: &str) -> bool {
 #[test]
 fn erased_payloads_must_be_distinguishable_from_absence() {
     for source in [
-        "let x = Some(None)",
-        "let x = Some(())",
-        "let x = Some(Clear)",
-        "let x = Value(None)",
-        "let x = Value(Unchanged)",
-        "let x = [Some(1)] |> Array.at(0)",
-        "let x = Array.head([Some(1)])",
-        "typealias Maybe = Option<number>\nlet x: Option<Maybe> = None",
-        "let x: Option<Settable<string>> = None",
-        "let x: Settable<Option<number>> = Clear",
-        "let x: Option<unknown> = None",
-        "export let wrap<T>(x: T) -> Option<T> = { Some(x) }",
+        "const x = Some(None)",
+        "const x = Some(())",
+        "const x = Some(Clear)",
+        "const x = Value(None)",
+        "const x = Value(Unchanged)",
+        "const x = [Some(1)] |> Array.at(0)",
+        "const x = Array.head([Some(1)])",
+        "typealias Maybe = Option<number>\nconst x: Option<Maybe> = None",
+        "const x: Option<Settable<string>> = None",
+        "const x: Settable<Option<number>> = Clear",
+        "const x: Option<unknown> = None",
+        "export fn wrap<T>(x: T): Option<T> { Some(x) }",
     ] {
         let diagnostics = check(source);
         assert!(
@@ -233,13 +323,13 @@ fn erased_payloads_must_be_distinguishable_from_absence() {
 
 fn check_imported_identity(source: &str) -> Vec<Diagnostic> {
     let imported =
-        Parser::new("export let identity<Element>(value: Element) -> Element = { value }")
+        Parser::new("export fn identity<Element>(value: Element): Element { value }")
             .parse_program()
             .expect("import should parse");
     let mut resolved = ResolvedImports::default();
     for item in imported.items {
         if let ItemKind::Function(func) = item.kind {
-            resolved.function_decls.push(func);
+            resolved.function_decls.push((&func).into());
         }
     }
     let program = Parser::new(source)
@@ -254,9 +344,9 @@ fn imported_generic_identity_infers_nested_constructor_arguments() {
         r#"
 import { identity as id } from "./identity"
 type Count = Count(number)
-export let count(n: number) -> Count = { Count(id(n)) }
-export let text() -> string = { id("hello") }
-export let explicit(n: number) -> Count = { Count(id<number>(n)) }
+export fn count(n: number): Count { Count(id(n)) }
+export fn text(): string { id("hello") }
+export fn explicit(n: number): Count { Count(id<number>(n)) }
 "#,
     );
     assert!(error_messages(&diagnostics).is_empty(), "{diagnostics:?}");
@@ -266,10 +356,10 @@ export let explicit(n: number) -> Count = { Count(id<number>(n)) }
 fn imported_generic_identity_rejects_wrong_explicit_argument_and_result() {
     for source in [
         r#"import { identity } from "./identity"
-export let wrong() -> string = { identity<string>(1) }"#,
+export fn wrong(): string { identity<string>(1) }"#,
         r#"import { identity } from "./identity"
 type Count = Count(number)
-export let wrong() -> Count = { Count(identity("hello")) }"#,
+export fn wrong(): Count { Count(identity("hello")) }"#,
     ] {
         let diagnostics = check_imported_identity(source);
         assert!(
@@ -284,15 +374,15 @@ fn repeated_import_aliases_keep_generic_instantiations_independent() {
     let prefix = r#"
 import { identity as first } from "./identity"
 import { identity as second } from "./identity"
-export let number_value() -> number = { first<number>(1) }
+export fn number_value(): number { first<number>(1) }
 "#;
     let valid =
-        format!("{prefix}\nexport let string_value() -> string = {{ second<string>(\"hello\") }}");
+        format!("{prefix}\nexport fn string_value(): string {{ second<string>(\"hello\") }}");
     let diagnostics = check_imported_identity(&valid);
     assert!(error_messages(&diagnostics).is_empty(), "{diagnostics:?}");
 
     let invalid =
-        format!("{prefix}\nexport let string_value() -> string = {{ second<string>(1) }}");
+        format!("{prefix}\nexport fn string_value(): string {{ second<string>(1) }}");
     let diagnostics = check_imported_identity(&invalid);
     assert!(
         has_error(&diagnostics, ErrorCode::TypeMismatch),
@@ -304,19 +394,19 @@ export let number_value() -> number = { first<number>(1) }
 
 #[test]
 fn basic_const_number() {
-    let diags = check("let x = 42");
+    let diags = check("const x = 42");
     assert!(!has_error(&diags, ErrorCode::TypeMismatch));
 }
 
 #[test]
 fn basic_const_string() {
-    let diags = check("let x = \"hello\"");
+    let diags = check("const x = \"hello\"");
     assert!(!has_error(&diags, ErrorCode::TypeMismatch));
 }
 
 #[test]
 fn undeclared_variable() {
-    let diags = check("let x = y");
+    let diags = check("const x = y");
     assert!(has_error_containing(&diags, "is not defined"));
 }
 
@@ -328,9 +418,9 @@ fn newtype_comparison_different_types() {
         r#"
 type UserId = UserId(string)
 type Email = Email(string)
-let a = UserId("abc")
-let b = Email("test@test.com")
-let result = a == b
+const a = UserId("abc")
+const b = Email("test@test.com")
+const result = a == b
 "#,
     );
     assert!(has_error_containing(&diags, "cannot compare"));
@@ -342,7 +432,7 @@ let result = a == b
 fn exhaustive_match_with_wildcard() {
     let diags = check(
         r#"
-let x = match 42 {
+const x = match 42 {
     1 -> "one",
     _ -> "other",
 }
@@ -355,8 +445,8 @@ let x = match 42 {
 fn non_exhaustive_bool_match() {
     let diags = check(
         r#"
-let x: boolean = true
-let y = match x {
+const x: boolean = true
+const y = match x {
     true -> "yes",
 }
 "#,
@@ -370,9 +460,9 @@ let y = match x {
 fn unwrap_in_result_function() {
     let diags = check(
         r#"
-let tryFetch(url: string) -> Result<string, string> = {
-    let result = Ok("data")
-    let value = result?
+fn tryFetch(url: string): Result<string, string> {
+    const result = Ok("data")
+    const value = result?
     Ok(value)
 }
 "#,
@@ -391,9 +481,9 @@ let tryFetch(url: string) -> Result<string, string> = {
 fn unwrap_not_on_result_or_option() {
     let diags = check(
         r#"
-let process() -> Result<number, string> = {
-    let x = 42
-    let y = x?
+fn process(): Result<number, string> {
+    const x = 42
+    const y = x?
     Ok(y)
 }
 "#,
@@ -410,8 +500,8 @@ let process() -> Result<number, string> = {
 fn property_access_on_result() {
     let diags = check(
         r#"
-let result = Ok(42)
-let x = result.value
+const result = Ok(42)
+const x = result.value
 "#,
     );
     assert!(has_error_containing(
@@ -424,13 +514,13 @@ let x = result.value
 
 #[test]
 fn equality_same_types() {
-    let diags = check("let x = 1 == 1");
+    let diags = check("const x = 1 == 1");
     assert!(!has_error(&diags, ErrorCode::InvalidComparison));
 }
 
 #[test]
 fn equality_different_types() {
-    let diags = check(r#"let x = 1 == "hello""#);
+    let diags = check(r#"const x = 1 == "hello""#);
     assert!(has_error_containing(&diags, "cannot compare"));
 }
 
@@ -438,13 +528,13 @@ fn equality_different_types() {
 
 #[test]
 fn unused_variable_warning() {
-    let diags = check("let x = 42");
+    let diags = check("const x = 42");
     assert!(has_warning_containing(&diags, "unused variable"));
 }
 
 #[test]
 fn underscore_prefix_suppresses_unused() {
-    let diags = check("let _x = 42");
+    let diags = check("const _x = 42");
     assert!(!has_warning_containing(&diags, "is never used"));
 }
 
@@ -452,8 +542,8 @@ fn underscore_prefix_suppresses_unused() {
 fn used_variable_no_warning() {
     let diags = check(
         r#"
-let x = 42
-let y = x
+const x = 42
+const y = x
 "#,
     );
     let unused_x: Vec<_> = diags
@@ -478,7 +568,7 @@ fn exported_function_without_return_type_infers_it() {
     // to let Hono handlers export their narrow tsrs-resolved returns
     // without a widening annotation. Plain returns like `a: number`
     // infer `number` and compile clean.
-    let diags = check("export let add(a: number, b: number) = { a }");
+    let diags = check("export fn add(a: number, b: number) { a }");
     assert!(
         !has_error_containing(&diags, "must declare a return type"),
         "missing-return-type diagnostic should no longer fire, got: {:?}",
@@ -488,7 +578,7 @@ fn exported_function_without_return_type_infers_it() {
 
 #[test]
 fn exported_function_with_return_type_ok() {
-    let diags = check("export let add(a: number, b: number) -> number = { a }");
+    let diags = check("export fn add(a: number, b: number): number { a }");
     let errors: Vec<_> = diags
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -506,7 +596,7 @@ fn exported_function_with_return_type_ok() {
 fn return_type_mismatch_errors() {
     let diags = check(
         r#"
-let greet() -> string = { 42 }
+fn greet(): string { 42 }
 "#,
     );
     assert!(
@@ -520,7 +610,7 @@ let greet() -> string = { 42 }
 fn return_type_match_ok() {
     let diags = check(
         r#"
-let greet() -> string = { "hello" }
+fn greet(): string { "hello" }
 "#,
     );
     assert!(!has_error_containing(&diags, "expected return type"),);
@@ -536,8 +626,8 @@ fn function_return_type_not_required() {
     // manually.
     let diags = check(
         r#"
-let helper(x: number) = { x * 2 }
-export let pub_helper(x: number) = { x * 2 }
+fn helper(x: number) { x * 2 }
+export fn pub_helper(x: number) { x * 2 }
 "#,
     );
     let errors: Vec<_> = diags
@@ -555,7 +645,7 @@ export let pub_helper(x: number) = { x * 2 }
 
 #[test]
 fn string_concat_warning() {
-    let diags = check(r#"let x = "hello" + " world""#);
+    let diags = check(r#"const x = "hello" + " world""#);
     assert!(has_warning_containing(&diags, "template literal"));
 }
 
@@ -563,13 +653,13 @@ fn string_concat_warning() {
 
 #[test]
 fn ok_creates_result() {
-    let diags = check("let _x = Ok(42)");
+    let diags = check("const _x = Ok(42)");
     assert!(!has_error(&diags, ErrorCode::TypeMismatch));
 }
 
 #[test]
 fn none_creates_option() {
-    let diags = check("let _x = None");
+    let diags = check("const _x = None");
     assert!(!has_error(&diags, ErrorCode::TypeMismatch));
 }
 
@@ -577,14 +667,14 @@ fn none_creates_option() {
 
 #[test]
 fn homogeneous_array() {
-    let diags = check("let _x = [1, 2, 3]");
+    let diags = check("const _x = [1, 2, 3]");
     assert!(!has_error(&diags, ErrorCode::NonExhaustiveMatch));
 }
 
 #[test]
 fn mixed_array_inferred_as_unknown() {
     // Mixed-type arrays should be allowed and inferred as Array<unknown>
-    let diags = check(r#"let _x = [1, "two", 3]"#);
+    let diags = check(r#"const _x = [1, "two", 3]"#);
     assert!(!has_error(&diags, ErrorCode::NonExhaustiveMatch));
     assert!(!has_error_containing(&diags, "mixed types"));
 }
@@ -592,7 +682,7 @@ fn mixed_array_inferred_as_unknown() {
 #[test]
 fn mixed_array_string_and_number() {
     // e.g. TanStack Query's queryKey: ["user", props.userId]
-    let diags = check(r#"let _x = ["user", 42]"#);
+    let diags = check(r#"const _x = ["user", 42]"#);
     assert!(!has_error(&diags, ErrorCode::NonExhaustiveMatch));
 }
 
@@ -603,7 +693,7 @@ fn opaque_type_cannot_be_constructed() {
     let diags = check(
         r#"
 opaque type HashedPassword = string
-let _x = HashedPassword("abc")
+const _x = HashedPassword("abc")
 "#,
     );
     assert!(has_error_containing(&diags, "opaque type"));
@@ -615,7 +705,7 @@ fn opaque_type_allows_underlying_type_in_defining_module() {
         r#"
 opaque type HashedPassword = HashedPassword(string)
 
-let hash(pw: string) -> HashedPassword = {
+fn hash(pw: string): HashedPassword {
     pw
 }
 "#,
@@ -633,7 +723,7 @@ fn opaque_type_rejects_wrong_type() {
         r#"
 opaque type HashedPassword = HashedPassword(string)
 
-let hash(pw: number) -> HashedPassword = {
+fn hash(pw: number): HashedPassword {
     pw
 }
 "#,
@@ -661,9 +751,9 @@ fn for_block_registers_function() {
         r#"
 type User = { name: string }
 for User {
-    let display(self) -> string = { self.name }
+    fn display(self): string { self.name }
 }
-let _x = display(User(name: "Ryan"))
+const _x = display(User(name: "Ryan"))
 "#,
     );
     // display should be defined and callable
@@ -676,7 +766,7 @@ fn for_block_self_gets_type() {
         r#"
 type User = { name: string }
 for User {
-    let getName(self) -> string = { self.name }
+    fn getName(self): string { self.name }
 }
 "#,
     );
@@ -690,9 +780,9 @@ fn for_block_multiple_params() {
         r#"
 type User = { name: string }
 for User {
-    let greet(self, greeting: string) -> string = { greeting }
+    fn greet(self, greeting: string): string { greeting }
 }
-let _x = greet(User(name: "Ryan"), "Hello")
+const _x = greet(User(name: "Ryan"), "Hello")
 "#,
     );
     assert!(!has_error_containing(&diags, "not defined"));
@@ -707,8 +797,8 @@ fn call_site_type_args_infer_return() {
         r#"
 import trusted { useState } from "react"
 type Todo = { text: string }
-let (todos, _setTodos) = useState<Array<Todo>>([])
-let _x = todos
+const (todos, _setTodos) = useState<Array<Todo>>([])
+const _x = todos
 "#,
     )
     .parse_program()
@@ -764,10 +854,10 @@ fn for_block_with_pipe() {
         r#"
 type User = { name: string }
 for User {
-    let display(self) -> string = { self.name }
+    fn display(self): string { self.name }
 }
-let _user = User(name: "Ryan")
-let _x = _user |> display
+const _user = User(name: "Ryan")
+const _x = _user |> display
 "#,
     );
     assert!(!has_error_containing(&diags, "not defined"));
@@ -782,7 +872,7 @@ fn untrusted_import_without_types_warns() {
     let diags = check(
         r#"
 import { capitalize } from "some-lib"
-let _x = capitalize("hello")
+const _x = capitalize("hello")
 "#,
     );
     assert!(
@@ -805,7 +895,7 @@ fn trusted_import_without_types_warns() {
     let diags = check(
         r#"
 import { trusted capitalize } from "some-lib"
-let _x = capitalize("hello")
+const _x = capitalize("hello")
 "#,
     );
     assert!(
@@ -828,7 +918,7 @@ fn function_type_alias_import_usable_in_type_position() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { Next } from "hono"
-let _useNext(next: Next) -> Promise<()> = {
+fn _useNext(next: Next): Promise<()> {
     next()
     ()
 }
@@ -876,7 +966,7 @@ fn function_type_alias_call_rejects_extra_arg() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { Next } from "hono"
-let _useNext(next: Next) -> Promise<()> = {
+fn _useNext(next: Next): Promise<()> {
     next("unexpected")
     ()
 }
@@ -923,7 +1013,7 @@ fn missing_await_emits_targeted_hint() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { Next } from "hono"
-let _useNext(next: Next) -> Promise<()> = {
+fn _useNext(next: Next): Promise<()> {
     next()
 }
 "#,
@@ -959,8 +1049,8 @@ fn trusted_module_without_types_warns() {
     let diags = check(
         r#"
 import trusted { capitalize, slugify } from "string-utils"
-let _x = capitalize("hello")
-let _y = slugify("hello world")
+const _x = capitalize("hello")
+const _y = slugify("hello world")
 "#,
     );
     assert!(
@@ -981,7 +1071,7 @@ type Todo = {
     text: string,
     done: bool,
 }
-let _t = Todo(id: "1", textt: "hello", done: false)
+const _t = Todo(id: "1", textt: "hello", done: false)
 "#,
     );
     assert!(has_error(&diags, ErrorCode::UnknownField));
@@ -997,7 +1087,7 @@ type Todo = {
     text: string,
     done: bool,
 }
-let _t = Todo(id: "1", text: "hello", done: false)
+const _t = Todo(id: "1", text: "hello", done: false)
 "#,
     );
     assert!(!has_error(&diags, ErrorCode::UnknownField));
@@ -1006,7 +1096,7 @@ let _t = Todo(id: "1", text: "hello", done: false)
 
 #[test]
 fn record_fields_suggest_only_open_slots_and_in_scope_shorthand() {
-    let source = "type User = { name: string, age: number }\nlet make(name: string) = { User { nmae: name } }";
+    let source = "type User = { name: string, age: number }\nfn make(name: string) { User { nmae: name } }";
     let diags = check(source);
     let helps = diags
         .iter()
@@ -1038,7 +1128,7 @@ type Todo = {
     text: string,
     done: bool,
 }
-let _t = Todo(id: "1", text: "hello")
+const _t = Todo(id: "1", text: "hello")
 "#,
     );
     assert!(has_error(&diags, ErrorCode::DuplicateDefinition));
@@ -1056,7 +1146,7 @@ type Config = {
     host: string,
     port: number = 3000,
 }
-let _c = Config(host: "localhost")
+const _c = Config(host: "localhost")
 "#,
     );
     assert!(!has_error(&diags, ErrorCode::DuplicateDefinition));
@@ -1071,8 +1161,8 @@ type Todo = {
     text: string,
     done: bool,
 }
-let original = Todo(id: "1", text: "hello", done: false)
-let _t = Todo(text: "updated", ..original)
+const original = Todo(id: "1", text: "hello", done: false)
+const _t = Todo(text: "updated", ..original)
 "#,
     );
     assert!(!has_error(&diags, ErrorCode::DuplicateDefinition));
@@ -1086,7 +1176,7 @@ type Validation = | Valid { text: string }
     | TooShort
     | Empty
 
-let _v = Valid(texxt: "hello")
+const _v = Valid(texxt: "hello")
 "#,
     );
     assert!(has_error(&diags, ErrorCode::UnknownField));
@@ -1101,7 +1191,7 @@ type Validation = | Valid { text: string }
     | TooShort
     | Empty
 
-let _v = Valid(text: "hello")
+const _v = Valid(text: "hello")
 "#,
     );
     assert!(!has_error(&diags, ErrorCode::UnknownField));
@@ -1125,19 +1215,19 @@ type Todo = {
 
 #[test]
 fn unknown_type_in_const_annotation() {
-    let diags = check("let x: Nonexistent = 42");
+    let diags = check("const x: Nonexistent = 42");
     assert!(has_error_containing(&diags, "unknown type `Nonexistent`"));
 }
 
 #[test]
 fn unknown_type_in_function_param() {
-    let diags = check("let foo(x: BadType) -> () = {}");
+    let diags = check("fn foo(x: BadType): () {}");
     assert!(has_error_containing(&diags, "unknown type `BadType`"));
 }
 
 #[test]
 fn unknown_type_in_function_return() {
-    let diags = check("let foo() -> BadReturn = { 42 }");
+    let diags = check("fn foo(): BadReturn { 42 }");
     assert!(has_error_containing(&diags, "unknown type `BadReturn`"));
 }
 
@@ -1146,7 +1236,7 @@ fn known_type_no_error() {
     let diags = check(
         r#"
 type User = { name: string }
-let _u: User = User(name: "Alice")
+const _u: User = User(name: "Alice")
 "#,
     );
     assert!(!has_error_containing(&diags, "unknown type"));
@@ -1156,9 +1246,9 @@ let _u: User = User(name: "Alice")
 fn builtin_types_no_error() {
     let diags = check(
         r#"
-let _a: number = 42
-let _b: string = "hi"
-let _c: boolean = true
+const _a: number = 42
+const _b: string = "hi"
+const _c: boolean = true
 "#,
     );
     assert!(!has_error_containing(&diags, "unknown type"));
@@ -1181,8 +1271,8 @@ type Item = { name: string }
 fn function_call_wrong_arg_type() {
     let diags = check(
         r#"
-let add(a: number, b: number) -> number = { a + b }
-let _r = add("hello", true)
+fn add(a: number, b: number): number { a + b }
+const _r = add("hello", true)
 "#,
     );
     assert!(has_error_containing(
@@ -1197,7 +1287,7 @@ let _r = add("hello", true)
 
 #[test]
 fn diagnostic_named_argument_typo_reports_primary_error_and_recovers() {
-    let source = "let scale(count: number) -> number = { count }\nlet answer = scale(coutn: 2)";
+    let source = "fn scale(count: number): number { count }\nconst answer = scale(coutn: 2)";
     let diags = check(source);
     let errors: Vec<_> = diags
         .iter()
@@ -1222,7 +1312,7 @@ fn diagnostic_named_argument_typo_reports_primary_error_and_recovers() {
 #[test]
 fn diagnostic_named_argument_typo_does_not_choose_ambiguous_label() {
     let diags = check(
-        "let scale(count: number, coin: number) -> number = { count + coin }\nlet answer = scale(coun: 2)",
+        "fn scale(count: number, coin: number): number { count + coin }\nconst answer = scale(coun: 2)",
     );
     let error = diags
         .iter()
@@ -1238,11 +1328,11 @@ fn diagnostic_named_argument_typo_does_not_choose_ambiguous_label() {
 fn diagnostic_arity_explains_safe_manual_repair() {
     for (source, explanation) in [
         (
-            "let f(a: number) = { a }\nlet answer = f()",
+            "fn f(a: number) { a }\nconst answer = f()",
             "provide `a: value`",
         ),
         (
-            "let f(a: number) = { a }\nlet answer = f(1, 2)",
+            "fn f(a: number) { a }\nconst answer = f(1, 2)",
             "preserve any intended side effects",
         ),
     ] {
@@ -1258,7 +1348,7 @@ fn diagnostic_arity_explains_safe_manual_repair() {
 
 #[test]
 fn diagnostic_result_payload_explains_expected_and_actual_without_changing_contract() {
-    let diags = check("let take(value: Result<number, string>) = { value }\nlet answer = take(1)");
+    let diags = check("fn take(value: Result<number, string>) { value }\nconst answer = take(1)");
     let error = diags
         .iter()
         .find(|d| {
@@ -1273,8 +1363,8 @@ fn diagnostic_result_payload_explains_expected_and_actual_without_changing_contr
 fn function_call_correct_types_no_error() {
     let diags = check(
         r#"
-let add(a: number, b: number) -> number = { a + b }
-let _r = add(1, 2)
+fn add(a: number, b: number): number { a + b }
+const _r = add(1, 2)
 "#,
     );
     assert!(!has_error(&diags, ErrorCode::TypeMismatch));
@@ -1284,8 +1374,8 @@ let _r = add(1, 2)
 fn function_call_wrong_arg_count() {
     let diags = check(
         r#"
-let add(a: number, b: number) -> number = { a + b }
-let _r = add(1)
+fn add(a: number, b: number): number { a + b }
+const _r = add(1)
 "#,
     );
     assert!(
@@ -1299,8 +1389,8 @@ let _r = add(1)
 fn function_call_too_many_args() {
     let diags = check(
         r#"
-let greet(name: string) -> string = { name }
-let _r = greet("Alice", "Bob")
+fn greet(name: string): string { name }
+const _r = greet("Alice", "Bob")
 "#,
     );
     assert!(
@@ -1314,8 +1404,8 @@ let _r = greet("Alice", "Bob")
 fn duplicate_named_argument_errors() {
     let diags = check(
         r#"
-let f(a: number, b: number) -> number = { a + b }
-let _r = f(a: 1, a: 2)
+fn f(a: number, b: number): number { a + b }
+const _r = f(a: 1, a: 2)
 "#,
     );
     assert!(
@@ -1330,8 +1420,8 @@ fn positional_and_named_cover_same_slot_errors() {
     // `f(1, a: 2)` covers slot `a` both positionally and by name.
     let diags = check(
         r#"
-let f(a: number, b: number) -> number = { a + b }
-let _r = f(1, a: 2)
+fn f(a: number, b: number): number { a + b }
+const _r = f(1, a: 2)
 "#,
     );
     assert!(
@@ -1345,8 +1435,8 @@ let _r = f(1, a: 2)
 fn positional_after_named_errors() {
     let diags = check(
         r#"
-let f(a: number, b: number) -> number = { a + b }
-let _r = f(a: 1, 2)
+fn f(a: number, b: number): number { a + b }
+const _r = f(a: 1, 2)
 "#,
     );
     assert!(
@@ -1363,8 +1453,8 @@ fn missing_required_slot_via_default_adjacent_named_errors() {
     // slot-coverage check the `3` would silently land in b's slot.
     let diags = check(
         r#"
-let f(a: number, b: number, c: number = 0) -> number = { a + b + c }
-let _r = f(1, c: 3)
+fn f(a: number, b: number, c: number = 0): number { a + b + c }
+const _r = f(1, c: 3)
 "#,
     );
     assert!(
@@ -1380,8 +1470,8 @@ fn positional_for_defaulted_slot_errors() {
     // defaults can't silently land a value in the wrong slot.
     let diags = check(
         r#"
-let send(to: string, body: string, subject: string = "no subject") -> string = { body }
-let _r = send("a@b", "body", "override")
+fn send(to: string, body: string, subject: string = "no subject"): string { body }
+const _r = send("a@b", "body", "override")
 "#,
     );
     assert!(
@@ -1395,8 +1485,8 @@ let _r = send("a@b", "body", "override")
 fn pipe_call_accounts_for_implicit_arg() {
     let diags = check(
         r#"
-let double(x: number) -> number = { x + x }
-let _r = 5 |> double
+fn double(x: number): number { x + x }
+const _r = 5 |> double
 "#,
     );
     assert!(!has_error(&diags, ErrorCode::TypeMismatch));
@@ -1406,8 +1496,8 @@ let _r = 5 |> double
 fn pipe_call_with_extra_args_no_false_positive() {
     let diags = check(
         r#"
-let add(a: number, b: number) -> number = { a + b }
-let _r = 5 |> add(3)
+fn add(a: number, b: number): number { a + b }
+const _r = 5 |> add(3)
 "#,
     );
     assert!(!has_error(&diags, ErrorCode::TypeMismatch));
@@ -1417,8 +1507,8 @@ let _r = 5 |> add(3)
 fn pipe_call_wrong_type() {
     let diags = check(
         r#"
-let double(x: number) -> number = { x + x }
-let _r = "hello" |> double
+fn double(x: number): number { x + x }
+const _r = "hello" |> double
 "#,
     );
     assert!(has_error_containing(
@@ -1434,7 +1524,7 @@ fn pipe_stdlib_wrong_type_via_type_directed() {
     // then falls back to name-based lookup (finds String.trim)
     let diags = check(
         r#"
-let _r = 5 |> trim
+const _r = 5 |> trim
 "#,
     );
     assert!(has_error_containing(
@@ -1448,7 +1538,7 @@ fn pipe_stdlib_wrong_type_number_to_sort() {
     // `5 |> sort` should error: sort expects Array<T>, got number
     let diags = check(
         r#"
-let _r = 5 |> sort
+const _r = 5 |> sort
 "#,
     );
     assert!(has_error_containing(&diags, "found `number`"));
@@ -1459,7 +1549,7 @@ fn pipe_stdlib_correct_type() {
     // `"hello" |> trim` should NOT error
     let diags = check(
         r#"
-let _r = "hello" |> trim
+const _r = "hello" |> trim
 "#,
     );
     assert!(!has_error(&diags, ErrorCode::TypeMismatch));
@@ -1470,7 +1560,7 @@ fn pipe_stdlib_correct_array_type() {
     // `[1, 2, 3] |> sort` should NOT error
     let diags = check(
         r#"
-let _r = [1, 2, 3] |> sort
+const _r = [1, 2, 3] |> sort
 "#,
     );
     assert!(!has_error(&diags, ErrorCode::TypeMismatch));
@@ -1483,8 +1573,8 @@ fn shadow_const_redefinition_errors() {
     // Defining the same const name twice in the same scope should error
     let diags = check(
         r#"
-let x = 5
-let x = 10
+const x = 5
+const x = 10
 "#,
     );
     assert!(has_error_containing(&diags, "already defined"));
@@ -1495,8 +1585,8 @@ fn shadow_const_shadows_function_errors() {
     // A const shadowing a function name should error
     let diags = check(
         r#"
-let double(x: number) -> number = { x * 2 }
-let double = 42
+fn double(x: number): number { x * 2 }
+const double = 42
 "#,
     );
     assert!(has_error_containing(&diags, "already defined"));
@@ -1509,9 +1599,9 @@ fn shadow_const_shadows_for_block_fn_errors() {
         r#"
 type Todo = { text: string, done: boolean }
 for Array<Todo> {
-    export let remaining(self) -> number = { 0 }
+    export fn remaining(self): number { 0 }
 }
-let remaining = 5
+const remaining = 5
 "#,
     );
     assert!(has_error_containing(&diags, "already defined"));
@@ -1522,8 +1612,8 @@ fn shadow_function_redefinition_errors() {
     // Defining two functions with the same name should error
     let diags = check(
         r#"
-let foo() -> number = { 1 }
-let foo() -> string = { "hi" }
+fn foo(): number { 1 }
+fn foo(): string { "hi" }
 "#,
     );
     assert!(has_error_containing(&diags, "already defined"));
@@ -1534,8 +1624,8 @@ fn shadow_allowed_in_inner_scope() {
     // Function params can shadow outer names (like Rust/Gleam)
     let diags = check(
         r#"
-let x = 5
-let double(x: number) -> number = { x * 2 }
+const x = 5
+fn double(x: number): number { x * 2 }
 "#,
     );
     assert!(
@@ -1552,10 +1642,10 @@ fn shadow_inner_scope_const_shadows_for_block_fn() {
         r#"
 type Todo = { text: string, done: boolean }
 for Array<Todo> {
-    export let remaining(self) -> number = { 0 }
+    export fn remaining(self): number { 0 }
 }
-let test() -> number = {
-    let remaining = 5
+fn test(): number {
+    const remaining = 5
     remaining
 }
 "#,
@@ -1572,9 +1662,9 @@ fn shadow_inner_scope_const_shadows_outer_const() {
     // A const inside a function body can shadow an outer const
     let diags = check(
         r#"
-let x = 5
-let test() -> number = {
-    let x = 10
+const x = 5
+fn test(): number {
+    const x = 10
     x
 }
 "#,
@@ -1593,11 +1683,11 @@ fn shadow_for_block_pipe_then_shadow_allowed() {
         r#"
 type Todo = { text: string, done: boolean }
 for Array<Todo> {
-    export let remaining(self) -> number = { 0 }
+    export fn remaining(self): number { 0 }
 }
-let test() -> number = {
-    let _todos: Array<Todo> = []
-    let remaining = _todos |> remaining
+fn test(): number {
+    const _todos: Array<Todo> = []
+    const remaining = _todos |> remaining
     remaining
 }
 "#,
@@ -1615,8 +1705,8 @@ let test() -> number = {
 fn same_scope_redefinition_const() {
     let diags = check(
         r#"
-let x = 5
-let x = 10
+const x = 5
+const x = 10
 "#,
     );
     assert!(
@@ -1630,8 +1720,8 @@ let x = 10
 fn same_scope_redefinition_function_then_const() {
     let diags = check(
         r#"
-let double(x: number) -> number = { x * 2 }
-let double = 42
+fn double(x: number): number { x * 2 }
+const double = 42
 "#,
     );
     assert!(
@@ -1647,9 +1737,9 @@ fn same_scope_redefinition_for_block_then_const() {
         r#"
 type Todo = { text: string, done: boolean }
 for Array<Todo> {
-    export let remaining(self) -> number = { 0 }
+    export fn remaining(self): number { 0 }
 }
-let remaining = 5
+const remaining = 5
 "#,
     );
     assert!(
@@ -1711,7 +1801,7 @@ fn import_then_const_same_name_errors() {
     let diags = check(
         r#"
 import { foo } from "./a"
-let foo = 5
+const foo = 5
 "#,
     );
     assert!(
@@ -1727,8 +1817,8 @@ fn distinct_imports_ok() {
         r#"
 import { Foo } from "./a"
 import { Bar } from "./b"
-let _x = Foo
-let _y = Bar
+const _x = Foo
+const _y = Bar
 "#,
     );
     assert!(
@@ -1910,9 +2000,9 @@ import { Item } from "./b"
 fn pipe_into_non_function_errors() {
     let diags = check(
         r#"
-let items = [1, 2, 3]
-let target = "hello"
-let _x = items |> target
+const items = [1, 2, 3]
+const target = "hello"
+const _x = items |> target
 "#,
     );
     assert!(
@@ -1926,9 +2016,9 @@ let _x = items |> target
 fn pipe_into_number_errors() {
     let diags = check(
         r#"
-let items = [1, 2, 3]
-let count = 42
-let _x = items |> count
+const items = [1, 2, 3]
+const count = 42
+const _x = items |> count
 "#,
     );
     assert!(
@@ -1942,8 +2032,8 @@ let _x = items |> count
 fn pipe_into_function_ok() {
     let diags = check(
         r#"
-let double(x: number) -> number = { x * 2 }
-let _r = 5 |> double
+fn double(x: number): number { x * 2 }
+const _r = 5 |> double
 "#,
     );
     assert!(
@@ -1962,8 +2052,8 @@ fn member_access_on_record_type_resolves_field() {
     let diags = check(
         r#"
 type User = { name: string, age: number }
-let u = User { name: "hi", age: 21 }
-let _n = u.name
+const u = User { name: "hi", age: 21 }
+const _n = u.name
 "#,
     );
     assert!(
@@ -1988,8 +2078,8 @@ fn member_access_unknown_field_errors() {
     let diags = check(
         r#"
 type User = { name: string }
-let u = User(name: "hi")
-let _n = u.nonexistent
+const u = User(name: "hi")
+const _n = u.nonexistent
 "#,
     );
     assert!(
@@ -2003,8 +2093,8 @@ let _n = u.nonexistent
 fn member_access_on_non_record_errors() {
     let diags = check(
         r#"
-let x = 5
-let _n = x.name
+const x = 5
+const _n = x.name
 "#,
     );
     assert!(
@@ -2018,8 +2108,8 @@ let _n = x.name
 fn member_access_on_function_type_errors() {
     let diags = check(
         r#"
-let myFunc(x: number) -> string = { "hi" }
-let _n = myFunc.name
+fn myFunc(x: number): string { "hi" }
+const _n = myFunc.name
 "#,
     );
     assert!(
@@ -2036,7 +2126,7 @@ fn constructor_wrong_field_type_errors() {
     let diags = check(
         r#"
 type User = { name: string, age: number }
-let _u = User(name: 42, age: "old")
+const _u = User(name: 42, age: "old")
 "#,
     );
     assert!(
@@ -2051,7 +2141,7 @@ fn constructor_correct_types_ok() {
     let diags = check(
         r#"
 type User = { name: string, age: number }
-let _u = User(name: "hi", age: 21)
+const _u = User(name: "hi", age: 21)
 "#,
     );
     let type_errors: Vec<_> = diags
@@ -2072,7 +2162,7 @@ fn constructor_missing_field_errors_phase1() {
     let diags = check(
         r#"
 type User = { name: string, age: number }
-let _u = User(name: "hi")
+const _u = User(name: "hi")
 "#,
     );
     assert!(
@@ -2088,8 +2178,8 @@ let _u = User(name: "hi")
 fn match_arms_incompatible_types_errors() {
     let diags = check(
         r#"
-let x = 1
-let _y = match x {
+const x = 1
+const _y = match x {
     1 -> "hi",
     _ -> 42,
 }
@@ -2106,8 +2196,8 @@ let _y = match x {
 fn match_arms_compatible_types_ok() {
     let diags = check(
         r#"
-let x = 1
-let _y = match x {
+const x = 1
+const _y = match x {
     1 -> "hi",
     _ -> "bye",
 }
@@ -2125,7 +2215,7 @@ fn match_arms_unify_result_with_unknown_params() {
     let diags = check(
         r#"
 type MyError = { message: string }
-let fallible(x: number) -> Result<string, MyError> = {
+fn fallible(x: number): Result<string, MyError> {
     match x {
         0 -> Err(MyError(message: "zero")),
         _ -> Ok("ok"),
@@ -2151,7 +2241,7 @@ fn match_arms_truly_incompatible_result_still_errors() {
         r#"
 type E1 = { a: string }
 type E2 = { b: number }
-let test(x: number) -> Result<string, E1> = {
+fn test(x: number): Result<string, E1> {
     match x {
         0 -> Err(E1(a: "x")),
         _ -> Err(E2(b: 1)),
@@ -2172,8 +2262,8 @@ let test(x: number) -> Result<string, E1> = {
 fn ok_infers_err_type_from_const_annotation() {
     let diags = check(
         r#"
-let test() -> () = {
-    let _r: Result<number, string> = Ok(42)
+fn test(): () {
+    const _r: Result<number, string> = Ok(42)
 }
 "#,
     );
@@ -2193,8 +2283,8 @@ fn err_infers_ok_type_from_const_annotation() {
     let diags = check(
         r#"
 type MyError = | NotFound
-let test() -> () = {
-    let _r: Result<number, MyError> = Err(NotFound)
+fn test(): () {
+    const _r: Result<number, MyError> = Err(NotFound)
 }
 "#,
     );
@@ -2213,7 +2303,7 @@ let test() -> () = {
 fn ok_infers_err_type_from_function_return() {
     let diags = check(
         r#"
-let test() -> Result<number, string> = {
+fn test(): Result<number, string> {
     Ok(42)
 }
 "#,
@@ -2233,7 +2323,7 @@ let test() -> Result<number, string> = {
 fn err_infers_ok_type_from_function_return() {
     let diags = check(
         r#"
-let test() -> Result<number, string> = {
+fn test(): Result<number, string> {
     Err("bad")
 }
 "#,
@@ -2253,8 +2343,8 @@ let test() -> Result<number, string> = {
 fn ok_err_in_match_without_return_context_unify() {
     let diags = check(
         r#"
-let test() -> () = {
-    let _r = match true {
+fn test(): () {
+    const _r = match true {
         true -> Ok(42),
         false -> Err("bad"),
     }
@@ -2277,9 +2367,9 @@ fn const_annotation_preferred_over_function_return_for_ok_err() {
     // When both exist, const annotation should take precedence
     let diags = check(
         r#"
-let test() -> () = {
-    let _r: Result<number, string> = Ok(42)
-    let _s: Result<string, number> = Err(99)
+fn test(): () {
+    const _r: Result<number, string> = Ok(42)
+    const _s: Result<string, number> = Err(99)
 }
 "#,
     );
@@ -2299,8 +2389,8 @@ fn ok_err_mismatch_with_annotation_still_errors() {
     // Ok(42) produces Result<number, _> but annotation expects Result<string, _>
     let diags = check(
         r#"
-let test() -> () = {
-    let _r: Result<string, string> = Ok(42)
+fn test(): () {
+    const _r: Result<string, string> = Ok(42)
 }
 "#,
     );
@@ -2320,13 +2410,13 @@ let test() -> () = {
 #[test]
 fn conditional_types_match_boolean_match() {
     let source = r#"
-let choice = if true { 1 } else if false { 2 } else { 3 }
-let equivalent = match true { true -> 1, false -> match false { true -> 2, false -> 3 } }
-let inferred(flag) = { if flag { 1 } else { 2 } }
-let three(a, b) = { if true { a } else if false { b } else { 3 } }
-let nested(a, b) = { match true { true -> a, false -> match false { true -> b, false -> 3 } } }
-let threeValue = three(1, 2)
-let nestedValue = nested(1, 2)
+const choice = if true { 1 } else if false { 2 } else { 3 }
+const equivalent = match true { true -> 1, false -> match false { true -> 2, false -> 3 } }
+fn inferred(flag) { if flag { 1 } else { 2 } }
+fn three(a, b) { if true { a } else if false { b } else { 3 } }
+fn nested(a, b) { match true { true -> a, false -> match false { true -> b, false -> 3 } } }
+const threeValue = three(1, 2)
+const nestedValue = nested(1, 2)
 "#;
     let program = Parser::new(source)
         .parse_program()
@@ -2338,21 +2428,21 @@ let nestedValue = nested(1, 2)
     assert_eq!(types.get("threeValue").map(String::as_str), Some("number"));
     assert_eq!(types.get("threeValue"), types.get("nestedValue"));
     assert!(has_error_containing(
-        &check("let inferred(flag) = { if flag { 1 } else { 2 } }\nlet _bad = inferred(1)"),
+        &check("fn inferred(flag) { if flag { 1 } else { 2 } }\nconst _bad = inferred(1)"),
         "number"
     ));
 }
 
 #[test]
 fn conditional_later_conditions_are_boolean_and_branches_are_checked() {
-    let source = "let result = if true { 1 } else if 42 { 2 } else if false { 3 } else { 4 }";
+    let source = "const result = if true { 1 } else if 42 { 2 } else if false { 3 } else { 4 }";
     let diagnostics = check(source);
     let diagnostic = diagnostics
         .iter()
         .find(|d| d.message.contains("if condition"))
         .expect("condition error");
     assert_eq!(&source[diagnostic.span.start..diagnostic.span.end], "42");
-    let diagnostics = check("let result = if true { 1 } else if false { \"bad\" } else { 2 }");
+    let diagnostics = check("const result = if true { 1 } else if false { \"bad\" } else { 2 }");
     assert!(has_error_containing(&diagnostics, "if branches"));
     assert!(!has_error_containing(&diagnostics, "match arms"));
 }
@@ -2360,7 +2450,7 @@ fn conditional_later_conditions_are_boolean_and_branches_are_checked() {
 #[test]
 fn conditional_rejects_nonboolean_conditions_at_source() {
     for condition in ["42", "\"truthy\"", "[]"] {
-        let source = format!("let _x = if {condition} {{ 1 }} else {{ 2 }}");
+        let source = format!("const _x = if {condition} {{ 1 }} else {{ 2 }}");
         let diagnostics = check(&source);
         let diagnostic = diagnostics
             .iter()
@@ -2372,14 +2462,14 @@ fn conditional_rejects_nonboolean_conditions_at_source() {
         );
     }
     assert!(has_error_containing(
-        &check("let choose(value: unknown) = { if value { 1 } else { 2 } }"),
+        &check("fn choose(value: unknown) { if value { 1 } else { 2 } }"),
         "if condition"
     ));
 }
 
 #[test]
 fn conditional_incompatible_results_point_at_else_body() {
-    let source = "let _x = if true { 1 } else { \"no\" }";
+    let source = "const _x = if true { 1 } else { \"no\" }";
     let diagnostics = check(source);
     let diagnostic = diagnostics
         .iter()
@@ -2398,11 +2488,11 @@ fn conditional_incompatible_results_point_at_else_body() {
 #[test]
 fn conditional_branches_have_independent_scopes() {
     let diagnostics = check(
-        "let _x = if true { let local = 1\nlocal } else { let local = 2\nlocal }\nlet _leak = local",
+        "const _x = if true { const local = 1\nlocal } else { const local = 2\nlocal }\nconst _leak = local",
     );
     assert_eq!(error_messages(&diagnostics).len(), 1, "{diagnostics:?}");
     assert!(has_error(&diagnostics, ErrorCode::UndefinedName));
-    let diagnostics = check("let _x = if true { let local = 1\nlocal } else { local }");
+    let diagnostics = check("const _x = if true { const local = 1\nlocal } else { local }");
     assert!(has_error(&diagnostics, ErrorCode::UndefinedName));
 }
 
@@ -2413,8 +2503,8 @@ fn unit_type_from_void_match() {
     // A match where all arms return unit should infer () not unknown
     let program = crate::parser::Parser::new(
         r#"
-let log(msg: string) = { Console.log(msg) }
-let _hello = match true {
+fn log(msg: string) { Console.log(msg) }
+const _hello = match true {
     true -> log("hi"),
     false -> log("bye"),
 }
@@ -2435,8 +2525,8 @@ fn unit_type_from_void_function_call() {
     // Calling a function that returns nothing should give ()
     let program = crate::parser::Parser::new(
         r#"
-let log(msg: string) = { Console.log(msg) }
-let _result = log("test")
+fn log(msg: string) { Console.log(msg) }
+const _result = log("test")
 "#,
     )
     .parse_program()
@@ -2460,8 +2550,8 @@ fn calling_named_function_type_returns_its_return_type() {
     let program = crate::parser::Parser::new(
         r#"
 type Todo = { text: string }
-let setTodos(value: Array<Todo>) -> () = { () }
-let handler() ={
+fn setTodos(value: Array<Todo>): () { () }
+fn handler() {
     setTodos([])
 }
 "#,
@@ -2490,8 +2580,8 @@ fn dispatch_generic_converts_to_function() {
         r#"
 import trusted { useState } from "react"
 type Todo = { text: string }
-let (todos, setTodos) = useState<Array<Todo>>([])
-let handler() ={
+const (todos, setTodos) = useState<Array<Todo>>([])
+fn handler() {
     setTodos([])
 }
 "#,
@@ -2565,8 +2655,8 @@ fn calling_dispatch_type_is_callable() {
         r#"
 import trusted { useState } from "react"
 type Todo = { text: string }
-let (todos, setTodos) = useState<Array<Todo>>([])
-let handler() ={
+const (todos, setTodos) = useState<Array<Todo>>([])
+fn handler() {
     setTodos([])
 }
 "#,
@@ -2638,8 +2728,8 @@ let handler() ={
 fn inner_function_infers_unit_return() {
     let program = crate::parser::Parser::new(
         r#"
-let outer() ={
-    let inner() = {
+fn outer() {
+    fn inner() {
         Console.log("hi")
     }
     inner()
@@ -2669,10 +2759,10 @@ fn object_destructuring_gets_field_types() {
     let program = crate::parser::Parser::new(
         r#"
 type User = { name: string, age: number }
-let user = User { name: "hi", age: 21 }
-let { name, age } = user
-let _x = name
-let _y = age
+const user = User { name: "hi", age: 21 }
+const { name, age } = user
+const _x = name
+const _y = age
 "#,
     )
     .parse_program()
@@ -2708,9 +2798,9 @@ fn object_destructure_from_trusted_import_gets_field_types() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { useQuery } from "react-query"
-let { data, isLoading } = useQuery("key")
-let _x = data
-let _y = isLoading
+const { data, isLoading } = useQuery("key")
+const _x = data
+const _y = isLoading
 "#,
     )
     .parse_program()
@@ -2782,7 +2872,7 @@ let _y = isLoading
 
 #[test]
 fn tuple_construction_infers_type() {
-    let diags = check("let _p = (1, 2)");
+    let diags = check("const _p = (1, 2)");
     assert!(
         diags.is_empty(),
         "tuple construction should not produce errors: {diags:?}"
@@ -2791,7 +2881,7 @@ fn tuple_construction_infers_type() {
 
 #[test]
 fn tuple_with_type_annotation() {
-    let diags = check("let _p: (number, number) = (1, 2)");
+    let diags = check("const _p: (number, number) = (1, 2)");
     assert!(
         diags.is_empty(),
         "tuple with type annotation should not produce errors: {diags:?}"
@@ -2800,7 +2890,7 @@ fn tuple_with_type_annotation() {
 
 #[test]
 fn tuple_type_mismatch() {
-    let diags = check(r#"let _p: (number, number) = ("a", "b")"#);
+    let diags = check(r#"const _p: (number, number) = ("a", "b")"#);
     assert!(
         has_error(&diags, ErrorCode::TypeMismatch),
         "tuple type mismatch should produce E001, got: {diags:?}"
@@ -2810,9 +2900,9 @@ fn tuple_type_mismatch() {
 #[test]
 fn tuple_destructuring_infers_types() {
     let source = r#"
-        let _pair = (10, "hello")
-        let (_x, _y) = _pair
-        let _z = _x + 1
+        const _pair = (10, "hello")
+        const (_x, _y) = _pair
+        const _z = _x + 1
     "#;
     let diags = check(source);
     assert!(
@@ -2824,7 +2914,7 @@ fn tuple_destructuring_infers_types() {
 #[test]
 fn tuple_in_function_return() {
     let source = r#"
-        export let divmod(a: number, b: number) -> (number, number) = {
+        export fn divmod(a: number, b: number): (number, number) {
             (a / b, a % b)
         }
     "#;
@@ -2837,7 +2927,7 @@ fn tuple_in_function_return() {
 
 #[test]
 fn tuple_three_elements() {
-    let diags = check(r#"let _t = (1, "two", true)"#);
+    let diags = check(r#"const _t = (1, "two", true)"#);
     assert!(
         diags.is_empty(),
         "3-element tuple should not produce errors: {diags:?}"
@@ -2848,7 +2938,7 @@ fn tuple_three_elements() {
 fn tuple_return_from_block_inline() {
     // Tuples work inline with function params
     let source = r#"
-        export let test(a: number, b: number) -> (number, number) = {
+        export fn test(a: number, b: number): (number, number) {
             (a + 1, b + 1)
         }
     "#;
@@ -2864,7 +2954,7 @@ fn tuple_return_from_block_inline() {
 #[test]
 fn tuple_pattern_too_few_elements() {
     let source = r#"
-        let _pair = (1, 2)
+        const _pair = (1, 2)
         match _pair {
             (x) -> x
         }
@@ -2879,7 +2969,7 @@ fn tuple_pattern_too_few_elements() {
 #[test]
 fn tuple_pattern_too_many_elements() {
     let source = r#"
-        let _pair = (1, 2)
+        const _pair = (1, 2)
         match _pair {
             (x, y, z) -> x
         }
@@ -2894,7 +2984,7 @@ fn tuple_pattern_too_many_elements() {
 #[test]
 fn tuple_pattern_correct_arity() {
     let source = r#"
-        let _pair = (1, 2)
+        const _pair = (1, 2)
         match _pair {
             (x, y) -> x + y
         }
@@ -2916,7 +3006,7 @@ fn tuple_pattern_correct_arity() {
 fn variant_pattern_too_few_fields() {
     let source = r#"
         type Pair = | Both(number, string) | Neither
-        let _p: Pair = Both(1, "a")
+        const _p: Pair = Both(1, "a")
         match _p {
             Both(x) -> x
             Neither -> 0
@@ -2933,7 +3023,7 @@ fn variant_pattern_too_few_fields() {
 fn variant_pattern_too_many_fields() {
     let source = r#"
         type Shape = | Circle(number) | Square(number)
-        let _s: Shape = Circle(5)
+        const _s: Shape = Circle(5)
         match _s {
             Circle(r, extra) -> r
             Square(s) -> s
@@ -2950,7 +3040,7 @@ fn variant_pattern_too_many_fields() {
 fn variant_pattern_correct_arity() {
     let source = r#"
         type Shape = | Circle(number) | Square(number)
-        let _s: Shape = Circle(5)
+        const _s: Shape = Circle(5)
         match _s {
             Circle(r) -> r
             Square(s) -> s
@@ -2973,7 +3063,7 @@ fn variant_pattern_correct_arity() {
 fn named_variant_rejects_positional_pattern() {
     let source = r#"
         type Shape = | Rectangle { width: number, height: number }
-        let _r: Shape = Rectangle(width: 1, height: 2)
+        const _r: Shape = Rectangle(width: 1, height: 2)
         match _r {
             Rectangle(w, h) -> w + h,
         }
@@ -2989,7 +3079,7 @@ fn named_variant_rejects_positional_pattern() {
 fn positional_variant_rejects_named_pattern() {
     let source = r#"
         type Shape = | Circle(number)
-        let _c: Shape = Circle(5)
+        const _c: Shape = Circle(5)
         match _c {
             Circle { value: r } -> r,
         }
@@ -3005,8 +3095,8 @@ fn positional_variant_rejects_named_pattern() {
 fn named_variant_accepts_named_pattern() {
     let source = r#"
         type Shape = | Rectangle { width: number, height: number }
-        let _r: Shape = Rectangle(width: 1, height: 2)
-        let _area = match _r {
+        const _r: Shape = Rectangle(width: 1, height: 2)
+        const _area = match _r {
             Rectangle { width, height } -> width * height,
         }
     "#;
@@ -3025,8 +3115,8 @@ fn named_variant_accepts_named_pattern() {
 fn named_variant_accepts_named_pattern_with_rename() {
     let source = r#"
         type Shape = | Rectangle { width: number, height: number }
-        let _r: Shape = Rectangle(width: 1, height: 2)
-        let _area = match _r {
+        const _r: Shape = Rectangle(width: 1, height: 2)
+        const _area = match _r {
             Rectangle { width: w, height: h } -> w * h,
         }
     "#;
@@ -3046,7 +3136,7 @@ fn named_variant_accepts_named_pattern_with_rename() {
 #[test]
 fn bool_literal_on_string_type_errors() {
     let source = r#"
-        let _s = "hello"
+        const _s = "hello"
         match _s {
             true -> "yes",
             false -> "no",
@@ -3062,7 +3152,7 @@ fn bool_literal_on_string_type_errors() {
 #[test]
 fn number_literal_on_string_type_errors() {
     let source = r#"
-        let _s = "hello"
+        const _s = "hello"
         match _s {
             42 -> "the answer",
             _ -> "something else",
@@ -3078,7 +3168,7 @@ fn number_literal_on_string_type_errors() {
 #[test]
 fn string_literal_on_bool_type_errors() {
     let source = r#"
-        let _b = true
+        const _b = true
         match _b {
             "yes" -> 1,
             _ -> 0,
@@ -3094,7 +3184,7 @@ fn string_literal_on_bool_type_errors() {
 #[test]
 fn bool_literal_on_bool_type_ok() {
     let source = r#"
-        let _b = true
+        const _b = true
         match _b {
             true -> "yes",
             false -> "no",
@@ -3114,7 +3204,7 @@ fn bool_literal_on_bool_type_ok() {
 #[test]
 fn string_literal_on_string_type_ok() {
     let source = r#"
-        let _s = "hello"
+        const _s = "hello"
         match _s {
             "hello" -> "greeting",
             _ -> "other",
@@ -3136,7 +3226,7 @@ fn string_literal_on_string_type_ok() {
 #[test]
 fn binding_on_boolean_warns() {
     let source = r#"
-        let _b = true
+        const _b = true
         match _b {
             stinkypoopy -> "yes",
         }
@@ -3152,7 +3242,7 @@ fn binding_on_boolean_warns() {
 fn binding_on_union_warns() {
     let source = r#"
         type Shape = | Circle(number) | Square(number)
-        let _s: Shape = Circle(5)
+        const _s: Shape = Circle(5)
         match _s {
             x -> 0,
         }
@@ -3167,7 +3257,7 @@ fn binding_on_union_warns() {
 #[test]
 fn wildcard_on_boolean_no_warning() {
     let source = r#"
-        let _b = true
+        const _b = true
         match _b {
             true -> "yes",
             _ -> "no",
@@ -3183,7 +3273,7 @@ fn wildcard_on_boolean_no_warning() {
 #[test]
 fn binding_on_string_no_warning() {
     let source = r#"
-        let _s = "hello"
+        const _s = "hello"
         match _s {
             greeting -> greeting,
         }
@@ -3202,7 +3292,7 @@ fn pipe_tap_no_errors() {
     // tap with a function should type-check without errors
     let diags = check(
         r#"
-let _x = [1, 2, 3] |> tap(Console.log)
+const _x = [1, 2, 3] |> tap(Console.log)
 "#,
     );
     let errors: Vec<_> = diags
@@ -3217,7 +3307,7 @@ fn pipe_tap_qualified_no_errors() {
     // Pipe.tap should also work when fully qualified
     let diags = check(
         r#"
-let _x = [1, 2, 3] |> Pipe.tap(Console.log)
+const _x = [1, 2, 3] |> Pipe.tap(Console.log)
 "#,
     );
     let errors: Vec<_> = diags
@@ -3234,7 +3324,7 @@ fn trait_basic_definition() {
     let diags = check(
         r#"
 trait Display {
-  let display(self) -> string
+  fn display(self): string
 }
 "#,
     );
@@ -3254,11 +3344,11 @@ fn trait_impl_valid() {
     let diags = check(
         r#"
 trait Display {
-  let display(self) -> string
+  fn display(self): string
 }
 type User = { name: string }
 impl Display for User {
-  let display(self) -> string = {
+  fn display(self): string {
     self.name
   }
 }
@@ -3280,11 +3370,11 @@ fn trait_impl_missing_method() {
     let diags = check(
         r#"
 trait Display {
-  let display(self) -> string
+  fn display(self): string
 }
 type User = { name: string }
 impl Display for User {
-  let toString(self) -> string = {
+  fn toString(self): string {
     "wrong"
   }
 }
@@ -3303,7 +3393,7 @@ fn trait_unknown_trait() {
         r#"
 type User = { name: string }
 impl NonExistent for User {
-  let display(self) -> string = {
+  fn display(self): string {
     self.name
   }
 }
@@ -3322,7 +3412,7 @@ impl NonExistent for User {
 fn test_block_type_checks_body() {
     let diags = check(
         r#"
-let add(a: number, b: number) -> number = { a + b }
+fn add(a: number, b: number): number { a + b }
 
 test "addition" {
     assert add(1, 2) == 3
@@ -3357,13 +3447,13 @@ test "bad assert" {
 
 #[test]
 fn and_or_require_boolean_operands() {
-    let diags = check(r#"let _x = 1 && 2"#);
+    let diags = check(r#"const _x = 1 && 2"#);
     assert!(
         has_error_containing(&diags, "expected boolean operand for `&&`"),
         "non-boolean && should error, got: {:?}",
         diags.iter().map(|d| &d.message).collect::<Vec<_>>()
     );
-    let diags = check(r#"let _x = "a" || "b""#);
+    let diags = check(r#"const _x = "a" || "b""#);
     assert!(
         has_error_containing(&diags, "expected boolean operand for `||`"),
         "non-boolean || should error, got: {:?}",
@@ -3373,7 +3463,7 @@ fn and_or_require_boolean_operands() {
 
 #[test]
 fn and_or_accept_booleans() {
-    let diags = check(r#"let _x = true && false"#);
+    let diags = check(r#"const _x = true && false"#);
     assert!(
         !has_error_containing(&diags, "expected boolean operand"),
         "boolean && should not error, got: {:?}",
@@ -3383,7 +3473,7 @@ fn and_or_accept_booleans() {
 
 #[test]
 fn not_requires_boolean_operand() {
-    let diags = check(r#"let _x = !42"#);
+    let diags = check(r#"const _x = !42"#);
     assert!(
         has_error_containing(&diags, "expected boolean operand for `!`"),
         "non-boolean ! should error, got: {:?}",
@@ -3393,7 +3483,7 @@ fn not_requires_boolean_operand() {
 
 #[test]
 fn not_accepts_boolean() {
-    let diags = check(r#"let _x = !true"#);
+    let diags = check(r#"const _x = !true"#);
     assert!(
         !has_error_containing(&diags, "expected boolean operand"),
         "boolean ! should not error, got: {:?}",
@@ -3406,14 +3496,14 @@ fn trait_default_method_not_required() {
     let diags = check(
         r#"
 trait Eq {
-  let eq(self, other: string) -> boolean
-  let neq(self, other: string) -> boolean = {
+  fn eq(self, other: string): boolean
+  fn neq(self, other: string): boolean {
     !(self |> eq(other))
   }
 }
 type User = { name: string }
 impl Eq for User {
-  let eq(self, other: string) -> boolean = {
+  fn eq(self, other: string): boolean {
     self.name == other
   }
 }
@@ -3436,7 +3526,7 @@ fn trait_for_block_without_trait_still_works() {
         r#"
 type User = { name: string }
 for User {
-  let greet(self) -> string = {
+  fn greet(self): string {
     self.name
   }
 }
@@ -3458,15 +3548,15 @@ fn trait_impl_all_required_methods() {
     let diags = check(
         r#"
 trait Printable {
-  let print(self) -> string
-  let prettyPrint(self) -> string
+  fn print(self): string
+  fn prettyPrint(self): string
 }
 type User = { name: string }
 impl Printable for User {
-  let print(self) -> string = {
+  fn print(self): string {
     self.name
   }
-  let prettyPrint(self) -> string = {
+  fn prettyPrint(self): string {
     self.name
   }
 }
@@ -3488,12 +3578,12 @@ fn trait_impl_missing_one_of_two() {
     let diags = check(
         r#"
 trait Printable {
-  let print(self) -> string
-  let prettyPrint(self) -> string
+  fn print(self): string
+  fn prettyPrint(self): string
 }
 type User = { name: string }
 impl Printable for User {
-  let print(self) -> string = {
+  fn print(self): string {
     self.name
   }
 }
@@ -3511,11 +3601,11 @@ fn trait_impl_missing_self_when_trait_requires_it() {
     let diags = check(
         r#"
 trait Display {
-  let display(self) -> string
+  fn display(self): string
 }
 type User = { name: string }
 impl Display for User {
-  let display() -> string = {
+  fn display(): string {
     "hello"
   }
 }
@@ -3534,11 +3624,11 @@ fn trait_impl_has_self_when_trait_does_not() {
     let diags = check(
         r#"
 trait Greet {
-  let greet(name: string) -> string
+  fn greet(name: string): string
 }
 type User = {}
 impl Greet for User {
-  let greet(self, name: string) -> string = {
+  fn greet(self, name: string): string {
     name
   }
 }
@@ -3619,7 +3709,7 @@ fn trait_imported_with_for_accepted() {
 import { User, Display } from "./types"
 
 impl Display for User {
-    let display(self) -> string = {
+    fn display(self): string {
         self.name
     }
 }
@@ -3673,8 +3763,8 @@ import { User, PeePeePooPoo } from "./types"
 #[test]
 fn pipe_stdlib_member_returns_correct_type() {
     let source = r#"
-let len = "hello" |> String.length
-let doubled = len + 1
+const len = "hello" |> String.length
+const doubled = len + 1
 "#;
     let diags = check(source);
     assert!(
@@ -3694,7 +3784,7 @@ fn npm_import_used_as_constructor_no_error() {
     let diags = check(
         r#"
 import trusted { QueryClient } from "@tanstack/react-query"
-let _qc = QueryClient(defaultOptions: {})
+const _qc = QueryClient(defaultOptions: {})
 "#,
     );
     assert!(
@@ -3708,7 +3798,7 @@ let _qc = QueryClient(defaultOptions: {})
 
 #[test]
 fn fetch_is_recognized_as_global() {
-    let diags = check("let result = fetch(\"https://example.com\")");
+    let diags = check("const result = fetch(\"https://example.com\")");
     assert!(
         !has_error_containing(&diags, "is not defined"),
         "fetch should be a recognized browser global, but got: {:?}",
@@ -3719,9 +3809,9 @@ fn fetch_is_recognized_as_global() {
 #[test]
 fn browser_globals_are_recognized() {
     let globals = vec![
-        "let w = window",
-        "let d = document",
-        "let j = JSON.parse(\"{}\")",
+        "const w = window",
+        "const d = document",
+        "const j = JSON.parse(\"{}\")",
     ];
     for src in globals {
         let diags = check(src);
@@ -3736,10 +3826,10 @@ fn browser_globals_are_recognized() {
 #[test]
 fn timer_globals_are_recognized() {
     let globals = vec![
-        "let a = setTimeout",
-        "let b = setInterval",
-        "let c = clearTimeout",
-        "let d = clearInterval",
+        "const a = setTimeout",
+        "const b = setInterval",
+        "const c = clearTimeout",
+        "const d = clearInterval",
     ];
     for src in globals {
         let diags = check(src);
@@ -3762,8 +3852,8 @@ fn narrowing_foreign_call_result_does_not_cascade() {
     let diags = check(
         r#"
 import trusted { getData } from "some-lib"
-let data = getData()
-let x: number = data
+const data = getData()
+const x: number = data
 "#,
     );
     assert!(
@@ -3782,8 +3872,8 @@ fn unknown_to_unknown_annotation_is_ok() {
     let diags = check(
         r#"
 import trusted { getData } from "some-lib"
-let data = getData()
-let x: unknown = data
+const data = getData()
+const x: unknown = data
 "#,
     );
     assert!(
@@ -3798,7 +3888,7 @@ let x: unknown = data
 fn promise_return_type_matches_body() {
     let diags = check(
         r#"
-export let getName() -> Promise<string> = {
+export fn getName(): Promise<string> {
     "hello"
 }
 "#,
@@ -3814,7 +3904,7 @@ export let getName() -> Promise<string> = {
 fn promise_option_return_type_matches() {
     let diags = check(
         r#"
-export let maybeGet(x: number) -> Promise<Option<string>> = {
+export fn maybeGet(x: number): Promise<Option<string>> {
     match x {
         0 -> None,
         _ -> Some("found"),
@@ -3833,7 +3923,7 @@ export let maybeGet(x: number) -> Promise<Option<string>> = {
 fn promise_return_type_mismatch_still_errors() {
     let diags = check(
         r#"
-export let bad() -> Promise<string> = {
+export fn bad(): Promise<string> {
     42
 }
 "#,
@@ -3855,8 +3945,8 @@ fn member_access_on_foreign_call_result_does_not_cascade() {
     let diags = check(
         r#"
 import trusted { getData } from "some-lib"
-let data = getData()
-let x = data.name
+const data = getData()
+const x = data.name
 "#,
     );
     assert!(
@@ -3875,8 +3965,8 @@ fn method_call_on_foreign_call_result_does_not_cascade() {
     let diags = check(
         r#"
 import trusted { getData } from "some-lib"
-let data = getData()
-let x = data.toJSON()
+const data = getData()
+const x = data.toJSON()
 "#,
     );
     assert!(
@@ -3892,7 +3982,7 @@ let x = data.toJSON()
 
 #[test]
 fn stdlib_member_access_still_works() {
-    let diags = check(r#"let x = "hello" |> String.length"#);
+    let diags = check(r#"const x = "hello" |> String.length"#);
     assert!(
         !has_error(&diags, ErrorCode::AccessOnUnknown),
         "stdlib member access should not error"
@@ -3905,8 +3995,8 @@ fn stdlib_member_access_still_works() {
 fn calling_non_function_is_error() {
     let diags = check(
         r#"
-        let n = 42
-        let x = n()
+        const n = 42
+        const x = n()
     "#,
     );
     assert!(
@@ -3921,8 +4011,8 @@ fn calling_record_is_error() {
     let diags = check(
         r#"
         type User = { name: string }
-        let u = User(name: "Alice")
-        let x = u()
+        const u = User(name: "Alice")
+        const x = u()
     "#,
     );
     assert!(
@@ -3936,8 +4026,8 @@ fn calling_record_is_error() {
 fn tagged_template_with_non_callable_is_error() {
     let diags = check(
         r#"
-        let n = 42
-        let x = n`hello`
+        const n = 42
+        const x = n`hello`
     "#,
     );
     assert!(
@@ -3951,8 +4041,8 @@ fn tagged_template_with_non_callable_is_error() {
 fn tagged_template_with_function_tag_is_ok() {
     let diags = check(
         r#"
-        let tag(strings: Array<string>, values: Array<string>) -> string = { "" }
-        let x = tag`hello ${name}`
+        fn tag(strings: Array<string>, values: Array<string>): string { "" }
+        const x = tag`hello ${name}`
     "#,
     );
     assert!(
@@ -3966,9 +4056,9 @@ fn tagged_template_with_function_tag_is_ok() {
 fn calling_function_alias_works() {
     let diags = check(
         r#"
-        let greet(name: string) -> string = { "hello " + name }
-        let f: (string) -> string = greet
-        let x = f("Alice")
+        fn greet(name: string): string { "hello " + name }
+        const f: (string) -> string = greet
+        const x = f("Alice")
     "#,
     );
     assert!(
@@ -3984,8 +4074,8 @@ fn calling_function_alias_works() {
 fn await_without_promise_return_type_errors() {
     let diags = check(
         r#"
-let getData() -> Promise<string> = { "hello" }
-let bad() -> string = { getData() |> Promise.await }
+fn getData(): Promise<string> { "hello" }
+fn bad(): string { getData() |> Promise.await }
 "#,
     );
     assert!(
@@ -3999,8 +4089,8 @@ let bad() -> string = { getData() |> Promise.await }
 fn await_with_promise_return_type_ok() {
     let diags = check(
         r#"
-let getData() -> Promise<string> = { "hello" }
-let good() -> Promise<string> = { getData() |> Promise.await }
+fn getData(): Promise<string> { "hello" }
+fn good(): Promise<string> { getData() |> Promise.await }
 "#,
     );
     assert!(
@@ -4014,8 +4104,8 @@ let good() -> Promise<string> = { getData() |> Promise.await }
 fn bare_await_without_promise_return_type_errors() {
     let diags = check(
         r#"
-let getData() -> Promise<string> = { "hello" }
-let bad() -> string = { getData() |> await }
+fn getData(): Promise<string> { "hello" }
+fn bad(): string { getData() |> await }
 "#,
     );
     assert!(
@@ -4029,8 +4119,8 @@ let bad() -> string = { getData() |> await }
 fn await_inferred_return_type_is_promise() {
     let diags = check(
         r#"
-let getData() -> Promise<string> = { "hello" }
-let inferred() ={ getData() |> Promise.await }
+fn getData(): Promise<string> { "hello" }
+fn inferred() { getData() |> Promise.await }
 "#,
     );
     assert!(
@@ -4045,7 +4135,7 @@ fn promise_return_type_unwrap() {
     // Promise<T> return type should accept T as body type
     let diags = check(
         r#"
-export let asyncOp() -> Promise<string> = { "hello" }
+export fn asyncOp(): Promise<string> { "hello" }
 "#,
     );
     assert!(
@@ -4059,10 +4149,10 @@ export let asyncOp() -> Promise<string> = { "hello" }
 fn result_match_works() {
     let diags = check(
         r#"
-let getData() -> Result<string, Error> = { Ok("hello") }
-let test() -> Result<string, Error> = {
-    let res = getData()
-    let val = match res {
+fn getData(): Result<string, Error> { Ok("hello") }
+fn test(): Result<string, Error> {
+    const res = getData()
+    const val = match res {
         Ok(data) -> data,
         Err(e) -> e.message,
     }
@@ -4089,7 +4179,7 @@ fn string_literal_union_exhaustive_match() {
         r#"
 type HttpMethod = "GET" | "POST" | "PUT" | "DELETE"
 
-let _describe(method: HttpMethod) -> string = {
+fn _describe(method: HttpMethod): string {
     match method {
         "GET" -> "fetching",
         "POST" -> "creating",
@@ -4112,7 +4202,7 @@ fn string_literal_union_missing_variant() {
         r#"
 type HttpMethod = "GET" | "POST" | "PUT" | "DELETE"
 
-let _describe(method: HttpMethod) -> string = {
+fn _describe(method: HttpMethod): string {
     match method {
         "GET" -> "fetching",
         "POST" -> "creating",
@@ -4133,7 +4223,7 @@ fn string_literal_union_with_wildcard() {
         r#"
 type Status = "ok" | "error" | "pending"
 
-let _handle(s: Status) -> number = {
+fn _handle(s: Status): number {
     match s {
         "ok" -> 1,
         _ -> 0,
@@ -4165,7 +4255,7 @@ type ButtonProps = {
     label: string,
 }
 
-let btn = ButtonProps { className: "btn", disabled: false, onClick: () -> (), label: "Click" }
+const btn = ButtonProps { className: "btn", disabled: false, onClick: () => (), label: "Click" }
 "#,
     );
     assert!(
@@ -4193,7 +4283,7 @@ type C = {
     z: boolean,
 }
 
-let c = C { x: 1, y: "hello", z: true }
+const c = C { x: 1, y: "hello", z: true }
 "#,
     );
     assert!(
@@ -4261,7 +4351,7 @@ type C = {
     z: boolean,
 }
 
-let c = C { x: 1, y: "hello", z: true }
+const c = C { x: 1, y: "hello", z: true }
 "#,
     );
     assert!(
@@ -4359,7 +4449,7 @@ fn cross_file_spread_resolved_via_imports() {
     let source = r#"
 import { Product } from "./types"
 
-let p = Product { rating: 5, title: "Widget" }
+const p = Product { rating: 5, title: "Widget" }
 "#;
     let program = Parser::new(source)
         .parse_program()
@@ -4379,11 +4469,11 @@ fn collect_allows_question_without_result_return() {
     // ? inside collect doesn't require the enclosing function to return Result
     let diags = check(
         r#"
-let validate(x: number) -> Result<number, string> = { Ok(x) }
-let f() -> Result<number, Array<string>> = {
+fn validate(x: number): Result<number, string> { Ok(x) }
+fn f(): Result<number, Array<string>> {
     collect {
-        let a = validate(1)?
-        let b = validate(2)?
+        const a = validate(1)?
+        const b = validate(2)?
         a + b
     }
 }
@@ -4401,11 +4491,15 @@ let f() -> Result<number, Array<string>> = {
 
 #[test]
 fn collect_question_on_non_result_still_errors() {
+    let nested = check("fn outer() { collect { fn inner(x: Option<number>): Option<number> { Some(x?) } inner(Some(1)) } }");
+    assert!(!has_error(&nested, ErrorCode::InvalidTryOperator), "{nested:?}");
+    let option = check("fn gather(a: Option<number>) { let n = 0 collect { n = a? n } }");
+    assert!(has_error(&option, ErrorCode::InvalidTryOperator), "{option:?}");
     let diags = check(
         r#"
-let f() -> Result<number, Array<string>> = {
+fn f(): Result<number, Array<string>> {
     collect {
-        let a = (42)?
+        const a = (42)?
         a
     }
 }
@@ -4498,10 +4592,10 @@ fn type_alias_without_ts_import_is_error() {
 fn default_params_all_defaults_omitted() {
     let diags = check(
         r#"
-let greet(name: string, greeting: string = "Hello") -> string = {
+fn greet(name: string, greeting: string = "Hello"): string {
     `${greeting}, ${name}!`
 }
-let x = greet("Ryan")
+const x = greet("Ryan")
 "#,
     );
     assert!(
@@ -4515,10 +4609,10 @@ let x = greet("Ryan")
 fn default_params_some_defaults_omitted() {
     let diags = check(
         r#"
-let make(a: string, b: string = "x", c: number = 0) -> string = {
+fn make(a: string, b: string = "x", c: number = 0): string {
     `${a}${b}`
 }
-let x = make("hello", b: "world")
+const x = make("hello", b: "world")
 "#,
     );
     assert!(
@@ -4532,10 +4626,10 @@ let x = make("hello", b: "world")
 fn default_params_all_explicit() {
     let diags = check(
         r#"
-let make(a: string, b: string = "x", c: number = 0) -> string = {
+fn make(a: string, b: string = "x", c: number = 0): string {
     `${a}${b}`
 }
-let x = make("hello", b: "world", c: 42)
+const x = make("hello", b: "world", c: 42)
 "#,
     );
     assert!(
@@ -4549,10 +4643,10 @@ let x = make("hello", b: "world", c: 42)
 fn default_params_too_few_args_error() {
     let diags = check(
         r#"
-let make(a: string, b: string = "x", c: number = 0) -> string = {
+fn make(a: string, b: string = "x", c: number = 0): string {
     `${a}${b}`
 }
-let x = make()
+const x = make()
 "#,
     );
     assert!(
@@ -4566,10 +4660,10 @@ let x = make()
 fn default_params_too_many_args_error() {
     let diags = check(
         r#"
-let make(a: string, b: string = "x") -> string = {
+fn make(a: string, b: string = "x"): string {
     `${a}${b}`
 }
-let x = make("a", "b", "c")
+const x = make("a", "b", "c")
 "#,
     );
     assert!(
@@ -4583,7 +4677,7 @@ let x = make("a", "b", "c")
 fn default_params_type_mismatch_error() {
     let diags = check(
         r#"
-let greet(name: string, count: number = "oops") -> string = {
+fn greet(name: string, count: number = "oops"): string {
     name
 }
 "#,
@@ -4599,10 +4693,10 @@ let greet(name: string, count: number = "oops") -> string = {
 fn default_params_only_required_param() {
     let diags = check(
         r#"
-let greet(name: string, greeting: string = "Hello") -> string = {
+fn greet(name: string, greeting: string = "Hello"): string {
     `${greeting}, ${name}!`
 }
-let x = greet("Ryan")
+const x = greet("Ryan")
 "#,
     );
     // Verify the error message format says "1 to 2 arguments" not just "2 arguments"
@@ -4624,7 +4718,7 @@ fn imported_optional_params_allow_omission() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { useQueryClient } from "@tanstack/react-query"
-let _client = useQueryClient()
+const _client = useQueryClient()
 "#,
     )
     .parse_program()
@@ -4662,7 +4756,7 @@ fn imported_optional_params_still_validates_max_args() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { doStuff } from "some-lib"
-let _x = doStuff("hi", 1, true)
+const _x = doStuff("hi", 1, true)
 "#,
     )
     .parse_program()
@@ -4708,7 +4802,7 @@ fn ts_union_accepts_compatible_member() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { format } from "date-fns"
-let _x = format("2024-01-01", "PPpp")
+const _x = format("2024-01-01", "PPpp")
 "#,
     )
     .parse_program()
@@ -4756,7 +4850,7 @@ fn ts_union_rejects_incompatible_type() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { doStuff } from "some-lib"
-let _x = doStuff(true)
+const _x = doStuff(true)
 "#,
     )
     .parse_program()
@@ -4798,8 +4892,8 @@ fn ts_union_compatible_with_itself() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { identity, consume } from "some-lib"
-let x = identity()
-let _y = consume(x)
+const x = identity()
+const _y = consume(x)
 "#,
     )
     .parse_program()
@@ -4862,7 +4956,7 @@ fn foreign_rejects_primitive_string() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { takesClient } from "some-lib"
-let _x = takesClient("hello")
+const _x = takesClient("hello")
 "#,
     )
     .parse_program()
@@ -4900,8 +4994,8 @@ fn foreign_accepts_same_foreign() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { getClient, takesClient } from "some-lib"
-let client = getClient()
-let _x = takesClient(client)
+const client = getClient()
+const _x = takesClient(client)
 "#,
     )
     .parse_program()
@@ -4943,8 +5037,8 @@ let _x = takesClient(client)
 fn object_literal_keys_not_resolved_as_variables() {
     let diags = check(
         r#"
-let _test() ={
-    let config = { staleTime: 60000, retry: 1 }
+fn _test() {
+    const config = { staleTime: 60000, retry: 1 }
     config
 }
 "#,
@@ -4961,8 +5055,8 @@ fn object_literal_shorthand_still_resolves_variable() {
     // Shorthand `{ name }` should still require `name` to be defined
     let diags = check(
         r#"
-let _test() ={
-    let obj = { undefinedVar }
+fn _test() {
+    const obj = { undefinedVar }
     obj
 }
 "#,
@@ -4979,8 +5073,8 @@ let _test() ={
 fn lambda_object_destructure_binds_variables() {
     let diags = check(
         r#"
-let _test() ={
-    let f({ x, y }) = x + y
+fn _test() {
+    fn f({ x, y }) { x + y }
     f({ x: 1, y: 2 })
 }
 "#,
@@ -4995,14 +5089,14 @@ let _test() ={
 #[test]
 fn unresolved_destructuring_does_not_infer_error_by_name() {
     for arg in ["{ error }", "(error, other)"] {
-        let diagnostics = check(&format!("let _read = ({arg}) -> error.message"));
+        let diagnostics = check(&format!("const _read = ({arg}) => error.message"));
         assert!(
             has_error(&diagnostics, ErrorCode::AccessOnUnknown),
             "{diagnostics:?}"
         );
     }
     let typed = check(
-        "type Failure = { error: Error }\nlet _read({ error }: Failure) -> string = { error.message }",
+        "type Failure = { error: Error }\nfn _read({ error }: Failure): string { error.message }",
     );
     assert!(error_messages(&typed).is_empty(), "{typed:?}");
 }
@@ -5013,8 +5107,8 @@ fn unresolved_destructuring_does_not_infer_error_by_name() {
 fn partial_application_no_error() {
     let diags = check(
         r#"
-let add(a: number, b: number) -> number = { a + b }
-let _addTen = add(10, _)
+fn add(a: number, b: number): number { a + b }
+const _addTen = add(10, _)
 "#,
     );
     assert!(
@@ -5030,9 +5124,9 @@ fn partial_application_returns_function_type() {
     // so calling it with a number should be fine
     let diags = check(
         r#"
-let add(a: number, b: number) -> number = { a + b }
-let addTen = add(10, _)
-let _result = addTen(5)
+fn add(a: number, b: number): number { a + b }
+const addTen = add(10, _)
+const _result = addTen(5)
 "#,
     );
     assert!(
@@ -5046,8 +5140,8 @@ let _result = addTen(5)
 fn partial_application_wrong_type_errors() {
     let diags = check(
         r#"
-let add(a: number, b: number) -> number = { a + b }
-let _addTen = add("hello", _)
+fn add(a: number, b: number): number { a + b }
+const _addTen = add("hello", _)
 "#,
     );
     assert!(has_error_containing(
@@ -5060,8 +5154,8 @@ let _addTen = add("hello", _)
 fn pipe_with_placeholder_no_error() {
     let diags = check(
         r#"
-let add(a: number, b: number) -> number = { a + b }
-let _result = 5 |> add(3, _)
+fn add(a: number, b: number): number { a + b }
+const _result = 5 |> add(3, _)
 "#,
     );
     assert!(
@@ -5075,8 +5169,8 @@ let _result = 5 |> add(3, _)
 fn pipe_with_placeholder_wrong_type() {
     let diags = check(
         r#"
-let add(a: number, b: number) -> number = { a + b }
-let _result = "hello" |> add(3, _)
+fn add(a: number, b: number): number { a + b }
+const _result = "hello" |> add(3, _)
 "#,
     );
     assert!(has_error_containing(
@@ -5093,8 +5187,8 @@ fn multiple_placeholders_build_multi_arg_function() {
     let (diags, types, _, _) = Checker::new().check_with_types(
         &crate::parser::Parser::new(
             r#"
-let add3(a: number, b: number, c: number) -> number = { a + b + c }
-let _f = add3(_, 5, _)
+fn add3(a: number, b: number, c: number): number { a + b + c }
+const _f = add3(_, 5, _)
 "#,
         )
         .parse_program()
@@ -5122,8 +5216,8 @@ fn four_arg_partial_with_three_placeholders() {
     let (diags, types, _, _) = Checker::new().check_with_types(
         &crate::parser::Parser::new(
             r#"
-let add4(a: number, b: number, c: number, d: number) -> number = { a + b + c + d }
-let _g = add4(_, _, 10, _)
+fn add4(a: number, b: number, c: number, d: number): number { a + b + c + d }
+const _g = add4(_, _, 10, _)
 "#,
         )
         .parse_program()
@@ -5149,8 +5243,8 @@ fn partial_application_first_arg() {
     // `concat(_, "!")` should work — placeholder in first position
     let diags = check(
         r#"
-let concat(a: string, b: string) -> string = { a }
-let _addBang = concat(_, "!")
+fn concat(a: string, b: string): string { a }
+const _addBang = concat(_, "!")
 "#,
     );
     assert!(
@@ -5169,11 +5263,11 @@ fn variant_constructor_as_function_no_error() {
 type SaveError = | Validation { errors: Array<string> }
     | Api { message: string }
 
-let apply(f: (Array<string>) -> SaveError) -> SaveError = {
+fn apply(f: (Array<string>) -> SaveError): SaveError {
     f(["error"])
 }
 
-let _result = apply(Validation)
+const _result = apply(Validation)
 "#,
     );
     assert!(diags.is_empty(), "expected no errors, got: {diags:?}");
@@ -5187,7 +5281,7 @@ type Filter = | All
     | Active
     | Completed
 
-let _f: Filter = All
+const _f: Filter = All
 "#,
     );
     assert!(diags.is_empty(), "expected no errors, got: {diags:?}");
@@ -5200,11 +5294,11 @@ fn variant_constructor_type_mismatch() {
 type MyError = | Validation { errors: Array<string> }
     | Api { message: string }
 
-let apply(f: (number) -> MyError) -> MyError = {
+fn apply(f: (number) -> MyError): MyError {
     f(42)
 }
 
-let _result = apply(Validation)
+const _result = apply(Validation)
 "#,
     );
     assert!(has_error(&diags, ErrorCode::TypeMismatch));
@@ -5220,9 +5314,9 @@ type Shape = | Circle(number)
     | Rect(number, number)
     | Point
 
-let _c = Circle(5)
-let _r = Rect(10, 20)
-let _p = Point
+const _c = Circle(5)
+const _r = Rect(10, 20)
+const _p = Point
 "#,
     );
     assert!(diags.is_empty(), "expected no errors, got: {diags:?}");
@@ -5234,7 +5328,7 @@ fn positional_variant_type_mismatch() {
         r#"
 type Shape = | Circle(number)
 
-let _c = Circle("hello")
+const _c = Circle("hello")
 "#,
     );
     assert!(has_error(&diags, ErrorCode::TypeMismatch));
@@ -5246,7 +5340,7 @@ fn positional_variant_wrong_arg_count() {
         r#"
 type Shape = | Rect(number, number)
 
-let _r = Rect(10)
+const _r = Rect(10)
 "#,
     );
     assert!(has_error(&diags, ErrorCode::DuplicateDefinition));
@@ -5259,14 +5353,14 @@ fn positional_variant_pattern_matching() {
 type Shape = | Circle(number)
     | Point
 
-let describe(s: Shape) -> string = {
+fn describe(s: Shape): string {
     match s {
         Circle(r) -> `r=${r}`,
         Point -> "point",
     }
 }
 
-let _d = describe(Circle(5))
+const _d = describe(Circle(5))
 "#,
     );
     assert!(diags.is_empty(), "expected no errors, got: {diags:?}");
@@ -5278,9 +5372,9 @@ let _d = describe(Circle(5))
 fn generic_function_no_error() {
     let diags = check(
         r#"
-let identity<T>(x: T) -> T = { x }
-let _n = identity(42)
-let _s = identity("hello")
+fn identity<T>(x: T): T { x }
+const _n = identity(42)
+const _s = identity("hello")
 "#,
     );
     assert!(
@@ -5294,8 +5388,8 @@ let _s = identity("hello")
 fn generic_function_pair() {
     let diags = check(
         r#"
-let pair<A, B>(a: A, b: B) -> (A, B) = { (a, b) }
-let _p = pair(1, "hello")
+fn pair<A, B>(a: A, b: B): (A, B) { (a, b) }
+const _p = pair(1, "hello")
 "#,
     );
     assert!(
@@ -5309,9 +5403,9 @@ let _p = pair(1, "hello")
 fn generic_function_with_callback() {
     let diags = check(
         r#"
-let apply<T, U>(x: T, f: (T) -> U) -> U = { f(x) }
-let double(n: number) -> number = { n * 2 }
-let _r = apply(5, double)
+fn apply<T, U>(x: T, f: (T) -> U): U { f(x) }
+fn double(n: number): number { n * 2 }
+const _r = apply(5, double)
 "#,
     );
     assert!(
@@ -5326,17 +5420,17 @@ fn generic_callbacks_infer_collection_and_prior_callback_results() {
     let program = crate::parser::Parser::new(
         r#"
 type User = { name: string }
-let apply<T, U>(value: T, callback: (T) -> U) -> U = { callback(value) }
-let compose<T, U, V>(value: T, first: (T) -> U, second: (U) -> V) -> V = {
+fn apply<T, U>(value: T, callback: (T) -> U): U { callback(value) }
+fn compose<T, U, V>(value: T, first: (T) -> U, second: (U) -> V): V {
     second(first(value))
 }
-let users = [User { name: "Ada" }]
-let _direct = apply(users, (items) -> Array.map(items, (user) -> user.name))
-let _reordered = apply(callback: (user) -> user.name, value: User { name: "Ada" })
-let _chain = compose(users, (items) -> Array.map(items, (user) -> user.name), (names) -> Array.map(names, (name) -> name |> String.length))
-let _piped = users |> apply((items) -> Array.map(items, (user) -> user.name))
-let _nested = apply(apply(User { name: "Ada" }, (user) -> user), (user) -> user.name)
-let _independent = apply(42, (value) -> value + 1)
+const users = [User { name: "Ada" }]
+const _direct = apply(users, (items) => Array.map(items, (user) => user.name))
+const _reordered = apply(callback: (user) => user.name, value: User { name: "Ada" })
+const _chain = compose(users, (items) => Array.map(items, (user) => user.name), (names) => Array.map(names, (name) => name |> String.length))
+const _piped = users |> apply((items) => Array.map(items, (user) => user.name))
+const _nested = apply(apply(User { name: "Ada" }, (user) => user), (user) => user.name)
+const _independent = apply(42, (value) => value + 1)
 "#,
     )
     .parse_program()
@@ -5370,17 +5464,17 @@ let _independent = apply(42, (value) -> value + 1)
 #[test]
 fn generic_callback_context_rejects_incompatible_annotations_and_results() {
     for source in [
-        r#"let apply<T, U>(value: T, callback: (T) -> U) -> U = { callback(value) }
-let _bad = apply("text", (value: number) -> value + 1)"#,
-        r#"let apply<T>(value: T, callback: (T) -> number) -> number = { callback(value) }
-let _bad = apply("text", (value) -> value)"#,
+        r#"fn apply<T, U>(value: T, callback: (T) -> U): U { callback(value) }
+const _bad = apply("text", (value: number) => value + 1)"#,
+        r#"fn apply<T>(value: T, callback: (T) -> number): number { callback(value) }
+const _bad = apply("text", (value) => value)"#,
         r#"type User = { name: string }
-let apply<T, U>(value: T, callback: (T) -> U) -> U = { callback(value) }
-let _bad: number = apply(User { name: "Ada" }, (user) -> user.name)"#,
-        r#"let compose<T, U, V>(value: T, first: (T) -> U, second: (U) -> V) -> V = {
+fn apply<T, U>(value: T, callback: (T) -> U): U { callback(value) }
+const _bad: number = apply(User { name: "Ada" }, (user) => user.name)"#,
+        r#"fn compose<T, U, V>(value: T, first: (T) -> U, second: (U) -> V): V {
     second(first(value))
 }
-let _bad = compose(1, (value) -> "text", (value: number) -> value + 1)"#,
+const _bad = compose(1, (value) => "text", (value: number) => value + 1)"#,
     ] {
         let diags = check(source);
         assert!(has_error(&diags, ErrorCode::TypeMismatch), "{diags:?}");
@@ -5403,7 +5497,7 @@ fn uppercase_suggestions_preserve_unicode_boundaries() {
     for (source, suggestion) in [
         ("type λ = Red | Green", "Λ"),
         ("type Tree = | Leaf | λBranch(Tree)", "Λ"),
-        ("let f(λ: { x: number }) -> number = { λ.x }", "TΛ"),
+        ("fn f(λ: { x: number }): number { λ.x }", "TΛ"),
     ] {
         let diagnostics = check(source);
         assert!(
@@ -5539,7 +5633,7 @@ type Entry = {
 }
 
 for Entry {
-    export let fromRow() -> Entry = {
+    export fn fromRow(): Entry {
         Entry(id: 0, accents: [])
     }
 }
@@ -5563,10 +5657,10 @@ fn for_block_same_fn_name_same_type_still_errors() {
         r#"
 type Todo = { text: string }
 for Todo {
-    let format(self) -> string = { self.text }
+    fn format(self): string { self.text }
 }
 for Todo {
-    let format(self) -> string = { self.text }
+    fn format(self): string { self.text }
 }
 "#,
     );
@@ -5595,7 +5689,7 @@ type Accent = {
 }
 
 for AccentRow {
-    export let toModel(self) -> Accent = {
+    export fn toModel(self): Accent {
         Accent(
             id: self.id,
             accent: self.accent,
@@ -5659,9 +5753,9 @@ fn member_access_on_imported_type_valid_fields_ok() {
         r#"
 import trusted { UserRow } from "db"
 
-let row = UserRow(id: 1, name: "test")
-let _id = row.id
-let _name = row.name
+const row = UserRow(id: 1, name: "test")
+const _id = row.id
+const _name = row.name
 "#,
     )
     .parse_program()
@@ -5711,11 +5805,11 @@ fn foreign_type_member_access_resolves_via_record_definition() {
 import trusted { useState } from "react"
 import trusted { Transition } from "api"
 
-let test(id: string) -> () = { () }
+fn test(id: string): () { () }
 
-let App() -> JSX.Element = {
-    let (transitions, _setTransitions) = useState<Array<Transition>>(Some([]))
-    let _r = transitions |> map((t) -> test(t.id))
+fn App(): JSX.Element {
+    const (transitions, _setTransitions) = useState<Array<Transition>>(Some([]))
+    const _r = transitions |> map((t) => test(t.id))
 
     <div />
 }
@@ -5792,7 +5886,7 @@ fn member_access_on_unresolved_named_type_errors() {
 type Wrapper = { inner: number }
 
 for Wrapper {
-    let test(self) -> number = {
+    fn test(self): number {
         self.nonexistent
     }
 }
@@ -5822,7 +5916,7 @@ import { AccentRow } from "../services/supabase/row-dto"
 type Accent = { id: number, entryId: number }
 
 for AccentRow {
-    export let toModel(self) -> Accent = {
+    export fn toModel(self): Accent {
         Accent(
             id: self.id,
             entryId: self.entryId,
@@ -5853,7 +5947,7 @@ for AccentRow {
 #[test]
 fn console_log_variadic_no_error() {
     let src = r#"
-        let main() -> () = {
+        fn main(): () {
             Console.log("label:", 42)
             Console.log("a", "b", "c")
             Console.warn("warn:", 1, 2)
@@ -5876,7 +5970,7 @@ fn console_log_variadic_no_error() {
 
 #[test]
 fn stdlib_call_wrong_arity_errors() {
-    let diags = check("let _x = Date.day()");
+    let diags = check("const _x = Date.day()");
     assert!(
         has_error_containing(&diags, "expects 1 argument"),
         "stdlib call with wrong arity should error, got: {:?}",
@@ -5890,7 +5984,7 @@ fn stdlib_call_wrong_arity_errors() {
 
 #[test]
 fn stdlib_call_too_many_args_errors() {
-    let diags = check("let _x = Date.now(42)");
+    let diags = check("const _x = Date.now(42)");
     assert!(
         has_error_containing(&diags, "expects 0 arguments"),
         "stdlib call with too many args should error, got: {:?}",
@@ -5904,7 +5998,7 @@ fn stdlib_call_too_many_args_errors() {
 
 #[test]
 fn stdlib_call_correct_arity_ok() {
-    let diags = check("let _x = Date.now()");
+    let diags = check("const _x = Date.now()");
     assert!(
         !has_error(&diags, ErrorCode::TypeMismatch),
         "stdlib call with correct arity should not error, got: {:?}",
@@ -5920,7 +6014,7 @@ fn stdlib_call_correct_arity_ok() {
 
 #[test]
 fn stdlib_option_map_rejects_non_option_direct_call() {
-    let diags = check(r#"let _x = Option.map("hello", (s) -> s)"#);
+    let diags = check(r#"const _x = Option.map("hello", (s) => s)"#);
     assert!(
         has_error(&diags, ErrorCode::TypeMismatch),
         "Option.map with string first arg should error, got: {:?}",
@@ -5934,7 +6028,7 @@ fn stdlib_option_map_rejects_non_option_direct_call() {
 
 #[test]
 fn stdlib_option_map_rejects_non_option_pipe() {
-    let diags = check(r#"let _x = "hello" |> Option.map((s) -> s)"#);
+    let diags = check(r#"const _x = "hello" |> Option.map((s) => s)"#);
     assert!(
         has_error(&diags, ErrorCode::TypeMismatch),
         "piping string into Option.map should error, got: {:?}",
@@ -5948,7 +6042,7 @@ fn stdlib_option_map_rejects_non_option_pipe() {
 
 #[test]
 fn stdlib_option_unwrap_or_rejects_non_option_pipe() {
-    let diags = check(r#"let _x = "hello" |> Option.unwrapOr("")"#);
+    let diags = check(r#"const _x = "hello" |> Option.unwrapOr("")"#);
     assert!(
         has_error(&diags, ErrorCode::TypeMismatch),
         "piping string into Option.unwrapOr should error, got: {:?}",
@@ -5962,7 +6056,7 @@ fn stdlib_option_unwrap_or_rejects_non_option_pipe() {
 
 #[test]
 fn stdlib_option_is_some_rejects_non_option() {
-    let diags = check("let _x = Option.isSome(42)");
+    let diags = check("const _x = Option.isSome(42)");
     assert!(
         has_error(&diags, ErrorCode::TypeMismatch),
         "Option.isSome with number should error, got: {:?}",
@@ -5976,7 +6070,7 @@ fn stdlib_option_is_some_rejects_non_option() {
 
 #[test]
 fn stdlib_result_map_rejects_non_result() {
-    let diags = check(r#"let _x = Result.map("hello", (s) -> s)"#);
+    let diags = check(r#"const _x = Result.map("hello", (s) => s)"#);
     assert!(
         has_error(&diags, ErrorCode::TypeMismatch),
         "Result.map with string first arg should error, got: {:?}",
@@ -5990,7 +6084,7 @@ fn stdlib_result_map_rejects_non_result() {
 
 #[test]
 fn stdlib_result_is_ok_rejects_non_result() {
-    let diags = check("let _x = Result.isOk(42)");
+    let diags = check("const _x = Result.isOk(42)");
     assert!(
         has_error(&diags, ErrorCode::TypeMismatch),
         "Result.isOk with number should error, got: {:?}",
@@ -6004,7 +6098,7 @@ fn stdlib_result_is_ok_rejects_non_result() {
 
 #[test]
 fn stdlib_array_sort_rejects_non_array() {
-    let diags = check("let _x = Array.sort(42)");
+    let diags = check("const _x = Array.sort(42)");
     assert!(
         has_error(&diags, ErrorCode::TypeMismatch),
         "Array.sort with number should error, got: {:?}",
@@ -6021,7 +6115,7 @@ fn stdlib_array_sort_rejects_non_numeric_array() {
     let diags = check(
         r#"
 type Product = { id: string }
-let _x = Array.sort([Product { id: "a" }])
+const _x = Array.sort([Product { id: "a" }])
 "#,
     );
     assert!(
@@ -6033,7 +6127,7 @@ let _x = Array.sort([Product { id: "a" }])
 
 #[test]
 fn stdlib_array_sort_accepts_number_array() {
-    let diags = check("let _x = Array.sort([3, 1, 2])");
+    let diags = check("const _x = Array.sort([3, 1, 2])");
     assert!(
         !has_error(&diags, ErrorCode::TypeMismatch),
         "Array.sort on Array<number> should pass, got: {:?}",
@@ -6046,7 +6140,7 @@ fn stdlib_array_sort_with_takes_a_comparator() {
     let diags = check(
         r#"
 type Product = { id: string, rating: number }
-let _x = [Product { id: "a", rating: 1 }] |> Array.sortWith((a, b) -> a.rating - b.rating)
+const _x = [Product { id: "a", rating: 1 }] |> Array.sortWith((a, b) => a.rating - b.rating)
 "#,
     );
     assert!(
@@ -6061,7 +6155,7 @@ let _x = [Product { id: "a", rating: 1 }] |> Array.sortWith((a, b) -> a.rating -
 // The `Array.sort` template holds no `$1`, so the comparator vanished.
 #[test]
 fn stdlib_pipe_rejects_extra_argument() {
-    let diags = check("let _x = [3, 1, 2] |> Array.sort((a, b) -> a - b)");
+    let diags = check("const _x = [3, 1, 2] |> Array.sort((a, b) => a - b)");
     assert!(
         has_error_containing(&diags, "`Array.sort` expects 1 argument, found 2"),
         "an extra argument in a pipe should error, got: {:?}",
@@ -6073,7 +6167,7 @@ fn stdlib_pipe_rejects_extra_argument() {
 // placeholder unsubstituted and emitted `xs.slice(0, $1)`.
 #[test]
 fn stdlib_pipe_rejects_missing_argument() {
-    let diags = check("let _x = [3, 1, 2] |> Array.take()");
+    let diags = check("const _x = [3, 1, 2] |> Array.take()");
     assert!(
         has_error_containing(&diags, "`Array.take` expects 2 arguments, found 1"),
         "a missing argument in a pipe should error, got: {:?}",
@@ -6083,7 +6177,7 @@ fn stdlib_pipe_rejects_missing_argument() {
 
 #[test]
 fn stdlib_pipe_rejects_extra_argument_on_bare_name() {
-    let diags = check("let _x = [3, 1, 2] |> reverse(1)");
+    let diags = check("const _x = [3, 1, 2] |> reverse(1)");
     assert!(
         has_error_containing(&diags, "expects 1 argument, found 2"),
         "an extra argument to a bare stdlib pipe should error, got: {:?}",
@@ -6093,7 +6187,7 @@ fn stdlib_pipe_rejects_extra_argument_on_bare_name() {
 
 #[test]
 fn stdlib_pipe_accepts_a_variadic_function() {
-    let diags = check(r#"let _x = "a" |> Console.log("b", "c")"#);
+    let diags = check(r#"const _x = "a" |> Console.log("b", "c")"#);
     assert!(
         !has_error(&diags, ErrorCode::TypeMismatch),
         "a variadic stdlib function takes any arity, got: {:?}",
@@ -6109,8 +6203,8 @@ fn stdlib_pipe_accepts_a_variadic_function() {
 fn stdlib_pipe_prefers_a_declared_function_over_the_stdlib() {
     let diags = check(
         r#"
-let contains(xs: Array<number>, a: number, b: number) -> boolean = { true }
-let _x = [1, 2] |> contains(1, 2)
+fn contains(xs: Array<number>, a: number, b: number): boolean { true }
+const _x = [1, 2] |> contains(1, 2)
 "#,
     );
     assert!(
@@ -6124,8 +6218,8 @@ let _x = [1, 2] |> contains(1, 2)
 fn stdlib_pipe_respects_a_block_local_binding() {
     let diags = check(
         r#"
-let f(xs: Array<number>) -> Array<number> = {
-    let reverse = 5
+fn f(xs: Array<number>): Array<number> {
+    const reverse = 5
     xs |> reverse
 }
 "#,
@@ -6139,7 +6233,7 @@ let f(xs: Array<number>) -> Array<number> = {
 
 #[test]
 fn stdlib_array_map_rejects_non_array_pipe() {
-    let diags = check("let _x = 42 |> Array.map((n) -> n)");
+    let diags = check("const _x = 42 |> Array.map((n) => n)");
     assert!(
         has_error(&diags, ErrorCode::TypeMismatch),
         "piping number into Array.map should error, got: {:?}",
@@ -6153,7 +6247,7 @@ fn stdlib_array_map_rejects_non_array_pipe() {
 
 #[test]
 fn stdlib_option_map_accepts_valid_option() {
-    let diags = check("let _x = Option.map(Some(1), (n) -> n * 2)");
+    let diags = check("const _x = Option.map(Some(1), (n) => n * 2)");
     assert!(
         !has_error(&diags, ErrorCode::TypeMismatch),
         "Option.map with Some value should not error, got: {:?}",
@@ -6167,7 +6261,7 @@ fn stdlib_option_map_accepts_valid_option() {
 
 #[test]
 fn stdlib_option_map_accepts_valid_option_pipe() {
-    let diags = check("let _x = Some(1) |> Option.map((n) -> n * 2)");
+    let diags = check("const _x = Some(1) |> Option.map((n) => n * 2)");
     assert!(
         !has_error(&diags, ErrorCode::TypeMismatch),
         "piping Some into Option.map should not error, got: {:?}",
@@ -6181,7 +6275,7 @@ fn stdlib_option_map_accepts_valid_option_pipe() {
 
 #[test]
 fn stdlib_array_map_accepts_valid_array() {
-    let diags = check("let _x = Array.map([1, 2, 3], (n) -> n * 2)");
+    let diags = check("const _x = Array.map([1, 2, 3], (n) => n * 2)");
     assert!(
         !has_error(&diags, ErrorCode::TypeMismatch),
         "Array.map with array should not error, got: {:?}",
@@ -6195,7 +6289,7 @@ fn stdlib_array_map_accepts_valid_array() {
 
 #[test]
 fn stdlib_string_split_rejects_wrong_type() {
-    let diags = check("let _x = String.split(42, \",\")");
+    let diags = check("const _x = String.split(42, \",\")");
     assert!(
         has_error(&diags, ErrorCode::TypeMismatch),
         "String.split with number should error, got: {:?}",
@@ -6219,15 +6313,15 @@ type Accent = { id: number }
 type Entry = { id: number }
 
 for AccentRow {
-    let toModel(self) -> Accent = { Accent { id: self.id } }
+    fn toModel(self): Accent { Accent { id: self.id } }
 }
 
 for EntryRow {
-    let toModel(self) -> Entry = { Entry { id: self.id } }
+    fn toModel(self): Entry { Entry { id: self.id } }
 }
 
-let row = AccentRow { id: 1 }
-let _result = row |> toModel
+const row = AccentRow { id: 1 }
+const _result = row |> toModel
 "#,
     )
     .parse_program()
@@ -6261,15 +6355,15 @@ type Accent = { id: number }
 type Entry = { id: number }
 
 for AccentRow {
-    let toModel(self) -> Accent = { Accent { id: self.id } }
+    fn toModel(self): Accent { Accent { id: self.id } }
 }
 
 for EntryRow {
-    let toModel(self) -> Entry = { Entry { id: self.id } }
+    fn toModel(self): Entry { Entry { id: self.id } }
 }
 
-let row = AccentRow { id: 1 }
-let _result = toModel(row)
+const row = AccentRow { id: 1 }
+const _result = toModel(row)
 "#,
     )
     .parse_program()
@@ -6298,7 +6392,7 @@ let _result = toModel(row)
 #[test]
 fn typeof_local_binding_is_ok() {
     let diags = check(
-        "let greet(name: string) -> string = { `Hello, ${name}!` }
+        "fn greet(name: string): string { `Hello, ${name}!` }
 typealias Greeter = typeof greet",
     );
     {
@@ -6318,7 +6412,7 @@ typealias Greeter = typeof greet",
 fn typeof_local_record_binding_is_ok() {
     let diags = check(
         "type Config = { baseUrl: string, timeout: number }
-let config = Config { baseUrl: \"https://api.com\", timeout: 5000 }
+const config = Config { baseUrl: \"https://api.com\", timeout: 5000 }
 typealias MyConfig = typeof config",
     );
     {
@@ -6349,7 +6443,7 @@ fn typeof_forward_reference_errors() {
     // until the second pass, after type registration)
     let diags = check(
         "typealias Greeter = typeof greet
-let greet(name: string) -> string = { `Hello, ${name}!` }",
+fn greet(name: string): string { `Hello, ${name}!` }",
     );
     assert!(
         has_error_containing(&diags, "undefined binding"),
@@ -6361,7 +6455,7 @@ let greet(name: string) -> string = { `Hello, ${name}!` }",
 
 #[test]
 fn bare_value_rejected_at_option_let_annotation() {
-    let diags = check("let x: Option<number> = 42");
+    let diags = check("const x: Option<number> = 42");
     assert!(
         has_error(&diags, ErrorCode::TypeMismatch),
         "bare value at Option<T> annotation must be a TypeMismatch, got: {:?}",
@@ -6376,7 +6470,7 @@ fn bare_value_rejected_at_option_let_annotation() {
 
 #[test]
 fn bare_array_rejected_at_option_array_let_annotation() {
-    let diags = check("let x: Option<Array<number>> = [1, 2, 3]");
+    let diags = check("const x: Option<Array<number>> = [1, 2, 3]");
     assert!(
         has_error(&diags, ErrorCode::TypeMismatch),
         "bare array at Option<Array<T>> annotation must be a TypeMismatch, got: {:?}",
@@ -6388,8 +6482,8 @@ fn bare_array_rejected_at_option_array_let_annotation() {
 fn bare_value_rejected_at_option_function_argument() {
     let diags = check(
         r#"
-        let foo(x: Option<number>) -> Option<number> = { x }
-        let _x = foo(42)
+        fn foo(x: Option<number>): Option<number> { x }
+        const _x = foo(42)
     "#,
     );
     assert!(
@@ -6403,9 +6497,9 @@ fn bare_value_rejected_at_option_function_argument() {
 fn option_rejected_at_non_option_function_argument() {
     let diags = check(
         r#"
-        let foo(x: number) -> number = { x }
-        let maybe: Option<number> = Some(1)
-        let _x = foo(maybe)
+        fn foo(x: number): number { x }
+        const maybe: Option<number> = Some(1)
+        const _x = foo(maybe)
     "#,
     );
     assert!(
@@ -6421,8 +6515,8 @@ fn spread_source_field_type_mismatch_errors() {
         r#"
         type SnippetId = SnippetId(number)
         type Snippet = { id: SnippetId, name: string }
-        let row = { id: 1, name: "hi" }
-        let _s = Snippet(..row)
+        const row = { id: 1, name: "hi" }
+        const _s = Snippet(..row)
     "#,
     );
     assert!(
@@ -6437,8 +6531,8 @@ fn spread_source_field_type_match_still_compiles() {
     let diags = check(
         r#"
         type User = { id: number, name: string }
-        let row = { id: 1, name: "hi" }
-        let _u = User { ..row }
+        const row = { id: 1, name: "hi" }
+        const _u = User { ..row }
     "#,
     );
     assert!(
@@ -6454,8 +6548,8 @@ fn spread_source_overwritten_field_mismatch_is_silent() {
         r#"
         type SnippetId = SnippetId(number)
         type Snippet = { id: SnippetId, name: string }
-        let row = { id: 1, name: "hi" }
-        let _s = Snippet { id: SnippetId(2), ..row }
+        const row = { id: 1, name: "hi" }
+        const _s = Snippet { id: SnippetId(2), ..row }
     "#,
     );
     assert!(
@@ -6470,8 +6564,8 @@ fn option_rejected_as_record_spread_source() {
     let diags = check(
         r#"
         type User = { id: number, name: string }
-        let maybe: Option<User> = Some(User(id: 1, name: "a"))
-        let _u = User(name: "b", ..maybe)
+        const maybe: Option<User> = Some(User(id: 1, name: "a"))
+        const _u = User(name: "b", ..maybe)
     "#,
     );
     assert!(
@@ -6486,8 +6580,8 @@ fn option_rejected_at_non_option_record_field() {
     let diags = check(
         r#"
         type Env = { db: number }
-        let maybe: Option<number> = Some(1)
-        let _e: Env = { db: maybe }
+        const maybe: Option<number> = Some(1)
+        const _e: Env = { db: maybe }
     "#,
     );
     assert!(
@@ -6499,7 +6593,7 @@ fn option_rejected_at_non_option_record_field() {
 
 #[test]
 fn some_wrapping_accepted_at_option_let_annotation() {
-    let diags = check(r#"let x: Option<string> = Some("hi")"#);
+    let diags = check(r#"const x: Option<string> = Some("hi")"#);
     assert!(
         !has_error(&diags, ErrorCode::TypeMismatch),
         "explicit Some(...) should compile, got: {:?}",
@@ -6513,7 +6607,7 @@ fn some_wrapping_accepted_at_option_let_annotation() {
 
 #[test]
 fn none_accepted_at_option_let_annotation() {
-    let diags = check("let x: Option<string> = None");
+    let diags = check("const x: Option<string> = None");
     assert!(
         !has_error(&diags, ErrorCode::TypeMismatch),
         "None should compile, got: {:?}",
@@ -6529,8 +6623,8 @@ fn none_accepted_at_option_let_annotation() {
 fn option_typed_call_result_accepted_at_option_let_annotation() {
     let diags = check(
         r#"
-        let maybe() -> Option<string> = { Some("hi") }
-        let x: Option<string> = maybe()
+        fn maybe(): Option<string> { Some("hi") }
+        const x: Option<string> = maybe()
     "#,
     );
     assert!(
@@ -6590,7 +6684,7 @@ typealias D = A & B & { z: boolean }",
 fn intersection_with_local_typeof_is_ok() {
     let diags = check(
         "type Config = { baseUrl: string }
-let config = Config { baseUrl: \"https://api.com\" }
+const config = Config { baseUrl: \"https://api.com\" }
 typealias Extended = typeof config & { timeout: number }",
     );
     {
@@ -6634,7 +6728,7 @@ type B = {
     ...A,
     y: string,
 }
-let _test(b: B) -> number = { b.x }",
+fn _test(b: B): number { b.x }",
     );
     assert!(
         diags.is_empty(),
@@ -6774,7 +6868,7 @@ fn assert_utility_type_accepted(src: &str) {
 #[test]
 fn alias_with_return_type_and_typeof_local_is_ok() {
     assert_utility_type_accepted(
-        "let createDb(id: string) -> string = { id }
+        "fn createDb(id: string): string { id }
 typealias Database = ReturnType<typeof createDb>",
     );
 }
@@ -6782,7 +6876,7 @@ typealias Database = ReturnType<typeof createDb>",
 #[test]
 fn alias_with_parameters_is_ok() {
     assert_utility_type_accepted(
-        "let createDb(id: string) -> string = { id }
+        "fn createDb(id: string): string { id }
 typealias DbArgs = Parameters<typeof createDb>",
     );
 }
@@ -6807,7 +6901,7 @@ typealias NonNullableUser = NonNullable<User>",
 #[test]
 fn bare_typeof_local_still_errors() {
     let diags = check(
-        "let createDb(id: string) -> string = { id }
+        "fn createDb(id: string): string { id }
 typealias Identity = typeof createDb",
     );
     {
@@ -6872,8 +6966,8 @@ typealias Props = string & { extra: number }
 fn bracket_access_array_with_number_ok() {
     let diags = check(
         r#"
-let items: Array<string> = ["a", "b"]
-let x = items[0]
+const items: Array<string> = ["a", "b"]
+const x = items[0]
 "#,
     );
     assert!(!has_error(&diags, ErrorCode::InvalidArrayIndex));
@@ -6883,8 +6977,8 @@ let x = items[0]
 fn bracket_access_array_with_string_errors() {
     let diags = check(
         r#"
-let items: Array<string> = ["a", "b"]
-let x = items["foo"]
+const items: Array<string> = ["a", "b"]
+const x = items["foo"]
 "#,
     );
     assert!(has_error_containing(&diags, "array index must be `number`"));
@@ -6894,8 +6988,8 @@ let x = items["foo"]
 fn bracket_access_on_string_errors() {
     let diags = check(
         r#"
-let s = "hello"
-let x = s[0]
+const s = "hello"
+const x = s[0]
 "#,
     );
     assert!(has_error_containing(
@@ -6908,8 +7002,8 @@ let x = s[0]
 fn bracket_access_on_number_errors() {
     let diags = check(
         r#"
-let n = 42
-let x = n[0]
+const n = 42
+const x = n[0]
 "#,
     );
     assert!(has_error_containing(
@@ -6923,8 +7017,8 @@ fn bracket_access_on_record_errors() {
     let diags = check(
         r#"
 type User = { name: string, age: number }
-let u = User(name: "Alice", age: 30)
-let x = u[0]
+const u = User(name: "Alice", age: 30)
+const x = u[0]
 "#,
     );
     assert!(has_error_containing(
@@ -6937,9 +7031,9 @@ let x = u[0]
 fn bracket_access_tuple_in_bounds_ok() {
     let diags = check(
         r#"
-let pair: [string, number] = ["hello", 42]
-let x = pair[0]
-let y = pair[1]
+const pair: [string, number] = ["hello", 42]
+const x = pair[0]
+const y = pair[1]
 "#,
     );
     assert!(!has_error(&diags, ErrorCode::InvalidTupleIndex));
@@ -6949,8 +7043,8 @@ let y = pair[1]
 fn bracket_access_tuple_out_of_bounds_errors() {
     let diags = check(
         r#"
-let pair: [string, number] = ["hello", 42]
-let x = pair[5]
+const pair: [string, number] = ["hello", 42]
+const x = pair[5]
 "#,
     );
     assert!(
@@ -6963,9 +7057,9 @@ let x = pair[5]
 fn bracket_access_tuple_dynamic_index_errors() {
     let diags = check(
         r#"
-let pair: [string, number] = ["hello", 42]
-let i = 0
-let x = pair[i]
+const pair: [string, number] = ["hello", 42]
+const i = 0
+const x = pair[i]
 "#,
     );
     assert!(has_error_containing(
@@ -6984,13 +7078,13 @@ type Out = { value: number }
 type In = { x: number }
 
 for In {
-    let convert(self) -> Out = {
+    fn convert(self): Out {
         Out { value: self.x }
     }
 }
 
-let input = In { x: 42 }
-let _result: Out = input |> In.convert
+const input = In { x: 42 }
+const _result: Out = input |> In.convert
 "#,
     );
     assert!(
@@ -7012,11 +7106,11 @@ fn dot_call_on_for_block_method_errors() {
 type User = { name: string }
 
 for User {
-    let greet(self) -> string = { `Hello, ${self.name}` }
+    fn greet(self): string { `Hello, ${self.name}` }
 }
 
-let u = User(name: "Ryan")
-let _g = u.greet()
+const u = User(name: "Ryan")
+const _g = u.greet()
 "#,
     );
     assert!(
@@ -7033,12 +7127,12 @@ type AccentRow = { id: number, entryId: number }
 type Accent = { id: number, entryId: number }
 
 for AccentRow {
-    let toModel(self) -> Accent = {
+    fn toModel(self): Accent {
         Accent(id: self.id, entryId: self.entryId)
     }
 }
 
-let convert(row: AccentRow) -> Accent = {
+fn convert(row: AccentRow): Accent {
     row.toModel()
 }
 "#,
@@ -7057,13 +7151,13 @@ type AccentRow = { id: number, entryId: number }
 type Accent = { id: number, entryId: number }
 
 for AccentRow {
-    let toModel(self) -> Accent = {
+    fn toModel(self): Accent {
         Accent(id: self.id, entryId: self.entryId)
     }
 }
 
-let convertAll(rows: Array<AccentRow>) -> Array<Accent> = {
-    rows |> Array.map((a) -> a.toModel())
+fn convertAll(rows: Array<AccentRow>): Array<Accent> {
+    rows |> Array.map((a) => a.toModel())
 }
 "#,
     );
@@ -7080,11 +7174,11 @@ fn pipe_call_on_for_block_method_allowed() {
 type User = { name: string }
 
 for User {
-    let greet(self) -> string = { `Hello, ${self.name}` }
+    fn greet(self): string { `Hello, ${self.name}` }
 }
 
-let u = User(name: "Ryan")
-let _g: string = u |> greet
+const u = User(name: "Ryan")
+const _g: string = u |> greet
 "#,
     );
     assert!(
@@ -7103,10 +7197,10 @@ fn dot_call_on_trait_method_via_generic_bound_errors() {
     let diags = check(
         r#"
 trait Repo {
-    let create(self, value: string) -> string
+    fn create(self, value: string): string
 }
 
-let use_repo<R: Repo>(r: R, v: string) -> string = {
+fn use_repo<R: Repo>(r: R, v: string): string {
     r.create(v)
 }
 "#,
@@ -7123,10 +7217,10 @@ fn pipe_call_on_trait_method_via_generic_bound_allowed() {
     let diags = check(
         r#"
 trait Repo {
-    let create(self, value: string) -> string
+    fn create(self, value: string): string
 }
 
-let use_repo<R: Repo>(r: R, v: string) -> string = {
+fn use_repo<R: Repo>(r: R, v: string): string {
     r |> create(v)
 }
 "#,
@@ -7146,9 +7240,9 @@ fn jsx_member_expression_no_error() {
         r#"
 import trusted { JSX } from "react"
 
-let Select(_props: { children: JSX.Element }) -> JSX.Element = { <div /> }
+fn Select(_props: { children: JSX.Element }): JSX.Element { <div /> }
 
-let App() -> JSX.Element = {
+fn App(): JSX.Element {
     <div>
         <Select.Trigger>Open</Select.Trigger>
         <Select.Value />
@@ -7170,7 +7264,7 @@ fn jsx_member_expression_marks_root_used() {
 import trusted { JSX } from "react"
 import trusted { Select } from "ui"
 
-let App() -> JSX.Element = {
+fn App(): JSX.Element {
     <Select.Trigger />
 }
 "#,
@@ -7194,8 +7288,8 @@ fn jsx_callback_param_inferred_from_probe() {
         r#"
 import trusted { NavLink } from "react-router-dom"
 
-let page() ={
-    <NavLink className={(state) -> "active"} />
+fn page() {
+    <NavLink className={(state) => "active"} />
 }
 "#,
     )
@@ -7264,9 +7358,9 @@ fn jsx_children_render_prop_params_inferred_from_probe() {
         r#"
 import trusted { Draggable } from "@hello-pangea/dnd"
 
-let page() ={
+fn page() {
     <Draggable draggableId="id" index={0}>
-        {(provided, snapshot) ->
+        {(provided, snapshot) =>
             <div />
         }
     </Draggable>
@@ -7357,9 +7451,9 @@ fn jsx_children_render_prop_named_type_shows_in_name_types() {
         r#"
 import trusted { Draggable } from "@hello-pangea/dnd"
 
-let page() ={
+fn page() {
     <Draggable draggableId="id" index={0}>
-        {(provided, snapshot) ->
+        {(provided, snapshot) =>
             <div />
         }
     </Draggable>
@@ -7410,8 +7504,8 @@ fn jsx_prop_type_mismatch_errors() {
     let diags = check(
         r#"
 type Props = { name: string, count: number }
-let Card(props: Props) -> JSX.Element = { <div /> }
-let page() -> JSX.Element = {
+fn Card(props: Props): JSX.Element { <div /> }
+fn page(): JSX.Element {
     <Card name={42} count={"hello"} />
 }
 "#,
@@ -7433,8 +7527,8 @@ fn jsx_prop_correct_types_no_error() {
     let diags = check(
         r#"
 type Props = { name: string, count: number }
-let Card(props: Props) -> JSX.Element = { <div /> }
-let page() -> JSX.Element = {
+fn Card(props: Props): JSX.Element { <div /> }
+fn page(): JSX.Element {
     <Card name={"hello"} count={42} />
 }
 "#,
@@ -7456,10 +7550,10 @@ let page() -> JSX.Element = {
 fn unknown_arg_rejected_for_concrete_param() {
     let diags = check(
         r#"
-let takesString(s: string) -> string = { s }
-let returnsUnknown() -> unknown = { "hello" }
-let x = returnsUnknown()
-let _result = takesString(x)
+fn takesString(s: string): string { s }
+fn returnsUnknown(): unknown { "hello" }
+const x = returnsUnknown()
+const _result = takesString(x)
 "#,
     );
     assert!(
@@ -7474,9 +7568,9 @@ let _result = takesString(x)
 fn calling_unknown_typed_value_is_error_not_warning() {
     let diags = check(
         r#"
-let returnsUnknown() -> unknown = { "hello" }
-let f = returnsUnknown()
-let _result = f("hello", 42)
+fn returnsUnknown(): unknown { "hello" }
+const f = returnsUnknown()
+const _result = f("hello", 42)
 "#,
     );
     let unchecked_diags: Vec<_> = diags
@@ -7500,10 +7594,10 @@ let _result = f("hello", 42)
 fn narrowing_unknown_call_result_does_not_cascade() {
     let diags = check(
         r#"
-let returnsUnknown() -> unknown = { "hello" }
-let f = returnsUnknown()
-let _result = f()
-let x: number = _result
+fn returnsUnknown(): unknown { "hello" }
+const f = returnsUnknown()
+const _result = f()
+const x: number = _result
 "#,
     );
     assert!(
@@ -7524,9 +7618,9 @@ fn dot_shorthand_as_function_argument() {
     let diags = check(
         r#"
 type Store = { sidebarOpen: boolean, name: string }
-let select(store: Store, f: (Store) -> boolean) -> boolean = { f(store) }
-let store = Store { sidebarOpen: true, name: "test" }
-let _r = select(store, .sidebarOpen)
+fn select(store: Store, f: (Store) -> boolean): boolean { f(store) }
+const store = Store { sidebarOpen: true, name: "test" }
+const _r = select(store, .sidebarOpen)
 "#,
     );
     assert!(diags.is_empty(), "expected no errors, got: {diags:?}");
@@ -7537,11 +7631,11 @@ fn dot_shorthand_predicate_as_function_argument() {
     let diags = check(
         r#"
 type User = { name: string, active: boolean }
-let find(users: Array<User>, f: (User) -> boolean) -> Array<User> = {
+fn find(users: Array<User>, f: (User) -> boolean): Array<User> {
     users |> filter(f)
 }
-let users = [User { name: "a", active: true }]
-let _r = find(users, .name == "a")
+const users = [User { name: "a", active: true }]
+const _r = find(users, .name == "a")
 "#,
     );
     assert!(diags.is_empty(), "expected no errors, got: {diags:?}");
@@ -7553,9 +7647,9 @@ fn dot_shorthand_predicate_with_captured_variable() {
         r#"
 type Column = { id: string }
 type Issue = { status_name: string }
-let columns: Array<Column> = [Column { id: "todo" }]
-let issue = Issue { status_name: "todo" }
-let _r = columns |> Array.find(.id == issue.status_name)
+const columns: Array<Column> = [Column { id: "todo" }]
+const issue = Issue { status_name: "todo" }
+const _r = columns |> Array.find(.id == issue.status_name)
 "#,
     );
     assert!(
@@ -7570,9 +7664,9 @@ fn dot_shorthand_predicate_with_function_call_rhs() {
     let diags = check(
         r#"
 type User = { name: string, active: boolean }
-let getName() -> string = { "alice" }
-let users: Array<User> = [User { name: "alice", active: true }]
-let _r = users |> Array.find(.name == getName())
+fn getName(): string { "alice" }
+const users: Array<User> = [User { name: "alice", active: true }]
+const _r = users |> Array.find(.name == getName())
 "#,
     );
     assert!(
@@ -7590,8 +7684,8 @@ fn option_fields_can_be_omitted() {
     let diags = check(
         r#"
 type Config = { name: string, nickname: Option<string> }
-let _take(c: Config) = { c }
-let _x = _take(Config(name: "Alice"))
+fn _take(c: Config) { c }
+const _x = _take(Config(name: "Alice"))
 "#,
     );
     assert!(
@@ -7606,8 +7700,8 @@ fn required_fields_cannot_be_omitted() {
     let diags = check(
         r#"
 type Config = { name: string, email: string }
-let _take(c: Config) = { c }
-let _x = _take({ name: "Alice" })
+fn _take(c: Config) { c }
+const _x = _take({ name: "Alice" })
 "#,
     );
     assert!(
@@ -7626,9 +7720,9 @@ fn different_named_types_with_same_shape_are_incompatible() {
         r#"
 type Point = { x: number, y: number }
 type Vec2 = { x: number, y: number }
-let _move(v: Vec2) -> Vec2 = { v }
-let p = Point(x: 1, y: 2)
-let _r = _move(p)
+fn _move(v: Vec2): Vec2 { v }
+const p = Point(x: 1, y: 2)
+const _r = _move(p)
 "#,
     );
     assert!(
@@ -7644,8 +7738,8 @@ fn inline_object_literal_is_not_assignable_to_named_type() {
     let diags = check(
         r#"
 type Vec2 = { x: number, y: number }
-let _move(v: Vec2) -> Vec2 = { v }
-let _r = _move({ x: 1, y: 2 })
+fn _move(v: Vec2): Vec2 { v }
+const _r = _move({ x: 1, y: 2 })
 "#,
     );
     assert!(
@@ -7660,7 +7754,7 @@ fn inline_record_annotation_in_signature_errors() {
     let diags = check(
         r#"
 type Point = { x: number, y: number }
-let _draw(p: { x: number, y: number }) -> () = { () }
+fn _draw(p: { x: number, y: number }): () { () }
 "#,
     );
     assert!(
@@ -7681,7 +7775,7 @@ fn named_type_satisfies_foreign_object_param() {
         r#"
 import trusted { insert } from "some-db"
 type Row = { code: string, content: string }
-let _r = insert(Row { code: "abc", content: "hello" })
+const _r = insert(Row { code: "abc", content: "hello" })
 "#,
     )
     .parse_program()
@@ -7734,8 +7828,8 @@ fn foreign_record_return_is_not_auto_coerced_to_named_type() {
         r#"
 import trusted { getRow } from "some-db"
 type Row = { code: string, content: string }
-let _take(r: Row) -> () = { () }
-let _r = _take(getRow())
+fn _take(r: Row): () { () }
+const _r = _take(getRow())
 "#,
     )
     .parse_program()
@@ -7785,10 +7879,10 @@ fn tsrs_function_with_unknown_return_uses_checker_return() {
         r#"
 import trusted { useCallback } from "react"
 type Item = { id: string }
-let handler = useCallback((item: Item) -> {
-    let _x = item.id
+const handler = useCallback((item: Item) => {
+    const _x = item.id
 }, [])
-let _h = handler
+const _h = handler
 "#,
     )
     .parse_program()
@@ -7829,19 +7923,19 @@ let _h = handler
 
 #[test]
 fn unknown_binding_no_warning_for_known_type() {
-    let diags = check("let x = 42");
+    let diags = check("const x = 42");
     assert!(!has_warning_containing(&diags, "has type `unknown`"));
 }
 
 #[test]
 fn unknown_binding_no_warning_for_underscore_prefix() {
-    let diags = check("let _x = undefinedThing");
+    let diags = check("const _x = undefinedThing");
     assert!(!has_warning_containing(&diags, "has type `unknown`"));
 }
 
 #[test]
 fn unknown_binding_no_duplicate_when_error_exists() {
-    let diags = check("let x = undefinedThing");
+    let diags = check("const x = undefinedThing");
     assert!(has_error_containing(&diags, "is not defined"));
     assert!(!has_warning_containing(&diags, "has type `unknown`"));
 }
@@ -7982,7 +8076,7 @@ fn named_import_found_in_dts_exports_ok() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { useState } from "react"
-let _x = useState()
+const _x = useState()
 "#,
     )
     .parse_program()
@@ -8031,8 +8125,8 @@ fn chained_method_calls_on_foreign_type_propagate_without_error() {
 import trusted { db } from "drizzle"
 import trusted { snippets } from "./schema"
 
-let example() -> () = {
-    let _result = db.insert(snippets).values(snippets).returning()
+fn example(): () {
+    const _result = db.insert(snippets).values(snippets).returning()
     ()
 }
 "#,
@@ -8089,9 +8183,9 @@ fn calling_foreign_type_returns_foreign_not_unknown() {
         r#"
 import trusted { createBuilder } from "some-lib"
 
-let test() -> () = {
-    let builder = createBuilder()
-    let _result = builder.step1().step2().finish()
+fn test(): () {
+    const builder = createBuilder()
+    const _result = builder.step1().step2().finish()
     ()
 }
 "#,
@@ -8137,8 +8231,8 @@ fn chain_probe_resolves_real_types_for_builder_pattern() {
 import trusted { db } from "drizzle"
 import trusted { snippets } from "./schema"
 
-let example() -> () = {
-    let _result = db.insert(snippets).values(snippets).returning()
+fn example(): () {
+    const _result = db.insert(snippets).values(snippets).returning()
     ()
 }
 "#,
@@ -8223,8 +8317,8 @@ fn chain_probe_deep_chain_resolves() {
         r#"
 import trusted { query } from "query-builder"
 
-let example() -> () = {
-    let _result = query.select(query).from(query).where(query).limit(query)
+fn example(): () {
+    const _result = query.select(query).from(query).where(query).limit(query)
     ()
 }
 "#,
@@ -8319,9 +8413,9 @@ fn chain_call_probe_resolves_overloaded_method_return_type() {
         r#"
 import trusted { Context } from "hono"
 
-let needsString(s: string) -> string = { s }
+fn needsString(s: string): string { s }
 
-export let handler(c: Context<unknown>) -> string = {
+export fn handler(c: Context<unknown>): string {
     match c.req.param("code") {
         None -> "missing",
         Some(v) -> needsString(v),
@@ -8373,7 +8467,7 @@ fn awaited_chain_probe_lowers_to_await_not_a_promise_property() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { Context } from "example"
-export async let handler(c: Context<unknown>) -> string = {
+export async fn handler(c: Context<unknown>): string {
     c.read() |> Promise.await
 }
 "#,
@@ -8412,7 +8506,7 @@ fn chain_call_site_takes_precedence_over_the_generic_result() {
         r#"
 import trusted { Context } from "hono"
 
-export let handler(c: Context<unknown>) -> string = {
+export fn handler(c: Context<unknown>): string {
     c.json("ok", 201).narrowOnly
 }
 "#,
@@ -8475,7 +8569,7 @@ fn handler_match_branches_infer_to_ts_union() {
         r#"
 import trusted { Context } from "hono"
 
-export let handler(c: Context<unknown>) = {
+export fn handler(c: Context<unknown>) {
     match c.req.param("code") {
         "ok" -> c.json("ok", 200),
         _ -> c.json("bad", 400),
@@ -8553,13 +8647,13 @@ typealias Maybe = Option<number>
 typealias Wrapped = Maybe
 typealias Attempt = Result<number, string>
 typealias Outcome = Attempt
-export let read(x: Count) -> number = { x }
-export let optional(x: Wrapped) -> Option<number> = {
-    let n = x?
+export fn read(x: Count): number { x }
+export fn optional(x: Wrapped): Option<number> {
+    const n = x?
     Some(n)
 }
-export let checked(x: Outcome) -> Result<number, string> = {
-    let n = x?
+export fn checked(x: Outcome): Result<number, string> {
+    const n = x?
     Ok(n)
 }
 "#,
@@ -8595,8 +8689,8 @@ type CreateItemInput = {
     content: string,
 }
 
-let createItem(db: Database, input: CreateItemInput) -> Promise<Array<string>> = {
-    let rows = db.insert(snippetsTable).values(snippetsTable).returning() |> await
+fn createItem(db: Database, input: CreateItemInput): Promise<Array<string>> {
+    const rows = db.insert(snippetsTable).values(snippetsTable).returning() |> await
     rows
 }
 "#,
@@ -8702,7 +8796,7 @@ import { API_URL } from "./config"
 #[test]
 fn option_with_too_many_type_args_errors() {
     let source = r#"
-let x: Option<string, number> = None
+const x: Option<string, number> = None
 "#;
     let diags = check(source);
     assert!(
@@ -8714,7 +8808,7 @@ let x: Option<string, number> = None
 #[test]
 fn result_with_too_many_type_args_errors() {
     let source = r#"
-let x: Result<string, number, boolean> = Ok("hi")
+const x: Result<string, number, boolean> = Ok("hi")
 "#;
     let diags = check(source);
     assert!(
@@ -8726,7 +8820,7 @@ let x: Result<string, number, boolean> = Ok("hi")
 #[test]
 fn result_with_too_few_type_args_errors() {
     let source = r#"
-let x: Result<string> = Ok("hi")
+const x: Result<string> = Ok("hi")
 "#;
     let diags = check(source);
     assert!(
@@ -8738,7 +8832,7 @@ let x: Result<string> = Ok("hi")
 #[test]
 fn promise_with_too_many_type_args_errors() {
     let source = r#"
-let foo() -> Promise<string, number> = {
+fn foo(): Promise<string, number> {
     "hi"
 }
 "#;
@@ -8752,7 +8846,7 @@ let foo() -> Promise<string, number> = {
 #[test]
 fn array_with_too_many_type_args_errors() {
     let source = r#"
-let x: Array<string, number> = []
+const x: Array<string, number> = []
 "#;
     let diags = check(source);
     assert!(
@@ -8764,7 +8858,7 @@ let x: Array<string, number> = []
 #[test]
 fn settable_with_too_many_type_args_errors() {
     let source = r#"
-let x: Settable<string, number> = Settable("hi")
+const x: Settable<string, number> = Settable("hi")
 "#;
     let diags = check(source);
     assert!(
@@ -8776,10 +8870,10 @@ let x: Settable<string, number> = Settable("hi")
 #[test]
 fn correct_type_arg_arity_no_error() {
     let source = r#"
-let a: Option<string> = None
-let b: Result<string, number> = Ok("hi")
-let c: Array<number> = []
-let foo() -> Promise<string> = { "hi" }
+const a: Option<string> = None
+const b: Result<string, number> = Ok("hi")
+const c: Array<number> = []
+fn foo(): Promise<string> { "hi" }
 "#;
     let diags = check(source);
     assert!(
@@ -8791,7 +8885,7 @@ let foo() -> Promise<string> = { "hi" }
 #[test]
 fn option_without_type_args_no_arity_error() {
     let source = r#"
-let x: Option = None
+const x: Option = None
 "#;
     let diags = check(source);
     assert!(
@@ -8813,9 +8907,9 @@ fn untrusted_import_const_gets_result_type() {
     let program = crate::parser::Parser::new(
         r#"
 import { addSeconds } from "date-fns"
-let now = Date.now()
-let expiresAt = addSeconds(now, 5)
-let _x = expiresAt
+const now = Date.now()
+const expiresAt = addSeconds(now, 5)
+const _x = expiresAt
 "#,
     )
     .parse_program()
@@ -8873,8 +8967,8 @@ fn untrusted_import_field_mismatch_shows_hint() {
 import { transform } from "some-lib"
 import trusted { insert } from "db-lib"
 
-let test() -> () = {
-    let name = transform("hello")
+fn test(): () {
+    const name = transform("hello")
     insert({ name: name })
     ()
 }
@@ -8952,9 +9046,9 @@ fn untrusted_import_without_probe_gets_result() {
     let program = crate::parser::Parser::new(
         r#"
 import { addSeconds } from "date-fns"
-let now = Date.now()
-let expiresAt = addSeconds(now, 5)
-let _x = expiresAt
+const now = Date.now()
+const expiresAt = addSeconds(now, 5)
+const _x = expiresAt
 "#,
     )
     .parse_program()
@@ -9001,8 +9095,8 @@ fn record_type_name_as_bare_value_errors() {
     let diags = check(
         r#"
 type Foo = { a: string }
-export let bad() -> number = {
-    let x = Foo
+export fn bad(): number {
+    const x = Foo
     42
 }
 "#,
@@ -9016,7 +9110,7 @@ fn union_type_name_as_bare_value_errors() {
     let diags = check(
         r#"
 type Route = | Home | Profile(string)
-export let bad() -> Route = {
+export fn bad(): Route {
     Route
 }
 "#,
@@ -9029,7 +9123,7 @@ fn qualified_variant_access_still_works() {
     let diags = check(
         r#"
 type Route = | Home | Profile(string)
-export let ok() -> Route = {
+export fn ok(): Route {
     Route.Home
 }
 "#,
@@ -9042,7 +9136,7 @@ fn bare_nullary_variant_still_works() {
     let diags = check(
         r#"
 type Route = | Home | Profile(string)
-export let ok() -> Route = {
+export fn ok(): Route {
     Home
 }
 "#,
@@ -9056,8 +9150,8 @@ export let ok() -> Route = {
 fn identity_without_annotations_infers_polymorphic_type() {
     let diags = check(
         r#"
-let id(x) = { x }
-let _n = id(42)
+fn id(x) { x }
+const _n = id(42)
 "#,
     );
     assert!(
@@ -9071,9 +9165,9 @@ let _n = id(42)
 fn identity_let_polymorphism_allows_different_types() {
     let diags = check(
         r#"
-let id(x) = { x }
-let _n = id(42)
-let _s = id("hello")
+fn id(x) { x }
+const _n = id(42)
+const _s = id("hello")
 "#,
     );
     assert!(
@@ -9087,7 +9181,7 @@ let _s = id("hello")
 fn recursive_infinite_type_is_rejected_by_occurs_check() {
     let diags = check(
         r#"
-let bad(x) = { [x, bad(x)] }
+fn bad(x) { [x, bad(x)] }
 "#,
     );
     assert!(
@@ -9115,16 +9209,16 @@ fn deep_resolve_follows_links_through_arrays() {
 fn annotated_generic_fn_matches_inferred_generic_fn() {
     let diags_annotated = check(
         r#"
-let id<T>(x: T) -> T = { x }
-let _n = id(1)
-let _s = id("x")
+fn id<T>(x: T): T { x }
+const _n = id(1)
+const _s = id("x")
 "#,
     );
     let diags_inferred = check(
         r#"
-let id(x) = { x }
-let _n = id(1)
-let _s = id("x")
+fn id(x) { x }
+const _n = id(1)
+const _s = id("x")
 "#,
     );
     assert!(!has_error(&diags_annotated, ErrorCode::TypeMismatch));
@@ -9138,8 +9232,8 @@ fn inferred_return_type_flows_to_caller() {
     // an unbound var that gets accepted permissively.
     let diags = check(
         r#"
-let id(x) = { x }
-let _n = id(42) + 1
+fn id(x) { x }
+const _n = id(42) + 1
 "#,
     );
     assert!(
@@ -9156,9 +9250,9 @@ fn polymorphic_return_rejects_concrete_mismatch() {
     // swallowed this because Var(_) compared as compatible with anything.
     let diags = check(
         r#"
-let id(x) = { x }
-let takesString(s: string) -> string = { s }
-let _x = takesString(id(42))
+fn id(x) { x }
+fn takesString(s: string): string { s }
+const _x = takesString(id(42))
 "#,
     );
     assert!(
@@ -9173,7 +9267,7 @@ fn occurs_check_fires_inside_tuple() {
     // arrays.
     let diags = check(
         r#"
-let bad(x) = { (x, bad(x)) }
+fn bad(x) { (x, bad(x)) }
 "#,
     );
     assert!(
@@ -9189,8 +9283,8 @@ fn stdlib_let_polymorphism_across_element_types() {
     // own fresh instantiation.
     let diags = check(
         r#"
-let _ns = [1, 2, 3] |> Array.map((n) -> Number.toString(n))
-let _ls = ["a", "bb", "ccc"] |> Array.map((s) -> String.length(s))
+const _ns = [1, 2, 3] |> Array.map((n) => Number.toString(n))
+const _ls = ["a", "bb", "ccc"] |> Array.map((s) => String.length(s))
 "#,
     );
     assert!(
@@ -9213,7 +9307,7 @@ mod stdlib_pipe_argument_types {
             r#"Array.take(_, "two")"#,
             r#"[1, 2, 3] |> Array.drop("two")"#,
         ] {
-            let source = format!("let _result = {expression}");
+            let source = format!("const _result = {expression}");
             let diagnostics = check(&source);
             let errors: Vec<_> = diagnostics
                 .iter()
@@ -9230,10 +9324,10 @@ mod stdlib_pipe_argument_types {
     #[test]
     fn callbacks_must_match_their_declared_return_type() {
         for expression in [
-            r#"[1, 2, 3] |> Array.filter((n) -> "yes")"#,
-            r#"Array.filter([1, 2, 3], (n) -> "yes")"#,
+            r#"[1, 2, 3] |> Array.filter((n) => "yes")"#,
+            r#"Array.filter([1, 2, 3], (n) => "yes")"#,
         ] {
-            let source = format!("let _result = {expression}");
+            let source = format!("const _result = {expression}");
             let diagnostics = check(&source);
             assert!(
                 has_error(&diagnostics, ErrorCode::TypeMismatch),
@@ -9246,12 +9340,12 @@ mod stdlib_pipe_argument_types {
     fn valid_generics_holes_and_callbacks_remain_specialized() {
         let diagnostics = check(
             r#"
-let _numbers: Array<number> = [1, 2, 3] |> Array.take(2)
-let _strings: Array<string> = ["a", "b"] |> Array.take(_, 1)
-let takeTwo = Array.take(_, 2)
-let _partial: Array<number> = takeTwo([1, 2, 3])
-let _mapped: Array<string> = [1, 2, 3] |> Array.map((n) -> Number.toString(n))
-let _filtered: Array<number> = Array.filter([1, 2, 3], (n) -> n > 1)
+const _numbers: Array<number> = [1, 2, 3] |> Array.take(2)
+const _strings: Array<string> = ["a", "b"] |> Array.take(_, 1)
+const takeTwo = Array.take(_, 2)
+const _partial: Array<number> = takeTwo([1, 2, 3])
+const _mapped: Array<string> = [1, 2, 3] |> Array.map((n) => Number.toString(n))
+const _filtered: Array<number> = Array.filter([1, 2, 3], (n) => n > 1)
 "#,
         );
         assert!(error_messages(&diagnostics).is_empty(), "{diagnostics:?}");
@@ -9263,10 +9357,10 @@ let _filtered: Array<number> = Array.filter([1, 2, 3], (n) -> n > 1)
 #[test]
 fn reference_tracker_records_every_use_of_a_user_function() {
     let source = r#"
-let greet(n: string) -> string = { n }
-let _a = greet("a")
-let _b = greet("b")
-let _c = greet("c")
+fn greet(n: string): string { n }
+const _a = greet("a")
+const _b = greet("b")
+const _c = greet("c")
 "#;
     let program = Parser::new(source)
         .parse_program()
@@ -9289,8 +9383,8 @@ let _c = greet("c")
 #[test]
 fn reference_tracker_back_resolves_use_site_to_definition() {
     let source = r#"
-let x = 42
-let _y = x
+const x = 42
+const _y = x
 "#;
     let program = Parser::new(source)
         .parse_program()
@@ -9309,7 +9403,7 @@ let _y = x
 #[test]
 fn reference_tracker_ignores_unused_definitions() {
     let source = r#"
-let unused() -> number = { 1 }
+fn unused(): number { 1 }
 "#;
     let program = Parser::new(source)
         .parse_program()
@@ -9326,8 +9420,8 @@ let unused() -> number = { 1 }
 fn tuple_destructure_on_tuple_value_succeeds() {
     let diags = check(
         r#"
-let t = (1, 2)
-let (x, y) = t
+const t = (1, 2)
+const (x, y) = t
 "#,
     );
     assert!(
@@ -9346,10 +9440,10 @@ fn trait_name_used_as_value_errors() {
     let diags = check(
         r#"
 trait SnippetRepository {
-    let create(self, input: string) -> string
+    fn create(self, input: string): string
 }
 
-let _r = SnippetRepository.create("hello")
+const _r = SnippetRepository.create("hello")
 "#,
     );
     assert!(
@@ -9368,7 +9462,7 @@ fn trait_method_untyped_param_errors() {
     let diags = check(
         r#"
 trait Repo {
-    let create(self, shit, snippet: string) -> string
+    fn create(self, shit, snippet: string): string
 }
 "#,
     );
@@ -9388,7 +9482,7 @@ fn for_block_fn_untyped_param_errors() {
 type MyRepo = {}
 
 for MyRepo {
-    let create(self, shit) -> string = {
+    fn create(self, shit): string {
         "hi"
     }
 }
@@ -9408,7 +9502,7 @@ fn trait_method_without_self_errors() {
     let diags = check(
         r#"
 trait Repo {
-    let create(input: string) -> string
+    fn create(input: string): string
 }
 "#,
     );
@@ -9425,7 +9519,7 @@ fn trait_method_self_not_first_errors() {
     let diags = check(
         r#"
 trait Repo {
-    let create(input: string, self) -> string
+    fn create(input: string, self): string
 }
 "#,
     );
@@ -9442,10 +9536,10 @@ fn pipe_into_stdlib_method_does_not_silently_unwrap_result() {
     // error — the caller is responsible for unwrapping with `?` or `match`.
     let diags = check(
         r#"
-let arr() -> Result<Array<number>, Error> = { Ok([1, 2, 3]) }
-export let main() -> string = {
-    let r = arr() |> Array.at(0)
-    let x: string = r
+fn arr(): Result<Array<number>, Error> { Ok([1, 2, 3]) }
+export fn main(): string {
+    const r = arr() |> Array.at(0)
+    const x: string = r
     x
 }
 "#,
@@ -9470,10 +9564,10 @@ fn pipe_unwrap_then_stdlib_preserves_element_type() {
     // element type correctly: Array<number> |> Array.at(0) → Option<number>.
     let diags = check(
         r#"
-let arr() -> Result<Array<number>, Error> = { Ok([1, 2, 3]) }
-export let main() -> Result<Option<number>, Error> = {
-    let a = arr()?
-    let r = a |> Array.at(0)
+fn arr(): Result<Array<number>, Error> { Ok([1, 2, 3]) }
+export fn main(): Result<Option<number>, Error> {
+    const a = arr()?
+    const r = a |> Array.at(0)
     Ok(r)
 }
 "#,
@@ -9491,11 +9585,11 @@ fn foreign_generic_promise_payload_is_fixed_by_the_argument_not_the_next_pipe() 
 
     let source = r#"import { Feed, readNext } from "./sdk"
 type Delta = { text: string }
-let message(error: Error) -> string = { error.message }
-let text(delta: Delta) -> string = { delta.text }
-export async let valid(feed: Feed<number>) -> number = { readNext(feed) |> await }
-export async let invalid(feed: Feed<Delta>) -> Result<string, string> = {
-    let delta = readNext(feed) |> await |> Result.mapErr(message)?
+fn message(error: Error): string { error.message }
+fn text(delta: Delta): string { delta.text }
+export async fn valid(feed: Feed<number>): number { readNext(feed) |> await }
+export async fn invalid(feed: Feed<Delta>): Result<string, string> {
+    const delta = readNext(feed) |> await |> Result.mapErr(message)?
     Ok(text(delta))
 }"#;
     let generic = |name: &str| TsType::Generic {
@@ -9550,12 +9644,12 @@ import trusted { Router } from "@floeorg/hono"
 type Alpha = { foo: string }
 type Beta = { bar: number }
 
-let takesAlpha(r: Router<Alpha>) -> Router<Alpha> = { r }
-let takesBeta(r: Router<Beta>) -> Router<Beta> = { r }
+fn takesAlpha(r: Router<Alpha>): Router<Alpha> { r }
+fn takesBeta(r: Router<Beta>): Router<Beta> { r }
 
-let mkAlpha() -> Router<Alpha> = { takesAlpha(mkAlpha()) }
+fn mkAlpha(): Router<Alpha> { takesAlpha(mkAlpha()) }
 
-let _bad = takesBeta(mkAlpha())
+const _bad = takesBeta(mkAlpha())
 "#,
     )
     .parse_program()
@@ -9604,7 +9698,7 @@ type Env = { greeting: string }
 // Simulate a hono-style signature whose body just returns a fresh value:
 // the point is that `handle`'s annotated Router<Env> input must accept
 // `Router<E>` produced by imported generic functions.
-let handle(_r: Router<Env>) -> Response = { Response("ok") }
+fn handle(_r: Router<Env>): Response { Response("ok") }
 "#,
     )
     .parse_program()
@@ -9642,15 +9736,15 @@ fn bare_identifier_pipe_solves_generic_from_piped_type() {
         r#"
 type Bindings = { name: string }
 
-let identity<T>(x: T) -> T = { x }
-let tap<T>(x: T) -> T = { x }
-let chain<T>(x: T, _extra: string) -> T = { x }
+fn identity<T>(x: T): T { x }
+fn tap<T>(x: T): T { x }
+fn chain<T>(x: T, _extra: string): T { x }
 
-let _bindings = Bindings { name: "x" }
-let _direct = identity<Bindings>(_bindings)
-let _piped_bare = identity<Bindings>(_bindings) |> tap
-let _piped_call = identity<Bindings>(_bindings) |> chain("extra")
-let _piped_chain = identity<Bindings>(_bindings) |> chain("a") |> chain("b")
+const _bindings = Bindings { name: "x" }
+const _direct = identity<Bindings>(_bindings)
+const _piped_bare = identity<Bindings>(_bindings) |> tap
+const _piped_call = identity<Bindings>(_bindings) |> chain("extra")
+const _piped_chain = identity<Bindings>(_bindings) |> chain("a") |> chain("b")
 "#,
     )
     .parse_program()
@@ -9695,13 +9789,13 @@ fn destructured_lambda_param_infers_body_return_type() {
     // main call path now defers arrow args and re-checks them with hints.
     let program = crate::parser::Parser::new(
         r#"
-let call(cb: ({ a: number, b: number }) -> number) -> number = {
+fn call(cb: ({ a: number, b: number }) -> number): number {
     cb({ a: 1, b: 2 })
 }
 
-let _plain = call(({ a, b }) -> a + b)
-let _alias = call(({ a: x, b: y }) -> x + y)
-let _ident = call((o) -> o.a + o.b)
+const _plain = call(({ a, b }) => a + b)
+const _alias = call(({ a: x, b: y }) => x + y)
+const _ident = call((o) => o.a + o.b)
 "#,
     )
     .parse_program()
@@ -9732,7 +9826,7 @@ fn lambda_param_inferred_through_generic_trusted_fn() {
         r#"
 import trusted { router, post } from "some-router"
 type Bindings = { db: string }
-export let app = router<Bindings>() |> post("/", (c) -> c.path)
+export const app = router<Bindings>() |> post("/", (c) => c.path)
 "#,
     )
     .parse_program()
@@ -9825,9 +9919,9 @@ fn named_handler_with_nested_type_param_matches_generic_callback() {
 import trusted { router, post, Context } from "some-router"
 type Bindings = { DB: string }
 
-let handleCreate(_c: Context<{ Bindings: Bindings }>) -> string = { "ok" }
+fn handleCreate(_c: Context<{ Bindings: Bindings }>): string { "ok" }
 
-export let app = router<Bindings>() |> post("/", handleCreate)
+export const app = router<Bindings>() |> post("/", handleCreate)
 "#,
     )
     .parse_program()
@@ -9921,9 +10015,9 @@ fn lambda_param_hint_not_clobbered_by_adjacent_trusted_calls_in_pipe_chain() {
         r#"
 import trusted { router, post, get } from "some-router"
 type Bindings = { DB: string }
-export let app = router<Bindings>()
-    |> get("/", (c) -> c.path)
-    |> post("/snippets", (c) -> c.path)
+export const app = router<Bindings>()
+    |> get("/", (c) => c.path)
+    |> post("/snippets", (c) => c.path)
 "#,
     )
     .parse_program()
@@ -10008,7 +10102,7 @@ fn lambda_param_inferred_from_trusted_imported_higher_order_fn() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { withUser } from "some-lib"
-let _name = withUser((u) -> u.name)
+const _name = withUser((u) => u.name)
 "#,
     )
     .parse_program()
@@ -10075,8 +10169,8 @@ fn dts_generic_default_fills_missing_type_arg() {
         r#"
 import trusted { Foo, pair } from "some-lib"
 
-let expectPadded(_x: Foo<boolean, number>) -> number = { 0 }
-let _usePartial = expectPadded(pair())
+fn expectPadded(_x: Foo<boolean, number>): number { 0 }
+const _usePartial = expectPadded(pair())
 "#,
     )
     .parse_program()
@@ -10144,7 +10238,7 @@ fn dts_generic_default_stops_at_first_missing_default() {
     let program = crate::parser::Parser::new(
         r#"
 import trusted { twoArgs } from "some-lib"
-let _x = twoArgs()
+const _x = twoArgs()
 "#,
     )
     .parse_program()
@@ -10203,8 +10297,8 @@ fn fn_type_alias_accepts_labelled_and_unlabelled_params() {
         r#"
 typealias Handler = (req: number) -> number
 typealias Predicate = (number) -> boolean
-let _h(f: Handler, x: number) -> number = { f(x) }
-let _p(f: Predicate, x: number) -> boolean = { f(x) }
+fn _h(f: Handler, x: number): number { f(x) }
+fn _p(f: Predicate, x: number): boolean { f(x) }
 "#,
     );
     let errors: Vec<_> = diags
@@ -10225,7 +10319,7 @@ fn fn_type_param_label_does_not_collide_with_call_site_arguments() {
     let diags = check(
         r#"
 typealias Apply = (n: number) -> number
-let _twice(f: Apply, x: number) -> number = { f(f(x)) }
+fn _twice(f: Apply, x: number): number { f(f(x)) }
 "#,
     );
     let errors: Vec<_> = diags
@@ -10246,7 +10340,7 @@ fn function_type_alias_accepts_zero_arg_closure() {
     let diags = check(
         r#"
 typealias CreatePoop = () -> string
-export let poop: CreatePoop = () -> "poop"
+export const poop: CreatePoop = () => "poop"
 "#,
     );
     assert!(
@@ -10261,7 +10355,7 @@ fn function_type_alias_accepts_one_arg_closure() {
     let diags = check(
         r#"
 typealias F = (number) -> number
-export let f: F = (x) -> x + 1
+export const f: F = (x) => x + 1
 "#,
     );
     assert!(
@@ -10276,8 +10370,8 @@ fn function_type_alias_call_site_returns_unwrapped_type() {
     let diags = check(
         r#"
 typealias F = () -> string
-let f: F = () -> "x"
-export let s: string = f()
+const f: F = () => "x"
+export const s: string = f()
 "#,
     );
     assert!(
@@ -10292,8 +10386,8 @@ fn function_type_alias_as_parameter_accepts_closure_literal() {
     let diags = check(
         r#"
 typealias F = () -> string
-let run(g: F) -> string = { g() }
-export let r: string = run(() -> "z")
+fn run(g: F): string { g() }
+export const r: string = run(() => "z")
 "#,
     );
     assert!(
@@ -10308,7 +10402,7 @@ fn nominal_newtype_still_rejects_raw_payload() {
     let diags = check(
         r#"
 type OrderId = OrderId(number)
-export let id: OrderId = 42
+export const id: OrderId = 42
 "#,
     );
     assert!(
@@ -10323,8 +10417,8 @@ export let id: OrderId = 42
 fn use_piped_into_result_guard_infers_ok_binding() {
     let diags = check(
         r#"
-let _run(r: Result<number, string>) -> number = {
-    use body <- r |> Result.guard((_) -> 0)
+fn _run(r: Result<number, string>): number {
+    use body <- r |> Result.guard((_) => 0)
     body + 1
 }
 "#,
@@ -10348,8 +10442,8 @@ fn use_piped_into_result_guard_rejects_wrong_body_type() {
     // stays unknown and no such error fires.
     let diags = check(
         r#"
-let _run(r: Result<number, string>) -> string = {
-    use body <- r |> Result.guard((_) -> "err")
+fn _run(r: Result<number, string>): string {
+    use body <- r |> Result.guard((_) => "err")
     body
 }
 "#,
@@ -10365,9 +10459,9 @@ let _run(r: Result<number, string>) -> string = {
 fn use_chained_pipe_preserves_binding_inference() {
     let diags = check(
         r#"
-let stepA(r: Result<number, string>) -> Result<number, string> = { r }
-let _run(r: Result<number, string>) -> number = {
-    use body <- r |> stepA |> Result.guard((_) -> 0)
+fn stepA(r: Result<number, string>): Result<number, string> { r }
+fn _run(r: Result<number, string>): number {
+    use body <- r |> stepA |> Result.guard((_) => 0)
     body + 1
 }
 "#,
@@ -10383,8 +10477,8 @@ let _run(r: Result<number, string>) -> number = {
 fn use_unpiped_call_still_works() {
     let diags = check(
         r#"
-let _run(r: Result<number, string>) -> number = {
-    use body <- Result.guard(r, (_) -> 0)
+fn _run(r: Result<number, string>): number {
+    use body <- Result.guard(r, (_) => 0)
     body + 1
 }
 "#,
@@ -10402,7 +10496,7 @@ let _run(r: Result<number, string>) -> number = {
 fn default_export_valid_binding() {
     let diags = check(
         r#"
-let app = 42
+const app = 42
 export default app
 "#,
     );
@@ -10423,8 +10517,8 @@ fn default_export_unknown_binding_errors() {
 fn default_export_duplicate_errors() {
     let diags = check(
         r#"
-let a = 1
-let b = 2
+const a = 1
+const b = 2
 export default a
 export default b
 "#,
@@ -10437,8 +10531,8 @@ export default b
 fn default_export_inside_block_is_error() {
     let diags = check(
         r#"
-let foo = 1
-let x = { export default foo }
+const foo = 1
+const x = { export default foo }
 "#,
     );
     assert!(has_error(&diags, ErrorCode::InvalidDefaultExport));
@@ -10467,10 +10561,10 @@ fn impl_local_trait_for_foreign_type_ok() {
     let diags = check(
         r#"
 trait Summable {
-    let sum(self) -> number
+    fn sum(self): number
 }
 impl Summable for Array<number> {
-    let sum(self) -> number = { 0 }
+    fn sum(self): number { 0 }
 }
 "#,
     );
@@ -10491,7 +10585,7 @@ fn impl_foreign_trait_for_local_type_ok() {
 import { Display } from "./types"
 type User = { name: string }
 impl Display for User {
-    let display(self) -> string = { self.name }
+    fn display(self): string { self.name }
 }
 "#;
     let program = Parser::new(source).parse_program().expect("parse");
@@ -10510,7 +10604,7 @@ fn impl_inherent_foreign_type_ok_under_weakened_rule() {
     let diags = check(
         r#"
 for Array<number> {
-    let total(self) -> number = { 0 }
+    fn total(self): number { 0 }
 }
 "#,
     );
@@ -10527,9 +10621,9 @@ for Array<number> {
 fn impl_for_tuple_is_structural_impl_error() {
     let diags = check(
         r#"
-trait Show { let show(self) -> string }
+trait Show { fn show(self): string }
 impl Show for (number, string) {
-    let show(self) -> string = { "x" }
+    fn show(self): string { "x" }
 }
 "#,
     );
@@ -10546,7 +10640,7 @@ impl Show for (number, string) {
 fn parse_on_a_type_parameter_is_an_error() {
     let diags = check(
         r#"
-export let pGen<T>(raw: unknown) -> Result<T, Error> = { parse<T>(raw) }
+export fn pGen<T>(raw: unknown): Result<T, Error> { parse<T>(raw) }
 "#,
     );
     assert!(
@@ -10560,7 +10654,7 @@ export let pGen<T>(raw: unknown) -> Result<T, Error> = { parse<T>(raw) }
 fn parse_on_a_type_parameter_in_a_pipe_is_an_error() {
     let diags = check(
         r#"
-export let pGen<T>(raw: unknown) -> Result<T, Error> = { raw |> parse<T> }
+export fn pGen<T>(raw: unknown): Result<T, Error> { raw |> parse<T> }
 "#,
     );
     assert!(
@@ -10575,7 +10669,7 @@ fn parse_on_a_concrete_type_is_not_an_error() {
     let diags = check(
         r#"
 typealias Id = string
-export let pId(raw: unknown) -> Result<Id, Error> = { parse<Id>(raw) }
+export fn pId(raw: unknown): Result<Id, Error> { parse<Id>(raw) }
 "#,
     );
     assert!(
@@ -10599,7 +10693,7 @@ mod parse_finite_targets {
         ] {
             for body in ["parse<Target>(raw)", "raw |> parse<Target>"] {
                 let diagnostics = check(&format!(
-                    "{target}\nlet decode(raw: unknown) = {{ {body} }}"
+                    "{target}\nfn decode(raw: unknown) {{ {body} }}"
                 ));
                 assert!(
                     has_error(&diagnostics, ErrorCode::UnvalidatableParseType),
@@ -10617,7 +10711,7 @@ mod parse_finite_targets {
 type Row = { id: number, label: Option<string> }
 typealias Method = OneOf<"GET", "POST">
 typealias Target = { rows: Array<Row>, pair: (Method, boolean) }
-let decode(raw: unknown) = { parse<Target>(raw) }
+fn decode(raw: unknown) { parse<Target>(raw) }
 "#,
         );
         assert!(
@@ -10639,7 +10733,7 @@ fn ambient_type_alias_resolves_as_type() {
         .types
         .insert("AlgorithmIdentifier".to_string(), Type::String);
 
-    let source = "export let f(v: AlgorithmIdentifier) -> number = { 0 }";
+    let source = "export fn f(v: AlgorithmIdentifier): number { 0 }";
     let program = Parser::new(source).parse_program().expect("parse");
     let checker = Checker::from_context(HashMap::new(), HashMap::new(), Some(ambient));
     let diags = checker.check(&program);
@@ -10674,7 +10768,7 @@ fn ambient_record_exposes_to_string() {
     ambient.types.insert("URL".to_string(), url_type);
 
     let source = r#"
-export let f(u: URL) -> string = {
+export fn f(u: URL): string {
     u.toString()
 }
 "#;
@@ -10705,7 +10799,7 @@ fn implicit_object_methods_do_not_block_assignment() {
         r#"
 import trusted { write } from "some-lib"
 type Row = { code: string }
-let _u = write(Row { code: "abc" })
+const _u = write(Row { code: "abc" })
 "#,
     )
     .parse_program()
@@ -10747,7 +10841,7 @@ fn brace_construct_simple_record() {
     let diags = check(
         r#"
 type User = { id: string, name: string }
-let u = User { id: "1", name: "Ryan" }
+const u = User { id: "1", name: "Ryan" }
 "#,
     );
     assert!(
@@ -10765,7 +10859,7 @@ fn brace_construct_missing_field_errors() {
     let diags = check(
         r#"
 type User = { id: string, name: string }
-let u = User { id: "1" }
+const u = User { id: "1" }
 "#,
     );
     assert!(
@@ -10780,7 +10874,7 @@ fn brace_construct_unknown_field_errors() {
     let diags = check(
         r#"
 type User = { id: string, name: string }
-let u = User { id: "1", name: "Ryan", extra: "no" }
+const u = User { id: "1", name: "Ryan", extra: "no" }
 "#,
     );
     assert!(has_error(&diags, ErrorCode::UnknownField));
@@ -10791,7 +10885,7 @@ fn brace_construct_wrong_field_type_errors() {
     let diags = check(
         r#"
 type User = { id: string, name: string }
-let u = User { id: 42, name: "Ryan" }
+const u = User { id: 42, name: "Ryan" }
 "#,
     );
     assert!(has_error(&diags, ErrorCode::TypeMismatch));
@@ -10799,7 +10893,7 @@ let u = User { id: 42, name: "Ryan" }
 
 #[test]
 fn brace_construct_unknown_type_errors() {
-    let diags = check(r#"let u = NoSuchType { id: "1" }"#);
+    let diags = check(r#"const u = NoSuchType { id: "1" }"#);
     assert!(
         has_error_containing(&diags, "unknown type"),
         "unknown type name should error; got: {:?}",
@@ -10812,7 +10906,7 @@ fn brace_construct_on_non_record_errors() {
     let diags = check(
         r#"
 type Color = | Red | Green | Blue
-let c = Color { x: 1 }
+const c = Color { x: 1 }
 "#,
     );
     assert!(
@@ -10827,8 +10921,8 @@ fn brace_construct_with_spread() {
     let diags = check(
         r#"
 type User = { id: string, name: string }
-let base = User { id: "1", name: "Ryan" }
-let updated = User { name: "Sky", ..base }
+const base = User { id: "1", name: "Ryan" }
+const updated = User { name: "Sky", ..base }
 "#,
     );
     assert!(
@@ -10846,9 +10940,9 @@ fn brace_construct_with_punning() {
     let diags = check(
         r#"
 type User = { id: string, name: string }
-let id = "1"
-let name = "Ryan"
-let u = User { id, name }
+const id = "1"
+const name = "Ryan"
+const u = User { id, name }
 "#,
     );
     assert!(
@@ -10976,7 +11070,7 @@ fn stdlib_type_module_marks_a_type_argument_used() {
         r#"
 import trusted { Foo } from "some-lib"
 type X = { d: URL<Foo> }
-export let g(x: X) -> number = { 1 }
+export fn g(x: X): number { 1 }
 "#,
     );
     assert!(
@@ -10995,7 +11089,7 @@ fn parse_error_stays_unwritable_until_it_has_a_shape() {
     // until glb #1469 gives it a shape.
     let diags = check(
         r#"
-export let f(e: ParseError) -> number = { 0 }
+export fn f(e: ParseError): number { 0 }
 "#,
     );
     assert!(
@@ -11023,7 +11117,7 @@ fn an_ambient_global_value_does_not_shadow_a_stdlib_type() {
         },
     ));
 
-    let source = "export let f(u: URL) -> number = { 0 }";
+    let source = "export fn f(u: URL): number { 0 }";
     let program = Parser::new(source).parse_program().expect("parse");
     let checker = Checker::from_context(HashMap::new(), HashMap::new(), Some(ambient));
     let diags = checker.check(&program);
@@ -11043,7 +11137,7 @@ fn an_imported_value_keeps_its_own_type_over_a_stdlib_type_name() {
     let program = Parser::new(
         r#"
 import trusted { URL } from "some-lib"
-export let f(u: URL) -> string = { u("x") }
+export fn f(u: URL): string { u("x") }
 "#,
     )
     .parse_program()
@@ -11082,8 +11176,8 @@ fn a_local_binding_still_reports_a_stdlib_type_name_as_a_value() {
     // give the parameter a type the user never wrote.
     let diags = check(
         r#"
-let URL(x: string) -> string = { x }
-export let f(u: URL) -> number = { 0 }
+fn URL(x: string): string { x }
+export fn f(u: URL): number { 0 }
 "#,
     );
     assert!(
@@ -11106,7 +11200,7 @@ fn an_ambient_global_does_not_replace_a_stdlib_module() {
         Type::Record(vec![("now".to_string(), Type::String)]),
     ));
 
-    let source = "export let f() -> Date = { Date.now() }";
+    let source = "export fn f(): Date { Date.now() }";
     let program = Parser::new(source).parse_program().expect("parse");
     let checker = Checker::from_context(HashMap::new(), HashMap::new(), Some(ambient));
     let diags = checker.check(&program);
@@ -11446,10 +11540,10 @@ fn record_fields_named_after_javascript_keywords() {
     let diags = check(
         r#"
 type Payload = { for: string, class: string, function: string, if: string }
-let readFor(p: Payload) -> string = { p.for }
-let readClass(p: Payload) -> string = { p.class }
-let readFunction(p: Payload) -> string = { p.function }
-let readIf(p: Payload) -> string = { p.if }
+fn readFor(p: Payload): string { p.for }
+fn readClass(p: Payload): string { p.class }
+fn readFunction(p: Payload): string { p.function }
+fn readIf(p: Payload): string { p.if }
 "#,
     );
     assert!(
@@ -11467,8 +11561,8 @@ fn brace_construction_with_a_reserved_field_name() {
     let diags = check(
         r#"
 type Form = { for: string }
-let f = Form { for: "name" }
-let target = f.for
+const f = Form { for: "name" }
+const target = f.for
 "#,
     );
     assert!(
@@ -11486,7 +11580,7 @@ fn reserved_field_keeps_its_type() {
     let diags = check(
         r#"
 type Form = { for: string }
-let f = Form { for: 1 }
+const f = Form { for: 1 }
 "#,
     );
     assert!(
@@ -11500,8 +11594,8 @@ fn unknown_reserved_field_is_reported() {
     let diags = check(
         r#"
 type Form = { name: string }
-let f = Form { name: "a" }
-let target = f.for
+const f = Form { name: "a" }
+const target = f.for
 "#,
     );
     assert!(
@@ -11562,7 +11656,7 @@ fn an_uninstalled_package_is_an_error() {
     let diags = check_npm_import(
         r#"
 import trusted { shout } from "absent-package"
-export let main() -> string = { shout("hello") }
+export fn main(): string { shout("hello") }
 "#,
         &[("absent-package", "absent-package")],
         HashMap::new(),
@@ -11590,7 +11684,7 @@ fn an_uninstalled_package_names_the_install_command() {
     let diags = check_npm_import(
         r#"
 import trusted { format } from "date-fns/format"
-export let main() -> string = { format("today") }
+export fn main(): string { format("today") }
 "#,
         &[("date-fns/format", "date-fns")],
         HashMap::new(),
@@ -11617,8 +11711,8 @@ fn an_uninstalled_package_reports_once_and_does_not_also_warn() {
     let diags = check_npm_import(
         r#"
 import trusted { shout } from "absent-package"
-export let first() -> string = { shout("a") }
-export let second() -> string = { shout("b") }
+export fn first(): string { shout("a") }
+export fn second(): string { shout("b") }
 "#,
         &[("absent-package", "absent-package")],
         HashMap::new(),
@@ -11648,7 +11742,7 @@ fn an_installed_package_without_declarations_still_warns() {
     let diags = check_npm_import(
         r#"
 import trusted { whisper } from "no-types"
-export let main() -> string = { whisper("hello") }
+export fn main(): string { whisper("hello") }
 "#,
         &[],
         HashMap::new(),
@@ -11679,7 +11773,7 @@ fn an_installed_package_with_declarations_reports_nothing() {
     let diags = check_npm_import(
         r#"
 import trusted { shout } from "has-types"
-export let main() -> string = { shout("hello") }
+export fn main(): string { shout("hello") }
 "#,
         &[],
         shout_declaration(),
@@ -11712,7 +11806,7 @@ fn a_node_builtin_without_types_node_warns_and_does_not_fail() {
     let diags = check_npm_import(
         r#"
 import trusted { randomUUID } from "node:crypto"
-export let main() -> string = { randomUUID() }
+export fn main(): string { randomUUID() }
 "#,
         &[("node:crypto", "@types/node")],
         HashMap::new(),
@@ -11750,7 +11844,7 @@ fn a_bare_node_builtin_answers_the_same_as_the_node_scheme() {
     let diags = check_npm_import(
         r#"
 import trusted { readFileSync } from "fs"
-export let main() -> string = { readFileSync("a.txt") }
+export fn main(): string { readFileSync("a.txt") }
 "#,
         &[("fs", "@types/node")],
         HashMap::new(),
@@ -11780,7 +11874,7 @@ fn a_node_builtin_still_binds_its_names_as_foreign() {
     let diags = check_npm_import(
         r#"
 import { randomUUID } from "node:crypto"
-export let main() -> Result<unknown, Error> = { randomUUID() }
+export fn main(): Result<unknown, Error> { randomUUID() }
 "#,
         &[("node:crypto", "@types/node")],
         HashMap::new(),
@@ -11802,7 +11896,7 @@ fn a_missing_package_types_its_default_import_too() {
     let diags = check_npm_import(
         r#"
 import shout from "absent-package"
-export let main() -> string = { shout("hello") }
+export fn main(): string { shout("hello") }
 "#,
         &[("absent-package", "absent-package")],
         HashMap::new(),
@@ -11834,7 +11928,7 @@ fn a_warning_alone_does_not_mark_an_expression_invalid() {
 
     let source = r#"
 import trusted { mystery } from "mystery-pkg"
-export let main() -> unknown = { mystery(1) }
+export fn main(): unknown { mystery(1) }
 "#;
     let program = Parser::new(source).parse_program().expect("parse");
     let mut dts = HashMap::new();
@@ -11873,7 +11967,7 @@ export let main() -> unknown = { mystery(1) }
 /// invalid, so codegen knows it has nothing to emit.
 #[test]
 fn an_error_still_marks_an_expression_invalid() {
-    let source = "export let main() -> number = { bogusName(1) }";
+    let source = "export fn main(): number { bogusName(1) }";
     let program = Parser::new(source).parse_program().expect("parse");
     let (diags, _types, invalid_exprs, _shadowed) = Checker::new().check_full(&program);
 
@@ -11890,18 +11984,18 @@ fn an_error_still_marks_an_expression_invalid() {
 
 #[test]
 fn pipe_projections_check_fields_and_argument_spans() {
-    let prelude = "type Profile = { name: string }\ntype User = { profile: Profile, email: string }\nlet user = User { profile: Profile { name: \"Ada\" }, email: \"a@b\" }\nlet greet(name: string, email: string) -> string = { name + email }\n";
+    let prelude = "type Profile = { name: string }\ntype User = { profile: Profile, email: string }\nconst user = User { profile: Profile { name: \"Ada\" }, email: \"a@b\" }\nfn greet(name: string, email: string): string { name + email }\n";
     for stage in [
         "_.profile.name",
         "_.profile |> _.name",
         "greet(_.profile.name, _.email)",
         "String.startsWith(_.email, _.profile.name)",
     ] {
-        let source = format!("{prelude}let _result = user |> {stage}");
+        let source = format!("{prelude}const _result = user |> {stage}");
         let errors = check(&source);
         assert!(error_messages(&errors).is_empty(), "{source}\n{errors:?}");
     }
-    let source = format!("{prelude}let _bad = user |> _.profile.missing");
+    let source = format!("{prelude}const _bad = user |> _.profile.missing");
     let diagnostics = check(&source);
     let error = diagnostics
         .iter()
@@ -11909,7 +12003,7 @@ fn pipe_projections_check_fields_and_argument_spans() {
         .unwrap();
     assert_eq!(&source[error.span.start..error.span.end], "missing");
     let source = format!(
-        "{prelude}let numberOnly(value: number) -> number = {{ value }}\nlet _bad = user |> numberOnly(_.email)"
+        "{prelude}fn numberOnly(value: number): number {{ value }}\nconst _bad = user |> numberOnly(_.email)"
     );
     let diagnostics = check(&source);
     let error = diagnostics
@@ -11923,11 +12017,11 @@ fn pipe_projections_check_fields_and_argument_spans() {
 fn pipe_projections_preserve_generic_inference() {
     let source = r#"
 type User = { name: string }
-let identity<T>(value: T) -> T = { value }
-let user = User { name: "Ada" }
-let _name = user |> identity(_.name)
-let _direct = identity(user) |> _.name
-let _number: number = identity(user) |> _.name
+fn identity<T>(value: T): T { value }
+const user = User { name: "Ada" }
+const _name = user |> identity(_.name)
+const _direct = identity(user) |> _.name
+const _number: number = identity(user) |> _.name
 "#;
     let diagnostics = check(source);
     let errors: Vec<_> = diagnostics

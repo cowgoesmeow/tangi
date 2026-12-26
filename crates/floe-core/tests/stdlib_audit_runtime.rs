@@ -90,8 +90,8 @@ function assert(value: boolean): void { if (!value) throw Error("assertion faile
 fn stdlib_filter_map_helpers_are_isolated_between_script_files() {
     strict_run_many(
         &[
-            "let first = Array.filterMap([1, 2], (n) -> Some(n * 2))",
-            "let second = Array.filterMap([3, 4], (n) -> Some(n * 3))",
+            "const first = Array.filterMap([1, 2], (n) => Some(n * 2))",
+            "const second = Array.filterMap([3, 4], (n) => Some(n * 3))",
         ],
         "equal(first, [2, 4]);",
     );
@@ -101,15 +101,15 @@ fn stdlib_filter_map_helpers_are_isolated_between_script_files() {
 fn stdlib_audit_arrays_have_total_chunks_and_sound_zip_and_from() {
     strict_run(
         r#"
-export let chunks(xs: Array<number>, n: number) -> Array<Array<number>> = { xs |> Array.chunk(n) }
-export let zip(xs: Array<number>, ys: Array<string>) -> Array<(number, string)> = { xs |> Array.zip(ys) }
-export let zipDirect(xs: Array<number>, ys: Array<string>) = { Array.zip(xs, ys) }
-export let indexed(xs: Array<number>) -> Array<number> = { xs |> Array.from((n, i) -> n + i) }
-export let build(left: () -> Array<number>, right: () -> Array<string>) = { left() |> Array.zip(right()) }
-export let literalChunks = [1, 2, 3] |> Array.chunk(2)
-export let emptyChunks = [] |> Array.chunk(2)
-export let literalZip = [1, 2] |> Array.zip(["a"])
-export let emptyZip = [] |> Array.zip([])
+export fn chunks(xs: Array<number>, n: number): Array<Array<number>> { xs |> Array.chunk(n) }
+export fn zip(xs: Array<number>, ys: Array<string>): Array<(number, string)> { xs |> Array.zip(ys) }
+export fn zipDirect(xs: Array<number>, ys: Array<string>) { Array.zip(xs, ys) }
+export fn indexed(xs: Array<number>): Array<number> { xs |> Array.from((n, i) => n + i) }
+export fn build(left: () -> Array<number>, right: () -> Array<string>) { left() |> Array.zip(right()) }
+export const literalChunks = [1, 2, 3] |> Array.chunk(2)
+export const emptyChunks = [] |> Array.chunk(2)
+export const literalZip = [1, 2] |> Array.zip(["a"])
+export const emptyZip = [] |> Array.zip([])
 "#,
         r#"
 const xs = [1, 2, 3, 4, 5];
@@ -144,19 +144,19 @@ fn stdlib_array_find_map_infers_and_short_circuits_in_expression_order() {
     strict_run(
         r#"
 typealias Mapper = (number) -> Option<string>
-export let direct(xs: Array<number>, f: (number) -> Option<string>) = { Array.findMap(xs, f) }
-export let piped(xs: Array<number>, f: (number) -> Option<string>) = { xs |> Array.findMap(f) }
-export let inferredDirect = Array.findMap([1, 2], (n) -> if n > 1 { Some("found") } else { None })
-export let inferredPipe = [1, 2] |> Array.findMap((n) -> if n > 1 { Some("found") } else { None })
-export let zero = [1, 2] |> Array.findMap((n) -> Some(n - 1))
-export let falsity = Array.findMap([1, 2], (n) -> Some(n > 2))
-export let ordered(left: () -> Array<number>, right: () -> Mapper) = {
+export fn direct(xs: Array<number>, f: (number) -> Option<string>) { Array.findMap(xs, f) }
+export fn piped(xs: Array<number>, f: (number) -> Option<string>) { xs |> Array.findMap(f) }
+export const inferredDirect = Array.findMap([1, 2], (n) => if n > 1 { Some("found") } else { None })
+export const inferredPipe = [1, 2] |> Array.findMap((n) => if n > 1 { Some("found") } else { None })
+export const zero = [1, 2] |> Array.findMap((n) => Some(n - 1))
+export const falsity = Array.findMap([1, 2], (n) => Some(n > 2))
+export fn ordered(left: () -> Array<number>, right: () -> Mapper) {
     Array.findMap(left(), right())
 }
-export let orderedPipe(left: () -> Array<number>, right: () -> Mapper) = {
+export fn orderedPipe(left: () -> Array<number>, right: () -> Mapper) {
     left() |> Array.findMap(right())
 }
-export let capture(_a: Array<number>, _f: string) = { Array.findMap(_a, (n) -> Some(_f)) }
+export fn capture(_a: Array<number>, _f: string) { Array.findMap(_a, (n) => Some(_f)) }
 "#,
         r#"
 const inferred: (string | undefined)[] = [inferredDirect, inferredPipe];
@@ -195,14 +195,14 @@ fn stdlib_filter_map_preserves_iterator_and_callback_effects() {
     strict_run(
         r#"
 typealias Mapper = (number) -> Option<number>
-export let direct(xs: Array<number>, mapper: Mapper) = { Array.filterMap(xs, mapper) }
-export let piped(xs: Array<number>, mapper: Mapper) = { xs |> Array.filterMap(mapper) }
-export let ordered(left: () -> Array<number>, right: () -> Mapper) = { Array.filterMap(left(), right()) }
-export let orderedPipe(left: () -> Array<number>, right: () -> Mapper) = { left() |> Array.filterMap(right()) }
-export let falsity = Array.filterMap([1, 2], (n) -> if n == 1 { Some(false) } else { None })
-export let emptyString = [1] |> Array.filterMap((n) -> Some(""))
-export let captured(_a: Array<number>, _f: number) = { Array.filterMap(_a, (n) -> Some(n + _f)) }
-export let partial(right: () -> Mapper) = { Array.filterMap(_, right()) }
+export fn direct(xs: Array<number>, mapper: Mapper) { Array.filterMap(xs, mapper) }
+export fn piped(xs: Array<number>, mapper: Mapper) { xs |> Array.filterMap(mapper) }
+export fn ordered(left: () -> Array<number>, right: () -> Mapper) { Array.filterMap(left(), right()) }
+export fn orderedPipe(left: () -> Array<number>, right: () -> Mapper) { left() |> Array.filterMap(right()) }
+export const falsity = Array.filterMap([1, 2], (n) => if n == 1 { Some(false) } else { None })
+export const emptyString = [1] |> Array.filterMap((n) => Some(""))
+export fn captured(_a: Array<number>, _f: number) { Array.filterMap(_a, (n) => Some(n + _f)) }
+export fn partial(right: () -> Mapper) { Array.filterMap(_, right()) }
 "#,
         r#"
 equal(captured([1, 2], 10), [11, 12]);
@@ -268,18 +268,18 @@ for (const filter of [ordered, orderedPipe]) {
 fn stdlib_audit_maps_and_sets_keep_identity_and_insertion_order() {
     strict_run(
         r#"
-export let removeKey(xs: Map<number, string>, key: number) = { xs |> Map.remove(key) }
-export let removeItem(xs: Set<number>, item: number) = { xs |> Set.remove(item) }
-export let values(xs: Map<string, number>) -> Map<string, string> = { xs |> Map.mapValues((v, k) -> `${k}:${v}`) }
-export let selected(xs: Map<string, number>) = { xs |> Map.filter((v, k) -> v > 1 && k != "skip") }
-export let mapped(xs: Set<number>) -> Set<string> = { xs |> Set.map((v) -> if v > 1 { "many" } else { "one" }) }
-export let filtered(xs: Set<number>) = { xs |> Set.filter((v) -> v > 1) }
-export let direct(xs: Map<string, number>) = { Map.mapValues(xs, (v, k) -> `${k}:${v}`) }
-export let bare(xs: Set<number>) = { xs |> map((v) -> v + 1) |> filter((v) -> v > 2) }
-export let removeGeneric<K, V>(xs: Map<K, V>, key: K) -> Map<K, V> = { xs |> Map.remove(key) }
-export let removeGenericItem<T>(xs: Set<T>, item: T) -> Set<T> = { xs |> Set.remove(item) }
+export fn removeKey(xs: Map<number, string>, key: number) { xs |> Map.remove(key) }
+export fn removeItem(xs: Set<number>, item: number) { xs |> Set.remove(item) }
+export fn values(xs: Map<string, number>): Map<string, string> { xs |> Map.mapValues((v, k) => `${k}:${v}`) }
+export fn selected(xs: Map<string, number>) { xs |> Map.filter((v, k) => v > 1 && k != "skip") }
+export fn mapped(xs: Set<number>): Set<string> { xs |> Set.map((v) => if v > 1 { "many" } else { "one" }) }
+export fn filtered(xs: Set<number>) { xs |> Set.filter((v) => v > 1) }
+export fn direct(xs: Map<string, number>) { Map.mapValues(xs, (v, k) => `${k}:${v}`) }
+export fn bare(xs: Set<number>) { xs |> map((v) => v + 1) |> filter((v) => v > 2) }
+export fn removeGeneric<K, V>(xs: Map<K, V>, key: K): Map<K, V> { xs |> Map.remove(key) }
+export fn removeGenericItem<T>(xs: Set<T>, item: T): Set<T> { xs |> Set.remove(item) }
 typealias Scores = Map<string, number>
-export let aliasValues(xs: Scores) = { xs |> Map.mapValues((v, k) -> `${k}:${v}`) }
+export fn aliasValues(xs: Scores) { xs |> Map.mapValues((v, k) => `${k}:${v}`) }
 "#,
         r#"
 const originalMap = new Map([[NaN, "nan"], [0, "zero"], [1, "one"]]);
@@ -321,19 +321,19 @@ assert(!removeGenericItem(objectSet, key).has(key) && objectSet.has(key));
 fn stdlib_audit_strings_and_lazy_unwrap_preserve_existing_contracts() {
     strict_run(
         r#"
-export let replace(s: string) = { s |> String.replace("a", "x") }
-export let replaceAll(s: string) = { s |> String.replaceAll("a", "x") }
-export let empty(s: string) = { s |> String.isEmpty }
-export let replacement(s: string, search: string, value: string) = { String.replaceAll(s, search, value) }
-export let requireNumber(value: Option<number>, missing: () -> string) -> Result<number, string> = { value |> Option.toResultElse(missing) }
-export let requireDirect(value: Option<number>, missing: () -> string) = { Option.toResultElse(value, missing) }
-export let optional(value: Option<number>, fallback: () -> number) -> number = { value |> Option.unwrapOrElse(fallback) }
-export let result(value: Result<number, string>, fallback: (string) -> number) -> number = { value |> Result.unwrapOrElse(fallback) }
-export let directOptional(value: Option<number>, fallback: () -> number) = { Option.unwrapOrElse(value, fallback) }
-export let directResult(value: Result<number, string>, fallback: (string) -> number) = { Result.unwrapOrElse(value, fallback) }
-export let bare(value: Option<number>) = { value |> unwrapOrElse(() -> 9) }
-export let characters(s: string) -> Array<string> = { s |> String.toArray }
-export let indexedCharacters(s: string) -> Array<string> = { s |> String.toArray |> Array.from((ch, index) -> `${index}:${ch}`) }
+export fn replace(s: string) { s |> String.replace("a", "x") }
+export fn replaceAll(s: string) { s |> String.replaceAll("a", "x") }
+export fn empty(s: string) { s |> String.isEmpty }
+export fn replacement(s: string, search: string, value: string) { String.replaceAll(s, search, value) }
+export fn requireNumber(value: Option<number>, missing: () -> string): Result<number, string> { value |> Option.toResultElse(missing) }
+export fn requireDirect(value: Option<number>, missing: () -> string) { Option.toResultElse(value, missing) }
+export fn optional(value: Option<number>, fallback: () -> number): number { value |> Option.unwrapOrElse(fallback) }
+export fn result(value: Result<number, string>, fallback: (string) -> number): number { value |> Result.unwrapOrElse(fallback) }
+export fn directOptional(value: Option<number>, fallback: () -> number) { Option.unwrapOrElse(value, fallback) }
+export fn directResult(value: Result<number, string>, fallback: (string) -> number) { Result.unwrapOrElse(value, fallback) }
+export fn bare(value: Option<number>) { value |> unwrapOrElse(() => 9) }
+export fn characters(s: string): Array<string> { s |> String.toArray }
+export fn indexedCharacters(s: string): Array<string> { s |> String.toArray |> Array.from((ch, index) => `${index}:${ch}`) }
 "#,
         r#"
 for (const required of [requireNumber, requireDirect]) {
@@ -378,15 +378,15 @@ equal(indexedCharacters("a😀é"), ["0:a", "1:😀", "2:é"]);
 #[test]
 fn stdlib_audit_rejects_invalid_input_and_callback_types() {
     for source in [
-        "let bad = Array.from(42, (n, i) -> n + i)",
-        "let bad = Array.from([1, 2], (n: string, i: number) -> n)",
-        "let bad(xs: Map<number>) = { xs }",
-        "let bad(xs: Set<number, string>) = { xs }",
-        "let bad = Map.fromArray([(\"a\", 1)]) |> Map.mapValues((v: string, k: number) -> k)",
-        "let bad = Set.fromArray([1]) |> Set.filter((n) -> n + 1)",
-        "let bad(value: Option<number>) = { value |> Option.toResultElse(1) }",
-        "let bad(value: Option<number>) = { value |> Option.unwrapOrElse(() -> \"wrong\") }",
-        "let bad(value: Result<number, string>) = { value |> Result.unwrapOrElse((e: number) -> e) }",
+        "const bad = Array.from(42, (n, i) => n + i)",
+        "const bad = Array.from([1, 2], (n: string, i: number) => n)",
+        "fn bad(xs: Map<number>) { xs }",
+        "fn bad(xs: Set<number, string>) { xs }",
+        "const bad = Map.fromArray([(\"a\", 1)]) |> Map.mapValues((v: string, k: number) => k)",
+        "const bad = Set.fromArray([1]) |> Set.filter((n) => n + 1)",
+        "fn bad(value: Option<number>) { value |> Option.toResultElse(1) }",
+        "fn bad(value: Option<number>) { value |> Option.unwrapOrElse(() => \"wrong\") }",
+        "fn bad(value: Result<number, string>) { value |> Result.unwrapOrElse((e: number) => e) }",
     ] {
         let program = Parser::new(source).parse_program().expect("source parses");
         let diagnostics = Checker::new().check_full(&program).0;
@@ -401,15 +401,15 @@ fn stdlib_audit_rejects_invalid_input_and_callback_types() {
 fn stdlib_audit_expressions_preserve_precedence_and_concrete_result_branches() {
     strict_run(
         r#"
-export let optionPlus(value: Option<number>) -> number = { Option.unwrapOrElse(value, () -> 4) + 1 }
-export let optionProduct(value: Option<number>) -> number = { 2 * (value |> Option.unwrapOrElse(() -> 4)) }
-export let resultPlus(value: Result<number, string>) -> number = { Result.unwrapOrElse(value, (error) -> String.length(error)) + 1 }
-export let replaceSum(a: string, b: string) -> string = { String.replaceAll(a + b, "a", "x") }
-export let nonempty(value: string) -> boolean = { !String.isEmpty(value) }
-export let concreteErr(fallback: (string) -> number) -> number = { Result.unwrapOrElse(Err("bad"), fallback) + 1 }
-export let concreteOk(fallback: (string) -> number) -> number = { Result.unwrapOrElse(Ok(3), fallback) + 1 }
-export let literalErr = Result.unwrapOrElse(Err("bad"), (error: string) -> String.length(error))
-export let literalOk = Result.unwrapOrElse(Ok(3), (error: string) -> String.length(error))
+export fn optionPlus(value: Option<number>): number { Option.unwrapOrElse(value, () => 4) + 1 }
+export fn optionProduct(value: Option<number>): number { 2 * (value |> Option.unwrapOrElse(() => 4)) }
+export fn resultPlus(value: Result<number, string>): number { Result.unwrapOrElse(value, (error) => String.length(error)) + 1 }
+export fn replaceSum(a: string, b: string): string { String.replaceAll(a + b, "a", "x") }
+export fn nonempty(value: string): boolean { !String.isEmpty(value) }
+export fn concreteErr(fallback: (string) -> number): number { Result.unwrapOrElse(Err("bad"), fallback) + 1 }
+export fn concreteOk(fallback: (string) -> number): number { Result.unwrapOrElse(Ok(3), fallback) + 1 }
+export const literalErr = Result.unwrapOrElse(Err("bad"), (error: string) => String.length(error))
+export const literalOk = Result.unwrapOrElse(Ok(3), (error: string) => String.length(error))
 "#,
         r#"
 equal(optionPlus(3), 4);
@@ -436,15 +436,15 @@ equal(literalOk, 3);
 fn stdlib_audit_collection_templates_do_not_capture_source_names() {
     strict_run(
         r#"
-export let zipNames(_a: Array<number>, _b: Array<string>) = { Array.zip(_a, _b) }
-export let chunkNames(_a: Array<number>, _n: number) = { Array.chunk(_a, _n) }
-export let removeMapName(_m: Map<string, number>, key: string) = { Map.remove(_m, key) }
-export let removeSetName(_s: Set<number>, value: number) = { Set.remove(_s, value) }
-export let mappedCapture(xs: Map<string, number>, _k: string, _v: number) = {
-    xs |> Map.mapValues((value, key) -> `${_k}:${_v}:${key}:${value}`)
+export fn zipNames(_a: Array<number>, _b: Array<string>) { Array.zip(_a, _b) }
+export fn chunkNames(_a: Array<number>, _n: number) { Array.chunk(_a, _n) }
+export fn removeMapName(_m: Map<string, number>, key: string) { Map.remove(_m, key) }
+export fn removeSetName(_s: Set<number>, value: number) { Set.remove(_s, value) }
+export fn mappedCapture(xs: Map<string, number>, _k: string, _v: number) {
+    xs |> Map.mapValues((value, key) => `${_k}:${_v}:${key}:${value}`)
 }
-export let filteredCapture(xs: Map<string, number>, _k: string, _v: number) = {
-    xs |> Map.filter((value, key) -> value > _v && key != _k)
+export fn filteredCapture(xs: Map<string, number>, _k: string, _v: number) {
+    xs |> Map.filter((value, key) => value > _v && key != _k)
 }
 "#,
         r#"
@@ -465,14 +465,14 @@ equal([...filteredCapture(m, "b", 2)], [["c", 4]]);
 fn stdlib_audit_bare_collection_annotations_emit_explicit_unknown_arguments() {
     strict_run(
         r#"
-export let mapIdentity(xs: Map) -> Map = { xs }
-export let setIdentity(xs: Set) -> Set = { xs }
+export fn mapIdentity(xs: Map): Map { xs }
+export fn setIdentity(xs: Set): Set { xs }
 typealias BareMap = Map
 typealias BareSet = Set
-export let mapAlias(xs: BareMap) -> BareMap = { xs }
-export let setAlias(xs: BareSet) -> BareSet = { xs }
+export fn mapAlias(xs: BareMap): BareMap { xs }
+export fn setAlias(xs: BareSet): BareSet { xs }
 typealias Containers = { map: Map, set: Set }
-export let containerSizes(xs: Containers) -> (number, number) = {
+export fn containerSizes(xs: Containers): (number, number) {
     (xs.map |> Map.size, xs.set |> Set.size)
 }
 "#,
@@ -490,26 +490,26 @@ equal(containerSizes({map: m, set: s}), [1, 2]);
 fn stdlib_audit_map_callbacks_can_ignore_key_in_direct_and_piped_calls() {
     strict_run(
         r#"
-export let mapDirect(xs: Map<string, number>) -> Map<string, string> = {
-    Map.mapValues(xs, (value: number) -> `${value}`)
+export fn mapDirect(xs: Map<string, number>): Map<string, string> {
+    Map.mapValues(xs, (value: number) => `${value}`)
 }
-export let mapPipe(xs: Map<string, number>) -> Map<string, string> = {
-    xs |> Map.mapValues((value) -> `${value}`)
+export fn mapPipe(xs: Map<string, number>): Map<string, string> {
+    xs |> Map.mapValues((value) => `${value}`)
 }
-export let filterDirect(xs: Map<string, number>) -> Map<string, number> = {
-    Map.filter(xs, (value) -> value > 0)
+export fn filterDirect(xs: Map<string, number>): Map<string, number> {
+    Map.filter(xs, (value) => value > 0)
 }
-export let filterPipe(xs: Map<string, number>) -> Map<string, number> = {
-    xs |> Map.filter((value: number) -> value > 0)
+export fn filterPipe(xs: Map<string, number>): Map<string, number> {
+    xs |> Map.filter((value: number) => value > 0)
 }
-export let mapNamed(xs: Map<string, number>, callback: (number) -> string) = {
+export fn mapNamed(xs: Map<string, number>, callback: (number) -> string) {
     xs |> Map.mapValues(callback)
 }
-export let filterNamed(xs: Map<string, number>, callback: (number) -> boolean) = {
+export fn filterNamed(xs: Map<string, number>, callback: (number) -> boolean) {
     Map.filter(xs, callback)
 }
-export let mapConstant(xs: Map<string, number>) = { Map.mapValues(xs, () -> "constant") }
-export let filterConstant(xs: Map<string, number>) = { xs |> Map.filter(() -> true) }
+export fn mapConstant(xs: Map<string, number>) { Map.mapValues(xs, () => "constant") }
+export fn filterConstant(xs: Map<string, number>) { xs |> Map.filter(() => true) }
 "#,
         r#"
 const xs = new Map([["negative", -1], ["zero", 0], ["positive", 2]]);
@@ -538,14 +538,14 @@ equal([...xs], [["negative", -1], ["zero", 0], ["positive", 2]]);
 fn stdlib_audit_set_and_array_callbacks_can_omit_unused_parameters() {
     strict_run(
         r#"
-export let setMapDirect(xs: Set<number>) = { Set.map(xs, () -> "same") }
-export let setMapPipe(xs: Set<number>) = { xs |> Set.map(() -> "same") }
-export let setFilterDirect(xs: Set<number>) = { Set.filter(xs, () -> true) }
-export let setFilterPipe(xs: Set<number>) = { xs |> Set.filter(() -> true) }
-export let fromDirect(xs: Array<number>) = { Array.from(xs, (value: number) -> value * 2) }
-export let fromPipe(xs: Array<number>) = { xs |> Array.from((value) -> value * 2) }
-export let fromConstantDirect(xs: Array<number>) = { Array.from(xs, () -> 9) }
-export let fromConstantPipe(xs: Array<number>) = { xs |> Array.from(() -> 9) }
+export fn setMapDirect(xs: Set<number>) { Set.map(xs, () => "same") }
+export fn setMapPipe(xs: Set<number>) { xs |> Set.map(() => "same") }
+export fn setFilterDirect(xs: Set<number>) { Set.filter(xs, () => true) }
+export fn setFilterPipe(xs: Set<number>) { xs |> Set.filter(() => true) }
+export fn fromDirect(xs: Array<number>) { Array.from(xs, (value: number) => value * 2) }
+export fn fromPipe(xs: Array<number>) { xs |> Array.from((value) => value * 2) }
+export fn fromConstantDirect(xs: Array<number>) { Array.from(xs, () => 9) }
+export fn fromConstantPipe(xs: Array<number>) { xs |> Array.from(() => 9) }
 "#,
         r#"
 for (const map of [setMapDirect, setMapPipe]) {
@@ -572,16 +572,16 @@ for (const from of [fromConstantDirect, fromConstantPipe]) {
 fn stdlib_audit_map_callbacks_visit_an_entry_snapshot() {
     strict_run(
         r#"
-export let mapDirect(xs: Map<string, number>, callback: (number, string) -> number) = {
+export fn mapDirect(xs: Map<string, number>, callback: (number, string) -> number) {
     Map.mapValues(xs, callback)
 }
-export let mapPipe(xs: Map<string, number>, callback: (number, string) -> number) = {
+export fn mapPipe(xs: Map<string, number>, callback: (number, string) -> number) {
     xs |> Map.mapValues(callback)
 }
-export let filterDirect(xs: Map<string, number>, callback: (number, string) -> boolean) = {
+export fn filterDirect(xs: Map<string, number>, callback: (number, string) -> boolean) {
     Map.filter(xs, callback)
 }
-export let filterPipe(xs: Map<string, number>, callback: (number, string) -> boolean) = {
+export fn filterPipe(xs: Map<string, number>, callback: (number, string) -> boolean) {
     xs |> Map.filter(callback)
 }
 "#,

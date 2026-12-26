@@ -2,8 +2,8 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-const SOURCE: &str = "export let value() -> number = { 1 }\n";
-const INVALID: &str = "export let value() -> number = { \"wrong\" }\n";
+const SOURCE: &str = "export fn value(): number { 1 }\n";
+const INVALID: &str = "export fn value(): number { \"wrong\" }\n";
 
 fn put(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
@@ -34,7 +34,7 @@ fn warm_checks_reject_changed_or_missing_dependencies_and_recover() {
     put(
         root,
         "src/main.fl",
-        "import { value } from \"./leaf\"\nexport let answer() -> number = { value() }\n",
+        "import { value } from \"./leaf\"\nexport fn answer(): number { value() }\n",
     );
     let args = ["check", "src/main.fl"];
     success(root, &args);
@@ -42,7 +42,7 @@ fn warm_checks_reject_changed_or_missing_dependencies_and_recover() {
     put(
         root,
         "src/leaf.fl",
-        "export let value() -> string = { \"changed\" }\n",
+        "export fn value(): string { \"changed\" }\n",
     );
     let changed = run(root, &args);
     assert!(!changed.status.success(), "{changed:?}");
@@ -132,7 +132,7 @@ fn standalone_incremental_build_preserves_outputs_and_recovers_from_errors() {
     put(
         root,
         "src/main.fl",
-        "import { value } from \"./leaf\"\nexport let answer() -> number = { value() }\n",
+        "import { value } from \"./leaf\"\nexport fn answer(): number { value() }\n",
     );
     let args = ["build", "src", "--emit", "js", "--out-dir", "dist"];
     success(root, &args);
@@ -186,7 +186,7 @@ fn standalone_incremental_build_preserves_outputs_and_recovers_from_errors() {
     put(
         root,
         "src/main.fl",
-        "import { value } from \"./leaf\"\nexport let answer() -> number = { value() + 1 }\n",
+        "import { value } from \"./leaf\"\nexport fn answer(): number { value() + 1 }\n",
     );
     success(root, &args);
     assert!(
@@ -205,7 +205,7 @@ fn standalone_incremental_build_preserves_outputs_and_recovers_from_errors() {
     put(
         root,
         "src/leaf.fl",
-        "export let value() -> string = { \"changed\" }\n",
+        "export fn value(): string { \"changed\" }\n",
     );
     assert!(!run(root, &args).status.success());
     put(root, "src/leaf.fl", SOURCE);
@@ -224,7 +224,7 @@ fn parent_relative_incremental_build_rechecks_shared_dependency_changes() {
     put(
         root,
         "src/nested/main.fl",
-        "import { value } from \"../leaf\"\nexport let answer() -> number = { value() }\n",
+        "import { value } from \"../leaf\"\nexport fn answer(): number { value() }\n",
     );
     let args = ["build", "src", "--out-dir", "out", "--timings=json"];
     success(root, &args);
@@ -244,7 +244,7 @@ fn parent_relative_incremental_build_rechecks_shared_dependency_changes() {
     put(
         root,
         "src/leaf.fl",
-        "export let value() -> string = { \"changed\" }\n",
+        "export fn value(): string { \"changed\" }\n",
     );
     assert!(!run(root, &args).status.success());
     assert_eq!(
@@ -264,7 +264,7 @@ fn parent_traversal_rechecks_external_siblings_of_project_index() {
     put(
         &root,
         "main.fl",
-        "import { value } from \"../app\"\nexport let answer() -> number = { value() }\n",
+        "import { value } from \"../app\"\nexport fn answer(): number { value() }\n",
     );
     let args = ["build", ".", "--emit", "js", "--out-dir", "dist"];
     success(&root, &args);
@@ -289,12 +289,12 @@ fn parent_traversal_rechecks_hidden_intermediate_symlink_changes() {
     put(
         root,
         "src/alternate/leaf.fl",
-        "export let value() -> string = { \"wrong\" }\n",
+        "export fn value(): string { \"wrong\" }\n",
     );
     put(
         root,
         "src/nested/main.fl",
-        "import { value } from \"../.scratch/sub/../../leaf\"\nexport let answer() -> number = { value() }\n",
+        "import { value } from \"../.scratch/sub/../../leaf\"\nexport fn answer(): number { value() }\n",
     );
     let traversed = root.join("src/.scratch/sub");
     fs::create_dir_all(&traversed).unwrap();
@@ -328,7 +328,7 @@ fn standalone_build_rechecks_dot_prefixed_siblings() {
     put(
         root,
         "src/main.fl",
-        "import { value } from \"./.api\"\nexport let answer() -> number = { value() }\n",
+        "import { value } from \"./.api\"\nexport fn answer(): number { value() }\n",
     );
     let args = ["build", "src", "--emit", "js", "--out-dir", "dist"];
     success(root, &args);
@@ -413,13 +413,13 @@ fn check_retargeted_link(link: &str, prefix: &str) {
     put(
         root,
         "v2/api.fl",
-        "export let value() -> string = { \"wrong\" }\n",
+        "export fn value(): string { \"wrong\" }\n",
     );
     put(
         root,
         "main.fl",
         &format!(
-            "import {{ value }} from \"./{link}/api\"\nexport let result() -> number = {{ value() }}\n"
+            "import {{ value }} from \"./{link}/api\"\nexport fn result(): number {{ value() }}\n"
         ),
     );
     let alias = root.join(link);
@@ -534,7 +534,7 @@ fn standalone_cache_rechecks_new_competing_directory_indexes() {
         put(
             root,
             "src/main.fl",
-            "import { value } from \"./api\"\nexport let answer() -> number = { value() }\n",
+            "import { value } from \"./api\"\nexport fn answer(): number { value() }\n",
         );
         #[cfg(unix)]
         if case == "directory-symlink" {
@@ -592,7 +592,7 @@ fn repeated_ts_build_rechecks_directory_declaration_shadowing() {
     put(
         root,
         "src/main.fl",
-        "import { value } from \"./api\"\nexport let answer = value()\n",
+        "import { value } from \"./api\"\nexport const answer = value()\n",
     );
     put(root, "src/api/index.fl", SOURCE);
     let args = ["build", "src"];
@@ -626,7 +626,7 @@ fn repeated_js_build_rechecks_compact_reference_directives() {
         put(
             root,
             "src/main.fl",
-            "import { value } from \"./peer\"\nexport let answer() -> number = { value() }\n",
+            "import { value } from \"./peer\"\nexport fn answer(): number { value() }\n",
         );
         put(
             root,
@@ -670,7 +670,7 @@ fn repeated_mixed_build_observes_installed_library_changes() {
     put(
         root,
         "src/main.fl",
-        "import { value } from \"./peer\"\nexport let answer() -> number = { value() }\n",
+        "import { value } from \"./peer\"\nexport fn answer(): number { value() }\n",
     );
     put(
         root,
@@ -707,7 +707,7 @@ fn repeated_mixed_builds_follow_transitive_peers_and_resolution_changes() {
     put(
         root,
         "src/main.fl",
-        "import { value } from \"./peer\"\nexport let answer() -> number = { value() }\n",
+        "import { value } from \"./peer\"\nexport fn answer(): number { value() }\n",
     );
     put(root, "src/peer.ts", "export { value } from './leaf.js';\n");
     put(
@@ -794,7 +794,7 @@ fn package_formatting_changes_only_the_selected_floe_sources() {
     let root = tmp.path();
     put(root, "package.json", r#"{"floe":{"source":"lib"}}"#);
     put(root, "lib/child/package.json", "{}");
-    let raw = "export let value()->number={1}\n";
+    let raw = "export fn value(): number {1}\n";
     for path in ["lib/main.fl", "lib/child/other.fl", "src/other.fl"] {
         put(root, path, raw);
     }
@@ -812,8 +812,8 @@ fn package_formatting_changes_only_the_selected_floe_sources() {
 fn formatting_check_fails_for_skipped_files_without_writing() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let broken = "export let broken = (\n";
-    let raw = "export let value()->number={1}\n";
+    let broken = "export const broken = (\n";
+    let raw = "export fn value(): number {1}\n";
     put(root, "bad.fl", broken);
     for count in 0..=1 {
         if count == 1 {
@@ -927,12 +927,12 @@ fn nested_js_build_resolves_transitive_imports_beside_their_source() {
     put(
         root,
         "src/main.fl",
-        "import { answer } from \"../lib/api\"\nexport let run() -> number = { answer() }\n",
+        "import { answer } from \"../lib/api\"\nexport fn run(): number { answer() }\n",
     );
     put(
         root,
         "lib/api.fl",
-        "import { value } from \"./value\"\nexport let answer() -> number = { value() }\n",
+        "import { value } from \"./value\"\nexport fn answer(): number { value() }\n",
     );
     put(root, "lib/value.fl", SOURCE);
     let cwd = root.join("tools/nested");
@@ -1033,7 +1033,7 @@ fn warnings_are_visible_without_failing_the_command() {
     put(
         root,
         "src/main.fl",
-        "let unused = 42\ntest \"ok\" { assert true }\n",
+        "const unused = 42\ntest \"ok\" { assert true }\n",
     );
     for command in ["check", "check", "doctor", "build", "test"] {
         let output = success(root, &[command]);
@@ -1047,7 +1047,7 @@ fn warnings_are_visible_without_failing_the_command() {
     put(
         root,
         "src/main.fl",
-        "let unused = 42\ntest \"bad\" { assert missing }\n",
+        "const unused = 42\ntest \"bad\" { assert missing }\n",
     );
     for command in ["check", "doctor", "build", "test"] {
         let output = run(root, &[command]);
@@ -1260,7 +1260,7 @@ fn single_file_js_build_keeps_type_only_declaration_dependencies() {
     put(
         root,
         "main.fl",
-        "import { Shape } from \"./types\"\nexport let identity(value: Shape) -> Shape = { value }\n",
+        "import { Shape } from \"./types\"\nexport fn identity(value: Shape): Shape { value }\n",
     );
     success(
         root,
@@ -1281,7 +1281,7 @@ fn cached_js_build_follows_dependency_edits_and_rechecks_ambiguity() {
     put(
         root,
         "src/main.fl",
-        "import { value } from \"./api\"\nexport let run() -> number = { value() }\n",
+        "import { value } from \"./api\"\nexport fn run(): number { value() }\n",
     );
     let args = ["build", "src", "--emit", "js", "--out-dir", "dist"];
     success(root, &args);
@@ -1307,7 +1307,7 @@ fn js_transitive_graph_escape_preserves_output_and_recovers_with_a_wider_root() 
     put(
         root,
         "src/main.fl",
-        "import { value } from \"./api\"\nexport let run() -> number = { value() }\n",
+        "import { value } from \"./api\"\nexport fn run(): number { value() }\n",
     );
     put(root, "src/api.fl", SOURCE);
     success(root, &["build", "src", "--emit", "js", "--out-dir", "dist"]);
@@ -1315,12 +1315,12 @@ fn js_transitive_graph_escape_preserves_output_and_recovers_with_a_wider_root() 
     put(
         root,
         "src/api.fl",
-        "import { value } from \"../shared/value\"\nexport let value_again() -> number = { value() }\n",
+        "import { value } from \"../shared/value\"\nexport fn value_again(): number { value() }\n",
     );
     put(
         root,
         "src/main.fl",
-        "import { value_again } from \"./api\"\nexport let run() -> number = { value_again() }\n",
+        "import { value_again } from \"./api\"\nexport fn run(): number { value_again() }\n",
     );
     put(root, "shared/value.fl", SOURCE);
     let failed = run(root, &["build", "src", "--emit", "js", "--out-dir", "dist"]);

@@ -19,13 +19,13 @@ export type TodoWithTimestamp = {
 }
 
 export trait Display {
-    let display(self) -> string
+    fn display(self): string
 }
 
 // Impl lives with the trait (orphan rule — Display is local here, Todo too)
 
 impl Display for Todo {
-    let display(self) -> string = {
+    fn display(self): string {
         if self.done {
             `[x] ${self.text}`
         } else {

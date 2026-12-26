@@ -18,7 +18,7 @@ from .conftest import open_doc
 
 SOURCE = """import trusted {{ shout }} from "{package}"
 
-export let main() -> string = {{
+export fn main(): string {{
     shout("hello")
 }}
 """
@@ -108,7 +108,7 @@ def test_installed_package_variants_report_no_e013(lsp, tmp_path, specifier, ins
 
 NODE_SOURCE = """import trusted {{ randomUUID }} from "{specifier}"
 
-export let main() -> string = {{
+export fn main(): string {{
     randomUUID()
 }}
 """

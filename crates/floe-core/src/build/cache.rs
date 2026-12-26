@@ -227,7 +227,7 @@ impl CacheStore {
     fn cache_path(&self, relative_source: &Path) -> PathBuf {
         let mut out = self.cache_dir.clone();
         out.push(relative_source);
-        out.set_extension("v5.cache");
+        out.set_extension("v6.cache");
         out
     }
 
@@ -353,7 +353,7 @@ mod tests {
     fn cache_round_trips_a_clean_interface() {
         let tmp = TempDir::new().unwrap();
         let store = CacheStore::new(tmp.path().to_path_buf());
-        let src = "let x = 42";
+        let src = "const x = 42";
         let i = iface(src, HashMap::new(), false);
         store.write(Path::new("x.fl"), &i).unwrap();
         let read = store.read(Path::new("x.fl")).unwrap();
@@ -363,15 +363,15 @@ mod tests {
 
     #[test]
     fn is_fresh_matches_unchanged_source() {
-        let src = "let x = 42";
+        let src = "const x = 42";
         let i = iface(src, HashMap::new(), false);
         assert!(CacheStore::is_fresh(&i, src, &HashMap::new()));
     }
 
     #[test]
     fn is_fresh_rejects_changed_source() {
-        let i = iface("let x = 42", HashMap::new(), false);
-        assert!(!CacheStore::is_fresh(&i, "let x = 43", &HashMap::new()));
+        let i = iface("const x = 42", HashMap::new(), false);
+        assert!(!CacheStore::is_fresh(&i, "const x = 43", &HashMap::new()));
     }
 
     #[test]
@@ -383,25 +383,25 @@ mod tests {
             dep_path.clone(),
             ModuleInterface::fingerprint(dep_source.as_bytes()),
         );
-        let i = iface("let x = 42", dep_hashes, false);
+        let i = iface("const x = 42", dep_hashes, false);
         let mut current_deps = HashMap::new();
         // Dep now has different content.
         current_deps.insert(dep_path, "type A = { b: number }".to_string());
-        assert!(!CacheStore::is_fresh(&i, "let x = 42", &current_deps));
+        assert!(!CacheStore::is_fresh(&i, "const x = 42", &current_deps));
     }
 
     #[test]
     fn is_fresh_rejects_vanished_dependency() {
         let mut dep_hashes = HashMap::new();
         dep_hashes.insert(PathBuf::from("dep.fl"), 42);
-        let i = iface("let x = 42", dep_hashes, false);
-        assert!(!CacheStore::is_fresh(&i, "let x = 42", &HashMap::new()));
+        let i = iface("const x = 42", dep_hashes, false);
+        assert!(!CacheStore::is_fresh(&i, "const x = 42", &HashMap::new()));
     }
 
     #[test]
     fn is_fresh_refuses_to_serve_failing_module() {
-        let i = iface("let x = 42", HashMap::new(), /* had_errors */ true);
-        assert!(!CacheStore::is_fresh(&i, "let x = 42", &HashMap::new()));
+        let i = iface("const x = 42", HashMap::new(), /* had_errors */ true);
+        assert!(!CacheStore::is_fresh(&i, "const x = 42", &HashMap::new()));
     }
 
     #[test]
@@ -432,7 +432,7 @@ mod tests {
         let src_path = tmp.path().join("lib.fl");
         std::fs::write(
             &src_path,
-            "export type Foo = { name: string }\nexport let greet(f: Foo) -> string = { f.name }\nexport let MAX: number = 10\n",
+            "export type Foo = { name: string }\nexport fn greet(f: Foo): string { f.name }\nexport const MAX: number = 10\n",
         )
         .unwrap();
         let importer_path = tmp.path().join("app.fl");
@@ -471,26 +471,26 @@ mod tests {
     fn check_receipt_validates_source_dependencies_and_complete_payload() {
         let tmp = TempDir::new().unwrap();
         let store = CacheStore::new(tmp.path().join("cache"));
-        let source = "let answer = 42";
+        let source = "const answer = 42";
         let dependency = tmp.path().join("dependency.fl");
-        std::fs::write(&dependency, "export let value = 42").unwrap();
+        std::fs::write(&dependency, "export const value = 42").unwrap();
         let interface = iface(
             source,
             HashMap::from([(
                 dependency.clone(),
-                ModuleInterface::fingerprint(b"export let value = 42"),
+                ModuleInterface::fingerprint(b"export const value = 42"),
             )]),
             false,
         );
         let path = Path::new("answer.fl");
         store.write(path, &interface).unwrap();
         assert!(store.check(path, source));
-        assert!(!store.check(path, "let answer = 43"));
-        std::fs::write(&dependency, "export let value = 43").unwrap();
+        assert!(!store.check(path, "const answer = 43"));
+        std::fs::write(&dependency, "export const value = 43").unwrap();
         assert!(!store.check(path, source));
         std::fs::remove_file(&dependency).unwrap();
         assert!(!store.check(path, source));
-        std::fs::write(&dependency, "export let value = 42").unwrap();
+        std::fs::write(&dependency, "export const value = 42").unwrap();
         assert!(store.check(path, source));
 
         let file = store.cache_path(path);
@@ -522,12 +522,12 @@ mod tests {
         let store = CacheStore::for_project(tmp.path().join("cache"), tmp.path());
         assert!(store.context.get().is_none());
         assert!(store.read(Path::new("missing.fl")).is_none());
-        assert!(!store.check(Path::new("missing.fl"), "let x = 1"));
+        assert!(!store.check(Path::new("missing.fl"), "const x = 1"));
         assert!(store.context.get().is_none());
         store
             .write(
                 Path::new("x.fl"),
-                &iface("let x = 1", HashMap::new(), false),
+                &iface("const x = 1", HashMap::new(), false),
             )
             .unwrap();
         assert!(store.read(Path::new("x.fl")).is_some());
@@ -540,7 +540,7 @@ mod tests {
         let cache_dir = tmp.path().join("cache");
         let config = tmp.path().join("package.json");
         std::fs::write(&config, r#"{"name":"first"}"#).unwrap();
-        let source = "let x = 1";
+        let source = "const x = 1";
         let path = Path::new("x.fl");
         let original = CacheStore::for_project(cache_dir.clone(), tmp.path());
         original
@@ -617,7 +617,7 @@ mod tests {
             context: OnceLock::from(Some(original)),
             project_root: None,
         };
-        let source = "let answer = 42";
+        let source = "const answer = 42";
         store
             .write(
                 Path::new("answer.fl"),

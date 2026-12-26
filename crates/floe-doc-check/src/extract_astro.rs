@@ -128,27 +128,27 @@ mod tests {
 <div>
   {/* @floe-check */}
   <Code
-    code={`let x = 1`}
+    code={`const x = 1`}
     lang={floeLang}
   />
 </div>
 ";
         let blocks = extract(src);
         assert_eq!(blocks.len(), 1);
-        assert_eq!(blocks[0].code, "let x = 1");
+        assert_eq!(blocks[0].code, "const x = 1");
     }
 
     #[test]
     fn extracts_line_comment_marker_block() {
         let src = "\
 // @floe-check
-let defaultCode = `let greet(name: string) -> string = { name }`;
+const defaultCode = `fn greet(name: string): string { name }`;
 ";
         let blocks = extract(src);
         assert_eq!(blocks.len(), 1);
         assert_eq!(
             blocks[0].code,
-            "let greet(name: string) -> string = { name }"
+            "fn greet(name: string): string { name }"
         );
     }
 
@@ -156,7 +156,7 @@ let defaultCode = `let greet(name: string) -> string = { name }`;
     fn unescapes_template_escapes() {
         let src = "\
 // @floe-check
-let s = `a \\` b \\$ c \\\\ d`;
+const s = `a \\` b \\$ c \\\\ d`;
 ";
         let blocks = extract(src);
         assert_eq!(blocks.len(), 1);
@@ -167,18 +167,18 @@ let s = `a \\` b \\$ c \\\\ d`;
     fn replaces_interpolation_with_placeholder() {
         let src = "\
 // @floe-check
-let s = `let x = ${1 + 2}`;
+const s = `const x = ${1 + 2}`;
 ";
         let blocks = extract(src);
         assert_eq!(blocks.len(), 1);
-        assert_eq!(blocks[0].code, "let x = __interp__");
+        assert_eq!(blocks[0].code, "const x = __interp__");
     }
 
     #[test]
     fn skips_blocks_without_marker() {
         let src = "\
-let other = `let x = 1`;
-<Code code={`let y = 2`} lang={floeLang} />
+const other = `const x = 1`;
+<Code code={`const y = 2`} lang={floeLang} />
 ";
         let blocks = extract(src);
         assert!(blocks.is_empty());
@@ -188,15 +188,15 @@ let other = `let x = 1`;
     fn extracts_multiple_blocks() {
         let src = "\
 {/* @floe-check */}
-<Code code={`let x = 1`} lang={floeLang} />
+<Code code={`const x = 1`} lang={floeLang} />
 prose
 // @floe-check
-let s = `let y = 2`;
+const s = `const y = 2`;
 ";
         let blocks = extract(src);
         assert_eq!(blocks.len(), 2);
-        assert_eq!(blocks[0].code, "let x = 1");
-        assert_eq!(blocks[1].code, "let y = 2");
+        assert_eq!(blocks[0].code, "const x = 1");
+        assert_eq!(blocks[1].code, "const y = 2");
     }
 
     #[test]
@@ -215,23 +215,23 @@ let s = `let y = 2`;
 
     #[test]
     fn marker_without_template_is_ignored() {
-        let src = "// @floe-check\nlet x = 1;\n";
+        let src = "// @floe-check\nconst x = 1;\n";
         let blocks = extract(src);
         assert!(blocks.is_empty());
     }
 
     #[test]
     fn unterminated_template_is_ignored() {
-        let src = "// @floe-check\nlet x = `unterminated\n";
+        let src = "// @floe-check\nconst x = `unterminated\n";
         let blocks = extract(src);
         assert!(blocks.is_empty());
     }
 
     #[test]
     fn preserves_multibyte_utf8() {
-        let src = "// @floe-check\nlet s = `let greeting = \"こんにちは\"`;\n";
+        let src = "// @floe-check\nconst s = `const greeting = \"こんにちは\"`;\n";
         let blocks = extract(src);
         assert_eq!(blocks.len(), 1);
-        assert_eq!(blocks[0].code, "let greeting = \"こんにちは\"");
+        assert_eq!(blocks[0].code, "const greeting = \"こんにちは\"");
     }
 }

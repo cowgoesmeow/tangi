@@ -2,7 +2,7 @@
 Boolean conditional expression
 ===
 
-let value = if ready { 1 } else { 2 }
+const value = if ready { 1 } else { 2 }
 
 ---
 
@@ -25,7 +25,7 @@ let value = if ready { 1 } else { 2 }
 Else if chain with comparison conditions
 ===
 
-let label = if age < 13 {
+const label = if age < 13 {
   "child"
 } else if age < 18 {
   "teen"
@@ -72,8 +72,8 @@ let label = if age < 13 {
 Nested conditional with branch local bindings and effectful condition
 ===
 
-let value = if ready() {
-  let local = 1
+const value = if ready() {
+  const local = 1
   if local == 1 { local } else { 0 }
 } else {
   2
@@ -161,8 +161,8 @@ consume(if ready && enabled { 1 + 2 * 3 } else { 4 }, 5)
 Conditional keywords remain property names
 ===
 
-let record = { if: true, else: false }
-let result = if record.if { record.else } else { record.if }
+const record = { if: true, else: false }
+const result = if record.if { record.else } else { record.if }
 consume(if: true, else: false)
 
 ---

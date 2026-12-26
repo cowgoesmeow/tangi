@@ -29,23 +29,23 @@ fn default_and_explicit_oxc_preserve_strict_runtime_and_tagged_abi() {
     let source = r#"import { identity } from "./util"
 export type Choice = | Count(number) | Empty
 export type Row = { class: string, choice: Choice }
-export let row(n: number) -> Row = { Row { class: "α", choice: Count(identity(n)) } }
-export let score(c: Choice) -> number = {
+export fn row(n: number): Row { Row { class: "α", choice: Count(identity(n)) } }
+export fn score(c: Choice): number {
     match c {
         Count(n) when n > 0 -> n * 2,
         Count(_) -> -1,
         Empty -> 0,
     }
 }
-export let empty() -> Choice = { Empty }
-export let add(input: Result<number, string>) -> Result<number, string> = { Ok(input? + 1) }
+export fn empty(): Choice { Empty }
+export fn add(input: Result<number, string>): Result<number, string> { Ok(input? + 1) }
 "#;
     for backend in [None, Some("oxc")] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fs::write(
             root.join("util.fl"),
-            "export let identity(value: number) -> number = { value }\n",
+            "export fn identity(value: number): number { value }\n",
         )
         .unwrap();
         fs::write(root.join("main.fl"), source).unwrap();
@@ -72,7 +72,7 @@ console.log(JSON.stringify([x.class, x.choice.__tag, score(x.choice), score(row(
 fn option_equality_handles_nullish_values_without_confusing_false_or_zero() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    fs::write(root.join("main.fl"), "export let same(x: Option<number>, y: Option<number>) -> boolean = { x == y }\nexport let different(x: Option<boolean>, y: Option<boolean>) -> boolean = { x != y }\n").unwrap();
+    fs::write(root.join("main.fl"), "export fn same(x: Option<number>, y: Option<number>): boolean { x == y }\nexport fn different(x: Option<boolean>, y: Option<boolean>): boolean { x != y }\n").unwrap();
     success(emit(root, None, "main.fl"));
     let actual = run_checked(
         root,
@@ -116,8 +116,8 @@ fn isolated_and_tsrs_declarations_have_the_same_consumer_contract() {
     fs::write(
         root.join("main.fl"),
         r#"export type Choice = | Count(number) | Empty
-export let identity<T>(arguments: T) -> T = { arguments }
-export let make(n: number) -> Choice = { Count(n) }
+export fn identity<T>(arguments: T): T { arguments }
+export fn make(n: number): Choice { Count(n) }
 "#,
     )
     .unwrap();
@@ -176,7 +176,7 @@ const literal: 'x' = second.identity('x');
 fn mapped_jsx_keeps_esm_and_the_expression_origin_after_earlier_items() {
     use floe_core::{checker, codegen::Codegen, parser::Parser};
 
-    let source = "// λ and 𐐀\nexport let label = \"ok\"\nexport let Badge() -> JSX.Element = {\n    <span>{label}</span>\n}\n";
+    let source = "// λ and 𐐀\nexport const label = \"ok\"\nexport fn Badge(): JSX.Element {\n    <span>{label}</span>\n}\n";
     let program = Parser::new(source).parse_program().unwrap();
     let (_, types, invalid, shadowed) = checker::Checker::new().check_full(&program);
     let typed = checker::lower_to_typed(program, &types, &invalid, &shadowed, &Default::default());
@@ -204,7 +204,7 @@ fn mapped_jsx_keeps_esm_and_the_expression_origin_after_earlier_items() {
 fn stack_trace_points_to_original_floe_after_ts_compilation() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let source = "// λ and 𐐀\nexport let crash() -> number = {\n    unreachable\n}\n";
+    let source = "// λ and 𐐀\nexport fn crash(): number {\n    unreachable\n}\n";
     fs::write(root.join("main.fl"), source).unwrap();
     success(emit(root, None, "main.fl"));
     let ts = fs::read_to_string(root.join("main.ts")).unwrap();
@@ -272,7 +272,7 @@ fn array_last_emits_strict_code_with_option_runtime_behavior() {
         let root = dir.path();
         fs::write(
             root.join("main.fl"),
-            "export let last() -> Option<number> = { [1, 2] |> Array.last }\nexport let empty(values: Array<number>) -> Option<number> = { values |> Array.last }\n",
+            "export fn last(): Option<number> { [1, 2] |> Array.last }\nexport fn empty(values: Array<number>): Option<number> { values |> Array.last }\n",
         )
         .unwrap();
         success(emit(root, backend, "main.fl"));
@@ -290,7 +290,7 @@ fn invalid_input_does_not_overwrite_previous_outputs() {
     let root = dir.path();
     fs::write(
         root.join("main.fl"),
-        "export let last() -> number = { bogusName(1) }\n",
+        "export fn last(): number { bogusName(1) }\n",
     )
     .unwrap();
     fs::write(root.join("main.ts"), "previous build").unwrap();

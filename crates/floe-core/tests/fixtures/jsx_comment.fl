@@ -1,6 +1,6 @@
 import { JSX } from "react"
 
-export let App() -> JSX.Element = {
+export fn App(): JSX.Element {
     <div>
         {/* Desktop */}
         {/* Multi

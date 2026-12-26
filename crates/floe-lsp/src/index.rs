@@ -53,6 +53,7 @@ pub(super) struct Symbol {
     /// match-arm completion to insert the right snippet — `Variant`, `Variant(..)`,
     /// or `Variant { .. }` — instead of always plain `Variant`.
     pub(super) variant_shape: Option<VariantShapeHint>,
+    infer_return: bool,
 }
 
 /// Summary of a variant declaration's field list, used by LSP completion.
@@ -149,6 +150,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         first_param_type: None,
                         owner_type: None,
                         variant_shape: None,
+                        infer_return: false,
                     });
                 }
                 // `import { for TraitName }` brings the trait name into scope
@@ -169,10 +171,12 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         first_param_type: None,
                         owner_type: None,
                         variant_shape: None,
+                        infer_return: false,
                     });
                 }
             }
             ItemKind::Const(decl) => {
+                let keyword = if decl.mutable { "let" } else { "const" };
                 let name = match &decl.binding {
                     ConstBinding::Name(n) => n.clone(),
                     ConstBinding::Object(fields) => format!(
@@ -198,14 +202,15 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     .unwrap_or_default();
                 symbols.push(Symbol {
                     name: name.clone(),
-                    kind: SymbolKind::CONSTANT,
+                    kind: if decl.mutable { SymbolKind::VARIABLE } else { SymbolKind::CONSTANT },
                     start: item.span.start,
                     end: item.span.end,
                     import_source: None,
-                    detail: format!("{vis}let {name}{type_ann}"),
+                    detail: format!("{vis}{keyword} {name}{type_ann}"),
                     first_param_type: None,
                     owner_type: None,
                     variant_shape: None,
+                    infer_return: false,
                 });
 
                 // Also index destructured names
@@ -218,10 +223,11 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                                 start: item.span.start,
                                 end: item.span.end,
                                 import_source: None,
-                                detail: format!("let {{ {n} }}"),
+                                detail: format!("{keyword} {{ {n} }}"),
                                 first_param_type: None,
                                 owner_type: None,
                                 variant_shape: None,
+                                infer_return: false,
                             });
                         }
                     }
@@ -234,10 +240,11 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                                 start: item.span.start,
                                 end: item.span.end,
                                 import_source: None,
-                                detail: format!("let {{ {n} }}"),
+                                detail: format!("{keyword} {{ {n} }}"),
                                 first_param_type: None,
                                 owner_type: None,
                                 variant_shape: None,
+                                infer_return: false,
                             });
                         }
                     }
@@ -253,7 +260,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                 let ret = decl
                     .return_type
                     .as_ref()
-                    .map(|t| format!(" -> {}", type_expr_to_string(t)))
+                    .map(|t| format!(": {}", type_expr_to_string(t)))
                     .unwrap_or_default();
 
                 let type_params = if decl.type_params.is_empty() {
@@ -280,13 +287,14 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     end: item.span.end,
                     import_source: None,
                     detail: format!(
-                        "{vis}{async_kw}let {}{type_params}({}){ret}",
+                        "{vis}{async_kw}fn {}{type_params}({}){ret}",
                         decl.name,
                         params.join(", ")
                     ),
                     first_param_type: None,
                     owner_type: None,
                     variant_shape: None,
+                    infer_return: decl.return_type.is_none(),
                 });
 
                 for param in &decl.params {
@@ -396,6 +404,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     first_param_type: None,
                     owner_type: None,
                     variant_shape: None,
+                    infer_return: false,
                 });
 
                 // Both nominal records and structural record aliases own
@@ -415,6 +424,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         first_param_type: None,
                         owner_type: Some(decl.name.clone()),
                         variant_shape: None,
+                        infer_return: false,
                     });
                 }
 
@@ -431,6 +441,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                             first_param_type: None,
                             owner_type: None,
                             variant_shape: Some(variant_shape_from_decl(&variant.fields)),
+                            infer_return: false,
                         });
                     }
                 }
@@ -451,6 +462,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         first_param_type: None,
                         owner_type: None,
                         variant_shape: None,
+                        infer_return: false,
                     });
                 }
 
@@ -470,6 +482,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         first_param_type: None,
                         owner_type: None,
                         variant_shape: None,
+                        infer_return: false,
                     });
                 }
 
@@ -495,6 +508,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                                 first_param_type: None,
                                 owner_type: None,
                                 variant_shape: None,
+                                infer_return: false,
                             });
                         } else {
                             push_param_symbol(param, symbols);
@@ -516,6 +530,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     first_param_type: None,
                     owner_type: None,
                     variant_shape: None,
+                    infer_return: false,
                 });
 
                 // Index trait methods
@@ -534,7 +549,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     let ret = method
                         .return_type
                         .as_ref()
-                        .map(|t| format!(" -> {}", type_expr_to_string(t)))
+                        .map(|t| format!(": {}", type_expr_to_string(t)))
                         .unwrap_or_default();
 
                     symbols.push(Symbol {
@@ -544,7 +559,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         end: method.span.end,
                         import_source: None,
                         detail: format!(
-                            "{}.let {}({}){ret}",
+                            "{}.fn {}({}){ret}",
                             decl.name,
                             method.name,
                             params.join(", ")
@@ -552,6 +567,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         first_param_type: None,
                         owner_type: None,
                         variant_shape: None,
+                        infer_return: method.return_type.is_none(),
                     });
 
                     // Recurse into default method bodies
@@ -565,7 +581,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                 // contribute symbols on their own — the target binding is
                 // already indexed where it was originally declared.
             }
-            ItemKind::Expr(expr) => {
+            ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => {
                 collect_expr(expr, symbols);
             }
         }
@@ -668,6 +684,7 @@ fn collect_pattern_bindings(pattern: &floe_core::parser::ast::Pattern, symbols: 
                 first_param_type: None,
                 owner_type: None,
                 variant_shape: None,
+                infer_return: false,
             });
         }
         PatternKind::Binding(name) if name != "_" && !pattern.span.is_empty() => {
@@ -681,6 +698,7 @@ fn collect_pattern_bindings(pattern: &floe_core::parser::ast::Pattern, symbols: 
                 first_param_type: None,
                 owner_type: None,
                 variant_shape: None,
+                infer_return: false,
             });
         }
         PatternKind::Variant { fields, .. } => {
@@ -708,6 +726,7 @@ fn collect_pattern_bindings(pattern: &floe_core::parser::ast::Pattern, symbols: 
                     first_param_type: None,
                     owner_type: None,
                     variant_shape: None,
+                    infer_return: false,
                 });
             }
         }
@@ -766,6 +785,7 @@ fn push_param_symbol(param: &TypedParam, symbols: &mut Vec<Symbol>) {
         first_param_type: None,
         owner_type: None,
         variant_shape: None,
+        infer_return: false,
     });
 }
 
@@ -890,18 +910,11 @@ fn for_block_function_symbol<T>(
         })
         .collect();
 
-    // Same-file for-blocks use `fn name(...) => R`; cross-file imports
-    // render as `fn name(...): R (from "source")` to match the TS-import
-    // style hover. The two sites chose different separators historically
-    // — keep that contract rather than changing user-visible hover output.
-    let (ret_sep, source_suffix) = match &import_source {
-        Some(src) => (": ", format!(" (from \"{src}\")")),
-        None => (" -> ", String::new()),
-    };
+    let source_suffix = import_source.as_ref().map(|src| format!(" (from \"{src}\")")).unwrap_or_default();
     let ret = func
         .return_type
         .as_ref()
-        .map(|t| format!("{ret_sep}{}", type_expr_to_string(t)))
+        .map(|t| format!(": {}", type_expr_to_string(t)))
         .unwrap_or_default();
 
     let first_param_type = if func.params.first().is_some_and(|p| p.name == "self") {
@@ -920,13 +933,14 @@ fn for_block_function_symbol<T>(
         end,
         import_source,
         detail: format!(
-            "let {}({}){ret}{source_suffix}",
+            "fn {}({}){ret}{source_suffix}",
             func.name,
             params.join(", ")
         ),
         first_param_type,
         owner_type: None,
         variant_shape: None,
+        infer_return: func.return_type.is_none(),
     }
 }
 
@@ -956,14 +970,11 @@ fn enrich_symbol(
             sym.detail = format!("{}: {inferred}", sym.detail);
         }
     } else if sym.kind == SymbolKind::FUNCTION
-        && !sym.detail.contains("->")
-        && let Some(inferred) = name_types.get(&sym.name)
-        && let Some((_, ret)) = inferred
-            .rsplit_once(" -> ")
-            .or_else(|| inferred.rsplit_once(" -> "))
-        && !ret.contains("?T")
+        && sym.infer_return
+        && let Some(Type::Function { return_type, .. }) = name_type_map.get(&sym.name).map(AsRef::as_ref)
+        && !return_type.is_undetermined()
     {
-        sym.detail = format!("{} -> {ret}", sym.detail);
+        sym.detail = format!("{}: {return_type}", sym.detail);
     }
 
     // Typed fields — only meaningful for functions, and only if the
@@ -1003,7 +1014,7 @@ mod tests {
 
     #[test]
     fn conditional_branch_bindings_remain_available_to_editor_queries() {
-        let source = "let choice = if true { let first = 1\nfirst } else if false { let middle = 2\nmiddle } else { let last = 3\nlast }";
+        let source = "const choice = if true { const first = 1\nfirst } else if false { const middle = 2\nmiddle } else { const last = 3\nlast }";
         let program = Parser::new(source)
             .parse_program()
             .expect("conditional parses");

@@ -1,17 +1,17 @@
 {
   "Function Declaration": {
-    "prefix": "let",
+    "prefix": "fn",
     "body": [
-      "let ${1:name}(${2:params}) -> ${3:ReturnType} = {",
+      "fn ${1:name}(${2:params}): ${3:ReturnType} {",
       "\t$0",
       "}"
     ],
-    "description": "Named function (def-form)"
+    "description": "Named function"
   },
   "Export Function": {
     "prefix": "efn",
     "body": [
-      "export let ${1:name}(${2:params}) -> ${3:ReturnType} = {",
+      "export fn ${1:name}(${2:params}): ${3:ReturnType} {",
       "\t$0",
       "}"
     ],
@@ -25,7 +25,7 @@
   "Async Function": {
     "prefix": "afn",
     "body": [
-      "async let ${1:name}(${2:params}) -> ${3:ReturnType} = {",
+      "async fn ${1:name}(${2:params}): ${3:ReturnType} {",
       "\t$0",
       "}"
     ],
@@ -137,7 +137,7 @@
   "React Component": {
     "prefix": "comp",
     "body": [
-      "export let ${1:Component}() -> JSX.Element = {",
+      "export fn ${1:Component}(): JSX.Element {",
       "\treturn <div>",
       "\t\t$0",
       "\t</div>",
@@ -160,11 +160,21 @@
     "description": "Pipe expression"
   },
   "Value Binding": {
-    "prefix": "lt",
+    "prefix": "const",
     "body": [
-      "let ${1:name} = ${0:value}"
+      "const ${1:name} = ${0:value}"
     ],
     "description": "Value binding"
+  },
+  "Mutable Local": {
+    "prefix": "let",
+    "body": ["let ${1:name} = ${0:value}"],
+    "description": "Mutable local binding inside a function"
+  },
+  "Assignment": {
+    "prefix": "assign",
+    "body": ["${1:name} = ${0:value}"],
+    "description": "Reassign a mutable local"
   },
   "Newtype": {
     "prefix": "newtype",
@@ -184,7 +194,7 @@
     "prefix": "for",
     "body": [
       "for ${1:Type} {",
-      "\texport let ${2:name}(self) -> ${3:ReturnType} = {",
+      "\texport fn ${2:name}(self): ${3:ReturnType} {",
       "\t\t$0",
       "\t}",
       "}"
@@ -202,7 +212,7 @@
     "prefix": "trait",
     "body": [
       "trait ${1:Name} {",
-      "\tlet ${2:method}(self) -> ${3:ReturnType}",
+      "\tfn ${2:method}(self): ${3:ReturnType}",
       "}"
     ],
     "description": "Trait declaration"
@@ -211,7 +221,7 @@
     "prefix": "impl",
     "body": [
       "impl ${1:Trait} for ${2:Type} {",
-      "\tlet ${3:method}(self) -> ${4:ReturnType} = {",
+      "\tfn ${3:method}(self): ${4:ReturnType} {",
       "\t\t$0",
       "\t}",
       "}"
@@ -221,7 +231,7 @@
   "Closure": {
     "prefix": "closure",
     "body": [
-      "(${1:params}) -> ${0:expr}"
+      "(${1:params}) => ${0:expr}"
     ],
     "description": "Anonymous lambda expression"
   },
@@ -245,7 +255,7 @@
     "prefix": "collect",
     "body": [
       "collect {",
-      "\tlet ${1:name} = ${2:expr}?",
+      "\tconst ${1:name} = ${2:expr}?",
       "\t$0",
       "}"
     ],
@@ -303,7 +313,7 @@
   "Use Guard (Result)": {
     "prefix": "user",
     "body": [
-      "use ${1:value} <- Result.guard(${2:result}, (${3:e}) -> ${0:fallback})"
+      "use ${1:value} <- Result.guard(${2:result}, (${3:e}) => ${0:fallback})"
     ],
     "description": "Result guard — unwraps `Ok` into `value`, runs the error handler on `Err`"
   }

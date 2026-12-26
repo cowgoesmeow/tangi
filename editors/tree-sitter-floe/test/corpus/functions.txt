@@ -1,0 +1,129 @@
+===
+Async exported function with inferred result
+===
+
+export async fn load() { fetch() }
+
+---
+
+(source_file
+  (export_declaration
+    (function_declaration
+      name: (identifier)
+      parameters: (parameter_list)
+      body: (block
+        (expression_statement
+          (call_expression
+            function: (primary_expression (identifier))
+            (argument_list)))))))
+
+===
+Mutable local and reassignment statement
+===
+
+fn counter() {
+  let count: number = 0
+  count = count + 1
+  count
+}
+
+---
+
+(source_file
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block
+      (let_declaration
+        name: (identifier)
+        (primitive_type)
+        (primary_expression (number)))
+      (assignment_statement
+        left: (identifier)
+        right: (binary_expression
+          left: (primary_expression (identifier))
+          operator: (operator)
+          right: (primary_expression (number))))
+      (expression_statement (primary_expression (identifier))))))
+
+===
+First class functions and function type arrows
+===
+
+typealias Callback = (number) -> number
+fn increment(value: number): number { value + 1 }
+const callback: Callback = increment
+const closure = (value: number) => value + 1
+
+---
+
+(source_file
+  (type_declaration
+    name: (type_identifier)
+    definition: (function_type
+      (function_type_param (primitive_type))
+      (primitive_type)))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter name: (identifier) type: (primitive_type)))
+    return_type: (primitive_type)
+    body: (block
+      (expression_statement
+        (binary_expression
+          left: (primary_expression (identifier))
+          operator: (operator)
+          right: (primary_expression (number))))))
+  (const_declaration
+    (identifier)
+    (type_identifier)
+    (primary_expression (identifier)))
+  (const_declaration
+    (identifier)
+    (arrow_closure
+      (lambda_parameter name: (identifier) type: (primitive_type))
+      body: (binary_expression
+        left: (primary_expression (identifier))
+        operator: (operator)
+        right: (primary_expression (number))))))
+
+===
+For and trait methods use named function syntax
+===
+
+for User {
+  export fn display(self): string { self.name }
+}
+trait Display {
+  fn display(self): string
+  fn label(self) { self.name }
+}
+
+---
+
+(source_file
+  (for_block
+    type: (type_identifier)
+    (function_declaration
+      name: (identifier)
+      parameters: (parameter_list (parameter name: (self)))
+      return_type: (primitive_type)
+      body: (block
+        (expression_statement
+          (member_expression
+            object: (primary_expression (self))
+            property: (identifier))))))
+  (trait_declaration
+    name: (type_identifier)
+    (trait_method
+      name: (identifier)
+      parameters: (parameter_list (parameter name: (self)))
+      return_type: (primitive_type))
+    (trait_method
+      name: (identifier)
+      parameters: (parameter_list (parameter name: (self)))
+      body: (block
+        (expression_statement
+          (member_expression
+            object: (primary_expression (self))
+            property: (identifier)))))))

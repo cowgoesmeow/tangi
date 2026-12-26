@@ -332,7 +332,7 @@ pub(super) fn plan_probe(
         {
             let ts_args: Vec<String> = args.iter().map(arg_to_ts_approx).collect();
             lines.push(format!(
-                "export let _r{} = new {}({});",
+                "export const _r{} = new {}({});",
                 probe_index,
                 type_name,
                 ts_args.join(", "),
@@ -407,13 +407,13 @@ pub(super) fn plan_probe(
                                 // Probe uses the original field name to access the property
                                 let field = &f.field;
                                 lines.push(format!(
-                                    "export let __probe_{field}_{inlined_id} = _tmp_{inlined_id}.{field};"
+                                    "export const __probe_{field}_{inlined_id} = _tmp_{inlined_id}.{field};"
                                 ));
                             }
                         } else {
                             let binding_name = decl.binding.binding_name();
                             lines.push(format!(
-                                "export let __probe_{binding_name}_{inlined_id} = {call_expr};"
+                                "export const __probe_{binding_name}_{inlined_id} = {call_expr};"
                             ));
                         }
                         // Don't increment probe_index — these don't use _rN naming
@@ -436,13 +436,13 @@ pub(super) fn plan_probe(
                     for f in fields {
                         let field = &f.field;
                         lines.push(format!(
-                            "export let __probe_{field}_{inlined_id} = _tmp_{inlined_id}.{field};"
+                            "export const __probe_{field}_{inlined_id} = _tmp_{inlined_id}.{field};"
                         ));
                     }
                 } else {
                     let binding_name = decl.binding.binding_name();
                     lines.push(format!(
-                        "export let __probe_{binding_name}_{inlined_id} = {call_ts};"
+                        "export const __probe_{binding_name}_{inlined_id} = {call_ts};"
                     ));
                 }
             }
@@ -615,7 +615,7 @@ pub(super) fn plan_probe(
                 call.callee,
             ));
             for i in 0..names.len() {
-                lines.push(format!("export let _r{}_{i} = {tmp}[{i}];", call.index));
+                lines.push(format!("export const _r{}_{i} = {tmp}[{i}];", call.index));
             }
         } else if let ConstBinding::Object(fields) = &call.binding {
             // For object destructuring: const { data } = useSuspenseQuery(...)
@@ -630,13 +630,13 @@ pub(super) fn plan_probe(
                 // Use __probe_{field}_ prefix so the LSP enhancement can find
                 // and fix `any` results by querying the function's return type.
                 lines.push(format!(
-                    "export let __probe_{}_r{}_{i} = {tmp}.{};",
+                    "export const __probe_{}_r{}_{i} = {tmp}.{};",
                     f.field, call.index, f.field,
                 ));
             }
         } else {
             lines.push(format!(
-                "export let _r{} = {}{type_args_str}({args_str});",
+                "export const _r{} = {}{type_args_str}({args_str});",
                 call.index, call.callee,
             ));
         }
@@ -651,7 +651,7 @@ pub(super) fn plan_probe(
 
     for (obj, field) in &member_accesses {
         lines.push(format!(
-            "export let __member_{obj}_{field} = {obj}.{field};",
+            "export const __member_{obj}_{field} = {obj}.{field};",
         ));
     }
 
@@ -870,19 +870,19 @@ pub(super) fn plan_probe(
                             }
                         }
                         let field = &path[end_idx];
-                        lines.push(format!("export let {export_name} = {expr}.{field};"));
+                        lines.push(format!("export const {export_name} = {expr}.{field};"));
                         // Also capture the result of CALLING the method (the builder value)
                         // and its awaited form. This handles thenable builders (e.g. drizzle's
                         // `.returning()` returns a PromiseLike that resolves to the rows).
                         // Calling in the probe is safe: tsrs only type-checks it, never executes.
                         let called_name = format!("__chain_called_{chain_key}");
-                        lines.push(format!("export let {called_name} = {expr}.{field}();"));
+                        lines.push(format!("export const {called_name} = {expr}.{field}();"));
                         let await_name = format!("__chain_await_{chain_key}");
                         let await_fn = format!("{await_name}_fn");
                         lines.push(format!(
                             "declare function {await_fn}(): Awaited<typeof {called_name}>;"
                         ));
-                        lines.push(format!("export let {await_name} = {await_fn}();"));
+                        lines.push(format!("export const {await_name} = {await_fn}();"));
                     }
                 }
             } else {
@@ -912,7 +912,7 @@ pub(super) fn plan_probe(
 
                     let export_name = format!("__chain_{chain_key}");
                     if emitted_chain_exports.insert(export_name.clone()) {
-                        lines.push(format!("export let {export_name} = {ret_name}.{field};"));
+                        lines.push(format!("export const {export_name} = {ret_name}.{field};"));
                     }
                 }
             }
@@ -1032,7 +1032,7 @@ pub(super) fn plan_probe(
         lines.push(format!("let _jcParams_{comp} = _extract(_jcChild_{comp});"));
         for i in 0..probe.param_count {
             lines.push(format!(
-                "export let __jsxc_{comp}_{i} = _jcParams_{comp}[{i}];",
+                "export const __jsxc_{comp}_{i} = _jcParams_{comp}[{i}];",
             ));
         }
     }
@@ -1146,14 +1146,14 @@ fn emit_per_handler_chain_probes(
                 for step in &steps {
                     expr = format!("{expr}.{step}");
                 }
-                lines.push(format!("export let __chain_{chain_key} = {expr};"));
-                lines.push(format!("export let __chain_called_{chain_key} = {expr}();"));
+                lines.push(format!("export const __chain_{chain_key} = {expr};"));
+                lines.push(format!("export const __chain_called_{chain_key} = {expr}();"));
                 let await_fn = format!("__chain_await_{chain_key}_fn");
                 lines.push(format!(
                     "declare function {await_fn}(): Awaited<typeof __chain_called_{chain_key}>;"
                 ));
                 lines.push(format!(
-                    "export let __chain_await_{chain_key} = {await_fn}();"
+                    "export const __chain_await_{chain_key} = {await_fn}();"
                 ));
             }
         }
@@ -1561,7 +1561,7 @@ fn collect_member_accesses_on_imports(
                     collect_member_accesses_expr(&func.body, imported_names, accesses);
                 }
             }
-            ItemKind::Expr(expr) => collect_member_accesses_expr(expr, imported_names, accesses),
+            ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => collect_member_accesses_expr(expr, imported_names, accesses),
             _ => {}
         }
     }
@@ -1606,7 +1606,7 @@ fn collect_member_accesses_expr(
                     ItemKind::Function(func) => {
                         collect_member_accesses_expr(&func.body, imported_names, accesses)
                     }
-                    ItemKind::Expr(e) => collect_member_accesses_expr(e, imported_names, accesses),
+                    ItemKind::Expr(e) | ItemKind::Assign { value: e, .. } => collect_member_accesses_expr(e, imported_names, accesses),
                     _ => {}
                 }
             }

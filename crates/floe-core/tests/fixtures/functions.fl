@@ -1,9 +1,9 @@
-export let add(a: number, b: number) -> number = {
+export fn add(a: number, b: number): number {
     a + b
 }
 
-let _greet(name: string, greeting: string = "Hello") -> string = {
+fn _greet(name: string, greeting: string = "Hello"): string {
     `${greeting}, ${name}!`
 }
 
-let _double(n: number) -> number = { n * 2 }
+fn _double(n: number): number { n * 2 }

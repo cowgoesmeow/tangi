@@ -1,10 +1,10 @@
 // todo as function body placeholder
-let processPayment(amount: number) -> number = {
+fn processPayment(amount: number): number {
   todo
 }
 
 // unreachable in match arm
-let describe(n: number) -> string = {
+fn describe(n: number): string {
   match n {
     1 -> "one",
     2 -> "two",
@@ -13,7 +13,7 @@ let describe(n: number) -> string = {
 }
 
 // todo in let
-let placeholder = todo
+const placeholder = todo
 
 // unreachable as expression
-let guard = unreachable
+const guard = unreachable

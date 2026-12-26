@@ -26,11 +26,11 @@ function build(compiler, success) {
   }
 }
 try {
-function checkStandalone(compiler) {
+function checkStandalone(compiler, legacy) {
   // No tsconfig, environment config or installed TypeScript: keep this graph cacheable.
   const invoke = (...args) => execFileSync(compiler, args, { cwd: cached });
   for (const factor of [2, 2, 3, 2]) {
-    writeFileSync(join(cached, 'src/index.fl'), `export let scale(n: number) -> number = { n * ${factor} }\n`);
+    writeFileSync(join(cached, 'src/index.fl'), `${legacy ? "export let scale(n: number) -> number =" : "export fn scale(n: number): number"} { n * ${factor} }\n`);
     invoke('build', 'src', '--emit', 'js', '--out-dir', 'out');
     const stamps = readdirSync(join(cached, '.floe/cache')).filter(file => /^standalone-.*\.stamp$/.test(file));
     assert.equal(stamps.length, 1, 'expected a standalone build receipt');
@@ -52,13 +52,16 @@ function checkStandalone(compiler) {
   symlinkSync(resolve('node_modules/typescript'), join(root, 'node_modules/typescript'), 'junction');
   run(previous || cli, 'config', 'helpers');
   const manifest = read('package.json');
-  const sample = read('lib/sample.fl');
-  const entry = read('lib/index.fl');
   const published = () => Object.fromEntries(readdirSync(join(root, 'output'), { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile())
     .map(entry => [join(entry.parentPath, entry.name), readFileSync(join(entry.parentPath, entry.name))]));
   // Keep the package, output tree and caches in place across compiler changes.
   for (const [step, compiler] of (previous ? [previous, cli, previous] : [cli]).entries()) {
+    const legacy = compiler === previous;
+    cpSync('tests/compatibility/0.12/src', join(root, 'lib'), { recursive: true });
+    if (!legacy) run(compiler, 'check', 'lib', '--fix');
+    const sample = read('lib/sample.fl');
+    const entry = read('lib/index.fl');
     build(compiler, true);
     if (step === 0) run(compiler, 'api', 'snapshot', '--output', 'original.json');
     else run(compiler, 'api', 'check', 'original.json');
@@ -66,7 +69,7 @@ function checkStandalone(compiler) {
     if (step === 2) run(compiler, 'api', 'check', 'candidate.json');
     run(process.execPath, tsc, '--strict', '--module', 'nodenext', '--target', 'es2022', '--exactOptionalPropertyTypes', '--noUncheckedIndexedAccess', 'consumer.mts');
     run(process.execPath, 'consumer.mjs');
-    checkStandalone(compiler);
+    checkStandalone(compiler, legacy);
     // The configured package also needs to replace its implementation through public exports.
     write('lib/index.fl', entry.replace('scale(_, 2)', 'scale(_, 3)'));
     build(compiler, true);
@@ -80,7 +83,7 @@ function checkStandalone(compiler) {
     build(compiler, true);
     run(process.execPath, 'consumer.mjs');
     const files = published();
-    write('lib/sample.fl', 'export let invalid: number = "wrong"\n');
+    write('lib/sample.fl', `export ${legacy ? "let" : "const"} invalid: number = "wrong"\n`);
     build(compiler, false);
     assert.equal(read('package.json'), manifest);
     assert.deepEqual(published(), files, 'failed build modified published output');

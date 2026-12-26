@@ -12,7 +12,7 @@ fn generated_valid_and_malformed_programs_preserve_pipeline_invariants() {
     for seed in generated_programs::seeds() {
         for (case, (expression, _)) in generated_programs::cases(seed).iter().enumerate() {
             let source = format!(
-                "{}\nexport let generated() -> number = {{ {expression} }}",
+                "{}\nexport fn generated(): number {{ {expression} }}",
                 generated_programs::PRELUDE
             );
             eprintln!("FLOE_ROBUSTNESS_SEED={seed} case={case}: {source}");
@@ -24,16 +24,16 @@ fn generated_valid_and_malformed_programs_preserve_pipeline_invariants() {
             // Guaranteed syntax failures, including Unicode and EOF recovery.
             // Unlike random mutation, rejection is itself a checked property.
             for suffix in [
-                "\nexport let broken = }",
-                "\nexport let broken = \"λ",
-                "\nexport let broken = match Some(1) { Some(x) ->",
+                "\nexport const broken = }",
+                "\nexport const broken = \"λ",
+                "\nexport const broken = match Some(1) { Some(x) ->",
             ] {
                 assert!(
                     !exercise(&format!("{source}{suffix}")),
                     "accepted malformed suffix: {suffix:?}"
                 );
             }
-            let invalid = source.replace("generated() -> number", "generated() -> string");
+            let invalid = source.replace("generated(): number", "generated(): string");
             assert!(!exercise(&invalid), "inferred number accepted as string");
         }
     }
@@ -43,20 +43,20 @@ fn generated_valid_and_malformed_programs_preserve_pipeline_invariants() {
 fn pathological_inference_remains_bounded_and_preserves_constraints() {
     for width in [8, 24, 48] {
         let mut source = String::from(
-            "let identity<T>(x: T) -> T = { x }\n\
-             let apply<T, U>(x: T, f: (T) -> U) -> U = { f(x) }\n\
-             export let stress() -> number = {\nlet v0 = 1\n",
+            "fn identity<T>(x: T): T { x }\n\
+             fn apply<T, U>(x: T, f: (T) -> U): U { f(x) }\n\
+             export fn stress(): number {\nconst v0 = 1\n",
         );
         for index in 1..=width {
             source.push_str(&format!(
-                "let v{index} = apply(identity(v{}), (x) -> identity(x + 1))\n",
+                "const v{index} = apply(identity(v{}), (x) => identity(x + 1))\n",
                 index - 1
             ));
         }
         source.push_str(&format!("v{width}\n}}"));
         assert!(exercise(&source), "width={width}: {source}");
         assert!(!exercise(
-            &source.replace("stress() -> number", "stress() -> string")
+            &source.replace("stress(): number", "stress(): string")
         ));
     }
     // Branching generic applications and heterogeneous tuples exercise repeated
@@ -69,8 +69,8 @@ fn pathological_inference_remains_bounded_and_preserves_constraints() {
             value = format!("pair({value}, \"λ\")");
         }
         let source = format!(
-            "let pair<A, B>(a: A, b: B) -> (A, B) = {{ (a, b) }}\n\
-             export let nested() -> {ty} = {{ {value} }}"
+            "fn pair<A, B>(a: A, b: B): (A, B) {{ (a, b) }}\n\
+             export fn nested(): {ty} {{ {value} }}"
         );
         assert!(exercise(&source), "depth={depth}: {source}");
         assert!(!exercise(&source.replace("\"λ\"", "true")));
@@ -80,22 +80,22 @@ fn pathological_inference_remains_bounded_and_preserves_constraints() {
 #[test]
 fn unterminated_strings_are_errors_including_unicode_and_escaped_quotes() {
     for literal in ["\"", "\"λ", "\"λ\\", "\"λ\\\""] {
-        assert!(!exercise(&format!("export let text = {literal}")));
+        assert!(!exercise(&format!("export const text = {literal}")));
     }
     for literal in ["\"\"", "\"λ\"", "\"λ\\\"\""] {
-        assert!(exercise(&format!("export let text = {literal}")));
+        assert!(exercise(&format!("export const text = {literal}")));
     }
 }
 
 #[test]
 fn grouped_expressions_ignore_commas_inside_braces_and_brackets() {
     for source in [
-        "export let array() -> Array<number> = { ([1, 2]) }",
-        "export let choice() -> number = { (match true { true -> 1, false -> 2 }) }",
-        "type Point = { x: number, y: number }\nexport let point() -> Point = { (Point { x: 1, y: 2 }) }",
-        "export let tuple() -> (Array<number>, number) = { ([1, 2], 3) }",
-        "export let pair = (<span>[</span>, <span>]</span>)",
-        "export let grouped = (<span>a,b</span>)",
+        "export fn array(): Array<number> { ([1, 2]) }",
+        "export fn choice(): number { (match true { true -> 1, false -> 2 }) }",
+        "type Point = { x: number, y: number }\nexport fn point(): Point { (Point { x: 1, y: 2 }) }",
+        "export fn tuple(): (Array<number>, number) { ([1, 2], 3) }",
+        "export const pair = (<span>[</span>, <span>]</span>)",
+        "export const grouped = (<span>a,b</span>)",
     ] {
         assert!(exercise(source), "{source}");
     }
@@ -133,7 +133,7 @@ fn exercise(source: &str) -> bool {
 
 #[test]
 fn malformed_template_escapes_preserve_following_unicode() {
-    for input in [r#"export let text = `\u123λ`"#, r#"export let text = `\λ`"#] {
+    for input in [r#"export const text = `\u123λ`"#, r#"export const text = `\λ`"#] {
         let module = analyse_module(input, ModuleInputs::default());
         let output = Codegen::new().preview_lowering(&module.program);
         assert!(output.code.contains('λ'), "{}", output.code);
@@ -144,14 +144,14 @@ fn malformed_template_escapes_preserve_following_unicode() {
 fn mutate_syntax_and_types_at_character_boundaries() {
     // Include valid replacements so mutations reach type checking and semantic lowering.
     let seeds = [
-        "export let inc(n: number) -> number = { n + 1 }",
-        "type Tree = | Leaf | Branch(Tree)\nlet _t = Branch(Leaf)",
-        "let _v = [1, 2] |> Array.map((x) -> x + 1)",
-        "let _v = match Some(1) { Some(x) -> x, None -> 0 }",
-        "typealias Box<T> = Array<T>\nlet _v: Box<number> = [1]",
-        "let _label = `café ${1 + 2}`",
-        "let _view = <p title=\"a\">{42}</p>",
-        "let _bad = match [1] { [x, ..tail] ->",
+        "export fn inc(n: number): number { n + 1 }",
+        "type Tree = | Leaf | Branch(Tree)\nconst _t = Branch(Leaf)",
+        "const _v = [1, 2] |> Array.map((x) => x + 1)",
+        "const _v = match Some(1) { Some(x) -> x, None -> 0 }",
+        "typealias Box<T> = Array<T>\nconst _v: Box<number> = [1]",
+        "const _label = `café ${1 + 2}`",
+        "const _view = <p title=\"a\">{42}</p>",
+        "const _bad = match [1] { [x, ..tail] ->",
     ];
     let replacements = [
         "", "{", "\"", "/*", "λ", "\n", "0", "x", "->", "?", "<", "😀", "|>", "(", "}", "\\",
@@ -193,25 +193,25 @@ fn cyclic_aliases_are_rejected_but_recursive_data_and_nested_types_work() {
         );
     }
     assert!(exercise(
-        "type Tree = | Leaf | Branch(Tree)\nlet _t = Branch(Leaf)"
+        "type Tree = | Leaf | Branch(Tree)\nconst _t = Branch(Leaf)"
     ));
     let inner = format!("{}number{}", "Array<".repeat(16), ">".repeat(16));
     assert!(exercise(&format!(
-        "export let id(x: {inner}) -> {inner} = {{ x }}"
+        "export fn id(x: {inner}): {inner} {{ x }}"
     )));
 }
 
 #[test]
 fn depth_is_bounded_even_for_iteratively_parsed_chains() {
     for (prefix, open, close) in [
-        ("let x = ", "(", ")"),
-        ("let x = ", "-", ""),
-        ("let x = ", "1 + ", ""),
-        ("let x = a", ".b", ""),
-        ("let x = a", " |> f", ""),
-        ("let x = ", "<p>", "</p>"),
-        ("let x = ", "`${", "}`"),
-        ("let x = match t { ", "Some(", ")"),
+        ("const x = ", "(", ")"),
+        ("const x = ", "-", ""),
+        ("const x = ", "1 + ", ""),
+        ("const x = a", ".b", ""),
+        ("const x = a", " |> f", ""),
+        ("const x = ", "<p>", "</p>"),
+        ("const x = ", "`${", "}`"),
+        ("const x = match t { ", "Some(", ")"),
         ("typealias T = ", "Array<", ">"),
     ] {
         let source = format!("{prefix}{}1{}", open.repeat(1024), close.repeat(1024));
@@ -224,10 +224,10 @@ fn depth_is_bounded_even_for_iteratively_parsed_chains() {
         assert!(!exercise(&source));
     }
     let chain = " + 1".repeat(30);
-    let combined = format!("let x = (1{chain}){chain}");
+    let combined = format!("const x = (1{chain}){chain}");
     let errors = Parser::parse(&combined).expect_err("grouping must not reset tree height");
     assert!(errors[0].message.contains("nesting limit"));
-    assert!(exercise(&format!("let _xs = [1{chain}, 1{chain}]")));
-    let wide = format!("let _xs = [{}]", "1,".repeat(1000));
+    assert!(exercise(&format!("const _xs = [1{chain}, 1{chain}]")));
+    let wide = format!("const _xs = [{}]", "1,".repeat(1000));
     assert!(exercise(&wide));
 }

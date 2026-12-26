@@ -403,7 +403,7 @@ fn static_config(source: &str) -> Result<Value, String> {
                 && !import.trusted && import.default_import.is_none() && import.for_specifiers.is_empty()
                 && import.specifiers.len() == 1 && import.specifiers[0].name == "defineConfig"
                 && import.specifiers[0].alias.is_none() && !import.specifiers[0].trusted => imported = true,
-            ItemKind::Const(decl) if imported && exported.is_none() && !decl.exported && decl.type_ann.is_none() => {
+            ItemKind::Const(decl) if imported && exported.is_none() && !decl.exported && !decl.mutable && decl.type_ann.is_none() => {
                 let ConstBinding::Name(name) = decl.binding else { return Err("config constants require simple names".into()); };
                 if name == "defineConfig" || locals.contains_key(&name) { return Err(format!("duplicate config binding {name:?}")); }
                 let before = budget;

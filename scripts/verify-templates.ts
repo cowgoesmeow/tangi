@@ -117,7 +117,7 @@ try {
   const api = readFileSync(join(domain, "src/index.fl"), "utf8");
   write(domain, "src/index.fl", api + `
 export type Status = | Ready(number) | Waiting
-export let currentStatus() -> Status = { Ready(42) }
+export fn currentStatus(): Status { Ready(42) }
 `);
   run(repo, "bun", "install");
   mkdirSync(join(app, "src"));
@@ -126,7 +126,7 @@ export let currentStatus() -> Status = { Ready(42) }
   samples.forEach((source, i) => write(app, "src/sample" + i + ".fl", source + "\n"));
   write(app, "app.ts", blocks(domain, "ts")[0]);
   write(app, "src/abi.fl", `import { Status, currentStatus } from "@local/domain"
-export let count() -> number = {
+export fn count(): number {
     match currentStatus() {
         Ready(n) -> n,
         Waiting -> 0,
@@ -141,7 +141,7 @@ export let count() -> number = {
   run(nested, "floe", "check", ".");
   run(app, "floe", "build", "src", "--emit", "js", "--out-dir", "dist");
   for (const [producer, path, bad, importer] of [
-    [domain, "src/index.fl", 'export let greet(name: string) -> number = { 0 }', "sample0.fl"],
+    [domain, "src/index.fl", 'export fn greet(name: string): number { 0 }', "sample0.fl"],
     [sdk, "src/index.ts", 'export function twice(n: number): string { return String(n); }', "sample1.fl"],
   ]) {
     const good = readFileSync(join(producer, path), "utf8");

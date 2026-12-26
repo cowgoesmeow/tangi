@@ -34,10 +34,10 @@ function mixedProducer(cli: string) {
   write(dir, "sdk.ts", `export type Box<T> = { value: T };
 export function read<T>(box: Box<T>): T { return box.value; }
 export function plusOne(n: number): number { return n + 1; }`);
-  write(dir, "control.fl", 'import trusted { plusOne } from "./sdk"\nexport let control(n: number) -> number = { plusOne(n) }\n');
+  write(dir, "control.fl", 'import trusted { plusOne } from "./sdk"\nexport fn control(n: number): number { plusOne(n) }\n');
   run(dir, cli, "check", "control.fl");
   const source = `import trusted { Box, read, plusOne } from "./sdk"
-export let answer(box: Box<number>) -> number = { plusOne(read(box)) }
+export fn answer(box: Box<number>): number { plusOne(read(box)) }
 `;
   write(dir, "main.fl", source);
   run(dir, cli, "check", "main.fl");
@@ -75,7 +75,7 @@ function configuredConsumers(cli: string) {
   for (const target of ["server", "client"]) {
     write(dir, `entry.${target}.fl`, `import trusted { selected } from "@example/targets"
 import trusted { read } from "./bridge"
-export let answer() -> number = { read(selected()) }
+export fn answer(): number { read(selected()) }
 `);
     run(dir, cli, "check", `entry.${target}.fl`);
     run(dir, cli, "build", `entry.${target}.fl`, "--emit", "js", "--out-dir", `lib-${target}`);
@@ -102,7 +102,7 @@ const wrong: string = client();`);
   `);
   assert.equal(run(dir, node, "bundle.mjs"), "42");
   assert(existsSync(join(dir, "client/client.mjs")));
-  write(dir, "invalid.client.fl", 'import trusted { basename } from "node:path"\nexport let name() -> string = { basename("example") }\n');
+  write(dir, "invalid.client.fl", 'import trusted { basename } from "node:path"\nexport fn name(): string { basename("example") }\n');
   const invalid = spawnSync(cli, ["check", "invalid.client.fl"], { cwd: dir, encoding: "utf8", timeout: 30_000,
     env: { HOME: sandbox, PATH: join(dir, "node_modules/.bin") } });
   assert.equal(invalid.status, 1, invalid.stderr);
@@ -154,8 +154,8 @@ try {
     if (name.endsWith("-plugin")) assert.equal(manifest.dependencies["@floeorg/core"], version);
   }
   mixedProducer(cli);
-  write(app, "src/math.fl", "export let inc(n: number) -> number = { n + 1 }\n");
-  write(app, "src/main.fl", 'import { inc } from "./math"\nexport let answer() -> number = { inc(41) }\n');
+  write(app, "src/math.fl", "export fn inc(n: number): number { n + 1 }\n");
+  write(app, "src/main.fl", 'import { inc } from "./math"\nexport fn answer(): number { inc(41) }\n');
   write(app, "load.ts", 'import floe from "@floeorg/bun-plugin"; Bun.plugin(floe()); console.log((await import("./src/main.fl")).answer());');
   assert.equal(run(app, bun, "load.ts"), "42");
   write(app, "bundle.mjs", `
@@ -188,11 +188,11 @@ try {
   mkdirSync(nested, { recursive: true });
   write(app, "tsconfig.json", JSON.stringify({ compilerOptions: { strict: true, module: "esnext",
     moduleResolution: "bundler", paths: { "#math": ["./src/math.fl"] } } }));
-  write(nested, "entry.fl", 'import { inc } from "#math"\nimport trusted { twice } from "@example/scale"\nexport let compute(n: number) -> number = { twice(inc(n)) }\n');
+  write(nested, "entry.fl", 'import { inc } from "#math"\nimport trusted { twice } from "@example/scale"\nexport fn compute(n: number): number { twice(inc(n)) }\n');
   run(nested, cli, "check", "entry.fl");
   run(nested, cli, "build", "entry.fl", "--out-dir", "generated");
   assert(existsSync(join(nested, "generated/entry.ts")));
-  write(app, "src/main.fl", 'import { inc } from "./math"\nimport trusted { twice } from "@example/scale"\nexport let answer() -> number = { twice(inc(20)) }\n');
+  write(app, "src/main.fl", 'import { inc } from "./math"\nimport trusted { twice } from "@example/scale"\nexport fn answer(): number { twice(inc(20)) }\n');
   run(app, cli, "check", "src");
   const build = () => run(app, cli, "build", "src", "--emit", "js", "--out-dir", "lib");
   build();

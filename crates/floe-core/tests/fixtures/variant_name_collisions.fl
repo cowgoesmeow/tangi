@@ -11,7 +11,7 @@ type Bag = | Ok(number, number)
     | None
     | Missing
 
-let readBag(b: Bag) -> number = {
+fn readBag(b: Bag): number {
     match b {
         Ok(a, c) -> a + c,
         Err(code) -> code,
@@ -23,7 +23,7 @@ let readBag(b: Bag) -> number = {
 
 // The guard path collects bindings through a second call site.
 
-let readGuarded(b: Bag) -> number = {
+fn readGuarded(b: Bag): number {
     match b {
         Ok(a, c) when a > 0 -> a + c,
         Err(code) when code > 0 -> code,
@@ -34,14 +34,14 @@ let readGuarded(b: Bag) -> number = {
 
 // The builtin Result and Option keep their own layouts.
 
-let readResult(r: Result<number, string>) -> number = {
+fn readResult(r: Result<number, string>): number {
     match r {
         Ok(v) -> v,
         Err(_) -> 0,
     }
 }
 
-let readOption(o: Option<number>) -> number = {
+fn readOption(o: Option<number>): number {
     match o {
         Some(v) -> v,
         None -> 0,

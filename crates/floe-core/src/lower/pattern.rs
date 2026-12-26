@@ -220,7 +220,10 @@ impl Lowerer<'_> {
                     }
                     SyntaxKind::L_BRACE => {
                         // Record pattern
-                        let fields = self.lower_record_pattern_fields(node);
+                        let fields = node.children()
+                            .filter(|c| c.kind() == SyntaxKind::VARIANT_FIELD_PATTERN)
+                            .filter_map(|c| self.lower_variant_field_pattern(&c))
+                            .collect();
                         return Some(Pattern {
                             kind: PatternKind::Record { fields },
                             span,
@@ -308,28 +311,5 @@ impl Lowerer<'_> {
             });
 
         Some((name, nested))
-    }
-
-    pub(super) fn lower_record_pattern_fields(
-        &mut self,
-        node: &SyntaxNode,
-    ) -> Vec<(String, Pattern)> {
-        let mut fields = Vec::new();
-        let idents = self.collect_idents(node);
-
-        // Simple approach: collect ident tokens and check for colon patterns
-        // This needs more sophisticated handling for complex patterns
-        for ident in &idents {
-            // For now, assume shorthand: `{ x }` → `{ x: x }`
-            fields.push((
-                ident.clone(),
-                Pattern {
-                    kind: PatternKind::Binding(ident.clone()),
-                    span: self.node_span(node),
-                },
-            ));
-        }
-
-        fields
     }
 }

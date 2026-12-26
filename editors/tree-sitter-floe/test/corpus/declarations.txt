@@ -52,7 +52,7 @@ import { a, b, c } from "mod"
 Function declaration
 ===
 
-let greet(name: string) -> string = {
+fn greet(name: string): string {
     name
 }
 
@@ -75,7 +75,7 @@ let greet(name: string) -> string = {
 Function with uppercase name
 ===
 
-let HomePage() -> JSX.Element = {
+fn HomePage(): JSX.Element {
     return ()
 }
 
@@ -98,7 +98,7 @@ let HomePage() -> JSX.Element = {
 Generic function declaration
 ===
 
-let identity<T>(x: T) -> T = {
+fn identity<T>(x: T): T {
     x
 }
 
@@ -123,7 +123,7 @@ let identity<T>(x: T) -> T = {
 Generic function with multiple type parameters
 ===
 
-let pair<A, B>(a: A, b: B) -> A = {
+fn pair<A, B>(a: A, b: B): A {
     a
 }
 
@@ -152,7 +152,7 @@ let pair<A, B>(a: A, b: B) -> A = {
 Const declaration
 ===
 
-let x = 42
+const x = 42
 
 ---
 
@@ -166,7 +166,7 @@ let x = 42
 Const with type annotation
 ===
 
-let name: string = "hello"
+const name: string = "hello"
 
 ---
 
@@ -182,7 +182,7 @@ let name: string = "hello"
 Const with array pattern is an error
 ===
 
-let [a, b] = pair
+const [a, b] = pair
 
 ---
 
@@ -198,7 +198,7 @@ let [a, b] = pair
 Const with tuple pattern
 ===
 
-let (a, b) = pair
+const (a, b) = pair
 
 ---
 
@@ -214,7 +214,7 @@ let (a, b) = pair
 Const with destructuring object
 ===
 
-let { x, y } = point
+const { x, y } = point
 
 ---
 
@@ -303,7 +303,7 @@ type Validation =
 Export function
 ===
 
-export let hello() -> string = {
+export fn hello(): string {
     "world"
 }
 
@@ -325,7 +325,7 @@ export let hello() -> string = {
 Export const
 ===
 
-export let pi = 3
+export const pi = 3
 
 ---
 
@@ -360,7 +360,7 @@ type Box<T> = {
 Use bind with single binding
 ===
 
-let _test() -> string = {
+fn _test(): string {
     use x <- doSomething(42)
     x
 }
@@ -390,7 +390,7 @@ let _test() -> string = {
 Use bind with object destructure
 ===
 
-let _test() -> number = {
+fn _test(): number {
     use { a, b } <- provideValues()
     a + b
 }
@@ -423,7 +423,7 @@ let _test() -> number = {
 Use bind with zero binding
 ===
 
-let _test() -> () = {
+fn _test(): () {
     use <- delay(1000)
     Console.log("done")
 }
@@ -460,7 +460,7 @@ let _test() -> () = {
 Default export
 ===
 
-let app = 1
+const app = 1
 export default app
 
 ---
@@ -478,7 +478,7 @@ Impl trait for type
 ===
 
 impl Display for User {
-    let display(self) -> string = { self.name }
+    fn display(self): string { self.name }
 }
 
 ---

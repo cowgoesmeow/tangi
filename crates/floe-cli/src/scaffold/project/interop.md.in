@@ -9,7 +9,7 @@ Choose one form per module. For a non-throwing API, `trusted` keeps its return t
 ```floe
 import trusted { twice } from "@example/scale"
 
-export let double(n: number) -> number = {
+export fn double(n: number): number {
     twice(n)
 }
 ```
@@ -19,7 +19,7 @@ For a call that can throw, omit `trusted` and handle or return the error:
 ```floe
 import { twice } from "@example/scale"
 
-export let tryDouble(n: number) -> Result<number, Error> = {
+export fn tryDouble(n: number): Result<number, Error> {
     twice(n)
 }
 ```

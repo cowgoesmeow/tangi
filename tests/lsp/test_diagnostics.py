@@ -10,9 +10,9 @@ from . import fixtures as F
 
 
 VALID_SOURCES = [
-    ("user Ok constructor", "type Left = Ok(number, number) | Missing\nexport let pair() -> Left = { Ok(3, 5) }"),
-    ("generic structural record", 'typealias Box<T> = { value: T }\nexport let box: Box<string> = { value: "ok" }'),
-    ("contextual name in template", "let type = 5\nexport let text = `${type}`\n"),
+    ("user Ok constructor", "type Left = Ok(number, number) | Missing\nexport fn pair(): Left { Ok(3, 5) }"),
+    ("generic structural record", 'typealias Box<T> = { value: T }\nexport const box: Box<string> = { value: "ok" }'),
+    ("contextual name in template", "const type = 5\nexport const text = `${type}`\n"),
     ("simple", F.SIMPLE),
     ("types + unions", F.TYPES),
     ("pipes", F.PIPES),
@@ -77,12 +77,12 @@ def test_branching_generic_expansion_reports_complexity(lsp):
     nested = "number"
     for _ in range(25):
         nested = f"Pair<{nested}>"
-    result = open_doc(lsp, URI, f"typealias Pair<T> = {{ left: T, right: T }}\nlet identity(value: {nested}) -> {nested} = {{ value }}")
+    result = open_doc(lsp, URI, f"typealias Pair<T> = {{ left: T, right: T }}\nfn identity(value: {nested}): {nested} {{ value }}")
     assert any("structural complexity budget" in error["message"] and error["range"]["start"]["line"] == 1 for error in result.errors)
 
 
 def test_generic_structural_record_checks_payload_and_scopes_parameter(lsp):
-    source = 'typealias Box<T> = { value: T }\nlet bad: Box<number> = { value: "wrong" }\nlet leaked: T = 1'
+    source = 'typealias Box<T> = { value: T }\nconst bad: Box<number> = { value: "wrong" }\nconst leaked: T = 1'
     result = open_doc(lsp, URI, source)
     assert any("number" in error["message"] and "string" in error["message"] for error in result.errors)
     unknown = [error for error in result.errors if "unknown type `T`" in error["message"]]
@@ -91,7 +91,7 @@ def test_generic_structural_record_checks_payload_and_scopes_parameter(lsp):
 
 
 def test_nested_interpolation_reports_the_original_line(lsp):
-    result = open_doc(lsp, URI, "let text = `first\n${`nested ${1 +}`}`\n")
+    result = open_doc(lsp, URI, "const text = `first\n${`nested ${1 +}`}`\n")
     assert result.errors
     for error in result.errors:
         start = error["range"]["start"]
@@ -100,7 +100,7 @@ def test_nested_interpolation_reports_the_original_line(lsp):
 
 @pytest.mark.parametrize("value", ["Some(None)", "Value(Clear)"])
 def test_ambiguous_erased_payload(lsp, value):
-    result = open_doc(lsp, URI, f"let x = {value}\n")
+    result = open_doc(lsp, URI, f"const x = {value}\n")
     assert any("cannot distinguish" in error["message"] for error in result.errors)
 
 
@@ -111,7 +111,7 @@ def test_banned_keywords_produce_errors(lsp):
 
 
 def test_reserved_word_binding_errors(lsp):
-    """`let for = 1` should report one error that names the word."""
+    """`const for = 1` should report one error that names the word."""
     result = open_doc(lsp, URI, F.RESERVED_WORD_BINDING)
     assert len(result.errors) == 1, f"Expected one error, got: {result.errors}"
     message = result.errors[0].get("message", "")
@@ -127,7 +127,7 @@ def test_reserved_word_parameter_errors(lsp):
 
 
 def test_floe_keyword_binding_errors(lsp):
-    """`let match = 1` should report one error that names the word."""
+    """`const match = 1` should report one error that names the word."""
     result = open_doc(lsp, URI, F.FLOE_KEYWORD_BINDING)
     assert len(result.errors) == 1, f"Expected one error, got: {result.errors}"
     message = result.errors[0].get("message", "")
@@ -137,10 +137,10 @@ def test_floe_keyword_binding_errors(lsp):
 
 def test_named_partial_keeps_hole_types_in_source_order(lsp):
     source = """
-let pick(first: string, second: number, last: boolean) -> number = { second }
-let f = pick(last: _, second: 2, first: _)
-let valid = f(true, "ok")
-let invalid = f("wrong", false)
+fn pick(first: string, second: number, last: boolean): number { second }
+const f = pick(last: _, second: 2, first: _)
+const valid = f(true, "ok")
+const invalid = f("wrong", false)
 """
     result = open_doc(lsp, URI, source)
     assert result.errors
@@ -178,7 +178,7 @@ def test_undefined_variable(lsp):
 
 
 def test_deep_input_is_diagnosed_and_next_edit_recovers(lsp):
-    result = open_doc(lsp, URI, "let x = " + "(" * 2000 + "1" + ")" * 2000)
+    result = open_doc(lsp, URI, "const x = " + "(" * 2000 + "1" + ")" * 2000)
     error, = result.errors
     assert "nesting limit" in error["message"]
     assert not open_doc(lsp, URI, F.SIMPLE).errors
@@ -192,11 +192,11 @@ def test_type_mismatch(lsp):
 
 
 @pytest.mark.parametrize("source, code, target", [
-    ('let bad() -> Array<number> = { [1, 2] |> Array.take("two") }', "E001", '"two"'),
+    ('fn bad(): Array<number> { [1, 2] |> Array.take("two") }', "E001", '"two"'),
     ("typealias Tree = Array<Tree>", "E001", "Array<Tree>"),
-    ("let _read = ({ error }) -> error.message", "E025", "message"),
+    ("const _read = ({ error }) => error.message", "E025", "message"),
     ("type Tree = | Leaf | λ", "E028", "| λ"),
-    ("typealias Handler = (number) -> number\nlet bad(x: unknown) -> Result<Handler, Error> = { parse<Handler>(x) }", "E058", "Handler"),
+    ("typealias Handler = (number) -> number\nfn bad(x: unknown): Result<Handler, Error> { parse<Handler>(x) }", "E058", "Handler"),
 ])
 def test_invalid_contract_points_at_the_offending_type_or_value(lsp, source, code, target):
     result = open_doc(lsp, URI, source)
@@ -257,7 +257,7 @@ def test_ambiguous_variant_with_qualification_ok(lsp):
 
 def test_bare_ambiguous_variant_errors(lsp):
     """Using a bare ambiguous variant should error."""
-    source = 'type Color = | Red | Green | Blue\ntype Light = | Red | Yellow | Green\nlet _x = Red\n'
+    source = 'type Color = | Red | Green | Blue\ntype Light = | Red | Yellow | Green\nconst _x = Red\n'
     result = open_doc(lsp, URI, source)
     messages = " ".join(e.get("message", "").lower() for e in result.errors)
     assert "ambiguous" in messages, f"Expected ambiguous error, got: {[e.get('message','') for e in result.errors]}"

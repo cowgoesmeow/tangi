@@ -354,7 +354,7 @@ impl<'src> CstParser<'src> {
             Some(TokenKind::Fn) if self.peek_is(&TokenKind::LeftParen) => {
                 // `fn(params) expr` is the old syntax — emit error pointing to =>
                 self.builder.start_node(SyntaxKind::ERROR.into());
-                self.error("anonymous functions use arrow syntax: `(params) -> body` instead of `fn(params) body`");
+                self.error("anonymous functions use `(params) => body`, not `fn(params) body`");
                 self.bump(); // fn
                 self.builder.finish_node();
             }
@@ -677,7 +677,7 @@ impl<'src> CstParser<'src> {
 
     // ── Fn Lambda ────────────────────────────────────────────────
 
-    /// Parse `(params) -> body` anonymous lambda.
+    /// Parse `(params) => body` anonymous lambda.
     fn parse_arrow_closure(&mut self) {
         self.builder.start_node(SyntaxKind::ARROW_EXPR.into());
 
@@ -686,7 +686,12 @@ impl<'src> CstParser<'src> {
         self.parse_comma_separated(Self::parse_param, &TokenKind::RightParen);
         self.expect(&TokenKind::RightParen);
         self.eat_trivia();
-        self.expect(&TokenKind::ThinArrow);
+        if self.at(&TokenKind::ThinArrow) {
+            self.error("anonymous functions use `(params) => body`, not `(params) -> body`");
+            self.bump();
+        } else {
+            self.expect(&TokenKind::FatArrow);
+        }
         self.eat_trivia();
         self.parse_expr();
 
@@ -846,7 +851,7 @@ impl<'src> CstParser<'src> {
                 self.bump(); // {
                 self.eat_trivia();
                 self.parse_comma_separated(
-                    Self::parse_record_pattern_field,
+                    Self::parse_named_variant_pattern_field,
                     &TokenKind::RightBrace,
                 );
                 self.expect(&TokenKind::RightBrace);
@@ -959,20 +964,6 @@ impl<'src> CstParser<'src> {
         self.builder.finish_node();
     }
 
-    /// Parse `name` (shorthand binding) or `field: pattern` (rename or nest).
-    fn parse_record_pattern_field(&mut self) {
-        if self.peek_is(&TokenKind::Colon) {
-            self.expect_property_name();
-            self.eat_trivia();
-            self.bump(); // :
-            self.eat_trivia();
-            self.parse_pattern();
-            return;
-        }
-
-        self.expect_shorthand_name();
-    }
-
     /// Parse a named-field entry inside a brace-form variant pattern:
     /// `width` (shorthand binding) or `width: h` (rename) or `width: 0` (nested).
     fn parse_named_variant_pattern_field(&mut self) {
@@ -1059,7 +1050,21 @@ impl<'src> CstParser<'src> {
 
         while !self.at(&TokenKind::RightBrace) && !self.at_end() {
             let prev_pos = self.pos;
-            self.nested(Self::parse_item);
+            if self.current_kind().as_ref().is_some_and(TokenKind::can_bind)
+                && self.peek_is(&TokenKind::Equal)
+            {
+                self.builder.start_node(SyntaxKind::ITEM.into());
+                self.builder.start_node(SyntaxKind::ASSIGNMENT.into());
+                self.expect_binding_name();
+                self.eat_trivia();
+                self.bump(); // =
+                self.eat_trivia();
+                self.parse_expr();
+                self.builder.finish_node();
+                self.builder.finish_node();
+            } else {
+                self.nested(Self::parse_item);
+            }
             self.eat_trivia();
             if self.pos == prev_pos && !self.at_end() {
                 self.bump();

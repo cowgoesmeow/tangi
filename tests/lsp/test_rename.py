@@ -91,7 +91,7 @@ class TestRename:
         edits = edits_for(resp, URI)
         assert len(edits) == 2, f"Expected def + 1 usage, got {len(edits)} edits"
         new_source = apply_edits(F.GOTO_DEF, edits)
-        assert "let sum(a: number, b: number)" in new_source
+        assert "fn sum(a: number, b: number)" in new_source
         assert "sum(1, 2)" in new_source
         assert "add" not in new_source
 
@@ -101,23 +101,23 @@ class TestRename:
         resp = lsp.rename(URI, line, col, "sum")
         new_source = apply_edits(F.GOTO_DEF, edits_for(resp, URI))
         assert "add" not in new_source
-        assert "let sum(" in new_source and "sum(1, 2)" in new_source
+        assert "fn sum(" in new_source and "sum(1, 2)" in new_source
 
     def test_renames_const(self, lsp):
         open_doc(lsp, URI, F.MULTIPLE_FNS)
-        line, col = at(F.MULTIPLE_FNS, "let a = ")
-        # Cursor on the `a` of `let a = first(1)`.
-        resp = lsp.rename(URI, line, col + 4, "alpha")
+        line, col = at(F.MULTIPLE_FNS, "a = first")
+        # Cursor on the `a` of `const a = first(1)`.
+        resp = lsp.rename(URI, line, col, "alpha")
         new_source = apply_edits(F.MULTIPLE_FNS, edits_for(resp, URI))
-        assert "let alpha = first(1)" in new_source
-        assert "let b = second(alpha)" in new_source
+        assert "const alpha = first(1)" in new_source
+        assert "const b = second(alpha)" in new_source
 
     def test_renames_all_three_call_sites(self, lsp):
         open_doc(lsp, URI, F.MULTIPLE_FNS)
         line, col = at(F.MULTIPLE_FNS, "first")
         resp = lsp.rename(URI, line, col, "primero")
         edits = edits_for(resp, URI)
-        # Definition + two call sites (let a = first(1), let d = first(...)).
+        # Definition + two call sites (const a = first(1), const d = first(...)).
         assert len(edits) == 3
         new_source = apply_edits(F.MULTIPLE_FNS, edits)
         assert "first" not in new_source
@@ -139,50 +139,50 @@ class TestRename:
 class TestRenameBindingIdentity:
     def test_shadowed_local_does_not_rename_outer_binding(self, lsp):
         source = (
-            "let value = 1\n"
-            "let inner() -> number = {\nlet value = 2\nvalue\n}\n"
-            "let outer = value\n"
+            "const value = 1\n"
+            "fn inner(): number {\nconst value = 2\nvalue\n}\n"
+            "const outer = value\n"
         )
         open_doc(lsp, URI, source)
         line, col = at(source, "value", nth=2)
         renamed = apply_edits(source, edits_for(lsp.rename(URI, line, col, "local"), URI))
         assert renamed == (
-            "let value = 1\n"
-            "let inner() -> number = {\nlet local = 2\nlocal\n}\n"
-            "let outer = value\n"
+            "const value = 1\n"
+            "fn inner(): number {\nconst local = 2\nlocal\n}\n"
+            "const outer = value\n"
         )
 
     def test_parameter_identity_is_not_the_last_same_named_parameter(self, lsp):
         source = (
-            "let first(value: number) -> number = { value }\n"
-            "let second(value: number) -> number = { value }\n"
+            "fn first(value: number): number { value }\n"
+            "fn second(value: number): number { value }\n"
         )
         open_doc(lsp, URI, source)
         line, col = at(source, "value")
         renamed = apply_edits(source, edits_for(lsp.rename(URI, line, col, "arg"), URI))
         assert renamed == (
-            "let first(arg: number) -> number = { arg }\n"
-            "let second(value: number) -> number = { value }\n"
+            "fn first(arg: number): number { arg }\n"
+            "fn second(value: number): number { value }\n"
         )
 
     def test_same_word_in_string_is_not_a_definition_site(self, lsp):
-        source = 'let value() -> string = { "value" }\n'
+        source = 'fn value(): string { "value" }\n'
         open_doc(lsp, URI, source)
         line, col = at(source, "value", nth=1)
         assert lsp.prepare_rename(URI, line, col)["result"] is None
         assert lsp.rename(URI, line, col, "other")["result"] is None
 
     def test_definition_name_is_a_whole_token(self, lsp):
-        source = "export let port = 1\nlet result = port\n"
+        source = "export const port = 1\nconst result = port\n"
         open_doc(lsp, URI, source)
         line, col = at(source, "port", nth=1)
         renamed = apply_edits(source, edits_for(lsp.rename(URI, line, col, "socket"), URI))
-        assert renamed == "export let socket = 1\nlet result = socket\n"
+        assert renamed == "export const socket = 1\nconst result = socket\n"
 
     def test_references_of_parameter_exclude_same_named_parameter(self, lsp):
         source = (
-            "let first(value: number) -> number = { value }\n"
-            "let second(value: number) -> number = { value }\n"
+            "fn first(value: number): number { value }\n"
+            "fn second(value: number): number { value }\n"
         )
         open_doc(lsp, URI, source)
         line, col = at(source, "value", nth=1)

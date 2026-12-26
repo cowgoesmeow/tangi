@@ -15,10 +15,10 @@ try {
   await writeFile(join(root, "package.json"), '{"type":"module"}');
   await writeFile(join(root, "src/main.ts"), 'export { answer } from "./answer"; export { doubled } from "./mixed";');
   await writeFile(join(root, "src/mixed.ts"), 'import { answer } from "./answer.fl"; export const doubled = () => answer() * 2;');
-  await writeFile(join(root, "src/answer.fl"), 'import { value } from "./value"\nexport let answer() -> number = { value() }\n');
+  await writeFile(join(root, "src/answer.fl"), 'import { value } from "./value"\nexport fn answer(): number { value() }\n');
   const dependency = join(root, "src/value.fl");
-  await writeFile(dependency, 'export let value() -> number = { 42 }\n');
-  await writeFile(join(root, "src/view.fl"), 'export let View() -> JSX.Element = { <div>Floe JSX smoke</div> }\n');
+  await writeFile(dependency, 'export fn value(): number { 42 }\n');
+  await writeFile(join(root, "src/view.fl"), 'export fn View(): JSX.Element { <div>Floe JSX smoke</div> }\n');
   const input = { main: join(root, "src/main.ts"), view: join(root, "src/view.fl") };
   const bundle = await rolldown({ input, plugins: [floe({ compiler })], external: ["react/jsx-runtime"] });
   const { output } = await bundle.generate({ format: "esm", sourcemap: true });
@@ -56,13 +56,13 @@ try {
   });
   await first;
   const changed = nextBuild();
-  await writeFile(dependency, 'export let value() -> number = { 43 }\n');
+  await writeFile(dependency, 'export fn value(): number { 43 }\n');
   await changed;
   assert.ok(builds >= 2);
   assert.match(await readFile(watched, "utf8"), /43/, "dependency edit reaches output");
   await watcher.close();
   watcher = undefined;
-  await writeFile(join(root, "src/answer.fl"), "export let answer( = {\n");
+  await writeFile(join(root, "src/answer.fl"), "export fn answer( = {\n");
   await assert.rejects(async () => {
     const broken = await rolldown({ input: input.main, plugins: [floe({ compiler })] });
     try { await broken.generate({ format: "esm" }); } finally { await broken.close(); }

@@ -27,10 +27,10 @@ try {
     baseUrl: ".", paths: { "@local/*": ["../library/src/*"] },
   } }));
   const source = join(library, "src/index.fl");
-  await writeFile(source, "export let value() -> number = { 40 }\n");
+  await writeFile(source, "export fn value(): number { 40 }\n");
   await writeFile(join(library, "src/extra.ts"), "export function extra(): number { return 2; }\n");
   await writeFile(join(library, "src/alias.ts"), "export function alias(): number { return 3; }\n");
-  await writeFile(join(root, "entry.fl"), 'import { value } from "@fixture/library"\nimport trusted { extra } from "@fixture/library/extra"\nimport trusted { alias } from "@local/alias"\nexport let answer() -> number = { value() + extra() + alias() }\n');
+  await writeFile(join(root, "entry.fl"), 'import { value } from "@fixture/library"\nimport trusted { extra } from "@fixture/library/extra"\nimport trusted { alias } from "@local/alias"\nexport fn answer(): number { value() + extra() + alias() }\n');
   await writeFile(join(root, "main.ts"), 'import { answer } from "./entry.fl"; import { value } from "@fixture/library"; export const result = () => answer() + value();\n');
   const config = { root, configFile: false as const, plugins: [floe()], logLevel: "silent" as const };
   server = await createServer(config);
@@ -51,7 +51,7 @@ try {
       invalidated.resolve();
     }
   }, 20);
-  await writeFile(source, "export let value() -> number = { 41 }\n");
+  await writeFile(source, "export fn value(): number { 41 }\n");
   await invalidated.promise;
   assert.equal((await server.ssrLoadModule("/main.ts")).result(), 87, "workspace HMR must compile fresh source");
   await server.close();

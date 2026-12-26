@@ -795,14 +795,14 @@ mod tests {
 
     #[test]
     fn expression_columns_count_bytes_after_crlf_and_utf8() {
-        let source = "let n = 1\r\nlet text = \"é\" + suffix\n";
+        let source = "const n = 1\r\nconst text = \"é\" + suffix\n";
         let mut position = None;
         crate::walk::walk_program(&lower(source), &mut |expr: &Expr| {
             if matches!(&expr.kind, ExprKind::Identifier(name) if name == "suffix") {
                 position = Some((expr.span.line, expr.span.column));
             }
         });
-        assert_eq!(position, Some((2, "let text = \"é\" + ".len() + 1)));
+        assert_eq!(position, Some((2, "const text = \"é\" + ".len() + 1)));
     }
 
     fn first_item(source: &str) -> ItemKind {
@@ -882,8 +882,8 @@ mod tests {
         assert_ids_are_unique(
             r#"
 type Color = Red | Green
-export let f() -> Color = { Red }
-export let g(a: number, b: number) -> number = { a + b * 2 }
+export fn f(): Color { Red }
+export fn g(a: number, b: number): number { a + b * 2 }
 "#,
         );
     }
@@ -893,8 +893,8 @@ export let g(a: number, b: number) -> number = { a + b * 2 }
         assert_ids_are_unique(
             r#"
 type Color = Red | Green
-export let f() -> Color = { Red }
-export let name(s: string) -> string = { `hi ${s}` }
+export fn f(): Color { Red }
+export fn name(s: string): string { `hi ${s}` }
 "#,
         );
     }
@@ -903,9 +903,9 @@ export let name(s: string) -> string = { `hi ${s}` }
     fn ids_are_unique_across_several_interpolations_and_nesting() {
         assert_ids_are_unique(
             r#"
-export let a(x: number, y: number) -> string = { `${x} and ${y}` }
-export let b(x: number) -> string = { `outer ${`inner ${x + 1}`}` }
-export let c(x: number) -> string = { `${x} ${x} ${x}` }
+export fn a(x: number, y: number): string { `${x} and ${y}` }
+export fn b(x: number): string { `outer ${`inner ${x + 1}`}` }
+export fn c(x: number): string { `${x} ${x} ${x}` }
 "#,
         );
     }
@@ -915,8 +915,8 @@ export let c(x: number) -> string = { `${x} ${x} ${x}` }
         assert_ids_are_unique_after_desugar(
             r#"
 type Cfg = { a: number = 111, b: number = 222 }
-export let g() -> Cfg = { Cfg { a: 9 } }
-export let h() -> Cfg = { Cfg { b: 9 } }
+export fn g(): Cfg { Cfg { a: 9 } }
+export fn h(): Cfg { Cfg { b: 9 } }
 "#,
         );
     }
@@ -925,9 +925,9 @@ export let h() -> Cfg = { Cfg { b: 9 } }
     fn ids_stay_unique_after_desugar_splices_a_parameter_default() {
         assert_ids_are_unique_after_desugar(
             r#"
-export let add(a: number, b: number = 222) -> number = { a + b }
-export let g() -> number = { add(a: 9) }
-export let h() -> number = { add(a: 1) }
+export fn add(a: number, b: number = 222): number { a + b }
+export fn g(): number { add(a: 9) }
+export fn h(): number { add(a: 1) }
 "#,
         );
     }
@@ -938,7 +938,7 @@ export let h() -> number = { add(a: 1) }
             r#"
 type Inner = { n: number = 1 }
 type Outer = { inner: Inner = Inner { }, tag: string = "x" }
-export let g() -> Outer = { Outer { tag: "y" } }
+export fn g(): Outer { Outer { tag: "y" } }
 "#,
         );
     }
@@ -947,8 +947,8 @@ export let g() -> Outer = { Outer { tag: "y" } }
     fn ids_stay_unique_after_desugar_rewrites_some_and_value() {
         assert_ids_are_unique_after_desugar(
             r#"
-export let f(x: number) -> Option<number> = { Some(x) }
-export let g() -> Option<number> = { None }
+export fn f(x: number): Option<number> { Some(x) }
+export fn g(): Option<number> { None }
 "#,
         );
     }
@@ -957,7 +957,7 @@ export let g() -> Option<number> = { None }
 
     #[test]
     fn const_simple() {
-        let item = first_item("let x = 42");
+        let item = first_item("const x = 42");
         let ItemKind::Const(decl) = item else {
             panic!("expected Const")
         };
@@ -968,7 +968,7 @@ export let g() -> Option<number> = { None }
 
     #[test]
     fn const_typed() {
-        let item = first_item("let x: number = 42");
+        let item = first_item("const x: number = 42");
         let ItemKind::Const(decl) = item else {
             panic!("expected Const")
         };
@@ -977,7 +977,7 @@ export let g() -> Option<number> = { None }
 
     #[test]
     fn const_exported() {
-        let item = first_item("export let x = 1");
+        let item = first_item("export const x = 1");
         let ItemKind::Const(decl) = item else {
             panic!("expected Const")
         };
@@ -988,7 +988,7 @@ export let g() -> Option<number> = { None }
 
     #[test]
     fn function_basic() {
-        let item = first_item("let greet() = { 1 }");
+        let item = first_item("fn greet() { 1 }");
         let ItemKind::Function(decl) = item else {
             panic!("expected Function")
         };
@@ -1000,7 +1000,7 @@ export let g() -> Option<number> = { None }
 
     #[test]
     fn function_with_params_and_return() {
-        let item = first_item("let add(a: number, b: number) -> number = { a + b }");
+        let item = first_item("fn add(a: number, b: number): number { a + b }");
         let ItemKind::Function(decl) = item else {
             panic!("expected Function")
         };
@@ -1011,7 +1011,7 @@ export let g() -> Option<number> = { None }
 
     #[test]
     fn function_exported() {
-        let item = first_item("export let hello() = { 1 }");
+        let item = first_item("export fn hello() { 1 }");
         let ItemKind::Function(decl) = item else {
             panic!("expected Function")
         };
@@ -1020,7 +1020,7 @@ export let g() -> Option<number> = { None }
 
     #[test]
     fn function_param_default() {
-        let item = first_item("let greet(name: string = \"world\") = { name }");
+        let item = first_item("fn greet(name: string = \"world\") { name }");
         let ItemKind::Function(decl) = item else {
             panic!("expected Function")
         };
@@ -1209,7 +1209,7 @@ export let g() -> Option<number> = { None }
 
     #[test]
     fn lambda_basic() {
-        let ExprKind::Arrow { params, .. } = first_expr("(x) -> x + 1") else {
+        let ExprKind::Arrow { params, .. } = first_expr("(x) => x + 1") else {
             panic!("expected Arrow")
         };
         assert_eq!(params.len(), 1);
@@ -1218,7 +1218,7 @@ export let g() -> Option<number> = { None }
 
     #[test]
     fn lambda_zero_arg() {
-        let ExprKind::Arrow { params, .. } = first_expr("() -> 42") else {
+        let ExprKind::Arrow { params, .. } = first_expr("() => 42") else {
             panic!("expected Arrow")
         };
         assert!(params.is_empty());
@@ -1267,7 +1267,7 @@ export let g() -> Option<number> = { None }
 
     #[test]
     fn implicit_return_last_expr() {
-        let item = first_item("let f() = { 42 }");
+        let item = first_item("fn f() { 42 }");
         let ItemKind::Function(decl) = item else {
             panic!("expected Function")
         };
@@ -1309,7 +1309,7 @@ export let g() -> Option<number> = { None }
 
     #[test]
     fn for_block_basic() {
-        let item = first_item("for User { let greet(self) -> string = { self.name } }");
+        let item = first_item("for User { fn greet(self): string { self.name } }");
         let ItemKind::ForBlock(block) = item else {
             panic!("expected ForBlock")
         };
@@ -1339,7 +1339,7 @@ export let g() -> Option<number> = { None }
 
     #[test]
     fn multiple_items() {
-        let prog = lower("let x = 1\nlet y = 2");
+        let prog = lower("const x = 1\nconst y = 2");
         assert_eq!(prog.items.len(), 2);
     }
 
@@ -1348,7 +1348,7 @@ export let g() -> Option<number> = { None }
     #[test]
     fn use_desugars_to_callback() {
         // `use x <- f(1)` followed by `x` should desugar to `f(1, fn(x) { x })`
-        let prog = lower("let _test() -> number = {\n    use x <- f(1)\n    x\n}");
+        let prog = lower("fn _test(): number {\n    use x <- f(1)\n    x\n}");
         let ItemKind::Function(decl) = &prog.items[0].kind else {
             panic!("expected Function")
         };
@@ -1372,7 +1372,7 @@ export let g() -> Option<number> = { None }
     #[test]
     fn use_zero_binding() {
         // `use <- f()` followed by `g()` should desugar to `f(fn() { g() })`
-        let prog = lower("let _test() -> () = {\n    use <- f()\n    g()\n}");
+        let prog = lower("fn _test(): () {\n    use <- f()\n    g()\n}");
         let ItemKind::Function(decl) = &prog.items[0].kind else {
             panic!("expected Function")
         };
@@ -1401,7 +1401,7 @@ export let g() -> Option<number> = { None }
     #[test]
     fn use_chained() {
         // Two chained `use` statements should produce nested calls
-        let prog = lower("let _test() -> () = {\n    use x <- f()\n    use y <- g(x)\n    h(y)\n}");
+        let prog = lower("fn _test(): () {\n    use x <- f()\n    use y <- g(x)\n    h(y)\n}");
         let ItemKind::Function(decl) = &prog.items[0].kind else {
             panic!("expected Function")
         };
@@ -1425,7 +1425,7 @@ export let g() -> Option<number> = { None }
         // substring. Otherwise LSP's tightest-span walk sees a `name` expr
         // claiming offsets (0, 4) and confuses it with an unrelated top-
         // level binding sitting at offsets (0, 4).
-        let source = "let x = 42\n\nexport let greet(name: string) -> string = {\n    `Hello, ${name}!`\n}\n";
+        let source = "const x = 42\n\nexport fn greet(name: string): string {\n    `Hello, ${name}!`\n}\n";
         let program = lower(source);
 
         // Walk every Expr and collect any with a span outside [0, source.len()).

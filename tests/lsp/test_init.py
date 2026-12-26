@@ -40,14 +40,14 @@ class TestInitialization:
     @pytest.mark.parametrize("newline", ["\n", "\r\n"])
     def test_format_open_buffer(self, lsp, newline):
         uri = "file:///tmp/format.fl"
-        source = f'// label{newline}let   x=1 // 𝄞'
+        source = f'// label{newline}const   x=1 // 𝄞'
         open_doc(lsp, uri, source)
         assert self.format_buffer(lsp, uri) == [{
-            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 1, "character": 15}},
-            "newText": f'// label{newline}let x = 1 // 𝄞{newline}',
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 1, "character": 17}},
+            "newText": f'// label{newline}const x = 1 // 𝄞{newline}',
         }]
 
-    @pytest.mark.parametrize("source", ["let x = 1\n", "let x = [", "let x = User { name: name }"])
+    @pytest.mark.parametrize("source", ["const x = 1\n", "const x = [", "const x = User { name: name }"])
     def test_no_edit_for_stable_invalid_or_token_changing_buffer(self, lsp, source):
         uri = "file:///tmp/format-no-edit.fl"
         open_doc(lsp, uri, source)

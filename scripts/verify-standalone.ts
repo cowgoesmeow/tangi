@@ -18,7 +18,7 @@ const run = (cwd: string, cmd: string, ...args: string[]) => execFileSync(cmd, a
 const write = (file: string, data: string) => writeFileSync(join(app, file), data);
 const source = (fee: string) => `import trusted { money } from "./currency"
 
-export let shipping(items: number) -> string = {
+export fn shipping(items: number): string {
     money(items * ${fee})
 }
 `;
@@ -85,7 +85,7 @@ try {
   write("shipping.d.ts", "type ShippingCents = number;");
   write("currency.ts", 'export function money(cents: ShippingCents): string { return "$" + (cents / 100).toFixed(2); }');
   write("bun-runtime.ts", "export function runtime(): string { return Bun.version; }");
-  write("runtime.fl", 'import trusted { runtime } from "./bun-runtime"\nexport let version() -> string = { runtime() }\n');
+  write("runtime.fl", 'import trusted { runtime } from "./bun-runtime"\nexport fn version(): string { runtime() }\n');
   run(app, cli, "check", "runtime.fl");
   // Dynamic loading exercises the plugin registration boundary.
   write("configured.ts", 'import floe from "@floeorg/bun-plugin"; Bun.plugin(floe()); console.log((await import("./runtime.fl")).version());');

@@ -2,7 +2,7 @@ from .conftest import completion_labels, def_locations, diag_errors, hover_text,
 
 
 CONFIG = '''import { defineConfig } from "floe/config"
-let config = defineConfig({
+const config = defineConfig({
     environments: { web: { runtime: "browser", include: ["src/**/*.fl"] } },
 })
 export default config
@@ -51,7 +51,7 @@ def test_native_config_save_rechecks_open_app(lsp, tmp_path):
     config = tmp_path / 'floe.config.fl'
     config.write_text(CONFIG)
     uri = (tmp_path / 'main.fl').as_uri()
-    assert not open_and_diagnose(lsp, uri, 'export let title = document.title').errors
+    assert not open_and_diagnose(lsp, uri, 'export const title = document.title').errors
     config.write_text(CONFIG.replace('browser', 'es'))
     lsp.send('workspace/didChangeWatchedFiles', {
         'changes': [{'uri': config.as_uri(), 'type': 2}]

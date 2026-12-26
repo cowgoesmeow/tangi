@@ -315,7 +315,7 @@ fn explicit_migration_ignores_empty_project_globs_but_rejects_invalid_config() {
     ).unwrap();
     let output = cli(dir, &["migrate", "input.ts", "--dry-run"]);
     success(&output);
-    assert!(String::from_utf8_lossy(&output.stdout).contains("export let value"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("export const value"));
     assert!(!dir.join("input.fl").exists());
     let output = cli(dir, &["migrate", ".", "--analyze"]);
     success(&output);
@@ -356,12 +356,12 @@ fn explicit_candidate_runs_with_the_original_still_present() {
     // Distinguish the two implementations without touching the original.
     std::fs::write(
         dir.join("input.fl"),
-        "export let value() -> number = { 43 }",
+        "export fn value(): number { 43 }",
     )
     .unwrap();
     std::fs::write(
         dir.join("main.fl"),
-        "import { value } from \"./input.fl\"\nexport let answer = value()",
+        "import { value } from \"./input.fl\"\nexport const answer = value()",
     )
     .unwrap();
     std::fs::write(
@@ -406,7 +406,7 @@ fn explicit_candidate_runs_with_the_original_still_present() {
     ] {
         std::fs::write(
             dir.join("main.fl"),
-            format!("{imports}\nexport let answer = value()"),
+            format!("{imports}\nexport const answer = value()"),
         )
         .unwrap();
         let out = build();
@@ -655,7 +655,7 @@ fn migration_rejects_file_and_directory_sibling_rebinding() {
         .unwrap();
         std::fs::write(
             dependency.with_extension("fl"),
-            "export let value() -> number = { 2 }",
+            "export fn value(): number { 2 }",
         )
         .unwrap();
         for args in [
@@ -706,7 +706,7 @@ fn migration_rejects_javascript_imports_shadowed_at_deployment() {
         }
         std::fs::write(
             root.path().join("dep.fl"),
-            "export let value() -> number = { 2 }",
+            "export fn value(): number { 2 }",
         )
         .unwrap();
         let output = cli(root.path(), &["migrate", "input.ts"]);
@@ -768,7 +768,7 @@ fn migration_rejects_path_alias_rebinding_to_a_floe_sibling() {
     .unwrap();
     std::fs::write(
         root.path().join("dep.fl"),
-        "export let value() -> number = { 2 }",
+        "export fn value(): number { 2 }",
     )
     .unwrap();
     let output = cli(root.path(), &["migrate", "input.ts"]);

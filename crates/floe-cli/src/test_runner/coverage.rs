@@ -116,7 +116,7 @@ pub(crate) fn instrument(
 fn foreign_siblings_do_not_contribute_to_function_coverage() -> Result<()> {
     let root = tempfile::tempdir()?;
     let file = root.path().join("math.fl");
-    std::fs::write(&file, "export let twice(x: number) -> number = { x * 2 }")?;
+    std::fs::write(&file, "export fn twice(x: number): number { x * 2 }")?;
     let foreign = "export function twice(x) { return x * 2; }";
     let originals = BTreeMap::from([(PathBuf::from("math.ts"), file)]);
     let mut sources = BTreeMap::from([

@@ -10,10 +10,10 @@ class TestHoverBasic:
     def test_binding_of_a_record_with_reserved_field_names(self, lsp):
         source = (
             "type Payload = { for: string, class: string }\n"
-            'let p = Payload { for: "a", class: "b" }\n'
+            'const p = Payload { for: "a", class: "b" }\n'
         )
         open_doc(lsp, URI, source)
-        h = hover_text(lsp.hover(URI, 1, 4))
+        h = hover_text(lsp.hover(URI, 1, 6))
         assert h is not None and "Payload" in h, f"Expected Payload type, got: {h}"
 
     def test_const_number(self, lsp):
@@ -34,7 +34,7 @@ class TestHoverBasic:
     def test_fn_signature(self, lsp):
         open_doc(lsp, URI, F.SIMPLE)
         h = hover_text(lsp.hover(URI, *at(F.SIMPLE, "add")))
-        assert h is not None and "let add" in h, f"Expected let add signature, got: {h}"
+        assert h is not None and "fn add" in h, f"Expected fn add signature, got: {h}"
 
     def test_export_fn_signature(self, lsp):
         open_doc(lsp, URI, F.SIMPLE)
@@ -157,12 +157,12 @@ class TestHoverAdvanced:
 
     def test_const_from_fn_call(self, lsp):
         open_doc(lsp, URI,F.MULTIPLE_FNS)
-        h = hover_text(lsp.hover(URI, 4, 4))
+        h = hover_text(lsp.hover(URI, 4, 6))
         assert h is not None and "number" in h, f"Got: {h}"
 
     def test_nested_fn_call_result(self, lsp):
         open_doc(lsp, URI,F.MULTIPLE_FNS)
-        h = hover_text(lsp.hover(URI, 7, 4))
+        h = hover_text(lsp.hover(URI, 7, 6))
         assert h is not None and "number" in h, f"Got: {h}"
 
     def test_fn_tuple_return(self, lsp):
@@ -177,7 +177,7 @@ class TestHoverAdvanced:
 
     def test_destructured_tuple_var(self, lsp):
         open_doc(lsp, URI,F.TUPLE_FILE)
-        h = hover_text(lsp.hover(URI, 5, 5))
+        h = hover_text(lsp.hover(URI, 5, 7))
         assert h is not None, f"Got: {h}"
 
     def test_trait_impl_fn(self, lsp):
@@ -213,12 +213,12 @@ class TestHoverTypeQuality:
 
     def test_no_unknown(self, lsp):
         open_doc(lsp, URI,F.MULTIPLE_FNS)
-        h = hover_text(lsp.hover(URI, 4, 4))
+        h = hover_text(lsp.hover(URI, 4, 6))
         assert h is not None and "unknown" not in h.lower(), f"Got: {h}"
 
     def test_no_type_var(self, lsp):
         open_doc(lsp, URI,F.MULTIPLE_FNS)
-        h = hover_text(lsp.hover(URI, 4, 4))
+        h = hover_text(lsp.hover(URI, 4, 6))
         assert h is not None and "?T" not in h, f"Got: {h}"
 
     def test_closure_call_result_type(self, lsp):
@@ -288,7 +288,7 @@ class TestHoverImprovements403:
     def test_array_sort_with_shows_the_comparator(self, lsp):
         """`Array.sortWith` hover names the two-argument comparator (#1492)."""
         open_doc(lsp, URI, F.SORT_WITH)
-        h = hover_text(lsp.hover(URI, 3, len("let byRating = products |> Array.so")))
+        h = hover_text(lsp.hover(URI, 3, len("const byRating = products |> Array.so")))
         assert h is not None and "sortWith" in h, f"Got: {h}"
         assert "(T, T) -> number" in h, f"Expected a comparator signature, got: {h}"
 
@@ -389,14 +389,14 @@ class TestHoverRecordSpread:
     def test_pipe_hover_shows_input_type(self, lsp):
         open_doc(lsp, URI, F.PIPE_HOVER)
         # First |> at col 20: items (Array<number>) is being piped
-        h = hover_text(lsp.hover(URI, 1, 20))
+        h = hover_text(lsp.hover(URI, *at(F.PIPE_HOVER, "|>")))
         assert h is not None, f"Expected hover for pipe operator, got None"
         assert "Array" in h, f"Pipe hover should show Array type, got: {h}"
 
     def test_pipe_hover_second_pipe_shows_mapped_type(self, lsp):
         open_doc(lsp, URI, F.PIPE_HOVER)
         # Second |> at col 41: map result (Array<number>) is being piped
-        h = hover_text(lsp.hover(URI, 1, 41))
+        h = hover_text(lsp.hover(URI, *at(F.PIPE_HOVER, "|>", nth=1)))
         assert h is not None, f"Expected hover for second pipe, got None"
         assert "Array" in h, f"Second pipe should show Array type, got: {h}"
 
@@ -519,13 +519,13 @@ class TestHoverImportShadowsStdlib:
     HELPER_URI = "file:///tmp/hono_shim.fl"
     MAIN_URI = "file:///tmp/hono_main.fl"
     HELPER_SRC = (
-        'export let post(path: string, handler: (string) -> string) -> string = { path }\n'
-        'export let router(name: string) -> string = { name }\n'
+        'export fn post(path: string, handler: (string) -> string): string { path }\n'
+        'export fn router(name: string): string { name }\n'
     )
     MAIN_SRC = (
         'import { post, router } from "./hono_shim"\n'
         '\n'
-        'export let app = router("r") |> post("/foo", (c) -> c)\n'
+        'export const app = router("r") |> post("/foo", (c) => c)\n'
     )
 
     def test_imported_post_shadows_stdlib_http_post(self, lsp):
@@ -556,7 +556,7 @@ class TestHoverDefaultExport:
     hovering the declaration site."""
 
     SRC = (
-        'let app = 42\n'
+        'const app = 42\n'
         'export default app\n'
     )
 
@@ -579,7 +579,7 @@ class TestHoverChainCallSignature:
         'type Req = { param: (string) -> string }\n'
         'type Ctx = { req: Req }\n'
         '\n'
-        'export let handler(c: Ctx) -> string = {\n'
+        'export fn handler(c: Ctx): string {\n'
         '    c.req.param("code")\n'
         '}\n'
     )

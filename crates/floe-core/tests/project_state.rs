@@ -4,9 +4,9 @@ use std::time::Instant;
 use floe_core::build::PackageCompiler;
 use floe_core::parser::Parser;
 
-const MAIN: &str = "import { value } from \"./dep\"\nexport let run() -> number = { value() }\n";
-const NUMBER: &str = "export let value() -> number = { 1 }\n";
-const STRING: &str = "export let value() -> string = { \"x\" }\n";
+const MAIN: &str = "import { value } from \"./dep\"\nexport fn run(): number { value() }\n";
+const NUMBER: &str = "export fn value(): number { 1 }\n";
+const STRING: &str = "export fn value(): string { \"x\" }\n";
 
 #[cfg(feature = "native")]
 #[test]
@@ -22,7 +22,7 @@ fn configured_checks_isolate_shared_and_targeted_files_across_edits() {
     )
     .unwrap();
     let compiler = PackageCompiler::new(root.into()).in_revision();
-    let source = "export let title() -> string = { document.title }";
+    let source = "export fn title(): string { document.title }";
     let web = root.join("title.web.fl");
     let shared = root.join("title.fl");
     for path in [&web, &shared, &web] {
@@ -38,7 +38,7 @@ fn configured_checks_isolate_shared_and_targeted_files_across_edits() {
             );
         }
     }
-    let diagnostics = compiler.check_file(&shared, "export let x = absentName");
+    let diagnostics = compiler.check_file(&shared, "export const x = absentName");
     assert_eq!(
         diagnostics
             .iter()
@@ -89,10 +89,10 @@ fn launcher_only_typescript_does_not_hide_bundled_libraries() {
     let file = root.join("main.fl");
     let diagnostics = compiler.check_file(
         &file,
-        "import trusted { data } from \"./sdk\"\nexport let label() -> string = { data.name }",
+        "import trusted { data } from \"./sdk\"\nexport fn label(): string { data.name }",
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let errors = compiler.check_file(&file, "export let title() -> string = { document.title }");
+    let errors = compiler.check_file(&file, "export fn title(): string { document.title }");
     assert!(
         errors.iter().any(|d| d.message.contains("document")),
         "{errors:?}"
@@ -150,7 +150,7 @@ fn reused_queries_match_clean_calls_across_success_error_and_recovery() {
     let path = root.join("main.fl");
     for arg in ["1", "\"bad\"", "2", "2"] {
         let source = format!(
-            "import trusted {{ twice }} from \"./lib\"\nexport let go() -> number = {{ twice({arg}) }}\n"
+            "import trusted {{ twice }} from \"./lib\"\nexport fn go(): number {{ twice({arg}) }}\n"
         );
         let actual = warm.compile_file(&path, source.clone());
         let clean = PackageCompiler::new(root.into()).compile_file(&path, source);
@@ -196,7 +196,7 @@ fn compare_mixed_graph(rounds: usize) {
     for i in 0..16 {
         fs::write(
             root.join(format!("n{i}.fl")),
-            format!("export let n{i}() -> number = {{ {i} }}\n"),
+            format!("export fn n{i}(): number {{ {i} }}\n"),
         )
         .unwrap();
         writeln!(imports, "import {{ n{i} }} from \"./n{i}\"").unwrap();
@@ -233,7 +233,7 @@ fn compare_mixed_graph(rounds: usize) {
         );
     };
     for round in 0..rounds {
-        let source = format!("{imports}export let run() -> number = {{ inc({round}) + {sum} }}\n");
+        let source = format!("{imports}export fn run(): number {{ inc({round}) + {sum} }}\n");
         fs::write(&dep, NUMBER).unwrap();
         compare("cold", None, &source, false);
         let revision = PackageCompiler::new(root.into()).in_revision();
@@ -303,7 +303,7 @@ fn profile_revision() {
     .unwrap();
     let path = root.join("main.fl");
     let native =
-        "import trusted { twice } from \"./lib\"\nexport let go() -> number = { twice(1) }\n";
+        "import trusted { twice } from \"./lib\"\nexport fn go(): number { twice(1) }\n";
     for (name, source, reuse) in [
         ("Floe + local import", MAIN, true),
         ("TSRS new", native, false),
@@ -345,7 +345,7 @@ fn profile_revision() {
 fn diamond_imports_deduplicate_the_definition_not_the_import_route() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
-    let definitions = "export type Todo = { text: string }\nexport trait Display { let display(self) -> string }\nimpl Display for Todo { let display(self) -> string = { self.text } }\n";
+    let definitions = "export type Todo = { text: string }\nexport trait Display { fn display(self): string }\nimpl Display for Todo { fn display(self): string { self.text } }\n";
     fs::write(root.join("types.fl"), definitions).unwrap();
     let other = root.join("other.fl");
     fs::write(
@@ -355,7 +355,7 @@ fn diamond_imports_deduplicate_the_definition_not_the_import_route() {
     .unwrap();
     let compiler = PackageCompiler::new(root.into());
     let main = root.join("main.fl");
-    let source = "import { Display, Todo } from \"./types\"\nimport { Another } from \"./other\"\nexport let unwrap(item: Another) -> Todo = { item.item }\n";
+    let source = "import { Display, Todo } from \"./types\"\nimport { Another } from \"./other\"\nexport fn unwrap(item: Another): Todo { item.item }\n";
     let diagnostics = compiler.check_file(&main, source);
     assert!(
         diagnostics
@@ -378,4 +378,256 @@ fn diamond_imports_deduplicate_the_definition_not_the_import_route() {
             .any(|d| d.code.as_deref() == Some("E056")),
         "{diagnostics:?}"
     );
+}
+
+const CONSTANT_MAIN: &str =
+    "import { value } from \"./dep\"\nexport const result: number = value\n";
+const CONSTANT_NUMBER: &str = "export const value: number = 1\n";
+const CONSTANT_STRING: &str = "export const value: string = \"x\"\n";
+
+#[test]
+fn warm_independent_checks_do_not_hide_source_or_configuration_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = root.join("main.fl");
+    let warm = PackageCompiler::new(root.into()).in_revision();
+    assert!(warm.check_file(&path, CONSTANT_NUMBER).is_empty());
+    assert!(warm.check_file(&path, CONSTANT_NUMBER).is_empty());
+    let invalid = "export const value: number = \"not a number\"\n";
+    let errors = warm.check_file(&path, invalid);
+    assert!(!errors.is_empty());
+    assert_eq!(
+        errors,
+        PackageCompiler::new(root.into()).check_file(&path, invalid)
+    );
+    assert!(warm.check_file(&path, CONSTANT_NUMBER).is_empty());
+    fs::write(root.join("floe.jsonc"), "{invalid").unwrap();
+    let warm = warm.next_revision();
+    assert!(!warm.check_file(&path, CONSTANT_NUMBER).is_empty());
+}
+
+#[test]
+fn warm_checks_observe_dependency_edits_deletion_and_recovery() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let path = root.join("main.fl");
+    let dep = root.join("dep.fl");
+    let mut warm = PackageCompiler::new(root.into()).in_revision();
+    for update in [
+        Some(CONSTANT_NUMBER),
+        Some(CONSTANT_NUMBER),
+        Some(CONSTANT_STRING),
+        None,
+        Some(CONSTANT_NUMBER),
+    ] {
+        match update {
+            Some(source) => fs::write(&dep, source).unwrap(),
+            None => fs::remove_file(&dep).unwrap(),
+        }
+        for _ in 0..2 {
+            let expected = PackageCompiler::new(root.into()).check_file(&path, CONSTANT_MAIN);
+            assert_eq!(warm.check_file(&path, CONSTANT_MAIN), expected);
+        }
+        warm = warm.next_revision();
+    }
+}
+
+#[test]
+fn warm_checks_rediscover_new_preferred_module_and_configuration() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("dep")).unwrap();
+    fs::write(root.join("dep/index.fl"), CONSTANT_NUMBER).unwrap();
+    let path = root.join("main.fl");
+    let warm = PackageCompiler::new(root.into()).in_revision();
+    assert!(warm.check_file(&path, CONSTANT_MAIN).is_empty());
+    assert!(warm.check_file(&path, CONSTANT_MAIN).is_empty());
+    fs::write(root.join("dep.fl"), CONSTANT_STRING).unwrap();
+    let errors = warm.check_file(&path, CONSTANT_MAIN);
+    assert!(!errors.is_empty());
+    assert_eq!(
+        errors,
+        PackageCompiler::new(root.into()).check_file(&path, CONSTANT_MAIN)
+    );
+    fs::write(root.join("dep.fl"), CONSTANT_NUMBER).unwrap();
+    assert!(warm.check_file(&path, CONSTANT_MAIN).is_empty());
+    fs::write(root.join("floe.jsonc"), "{invalid").unwrap();
+    let warm = warm.next_revision();
+    let errors = warm.check_file(&path, CONSTANT_MAIN);
+    assert!(errors.iter().any(|error| error.message.contains("floe.jsonc")));
+}
+
+#[cfg(unix)]
+#[test]
+fn warm_checks_rediscover_retargeted_dependency_symlinks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("number.fl"), CONSTANT_NUMBER).unwrap();
+    fs::write(root.join("string.fl"), CONSTANT_STRING).unwrap();
+    let link = root.join("dep.fl");
+    std::os::unix::fs::symlink(root.join("number.fl"), &link).unwrap();
+    let path = root.join("main.fl");
+    let warm = PackageCompiler::new(root.into()).in_revision();
+    assert!(warm.check_file(&path, CONSTANT_MAIN).is_empty());
+    assert!(warm.check_file(&path, CONSTANT_MAIN).is_empty());
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(root.join("string.fl"), &link).unwrap();
+    let errors = warm.check_file(&path, CONSTANT_MAIN);
+    assert!(!errors.is_empty());
+    assert_eq!(
+        errors,
+        PackageCompiler::new(root.into()).check_file(&path, CONSTANT_MAIN)
+    );
+}
+
+#[cfg(unix)]
+fn check_swapped_dependency_symlinks(transitive: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("number.fl"), CONSTANT_NUMBER).unwrap();
+    fs::write(root.join("string.fl"), CONSTANT_STRING).unwrap();
+    let (left, right) = if transitive {
+        fs::write(root.join("left.fl"), "export { value } from \"./a\"\n").unwrap();
+        fs::write(root.join("right.fl"), "export { value } from \"./b\"\n").unwrap();
+        ("left", "right")
+    } else {
+        ("a", "b")
+    };
+    let source = format!(
+        "import {{ value as a }} from \"./{left}\"\n\
+         import {{ value as b }} from \"./{right}\"\n\
+         export const first: number = a\n\
+         export const second: string = b\n"
+    );
+    let path = root.join("main.fl");
+    let mut warm = PackageCompiler::new(root.into()).in_revision();
+    for (iteration, swapped) in [false, true, false, true].into_iter().enumerate() {
+        let targets = if swapped { ["string.fl", "number.fl"] } else { ["number.fl", "string.fl"] };
+        for (link, target) in ["a.fl", "b.fl"].into_iter().zip(targets) {
+            let link = root.join(link);
+            if iteration != 0 {
+                fs::remove_file(&link).unwrap();
+            }
+            std::os::unix::fs::symlink(root.join(target), link).unwrap();
+        }
+        let expected = PackageCompiler::new(root.into()).check_file(&path, &source);
+        assert_eq!(expected.is_empty(), !swapped, "{expected:?}");
+        for _ in 0..2 {
+            assert_eq!(warm.check_file(&path, &source), expected);
+        }
+        if iteration == 2 {
+            warm = warm.next_revision();
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn warm_checks_observe_direct_symlink_target_swaps() {
+    check_swapped_dependency_symlinks(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn warm_checks_observe_transitive_symlink_target_swaps() {
+    check_swapped_dependency_symlinks(true);
+}
+
+#[test]
+#[ignore = "focused 50-file warm-check and dependency payload measurement"]
+fn profile_warm_checks_and_dependency_payload() {
+    use floe_core::parser::ast::{ExprKind, ItemKind};
+    use floe_core::resolve::ImportedFunction;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("dep.fl"), CONSTANT_NUMBER).unwrap();
+    for shared in [false, true] {
+        let source = if shared { CONSTANT_MAIN } else { CONSTANT_NUMBER };
+        let files: Vec<_> = (0..50).map(|i| root.join(format!("module-{i}.fl"))).collect();
+        let mut compiler = PackageCompiler::new(root.into()).in_revision();
+        for file in &files {
+            assert!(compiler.check_file(file, source).is_empty());
+        }
+        let mut baseline = Vec::new();
+        let mut warm = Vec::new();
+        for _ in 0..5 {
+            compiler = compiler.next_revision();
+            let start = Instant::now();
+            for file in &files {
+                assert!(compiler.analyse_path(file, source).unwrap().analysed.diagnostics.is_empty());
+            }
+            baseline.push(start.elapsed().as_micros());
+            let start = Instant::now();
+            for file in &files {
+                assert!(compiler.check_file(file, source).is_empty());
+            }
+            warm.push(start.elapsed().as_micros());
+        }
+        baseline.sort_unstable();
+        warm.sort_unstable();
+        eprintln!("50 files shared={shared}: analysis p50={}us; warm p50={}us; samples={warm:?}", baseline[2], warm[2]);
+    }
+    let program = Parser::new(NUMBER).parse_program().unwrap();
+    let ItemKind::Function(mut function) = program.items.into_iter().next().unwrap().kind else {
+        unreachable!();
+    };
+    function.body.kind = ExprKind::String("dependency payload".repeat(8192));
+    let full = serde_json::to_vec(&function).unwrap().len();
+    let signature = serde_json::to_vec(&ImportedFunction::from(&function)).unwrap().len();
+    eprintln!("dependency callable serialized bytes: implementation={full}; signature={signature}; 50 consumers={} -> {}", full * 50, signature * 50);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "isolated 50-consumer dependency memory microprofile"]
+fn profile_dependency_memory() {
+    use floe_core::parser::ast::{ExprKind, ItemKind};
+    use floe_core::resolve::ImportedFunction;
+
+    let Ok(mode) = std::env::var("FLOE_DEPENDENCY_PROFILE") else {
+        for mode in ["implementation", "signature"] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", "profile_dependency_memory", "--nocapture"])
+                .env("FLOE_DEPENDENCY_PROFILE", mode)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            eprintln!("{}", String::from_utf8_lossy(&output.stdout));
+        }
+        return;
+    };
+    let program = Parser::new(NUMBER).parse_program().unwrap();
+    let ItemKind::Function(mut function) = program.items.into_iter().next().unwrap().kind else {
+        unreachable!();
+    };
+    function.body.kind = ExprKind::String("dependency payload".repeat(8192));
+    let rss = || {
+        fs::read_to_string("/proc/self/status")
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("VmRSS:"))
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+    };
+    let before = rss();
+    let declarations = match mode.as_str() {
+        "implementation" => (Some((0..50).map(|_| function.clone()).collect::<Vec<_>>()), None),
+        "signature" => (
+            None,
+            Some(
+                (0..50)
+                    .map(|_| ImportedFunction::from(&function))
+                    .collect::<Vec<_>>(),
+            ),
+        ),
+        _ => panic!("unknown profile mode"),
+    };
+    let after = rss();
+    println!("50 dependency consumers {mode}: RSS {before} -> {after} KiB; delta={} KiB", after.saturating_sub(before));
+    std::hint::black_box(declarations);
 }

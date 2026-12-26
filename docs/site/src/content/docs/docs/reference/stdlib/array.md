@@ -11,7 +11,7 @@ Collection and value-transforming stdlib functions are **data-first**, so `Array
 ```floe
 [3, 1, 2]
   |> Array.sort
-  |> Array.map((n) -> n * 10)
+  |> Array.map((n) => n * 10)
   |> Array.reverse
 // [30, 20, 10]
 ```
@@ -66,62 +66,62 @@ Collection and value-transforming stdlib functions are **data-first**, so `Array
 
 ```floe
 // Sort returns a new array, original unchanged
-let nums = [3, 1, 2]
-let sorted = Array.sort(nums)     // [1, 2, 3]
+const nums = [3, 1, 2]
+const sorted = Array.sort(nums)     // [1, 2, 3]
 // nums is still [3, 1, 2]
 
 // Array.sort takes an Array<number> and nothing else. Sort any other
 // element type by a numeric key with sortBy, or by a comparator with
 // sortWith.
-let byPrice = products |> Array.sortBy(.price)
-let byTitle = products |> Array.sortWith((a, b) -> a.title |> String.localeCompare(b.title))
+const byPrice = products |> Array.sortBy(.price)
+const byTitle = products |> Array.sortWith((a, b) => a.title |> String.localeCompare(b.title))
 
 // Safe access returns Option
-let first = Array.head([1, 2, 3])  // Some(1)
-let empty = Array.head([])         // None
+const first = Array.head([1, 2, 3])  // Some(1)
+const empty = Array.head([])         // None
 
 // Structural equality for contains
-let user1 = User { name: "Ryan" }
-let found = Array.contains(users, user1)  // true if any user matches by value
+const user1 = User { name: "Ryan" }
+const found = Array.contains(users, user1)  // true if any user matches by value
 
 // Pipe chains with dot shorthand
-let result = users
+const result = users
   |> Array.filter(.active)
-  |> Array.sortWith((a, b) -> a.name |> String.localeCompare(b.name))
+  |> Array.sortWith((a, b) => a.name |> String.localeCompare(b.name))
   |> Array.take(10)
   |> Array.map(.email)
 
 // Check predicates
-let hasAdmin = users |> Array.any(.role == "admin")   // true/false
-let allActive = users |> Array.all(.active)           // true/false
+const hasAdmin = users |> Array.any(.role == "admin")   // true/false
+const allActive = users |> Array.all(.active)           // true/false
 
 // Aggregate
-let total = [1, 2, 3] |> Array.sum             // 6
-let csv = ["a", "b", "c"] |> Array.join(", ")  // "a, b, c"
+const total = [1, 2, 3] |> Array.sum             // 6
+const csv = ["a", "b", "c"] |> Array.join(", ")  // "a, b, c"
 
 // filterMap — map + filter in one pass
-let ages = inputs |> Array.filterMap((s) -> Number.parse(s) |> Result.toOption)
+const ages = inputs |> Array.filterMap((s) => Number.parse(s) |> Result.toOption)
 
 // findMap — stop at the first successful conversion (including 0, false or "")
-let firstAge = inputs |> Array.findMap((s) -> Number.parse(s) |> Result.toOption)
-let directAge = Array.findMap(inputs, (s) -> Number.parse(s) |> Result.toOption)
+const firstAge = inputs |> Array.findMap((s) => Number.parse(s) |> Result.toOption)
+const directAge = Array.findMap(inputs, (s) => Number.parse(s) |> Result.toOption)
 // Visits left to right; empty arrays and all-None callbacks return None.
 
 // partition — split into two groups
-let (adults, minors) = users |> Array.partition(.age >= 18)
+const (adults, minors) = users |> Array.partition(.age >= 18)
 
 // intersperse — great for React
-let items = ["Home", "About", "Contact"]
+const items = ["Home", "About", "Contact"]
   |> Array.intersperse(" | ")
 // ["Home", " | ", "About", " | ", "Contact"]
 
 // Utilities
-let empty = Array.isEmpty([])          // true
-let chunks = [1, 2, 3, 4, 5] |> Array.chunk(2)   // [[1, 2], [3, 4], [5]]
-let deduped = [1, 2, 2, 3] |> Array.unique        // [1, 2, 3]
-let dedupedBy = users |> Array.uniqueBy(.email)   // keeps first per unique email
-let idx = ["a", "b", "c"] |> Array.indexOf("b")  // Some(1)
-let grouped = users |> Array.groupBy(.role)        // { admin: [...], user: [...] }
+const empty = Array.isEmpty([])          // true
+const chunks = [1, 2, 3, 4, 5] |> Array.chunk(2)   // [[1, 2], [3, 4], [5]]
+const deduped = [1, 2, 2, 3] |> Array.unique        // [1, 2, 3]
+const dedupedBy = users |> Array.uniqueBy(.email)   // keeps first per unique email
+const idx = ["a", "b", "c"] |> Array.indexOf("b")  // Some(1)
+const grouped = users |> Array.groupBy(.role)        // { admin: [...], user: [...] }
 ```
 
 ## Naming, argument order and compatibility
@@ -130,7 +130,7 @@ The 0.12 audit keeps established names and argument order rather than adding ali
 
 - Arrays and strings use `length`; maps and sets use `size`. Membership is `Array.contains` / `String.contains`, but `Map.has` / `Set.has`, matching their existing APIs.
 - `Array.reduce(xs, reducer, initial)` keeps the reducer before the initial value; the reducer receives `(accumulator, element)`. Use `xs |> Array.reduce(reducer, initial)`.
-- Value callbacks follow the data argument. Indexed mapping is `xs |> Array.from((element, index) -> ...)`. Map callbacks receive `(value, key)`; set callbacks receive the element.
+- Value callbacks follow the data argument. Indexed mapping is `xs |> Array.from((element, index) => ...)`. Map callbacks receive `(value, key)`; set callbacks receive the element.
 - `Array.contains` uses structural equality. `indexOf` retains JavaScript strict equality (objects by identity; NaN is not found). `unique` and `uniqueBy` retain JavaScript Set equality (objects/keys by identity; NaN deduplicates). Use a primitive key with `uniqueBy` when deduplicating records by a field.
 - `Array.at` retains zero-based bracket indexing: negative and fractional indices return None, not end-relative access. `take` and `drop` retain JavaScript slice count conversion, including negative counts relative to the end.
 
@@ -141,7 +141,7 @@ Safety corrections in 0.12:
 - `from` now checks an `Array<T>` input and an element-typed callback. Its former unconstrained input signature accepted non-iterables and gave array callbacks the wrong type. Migrate string input with `text |> String.toArray |> Array.from(mapper)`; this preserves Unicode code points and their indices. For other iterables, provide a typed TypeScript adapter such as `export const iterableToArray = <T>(xs: Iterable<T>): T[] => Array.from(xs)` and pipe its array result into `Array.from(mapper)`. This makes iterable conversion explicit without admitting non-iterable values.
 
 ```floe
-let pairs = [1, 2, 3] |> Array.zip(["a"]) // [(1, "a")]
-let indexed = [10, 10] |> Array.from((n, i) -> n + i) // [10, 11]
-let invalidChunks = [1, 2] |> Array.chunk(0) // []
+const pairs = [1, 2, 3] |> Array.zip(["a"]) // [(1, "a")]
+const indexed = [10, 10] |> Array.from((n, i) => n + i) // [10, 11]
+const invalidChunks = [1, 2] |> Array.chunk(0) // []
 ```

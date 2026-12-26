@@ -35,47 +35,47 @@ Functions for working with `Option<T>` (`Some(v)` / `None`) values.
 
 ```floe
 // Transform without unwrapping
-let upper = user.nickname
-  |> Option.map((n) -> String.toUpperCase(n))
+const upper = user.nickname
+  |> Option.map((n) => String.toUpperCase(n))
 // Some("RYAN") or None
 
 // Chain lookups
-let avatar = user.nickname
-  |> Option.flatMap((n) -> findAvatar(n))
+const avatar = user.nickname
+  |> Option.flatMap((n) => findAvatar(n))
 
 // Extract with fallback
-let display = user.nickname
+const display = user.nickname
   |> Option.unwrapOr(user.name)
 
 // Lazy fallback chain
-let config = localConfig
-  |> Option.orElse(() -> envConfig)
-  |> Option.orElse(() -> defaultConfig)
+const config = localConfig
+  |> Option.orElse(() => envConfig)
+  |> Option.orElse(() => defaultConfig)
 
 // Convert to Result for error handling
-let name = user.nickname
+const name = user.nickname
   |> Option.toResult("User has no nickname")
 
 // Filter — keep Some only if predicate passes
-let longName = user.nickname
-  |> Option.filter((n) -> String.length(n) > 3)
+const longName = user.nickname
+  |> Option.filter((n) => String.length(n) > 3)
 
 // Zip — combine two Options
-let pair = Option.zip(firstName, lastName)
+const pair = Option.zip(firstName, lastName)
 // Some(("Alice", "Smith")) or None
 
 // Handle { data, error } pattern (TanStack Query, Supabase, etc.)
-let { data, error } = supabase.rpc("get_entries", { query }) |> Promise.await
+const { data, error } = supabase.rpc("get_entries", { query }) |> Promise.await
 error |> Option.toErr?              // bail if error exists
-let rows = data |> Option.unwrapOr([])
+const rows = data |> Option.unwrapOr([])
 
 // Collect all Options
-let allNames = [Some("Alice"), Some("Bob"), None]
+const allNames = [Some("Alice"), Some("Bob"), None]
   |> Option.all   // None (one is missing)
 
 // Optional JSX rendering — render if present, nothing if absent
 <div>
-  {user.nickname |> Option.map((nick) -> <Badge>{nick}</Badge>)}
+  {user.nickname |> Option.map((nick) => <Badge>{nick}</Badge>)}
 </div>
 // None renders nothing (undefined is ignored by React)
 ```
@@ -99,5 +99,5 @@ All value operations remain data-first. The audit preserves `flatMap` (not `andT
 `unwrapOr` takes an eagerly evaluated default. `unwrapOrElse` calls its zero-argument fallback only for None, at most once. `orElse` remains the lazy operation when the fallback itself returns an Option. These operations test presence, not truthiness: Some(0), Some(false) and Some("") are present.
 
 ```floe
-let display = nickname |> Option.unwrapOrElse(() -> computeDisplayName())
+const display = nickname |> Option.unwrapOrElse(() => computeDisplayName())
 ```

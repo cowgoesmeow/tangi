@@ -20,20 +20,20 @@ import trusted { parse, string } from "valibot"
 import trusted { z } from "zod"
 import { storeValue, effectValue, cachedReading } from "./sdk"
 
-export let days() -> number = {
+export fn days(): number {
     differenceInCalendarDays(parseISO("2026-12-25"), parseISO("2026-12-20"))
 }
 
-export let label(value: string) -> string = {
+export fn label(value: string): string {
     parse(string(), value)
 }
 
-export let state(value: number) -> number = { storeValue(value) }
-export let effect(value: string) -> string = { effectValue(value) }
-export let trimmedLength(input: string) = {
-    z.string().trim().transform((text) -> text.length).parse(input)
+export fn state(value: number): number { storeValue(value) }
+export fn effect(value: string): string { effectValue(value) }
+export fn trimmedLength(input: string) {
+    z.string().trim().transform((text) => text.length).parse(input)
 }
-export let reading(input: number) = { cachedReading(input) }
+export fn reading(input: number) { cachedReading(input) }
 `;
 const sdk = `import { createStore } from "zustand/vanilla";
 import { Effect } from "effect";
@@ -126,7 +126,7 @@ const wrong: string = api.state(1);
     ["anyValue", "any or unknown"], ["symbolValue", "symbol"], ["bigintValue", "bigint"],
     ["uniqueSymbol", "unique symbol"], ["recursiveValue", "recursive or oversized"],
   ] as const) {
-    writeFileSync(join(workspace, "invalid.fl"), `import { ${name} } from "./sdk"\nexport let invalid() -> number = { ${name}() }\n`);
+    writeFileSync(join(workspace, "invalid.fl"), `import { ${name} } from "./sdk"\nexport fn invalid(): number { ${name}() }\n`);
     const output = run(cli, ["check", "invalid.fl"], 1);
     assert(output.includes("[E059]") && output.includes(detail) && output.includes("invalid.fl:2:"), output);
     assert(output.includes("wrapper"), output);

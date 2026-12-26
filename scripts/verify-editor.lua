@@ -13,7 +13,7 @@ local function verify()
   local declaration = { '/** Keep the input type. */', 'export declare function identity<T>(value: T): T;' }
   vim.fn.writefile(declaration, sdk)
   local import = 'import trusted { identity } from "./sdk"'
-  local good = 'export let answer() -> number = { identity(42) }'
+  local good = 'export fn answer(): number { identity(42) }'
   vim.fn.writefile({ import, good }, file)
   local client
   require('floe').setup({
@@ -81,7 +81,7 @@ local function verify()
   write(root .. '/floe.jsonc', { '{"runtime":"es"}' }, false)
 
   -- A non-BMP character takes two LSP code units but four editor bytes.
-  local bad = 'let result = ["𝄞", missing]'
+  local bad = 'const result = ["𝄞", missing]'
   vim.api.nvim_buf_set_lines(buf, 1, -1, false, { bad })
   assert(vim.wait(10000, function()
     for _, diag in ipairs(errors()) do
@@ -91,11 +91,11 @@ local function verify()
   assert(vim.fn.readfile(file)[2] == good, 'diagnostics must use the unsaved buffer')
   local checked = vim.system({ cli, 'check', file }, { cwd = root }):wait()
   assert(checked.code == 0, checked.stderr)
-  vim.api.nvim_buf_set_lines(buf, 1, -1, false, { good, '// keep 𝄞', 'let   label="saved" // trailing' })
+  vim.api.nvim_buf_set_lines(buf, 1, -1, false, { good, '// keep 𝄞', 'const   label="saved" // trailing' })
   assert(vim.wait(10000, function() return #errors() == 0 end), 'stale diagnostics after repair')
   vim.cmd('silent write')
   local saved = vim.fn.readfile(file)
-  assert(vim.tbl_contains(saved, '// keep 𝄞') and vim.tbl_contains(saved, 'let label = "saved" // trailing'), vim.inspect(saved))
+  assert(vim.tbl_contains(saved, '// keep 𝄞') and vim.tbl_contains(saved, 'const label = "saved" // trailing'), vim.inspect(saved))
   vim.cmd('silent write')
   assert(vim.deep_equal(saved, vim.fn.readfile(file)), 'format-on-save was not stable')
   client:stop()

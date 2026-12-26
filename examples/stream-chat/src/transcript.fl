@@ -12,12 +12,12 @@ export type Transcript = {
 
 export type ChatError = Interrupted | Truncated | Refused | UnsupportedFinish | EmptyReply
 
-let interrupted(_error: Error) -> ChatError = {
+fn interrupted(_error: Error): ChatError {
     Interrupted
 }
 
-let append(state: Transcript, delta: Delta) -> Result<Transcript, ChatError> = {
-    let text = `${state.text}${delta.text}`
+fn append(state: Transcript, delta: Delta): Result<Transcript, ChatError> {
+    const text = `${state.text}${delta.text}`
 
     match delta.reason {
         "" -> Ok(Transcript { text, complete: false }),
@@ -30,8 +30,8 @@ let append(state: Transcript, delta: Delta) -> Result<Transcript, ChatError> = {
     }
 }
 
-export async let advance(state: Transcript, feed: Feed<Delta>) -> Result<Transcript, ChatError> = {
-    let delta = readNext(feed) |> Promise.await |> Result.mapErr(interrupted)?
+export async fn advance(state: Transcript, feed: Feed<Delta>): Result<Transcript, ChatError> {
+    const delta = readNext(feed) |> Promise.await |> Result.mapErr(interrupted)?
 
     append(state, delta)
 }

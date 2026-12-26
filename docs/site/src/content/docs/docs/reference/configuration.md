@@ -121,15 +121,15 @@ Initialization never replaces an existing configuration. Edit the existing file 
 ```floe
 import { defineConfig } from "floe/config"
 
-let server = "bun"
-let config = defineConfig({
+const server = "bun"
+const config = defineConfig({
     environments: { server: server, client: "browser" },
 })
 
 export default config
 ```
 
-`floe.config.fl` is a special file, not an application module. `floe/config` is built in: there is nothing to install. Floe reads strings, arrays, records and earlier `let` bindings without executing code. Other calls, dynamic values and imports are not allowed. Bind the result of `defineConfig` before exporting it. Use `floe env` to inspect the selected file and targets. The build does not emit the config.
+`floe.config.fl` is a special file, not an application module. `floe/config` is built in: there is nothing to install. Floe reads strings, arrays, records and earlier `const` bindings without executing code. Other calls, dynamic values and imports are not allowed. Bind the result of `defineConfig` before exporting it. Use `floe env` to inspect the selected file and targets. The build does not emit the config.
 
 ### JSONC configuration
 

@@ -518,6 +518,30 @@ pub struct ImportTypeScope {
     pub foreign_type_names: Vec<String>,
 }
 
+/// An imported callable carries its contract, never its implementation tree.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ImportedFunction {
+    pub exported: bool,
+    pub async_fn: bool,
+    pub name: String,
+    pub type_params: Vec<crate::parser::ast::TypeParam>,
+    pub params: Vec<crate::parser::ast::Param>,
+    pub return_type: Option<TypeExpr>,
+}
+
+impl From<&FunctionDecl> for ImportedFunction {
+    fn from(decl: &FunctionDecl) -> Self {
+        Self {
+            exported: decl.exported,
+            async_fn: decl.async_fn,
+            name: decl.name.clone(),
+            type_params: decl.type_params.clone(),
+            params: decl.params.clone(),
+            return_type: decl.return_type.clone(),
+        }
+    }
+}
+
 /// Symbols exported from a resolved module.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ResolvedImports {
@@ -531,8 +555,8 @@ pub struct ResolvedImports {
     /// Exported record binding -> exported runtime factory in this module.
     #[serde(default)]
     pub record_factories: HashMap<String, String>,
-    /// Exported function declarations: name -> FunctionDecl
-    pub function_decls: Vec<FunctionDecl>,
+    /// Exported callable contracts, without implementation bodies.
+    pub function_decls: Vec<ImportedFunction>,
     #[serde(default)]
     pub value_type_scopes: HashMap<String, PathBuf>,
     #[serde(default)]
@@ -598,6 +622,9 @@ pub fn resolve_imports(
 /// against the current import graph, configuration and editor overlays.
 pub type ResolveCache = HashMap<PathBuf, (u64, std::sync::Arc<Program>)>;
 
+/// Every importing module's source-to-target mapping, including transitive edges.
+pub(crate) type ResolutionEdges = HashMap<PathBuf, Vec<runtime::Edge>>;
+
 /// Source fingerprints actually read by the latest dependency resolution.
 /// Missing candidates and invalid syntax cannot form a reusable disk entry.
 pub fn dependency_hashes(
@@ -637,14 +664,16 @@ pub fn resolve_imports_checked<'a>(
     HashSet<PathBuf>,
     Vec<crate::diagnostic::Diagnostic>,
 ) {
-    resolve_imports_inner_with_cache(
+    let (resolved, dependencies, diagnostics, _) = resolve_imports_inner_with_cache(
         file_path,
         program,
         tsconfig_paths,
         Some(cache),
         overlay,
         None,
-    )
+        false,
+    );
+    (resolved, dependencies, diagnostics)
 }
 
 pub fn resolve_imports_with_paths(
@@ -652,8 +681,8 @@ pub fn resolve_imports_with_paths(
     program: &Program,
     tsconfig_paths: &TsconfigPaths,
 ) -> (HashMap<String, ResolvedImports>, HashSet<PathBuf>) {
-    let (resolved, dependencies, _) =
-        resolve_imports_inner_with_cache(file_path, program, tsconfig_paths, None, |_| None, None);
+    let (resolved, dependencies, _, _) =
+        resolve_imports_inner_with_cache(file_path, program, tsconfig_paths, None, |_| None, None, false);
     (resolved, dependencies)
 }
 
@@ -667,15 +696,18 @@ pub(crate) fn resolve_imports_inner_with_cache<'a>(
         &crate::environment::Config,
         &crate::environment::Environment,
     )>,
+    capture_edges: bool,
 ) -> (
     HashMap<String, ResolvedImports>,
     HashSet<PathBuf>,
     Vec<crate::diagnostic::Diagnostic>,
+    ResolutionEdges,
 ) {
     let root = dependency_path(file_path);
     let mut graph = ImportGraph {
         conditions: target.map_or_else(Vec::new, |(_, env)| env.effective_conditions()),
         runtime_enabled: target.is_some(),
+        capture_edges,
         ..Default::default()
     };
     graph.active.insert(root.clone());
@@ -691,7 +723,7 @@ pub(crate) fn resolve_imports_inner_with_cache<'a>(
         runtime::check(&root, config, environment, &mut graph, &mut cache, &overlay);
     }
     graph.dependencies.remove(&root);
-    (results, graph.dependencies, graph.diagnostics)
+    (results, graph.dependencies, graph.diagnostics, graph.edges)
 }
 
 /// Normalize unsaved paths too, so nested `../` imports match overlay keys.
@@ -744,8 +776,9 @@ struct ImportGraph {
     active: HashSet<PathBuf>,
     dependencies: HashSet<PathBuf>,
     diagnostics: Vec<crate::diagnostic::Diagnostic>,
-    edges: HashMap<PathBuf, Vec<runtime::Edge>>,
+    edges: ResolutionEdges,
     runtime_enabled: bool,
+    capture_edges: bool,
     // A diamond must not consume two revisions of the same dependency.
     // Cross-analysis cache entries are still validated on the first read.
     syntax: HashMap<PathBuf, std::sync::Arc<Program>>,
@@ -810,7 +843,7 @@ fn resolve_import_path<'a>(
     span: crate::lexer::span::Span,
 ) -> Option<PathBuf> {
     let base_dir = importer.parent().unwrap_or(Path::new("."));
-    if graph.runtime_enabled {
+    if graph.runtime_enabled || graph.capture_edges {
         graph
             .edges
             .entry(importer.to_owned())
@@ -1296,7 +1329,7 @@ fn resolve_from_source<'a>(
                 }
             }
             ItemKind::Function(decl) if decl.exported => {
-                imports.function_decls.push(decl.clone());
+                imports.function_decls.push(ImportedFunction::from(decl));
             }
             ItemKind::TraitDecl(decl) if decl.exported => {
                 imports.trait_decls.push(decl.clone());
@@ -1825,7 +1858,7 @@ mod tests {
             &mut HashSet::new(),
             &mut HashMap::new(),
             &mut Some(&mut cache),
-            &|_| Some("export let value = 2"),
+            &|_| Some("export const value = 2"),
         ));
     }
 
@@ -2506,7 +2539,7 @@ mod tests {
 
     #[test]
     fn resolve_path_fl_suffix() {
-        let (_dir, base) = setup_files(&[("types.fl", "let x = 1")]);
+        let (_dir, base) = setup_files(&[("types.fl", "const x = 1")]);
         let result = resolve_path(&base, "./types");
         assert!(result.is_some());
         assert!(result.unwrap().ends_with("types.fl"));
@@ -2514,7 +2547,7 @@ mod tests {
 
     #[test]
     fn resolve_path_index_fallback() {
-        let (_dir, base) = setup_files(&[("utils/index.fl", "let y = 2")]);
+        let (_dir, base) = setup_files(&[("utils/index.fl", "const y = 2")]);
         let result = resolve_path(&base, "./utils");
         assert!(result.is_some());
         assert!(result.unwrap().ends_with("index.fl"));
@@ -2522,7 +2555,7 @@ mod tests {
 
     #[test]
     fn resolve_path_prefer_fl_over_index() {
-        let (_dir, base) = setup_files(&[("mod.fl", "let a = 1"), ("mod/index.fl", "let b = 2")]);
+        let (_dir, base) = setup_files(&[("mod.fl", "const a = 1"), ("mod/index.fl", "const b = 2")]);
         let result = resolve_path(&base, "./mod");
         assert!(result.is_some());
         // Should prefer mod.fl
@@ -2549,9 +2582,9 @@ mod tests {
 
     #[test]
     fn program_without_imports() {
-        let (_dir, base) = setup_files(&[("main.fl", "let x = 1")]);
+        let (_dir, base) = setup_files(&[("main.fl", "const x = 1")]);
         let main_path = base.join("main.fl");
-        let program = parse_program("let x = 1");
+        let program = parse_program("const x = 1");
         let result = resolve_imports(&main_path, &program, &TsconfigPaths::default());
         assert!(result.is_empty());
     }
@@ -2587,7 +2620,7 @@ mod tests {
     fn exported_function_extracted() {
         let (_dir, base) = setup_files(&[
             ("main.fl", ""),
-            ("helpers.fl", "export let greet() = { 1 }"),
+            ("helpers.fl", "export fn greet() { 1 }"),
         ]);
         let main_path = base.join("main.fl");
         let program = parse_program("import { greet } from \"./helpers\"");
@@ -2603,13 +2636,13 @@ mod tests {
             ("main.fl", ""),
             (
                 "leaf.fl",
-                "export let helper() = { 1 }\nexport let shared() = { 2 }",
+                "export fn helper() { 1 }\nexport fn shared() { 2 }",
             ),
             (
                 "middle.fl",
                 r#"import { helper } from "./leaf"
 export { shared as renamed } from "./leaf"
-export let local() = { helper() }"#,
+export fn local() { helper() }"#,
             ),
         ]);
         let program = parse_program(r#"import from "./middle""#);
@@ -2624,7 +2657,7 @@ export let local() = { helper() }"#,
 
     #[test]
     fn exported_const_extracted() {
-        let (_dir, base) = setup_files(&[("main.fl", ""), ("config.fl", "export let MAX = 100")]);
+        let (_dir, base) = setup_files(&[("main.fl", ""), ("config.fl", "export const MAX = 100")]);
         let main_path = base.join("main.fl");
         let program = parse_program("import { MAX } from \"./config\"");
         let result = resolve_imports(&main_path, &program, &TsconfigPaths::default());
@@ -2640,7 +2673,7 @@ export let local() = { helper() }"#,
             ("main.fl", ""),
             (
                 "internal.fl",
-                "type Secret = { key: string }\nlet helper() = { 1 }\nlet private = 42",
+                "type Secret = { key: string }\nfn helper() { 1 }\nconst private = 42",
             ),
         ]);
         let main_path = base.join("main.fl");
@@ -2660,7 +2693,7 @@ export let local() = { helper() }"#,
             ("main.fl", ""),
             (
                 "lib.fl",
-                "export type A = { x: number }\nexport let b() = { 1 }",
+                "export type A = { x: number }\nexport fn b() { 1 }",
             ),
         ]);
         let main_path = base.join("main.fl");
@@ -2681,7 +2714,7 @@ export let local() = { helper() }"#,
             ("main.fl", ""),
             (
                 "ext.fl",
-                "for User { export let greet(self) -> string = { self.name } }",
+                "for User { export fn greet(self): string { self.name } }",
             ),
         ]);
         let main_path = base.join("main.fl");
@@ -2701,7 +2734,7 @@ export let local() = { helper() }"#,
             ("main.fl", ""),
             (
                 "ext.fl",
-                "export for User {\n    let greet(self) -> string = { self.name }\n    let shout(self) -> string = { self.name }\n}",
+                "export for User {\n    fn greet(self): string { self.name }\n    fn shout(self): string { self.name }\n}",
             ),
         ]);
         let main_path = base.join("main.fl");
@@ -2729,7 +2762,7 @@ export let local() = { helper() }"#,
 
     #[test]
     fn dotted_relative_import() {
-        let (_dir, base) = setup_files(&[("sub/main.fl", ""), ("lib.fl", "export let X = 1")]);
+        let (_dir, base) = setup_files(&[("sub/main.fl", ""), ("lib.fl", "export const X = 1")]);
         let main_path = base.join("sub/main.fl");
         let program = parse_program("import { X } from \"../lib\"");
         let result = resolve_imports(&main_path, &program, &TsconfigPaths::default());
@@ -2742,7 +2775,7 @@ export let local() = { helper() }"#,
             ("main.fl", ""),
             (
                 "traits.fl",
-                "export trait Display { let show(self) -> string }",
+                "export trait Display { fn show(self): string }",
             ),
         ]);
         let main_path = base.join("main.fl");
@@ -2757,7 +2790,7 @@ export let local() = { helper() }"#,
     fn resolve_index_in_subdir() {
         let (_dir, base) = setup_files(&[
             ("main.fl", ""),
-            ("components/index.fl", "export let Button() = { 1 }"),
+            ("components/index.fl", "export fn Button() { 1 }"),
         ]);
         let main_path = base.join("main.fl");
         let program = parse_program("import { Button } from \"./components\"");
@@ -2875,8 +2908,8 @@ export let local() = { helper() }"#,
     #[test]
     fn resolve_ts_path_prefers_ts_over_tsx() {
         let (_dir, base) = setup_files(&[
-            ("mod.ts", "export let a = 1"),
-            ("mod.tsx", "export let b = 2"),
+            ("mod.ts", "export const a = 1"),
+            ("mod.tsx", "export const b = 2"),
         ]);
         let result = resolve_ts_path(&base, "./mod");
         assert!(result.is_some());
@@ -2885,7 +2918,7 @@ export let local() = { helper() }"#,
 
     #[test]
     fn resolve_ts_path_index_fallback() {
-        let (_dir, base) = setup_files(&[("utils/index.ts", "export let x = 1")]);
+        let (_dir, base) = setup_files(&[("utils/index.ts", "export const x = 1")]);
         let result = resolve_ts_path(&base, "./utils");
         assert!(result.is_some());
         assert!(result.unwrap().ends_with("index.ts"));

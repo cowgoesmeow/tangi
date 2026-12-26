@@ -409,7 +409,7 @@ mod tests {
             format!("export function read(): {ty}; declare global {{ const capability: {ty}; }}")
         };
         std::fs::write(&declaration, declaration_source("number")).unwrap();
-        let source = "import trusted { read } from \"./sdk\"\nexport let answer = read()";
+        let source = "import trusted { read } from \"./sdk\"\nexport const answer = read()";
         let program = Parser::new(source).parse_program().unwrap();
         let mut resolver = TsrsResolver::new(root);
         let result = resolver.resolve_imports(&program, &HashMap::new(), root, &Default::default());
@@ -505,12 +505,12 @@ mod tests {
         for value in ["42", "\"valid\"", "42"] {
             let source = format!(
                 r#"import trusted {{ Panel, identity }} from "./sdk"
-let first() = {{
-    let label = identity("𐐀")
+fn first() {{
+    const label = identity("𐐀")
     <Panel title={{label}} />
 }}
-let second() = {{
-    let label = identity({value})
+fn second() {{
+    const label = identity({value})
     <Panel title={{label}} />
 }}"#
             );
@@ -531,21 +531,21 @@ let second() = {{
     #[test]
     fn generate_probe_basic_import() {
         let source = r#"import { useState } from "react"
-let (count, setCount) = useState(0)"#;
+const (count, setCount) = useState(0)"#;
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
 
         assert!(probe.contains("import { useState } from \"react\";"));
         assert!(probe.contains("_tmp0 = useState(0);"));
-        assert!(probe.contains("export let _r0_0 = _tmp0[0];"));
-        assert!(probe.contains("export let _r0_1 = _tmp0[1];"));
+        assert!(probe.contains("export const _r0_0 = _tmp0[0];"));
+        assert!(probe.contains("export const _r0_1 = _tmp0[1];"));
     }
 
     #[test]
     fn generate_probe_with_type_args() {
         let source = r#"import { useState } from "react"
 type Todo = { text: string }
-let (todos, setTodos) = useState<Array<Todo>>([])"#;
+const (todos, setTodos) = useState<Array<Todo>>([])"#;
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
 
@@ -557,7 +557,7 @@ let (todos, setTodos) = useState<Array<Todo>>([])"#;
     #[test]
     fn generate_probe_empty_for_no_npm_imports() {
         let source = r#"import { foo } from "./local"
-let x = 42"#;
+const x = 42"#;
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
 
@@ -588,8 +588,8 @@ let x = 42"#;
         let source = r#"
 import { useState } from "react"
 type Todo = { text: string, done: bool }
-let (todos, setTodos) = useState<Array<Todo>>([])
-let (input, setInput) = useState("")
+const (todos, setTodos) = useState<Array<Todo>>([])
+const (input, setInput) = useState("")
 "#;
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
@@ -643,7 +643,7 @@ let (input, setInput) = useState("")
         let source = r#"
 import { useState } from "react"
 type Filter = | All | Active | Completed
-let (filter, setFilter) = useState<Filter>(Filter.All)
+const (filter, setFilter) = useState<Filter>(Filter.All)
 "#;
         let program = Parser::new(source).parse_program().unwrap();
 
@@ -700,10 +700,10 @@ let (filter, setFilter) = useState<Filter>(Filter.All)
         let source = r#"import { fetchProducts } from "./api"
 import { useSuspenseQuery } from "@tanstack/react-query"
 
-let test() ={
-    let { data } = useSuspenseQuery({
+fn test() {
+    const { data } = useSuspenseQuery({
         queryKey: ["products"],
-        queryFn: () -> fetchProducts(),
+        queryFn: () => fetchProducts(),
     })
 }"#;
         let program = Parser::new(source).parse_program().unwrap();
@@ -785,7 +785,7 @@ let test() ={
         };
 
         let mut imports = ResolvedImports::default();
-        imports.function_decls.push(fetch_fn);
+        imports.function_decls.push((&fetch_fn).into());
         resolved.insert("./api".to_string(), imports);
 
         let probe = generate_probe(&program, &resolved, &HashMap::new());
@@ -802,7 +802,7 @@ let test() ={
         );
         // Should NOT contain `declare const fetchProducts: any` (free var fallback)
         assert!(
-            !probe.contains("declare let fetchProducts: any"),
+            !probe.contains("declare const fetchProducts: any"),
             "fetchProducts should not be declared as `any`, got:\n{probe}"
         );
     }
@@ -810,7 +810,7 @@ let test() ={
     #[test]
     fn generate_probe_includes_relative_ts_imports() {
         let source = r#"import { newDate } from "../utils/date"
-let year = newDate()"#;
+const year = newDate()"#;
         let program = Parser::new(source).parse_program().unwrap();
 
         // Simulate a resolved TS path
@@ -828,7 +828,7 @@ let year = newDate()"#;
     #[test]
     fn generate_probe_object_destructure_from_ts_import() {
         let source = r#"import { useQuery } from "../hooks/use-query"
-let { data, isLoading } = useQuery("key")"#;
+const { data, isLoading } = useQuery("key")"#;
         let program = Parser::new(source).parse_program().unwrap();
 
         let mut ts_imports = HashMap::new();
@@ -851,7 +851,7 @@ let { data, isLoading } = useQuery("key")"#;
     #[test]
     fn specifier_map_object_destructure_creates_per_field_probes() {
         let source = r#"import { useQuery } from "../hooks/use-query"
-let { data, isLoading } = useQuery("key")"#;
+const { data, isLoading } = useQuery("key")"#;
         let program = Parser::new(source).parse_program().unwrap();
 
         let mut ts_imports = HashMap::new();
@@ -900,7 +900,7 @@ let { data, isLoading } = useQuery("key")"#;
     fn generate_probe_empty_when_only_fl_imports() {
         // Relative imports that resolve to .fl files should not be in the probe
         let source = r#"import { User } from "./types"
-let x = 42"#;
+const x = 42"#;
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
         assert!(probe.is_empty());
@@ -909,7 +909,7 @@ let x = 42"#;
     #[test]
     fn generate_probe_includes_type_alias_probe() {
         let source = r#"import { tv, VariantProps } from "tailwind-variants"
-let spinnerVariants = tv({})
+const spinnerVariants = tv({})
 typealias SpinnerProps = VariantProps<typeof spinnerVariants>"#;
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
@@ -926,7 +926,7 @@ typealias SpinnerProps = VariantProps<typeof spinnerVariants>"#;
     #[test]
     fn generate_probe_emits_typeof_const_for_type_probe() {
         let source = r#"import { tv, VariantProps } from "tailwind-variants"
-let spinnerVariants = tv({})
+const spinnerVariants = tv({})
 typealias SpinnerProps = VariantProps<typeof spinnerVariants>"#;
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
@@ -953,8 +953,8 @@ typealias MyNum = number"#;
     fn generate_probe_jsx_callback_prop() {
         let source = r#"import { NavLink } from "react-router-dom"
 
-let page() ={
-    <NavLink className={(state) -> "active"} to="/home" />
+fn page() {
+    <NavLink className={(state) => "active"} to="/home" />
 }"#;
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
@@ -975,8 +975,8 @@ let page() ={
     fn generate_probe_jsx_no_probe_for_event_handlers() {
         let source = r#"import { Button } from "some-lib"
 
-let page() ={
-    <Button onClick={(e) -> handle(e)} />
+fn page() {
+    <Button onClick={(e) => handle(e)} />
 }"#;
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
@@ -992,7 +992,7 @@ let page() ={
     fn generate_probe_jsx_no_probe_for_non_arrow_props() {
         let source = r#"import { NavLink } from "react-router-dom"
 
-let page() ={
+fn page() {
     <NavLink className="static" to="/home" />
 }"#;
         let program = Parser::new(source).parse_program().unwrap();
@@ -1009,9 +1009,9 @@ let page() ={
     fn generate_probe_jsx_children_render_prop() {
         let source = r#"import { Draggable } from "@hello-pangea/dnd"
 
-let page() ={
+fn page() {
     <Draggable draggableId="id" index={0}>
-        {(provided, snapshot) ->
+        {(provided, snapshot) =>
             <div />
         }
     </Draggable>
@@ -1040,9 +1040,9 @@ let page() ={
         let source = r#"import { useQueryClient } from "@tanstack/react-query"
 type IssueDto = { key: string, summary: string }
 
-let Component() ={
-    let queryClient = useQueryClient()
-    let data = queryClient.getQueryData<Array<IssueDto>>(["issues"])
+fn Component() {
+    const queryClient = useQueryClient()
+    const data = queryClient.getQueryData<Array<IssueDto>>(["issues"])
 }"#;
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
@@ -1060,7 +1060,7 @@ let Component() ={
         // a call so tsrs picks the right overload.
         let source = r#"import trusted { Context } from "hono"
 
-export let handler(c: Context<unknown>) -> string ={
+export fn handler(c: Context<unknown>): string {
     match c.req.param("code") {
         None -> "missing",
         Some(v) -> v,
@@ -1101,11 +1101,11 @@ export let handler(c: Context<unknown>) -> string ={
 
 type Bindings = { DB: string }
 
-let handleUser(c: Context<{ Bindings: Bindings }>) -> string = {
+fn handleUser(c: Context<{ Bindings: Bindings }>): string {
     c.req.param("id")
 }
 
-export let app = router<Bindings>()
+export const app = router<Bindings>()
     |> get("/users/:id", handleUser)
 "#;
         let program = Parser::new(source).parse_program().unwrap();
@@ -1134,11 +1134,11 @@ export let app = router<Bindings>()
 
 type Bindings = { DB: string }
 
-let handleCreate(c: Context<{ Bindings: Bindings }>) -> string = {
+fn handleCreate(c: Context<{ Bindings: Bindings }>): string {
     c.json("hi", 201)
 }
 
-export let app = router<Bindings>()
+export const app = router<Bindings>()
     |> get("/x", handleCreate)
 "#;
         let program = Parser::new(source).parse_program().unwrap();
@@ -1159,11 +1159,11 @@ export let app = router<Bindings>()
 
 type Bindings = { DB: string }
 
-let handler(c: Context<{ Bindings: Bindings }>) -> unknown = {
+fn handler(c: Context<{ Bindings: Bindings }>): unknown {
     c.env
 }
 
-export let app = router<Bindings>()
+export const app = router<Bindings>()
     |> get("/x", handler)
 "#;
         let program = Parser::new(source).parse_program().unwrap();
@@ -1187,11 +1187,11 @@ export let app = router<Bindings>()
 
 type Bindings = { DB: string }
 
-let handleCreate(c: Context<{ Bindings: Bindings }>) -> Response = {
+fn handleCreate(c: Context<{ Bindings: Bindings }>): Response {
     c.json("hi", 201)
 }
 
-export let app = router<Bindings>()
+export const app = router<Bindings>()
     |> get("/c", handleCreate)
 "#;
         let program = Parser::new(source).parse_program().unwrap();
@@ -1213,14 +1213,14 @@ export let app = router<Bindings>()
 
 type Bindings = { DB: string }
 
-let handleUpdate(c: Context<{ Bindings: Bindings }>) -> Response = {
+fn handleUpdate(c: Context<{ Bindings: Bindings }>): Response {
     match c.req.param("id") {
         None -> c.json({ error: "missing" }, 400),
         Some(_) -> c.json({ ok: true }, 200),
     }
 }
 
-export let app = router<Bindings>()
+export const app = router<Bindings>()
     |> get("/u/:id", handleUpdate)
 "#;
         let program = Parser::new(source).parse_program().unwrap();
@@ -1247,11 +1247,11 @@ export let app = router<Bindings>()
 
 type Bindings = { DB: string }
 
-let handleUser(c: Context<{ Bindings: Bindings }>) -> string = {
+fn handleUser(c: Context<{ Bindings: Bindings }>): string {
     c.req.param("id")
 }
 
-export let app = get(router<Bindings>(), "/users/:id", handleUser)
+export const app = get(router<Bindings>(), "/users/:id", handleUser)
 "#;
         let program = Parser::new(source).parse_program().unwrap();
         let probe = generate_probe(&program, &HashMap::new(), &HashMap::new());
@@ -1272,7 +1272,7 @@ export let app = get(router<Bindings>(), "/users/:id", handleUser)
 
 type Bindings = { DB: string }
 
-export let handler(c: Context<{ Bindings: Bindings }>) -> string = {
+export fn handler(c: Context<{ Bindings: Bindings }>): string {
     c.env.DB
 }
 "#;
@@ -1291,7 +1291,7 @@ export let handler(c: Context<{ Bindings: Bindings }>) -> string = {
         let root = tmp.path();
         let mut resolver = TsrsResolver::new(root);
         let source = r#"import trusted { read } from "./sdk"
-export let answer = read()"#;
+export const answer = read()"#;
         let program = Parser::new(source).parse_program().unwrap();
         for ty in ["any", "unknown", "number"] {
             std::fs::write(
@@ -1334,7 +1334,7 @@ export let answer = read()"#;
         .unwrap();
         std::os::unix::fs::symlink(&package, app.join("node_modules/linked")).unwrap();
         let program =
-            Parser::new("import trusted { convert as invoke } from \"linked\"\nexport let run() -> number = { invoke(1) }")
+            Parser::new("import trusted { convert as invoke } from \"linked\"\nexport fn run(): number { invoke(1) }")
                 .parse_program()
                 .unwrap();
         let mut resolver = TsrsResolver::new(&app);

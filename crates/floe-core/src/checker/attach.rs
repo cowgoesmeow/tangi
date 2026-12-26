@@ -147,6 +147,7 @@ impl Attacher<'_> {
             ItemKind::ReExport(d) => ItemKind::ReExport(d),
             ItemKind::DefaultExport(d) => ItemKind::DefaultExport(d),
             ItemKind::Const(c) => ItemKind::Const(self.const_decl(c)),
+            ItemKind::Assign { name, target, value } => ItemKind::Assign { name, target, value: self.expr(value) },
             ItemKind::Function(f) => ItemKind::Function(self.function_decl(f)),
             ItemKind::TypeDecl(t) => ItemKind::TypeDecl(self.type_decl(t)),
             ItemKind::ForBlock(b) => ItemKind::ForBlock(self.for_block(b)),
@@ -159,6 +160,7 @@ impl Attacher<'_> {
     fn const_decl(&self, decl: ConstDecl<()>) -> ConstDecl<Arc<Type>> {
         ConstDecl {
             exported: decl.exported,
+            mutable: decl.mutable,
             binding: decl.binding,
             type_ann: decl.type_ann.map(|t| self.type_expr(t)),
             value: self.expr(decl.value),

@@ -26,13 +26,13 @@ fn production_cannot_reach_an_external_suite_through_typescript() {
         ("package.json", "{\"type\":\"module\"}"),
         (
             "main.fl",
-            "import trusted { value } from \"./bridge\"\nexport let answer = value",
+            "import trusted { value } from \"./bridge\"\nexport const answer = value",
         ),
         (
             "bridge.ts",
             "import './secret.test'; export const value = 42;",
         ),
-        ("secret.test.fl", "export let secret = 42"),
+        ("secret.test.fl", "export const secret = 42"),
     ] {
         fs::write(root.path().join(name), body).unwrap();
     }
