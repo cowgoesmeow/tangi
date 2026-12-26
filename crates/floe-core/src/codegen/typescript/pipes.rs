@@ -67,6 +67,7 @@ fn linear(template: &str, count: usize) -> bool {
 impl TypeScriptGenerator<'_> {
     pub(super) fn callback_input(&self, ty: &Type) -> Option<String> {
         match ty {
+            Type::Var(_) => self.ctx.resolution.generic_names.get(&ty.var_id()?).cloned(),
             Type::Named(name) if self.ctx.type_defs.contains_key(name) => Some(intrinsic_parameter(ty)),
             Type::String | Type::Number | Type::Bool => Some(intrinsic_parameter(ty)),
             Type::Union { .. } if ty.is_option() => Some(format!(
