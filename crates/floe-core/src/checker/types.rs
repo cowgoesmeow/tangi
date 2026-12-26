@@ -14,6 +14,7 @@ pub(crate) enum BuiltinGeneric {
     Map,
     Set,
     Promise,
+    Awaited,
     Option,
     Settable,
     Result,
@@ -27,6 +28,7 @@ impl BuiltinGeneric {
             type_layout::TYPE_MAP => Self::Map,
             type_layout::TYPE_SET => Self::Set,
             type_layout::TYPE_PROMISE => Self::Promise,
+            type_layout::TYPE_AWAITED => Self::Awaited,
             type_layout::TYPE_OPTION => Self::Option,
             type_layout::TYPE_SETTABLE => Self::Settable,
             type_layout::TYPE_RESULT => Self::Result,
@@ -52,6 +54,7 @@ impl BuiltinGeneric {
                 element: Arc::new(arg(0)),
             },
             Self::Promise => Type::Promise(Arc::new(arg(0))),
+            Self::Awaited => arg(0).awaited_type(),
             Self::Option => Type::option_of(arg(0)),
             Self::Settable => Type::Settable(Arc::new(arg(0))),
             Self::Result => Type::result_of(arg(0), arg(1)),
@@ -239,13 +242,28 @@ impl Type {
         type_var::deep_resolve(self)
     }
 
+    /// Keep adoption deferred when the returned value is still polymorphic.
+    pub(crate) fn awaited_type(&self) -> Type {
+        let payload = self.resolved();
+        match payload {
+            Type::Promise(inner) => inner.awaited_type(),
+            Type::Applied { ref name, ref args }
+                if matches!(BuiltinGeneric::named(name), Some(BuiltinGeneric::Awaited)) =>
+            {
+                args[0].awaited_type()
+            }
+            Type::Var(_) => Type::Applied {
+                name: crate::type_layout::TYPE_AWAITED.into(),
+                args: vec![payload].into(),
+            },
+            Type::TsUnion(items) => Type::TsUnion(items.iter().map(Type::awaited_type).collect()),
+            _ => payload,
+        }
+    }
+
     /// JavaScript async functions recursively adopt returned promises.
     pub(crate) fn async_return_type(&self) -> Type {
-        let mut payload = self.resolved();
-        while let Type::Promise(inner) = payload {
-            payload = inner.resolved();
-        }
-        Type::Promise(Arc::new(payload))
+        Type::Promise(Arc::new(self.awaited_type()))
     }
 
     /// Is this an unbound type variable after resolving links?

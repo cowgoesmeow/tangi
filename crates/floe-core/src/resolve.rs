@@ -1312,7 +1312,8 @@ fn resolve_from_source<'a>(
     // Cache within this graph only: editor overlays/config changes start a new graph.
     let needs_literal_evidence = program.items.iter().any(|item| {
         matches!(&item.kind, ItemKind::Function(decl)
-            if decl.exported && ((decl.return_type.is_none() && may_return_literal(&decl.body, false))
+            if decl.exported && ((decl.return_type.is_none()
+                && (decl.async_fn || crate::checker::body_has_promise_await(&decl.body) || may_return_literal(&decl.body, false)))
                 || decl.params.iter().any(|param| param.type_ann.is_none())))
     });
     if needs_literal_evidence && !graph.literal_evidence.contains_key(resolved_path) {
@@ -1326,7 +1327,12 @@ fn resolve_from_source<'a>(
                 let ItemKind::Function(decl) = &item.kind else {
                     return None;
                 };
-                if !decl.exported || !decl.params.iter().any(|param| param.type_ann.is_none()) {
+                if !decl.exported
+                    || !(decl.params.iter().any(|param| param.type_ann.is_none())
+                        || (decl.return_type.is_none()
+                            && (decl.async_fn
+                                || crate::checker::body_has_promise_await(&decl.body))))
+                {
                     return None;
                 }
                 let mut function = ImportedFunction::from(decl);

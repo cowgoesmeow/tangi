@@ -45,8 +45,17 @@ impl Checker {
                     }
                     // Reuse ordinary member validation, including nominal and opaque ownership.
                     let actual = self.resolve_member_type(&receiver, &field, span);
-                    let _ = super::unify::unify(&result, &actual);
-                    if !self.types_compatible(&result, &actual) {
+                    let unified = super::unify::unify(&result, &actual);
+                    let result = result.deep_resolved();
+                    let actual = actual.deep_resolved();
+                    if matches!(unified, Err(super::unify::UnifyError::InfiniteType)) {
+                        self.emit_error(
+                            format!("member `.{field}` has an infinite inferred type"),
+                            span,
+                            ErrorCode::TypeMismatch,
+                            "recursive member result has no finite type",
+                        );
+                    } else if unified.is_err() || !self.types_compatible(&result, &actual) {
                         self.emit_error(
                             format!(
                                 "member `.{field}`: expected `{}`, found `{actual}`",
@@ -85,6 +94,12 @@ impl Checker {
         else {
             return;
         };
+        let async_adoption = decl.return_type.is_none()
+            && (decl.async_fn || super::body_has_promise_await(&decl.body))
+            && super::type_var::any_nested(
+                return_type,
+                &|ty| matches!(ty, Type::Applied { name, .. } if name == crate::type_layout::TYPE_AWAITED),
+            );
         let mut names = HashMap::new();
         let mut generics = Vec::new();
         for (param, ty) in decl.params.iter().zip(params) {
@@ -132,10 +147,11 @@ impl Checker {
             }
         }
         if decl.return_type.is_none()
-            && decl
-                .params
-                .iter()
-                .any(|p| p.type_ann.is_none() && p.name != "self")
+            && (async_adoption
+                || decl
+                    .params
+                    .iter()
+                    .any(|p| p.type_ann.is_none() && p.name != "self"))
         {
             let return_type = return_type.deep_resolved();
             let mut missing = false;
@@ -154,6 +170,12 @@ impl Checker {
                     .resolution_mut()
                     .inferred_returns
                     .insert(decl.body.id, result);
+                if async_adoption {
+                    self.expr_types
+                        .resolution_mut()
+                        .inferred_async_overloads
+                        .insert(decl.body.id);
+                }
             }
         }
         let resolution = self.expr_types.resolution_mut();

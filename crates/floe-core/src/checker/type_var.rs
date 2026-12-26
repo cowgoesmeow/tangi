@@ -83,8 +83,11 @@ pub fn resolve(ty: &Type) -> Type {
 
 pub fn substitute_params(ty: &Type, params: &[String], args: &[Type]) -> Type {
     map_children(ty, &mut |ty| match ty {
-        Type::Named(name) => params.iter().position(|param| param == name)
-            .and_then(|index| args.get(index)).cloned(),
+        Type::Named(name) => params
+            .iter()
+            .position(|param| param == name)
+            .and_then(|index| args.get(index))
+            .cloned(),
         _ => None,
     })
 }
@@ -107,10 +110,18 @@ where
         return replacement;
     }
     match ty {
-        Type::Applied { name, args } => Type::Applied {
-            name: name.clone(),
-            args: args.iter().map(|arg| map_children(arg, f)).collect(),
-        },
+        Type::Applied { name, args } => {
+            let args: Arc<[Type]> = args.iter().map(|arg| map_children(arg, f)).collect();
+            match super::types::BuiltinGeneric::named(name) {
+                Some(builtin) => {
+                    builtin.resolve(|index| args.get(index).cloned().unwrap_or(Type::Unknown))
+                }
+                None => Type::Applied {
+                    name: name.clone(),
+                    args,
+                },
+            }
+        }
         Type::Foreign {
             name,
             args,
@@ -178,7 +189,9 @@ where
         return true;
     }
     match ty {
-        Type::Applied { args, .. } | Type::Foreign { args, .. } => args.iter().any(|arg| any_nested(arg, pred)),
+        Type::Applied { args, .. } | Type::Foreign { args, .. } => {
+            args.iter().any(|arg| any_nested(arg, pred))
+        }
         Type::Promise(inner)
         | Type::Array(inner)
         | Type::Settable(inner)

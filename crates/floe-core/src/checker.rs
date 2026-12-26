@@ -1051,8 +1051,8 @@ impl Checker {
                     .unwrap_or(Type::Unknown);
                 // Explicit async annotations describe the awaited payload. Inferred
                 // interfaces may already carry the full promise type.
-                let return_type = if func.async_fn && !matches!(return_type, Type::Promise(_)) {
-                    Type::Promise(Arc::new(return_type))
+                let return_type = if func.async_fn {
+                    return_type.async_return_type()
                 } else {
                     return_type
                 };

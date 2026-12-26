@@ -43,6 +43,9 @@ export fn numeric(value) { value + 1 }
 export fn defaulted(value = 1) { value }
 export fn annotated(value): number { value + 1 }
 export async fn asynchronous(value) { value }
+export typealias Awaited = string
+export async fn explicitlyGeneric<T>(value: T) { value }
+export async fn leadingDefault(flag = true, value) { value }
 export async fn forwardPromise(value: Promise<string>, flag = true) { value }
 export async fn forwardNested(value: Promise<Promise<string>>, flag = true) { value }
 export fn positive(value) { value > 0 }
@@ -61,7 +64,7 @@ export fn defaultGreeting({ name } = { name: "Ada" }, greeting = name) { greetin
     assert!(!output.has_errors(), "{:?}", output.diagnostics);
     std::fs::write(root.path().join("producer.ts"), output.code).unwrap();
     let consumer = r#"
-import { identity, wrap, pair, numeric, defaulted, annotated, asynchronous, forwardPromise, forwardNested, positive, negative, atLeast, atMost, before, field, defaultField, defaultGreeting, type Reply } from './producer';
+import { identity, wrap, pair, numeric, defaulted, annotated, asynchronous, explicitlyGeneric, leadingDefault, forwardPromise, forwardNested, positive, negative, atLeast, atMost, before, field, defaultField, defaultGreeting, type Reply, type Awaited } from './producer';
 const text: string = identity('hello');
 const number: number = identity(42);
 const record: { id: number } = identity({ id: 1 });
@@ -76,6 +79,14 @@ const comparison: boolean = positive(1) && negative(-1) && atLeast(0) && atMost(
 const named: string = field({ name: "hello" });
 const flattened: Promise<string> = forwardPromise(Promise.resolve("hello"));
 declare const nested: Promise<Promise<string>>;
+const shadowedUtility: Awaited = "local alias";
+const adopted: Promise<string> = asynchronous(Promise.resolve("hello"));
+const adoptedNested: Promise<string> = asynchronous(nested);
+const adoptedExplicit: Promise<string> = explicitlyGeneric(Promise.resolve("hello"));
+const leadingDefaultResult: Promise<string> = leadingDefault(undefined, Promise.resolve("hello"));
+const adoptedThenable: Promise<string> = asynchronous({ then(resolve: (value: string) => unknown) { resolve("hello"); } });
+// @ts-expect-error a generic async result must adopt its promise input
+const wronglyNested: Promise<Promise<string>> = asynchronous(Promise.resolve("hello"));
 const deeplyFlattened: Promise<string> = forwardNested(nested);
 const defaultName: string = defaultField();
 const suppliedName: string = defaultField({ name: "Grace" });
@@ -409,4 +420,122 @@ export fn defaultName(): string { field() }
             "invalid defaulted destructuring contract accepted: {declaration}"
         );
     }
+}
+
+#[test]
+fn generic_async_adoption_flows_through_local_and_imported_calls() {
+    let root = tempfile::tempdir().unwrap();
+    let producer = r#"
+export typealias Awaited = string
+export async fn asynchronous(value) { value }
+export async fn explicitlyGeneric<T>(value: T) { value }
+"#;
+    std::fs::write(root.path().join("producer.fl"), producer).unwrap();
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let producer_output = compiler.compile_file(&root.path().join("producer.fl"), producer.into());
+    assert!(
+        !producer_output.has_errors(),
+        "{:?}",
+        producer_output.diagnostics
+    );
+    let source = r#"
+import { asynchronous, explicitlyGeneric } from "./producer"
+export async fn local(value) { value }
+export fn importedPromise(value: Promise<string>): Promise<string> { asynchronous(value) }
+export fn localPromise(value: Promise<string>): Promise<string> { local(value) }
+export fn importedExplicit(value: Promise<string>): Promise<string> { explicitlyGeneric(value) }
+export fn importedNested(value: Promise<Promise<string>>): Promise<string> { asynchronous(value) }
+export fn localNested(value: Promise<Promise<string>>): Promise<string> { local(value) }
+export async fn awaitedImported(value: Promise<string>): string { asynchronous(value) |> await }
+"#;
+    let valid = compiler.compile_file(&root.path().join("consumer.fl"), source.into());
+    assert!(!valid.has_errors(), "{:?}", valid.diagnostics);
+    std::fs::write(root.path().join("producer.ts"), producer_output.code).unwrap();
+    std::fs::write(root.path().join("consumer.ts"), valid.code).unwrap();
+    tsc(root.path(), &["--noEmit"], "consumer.ts");
+    for (index, declaration) in [
+        "export fn wrongImported(value: Promise<string>): Promise<Promise<string>> { asynchronous(value) }",
+        "export fn wrongLocal(value: Promise<string>): Promise<Promise<string>> { local(value) }",
+        "export fn wrongExplicit(value: Promise<string>): Promise<Promise<string>> { explicitlyGeneric(value) }",
+        "export async fn wrongAwaited(value: Promise<string>): number { asynchronous(value) |> await }",
+    ].into_iter().enumerate() {
+        let output = compiler.compile_file(
+            &root.path().join(format!("invalid{index}.fl")),
+            format!("import {{ asynchronous, explicitlyGeneric }} from \"./producer.fl\"\nasync fn local(value) {{ value }}\n{declaration}"),
+        );
+        assert!(output.has_errors(), "accepted a nested generic async contract: {declaration}");
+    }
+    std::fs::write(root.path().join("driver.ts"), r#"
+import { asynchronous } from "./producer.ts";
+const events: string[] = [];
+const result: Promise<string> = asynchronous({ then(resolve: (value: string) => unknown) { events.push("then"); resolve("adopted"); } });
+events.push("called");
+events.push(await result);
+if (events.join(",") !== "called,then,adopted") throw new Error(events.join(","));
+"#).unwrap();
+    tsc(root.path(), &["--noEmit"], "driver.ts");
+    let run = std::process::Command::new("bun")
+        .arg(root.path().join("driver.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+#[test]
+fn deferred_members_reject_conflicting_inferred_uses() {
+    let root = tempfile::tempdir().unwrap();
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let source = r#"
+type Person = { name: string }
+fn requirePerson(value: Person): Person { value }
+export fn broken(value) {
+    const numeric = value.name * 2
+    const checked = requirePerson(value)
+    numeric
+}
+"#;
+    let output = compiler.compile_file(&root.path().join("conflict.fl"), source.into());
+    assert!(
+        output.has_errors(),
+        "conflicting deferred field use was accepted"
+    );
+    let error = output
+        .diagnostics
+        .iter()
+        .find(|d| {
+            d.message.contains("member `.name`")
+                && d.message.contains("expected `number`, found `string`")
+        })
+        .unwrap();
+    assert_eq!(&source[error.span.start..error.span.end], "name");
+    let valid = compiler.compile_file(
+        &root.path().join("numeric.fl"),
+        r#"
+type Counter = { count: number }
+fn requireCounter(value: Counter): Counter { value }
+export fn numeric(value) {
+    const doubled = value.count * 2
+    const checked = requireCounter(value)
+    doubled
+}
+"#
+        .into(),
+    );
+    assert!(!valid.has_errors(), "{:?}", valid.diagnostics);
+    std::fs::write(root.path().join("numeric.ts"), valid.code).unwrap();
+    std::fs::write(
+        root.path().join("consumer.ts"),
+        r#"
+import { numeric } from "./numeric";
+const value: number = numeric({ count: 2 });
+// @ts-expect-error the late receiver constraint must keep its numeric field
+numeric({ count: "two" });
+"#,
+    )
+    .unwrap();
+    tsc(root.path(), &["--noEmit"], "consumer.ts");
 }
