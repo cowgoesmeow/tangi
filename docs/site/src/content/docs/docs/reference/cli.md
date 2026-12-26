@@ -332,7 +332,9 @@ aside first. Generated expression source maps locate diagnostics in Floe source.
 
 Source maps and host stack rendering are separate. Maps reference original sources
 relative to the output file, keeping nested modules with the same basename distinct
-without embedding absolute build-machine paths. Run published JavaScript with
+without embedding absolute build-machine paths. Across Windows drives, maps instead
+use stable `floe:///` identities with embedded source content. Inline maps supplied
+by TypeScript peers retain their original source paths and content. Run published JavaScript with
 `node --enable-source-maps` to display original `.fl` expression locations.
 Browser DevTools can consume the emitted maps when source maps are enabled.
 Standalone Bun (including 1.4.5) can still display generated JavaScript frames for

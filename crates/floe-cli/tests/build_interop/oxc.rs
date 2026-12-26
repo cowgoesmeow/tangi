@@ -492,6 +492,144 @@ fn published_maps_keep_relative_nested_source_identity_across_cached_builds() {
             root.join(format!("src/{folder}/worker.fl")).canonicalize().unwrap(),
         );
     }
+    build("ts", "watch-out");
+    build("ts", "clean-out");
+    for folder in ["left", "right"] {
+        for extension in ["ts", "d.fl.ts"] {
+            let file = format!("src/{folder}/worker.{extension}");
+            assert_eq!(
+                fs::read(root.join("watch-out").join(&file)).unwrap(),
+                fs::read(root.join("clean-out").join(&file)).unwrap(),
+                "{file}",
+            );
+        }
+    }
+    assert_eq!(
+        fs::read(root.join("watch-out/.floe-manifest.json")).unwrap(),
+        fs::read(root.join("clean-out/.floe-manifest.json")).unwrap(),
+    );
+}
+
+#[test]
+fn peer_inline_maps_preserve_each_original_source_and_its_content() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    fs::create_dir_all(root.join("src/generated")).unwrap();
+    fs::create_dir_all(root.join("originals/left")).unwrap();
+    fs::create_dir_all(root.join("originals/right")).unwrap();
+    let left = "// left original\nexport fn failA(): number {\n    unreachable\n}\n";
+    let right = "// right original\n\n\nexport fn failB(): number {\n    unreachable\n}\n";
+    fs::write(root.join("originals/left/original.fl"), left).unwrap();
+    fs::write(root.join("originals/right/original.fl"), right).unwrap();
+    fs::write(
+        root.join("src/main.fl"),
+        "import trusted { failA, failB } from \"./generated/peer\"\nexport fn first(): number { failA() }\nexport fn second(): number { failB() }\n",
+    )
+    .unwrap();
+    let write_peer = |left: &str| {
+        let mut map = SourceMapBuilder::default();
+        let first = map.set_source_and_content("left/original.fl", left);
+        let second = map.set_source_and_content("right/original.fl", right);
+        map.add_token(0, 0, 1, 0, Some(first), None);
+        map.add_token(1, 4, 2, 4, Some(first), None);
+        map.add_token(3, 0, 3, 0, Some(second), None);
+        map.add_token(4, 4, 4, 4, Some(second), None);
+        let mut json: serde_json::Value =
+            serde_json::from_str(&map.into_sourcemap().to_json_string()).unwrap();
+        json["sourceRoot"] = serde_json::json!("../../originals/");
+        let encoded = base64_simd::STANDARD.encode_to_string(
+            serde_json::to_string(&json).unwrap().as_bytes(),
+        );
+        fs::write(
+            root.join("src/generated/peer.ts"),
+            format!("export function failA(): number {{\n    throw new Error('left failure');\n}}\nexport function failB(): number {{\n    throw new Error('right failure');\n}}\n//# sourceMappingURL=data:application/json;base64,{encoded}\n"),
+        )
+        .unwrap();
+    };
+    let build = || {
+        success(
+            Command::new(env!("CARGO_BIN_EXE_floe"))
+                .current_dir(root)
+                .args(["build", "src", "--emit", "js", "--out-dir", "dist"])
+                .output()
+                .unwrap(),
+        );
+    };
+    write_peer(left);
+    build();
+    let file = root.join("dist/generated/peer.js.map");
+    let original_map = fs::read(&file).unwrap();
+    let map = SourceMap::from_json_string(std::str::from_utf8(&original_map).unwrap()).unwrap();
+    for (index, folder, content) in [(0, "left", left), (1, "right", right)] {
+        let (source, actual) = map.get_source_and_content(index).unwrap();
+        assert_eq!(actual.as_ref(), content);
+        assert_eq!(
+            file.parent().unwrap().join(source.as_ref()).canonicalize().unwrap(),
+            root.join(format!("originals/{folder}/original.fl")).canonicalize().unwrap(),
+        );
+    }
+    for (function, folder, line) in [("first", "left", 3), ("second", "right", 5)] {
+        let output = Command::new("node")
+            .current_dir(root)
+            .args(["--enable-source-maps", "--input-type=module", "-e"])
+            .arg(format!("import {{ {function} }} from './dist/main.js'; {function}();"))
+            .output()
+            .unwrap();
+        let stack = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{stack}");
+        assert!(
+            stack.contains(&format!("originals/{folder}/original.fl:{line}:")),
+            "{stack}",
+        );
+    }
+    build();
+    assert_eq!(fs::read(&file).unwrap(), original_map);
+    let changed = left.replace("left original", "left source changed");
+    fs::write(root.join("originals/left/original.fl"), &changed).unwrap();
+    write_peer(&changed);
+    build();
+    let map = SourceMap::from_json_string(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(map.get_source_content(0).unwrap().as_ref(), changed);
+    assert_eq!(map.get_source_content(1).unwrap().as_ref(), right);
+}
+
+#[test]
+fn absolute_output_directory_keeps_source_identity() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("src/main.fl"),
+        "export fn crash(): number {\n    unreachable\n}\n",
+    )
+    .unwrap();
+    // On Windows this is an ordinary drive path, while compiler originals are
+    // canonicalized verbatim paths. The two forms must share a map root.
+    let output = floe_core::environment::absolute(&root.join("absolute-out"));
+    success(
+        Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root)
+            .args(["build", "src", "--emit", "js", "--out-dir"])
+            .arg(&output)
+            .output()
+            .unwrap(),
+    );
+    let map = SourceMap::from_json_string(
+        &fs::read_to_string(output.join("main.js.map")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(map.get_source(0).unwrap().as_ref(), "../src/main.fl");
+    let result = Command::new("node")
+        .current_dir(root)
+        .args(["--enable-source-maps", "--input-type=module", "-e"])
+        .arg("import { crash } from './absolute-out/main.js'; crash();")
+        .output()
+        .unwrap();
+    let stack = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success(), "{stack}");
+    assert!(stack.contains("src/main.fl:2:"), "{stack}");
 }
 
 #[test]
