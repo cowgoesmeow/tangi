@@ -143,8 +143,9 @@ exceptions to validation errors. If a foreign API needs custom normalization,
 write one adapter at its boundary, then reuse the same domain constructor
 in synchronous and asynchronous workflows.
 
-For example, a local TypeScript boundary can preserve Error identity and
-retain non-Error rejection values as causes:
+The following is a **TypeScript-side adapter**, used by a TypeScript caller
+passing callbacks into the generated Floe functions above. It preserves Error
+identity and retains non-Error rejection values as causes:
 
 ```typescript
 type Result<T> = { ok: true; value: T } | { ok: false; error: Error };
@@ -161,6 +162,31 @@ export async function attemptAsync<T>(operation: () => Promise<T>): Promise<Resu
   catch (cause) { return { ok: false, error: normalize(cause) }; }
 }
 ```
+
+The supported direction for this example is TypeScript → generated Floe:
+
+```typescript
+import { saveName, saveNameAsync } from "./save-name";
+
+const input = { ok: true as const, value: "Ada" };
+const saved = saveName(input, name => attempt(() => database.insert(name)));
+const savedAsync = await saveNameAsync(
+  input,
+  name => attemptAsync(() => database.insertAsync(name)),
+);
+```
+
+Here `database` is the application's foreign client; `insert` returns a number
+and `insertAsync` returns `Promise<number>`. Floe receives already-normalized
+Results through the typed callbacks, not imported TypeScript adapter signatures.
+The strict-TypeScript/runtime regression exercises this callback direction.
+
+Do **not** directly import these Error-returning adapters into Floe as an
+equivalent recipe. The native TypeScript interop projector cannot currently
+materialize ES2022 `Error.cause?: unknown` in the complete imported Result and
+reports E059. If Floe must import a local adapter, expose a projectable domain
+payload (for example a string error message) instead; that is a different,
+lossy contract and does not preserve the original Error identity or cause.
 
 Keep these adapters local to a boundary that actually needs them, rather than
 wrapping every Result operation. `attempt` is synchronous: use `attemptAsync`
