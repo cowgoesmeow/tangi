@@ -29,6 +29,41 @@ console.log(classify({ data: [true, 4] }), classify({ data: [false, 4] }), class
 }
 
 #[test]
+fn nested_record_pattern_preserves_custom_some_and_option_layouts() {
+    let dir = fixture(&[("main.fl", r#"
+export type Bag = Some(number) | Missing
+export type Row = { bag: Bag }
+export fn direct(x: Row): number {
+    match x {
+        { bag: Some(n) } -> n + 1,
+        { bag: Missing } -> 0,
+    }
+}
+export fn wrapped(x: Option<Row>): number {
+    match x {
+        Some({ bag: Some(n) }) -> n + 2,
+        Some({ bag: Missing }) -> 0,
+        None -> -1,
+    }
+}
+export fn tupled(x: (Row, boolean)): number {
+    match x {
+        ({ bag: Some(n) }, _) -> n + 3,
+        ({ bag: Missing }, _) -> 0,
+    }
+}
+"#)]);
+    success(build_file(dir.path(), "main.fl"));
+    let values = run_checked(dir.path(), r#"
+import { direct, wrapped, tupled } from './main';
+const full = { bag: { __tag: 'Some' as const, value: 4 } };
+const empty = { bag: { __tag: 'Missing' as const } };
+console.log(direct(full), direct(empty), wrapped(full), wrapped(empty), wrapped(null), tupled([full, true]), tupled([empty, false]));
+"#);
+    assert_eq!(values.trim(), "5 0 6 0 -1 7 0");
+}
+
+#[test]
 fn correctness_generated_runtime_matches_independent_rust_semantics() {
     for seed in generated_programs::seeds() {
         let cases = generated_programs::cases(seed);

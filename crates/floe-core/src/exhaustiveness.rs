@@ -141,7 +141,29 @@ fn covered_variant_names<'a, T>(
                 return true;
             }
             let names = field_names(name);
-            constructor_values(name, fields, resolve_named, 0, budget)
+            // Unrestricted payload positions do not contribute to coverage.
+            // In particular, do not expand a large tuple hidden behind `_`.
+            let constrained = fields.iter().enumerate().map(|(index, ty)| {
+                let unrestricted = arms.iter().filter(|arm| arm.guard.is_none()).filter_map(|arm| {
+                    let PatternKind::Variant { name: arm_name, fields: patterns } = &arm.pattern.kind else {
+                        return None;
+                    };
+                    if arm_name != name { return None; }
+                    Some(match patterns {
+                        crate::parser::ast::VariantPatternFields::Positional(patterns) => {
+                            patterns.get(index).is_some_and(irrefutable)
+                        }
+                        crate::parser::ast::VariantPatternFields::Named(patterns) => {
+                            names.as_ref().and_then(|names| names.get(index)).is_some_and(|field| {
+                                patterns.iter().find(|(name, _)| name == field)
+                                    .is_none_or(|(_, pattern)| irrefutable(pattern))
+                            })
+                        }
+                    })
+                }).all(|unrestricted| unrestricted);
+                if unrestricted { Type::Unknown } else { ty.clone() }
+            }).collect::<Vec<_>>();
+            constructor_values(name, &constrained, resolve_named, 0, budget)
                 .iter()
                 .all(|value| {
                     arms.iter().any(|arm| {
@@ -495,6 +517,28 @@ pub fn check_match_exhaustiveness<T>(
         );
     }
 
+    if let Type::Record(fields) = subject_ty {
+        let constrained = fields.iter().map(|(name, ty)| {
+            let unrestricted = arms.iter().filter(|arm| arm.guard.is_none()).all(|arm| {
+                matches!(&arm.pattern.kind, PatternKind::Record { fields }
+                    if fields.iter().find(|(field, _)| field == name)
+                        .is_none_or(|(_, pattern)| irrefutable(pattern)))
+            });
+            (name.clone(), if unrestricted { Type::Unknown } else { ty.clone() })
+        }).collect::<Vec<_>>();
+        let values = nested_values(&Type::Record(constrained), resolve_named, 0, &budget);
+        if !values.iter().all(|value| arms.iter().any(|arm| {
+            arm.guard.is_none() && pattern_covers_value(&arm.pattern, value, &budget)
+        })) {
+            diagnostics.push(
+                Diagnostic::error("non-exhaustive match on record: not all field combinations are covered", span)
+                    .with_label("not all cases covered")
+                    .with_help("add match arms for the missing field combinations, or add a `_ ->` catch-all")
+                    .with_error_code(ErrorCode::NonExhaustiveMatch),
+            );
+        }
+    }
+
     diagnostics
 }
 
@@ -679,6 +723,33 @@ mod tests {
     use super::*;
     use crate::checker::Checker;
     use crate::parser::Parser;
+
+    #[test]
+    fn standalone_record_exhaustiveness_checks_literals_and_guards() {
+        for tail in ["", ", { active: false } when false -> 0"] {
+            let diagnostics = check(&format!(
+                "type Row = {{ active: boolean }}\nfn f(x: Row) {{ match x {{ {{ active: true }} -> 1{tail} }} }}"
+            ));
+            assert!(has_error(&diagnostics, ErrorCode::NonExhaustiveMatch), "{diagnostics:?}");
+        }
+        for arms in ["{ active: true } -> 1, { active: false } -> 0", "{ active } -> 1"] {
+            let diagnostics = check(&format!(
+                "type Row = {{ active: boolean, ignored: number }}\nfn f(x: Row) {{ match x {{ {arms} }} }}"
+            ));
+            assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
+        }
+    }
+
+    #[test]
+    fn constructor_exhaustiveness_skips_unrestricted_nested_products() {
+        for tail in ["_", "(_, _, _, _, _, _, _, _)"] {
+            let diagnostics = check(&format!(
+                "type Flag = Flag(boolean, (boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean))\n\
+                 fn f(x: Flag) {{ match x {{ Flag(true, {tail}) -> 1, Flag(false, {tail}) -> 0 }} }}"
+            ));
+            assert!(!has_error_containing(&diagnostics, ""), "{diagnostics:?}");
+        }
+    }
 
     #[test]
     fn nested_record_and_tuple_partitions_require_every_unguarded_case() {
