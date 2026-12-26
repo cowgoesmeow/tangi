@@ -80,9 +80,11 @@ export fn rewrite(flag: boolean): string {
     let key = if flag { "a" } else { "b" }
     key = "a"
     key = "other"
+    let selected = choose(flag)
+    selected = "changed"
     let exact: Key = "a"
     exact = "b"
-    key + exact
+    key + exact + selected
 }
 export fn concat(flag: boolean) {
     const key = if flag { "a" } else { "b" }
@@ -124,7 +126,7 @@ export fn bare(): Key { "a" |> single }
     let actual = run_checked(dir.path(), r#"
 import { result, resultOther, promise, asyncDirect, inferredAwait, partial, piped, pipedHole, bare } from './main';
 import { concat, rewrite } from './keys';
-if (rewrite(false) !== 'otherb') throw Error('mutation');
+if (rewrite(false) !== 'otherbchanged') throw Error('mutation');
 type Key = 'a' | 'b';
 const a: Key = result(true);
 const b: Key = resultOther(false);

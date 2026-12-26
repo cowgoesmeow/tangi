@@ -352,6 +352,11 @@ impl<'a> TypeScriptGenerator<'a> {
         {
             docs.push(pretty::str(": "));
             docs.push(self.emit_type_expr(type_ann));
+        } else if decl.mutable && decl.type_ann.is_none()
+            && (decl.value.ty.is_string_literal_union() || matches!(decl.value.ty.as_ref(), Type::StringLiteral(_)))
+        {
+            // TS retains a called selector's union even for a writable binding.
+            docs.push(pretty::str(": string"));
         }
         docs.push(pretty::str(" = "));
         if widen_union {
