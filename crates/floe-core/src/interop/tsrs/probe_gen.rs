@@ -1987,6 +1987,13 @@ pub(super) fn type_decl_to_ts(decl: &TypeDecl) -> String {
             let mut declaration =
                 format!("type {name}{type_params} = {};", members.join(" | "));
             for (variant, member) in variants.iter().zip(&members) {
+                if variant.fields.is_empty() {
+                    declaration.push_str(&format!(
+                        "\ndeclare const {}: {member};",
+                        variant.name
+                    ));
+                    continue;
+                }
                 let parameters: Vec<String> = variant
                     .fields
                     .iter()

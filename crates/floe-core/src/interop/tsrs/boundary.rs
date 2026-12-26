@@ -46,6 +46,7 @@ struct Plan<'a> {
     bound_arguments: Vec<(usize, usize, usize)>,
     reads: FieldReads<'a>,
     caught_imports: HashSet<&'a str>,
+    unit_variants: Vec<&'a str>,
 }
 
 #[derive(Default)]
@@ -324,12 +325,13 @@ impl<'a> Plan<'a> {
                     self.source.push_str("$out(");
                 }
             }
-            render(
+            super::render::render_variants(
                 &mut self.source,
                 arg,
                 scope,
                 &mut self.nested,
                 &mut self.regions,
+                &self.unit_variants,
             )?;
             self.regions.push((offset..self.source.len(), arg.span));
             if adapt {
@@ -375,7 +377,7 @@ impl<'a> Plan<'a> {
         Some(())
     }
 
-    fn declare_module<'s>(
+    fn declare_module<'s: 'a>(
         &mut self,
         program: &'s Program,
         imports: &Imports<'s>,
@@ -389,7 +391,7 @@ impl<'a> Plan<'a> {
             .push_str("type FloeOption<T> = T | null | undefined;\n");
         // Result arms cross the boundary unchanged, including nullable payloads.
         // Only ordinary nullable reads use present-value probe adaptation.
-        self.source.push_str("type $IsResult<T> = [T] extends [{ ok: true; value: unknown } | { ok: false; error: unknown }] ? [Extract<T, { ok: true; value: unknown }>] extends [never] ? false : [Extract<T, { ok: false; error: unknown }>] extends [never] ? false : true : false;\ntype $Present<T> = $IsResult<T> extends true ? T : T extends null | undefined ? never : T extends (...args: never[]) => unknown ? T : T extends object ? { [K in keyof T]: $Present<T[K]> } : T;\ndeclare function $out<T>(value: T): $Present<T>;\n");
+        self.source.push_str("type $IsResult<T> = [T] extends [{ ok: true; value: unknown } | { ok: false; error: unknown }] ? [Extract<T, { ok: true; value: unknown }>] extends [never] ? false : [Extract<T, { ok: false; error: unknown }>] extends [never] ? false : true : false;\ntype $Present<T> = $IsResult<T> extends true ? T : T extends { __tag: string } ? T : T extends null | undefined ? never : T extends (...args: never[]) => unknown ? T : T extends object ? { [K in keyof T]: $Present<T[K]> } : T;\ndeclare function $out<T>(value: T): $Present<T>;\n");
         self.source.push_str("type $Result<T> = { ok: true; value: T } | { ok: false; error: Error };\ndeclare function $caught<T>(value: T): [T] extends [Promise<infer U>] ? Promise<$Result<U>> : $Result<T>;\n");
         let mut bindings: Vec<_> = imports.keys().copied().collect();
         self.declare_locals(program, &mut bindings)?;
@@ -398,6 +400,10 @@ impl<'a> Plan<'a> {
                 self.source.push_str(&type_decl_to_ts(decl));
                 self.source.push('\n');
                 if let crate::parser::ast::TypeDef::Union(variants) = &decl.def {
+                    self.unit_variants.extend(
+                        variants.iter().filter(|variant| variant.fields.is_empty())
+                            .map(|variant| variant.name.as_str()),
+                    );
                     if variants.iter().any(|variant| variant.fields.is_empty()) {
                         bindings.push(decl.name.as_str());
                     }

@@ -1831,7 +1831,9 @@ impl Checker {
                     for (i, arg_ty, param_ty) in pairs.clone() {
                         let resolved_param = param_ty.deep_resolved();
                         if !self.types_compatible(&resolved_param, arg_ty)
-                            && !(self.foreign_calls.contains_key(&callee.id)
+                            && !((self.foreign_calls.contains_key(&callee.id)
+                                || matches!(&callee.kind, ExprKind::Member { object, .. }
+                                    if self.foreign_calls.contains_key(&object.id)))
                                 && self.native_tagged_argument(&resolved_param, arg_ty))
                         {
                             let (msg, label) = self.type_mismatch_detail(&resolved_param, arg_ty);
