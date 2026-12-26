@@ -87,6 +87,33 @@ def test_watched_foreign_declaration_replaces_prior_diagnostics(lsp, tmp_path):
     lsp.send("textDocument/didClose", {"textDocument": {"uri": main}}, notification=True)
 
 
+def test_foreign_dependency_change_preserves_cli_editor_diagnostic_parity(lsp, request, tmp_path):
+    lib = tmp_path / "lib.d.ts"
+    path = tmp_path / "app.fl"
+    uri = path.as_uri()
+    source = 'import trusted { twice } from "./lib"\nexport fn run(): number { twice(1) }\n'
+    path.write_text(source)
+    binary = request.config.getoption("--floe-bin")
+    for iteration, (parameter, valid) in enumerate([("number", True), ("string", False), ("number", True)]):
+        lib.write_text(f"export declare function twice(n: {parameter}): number;")
+        if iteration == 0:
+            diagnostics = open_and_diagnose(lsp, uri, source).errors
+        else:
+            watched(lsp, lib)
+            diagnostics = errors(lsp, uri)
+        cli = subprocess.run([binary, "check", str(path)], capture_output=True, text=True)
+        assert (cli.returncode == 0) == valid, cli.stderr
+        assert bool(diagnostics) != valid, diagnostics
+        if not valid:
+            diagnostic = next(d for d in diagnostics if d["code"] == "TS2345")
+            assert "number" in diagnostic["message"] and "string" in diagnostic["message"]
+            assert "TS2345" in cli.stderr
+            assert "number" in cli.stderr and "string" in cli.stderr
+            assert diagnostic["range"]["start"]["line"] == 1
+            assert diagnostic["range"]["start"]["character"] == source.splitlines()[1].index("1)")
+    assert path.read_text() == source
+
+
 def test_awaited_local_generic_rejects_result_pipe_on_plain_payload(lsp, tmp_path):
     (tmp_path / "sdk.ts").write_text(
         "export type Feed<T> = AsyncIterator<T>;\n"

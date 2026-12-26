@@ -1835,7 +1835,7 @@ impl Checker {
                             let (msg, label) = self.type_mismatch_detail(&resolved_param, arg_ty);
                             let conflicting = self.conflicting_inference_variable(param_ty, arg_ty);
                             let origin = pairs.clone().find_map(|(previous, actual, expected)| {
-                                if previous >= i
+                                if previous == i
                                     || !conflicting.as_ref().is_some_and(|variable| Self::shares_inference_variable(variable, expected))
                                     || super::type_var::any_nested(actual, &|ty| {
                                         matches!(ty, Type::Unknown | Type::Error | Type::Var(_))
@@ -1847,9 +1847,10 @@ impl Checker {
                                 let argument = previous.checked_sub(param_offset)
                                     .and_then(|index| args.get(index))?;
                                 let (Arg::Positional(expr) | Arg::Named { value: expr, .. }) = argument;
-                                // Arrow bodies receive contextual hints after ordinary arguments
-                                // unify. Their inferred inputs cannot establish an earlier origin.
-                                if matches!(expr.kind, ExprKind::Arrow { .. }) {
+                                // Ordinary arguments establish callback context even when
+                                // they appear later in source order. Contextual callbacks
+                                // themselves cannot establish an independent origin.
+                                if matches!(expr.kind, ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. }) {
                                     return None;
                                 }
                                 let location = expr.span;
