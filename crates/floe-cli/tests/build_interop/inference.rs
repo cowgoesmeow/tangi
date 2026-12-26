@@ -1413,6 +1413,10 @@ check().catch(error => { throw error; });
 #[test]
 fn async_match_temporaries_preserve_literal_results_and_callback_context() {
     let dir = fixture(&[("main.fl", r#"
+export type Row = { points: number }
+export async fn choose(p: Promise<boolean>, a: Partial<Row>, b: Partial<Row>) {
+    match (p |> await) { true -> a, false -> b }
+}
 export async fn label(p: Promise<boolean>) {
     match (p |> await) {
         true -> "yes",
@@ -1447,8 +1451,10 @@ export async fn mapped(p: Promise<boolean>) {
 "#)]);
     compile(dir.path(), "main.fl");
     let output = run_checked(dir.path(), r#"
-import { label, blockLabel, count, mapped } from './main';
+import { choose, label, blockLabel, count, mapped } from './main';
 async function check() {
+    const omitted: { points?: number } = await choose(Promise.resolve(true), {}, {points: 1});
+    if ('points' in omitted) throw Error('optional property became required');
     const yes: 'yes' | 'no' = await label(Promise.resolve(true));
     const no: 'yes' | 'no' = await label(Promise.resolve(false));
     if (yes !== 'yes' || no !== 'no') throw Error('literal result');

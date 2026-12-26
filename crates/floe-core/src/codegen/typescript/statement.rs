@@ -1108,9 +1108,13 @@ impl<'a> TypeScriptGenerator<'a> {
 
 impl TypeScriptGenerator<'_> {
     fn emit_control_flow_binding(&self, name: &str, ty: &crate::checker::Type) -> Document {
-        let annotation = self.callback_input(ty)
-            .map(|ty| format!(": {ty}"))
-            .unwrap_or_default();
+        // Only literal results need protection from widening. Let TypeScript
+        // infer structural values so optional properties stay omittable.
+        let annotation = if ty.is_string_literal_union() || matches!(ty, Type::StringLiteral(_)) {
+            self.callback_input(ty).map(|ty| format!(": {ty}"))
+        } else {
+            None
+        }.unwrap_or_default();
         pretty::str(format!("let {name}{annotation};"))
     }
 
@@ -1121,7 +1125,7 @@ impl TypeScriptGenerator<'_> {
     ) -> Document {
         // Lifting an argument removes its call-site context. Keep the checked
         // callable signature on the captured binding.
-        let annotation = if matches!(value.ty.as_ref(), crate::checker::Type::Function { .. }) {
+        let annotation = if matches!(value.kind, ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. }) {
             self.callback_input(&value.ty).map(|ty| format!(": {ty}"))
         } else {
             None
