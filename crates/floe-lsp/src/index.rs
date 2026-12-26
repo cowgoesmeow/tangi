@@ -53,6 +53,7 @@ pub(super) struct Symbol {
     /// match-arm completion to insert the right snippet — `Variant`, `Variant(..)`,
     /// or `Variant { .. }` — instead of always plain `Variant`.
     pub(super) variant_shape: Option<VariantShapeHint>,
+    infer_return: bool,
 }
 
 /// Summary of a variant declaration's field list, used by LSP completion.
@@ -149,6 +150,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         first_param_type: None,
                         owner_type: None,
                         variant_shape: None,
+                        infer_return: false,
                     });
                 }
                 // `import { for TraitName }` brings the trait name into scope
@@ -169,6 +171,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         first_param_type: None,
                         owner_type: None,
                         variant_shape: None,
+                        infer_return: false,
                     });
                 }
             }
@@ -207,6 +210,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     first_param_type: None,
                     owner_type: None,
                     variant_shape: None,
+                    infer_return: false,
                 });
 
                 // Also index destructured names
@@ -223,6 +227,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                                 first_param_type: None,
                                 owner_type: None,
                                 variant_shape: None,
+                                infer_return: false,
                             });
                         }
                     }
@@ -239,6 +244,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                                 first_param_type: None,
                                 owner_type: None,
                                 variant_shape: None,
+                                infer_return: false,
                             });
                         }
                     }
@@ -288,6 +294,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     first_param_type: None,
                     owner_type: None,
                     variant_shape: None,
+                    infer_return: decl.return_type.is_none(),
                 });
 
                 for param in &decl.params {
@@ -397,6 +404,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     first_param_type: None,
                     owner_type: None,
                     variant_shape: None,
+                    infer_return: false,
                 });
 
                 // Both nominal records and structural record aliases own
@@ -416,6 +424,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         first_param_type: None,
                         owner_type: Some(decl.name.clone()),
                         variant_shape: None,
+                        infer_return: false,
                     });
                 }
 
@@ -432,6 +441,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                             first_param_type: None,
                             owner_type: None,
                             variant_shape: Some(variant_shape_from_decl(&variant.fields)),
+                            infer_return: false,
                         });
                     }
                 }
@@ -452,6 +462,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         first_param_type: None,
                         owner_type: None,
                         variant_shape: None,
+                        infer_return: false,
                     });
                 }
 
@@ -471,6 +482,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         first_param_type: None,
                         owner_type: None,
                         variant_shape: None,
+                        infer_return: false,
                     });
                 }
 
@@ -496,6 +508,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                                 first_param_type: None,
                                 owner_type: None,
                                 variant_shape: None,
+                                infer_return: false,
                             });
                         } else {
                             push_param_symbol(param, symbols);
@@ -517,6 +530,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                     first_param_type: None,
                     owner_type: None,
                     variant_shape: None,
+                    infer_return: false,
                 });
 
                 // Index trait methods
@@ -553,6 +567,7 @@ fn collect_items(items: &[TypedItem], symbols: &mut Vec<Symbol>) {
                         first_param_type: None,
                         owner_type: None,
                         variant_shape: None,
+                        infer_return: method.return_type.is_none(),
                     });
 
                     // Recurse into default method bodies
@@ -669,6 +684,7 @@ fn collect_pattern_bindings(pattern: &floe_core::parser::ast::Pattern, symbols: 
                 first_param_type: None,
                 owner_type: None,
                 variant_shape: None,
+                infer_return: false,
             });
         }
         PatternKind::Binding(name) if name != "_" && !pattern.span.is_empty() => {
@@ -682,6 +698,7 @@ fn collect_pattern_bindings(pattern: &floe_core::parser::ast::Pattern, symbols: 
                 first_param_type: None,
                 owner_type: None,
                 variant_shape: None,
+                infer_return: false,
             });
         }
         PatternKind::Variant { fields, .. } => {
@@ -709,6 +726,7 @@ fn collect_pattern_bindings(pattern: &floe_core::parser::ast::Pattern, symbols: 
                     first_param_type: None,
                     owner_type: None,
                     variant_shape: None,
+                    infer_return: false,
                 });
             }
         }
@@ -767,6 +785,7 @@ fn push_param_symbol(param: &TypedParam, symbols: &mut Vec<Symbol>) {
         first_param_type: None,
         owner_type: None,
         variant_shape: None,
+        infer_return: false,
     });
 }
 
@@ -921,6 +940,7 @@ fn for_block_function_symbol<T>(
         first_param_type,
         owner_type: None,
         variant_shape: None,
+        infer_return: func.return_type.is_none(),
     }
 }
 
@@ -950,7 +970,7 @@ fn enrich_symbol(
             sym.detail = format!("{}: {inferred}", sym.detail);
         }
     } else if sym.kind == SymbolKind::FUNCTION
-        && sym.detail.ends_with(')')
+        && sym.infer_return
         && let Some(Type::Function { return_type, .. }) = name_type_map.get(&sym.name).map(AsRef::as_ref)
         && !return_type.is_undetermined()
     {

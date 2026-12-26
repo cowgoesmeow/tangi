@@ -769,13 +769,13 @@ impl<'a> TypeScriptGenerator<'a> {
             inner.push(pretty::line());
             let (expr, binding) = match &item.kind {
                 ItemKind::Const(decl) => (&decl.value, Some(decl)),
-                ItemKind::Expr(expr) => (expr, None),
+                ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => (expr, None),
                 _ => {
                     inner.push(self.emit_item(item));
                     continue;
                 }
             };
-            let tail = binding.is_none() && i + 1 == items.len();
+            let tail = matches!(item.kind, ItemKind::Expr(_)) && i + 1 == items.len();
             if tail && crate::lowering::returns::has_unwrap(expr) {
                 inner.push(pretty::str(
                     "if ($errors.length) return { ok: false as const, error: $errors };",
@@ -809,6 +809,8 @@ impl<'a> TypeScriptGenerator<'a> {
                 inner.push(pretty::str(format!(
                     " = {temp}.ok ? {temp}.value : {fallback} as any;"
                 )));
+            } else if let ItemKind::Assign { name, .. } = &item.kind {
+                inner.push(pretty::str(format!(" else {{ {name} = {temp}.value; }}")));
             } else if tail {
                 result = pretty::str(format!("{temp}.ok ? {temp}.value : undefined as never"));
             }

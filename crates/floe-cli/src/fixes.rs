@@ -191,7 +191,7 @@ fn migrate_declarations(source: &str) -> Option<String> {
                 }
                 (K::FUNCTION_DECL, K::EQUAL) => "",
                 (K::ARROW_EXPR, K::THIN_ARROW) => "=>",
-                (K::CONST_DECL, K::KW_LET) if (legacy_functions && !has_assignment) || node.parent().and_then(|item| item.parent()).is_some_and(|p| p.kind() == K::PROGRAM) => "const",
+                (K::CONST_DECL, K::KW_LET) if (legacy_functions && !has_assignment) || node.parent().and_then(|item| item.parent()).is_some_and(|p| matches!(p.kind(), K::PROGRAM | K::TEST_BLOCK)) => "const",
                 _ => continue,
             };
             let range = token.text_range();

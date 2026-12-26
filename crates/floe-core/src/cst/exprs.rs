@@ -1064,12 +1064,12 @@ impl<'src> CstParser<'src> {
 
         while !self.at(&TokenKind::RightBrace) && !self.at_end() {
             let prev_pos = self.pos;
-            if matches!(self.current_kind(), Some(TokenKind::Identifier(_)))
+            if self.current_kind().as_ref().is_some_and(TokenKind::can_bind)
                 && self.peek_is(&TokenKind::Equal)
             {
                 self.builder.start_node(SyntaxKind::ITEM.into());
                 self.builder.start_node(SyntaxKind::ASSIGNMENT.into());
-                self.bump();
+                self.expect_binding_name();
                 self.eat_trivia();
                 self.bump(); // =
                 self.eat_trivia();

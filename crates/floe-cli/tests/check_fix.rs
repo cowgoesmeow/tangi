@@ -39,6 +39,17 @@ export let run(f: (number) -> number) -> number = {
 }
 
 #[test]
+fn migrate_standalone_test_bindings() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("main.test.fl");
+    let old = r#"test "one" { let n = 1 assert n == 1 }"#;
+    std::fs::write(&path, old).unwrap();
+    let output = check(root.path(), &["main.test.fl", "--fix"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), old.replace("let n", "const n"));
+}
+
+#[test]
 fn preview_preserves_source_then_applies_checked_spelling_and_plain_try() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("main.fl");

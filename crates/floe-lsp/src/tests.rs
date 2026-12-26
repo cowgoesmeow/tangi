@@ -489,8 +489,10 @@ fn symbol_index_function() {
     assert_eq!(syms[0].kind, SymbolKind::FUNCTION);
     assert_eq!(
         syms[0].detail, "fn add(a: number, b: number): number",
-        "function detail should use => for return type, not :"
+        "function detail should use a colon for the return type"
     );
+    let pair = build_index("fn pair(): (number, number) { (1, 2) }");
+    assert_eq!(pair.find_by_name("pair")[0].detail, "fn pair(): (number, number)");
 }
 
 #[test]

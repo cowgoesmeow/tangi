@@ -16,6 +16,14 @@ export fn dispatch(debug: boolean): number {
     if debug { handler = increment } else {}
     invoke()
 }
+export fn gather(a: Result<number, string>, b: Result<number, string>) {
+    let trusted = 0
+    collect {
+        trusted = a?
+        trusted = trusted + b?
+        trusted
+    }
+}
 export fn update(next: Option<number>): Option<number> {
     let n = 0
     n = next?
@@ -92,6 +100,9 @@ export fn nestedGuardedUnit(flag: boolean, guard: (number) -> boolean, effect: (
     let driver = r#"
 if (dispatch(false) !== 40 || dispatch(true) !== 21) throw Error("captured handler");
 if (update(41) !== 42 || update(undefined) != null) throw Error("assignment propagation");
+const gathered = gather({ok: true, value: 3}, {ok: true, value: 4});
+const failed = gather({ok: false, error: 'a'}, {ok: false, error: 'b'});
+if (!gathered.ok || gathered.value !== 7 || failed.ok || failed.error.join() !== 'a,b') throw Error('collect assignment');
 const results = [];
 for (const [fn, flag, selected, expected] of [
   [guardedUnit, true, 1, ["guard:1"]],
