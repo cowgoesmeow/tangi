@@ -1,13 +1,15 @@
 # Release tasks
 
-[Roadmap](README.md) · [Previous tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.23.0-privfloe.1/floe-roadmap/TASKS.md)
+[Roadmap](README.md) · [Previous tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.24.0-privfloe.1/floe-roadmap/TASKS.md)
 
-## 0.24.0-privfloe.1 — TypeScript ecosystem
+## 0.25.0-privfloe.1 — Semi-production readiness
 
-- [x] 151. Migrate a Wavelength workflow with async validation and error handling. [#322](https://github.com/cowgoesmeow/privfloe/issues/322)
-- [x] 152. Preserve advanced TypeScript declarations and overloaded calls. [#323](https://github.com/cowgoesmeow/privfloe/issues/323)
-- [x] 153. Improve runtime validation with Zod, Valibot and ArkType. [#324](https://github.com/cowgoesmeow/privfloe/issues/324)
-- [x] 154. Integrate typed Floe state transitions with React and TanStack TSX. [#325](https://github.com/cowgoesmeow/privfloe/issues/325)
-- [x] 155. Improve bidirectional declarations and tagged-union consumption. [#326](https://github.com/cowgoesmeow/privfloe/issues/326)
-- [x] 156. Improve mixed Floe and TypeScript testing and migration feedback. [#327](https://github.com/cowgoesmeow/privfloe/issues/327)
-- [x] 157. Reduce warm check latency, repeat builds and editor memory. [#328](https://github.com/cowgoesmeow/privfloe/issues/328)
+- [ ] 158. Resolve native package imports and unify build and watch output. [#344](https://github.com/cowgoesmeow/privfloe/issues/344)
+- [ ] 159. Infer generic ADT constructors from payloads and expected types. [#335](https://github.com/cowgoesmeow/privfloe/issues/335)
+- [ ] 160. Forward Result errors to modern TypeScript consumers safely. [#338](https://github.com/cowgoesmeow/privfloe/issues/338)
+- [ ] 161. Measure generated code against TypeScript and remove unnecessary work. [#346](https://github.com/cowgoesmeow/privfloe/issues/346)
+- [ ] 162. Harden cache invalidation, recovery and concurrent publication. [#347](https://github.com/cowgoesmeow/privfloe/issues/347)
+- [ ] 163. Migrate a cohesive Wavelength feature and measure adoption costs. [#348](https://github.com/cowgoesmeow/privfloe/issues/348)
+- [ ] 164. Reduce compiler latency on larger projects. [#349](https://github.com/cowgoesmeow/privfloe/issues/349)
+- [ ] 165. Reduce editor retention under repeated edits and dependency churn. [#350](https://github.com/cowgoesmeow/privfloe/issues/350)
+- [ ] 166. Qualify clean deployments, upgrade, rollback and supported configurations. [#351](https://github.com/cowgoesmeow/privfloe/issues/351)

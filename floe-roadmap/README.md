@@ -1,6 +1,6 @@
 # Floe roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [0.23 results](https://github.com/cowgoesmeow/privfloe/tree/v0.23.0-privfloe.1/floe-roadmap)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [0.24 results](https://github.com/cowgoesmeow/privfloe/tree/v0.24.0-privfloe.1/floe-roadmap)
 
 Prioritize readable application code, predictable inference, TypeScript adoption and fast feedback. There is no 1.0 deadline. A missed stretch target guides the next round; it does not justify weakening compatibility or performance gates.
 
@@ -17,12 +17,16 @@ Prioritize readable application code, predictable inference, TypeScript adoption
 | 0.24 | TypeScript ecosystem | Delegate JSX to existing tooling. Check typed boundaries, validation, framework integration, migration and runtime testing. |
 | 0.25 | Semi-production readiness | Compare generated code with handwritten TypeScript, qualify cache safety, upgrade and rollback, and document support limits. |
 
+## 0.25 acceptance
+
+Build a meaningful application feature with typed boundaries and no production compiler dependency. Compare it to TypeScript, preserve the last good output across failures, and rehearse a full application and compiler rollback. Record limitations rather than promising a stable API. Split work by independently testable behavior; there is no fixed task count.
+
 ## Performance targets
 
 | Median workload | Published 0.17 reference | Stretch target |
 |---|---:|---:|
 | First 1,000-file build | 266.04 ms | < 250 ms |
-| Repeat 1,000-file build | 46.49 ms | < 32 ms |
+| Repeat 1,000-file build | 46.49 ms | < 30 ms |
 | Warm 50-file check | 5.08 ms | < 4 ms |
 | Editor burst peak RSS | 59.65 MiB | < 50 MiB |
 | Dependency churn peak RSS | 104.06 MiB | < 90 MiB |
