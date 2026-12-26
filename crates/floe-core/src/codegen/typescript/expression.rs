@@ -235,20 +235,20 @@ impl<'a> TypeScriptGenerator<'a> {
                     pretty::str("(_x) => ")
                 };
                 let body = match predicate {
-                Some((op, rhs)) => match op {
-                    BinOp::Eq | BinOp::NotEq => {
-                        let left = pretty::str(format!("_x.{field}"));
-                        let right = self.emit_expr(rhs);
-                        self.equality(*op, left, right, &rhs.ty)
-                    }
-                    _ => pretty::concat([
-                        pretty::str("_x."),
-                        pretty::str(field),
-                        pretty::str(format!(" {} ", binop_str(*op))),
-                        self.emit_expr(rhs),
-                    ]),
-                },
-                None => pretty::str(format!("_x.{field}")),
+                    Some((op, rhs)) => match op {
+                        BinOp::Eq | BinOp::NotEq => {
+                            let left = pretty::str(format!("_x.{field}"));
+                            let right = self.emit_expr(rhs);
+                            self.equality(*op, left, right, &rhs.ty)
+                        }
+                        _ => pretty::concat([
+                            pretty::str("_x."),
+                            pretty::str(field),
+                            pretty::str(format!(" {} ", binop_str(*op))),
+                            self.emit_expr(rhs),
+                        ]),
+                    },
+                    None => pretty::str(format!("_x.{field}")),
                 };
                 pretty::concat([input, body])
             },

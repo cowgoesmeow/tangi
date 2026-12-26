@@ -130,6 +130,10 @@ type Person = { name: string }
 fn apply<T>(seed: T, value: T, f: (T) -> T): T { f(value) }
 fn optional(n: Option<number>, f: (Option<number>) -> number): number { f(n) }
 fn read(person: Person, f: (Person) -> string): string { f(person) }
+fn inc(n: number): number { n + 1 }
+fn get<T>(seed: T, f: (T) -> string, n: number): string { f(seed) }
+export const named = get(Person { name: "Lin" }, .name, _)
+export const action = apply(inc, _, (f) => f)
 export const next = apply(1, _, (n) => n + 1)
 export const label = read(_, .name)
 export const zero = optional(_, (n) => n |> Option.unwrapOr(0))
@@ -140,9 +144,9 @@ export fn run(): number { tripleNext(1) + tripleNext(2) }
     compile(dir.path(), "main.fl");
     let result = run_checked(
         dir.path(),
-        "import {run, both, next, label, zero} from './main'; const x: number = both(5, 2); console.log(run(), x, next(4), label({name:'Ada'}), zero(null));",
+        "import {run, both, next, label, zero, named, action} from './main'; const x: number = both(5, 2); console.log(run(), x, next(4), label({name:'Ada'}), zero(null), named(0), action(n => n * 2)(3));",
     );
-    assert_eq!(result.trim(), "15 8 5 Ada 0");
+    assert_eq!(result.trim(), "15 8 5 Ada 0 Lin 6");
 }
 
 #[test]
