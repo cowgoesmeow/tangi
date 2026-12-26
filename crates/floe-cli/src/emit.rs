@@ -917,13 +917,33 @@ fn rewrite_inner(
 // Import replacement changes only bounded spans. Keep line-start and edit-boundary
 // mappings rather than allocating a token for every character of a helper.
 fn rewrite_map(file: &Path, code: &str, edits: &[(oxc_span::Span, String)]) -> SourceMap {
+    fn lines(mut text: &str) -> impl Iterator<Item = &str> {
+        std::iter::from_fn(move || {
+            if text.is_empty() {
+                return None;
+            }
+            let end = text
+                .find(['\r', '\n', '\u{2028}', '\u{2029}'])
+                .map_or(text.len(), |index| {
+                    let width = if text[index..].starts_with("\r\n") {
+                        2
+                    } else {
+                        text[index..].chars().next().unwrap().len_utf8()
+                    };
+                    index + width
+                });
+            let (line, rest) = text.split_at(end);
+            text = rest;
+            Some(line)
+        })
+    }
     fn advance(position: &mut (u32, u32), text: &str) {
-        for ch in text.chars() {
-            if ch == '\n' {
+        for line in lines(text) {
+            if line.ends_with(['\r', '\n', '\u{2028}', '\u{2029}']) {
                 position.0 += 1;
                 position.1 = 0;
             } else {
-                position.1 += ch.len_utf16() as u32;
+                position.1 += line.encode_utf16().count() as u32;
             }
         }
     }
@@ -933,7 +953,7 @@ fn rewrite_map(file: &Path, code: &str, edits: &[(oxc_span::Span, String)]) -> S
     let mut original = (0, 0);
     let mut cursor = 0;
     for (span, replacement) in edits {
-        for line in code[cursor..span.start as usize].split_inclusive('\n') {
+        for line in lines(&code[cursor..span.start as usize]) {
             map.add_token(
                 generated.0,
                 generated.1,
@@ -965,7 +985,7 @@ fn rewrite_map(file: &Path, code: &str, edits: &[(oxc_span::Span, String)]) -> S
         );
         cursor = span.end as usize;
     }
-    for line in code[cursor..].split_inclusive('\n') {
+    for line in lines(&code[cursor..]) {
         map.add_token(
             generated.0,
             generated.1,

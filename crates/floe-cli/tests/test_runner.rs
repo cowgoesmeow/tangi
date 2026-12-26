@@ -94,6 +94,42 @@ fn typescript_helper_failures_keep_source_locations_in_native_and_generated_runs
 }
 
 #[test]
+fn typescript_helper_rewrites_preserve_all_ecmascript_line_breaks() {
+    let tail = "export function fail(): void { /* 𐐀 */ throw new Error('line break sentinel'); }";
+    let column = tail[..tail.find("new Error").unwrap()]
+        .encode_utf16()
+        .count()
+        + 1;
+    for line_break in ["\n", "\r", "\r\n", "\u{2028}", "\u{2029}"] {
+        let helper = format!("import './first';{line_break}import './second';{line_break}{tail}");
+        let root = fixture(&[
+            ("helper.ts", &helper),
+            ("first.ts", "export const first = 1;"),
+            ("second.ts", "export const second = 2;"),
+            (
+                "suite.fl",
+                "import { fail } from \"./helper.ts\"\ntest \"line breaks\" { fail() }",
+            ),
+        ]);
+        for host in ["bun", "node"] {
+            let output = command(root.path())
+                .args(["--host", host, "--reporter", "json"])
+                .output()
+                .unwrap();
+            assert!(!output.status.success(), "{}", text(&output));
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            let error = report["cases"][0]["error"].as_str().unwrap();
+            let expected = format!("helper.ts:3:{}", column + if host == "bun" { 4 } else { 0 });
+            assert!(
+                error.contains(&expected),
+                "{host}, {line_break:?}: expected {expected}: {error}"
+            );
+            assert!(error.contains("line break sentinel"), "{error}");
+        }
+    }
+}
+
+#[test]
 fn malformed_typescript_inline_map_does_not_prevent_bun_execution() {
     let root = fixture(&[
         (
