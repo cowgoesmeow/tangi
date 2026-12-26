@@ -196,7 +196,7 @@ impl TypeScriptGenerator<'_> {
         } else {
             plan.bindings.as_slice()
         };
-        let inferred_capture = plan.target == Target::Direct && bindings.contains(&Input::Callee);
+        let inferred_capture = Self::captures_receiver(plan, callee);
         let inference = inferred_capture || matches!(plan.target, Target::Guarded { .. });
         // Parameters<typeof fn> loses the instantiation of a generic function.
         // Keep the checked inputs when a captured callback constrains the holes.
@@ -345,6 +345,12 @@ impl TypeScriptGenerator<'_> {
         pretty::concat(docs)
     }
 
+    fn captures_receiver(plan: &Invocation, callee: &TypedExpr) -> bool {
+        plan.target == Target::Direct
+            && matches!(callee.kind, ExprKind::Member { .. } | ExprKind::Index { .. })
+            && plan.bindings.contains(&Input::Callee)
+    }
+
     pub(super) fn emit_callable(
         &mut self,
         plan: Option<&Invocation>,
@@ -354,9 +360,7 @@ impl TypeScriptGenerator<'_> {
     ) -> Document {
         let target = plan.map_or(Target::Direct, |p| p.target);
         let arity = plan.map(|p| p.slots.len());
-        let inferred_capture = capture
-            && target == Target::Direct
-            && plan.is_some_and(|p| p.bindings.contains(&Input::Callee));
+        let inferred_capture = capture && plan.is_some_and(|p| Self::captures_receiver(p, callee));
         if let Target::Guarded { promise } = target {
             return self.emit_boundary_ref(callee, types, promise, arity);
         }
