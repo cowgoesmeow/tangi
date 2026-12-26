@@ -69,6 +69,16 @@ impl TypeScriptGenerator<'_> {
         match ty {
             Type::Named(name) if self.ctx.type_defs.contains_key(name) => Some(intrinsic_parameter(ty)),
             Type::String | Type::Number | Type::Bool => Some(intrinsic_parameter(ty)),
+            Type::Union { .. } if ty.is_option() => Some(format!(
+                "({}) | null | undefined", self.callback_input(ty.option_inner()?)?,
+            )),
+            Type::Union { .. } if ty.is_result() => {
+                use crate::type_layout::{ERROR_FIELD, OK_FIELD, VALUE_FIELD};
+                let ok = self.callback_input(ty.result_ok()?)?;
+                let err = self.callback_input(ty.result_err()?)?;
+                Some(format!("{{ {OK_FIELD}: true; {VALUE_FIELD}: {ok} }} | {{ {OK_FIELD}: false; {ERROR_FIELD}: {err} }}"))
+            }
+            Type::Promise(inner) => Some(format!("Promise<{}>", self.callback_input(inner)?)),
             Type::Array(inner) => Some(format!("Array<{}>", self.callback_input(inner)?)),
             Type::Tuple(items) => {
                 let parts = items.iter().map(|item| self.callback_input(item)).collect::<Option<Vec<_>>>()?;
@@ -128,6 +138,16 @@ impl TypeScriptGenerator<'_> {
         } else {
             plan.bindings.as_slice()
         };
+        // Parameters<typeof fn> loses the instantiation of a generic function.
+        // Keep the checked inputs when a captured callback constrains the holes.
+        let contextual_holes = if partial && bindings.contains(&Input::Callee)
+            && args.iter().any(|arg| ctx.resolution.callback_hints.contains(&value(arg).id))
+            && let Type::Function { params, .. } = stage.ty.as_ref()
+        {
+            params.iter().map(|ty| self.callback_input(ty)).collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
         let mut operand = |input: Input, capture: bool| {
             if !capture && bindings.contains(&input) {
                 return pretty::str(name(input));
@@ -166,7 +186,8 @@ impl TypeScriptGenerator<'_> {
             docs.push(separated(holes.iter().enumerate().map(
                 |(index, (i, slot))| {
                     let ty = if bindings.contains(&Input::Callee) {
-                        format!("Parameters<typeof $fn>[{slot}]")
+                        contextual_holes.get(index).and_then(Option::as_ref).cloned()
+                            .unwrap_or_else(|| format!("Parameters<typeof $fn>[{slot}]"))
                     } else if let Type::Function { params, .. } = stage.ty.as_ref() {
                         params
                             .get(index)

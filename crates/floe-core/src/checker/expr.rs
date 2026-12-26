@@ -1552,6 +1552,9 @@ impl Checker {
                             }) = param_at(i + param_offset)
                             && let Some(self_ty) = fn_params.first()
                         {
+                            if partial {
+                                self.expr_types.resolution_mut().callback_hints.insert(e.id);
+                            }
                             let field_ty = self.resolve_member_type(self_ty, field, e.span);
                             let resolved_ret = if predicate.is_some() {
                                 Type::Bool

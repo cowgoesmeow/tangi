@@ -126,6 +126,13 @@ fn partial_application_contextualizes_captured_callbacks() {
 fn adjust(value: number, factor: number, transform: (number) -> number): number {
     transform(value) * factor
 }
+type Person = { name: string }
+fn apply<T>(seed: T, value: T, f: (T) -> T): T { f(value) }
+fn optional(n: Option<number>, f: (Option<number>) -> number): number { f(n) }
+fn read(person: Person, f: (Person) -> string): string { f(person) }
+export const next = apply(1, _, (n) => n + 1)
+export const label = read(_, .name)
+export const zero = optional(_, (n) => n |> Option.unwrapOr(0))
 export const tripleNext = adjust(transform: (n) => n + 1, factor: 3, value: _)
 export const both = adjust(_, _, (n) => n - 1)
 export fn run(): number { tripleNext(1) + tripleNext(2) }
@@ -133,9 +140,9 @@ export fn run(): number { tripleNext(1) + tripleNext(2) }
     compile(dir.path(), "main.fl");
     let result = run_checked(
         dir.path(),
-        "import {run, both} from './main'; const x: number = both(5, 2); console.log(run(), x);",
+        "import {run, both, next, label, zero} from './main'; const x: number = both(5, 2); console.log(run(), x, next(4), label({name:'Ada'}), zero(null));",
     );
-    assert_eq!(result.trim(), "15 8");
+    assert_eq!(result.trim(), "15 8 5 Ada 0");
 }
 
 #[test]

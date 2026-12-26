@@ -225,24 +225,32 @@ impl<'a> TypeScriptGenerator<'a> {
                 pretty::concat(docs)
             }
 
-            ExprKind::DotShorthand { field, predicate } => match predicate {
+            ExprKind::DotShorthand { field, predicate } => {
+                let input = if self.ctx.resolution.callback_hints.contains(&expr.id)
+                    && let crate::checker::Type::Function { params, .. } = expr.ty.as_ref()
+                    && let Some(ty) = params.first().and_then(|ty| self.callback_input(ty))
+                {
+                    pretty::str(format!("(_x: {ty}) => "))
+                } else {
+                    pretty::str("(_x) => ")
+                };
+                let body = match predicate {
                 Some((op, rhs)) => match op {
                     BinOp::Eq | BinOp::NotEq => {
                         let left = pretty::str(format!("_x.{field}"));
                         let right = self.emit_expr(rhs);
-                        pretty::concat([
-                            pretty::str("(_x) => "),
-                            self.equality(*op, left, right, &rhs.ty),
-                        ])
+                        self.equality(*op, left, right, &rhs.ty)
                     }
                     _ => pretty::concat([
-                        pretty::str("(_x) => _x."),
+                        pretty::str("_x."),
                         pretty::str(field),
                         pretty::str(format!(" {} ", binop_str(*op))),
                         self.emit_expr(rhs),
                     ]),
                 },
-                None => pretty::concat([pretty::str("(_x) => _x."), pretty::str(field)]),
+                None => pretty::str(format!("_x.{field}")),
+                };
+                pretty::concat([input, body])
             },
 
             // The checker rejected this expression, so `attach_types`
