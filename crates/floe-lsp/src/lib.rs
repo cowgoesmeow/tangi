@@ -732,6 +732,7 @@ impl FloeLsp {
         }
         let full_parse_ok = errors.is_empty();
         let parse_diags = floe_diag::from_parse_errors(&errors);
+        drop(errors);
 
         let mut foreign = HashMap::new();
         let mut environment_globals = Vec::new();
@@ -778,6 +779,11 @@ impl FloeLsp {
         let value_exports =
             floe_core::suggestions::value_exports(&analysed.program, &analysed.resolved_imports);
         let mut typed_program = analysed.program;
+        // The editor consumes expression types and ReferenceTracker, not the
+        // emitter's HIR plan. In particular, foreign call/type plans and the
+        // declaration interner otherwise survive for every open buffer and
+        // overlap the next edit's checker. Release them before indexing.
+        typed_program.resolution = Arc::default();
         floe_core::checker::mark_async_functions(&mut typed_program);
 
         let mut index = SymbolIndex::build(
@@ -785,12 +791,16 @@ impl FloeLsp {
             &analysed.name_types,
             &analysed.name_type_map,
         );
+        drop(analysed.name_type_map);
 
         enrich_from_imports(&mut index, &foreign);
 
         // Add imported for-block functions to the symbol index.
         index.add_imported_for_blocks(&analysed.resolved_imports);
         let imported_fields = Self::imported_fields(&analysed.resolved_imports);
+        // Imported declaration trees are only needed to build these summaries.
+        // Do not overlap them with protocol diagnostic allocation/publication.
+        drop(analysed.resolved_imports);
 
         let combined = if !full_parse_ok {
             parse_diags
@@ -800,6 +810,7 @@ impl FloeLsp {
             analysed.diagnostics
         };
         let diagnostics = Self::convert_diagnostics(source, &combined);
+        drop(combined);
         let action_diagnostics = if full_parse_ok {
             code_actions::diagnostic_keys(&diagnostics)
         } else {
