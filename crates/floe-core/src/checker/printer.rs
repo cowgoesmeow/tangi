@@ -50,6 +50,14 @@ pub(crate) fn fmt_type(
         Type::Bool => f.write_str("boolean"),
         Type::Undefined => f.write_str("undefined"),
         Type::Named(n) => f.write_str(crate::record_resolution::display_name(n)),
+        Type::Applied { name, args } => {
+            write!(f, "{}<", crate::record_resolution::display_name(name))?;
+            for (index, arg) in args.iter().enumerate() {
+                if index > 0 { f.write_str(", ")?; }
+                write!(f, "{}", TypeDisplay { ty: arg, style })?;
+            }
+            f.write_str(">")
+        }
         Type::Foreign { name: n, .. } => f.write_str(n),
         Type::Promise(inner) => {
             write!(f, "Promise<{}>", TypeDisplay { ty: inner, style })

@@ -31,6 +31,7 @@ pub use prelude::UNKNOWN;
 pub use printer::TypeDisplay;
 pub use problems::Problems;
 pub use type_var::any_nested as type_any_nested;
+pub use type_var::substitute_params;
 pub use types::Type;
 
 use std::collections::{HashMap, HashSet};
@@ -201,6 +202,8 @@ pub(crate) struct CheckContext {
     pub lambda_param_hints: Vec<Type>,
     /// When inside a pipe, holds the type of the piped (left) value.
     pub pipe_input_type: Option<Type>,
+    /// An ordinary member callee checked before its pipe input, consumed by id.
+    pub checked_pipe_callee: Option<(ExprId, Type)>,
     /// Expected type from surrounding context (const annotation, function return type, etc.).
     /// Used by Ok/Err for bidirectional inference to fill missing type parameters.
     pub expected_type: Option<Type>,

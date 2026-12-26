@@ -81,6 +81,14 @@ pub fn resolve(ty: &Type) -> Type {
     }
 }
 
+pub fn substitute_params(ty: &Type, params: &[String], args: &[Type]) -> Type {
+    map_children(ty, &mut |ty| match ty {
+        Type::Named(name) => params.iter().position(|param| param == name)
+            .and_then(|index| args.get(index)).cloned(),
+        _ => None,
+    })
+}
+
 /// Rebuild a `Type` tree by recursing into every compound constructor,
 /// applying `f` at each node. `f` returns `Some(replacement)` to short-
 /// circuit the recursion at that node, or `None` to let `map_children`
@@ -99,6 +107,10 @@ where
         return replacement;
     }
     match ty {
+        Type::Applied { name, args } => Type::Applied {
+            name: name.clone(),
+            args: args.iter().map(|arg| map_children(arg, f)).collect(),
+        },
         Type::Foreign {
             name,
             args,
@@ -166,7 +178,7 @@ where
         return true;
     }
     match ty {
-        Type::Foreign { args, .. } => args.iter().any(|arg| any_nested(arg, pred)),
+        Type::Applied { args, .. } | Type::Foreign { args, .. } => args.iter().any(|arg| any_nested(arg, pred)),
         Type::Promise(inner)
         | Type::Array(inner)
         | Type::Settable(inner)

@@ -2020,6 +2020,199 @@ fn scheduling_syntax_paths(
     paths
 }
 
+#[test]
+fn editor_snapshots_release_emission_plans_without_losing_expression_types() {
+    let (_dir, uri) = scheduling_project();
+    let mut source = String::from("fn identity<T>(value: T): T { value }\n");
+    for index in 0..128 {
+        source.push_str(&format!("export const value{index} = identity({index})\n"));
+    }
+    let baseline = analyse::analyse_module(&source, ModuleInputs::default());
+    let resolution = &baseline.program.resolution;
+    assert_eq!(resolution.calls.len(), 128);
+    // This is a conservative retained-payload lower bound, not an allocator or
+    // RSS measurement: bucket overhead, signatures and interned names add more.
+    let plan_bytes = resolution.calls.len()
+        * std::mem::size_of::<(ExprId, floe_core::hir::ResolvedCall)>()
+        + resolution.references.len() * std::mem::size_of::<(ExprId, floe_core::hir::SymbolId)>();
+    let mut cache = None;
+    let (document, diagnostics) = FloeLsp::analyse_document(
+        &mut cache,
+        &HashMap::new(),
+        &uri,
+        &Arc::from(source.as_str()),
+        1,
+        || false,
+    )
+    .unwrap();
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let program = document.typed_program.as_ref().unwrap();
+    assert_eq!(*program.resolution, floe_core::hir::Resolution::default());
+    eprintln!("128 generic calls: retained HIR payload lower bound {plan_bytes} -> 0 bytes");
+    let offset = source.rfind("identity(127)").unwrap() + "identity(".len();
+    assert_eq!(
+        find_expr_type_at_offset(program, offset).unwrap().1,
+        find_expr_type_at_offset(&baseline.program, offset)
+            .unwrap()
+            .1
+    );
+    assert_eq!(
+        document
+            .references
+            .definition_at_offset(offset - "identity(".len()),
+        baseline
+            .references
+            .definition_at_offset(offset - "identity(".len())
+    );
+}
+
+async fn assert_snapshot_editor_answers(server: &FloeLsp, uri: &Url, source: &str) {
+    use tower_lsp::LanguageServer;
+
+    let position = |offset| offset_to_position(source, offset);
+    let hover = server
+        .hover(
+            serde_json::from_value(serde_json::json!({
+                "textDocument": {"uri": uri},
+                "position": position(source.rfind("answer)").unwrap())
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(serde_json::to_string(&hover).unwrap().contains("number"));
+    let definition = server
+        .goto_definition(
+            serde_json::from_value(serde_json::json!({
+                "textDocument": {"uri": uri},
+                "position": position(source.find("identity(read").unwrap())
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let tower_lsp::lsp_types::GotoDefinitionResponse::Scalar(definition) = definition else {
+        panic!("expected local definition");
+    };
+    assert_eq!(&definition.uri, uri);
+    assert_eq!(definition.range.start.line, 2);
+    let renamed = server
+        .rename(
+            serde_json::from_value(serde_json::json!({
+                "textDocument": {"uri": uri},
+                "position": position(source.find("identity(read").unwrap()),
+                "newName": "keep"
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let edits = &renamed.changes.as_ref().unwrap()[uri];
+    assert_eq!(edits.len(), 2);
+    assert!(edits.iter().all(|edit| edit.new_text == "keep"));
+    let signatures = server
+        .signature_help(
+            serde_json::from_value(serde_json::json!({
+                "textDocument": {"uri": uri},
+                "position": position(source.rfind("echo(answer").unwrap() + 5)
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(signatures.signatures[0].label.contains("number"));
+    let completion = server
+        .completion(
+            serde_json::from_value(serde_json::json!({
+                "textDocument": {"uri": uri},
+                "position": position(source.rfind("answer)").unwrap() + 3)
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let tower_lsp::lsp_types::CompletionResponse::Array(items) = completion else {
+        panic!("expected symbol completions");
+    };
+    assert!(items.iter().any(|item| item.label == "answer"));
+}
+
+#[tokio::test]
+async fn scheduling_compact_snapshots_preserve_editor_answers_across_dependency_changes() {
+    use tower_lsp::LanguageServer;
+
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    let dependency = dir.path().join("dep.fl");
+    let foreign = dir.path().join("foreign.ts");
+    std::fs::write(
+        &foreign,
+        "export function echo(value: number): number { return value; }",
+    )
+    .unwrap();
+    let source = concat!(
+        "import { read } from \"./dep\"\n",
+        "import { echo } from \"./foreign\"\n",
+        "fn identity<T>(value: T): T { value }\n",
+        "export const answer: number = identity(read())\n",
+        "export const echoed = echo(answer)\n",
+    );
+    let mut previous_plan = None::<std::sync::Weak<floe_core::hir::Resolution>>;
+    for version in 1..=16 {
+        std::fs::write(
+            &dependency,
+            if version % 2 == 0 {
+                "export fn read(): string { \"changed\" }"
+            } else {
+                "export fn read(): number { 42 }"
+            },
+        )
+        .unwrap();
+        if version == 1 {
+            server.edit_document(uri.clone(), source, 1, true).await;
+        } else {
+            server
+                .did_change_watched_files(
+                    serde_json::from_value(serde_json::json!({
+                        "changes": [{
+                            "uri": Url::from_file_path(&dependency).unwrap(),
+                            "type": 2
+                        }]
+                    }))
+                    .unwrap(),
+                )
+                .await;
+        }
+        let publication = scheduling_diagnostic(&mut wire).await;
+        assert_eq!(publication["version"], 1);
+        assert_eq!(
+            publication["diagnostics"].as_array().unwrap().is_empty(),
+            version % 2 != 0,
+            "{publication}"
+        );
+        {
+            let documents = server.documents.read().await;
+            let program = documents[&uri].typed_program.as_ref().unwrap();
+            assert_eq!(*program.resolution, floe_core::hir::Resolution::default());
+            if let Some(previous) = previous_plan.take() {
+                assert!(previous.upgrade().is_none(), "retired snapshot retained");
+            }
+            previous_plan = Some(Arc::downgrade(&program.resolution));
+        }
+        assert_snapshot_editor_answers(&server, &uri, source).await;
+    }
+    server.forget_document(&uri).await;
+    assert!(scheduling_diagnostic(&mut wire).await["version"].is_null());
+    assert!(previous_plan.unwrap().upgrade().is_none());
+    assert!(server.reverse_deps.read().await.is_empty());
+    transport.abort();
+}
+
 #[tokio::test]
 async fn scheduling_project_discovery_transfers_published_dependency_ownership() {
     for keep_import in [true, false] {

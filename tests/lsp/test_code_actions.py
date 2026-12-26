@@ -135,6 +135,7 @@ fn choose(value: Choice): number {
 @pytest.mark.parametrize("declaration,subject,arms,generated,covered", [
     ("", "Option<boolean>", "Some(true) -> 1, None -> 0", "Some(_) -> todo", "None -> todo"),
     ("", "Option<boolean>", "Some(true) -> 1, Some(false) -> 2", "None -> todo", "Some(_) -> todo"),
+    ("type Reply<T> = Ready(T) | Missing\n", "Reply<boolean>", "Ready(true) -> 1, Ready(false) -> 2", "Missing -> todo", "Ready(_) -> todo"),
     ("type Choice = Ready(boolean) | Done\n", "Choice", "Ready(true) -> 1, Done -> 0", "Ready(_) -> todo", "Done -> todo"),
     ("type Choice = Ready { active: boolean } | Done\n", "Choice", "Ready { active: true } -> 1, Done -> 0", "Ready { active: _ } -> todo", "Done -> todo"),
     ("type Choice = Ready(boolean) | Done\n", "Choice", "Ready(true) -> 1, Ready(false) -> 2", "Done -> todo", "Ready(_) -> todo"),

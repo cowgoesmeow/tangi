@@ -22,13 +22,13 @@ impl<'a> TypeScriptGenerator<'a> {
                             docs.push(pretty::str(name));
                             if let Some(value) = value {
                                 docs.push(pretty::str("={"));
-                                docs.push(self.emit_expr(value));
+                                docs.push(self.emit_jsx_expr(value));
                                 docs.push(pretty::str("}"));
                             }
                         }
                         JsxProp::Spread { expr, .. } => {
                             docs.push(pretty::str("{..."));
-                            docs.push(self.emit_expr(expr));
+                            docs.push(self.emit_jsx_expr(expr));
                             docs.push(pretty::str("}"));
                         }
                     }
@@ -57,7 +57,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 JsxChild::Text(text) => docs.push(pretty::str(text)),
                 JsxChild::Expr(expr) => {
                     docs.push(pretty::str("{"));
-                    docs.push(self.emit_expr(expr));
+                    docs.push(self.emit_jsx_expr(expr));
                     docs.push(pretty::str("}"));
                 }
                 JsxChild::Element(element) => docs.push(self.emit_jsx(element)),

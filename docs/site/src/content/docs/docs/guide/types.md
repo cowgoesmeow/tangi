@@ -241,6 +241,14 @@ const result = Ok(42)
 const error = Err("something went wrong")
 ```
 
+TypeScript consumers can accept a `Result<number, Error>` as
+`{ ok: true; value: number } | { ok: false; error: Error }`, or omit the
+failure payload with `{ ok: false }`. Modern `Error` types may include optional
+`cause: unknown` metadata; forwarding does not require reading that metadata.
+The TypeScript boundary still checks both payloads and any required extra fields.
+This input compatibility does not make an unknown payload returned by TypeScript
+safe to read: validate it in a typed TypeScript wrapper first.
+
 ### Option
 
 For values that may be absent:

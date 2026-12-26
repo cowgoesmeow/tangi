@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::checker::Type;
 use crate::parser::ast::{
     ExprId, ForBlock, ItemKind, TypeDef, TypeExprKind, TypedForBlock, TypedProgram, TypedTraitDecl,
     TypedTypeDecl, TypedTypeDef, TypedTypeExpr, file_scope_names,
@@ -79,6 +80,7 @@ pub(crate) struct TypeContext {
     /// names). An empty field list marks a unit variant.
     pub variant_info: HashMap<String, (String, Vec<String>)>,
     pub type_defs: HashMap<String, TypedTypeDef>,
+    pub decl_params: HashMap<String, Vec<String>>,
     pub record_default_helpers: HashMap<String, Vec<crate::parser::ast::TypedRecordField>>,
     pub local_names: HashSet<String>,
     /// True when the file's own imports bind the name `JSX`. Codegen
@@ -118,6 +120,7 @@ impl TypeContext {
             stdlib: StdlibRegistry::new(),
             variant_info: HashMap::new(),
             type_defs: HashMap::new(),
+            decl_params: HashMap::new(),
             record_default_helpers: HashMap::new(),
             local_names: HashSet::new(),
             imports_jsx: source_imports_jsx(program),
@@ -179,10 +182,9 @@ impl TypeContext {
                                     resolved,
                                 );
                                 let typed = crate::checker::attach_type_decl_shallow(&declaration);
-                                ctx.type_defs.insert(
-                                    spec.alias.as_ref().unwrap_or(&spec.name).clone(),
-                                    typed.def,
-                                );
+                                let binding = spec.alias.as_ref().unwrap_or(&spec.name);
+                                ctx.register_decl_params(binding, &typed);
+                                ctx.type_defs.insert(binding.clone(), typed.def);
                             }
                         }
                         ctx.register_imported_traits(resolved);
@@ -303,7 +305,16 @@ impl TypeContext {
         }
     }
 
+    fn register_decl_params(&mut self, name: &str, decl: &TypedTypeDecl) {
+        if !decl.type_params.is_empty() {
+            self.decl_params.insert(name.to_owned(), decl.type_params.clone());
+        } else {
+            self.decl_params.remove(name);
+        }
+    }
+
     fn register_union_variants(&mut self, decl: &TypedTypeDecl) {
+        self.register_decl_params(&decl.name, decl);
         if let TypeDef::Union(variants) = &decl.def {
             for variant in variants {
                 let field_names: Vec<String> = variant
@@ -371,6 +382,32 @@ impl TypeContext {
                 .iter()
                 .any(|declared| declared.name == field && declared.default.is_some())
         })
+    }
+
+    pub(super) fn pattern_field_type(&self, owner: &Type, field: &TypedTypeExpr) -> Type {
+        let specialize = |owner: &Type, field: &TypedTypeExpr| {
+            let ty = crate::parse_validation::expression_type(field);
+            if let Type::Applied { name, args } = owner
+                && let Some(params) = self.decl_params.get(name)
+            {
+                crate::checker::substitute_params(&ty, params, args)
+            } else {
+                ty
+            }
+        };
+        let mut ty = specialize(owner, field);
+        // Resolve one alias at a time: each link can reorder its type arguments.
+        let mut seen = HashSet::new();
+        while let Type::Named(name) | Type::Applied { name, .. } = &ty {
+            let Some((key, TypeDef::Alias(target))) = self.type_defs.get_key_value(name) else {
+                break;
+            };
+            if !seen.insert(key) {
+                return Type::Unknown;
+            }
+            ty = specialize(&ty, target);
+        }
+        ty
     }
 
     /// The annotation a type name stands for, when the name is an alias.
@@ -443,6 +480,7 @@ pub(crate) struct TypeScriptGenerator<'a> {
     pub(super) projection_bindings: Vec<String>,
     pub(super) projection_aliases: HashMap<String, String>,
     pub(super) next_projection_binding: usize,
+    pub(super) reserved_capture_names: HashSet<String>,
     /// Control-flow captures need to retain their checked contextual shape.
     pub(super) capture_context: CaptureContext,
 }
@@ -463,6 +501,7 @@ impl<'a> TypeScriptGenerator<'a> {
             projection_bindings: Vec::new(),
             projection_aliases: HashMap::new(),
             next_projection_binding: 0,
+            reserved_capture_names: HashSet::new(),
             capture_context: CaptureContext::Expression,
         }
     }
@@ -485,6 +524,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 diagnostics: std::mem::take(&mut self.diagnostics),
             };
         }
+        self.reserved_capture_names = super::capture_names::reserved_names(program);
         // Emit TypeScript interfaces for all traits used as generic bounds
         let interface_doc = self.emit_trait_interfaces();
         let has_interfaces = !matches!(&interface_doc, Document::Vec(v) if v.is_empty());
@@ -496,7 +536,7 @@ impl<'a> TypeScriptGenerator<'a> {
             .map(|item| self.emit_item(item))
             .collect();
         let mut prefix = Vec::new();
-        if self.filter_map_helpers != 0
+        if (self.filter_map_helpers != 0 || !self.projection_bindings.is_empty())
             && !program.items.iter().any(|item| match &item.kind {
                 ItemKind::Import(_) | ItemKind::ReExport(_) | ItemKind::DefaultExport(_) => true,
                 ItemKind::Const(decl) => decl.exported,
@@ -509,7 +549,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 | ItemKind::Assign { .. } => false,
             })
         {
-            // Hoisted helpers must not enter TypeScript's shared script scope.
+            // Hoisted helpers and captures must not enter TS's shared script scope.
             prefix.push(pretty::str("export {};\n\n"));
         }
         if let Some(declarations) = self.take_projection_declarations() {
@@ -556,6 +596,16 @@ impl<'a> TypeScriptGenerator<'a> {
             code,
             has_jsx: self.has_jsx,
             diagnostics: std::mem::take(&mut self.diagnostics),
+        }
+    }
+
+    pub(super) fn fresh_capture_name(&mut self) -> String {
+        loop {
+            let name = format!("$projection{}", self.next_projection_binding);
+            self.next_projection_binding += 1;
+            if !self.reserved_capture_names.contains(&name) {
+                return name;
+            }
         }
     }
 

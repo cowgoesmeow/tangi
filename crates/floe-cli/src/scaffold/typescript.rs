@@ -2,21 +2,25 @@ use std::ops::Range;
 
 use anyhow::{Result, bail, ensure};
 
-// Only rewrite the scripts object: reordering unrelated keys can change
+// Only rewrite the requested field: reordering unrelated keys can change
 // conditional exports and package import resolution.
-pub(super) fn replace_scripts(source: &str, scripts: &serde_json::Value) -> Result<String> {
+pub(super) fn replace_field(
+    source: &str,
+    field: &str,
+    value: &serde_json::Value,
+) -> Result<String> {
     let root = Parser { source, at: 0 }.value(0)?;
     let fields = root.object("package.json")?;
     let mut result = source.to_owned();
-    let text = serde_json::to_string_pretty(scripts)?.replace('\n', "\n  ");
-    if let Some((_, node)) = fields.iter().find(|(key, _)| key == "scripts") {
+    let text = serde_json::to_string_pretty(value)?.replace('\n', "\n  ");
+    if let Some((_, node)) = fields.iter().find(|(key, _)| key == field) {
         result.replace_range(node.span.clone(), &text);
     } else {
         let comma = if fields.is_empty() { "" } else { "," };
         let at = fields
             .last()
             .map_or(root.span.start + 1, |(_, v)| v.span.end);
-        result.insert_str(at, &format!("{comma}\n  \"scripts\": {text}\n"));
+        result.insert_str(at, &format!("{comma}\n  \"{field}\": {text}\n"));
     }
     Ok(result)
 }

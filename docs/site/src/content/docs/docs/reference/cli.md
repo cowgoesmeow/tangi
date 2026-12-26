@@ -9,11 +9,11 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.24.0-privfloe.1.tgz
+bun add -d ./linux-x64/cli-0.25.0-privfloe.1.tgz
 bunx --no-install floe --version
 ```
 
-The fork version in this checkout is `0.24.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The fork version in this checkout is `0.25.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
@@ -272,6 +272,18 @@ Projects with `tsconfig.json`, installed TypeScript standard libraries, ambient
 types or environment configurations use fresh emission instead.
 `.floe/cache` is disposable; do not delete the output
 ownership manifest to clear the cache.
+
+Output publication is serialized. Windows retains a reserved
+`.floe-output.lock.swp` file in the output directory; do not remove it while builds
+or watchers are running. Its editor-swap suffix excludes it from Bun/npm package
+archives. Unix locks the output directory without a sidecar.
+If a process stops during publication,
+the next publisher restores the previous owned files before retrying, or finishes
+cleanup if the ownership manifest was already committed. Keep `.floe-publish-*`
+directories until recovery completes: they contain last-good backups, not cache.
+Recovery refuses conflicting manual edits rather than overwriting them. This is
+process-interruption recovery, not a power-loss durability guarantee; readers
+should wait for a successful build before consuming a multi-file output tree.
 
 `--emit-stdout` and `floe build -` print no TypeScript on failure. Bun, Vite and esbuild use `floe build --module-json <file>` for one checked module with an inline source map and its Floe dependencies. This mode writes no build files. Run `floe build` separately for declarations.
 
@@ -615,7 +627,9 @@ No prebuild is needed for `floe check` or the Floe Vite plugin. Keep the develop
 
 Use a normal Floe import for `.fl`. A TS or TSX sibling can expose `./src/index.ts` or `./src/index.tsx` under the same condition; the usual foreign-call rules apply. Exact and wildcard subpaths respect the package export map. For conventional `dist/foo.js` targets Floe can infer a unique `foo` source in the package root or `src`. Set `floe` explicitly if several files match.
 
-Each package uses its own tsconfig aliases. A path alias does not create a runtime package. For deployment, use package names, build dependencies before consumers and publish JavaScript and declarations. Omit development conditions when publishing without sources. Plain Node and tsc use the built exports. Watch mode writes TypeScript into `.floe`, not the distribution directory.
+Each package uses its own tsconfig aliases. A path alias does not create a runtime package. For deployment, use package names, build dependencies before consumers and publish JavaScript and declarations. Omit development conditions when publishing without sources. Plain Node and tsc use the built exports. Standalone and library starters configure `floe build` and `floe watch` to write JavaScript and declarations to `dist/`. Within the package, import `src/ice.fl` with `import { aboveZero } from "#floe/ice"`. No runtime loader is required. TypeScript resolves package imports with `NodeNext`, `Node16` or `bundler` resolution.
+
+For an existing ESM package, preview `floe add imports --dry-run`, then run `floe add imports`. This sets the package defaults to JS and `dist/` unless you already chose an output directory. It preserves unrelated aliases and rejects conflicts. Run `floe build` once or keep `floe watch` running. The `#floe/*` alias is private to the package; consumers still use its exports. React and TanStack starters keep source imports through Vite. `.floe/` still holds local caches and, in TypeScript output mode, generated sources and declarations. Do not deploy it.
 
 For React 19 TypeScript apps, Bun runs the official generator and installs dependencies unless `--workspace` is set:
 

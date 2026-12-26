@@ -28,6 +28,239 @@ fn check(root: &std::path::Path, source: &str) -> floe_core::analyse::AnalysedMo
 }
 
 #[test]
+fn modern_result_forwarding_preserves_native_and_emitted_contracts() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"target":"ES2022","lib":["ES2022"],"exactOptionalPropertyTypes":true,"noUncheckedIndexedAccess":true,"types":[]}}"#,
+    )
+    .unwrap();
+    let sdk = dir.path().join("sdk.d.ts");
+    fs::write(
+        &sdk,
+        r#"export function consume(value: { ok: true; value: number } | { ok: false; error: Error }): boolean;
+export function tagged(value: { ok: true; value: number } | { ok: false }): boolean;
+export function opaqueResult(): { ok: true; value: number } | { ok: false; error: unknown };
+export function metadata(): { cause?: unknown };"#,
+    )
+    .unwrap();
+    let source = r#"import trusted { consume, tagged } from "./sdk"
+export fn forward(result: Result<number, Error>): boolean {
+    consume(result) && tagged(result)
+}
+"#;
+    let analysed = check(dir.path(), source);
+    assert!(
+        analysed.diagnostics.is_empty(),
+        "{:?}",
+        analysed.diagnostics
+    );
+    let path = dir.path().join("forward.fl");
+    fs::write(&path, source).unwrap();
+    let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&path, source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(dir.path().join("forward.ts"), compiled.code).unwrap();
+    fs::write(
+        dir.path().join("consumer.ts"),
+        r#"import { forward } from "./forward";
+forward({ ok: true, value: 42 });
+forward({ ok: false, error: new Error("failed", { cause: { code: 1 } }) });
+// @ts-expect-error success payload must remain numeric
+forward({ ok: true, value: "wrong" });
+// @ts-expect-error failure payload must remain Error
+forward({ ok: false, error: "wrong" });"#,
+    )
+    .unwrap();
+    check_strict_result_consumer(dir.path());
+    for bad in [
+        source.replace("Result<number, Error>", "Result<string, Error>"),
+        source.replace("Result<number, Error>", "Result<number, string>"),
+        r#"import trusted { opaqueResult } from "./sdk"
+export fn escape(): Result<number, Error> { opaqueResult() }"#
+            .into(),
+        r#"import trusted { metadata } from "./sdk"
+export fn escape(): string { metadata().cause }"#
+            .into(),
+    ] {
+        let analysed = check(dir.path(), &bad);
+        assert!(!analysed.diagnostics.is_empty(), "accepted {bad}");
+    }
+    for contract in [
+        "{ ok: true; value: string } | { ok: false }",
+        "{ ok: true; value: number } | { ok: false; error: string }",
+        "{ ok: true; value: number } | { ok: false; error: Error & { cause: string } }",
+        "{ ok: true; value: number } | { ok: true; error: Error }",
+        "{ ok: true; value: number } | { ok: false; reason: string }",
+    ] {
+        fs::write(
+            &sdk,
+            format!(
+                "export function consume(value: {contract}): boolean;\n\
+                 export function tagged(value: {contract}): boolean;"
+            ),
+        )
+        .unwrap();
+        let result = resolve(dir.path(), source);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code.as_deref() == Some("TS2345")),
+            "malformed contract accepted: {contract}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
+fn result_forwarding_keeps_nullable_errors_and_structural_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"target":"ES2022","types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("sdk.d.ts"),
+        r#"export function strings(value: { ok: true; value: number } | { ok: false; error: string }): boolean;
+export function tagged(value: { ok: true; value: number } | { ok: false }): boolean;
+export function makeFailure(): { ok: false };
+export function nestedFailure(): { failure: { ok: false } };
+export function makeResult(): { ok: true; value: number } | { ok: false; error: string };
+export function nestedResult(): { result: { ok: true; value: number } | { ok: false; error: string } };"#,
+    )
+    .unwrap();
+    let source = r#"import trusted { strings, tagged, makeFailure, nestedFailure, makeResult, nestedResult } from "./sdk"
+export fn forward(result: Result<number, string>): boolean { strings(result) }
+export fn literal(): boolean { tagged({ ok: false }) }
+export fn bound(): boolean {
+    const failure = makeFailure()
+    tagged(failure)
+}
+export fn nested(): boolean {
+    const envelope = nestedFailure()
+    tagged(envelope.failure) && tagged(makeFailure())
+}
+export fn nestedResults(): boolean {
+    tagged(makeResult()) && tagged(nestedResult().result)
+}
+"#;
+    let path = dir.path().join("forward.fl");
+    fs::write(&path, source).unwrap();
+    let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&path, source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(dir.path().join("forward.ts"), compiled.code).unwrap();
+    fs::write(
+        dir.path().join("consumer.ts"),
+        r#"import { forward, literal, bound, nested, nestedResults } from "./forward";
+forward({ ok: false, error: "failed" });
+literal();
+bound();
+nested();
+nestedResults();
+declare const nullable: { ok: true; value: number } | { ok: false; error: string | null | undefined };
+// @ts-expect-error null/undefined errors cannot be forwarded unchanged
+forward(nullable);"#,
+    )
+    .unwrap();
+    check_strict_result_consumer(dir.path());
+    for payload in ["Settable<string>", "Option<string>"] {
+        let bad = source.replace("Result<number, string>", &format!("Result<number, {payload}>"));
+        let analysed = check(dir.path(), &bad);
+        assert!(!analysed.diagnostics.is_empty(), "accepted {bad}");
+        let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+            .in_revision()
+            .compile_file(&path, bad);
+        assert!(compiled.has_errors(), "compiled nullable failure payload");
+    }
+}
+
+#[test]
+fn result_wire_contracts_and_ordinary_tagged_nullable_fields_remain_concrete() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"target":"ES2022","types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("sdk.d.ts"),
+        r#"export function consume(value: { ok: true; value: number } | { ok: false; error: Error }): string | null;
+export function tagged(value: { ok: true; value: number } | { ok: false }): string | null;
+export function makeTagged(): { ok: false; message: string | null };
+export function acceptTagged(value: { ok: boolean; message: string | undefined }): boolean;
+interface SdkFailure extends Error {}
+export interface PublicFailure extends Error {}
+export function privateFailure(value: { ok: true; value: number } | { ok: false; error: SdkFailure }): string | null;
+export function publicFailure(value: { ok: true; value: number } | { ok: false; error: PublicFailure }): string | null;"#,
+    )
+    .unwrap();
+    let source = r#"import trusted { consume, tagged, makeTagged, acceptTagged, privateFailure, publicFailure } from "./sdk"
+export fn nullable(result: Result<number, Error>): Option<string> { consume(result) }
+export fn tagOnly(result: Result<number, Error>): Option<string> { tagged(result) }
+export fn privateError(result: Result<number, Error>): Option<string> { privateFailure(result) }
+export fn publicError(result: Result<number, Error>): Option<string> { publicFailure(result) }
+export fn ordinary(): boolean {
+    const record = makeTagged()
+    acceptTagged(record)
+}
+"#;
+    let path = dir.path().join("forward.fl");
+    fs::write(&path, source).unwrap();
+    let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&path, source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(dir.path().join("forward.ts"), compiled.code).unwrap();
+    fs::write(
+        dir.path().join("consumer.ts"),
+        r#"import { nullable, tagOnly, ordinary, privateError, publicError } from "./forward";
+const result = { ok: false as const, error: new Error("failed", { cause: 1 }) };
+const value: string | null | undefined = nullable(result);
+const tagged: string | null | undefined = tagOnly(result);
+const privateValue: string | null | undefined = privateError(result);
+const publicValue: string | null | undefined = publicError(result);
+ordinary();
+// @ts-expect-error forwarding must retain the concrete Error payload
+nullable({ ok: false, error: "wrong" });"#,
+    )
+    .unwrap();
+    check_strict_result_consumer(dir.path());
+}
+
+fn check_strict_result_consumer(root: &std::path::Path) {
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let output = std::process::Command::new("bun")
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--exactOptionalPropertyTypes",
+            "--noUncheckedIndexedAccess",
+            "--noEmit",
+            "--target",
+            "es2022",
+            "--module",
+            "esnext",
+            "--moduleResolution",
+            "bundler",
+        ])
+        .arg(root.join("consumer.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn bare_builtin_annotations_keep_unknown_defaults_in_native_probes() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

@@ -529,8 +529,10 @@ fn match_type(
     seen: &mut std::collections::HashSet<(Url, String)>,
 ) -> Type {
     use floe_core::parser::ast::TypeDef;
-    let Type::Named(name) = ty else {
-        return ty.clone();
+    let (name, args) = match ty {
+        Type::Named(name) => (name, &[][..]),
+        Type::Applied { name, args } => (name, args.as_ref()),
+        _ => return ty.clone(),
     };
     if !seen.insert((uri.clone(), name.clone())) {
         return ty.clone();
@@ -543,6 +545,14 @@ fn match_type(
             if let ItemKind::TypeDecl(decl) = &item.kind
                 && decl.name == *name
             {
+                let resolve = |expr: &floe_core::parser::ast::TypedTypeExpr| {
+                    let ty = floe_core::checker::simple_resolve_type_expr(expr);
+                    if args.is_empty() {
+                        ty
+                    } else {
+                        floe_core::checker::substitute_params(&ty, &decl.type_params, args)
+                    }
+                };
                 return match &decl.def {
                     TypeDef::Union(variants) => Type::Union {
                         name: name.clone(),
@@ -554,12 +564,7 @@ fn match_type(
                                     variant
                                         .fields
                                         .iter()
-                                        .map(|field| {
-                                            // Resolve nested names only within the coverage budget.
-                                            floe_core::checker::simple_resolve_type_expr(
-                                                &field.type_ann,
-                                            )
-                                        })
+                                        .map(|field| resolve(&field.type_ann))
                                         .collect(),
                                 )
                             })
@@ -574,7 +579,7 @@ fn match_type(
                     TypeDef::Alias(alias) => match_type(
                         docs,
                         uri,
-                        &floe_core::checker::simple_resolve_type_expr(alias),
+                        &resolve(alias),
                         seen,
                     ),
                     TypeDef::Record(_) => ty.clone(),
@@ -595,12 +600,12 @@ fn match_type(
         let Ok(target) = Url::from_file_path(path) else {
             continue;
         };
-        return match_type(
-            docs,
-            &target,
-            &Type::Named(super::goto_def::imported_name(symbol, &doc.content).to_owned()),
-            seen,
-        );
+        let name = super::goto_def::imported_name(symbol, &doc.content).to_owned();
+        let imported = match ty {
+            Type::Applied { args, .. } => Type::Applied { name, args: args.clone() },
+            _ => Type::Named(name),
+        };
+        return match_type(docs, &target, &imported, seen);
     }
     ty.clone()
 }

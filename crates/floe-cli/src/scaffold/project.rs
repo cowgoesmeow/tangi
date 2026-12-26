@@ -163,7 +163,7 @@ pub(super) fn init(
             ""
         },
     );
-    plan.create("package.json", &manifest)?;
+    plan.create("package.json", &super::tools::package_imports(&manifest)?)?;
     plan.create(
         "floe.jsonc",
         if app {
@@ -182,7 +182,7 @@ pub(super) fn init(
     if app {
         plan.create(
             "main.mjs",
-            &format!("import {{ greet }} from '{name}';\nconsole.log(greet('Floe').message);\n"),
+            "import { greet } from '#floe/index';\nconsole.log(greet('Floe').message);\n",
         )?;
     }
     let guide = include_str!("project/integration.md.in")

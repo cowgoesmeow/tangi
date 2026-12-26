@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildSync } from 'esbuild';
+import { workloads } from './generated-workloads.mjs';
 
 const source = `export fn run(xs: Array<number>): Array<number> {
     Array.filterMap(xs, (n: number) => if n % 2 == 0 { Some(n * 3) } else { None })
@@ -113,7 +114,24 @@ try {
       sample.sampled_bytes_per_call = await allocations(run, input, calls);
     }
   }
-  console.log(JSON.stringify({ node: process.version, builds }, null, 2));
+  const workloadRoot = mkdtempSync(join(tmpdir(), 'floe-workloads-'));
+  roots.push(workloadRoot);
+  writeFileSync(join(workloadRoot, 'package.json'), '{"type":"module"}');
+  const workloadResults = await workloads(process.env.FLOE ?? 'target/ci/floe', workloadRoot);
+  let workloadBaseline;
+  if (process.env.FLOE_BASELINE) {
+    const version = execFileSync(resolve(process.env.FLOE_BASELINE), ['--version'], { encoding: 'utf8' });
+    // Keep the historical 0.21 filterMap comparison usable; its syntax predates
+    // these fixtures. Modern baselines compare the complete workload set.
+    if (!/^floe 0\.21\./.test(version)) {
+      const root = mkdtempSync(join(tmpdir(), 'floe-workloads-baseline-'));
+      roots.push(root);
+      writeFileSync(join(root, 'package.json'), '{"type":"module"}');
+      workloadBaseline = await workloads(process.env.FLOE_BASELINE, root);
+    }
+  }
+  console.log(JSON.stringify({ node: process.version, builds, workloads: workloadResults,
+    ...(workloadBaseline ? { workload_baseline: workloadBaseline } : {}) }, null, 2));
 } finally {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 }

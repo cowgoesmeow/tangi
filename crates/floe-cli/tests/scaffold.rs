@@ -152,6 +152,81 @@ fn tool_setup_refuses_links_including_dangling_outputs() {
 }
 
 #[test]
+fn package_imports_respect_custom_output_and_preserve_unrelated_conditions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = root.join("package.json");
+    let original = r##"{"type":"module","imports":{"#ui/*":{"node":"./server/*","default":"./client/*"}},"floe":{"outDir":"./generated/js"}}"##;
+    fs::write(&manifest, original).unwrap();
+    run(root, &["add", "imports", "--dry-run"], true);
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), original);
+    run(root, &["add", "imports"], true);
+    assert!(!root.join("floe").exists());
+    let first = fs::read_to_string(&manifest).unwrap();
+    run(root, &["add", "imports"], true);
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), first);
+    fs::create_dir_all(root.join("src/nested")).unwrap();
+    fs::write(
+        root.join("src/nested/ice.fl"),
+        "export fn cold(n: number): boolean { n < 0 }",
+    )
+    .unwrap();
+    run(root, &["build"], true);
+    fs::write(root.join("main.mjs"), "import { cold } from '#floe/nested/ice'; console.log(cold(-1), import.meta.resolve('#ui/card'));").unwrap();
+    let output = Command::new("node")
+        .current_dir(root)
+        .arg("main.mjs")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let result = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        result.starts_with("true ") && result.trim().ends_with("/server/card"),
+        "{result}"
+    );
+}
+
+#[test]
+fn conflicting_imports_abort_the_entire_plan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = root.join("package.json");
+    for conflict in [
+        r##"{"type":"module","imports":{"#floe/*":"./other/*"}}"##,
+        r##"{"type":"module","imports":{"#floe/ice":"./mine.js"}}"##,
+        r##"{"type":"module","imports":{"#*":"./mine/*"}}"##,
+        r#"{"type":"module","floe":{"emit":"ts"}}"#,
+        r#"{"type":"module","floe":"./src/index.fl"}"#,
+        "{}",
+        r#"{"type":"commonjs"}"#,
+    ] {
+        fs::write(&manifest, conflict).unwrap();
+        run(root, &["add", "bun", "imports"], false);
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), conflict);
+        assert!(!root.join("floe").exists());
+    }
+}
+
+#[test]
+fn imports_preflight_checks_the_proposed_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let manifest = root.join("package.json");
+    let original = r#"{"type":"module"}"#;
+    fs::write(&manifest, original).unwrap();
+    fs::create_dir(root.join("dist")).unwrap();
+    fs::write(root.join("dist/package.json"), "{}").unwrap();
+    run(root, &["add", "imports"], false);
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), original);
+    #[cfg(unix)]
+    {
+        fs::rename(root.join("dist"), root.join("moved")).unwrap();
+        std::os::unix::fs::symlink("moved", root.join("dist")).unwrap();
+        run(root, &["add", "imports", "--dry-run"], false);
+    }
+}
+
+#[test]
 fn package_init_preserves_edits_and_rejects_unrelated_directories() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -377,7 +452,10 @@ fn plan_checks_conflicts_before_writing_and_reruns_are_clean() {
         fs::create_dir(root.join("src/FloeReview")).unwrap();
         write("src/FloeReview/index.tsx", "export const existing = 1");
         run(root, &["add", template], false);
-        assert_eq!(read("src/FloeReview/index.tsx"), "export const existing = 1");
+        assert_eq!(
+            read("src/FloeReview/index.tsx"),
+            "export const existing = 1"
+        );
         assert!(!root.join("src/FloeReview.tsx").exists());
         fs::remove_dir_all(root.join("src/FloeReview")).unwrap();
         for sibling in ["src/FloeReview.ts", "src/FloeReview.js"] {
@@ -393,6 +471,8 @@ fn plan_checks_conflicts_before_writing_and_reruns_are_clean() {
         assert_eq!(read("vite.config.ts"), config);
         assert_eq!(read(entry), body);
         assert!(!root.join("floe").exists());
+        run(root, &["add", template, "imports"], false);
+        assert!(!root.join("src/FloeReview.tsx").exists());
         let args = ["add", template, "oxfmt", "oxlint"];
         run(root, &args, true);
         let second = run(root, &args, true);

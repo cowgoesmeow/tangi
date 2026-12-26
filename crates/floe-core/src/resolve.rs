@@ -893,6 +893,24 @@ impl ImportGraph {
         config
     }
 
+    // A linked package's aliases belong to its producer, never its consumer.
+    fn producer_paths(&mut self, path: &Path, importer: &Path) -> Option<TsconfigPaths> {
+        let producer = path.parent().unwrap_or(Path::new("."));
+        let consumer = importer.parent().unwrap_or(Path::new("."));
+        // Both paths are normalized. Siblings necessarily share a config.
+        if producer == consumer {
+            return None;
+        }
+        let config = self.config(producer);
+        if (config.is_none() && workspace::manifest(path).is_none())
+            || config == self.config(consumer)
+        {
+            return None;
+        }
+        self.dependencies.extend(config);
+        Some(TsconfigPaths::from_project_dir(producer))
+    }
+
     fn track(&mut self, source: &str, path: &Path) {
         self.dependencies.insert(path.to_owned());
         if !source.starts_with('.')
@@ -1087,21 +1105,14 @@ fn resolve_single_import<'a>(
         if graph.discovery_only && !graph.discovered.insert(path.clone()) {
             return Some(ResolvedImports::default());
         }
-        // A linked package's aliases belong to its producer, never its consumer.
-        let producer_paths;
-        let producer_dir = path.parent().unwrap_or(Path::new("."));
-        let config = graph.config(producer_dir);
-        let paths = if (config.is_some() || workspace::manifest(&path).is_some())
-            && config != graph.config(importer.parent().unwrap_or(Path::new(".")))
-        {
-            graph.dependencies.extend(config);
-            producer_paths = TsconfigPaths::from_project_dir(producer_dir);
-            &producer_paths
-        } else {
-            tsconfig_paths
-        };
+        let producer = graph.producer_paths(&path, importer);
         Some(resolve_from_source(
-            &path, &parsed, graph, paths, cache, overlay,
+            &path,
+            &parsed,
+            graph,
+            producer.as_ref().unwrap_or(tsconfig_paths),
+            cache,
+            overlay,
         ))
     })();
     if result.is_none()

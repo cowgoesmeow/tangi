@@ -6,7 +6,7 @@ use super::ForeignType;
 
 // The protocol flags are from the pinned TSRS TypeFlags, not JS compiler enums.
 // A query that only selects a property never walks the owner's other members.
-impl ForeignType<'_> {
+impl<'a> ForeignType<'a> {
     pub(crate) fn project(&self) -> Result<TsType, String> {
         self.materialize(&mut Vec::new(), &mut 128)
     }
@@ -30,10 +30,19 @@ impl ForeignType<'_> {
         &self,
         arg: &crate::parser::ast::Arg,
         optional: &mut bool,
+        result_error: Option<&ForeignType<'_>>,
     ) -> Result<TsType, String> {
         use crate::parser::ast::Arg;
         if matches!(self.flags, 1 | 2) {
             return Ok(TsType::Unknown);
+        }
+        // Adapt only an actual Result, not a structural argument accepted by
+        // the same TypeScript union. Expression syntax cannot establish this.
+        if let Some(error) = result_error
+            && self.flags == 134_217_728
+            && let Some(result) = self.project_result_input(error)?
+        {
+            return Ok(result);
         }
         let Arg::Positional(expr) = arg else {
             return self.project();
@@ -178,6 +187,89 @@ impl ForeignType<'_> {
             }
         }
         Ok(ty)
+    }
+
+    pub(super) fn result_error(&self) -> Result<Option<ForeignType<'a>>, String> {
+        Ok(self.result_input_shape()?.and_then(|(_, error)| error))
+    }
+
+    fn result_input_shape(
+        &self,
+    ) -> Result<Option<(ForeignType<'a>, Option<ForeignType<'a>>)>, String> {
+        if self.flags != 134_217_728 {
+            return Ok(None);
+        }
+        let members = self.members()?;
+        if members.len() != 2 {
+            return Ok(None);
+        }
+        let mut success = None;
+        let mut failure = None;
+        for member in members {
+            let Some((tag, false)) = member.lookup_property("ok")? else {
+                return Ok(None);
+            };
+            match tag.project()? {
+                TsType::BooleanLiteral(true) if success.is_none() => {
+                    let Some((payload, false)) = member.lookup_property("value")? else {
+                        return Ok(None);
+                    };
+                    success = Some(payload);
+                }
+                TsType::BooleanLiteral(false) if failure.is_none() => {
+                    failure = Some(match member.lookup_property("error")? {
+                        Some((payload, false)) => Some(payload),
+                        Some((_, true)) | None => None,
+                    });
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(success.zip(failure))
+    }
+
+    fn project_result_input(
+        &self,
+        actual_error: &ForeignType<'_>,
+    ) -> Result<Option<TsType>, String> {
+        let Some((payload, _)) = self.result_input_shape()? else {
+            return Ok(None);
+        };
+        let payload = payload.project()?;
+        // TSRS validated the caller's complete Result against the formal.
+        // Use its error contract for ABI emission too: the formal may name a
+        // dependency-private interface structurally compatible with this input.
+        // Metadata-rich caller types can retain their locally available name.
+        let error = match actual_error.project() {
+            Ok(projected) => projected,
+            Err(reason) => actual_error.nominal_type()?.ok_or(reason)?,
+        };
+        Ok(Some(TsType::Union(vec![
+            TsType::Object(vec![
+                ObjectField {
+                    name: "ok".into(),
+                    ty: TsType::BooleanLiteral(true),
+                    optional: false,
+                },
+                ObjectField {
+                    name: "value".into(),
+                    ty: payload,
+                    optional: false,
+                },
+            ]),
+            TsType::Object(vec![
+                ObjectField {
+                    name: "ok".into(),
+                    ty: TsType::BooleanLiteral(false),
+                    optional: false,
+                },
+                ObjectField {
+                    name: "error".into(),
+                    ty: error,
+                    optional: false,
+                },
+            ]),
+        ])))
     }
 
     fn materialize(&self, stack: &mut Vec<u64>, remaining: &mut usize) -> Result<TsType, String> {
