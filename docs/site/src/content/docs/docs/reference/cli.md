@@ -343,6 +343,9 @@ dependency edits, missing inputs and damaged cache records trigger fresh checkin
 warnings are always reported again. Ambient declarations and configured
 environments continue to use fresh checks. Build and test caches do not replace
 these validations or suppress diagnostics.
+Freshness checks compare contents, not just timestamps or file sizes: a same-size
+edit still invalidates reuse. Cache validation completes before a standalone
+command reports success.
 
 For type mismatches, compare the expected type with the type of the highlighted value. Check the argument, binding annotation or return type named in the message. Editors also display the compiler's help when a fix is available.
 

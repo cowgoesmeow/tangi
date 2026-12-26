@@ -518,15 +518,13 @@ impl Project {
             json!(source),
         );
         let next = if let Some(old) = previous {
-            request(
-                &self.session,
-                "updateSnapshot",
-                &json!({
-                    "snapshot":old.id, "changes":{"ensurePrograms":true,
-                        "fileSystem":{"kind":"layer","files":files}
-                    }
-                }),
-            )?
+            let mut params = json!({
+                "snapshot":old.id, "changes":{"ensurePrograms":true,
+                    "fileSystem":{"kind":"layer"}
+                }
+            });
+            params["changes"]["fileSystem"]["files"] = Value::Object(files);
+            request(&self.session, "updateSnapshot", &params)?
         } else {
             let config = self.query_config(file, &graph)?;
             files.insert(
@@ -536,13 +534,11 @@ impl Project {
                     .to_owned(),
                 json!(config.to_string()),
             );
-            request(
-                &self.session,
-                "createSnapshot",
-                &json!({
-                    "openProjects":[config_path], "fileSystem":{"kind":"layer","files":files}
-                }),
-            )?
+            let mut params = json!({
+                "openProjects":[config_path], "fileSystem":{"kind":"layer"}
+            });
+            params["fileSystem"]["files"] = Value::Object(files);
+            request(&self.session, "createSnapshot", &params)?
         };
         let mut revision = Revision {
             file: file.to_owned(),

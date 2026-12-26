@@ -667,12 +667,12 @@ impl Checker {
     /// and ambient types. Replaces the need to branch between `new()`,
     /// `with_imports()`, `with_all_imports()` at call sites.
     pub fn from_context(
-        fl_imports: HashMap<String, ResolvedImports>,
+        fl_imports: Arc<HashMap<String, ResolvedImports>>,
         dts_imports: HashMap<String, Vec<DtsExport>>,
         ambient: Option<crate::interop::ambient::AmbientDeclarations>,
     ) -> Self {
         let mut checker = Self::with_runtime_defaults(ambient.is_none());
-        checker.resolved_imports = Arc::new(fl_imports);
+        checker.resolved_imports = fl_imports;
         checker.dts_imports = dts_imports;
         if let Some(ambient) = ambient {
             checker.register_ambient_types(ambient);
