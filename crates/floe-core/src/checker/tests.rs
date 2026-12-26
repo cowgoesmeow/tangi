@@ -247,6 +247,33 @@ export fn partialNickname(customer: Partial<CustomerRow>): Option<string> { cust
 }
 
 #[test]
+fn map_operations_require_matching_runtime_representation_and_arguments() {
+    let source = |body: &str| {
+        format!(
+            "export fn useMaps(a: Map<string, number>, b: Map<string, string>, c: Map<number, number>) {{ {body} }}"
+        )
+    };
+    for (body, operation) in [
+        ("Record.get(a, \"key\")", "Record.get"),
+        ("a |> Record.get(\"key\")", "Record.get"),
+        ("Map.merge(a, b)", "Map.merge"),
+        ("Map.merge(a, c)", "Map.merge"),
+        ("a |> Map.merge(b)", "Map.merge"),
+        ("b |> Map.merge(a, _)", "Map.merge"),
+    ] {
+        let diagnostics = check(&source(body));
+        assert!(
+            error_messages(&diagnostics)
+                .iter()
+                .any(|message| message.contains(operation)),
+            "{body}: {diagnostics:?}"
+        );
+    }
+    let good = check(&source("Map.get(Map.merge(a, a), \"key\")"));
+    assert!(error_messages(&good).is_empty(), "{good:?}");
+}
+
+#[test]
 fn builtin_collections_keep_arguments_in_annotations_aliases_and_record_reads() {
     let source = r#"
 type Collections = { mapping: Map<string, number>, members: Set<string> }

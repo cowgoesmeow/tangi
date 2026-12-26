@@ -466,3 +466,85 @@ def test_import_definition_ignores_comments_prefixes_and_nested_bindings(lsp, tm
     assert location["uri"] == path.as_uri()
     assert location["range"] == {"start": {"line": 5, "character": 10},
                                  "end": {"line": 5, "character": 15}}
+
+
+@pytest.mark.parametrize("declaration", [
+    'export const states: Map<string, string> = new Map([["ready", "yes"]]);',
+    'export const states = new Map([["ready", "yes"]]);',
+])
+def test_imported_standard_map_identity_and_dependency_updates(lsp, tmp_path, declaration):
+    dep = tmp_path / "states.ts"
+    dep.write_text(declaration)
+    main = (tmp_path / "main.fl").as_uri()
+    source = '''import { states } from "./states"
+export fn lookup(key: string): Option<string> { Map.get(states, key) }
+export fn present(key: string): boolean { Map.has(states, key) }
+export fn method(key: string): Option<string> { states.get(key) }
+'''
+    assert not open_and_diagnose(lsp, main, source).errors
+    for replacement in [
+        'export const states: Map<number, string> = new Map();',
+        'export const states: Map<string, number> = new Map();',
+        'export const states: ReadonlyMap<string, string> = new Map();',
+        'export const states = { get: (key: string) => key, has: (key: string) => true };',
+        'interface Map<K, V> { get(key: K): V; has(key: K): boolean } export declare const states: Map<string, string>;',
+    ]:
+        dep.write_text(replacement)
+        watched(lsp, dep)
+        diagnostics = errors(lsp, main)
+        assert diagnostics, replacement
+        assert any(d["range"]["start"]["line"] in (1, 2) for d in diagnostics), diagnostics
+    dep.write_text(declaration)
+    watched(lsp, dep)
+    assert not errors(lsp, main)
+
+
+@pytest.mark.parametrize("key,value", [
+    ('"ready" | "pending"', '"yes" | "no"'),
+    ('"ready"', '"yes"'),
+])
+def test_imported_literal_map_supports_stdlib_and_aliased_native_calls(lsp, tmp_path, key, value):
+    (tmp_path / "states.ts").write_text(
+        f'export const states = new Map<{key}, {value}>();'
+    )
+    source = '''import { states } from "./states"
+const local = states
+export fn direct(): boolean { Map.has(states, "ready") }
+export fn piped(): boolean { states |> Map.has("ready") }
+export fn update() { states |> Map.set("ready", "yes") }
+export fn method() { local.get("ready") }
+export fn nativeSet() { local.set("ready", "yes") }
+'''
+    assert not open_and_diagnose(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+
+
+@pytest.mark.parametrize("key,value,body", [
+    ("string | null", "number", 'export fn bad(key: Option<string>): boolean { Map.has(states, key) }'),
+    ("string | null | undefined", "number", 'export fn bad(key: Option<string>): boolean { states |> Map.has(key) }'),
+    ("string", "string | null", 'export fn bad(value: Option<string>) { Map.set(states, "ready", value) }'),
+])
+def test_imported_nullable_map_is_not_a_lossy_floe_map(lsp, tmp_path, key, value, body):
+    (tmp_path / "states.ts").write_text(
+        f'type Aliased = Map<{key}, {value}>; export const states: Aliased = new Map();'
+    )
+    source = f'import {{ states }} from "./states"\n{body}\n'
+    diagnostics = open_and_diagnose(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    assert diagnostics
+    assert any(d["range"]["start"]["line"] == 1 for d in diagnostics), diagnostics
+
+
+@pytest.mark.parametrize("body", [
+    'export fn bad() { wide |> Map.merge(narrow, _) }',
+    'fn mutate(map: Map<string, string>) { map.set("ready", "maybe") }\nexport fn bad() { mutate(values) }',
+    'fn mutate(map: Map<string, string>) { map.set("ready", "maybe") }\nexport fn bad() { values |> mutate }',
+])
+def test_imported_mutable_map_rejects_widened_aliases_and_nested_pipe_constraints(lsp, tmp_path, body):
+    (tmp_path / "states.ts").write_text('''
+export const narrow = new Map<"ready" | "pending", number>();
+export const wide = new Map<string, number>();
+export const values = new Map<string, "yes" | "no">();
+''')
+    names = "narrow, wide" if "merge" in body else "values"
+    source = f'import {{ {names} }} from "./states"\n{body}\n'
+    diagnostics = open_and_diagnose(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    assert any(d["code"] == "E001" for d in diagnostics), diagnostics
