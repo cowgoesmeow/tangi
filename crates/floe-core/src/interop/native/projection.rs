@@ -168,8 +168,20 @@ impl ForeignType<'_> {
             4 => TsType::Undefined,
             8 => TsType::Null,
             16 => TsType::Primitive("void".into()),
-            32 | 1024 => TsType::Primitive("string".into()),
+            32 => TsType::Primitive("string".into()),
             64 | 2048 => TsType::Primitive("number".into()),
+            1024 => {
+                let display = self
+                    .snapshot
+                    .query("typeToString", json!({"type":self.id,"flags":0}))?;
+                let value = display
+                    .as_str()
+                    .ok_or("unavailable string literal discriminant")?;
+                TsType::StringLiteral(
+                    serde_json::from_str(value)
+                        .map_err(|_| "unavailable string literal discriminant")?,
+                )
+            }
             // Preserve literal tags until boundary wrapping recognizes Results.
             8192 => {
                 let display = self

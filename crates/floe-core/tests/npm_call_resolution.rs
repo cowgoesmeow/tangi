@@ -28,6 +28,124 @@ fn check(root: &std::path::Path, source: &str) -> floe_core::analyse::AnalysedMo
 }
 
 #[test]
+fn annotated_bindings_retain_advanced_native_inference() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"noUncheckedIndexedAccess":true,"types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("sdk.d.ts"),
+        r#"
+export type Row = { kind: "ready"; value: string } | { kind: "failed"; error: number };
+export type Fields<T> = { [K in keyof T]: T[K] };
+export type Payload<T> = T extends { value: infer V } ? V : number;
+export function identity<T>(value: T): T;
+export function fields<T>(value: T): Fields<T>;
+export function payload<T extends Row>(value: T): Payload<T>;
+export function select(value: string): { text: string };
+export function select(value: number): { count: number };
+export function accept(value: { kind: "ready"; value: string }): boolean;
+"#,
+    )
+    .unwrap();
+    let source = r#"import trusted { identity, fields, payload, select, accept } from "./sdk"
+typealias Ready = { kind: "ready", value: string }
+export fn text(input: Ready): string {
+    const row: Ready = identity(input)
+    const mapped: Ready = fields(row)
+    const value: string = payload(mapped)
+    const selected = select(value)
+    selected.text
+}
+export fn count(input: number): number {
+    const value: number = identity(input)
+    const selected = select(value)
+    selected.count
+}
+export fn ready(input: Ready): boolean {
+    const value: Ready = fields(input)
+    accept(value)
+}
+"#;
+    let analysed = check(dir.path(), source);
+    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    let path = dir.path().join("main.fl");
+    fs::write(&path, source).unwrap();
+    let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&path, source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(dir.path().join("main.ts"), compiled.code).unwrap();
+    fs::write(
+        dir.path().join("consumer.ts"),
+        r#"
+import { text, count, ready } from "./main";
+const label: string = text({ kind: "ready", value: "Floe" });
+const total: number = count(42);
+const accepted: boolean = ready({ kind: "ready", value: "Floe" });
+// @ts-expect-error The exported input keeps its literal discriminator.
+text({ kind: "failed", value: "Floe" });
+// @ts-expect-error Generic inference must not leak any into declarations.
+const wrong: number = text({ kind: "ready", value: "Floe" });
+// @ts-expect-error The overload's numeric input remains numeric.
+count("42");
+void [label, total, accepted];
+"#,
+    )
+    .unwrap();
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let consumer = std::process::Command::new("bun")
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--exactOptionalPropertyTypes",
+            "--noUncheckedIndexedAccess",
+            "--noEmit",
+            "--target",
+            "es2022",
+            "--module",
+            "esnext",
+            "--moduleResolution",
+            "bundler",
+            "--skipLibCheck",
+        ])
+        .arg(dir.path().join("consumer.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        consumer.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&consumer.stdout),
+        String::from_utf8_lossy(&consumer.stderr)
+    );
+    // Both branches must retain their literal payload tag, including after a
+    // mapped return and an explicitly annotated intermediate binding.
+    let failed = source
+        .replace("select, accept", "select")
+        .replace("kind: \"ready\", value: string", "kind: \"failed\", error: number")
+        .replace("export fn text(input: Ready): string", "export fn text(input: Ready): number")
+        .replace("const value: string = payload(mapped)", "const value: number = payload(mapped)")
+        .replace("selected.text", "selected.count")
+        .replace("    accept(value)", "    true");
+    let analysed = check(dir.path(), &failed);
+    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    for bad in [
+        source.replace("const value: string", "const value: number"),
+        source.replace("selected.text", "selected.count"),
+        source.replace("kind: \"ready\", value: string", "kind: \"failed\", value: string"),
+    ] {
+        let analysed = check(dir.path(), &bad);
+        assert!(
+            !analysed.diagnostics.is_empty(),
+            "invalid consumer accepted: {bad}"
+        );
+    }
+}
+
+#[test]
 fn contextual_primitive_fields_use_native_member_evidence() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
