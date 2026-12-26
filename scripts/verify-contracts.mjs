@@ -1,5 +1,6 @@
 // Exercise a published package, including what happens when the next build fails.
 import assert from 'node:assert/strict';
+import ts from 'typescript';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,6 +14,21 @@ const cached = mkdtempSync(join(tmpdir(), 'floe-standalone-'));
 const write = (file, data) => writeFileSync(join(root, file), data);
 const read = file => readFileSync(join(root, file), 'utf8');
 const run = (binary, ...args) => execFileSync(binary, args, { cwd: root, stdio: 'inherit' });
+// Rollback restores the old compiler and consumer together. Compare every
+// shared contract in reverse, excluding only genuinely new helper exports.
+function rollbackBaseline() {
+  const original = JSON.parse(read('original.json'));
+  const candidate = JSON.parse(read('candidate.json'));
+  const helpers = snapshot => ts.createSourceFile('helpers.d.ts',
+    snapshot.files[snapshot.entries['./helpers']], ts.ScriptTarget.Latest);
+  const existing = new Set(helpers(original).statements.map(node => node.name?.text));
+  const file = helpers(candidate);
+  const additions = new Set(['Variant', 'assertNever']);
+  candidate.files[candidate.entries['./helpers']] = file.statements
+    .filter(node => !additions.has(node.name?.text) || existing.has(node.name.text))
+    .map(node => node.getFullText(file)).join('');
+  write('shared.json', JSON.stringify(candidate));
+}
 function build(compiler, success) {
   const result = spawnSync(compiler, ['build', '--timings=json'], { cwd: join(root, 'lib'), encoding: 'utf8' });
   assert.equal(result.status, success ? 0 : 1, result.stderr);
@@ -66,7 +82,12 @@ function checkStandalone(compiler, legacy) {
     if (step === 0) run(compiler, 'api', 'snapshot', '--output', 'original.json');
     else run(compiler, 'api', 'check', 'original.json');
     if (step === 1) run(compiler, 'api', 'snapshot', '--output', 'candidate.json');
-    if (step === 2) run(compiler, 'api', 'check', 'candidate.json');
+    if (step === 2) {
+      rollbackBaseline();
+      run(compiler, 'api', 'check', 'shared.json');
+      run(compiler, 'api', 'snapshot', '--output', 'restored.json');
+      assert.deepEqual(JSON.parse(read('restored.json')), JSON.parse(read('original.json')));
+    }
     run(process.execPath, tsc, '--strict', '--module', 'nodenext', '--target', 'es2022', '--exactOptionalPropertyTypes', '--noUncheckedIndexedAccess', 'consumer.mts');
     run(process.execPath, 'consumer.mjs');
     checkStandalone(compiler, legacy);
