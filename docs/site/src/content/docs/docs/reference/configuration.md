@@ -108,6 +108,21 @@ const label = matchTag(state, {
 ```
 
 `isOk`, `isErr` and `matchResult` use Result's `ok` discriminator and infer payloads.
+
+For a TypeScript API that accepts `string | null` but rejects `undefined`,
+normalize the result at the boundary:
+
+```ts
+import { toNullable } from "@acme/users/helpers";
+
+const name: string | null = toNullable(user.nickname);
+```
+
+`toNullable` maps `undefined` and `null` to `null` and keeps present values,
+including `false`, `0` and `""`. It also works as a callback, such as
+`names.map(toNullable)`. Keep `Settable` values separate: normalizing them
+would lose the distinction between an unchanged field and a cleared one.
+
 `isSome`, `isNone`, `matchOption(value, { Some, None })` and `unwrapOr` treat null
 and undefined as absent, preserving `false`, `0` and `""`. Do not use Option
 helpers to interpret `Settable`: use explicit `=== null` and `=== undefined`
