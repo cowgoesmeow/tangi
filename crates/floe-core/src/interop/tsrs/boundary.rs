@@ -19,6 +19,13 @@ use super::TsrsResult;
 use super::probe_gen::{type_decl_to_ts, type_expr_to_ts};
 use super::render::{render, render_type_args};
 
+#[derive(Clone, Copy)]
+struct NamedBinding<'a> {
+    name: &'a str,
+    annotation: Option<&'a crate::parser::ast::TypeExpr>,
+    propagated: bool,
+}
+
 struct Call<'a> {
     id: ExprId,
     import: Option<(&'a str, &'a str)>,
@@ -73,7 +80,7 @@ impl<'a> FieldReads<'a> {
         expr.id
     }
 
-    fn observe(&mut self, expr: &'a Expr, names: &HashMap<ExprId, &'a str>, module: bool) {
+    fn observe(&mut self, expr: &'a Expr, names: &HashMap<ExprId, NamedBinding<'a>>, module: bool) {
         // The walker is preorder. Leave each callback before resolving the
         // next expression outside its body, including a sibling callback.
         while self
@@ -89,7 +96,7 @@ impl<'a> FieldReads<'a> {
         // A public binding or a use as a value needs its complete contract.
         // Never narrow a record just because another occurrence reads a field.
         let binding = names.get(&expr.id);
-        if module && binding.is_some() {
+        if binding.is_some_and(|binding| module || binding.annotation.is_some()) {
             self.whole.insert(self.source(expr));
         } else if matches!(expr.kind, ExprKind::Identifier(_))
             && binding.is_none()
@@ -119,7 +126,7 @@ impl<'a> FieldReads<'a> {
             self.receiver = Some(object.id);
             self.by_source.entry(source).or_default().push(expr);
         }
-        if let Some(name) = binding {
+        if let Some(NamedBinding { name, .. }) = binding {
             self.bindings.push((name, Some(self.source(expr))));
         }
     }
@@ -381,6 +388,7 @@ impl<'a> Plan<'a> {
         self.source
             .push_str("type FloeOption<T> = T | null | undefined;\n");
         self.source.push_str("type $Present<T> = T extends null | undefined ? never : T extends (...args: never[]) => unknown ? T : T extends object ? { [K in keyof T]: $Present<T[K]> } : T;\ndeclare function $out<T>(value: T): $Present<T>;\n");
+        self.source.push_str("type $Result<T> = { ok: true; value: T } | { ok: false; error: Error };\ndeclare function $caught<T>(value: T): [T] extends [Promise<infer U>] ? Promise<$Result<U>> : $Result<T>;\n");
         let mut bindings: Vec<_> = imports.keys().copied().collect();
         self.declare_locals(program, &mut bindings)?;
         for item in &program.items {
@@ -393,19 +401,26 @@ impl<'a> Plan<'a> {
     }
 
     // Only simple, lexically visible bindings can become receivers in a later query.
-    fn binding_names(item: &ItemKind) -> HashMap<ExprId, &str> {
-        fn binding(item: &ItemKind) -> Option<(ExprId, &str)> {
+    fn binding_names(item: &ItemKind) -> HashMap<ExprId, NamedBinding<'_>> {
+        fn binding(item: &ItemKind) -> Option<(ExprId, NamedBinding<'_>)> {
             let ItemKind::Const(decl) = item else {
                 return None;
             };
             let ConstBinding::Name(name) = &decl.binding else {
                 return None;
             };
-            let value = match &decl.value.kind {
-                ExprKind::Unwrap(inner) => inner,
-                _ => &decl.value,
+            let (value, propagated) = match &decl.value.kind {
+                ExprKind::Unwrap(inner) => (inner.as_ref(), true),
+                _ => (&decl.value, false),
             };
-            decl.type_ann.is_none().then_some((value.id, name.as_str()))
+            Some((
+                value.id,
+                NamedBinding {
+                    name,
+                    annotation: decl.type_ann.as_ref(),
+                    propagated,
+                },
+            ))
         }
         if let ItemKind::Function(function) = item
             && let ExprKind::Block(items) = &function.body.kind
@@ -434,7 +449,7 @@ impl<'a> Plan<'a> {
     fn render_call(
         &mut self,
         expr: &Expr,
-        name: Option<&str>,
+        binding: Option<NamedBinding<'_>>,
         scope: &[&str],
         generic: bool,
     ) -> Option<usize> {
@@ -444,11 +459,18 @@ impl<'a> Plan<'a> {
             return Some(end);
         }
         let start = self.source.len();
-        if let Some(name) = name {
+        if let Some(NamedBinding {
+            name, annotation, ..
+        }) = binding
+        {
             if scope.contains(&name) {
                 return None;
             }
-            write!(self.source, "const {name} = ").ok()?;
+            write!(self.source, "const {name}").ok()?;
+            if let Some(annotation) = annotation {
+                write!(self.source, ":{}", type_expr_to_ts(annotation)).ok()?;
+            }
+            self.source.push_str(" = ");
         } else {
             write!(self.source, "const $result{} = ", expr.id.0).ok()?;
         }
@@ -587,12 +609,39 @@ impl<'a> Plan<'a> {
                     return;
                 };
                 let name = names.get(&expr.id).copied();
-                let Some(end) = self.attempt(|plan| plan.render_call(expr, name, scope, generic))
+                // npm calls are projected before Floe's automatic Result wrapping.
+                // Their binding annotation describes that wrapped value, not the
+                // raw TypeScript return. The Floe checker validates it afterwards.
+                let untrusted = name.is_some_and(|binding| {
+                    !binding.propagated && binding.annotation.is_some() && caught.contains(&root)
+                });
+                // Query the raw initializer separately; subsequent calls see
+                // the same guarded binding contract as generated Floe code.
+                let projected_binding = if untrusted { None } else { name };
+                let Some(end) =
+                    self.attempt(|plan| plan.render_call(expr, projected_binding, scope, generic))
                 else {
                     valid = false;
                     return;
                 };
-                if let Some(name) = name {
+                if untrusted
+                    && let Some(NamedBinding {
+                        name,
+                        annotation: Some(annotation),
+                        ..
+                    }) = name
+                {
+                    let start = self.source.len();
+                    writeln!(
+                        self.source,
+                        "const {name}:{} = $caught($result{});",
+                        type_expr_to_ts(annotation),
+                        expr.id.0
+                    )
+                    .expect("writing to a string cannot fail");
+                    self.regions.push((start..self.source.len(), expr.span));
+                }
+                if let Some(NamedBinding { name, .. }) = name {
                     scope.push(name);
                     bindings.push(name);
                     if caught.contains(&root) {

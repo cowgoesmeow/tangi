@@ -3,18 +3,23 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 #[test]
-fn react_19_hook_and_jsx_signature_resolve_together() {
+fn review_domain_builds_with_typed_exports() {
     let tmp = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
     let root = tmp.path();
     fs::write(root.join("package.json"), "{}").unwrap();
     fs::write(
-        root.join("FloeCounter.fl"),
-        include_str!("../src/scaffold/FloeCounter.fl"),
+        root.join("review.fl"),
+        include_str!("../src/scaffold/review.fl"),
     )
     .unwrap();
-    run(root, &["build", "FloeCounter.fl"], true);
-    let declaration = fs::read_to_string(root.join(".floe/FloeCounter.d.fl.ts")).unwrap();
-    assert!(declaration.contains("label: string"), "{declaration}");
+    run(root, &["build", "review.fl"], true);
+    let declaration = fs::read_to_string(root.join(".floe/review.d.fl.ts")).unwrap();
+    assert!(declaration.contains("ReviewState"), "{declaration}");
+    assert!(declaration.contains("ReviewAction"), "{declaration}");
+    let incomplete =
+        include_str!("../src/scaffold/review.fl").replace("        Reset -> Draft,\n", "");
+    fs::write(root.join("review.fl"), incomplete).unwrap();
+    run(root, &["check", "review.fl"], false);
 }
 
 fn run(root: &Path, args: &[&str], success: bool) -> Output {
@@ -365,13 +370,20 @@ fn plan_checks_conflicts_before_writing_and_reruns_are_clean() {
         write(entry, body);
         run(root, &["add", template], false);
         write("tsconfig.json", "{}");
-        write("src/FloeCounter.fl", "user data");
+        write("src/review.fl", "user data");
         run(root, &["add", template], false);
-        assert_eq!(read("src/FloeCounter.fl"), "user data");
-        fs::remove_file(root.join("src/FloeCounter.fl")).unwrap();
+        assert_eq!(read("src/review.fl"), "user data");
+        fs::remove_file(root.join("src/review.fl")).unwrap();
+        for sibling in ["src/FloeReview.ts", "src/FloeReview.js"] {
+            write(sibling, "export const existing = 1");
+            run(root, &["add", template], false);
+            assert_eq!(read(sibling), "export const existing = 1");
+            fs::remove_file(root.join(sibling)).unwrap();
+        }
         run(root, &["add", template, "--dry-run"], true);
         assert_eq!(read("package.json"), PACKAGE);
-        assert!(!root.join("src/FloeCounter.fl").exists());
+        assert!(!root.join("src/review.fl").exists());
+        assert!(!root.join("src/FloeReview.tsx").exists());
         assert_eq!(read("vite.config.ts"), config);
         assert_eq!(read(entry), body);
         assert!(!root.join("floe").exists());
@@ -393,7 +405,7 @@ fn plan_checks_conflicts_before_writing_and_reruns_are_clean() {
         );
         assert_eq!(read("src/main.fl"), "keep me");
         assert!(read(entry).contains("Mine"));
-        assert_eq!(read(entry).matches("<FloeCounter ").count(), 1);
+        assert_eq!(read(entry).matches("<FloeReview ").count(), 1);
         assert!(read("package.json").contains("floe build src && vite --host"));
         assert!(
             read("package.json")

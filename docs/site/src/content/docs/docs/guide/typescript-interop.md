@@ -57,6 +57,13 @@ not need to be representable in Floe; parameters you declare still do. Argument
 and callback mismatches point at the offending expression and retain TypeScript's
 expected-type details.
 
+Explicitly annotated intermediate bindings participate in the same native
+checks as direct calls. Generic results, conditional return types and mapped
+records are evaluated from the installed TypeScript declarations, not approximated
+by Floe. String-literal discriminants remain precise when those records cross the
+boundary, so subsequent overloads can select by their declared tag. An annotation
+does not cast a foreign value: incompatible annotations and later calls still fail.
+
 Standard libraries follow the effective tsconfig, including when `target` and
 `lib` are omitted under `NodeNext`. Floe uses installed TypeScript libraries when
 they contain the native compiler's required default library; otherwise it uses
@@ -395,6 +402,33 @@ still yields `None` or `Unchanged`. Keep inferred returns optional in TypeScript
 A required structural Floe record contract needs explicit construction of its
 required fields from the imported value; annotating the return alone does not
 materialize missing keys.
+
+### Consuming tagged unions from TypeScript
+
+Generated unions use a `__tag` string discriminant. TypeScript callers can switch
+on it directly; no runtime package is needed. Opt in with `floe config helpers`
+to expose generated helpers from your package's `/helpers` subpath:
+
+```ts
+import { isTag, assertNever, type Variant } from "@acme/users/helpers";
+import type { Reply } from "./generated/replies.js";
+
+type ReadyReply = Variant<Reply, "Ready">;
+function label(reply: Reply): string {
+  if (isTag(reply, "Ready")) return reply.value;
+  switch (reply.__tag) {
+    case "Missing": return "missing";
+    default: return assertNever(reply);
+  }
+}
+```
+
+Here `Reply` is a generated union with `Ready(string)` and `Missing` variants.
+`isTag` narrows a literal tag without copying the original value. Dynamic
+union-valued tags return a boolean without narrowing away possible variants.
+`Variant` selects a payload type, and `assertNever` makes an unhandled variant
+a compile error. Keep `strict` and `exactOptionalPropertyTypes` enabled in
+declaration consumers.
 
 ## Using React hooks
 

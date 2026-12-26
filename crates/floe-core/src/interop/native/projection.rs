@@ -47,6 +47,11 @@ impl ForeignType<'_> {
         optional: &mut bool,
     ) -> Result<TsType, String> {
         use crate::parser::ast::ExprKind;
+        // TS checks literal arguments against the selected declaration. Floe
+        // assigns the expression itself a widened string type, unlike results.
+        if self.flags == 1024 && matches!(expr.kind, ExprKind::String(_)) {
+            return Ok(TsType::Primitive("string".into()));
+        }
         if self.flags == 134_217_728 {
             let flag = match expr.kind {
                 ExprKind::Number(_) => Some(64),
@@ -64,7 +69,16 @@ impl ForeignType<'_> {
         if let ExprKind::Array(elements) = &expr.kind
             && self.tuple
         {
-            let projected = self.project()?;
+            let mut projected = self.project()?;
+            if let TsType::Tuple(parts) = &mut projected {
+                for (part, element) in parts.iter_mut().zip(elements) {
+                    if matches!(part, TsType::StringLiteral(_))
+                        && matches!(element.kind, ExprKind::String(_))
+                    {
+                        *part = TsType::Primitive("string".into());
+                    }
+                }
+            }
             if let TsType::Tuple(parts) = &projected
                 && let Some(first) = parts.first()
                 && parts.len() == elements.len()
@@ -168,8 +182,20 @@ impl ForeignType<'_> {
             4 => TsType::Undefined,
             8 => TsType::Null,
             16 => TsType::Primitive("void".into()),
-            32 | 1024 => TsType::Primitive("string".into()),
+            32 => TsType::Primitive("string".into()),
             64 | 2048 => TsType::Primitive("number".into()),
+            1024 => {
+                let display = self
+                    .snapshot
+                    .query("typeToString", json!({"type":self.id,"flags":0}))?;
+                let value = display
+                    .as_str()
+                    .ok_or("unavailable string literal discriminant")?;
+                TsType::StringLiteral(
+                    serde_json::from_str(value)
+                        .map_err(|_| "unavailable string literal discriminant")?,
+                )
+            }
             // Preserve literal tags until boundary wrapping recognizes Results.
             8192 => {
                 let display = self

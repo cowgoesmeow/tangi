@@ -2,6 +2,70 @@
 use super::{compile, fixture, run_checked, success, typecheck};
 use std::process::Command;
 
+#[test]
+fn nullable_async_workflow_stops_at_the_first_failed_effect() {
+    let dir = fixture(&[(
+        "main.fl",
+        r#"type Job = { id: number, ready: Option<boolean> }
+export async fn processJob(
+    lookup: () -> Promise<Option<Job>>,
+    save: (number) -> Promise<Option<string>>,
+    publish: (string) -> Promise<()>,
+    release: (number) -> Promise<()>,
+): Option<string> {
+    match lookup() |> await {
+        Some(job) when job.ready |> Option.unwrapOr(false) -> {
+            match save(job.id) |> await {
+                Some(key) -> {
+                    publish(key) |> await
+                    release(job.id) |> await
+                    None
+                },
+                None -> Some("conflict"),
+            }
+        },
+        _ -> Some("unavailable"),
+    }
+}
+"#,
+    )]);
+    compile(dir.path(), "main.fl");
+    let stdout = run_checked(
+        dir.path(),
+        r#"import { processJob } from './main';
+async function run() {
+    const events: string[] = [];
+    const failure = new Error('offline');
+    for (const ready of [null, false, true]) {
+        for (const key of [undefined, 'lost', 'ok']) {
+            try {
+                const error = await processJob(
+                    async () => ({ id: 8, ready }),
+                    async id => { events.push('save:' + id); return key; },
+                    async value => {
+                        await Promise.resolve();
+                        events.push(value);
+                        if (value === 'lost') throw failure;
+                    },
+                    async id => { events.push('release:' + id); },
+                );
+                events.push(error ?? 'done');
+            } catch (error) {
+                if (error !== failure) throw error;
+                events.push('rejected');
+            }
+        }
+    }
+    console.log(events.join(','));
+}
+run();"#,
+    );
+    assert_eq!(
+        stdout.trim(),
+        "unavailable,unavailable,unavailable,unavailable,unavailable,unavailable,save:8,conflict,save:8,lost,rejected,save:8,ok,release:8,done"
+    );
+}
+
 fn project() -> tempfile::TempDir {
     fixture(&[
         (

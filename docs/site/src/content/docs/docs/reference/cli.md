@@ -58,6 +58,11 @@ Start `floe serve` in your project and leave it running. In another terminal in 
 
 The service listens on loopback and keeps one package warm. Each invocation rediscovers configuration and checks disk inputs before reusing parsed imports and TypeScript sessions. The CLI still publishes build output. Timings, watch, standard input and bundler sessions stay local. Stop with Ctrl-C or unset `FLOE_SERVICE` to use standalone compilation. A missing, busy or incompatible service falls back to local compilation.
 
+Warm checks of unchanged Floe-only graphs revisit dependency contents and import
+selection without repeating declaration analysis. Shared dependencies are visited
+once per graph; new preferred files, changed symlink targets and dependency cycles
+still invalidate reuse.
+
 ### Phase timings
 
 Use `floe build --timings`, `floe check --timings` or `floe test --timings` for a single run. `--timings=json` writes a JSON line on stderr alongside any diagnostics, leaving stdout and the exit status unchanged. It includes `command`, `success`, `total_ms` (wall time) and `phases_ms`.
@@ -500,11 +505,18 @@ Environment selection uses `floe env` rules before choosing a host. Unconfigured
 Each suite/environment graph is isolated. By default Floe runs up to eight graphs concurrently, limited by available CPUs, and prints results in discovery order. Set `--jobs` from 1 to 64; use 1 for suites sharing external resources. Assertions retain expressions, comparison values and source locations. Async callbacks and rejected expression statements fail their case.
 
 Test failures map available frames from the generated suite and its imported Floe
-modules back to original expressions on Node, Bun, Chromium pages and dedicated
-workers, including UTF-16 columns. Assertion failures keep their assertion
+and TypeScript helpers back to their original sources on Node, Bun, Chromium pages
+and dedicated workers, including UTF-16 columns. This also applies to standalone
+emit-only runners. Assertion failures keep their assertion
 locations. Without a known mapped frame, the failing statement or test block is
 the fallback. Frames absent from the host stack are not reconstructed, and
 foreign or unrelated stack paths are not used to load additional maps.
+
+Keep shared test helpers in TypeScript while migrating individual modules to Floe.
+If both `value.ts` and `value.fl` exist, pin helper imports to `./value.ts` for the
+baseline or `./value.fl` for the candidate (use `./directory/index.fl` for an index
+module). Ambiguous relative imports fail before execution and identify the importing
+file and the extension needed to select a source; Floe never silently picks a side.
 
 Bun and Node write the complete report at suite teardown instead of rewriting it after every case. Let the host exit naturally. Calling `process.exit()` before results are complete fails the suite even if the exit code is zero.
 
@@ -658,7 +670,7 @@ floe add react --dry-run
 floe add react                     # or: floe add tanstack
 ```
 
-The supported layouts have a static `defineConfig` plugin array in `vite.config.ts` and a function returning JSX: `App` in `src/App.tsx` or `Home` in `src/routes/index.tsx`. Floe checks for conflicts before writing. It adds a typed `src/FloeCounter.fl` button alongside the existing UI, embeds the matching Vite plugin under `floe/`, and configures strict TypeScript with automatic JSX and declaration lookup. No upstream Floe package is downloaded.
+The supported layouts have a static `defineConfig` plugin array in `vite.config.ts` and a function returning JSX: `App` in `src/App.tsx` or `Home` in `src/routes/index.tsx`. Floe checks for conflicts before writing. It adds a publishing workflow alongside the existing UI: `src/review.fl` defines typed states and actions, exhaustive transitions and checklist transformations; `src/FloeReview.tsx` keeps hooks, events and markup in React. Complete the checklist, submit, publish and reset to explore the domain model. The matching Vite plugin is embedded under `floe/`, with strict TypeScript, automatic JSX and declaration lookup configured. No upstream Floe package is downloaded.
 With Vite 8 and `@vitejs/plugin-react` 6, compatible JSX and handler edits preserve local state. Changing hooks can reset state. For an older starter, include Floe files in the React plugin in `vite.config.ts`: `react({ include: /\.(?:[jt]sx?|fl)$/ })`. Keep `floe()` first. Floe leaves custom filters, dynamic options and SWC settings alone; extend your filter manually if needed.
 
 
@@ -667,7 +679,7 @@ cd my-app
 bun run floe:fmt
 bun run floe:check
 bun run floe:build
-bun run dev      # click Floe count, then edit src/FloeCounter.fl
+bun run dev      # submit a review, then edit src/review.fl
 bun run build    # production build; also generates Start's route tree
 ```
 
