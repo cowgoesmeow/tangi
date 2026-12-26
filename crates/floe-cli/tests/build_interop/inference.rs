@@ -17,6 +17,31 @@ fn assert_record_rejected(source: &str, expected: &str) {
     }
 }
 
+#[test]
+fn nested_record_updates_contextualize_destructured_fields() {
+    let source = r#"
+type Row = { name: string, points: number }
+type Rule = { label: string, score: (Row) -> number }
+type Board = { rule: Rule, enabled: boolean }
+export fn run(): number {
+    const rule = Rule { label: "score", score: ({ points }) => points }
+    const board = Board { rule, enabled: true }
+    const next = Board { rule: Rule { score: ({ points }) => points + 2, ..board.rule }, ..board }
+    const row = Row { name: "Ada", points: 3 }
+    next.rule.score(row) + board.rule.score(row)
+}
+"#;
+    let dir = fixture(&[("main.fl", source)]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(dir.path(), "import { run } from './main'; console.log(run());");
+    assert_eq!(result.trim(), "8");
+    assert_record_rejected(&source.replace("{ points }", "{ missing }"), "missing");
+    assert_record_rejected(
+        "type Row = { name: string, points: number }\nexport fn bad() { Row { ..{ name: \"Ada\" } } }",
+        "missing required field `points`",
+    );
+}
+
 const FIELD_ORDERS: [[usize; 3]; 6] = [
     [0, 1, 2],
     [0, 2, 1],
