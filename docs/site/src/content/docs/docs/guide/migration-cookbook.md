@@ -112,12 +112,12 @@ Compare the exhaustive route match and TypeScript switch in the [backend tutoria
 With Node and the consuming project's pinned TypeScript installed, run:
 
 ```sh
-floe api snapshot --output public-api.json
+floe api snapshot --entry .=src/index.ts --output public-api.json
 floe migrate src --analyze
 floe migrate src --dry-run
 ```
 
-Review every diagnostic before running `floe migrate src` to create siblings. Originals are retained; existing siblings are never overwritten. During review import the explicit `.fl` candidate through a supported integration, not an ambiguous extensionless path. Do not emit both siblings to the same JavaScript destination. Run `floe api check public-api.json` and the same consumer tests before replacing the original. Declaration compatibility is not behavioral equivalence.
+Review every diagnostic before running `floe migrate src` to create siblings. Originals are retained; existing siblings are never overwritten. During review import the explicit `.fl` candidate through a supported integration, not an ambiguous extensionless path. Do not emit both siblings to the same JavaScript destination. For this `src/index.ts` entry, run `floe api check public-api.json --entry .=src/index.fl` and the same consumer tests before replacing the original. Select the candidate explicitly: checking the unchanged package entry could compare TypeScript to itself. For other public entry points, supply the matching `--entry public-path=source-path` mappings to both commands. Declaration compatibility is not behavioral equivalence.
 
 Automatic conversion is conservative: constraints/defaults on generics, default or namespace imports, side-effect imports, re-exports, classes, distinct null versus undefined states and initialization with foreign calls need manual review. Async nullable rewrites can also require manual migration to preserve suspension timing. Do not weaken types or change runtime ordering just to make conversion pass. Keep unsupported framework code in TypeScript.
 
@@ -125,4 +125,4 @@ Automatic conversion is conservative: constraints/defaults on generics, default 
 
 Use `floe check src` for source diagnostics, then a small consumer test to reproduce runtime behavior. Inspect generated TypeScript or JavaScript without editing it. The [backend debugging steps](https://floe.cowgoesmoo.org/tutorials/backend/#debug-and-deploy) show an inspector command and the exact artifact boundary; Node deployments additionally need an appropriate TypeScript-to-JavaScript build, not a `.fl` runtime loader.
 
-Pin 0.26 for the final build and retain the prior compiler pin, source revision, dependency lock, package import mappings and deployed artifact. On a failed upgrade restore that set together, reinstall the matching editor VSIX and restart the language server. See [installation and version-specific recovery](https://floe.cowgoesmoo.org/start/#upgrade) and [editor setup](https://floe.cowgoesmoo.org/projects/editor/). Do not run migration fixes directly on your only copy of older sources.
+Pin 0.26 for the final build and retain the prior compiler pin, source revision, dependency lock, package import mappings and deployed artifact. On a failed upgrade restore that set together. When rolling back to 0.25, disable or uninstall the 0.26 extension and restore your previous editor configuration; there is no 0.25 VSIX. Restart the language server after restoring the compiler and editor configuration. See [installation and version-specific recovery](https://floe.cowgoesmoo.org/start/#upgrade) and [editor setup](https://floe.cowgoesmoo.org/projects/editor/). Do not run migration fixes directly on your only copy of older sources.
