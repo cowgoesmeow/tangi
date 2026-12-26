@@ -2,7 +2,7 @@
 // Bounded real-process recovery workload; no throughput or memory pass threshold.
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,7 +12,7 @@ const binary = resolve(process.env.FLOE ?? "target/ci/floe");
 const rounds = Number(process.env.FLOE_RECOVERY_ROUNDS ?? 24);
 assert(Number.isInteger(rounds) && rounds >= 2 && rounds <= 400, "rounds must be 2..400");
 const root = mkdtempSync(join(tmpdir(), "floe-recovery-"));
-const cleanOut = mkdtempSync(join(tmpdir(), "floe-recovery-clean-"));
+const cleanRoot = mkdtempSync(join(tmpdir(), "floe-recovery-clean-"));
 const started = performance.now();
 const measurements: object[] = [];
 const env = { ...process.env, NO_COLOR: "1", FLOE_SERVICE: "" };
@@ -27,9 +27,9 @@ function memory(child: ChildProcess, phase: string) {
   if (process.platform === "linux") rssKiB = Number(readFileSync(`/proc/${child.pid}/status`, "utf8").match(/^VmRSS:\s+(\d+)/m)?.[1]);
   measurements.push({ phase, elapsedMs: performance.now() - started, rssKiB });
 }
-function run(args: string[], success: boolean) {
+function run(args: string[], success: boolean, cwd = root) {
   const start = performance.now();
-  const result = spawnSync(binary, args, { cwd: root, env, encoding: "utf8", timeout: 15000 });
+  const result = spawnSync(binary, args, { cwd, env, encoding: "utf8", timeout: 15000 });
   assert.ifError(result.error);
   assert.equal(result.signal, null, `${args}: terminated ${result.signal}`);
   const output = result.stdout + result.stderr;
@@ -154,18 +154,22 @@ try {
       output = "";
       writeFileSync(file, good(100 + i));
       await waitFor(/watch build complete/i);
-      rmSync(cleanOut, { recursive: true, force: true });
-      run(["build", "src", "--out-dir", cleanOut], true);
-      assert.deepEqual(tree(join(root, "watch-out")), tree(cleanOut));
+      rmSync(cleanRoot, { recursive: true, force: true });
+      // Match the source-to-output layout so relative map paths are identical.
+      // A fresh project also rules out cache reuse by the clean control.
+      cpSync(join(root, "src"), join(cleanRoot, "src"), { recursive: true });
+      copyFileSync(join(root, "package.json"), join(cleanRoot, "package.json"));
+      run(["build", "src", "--out-dir", "watch-out"], true, cleanRoot);
+      assert.deepEqual(tree(join(root, "watch-out")), tree(join(cleanRoot, "watch-out")));
       measurements.push({ phase: "watch-recovery-parity", round: i, elapsedMs: performance.now() - start });
       memory(watch, `watch-${i}`);
     }
   } finally { await stop(watch); }
   console.log(JSON.stringify({ binary, rounds, platform: process.platform, measurements }, null, 2));
   rmSync(root, { recursive: true, force: true });
-  rmSync(cleanOut, { recursive: true, force: true });
+  rmSync(cleanRoot, { recursive: true, force: true });
 } catch (error) {
   console.error(`Recovery fixture retained: ${root}`);
-  console.error(`Clean output retained: ${cleanOut}`);
+  console.error(`Clean project retained: ${cleanRoot}`);
   throw error;
 }

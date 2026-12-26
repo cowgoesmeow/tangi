@@ -109,7 +109,8 @@ pub struct Selection<'a> {
     pub reason: SelectionReason<'a>,
 }
 
-pub(crate) fn absolute(path: &Path) -> PathBuf {
+/// Resolve an absolute lexical path, normalizing Windows verbatim prefixes.
+pub fn absolute(path: &Path) -> PathBuf {
     let path = if path.is_absolute() {
         path.to_path_buf()
     } else {
