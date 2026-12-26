@@ -25,6 +25,28 @@ From 0.16 the Linux gate uses `taskset` on the first two permitted CPUs (one if 
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+## 0.23 qualification
+
+Linux x64, published 0.22 versus the stripped 0.23 archive from `2357cf8cbea4`. Medians (min–max) for five standalone rounds, twelve alternating editor pairs and six dependency-change pairs. The repeat-build and dependency targets below use the tighter 0.23 goals.
+
+| Workload | 0.22 | 0.23 | Stretch target |
+|---|---:|---:|---:|
+| First 1,000-file build | 264.52 ms (257.97–273.81) | 252.62 ms (251.05–265.78) | < 250 ms |
+| Repeat 1,000-file build | 37.60 ms (34.42–38.17) | 33.64 ms (33.11–36.84) | < 35 ms |
+| Warm 50-file CLI check | 5.84 ms (5.11–6.01) | 4.62 ms (4.38–5.11) | < 4 ms |
+| Editor burst peak RSS | 74.61 MiB (52.63–95.37) | 69.12 MiB (58.25–100.70) | < 50 MiB |
+| Dependency churn peak RSS | 96.13 MiB (90.40–119.03) | 95.88 MiB (87.89–102.85) | < 90 MiB |
+| First 50-file build | 43.21 ms (38.19–43.78) | 39.69 ms (37.00–42.13) | — |
+| Repeat 50-file build | 6.52 ms (6.09–7.70) | 5.50 ms (5.33–6.25) | — |
+
+All nine mandatory budgets passed on CPUs 0 and 1 at six pairs. Cold build rose from 16.61 to 16.71 ms, local edit from 0.127 to 0.132 ms, server peak RSS from 48,268 to 48,800 KiB, 50-suite time from 150.40 to 150.53 ms and test peak RSS from 30,254 to 30,282 KiB. The 25-file check fell from 17.28 to 17.16 ms, runtime from 0.704 to 0.651 ms and foreign edit from 0.351 to 0.347 ms. Hover stayed at 0.041 ms. Only the repeat build met its stretch goal. Editor ranges overlap; the dependency-churn difference is too small to claim a memory gain.
+
+Seven alternating TypeScript-backed runs on 0.23 took 21.96 ms standalone versus 4.53 ms through the service for checks, and 44.52 versus 27.16 ms for builds. A fixture path collision invalidated an earlier run; the results above use a separate directory.
+
+On Node v22.23.5, counting positive numbers with `Array.count` took 0.240 ms versus 1.510 ms for filter then length. Each batch visited 1,024 alternating-sign numbers 1,024 times, varying the first item and verifying the total, over twelve alternating rounds after four warm-ups. An initial JS build exposed a generic-arrow ambiguity in the module rewriter. These numbers use the corrected archive and both implementations compiled by 0.23.
+
+The filterMap fixture stayed at 2,211 emitted and 581 bundled bytes. For batches of 8 and 1,024 the inline medians were 3.159 → 2.655 and 1.271 → 1.275 ms; factory medians were 1.863 → 1.834 and 1.133 → 1.140 ms. Sampled bytes per call were 236 → 234 and 10,532 → 10,655 inline, 181 → 179 and 10,520 → 10,570 for factories.
+
 ## 0.22 qualification
 
 Linux x64, published 0.21 versus the stripped archive from `144a7dfddd34`. Medians (min–max) for five standalone rounds, twelve alternating editor pairs and six dependency-change pairs. Each version uses its own source syntax.

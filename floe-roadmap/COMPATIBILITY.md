@@ -25,6 +25,12 @@ Keep the previous binary pin, package lock, API snapshot and deployable output t
 
 ## Release evidence
 
+### 0.23 candidate
+
+The three archives from `2357cf8cbea4` passed checksum verification, isolated mise install, upgrade from published 0.22 and rollback. All nine stages passed strict declaration checks and Node/Bun consumers. Linux x64 ran natively; Kiri ran ARM64 under QEMU and Windows x64 under Wine. Native Windows and ARM64 installation and public asset selection remain unverified.
+
+The packaged CLI built fresh and existing React and TanStack apps. In Chromium the new TanStack app hydrated and its Floe counter advanced from 0 to 1. The packaged Linux CLI also passed the 114 consumer comparisons below.
+
 ### 0.22 candidate
 
 The three archives built from compiler revision `144a7dfddd34` passed checksum verification and isolated mise installation, upgrade from 0.21 and rollback. Linux x64 ran natively. Linux ARM64 ran under QEMU and Windows x64 under Wine, both in Kiri. All nine stages passed strict declaration checks and Node/Bun consumers. The upgrade previewed and applied syntax migration; rollback restored the previous sources. Native Windows and ARM64 results and public 0.22 downloads remain unverified.
