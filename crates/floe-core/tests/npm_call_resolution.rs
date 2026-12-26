@@ -32,7 +32,7 @@ fn annotated_foreign_bindings_preserve_wrapping_records_and_inline_unions() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("tsconfig.json"),
-        r#"{"compilerOptions":{"strict":true,"types":[]}}"#,
+        r#"{"compilerOptions":{"strict":true,"target":"ES2020","lib":["ES2020"],"types":[]}}"#,
     )
     .unwrap();
     let package = dir.path().join("node_modules/sdk");
@@ -48,15 +48,20 @@ fn annotated_foreign_bindings_preserve_wrapping_records_and_inline_unions() {
 export function load(): { name: string; count: number };
 export function status(): "ready" | "failed";
 export function escaped(): { kind: "quote\"slash\\line\n"; name: string };
+export function consume(value: { ok: true; value: number } | { ok: false; error: Error }): boolean;
 export function accept(value: { kind: "quote\"slash\\line\n"; name: string }): boolean;"#,
     )
     .unwrap();
-    let source = r#"import { fetchCount, trusted load, trusted status, trusted escaped, trusted accept } from "sdk"
+    let source = r#"import { fetchCount, trusted consume, trusted load, trusted status, trusted escaped, trusted accept } from "sdk"
 typealias Row = { name: string, count: number }
 typealias Escaped = { kind: "quote\"slash\\line\n", name: string }
 export fn count(): Result<number, Error> {
     const result: Result<number, Error> = fetchCount()
     result
+}
+export fn forwarded(): boolean {
+    const result: Result<number, Error> = fetchCount()
+    consume(result)
 }
 export fn name(): string {
     const row: Row = load()
@@ -73,6 +78,48 @@ export fn tagged(): boolean {
 "#;
     let analysed = check(dir.path(), source);
     assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    // Compile the actual escaped alias and its boundary use, not merely the
+    // probe. Keep unrelated automatic catch emission out of this fixture.
+    let escaped_source = r#"import trusted { escaped, accept } from "sdk"
+typealias Escaped = { kind: "quote\"slash\\line\n", name: string }
+export fn tagged(): boolean {
+    const value: Escaped = escaped()
+    accept(value)
+}
+"#;
+    let path = dir.path().join("escaped.fl");
+    fs::write(&path, escaped_source).unwrap();
+    let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&path, escaped_source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(dir.path().join("escaped.ts"), compiled.code).unwrap();
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let consumer = std::process::Command::new("bun")
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--exactOptionalPropertyTypes",
+            "--noUncheckedIndexedAccess",
+            "--noEmit",
+            "--target",
+            "es2022",
+            "--module",
+            "esnext",
+            "--moduleResolution",
+            "bundler",
+            "--skipLibCheck",
+        ])
+        .arg(dir.path().join("escaped.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        consumer.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&consumer.stdout),
+        String::from_utf8_lossy(&consumer.stderr)
+    );
     for bad in [
         source.replace(
             "const result: Result<number, Error>",
@@ -91,6 +138,41 @@ export fn tagged(): boolean {
             "invalid annotation accepted: {bad}"
         );
     }
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        package.join("index.d.ts"),
+        r#"export function fetchCount(): number;
+export function consume(value: { ok: true; value: number } | { ok: false }): boolean;"#,
+    )
+    .unwrap();
+    let default_libs = r#"import { fetchCount, trusted consume } from "sdk"
+export fn forwarded(): boolean {
+    const result: Result<number, Error> = fetchCount()
+    consume(result)
+}
+"#;
+    let analysed = resolve(dir.path(), default_libs);
+    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    fs::write(
+        package.join("index.d.ts"),
+        r#"export function fetchCount(): number;
+export function consume(value: { ok: true; value: string } | { ok: false }): boolean;"#,
+    )
+    .unwrap();
+    let analysed = resolve(dir.path(), default_libs);
+    assert!(
+        analysed.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("TS2345")
+                && diagnostic.message.contains("number")
+                && diagnostic.message.contains("string")
+        }),
+        "{:?}",
+        analysed.diagnostics
+    );
 }
 
 #[test]

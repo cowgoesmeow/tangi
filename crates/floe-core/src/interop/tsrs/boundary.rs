@@ -380,6 +380,7 @@ impl<'a> Plan<'a> {
         self.source
             .push_str("type FloeOption<T> = T | null | undefined;\n");
         self.source.push_str("type $Present<T> = T extends null | undefined ? never : T extends (...args: never[]) => unknown ? T : T extends object ? { [K in keyof T]: $Present<T[K]> } : T;\ndeclare function $out<T>(value: T): $Present<T>;\n");
+        self.source.push_str("type $Result<T> = { ok: true; value: T } | { ok: false; error: Error };\ndeclare function $caught<T>(value: T): [T] extends [Promise<infer U>] ? Promise<$Result<U>> : $Result<T>;\n");
         let mut bindings: Vec<_> = imports.keys().copied().collect();
         self.declare_locals(program, &mut bindings)?;
         for item in &program.items {
@@ -595,14 +596,28 @@ impl<'a> Plan<'a> {
                                         && spec.alias.as_deref().unwrap_or(&spec.name) == root
                                 }))
                     });
-                let projected_binding =
-                    name.map(|(name, annotation)| (name, if untrusted { None } else { annotation }));
+                // Query the raw initializer separately; subsequent calls see
+                // the same guarded binding contract as generated Floe code.
+                let projected_binding = if untrusted { None } else { name };
                 let Some(end) =
                     self.attempt(|plan| plan.render_call(expr, projected_binding, scope, generic))
                 else {
                     valid = false;
                     return;
                 };
+                if untrusted
+                    && let Some((name, Some(annotation))) = name
+                {
+                    let start = self.source.len();
+                    writeln!(
+                        self.source,
+                        "const {name}:{} = $caught($result{});",
+                        type_expr_to_ts(annotation),
+                        expr.id.0
+                    )
+                    .expect("writing to a string cannot fail");
+                    self.regions.push((start..self.source.len(), expr.span));
+                }
                 if let Some((name, _)) = name {
                     scope.push(name);
                     bindings.push(name);
