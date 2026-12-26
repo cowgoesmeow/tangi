@@ -302,8 +302,7 @@ fn profile_revision() {
     )
     .unwrap();
     let path = root.join("main.fl");
-    let native =
-        "import trusted { twice } from \"./lib\"\nexport fn go(): number { twice(1) }\n";
+    let native = "import trusted { twice } from \"./lib\"\nexport fn go(): number { twice(1) }\n";
     for (name, source, reuse) in [
         ("Floe + local import", MAIN, true),
         ("TSRS new", native, false),
@@ -454,7 +453,11 @@ fn warm_checks_rediscover_new_preferred_module_and_configuration() {
     fs::write(root.join("floe.jsonc"), "{invalid").unwrap();
     let warm = warm.next_revision();
     let errors = warm.check_file(&path, CONSTANT_MAIN);
-    assert!(errors.iter().any(|error| error.message.contains("floe.jsonc")));
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("floe.jsonc"))
+    );
 }
 
 #[cfg(unix)]
@@ -502,7 +505,11 @@ fn check_swapped_dependency_symlinks(transitive: bool) {
     let path = root.join("main.fl");
     let mut warm = PackageCompiler::new(root.into()).in_revision();
     for (iteration, swapped) in [false, true, false, true].into_iter().enumerate() {
-        let targets = if swapped { ["string.fl", "number.fl"] } else { ["number.fl", "string.fl"] };
+        let targets = if swapped {
+            ["string.fl", "number.fl"]
+        } else {
+            ["number.fl", "string.fl"]
+        };
         for (link, target) in ["a.fl", "b.fl"].into_iter().zip(targets) {
             let link = root.join(link);
             if iteration != 0 {
@@ -543,8 +550,14 @@ fn profile_warm_checks_and_dependency_payload() {
     let root = tmp.path();
     fs::write(root.join("dep.fl"), CONSTANT_NUMBER).unwrap();
     for shared in [false, true] {
-        let source = if shared { CONSTANT_MAIN } else { CONSTANT_NUMBER };
-        let files: Vec<_> = (0..50).map(|i| root.join(format!("module-{i}.fl"))).collect();
+        let source = if shared {
+            CONSTANT_MAIN
+        } else {
+            CONSTANT_NUMBER
+        };
+        let files: Vec<_> = (0..50)
+            .map(|i| root.join(format!("module-{i}.fl")))
+            .collect();
         let mut compiler = PackageCompiler::new(root.into()).in_revision();
         for file in &files {
             assert!(compiler.check_file(file, source).is_empty());
@@ -555,7 +568,14 @@ fn profile_warm_checks_and_dependency_payload() {
             compiler = compiler.next_revision();
             let start = Instant::now();
             for file in &files {
-                assert!(compiler.analyse_path(file, source).unwrap().analysed.diagnostics.is_empty());
+                assert!(
+                    compiler
+                        .analyse_path(file, source)
+                        .unwrap()
+                        .analysed
+                        .diagnostics
+                        .is_empty()
+                );
             }
             baseline.push(start.elapsed().as_micros());
             let start = Instant::now();
@@ -566,7 +586,10 @@ fn profile_warm_checks_and_dependency_payload() {
         }
         baseline.sort_unstable();
         warm.sort_unstable();
-        eprintln!("50 files shared={shared}: analysis p50={}us; warm p50={}us; samples={warm:?}", baseline[2], warm[2]);
+        eprintln!(
+            "50 files shared={shared}: analysis p50={}us; warm p50={}us; samples={warm:?}",
+            baseline[2], warm[2]
+        );
     }
     let program = Parser::new(NUMBER).parse_program().unwrap();
     let ItemKind::Function(mut function) = program.items.into_iter().next().unwrap().kind else {
@@ -574,8 +597,14 @@ fn profile_warm_checks_and_dependency_payload() {
     };
     function.body.kind = ExprKind::String("dependency payload".repeat(8192));
     let full = serde_json::to_vec(&function).unwrap().len();
-    let signature = serde_json::to_vec(&ImportedFunction::from(&function)).unwrap().len();
-    eprintln!("dependency callable serialized bytes: implementation={full}; signature={signature}; 50 consumers={} -> {}", full * 50, signature * 50);
+    let signature = serde_json::to_vec(&ImportedFunction::from(&function))
+        .unwrap()
+        .len();
+    eprintln!(
+        "dependency callable serialized bytes: implementation={full}; signature={signature}; 50 consumers={} -> {}",
+        full * 50,
+        signature * 50
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -588,7 +617,12 @@ fn profile_dependency_memory() {
     let Ok(mode) = std::env::var("FLOE_DEPENDENCY_PROFILE") else {
         for mode in ["implementation", "signature"] {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--ignored", "--exact", "profile_dependency_memory", "--nocapture"])
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "profile_dependency_memory",
+                    "--nocapture",
+                ])
                 .env("FLOE_DEPENDENCY_PROFILE", mode)
                 .output()
                 .unwrap();
@@ -616,7 +650,10 @@ fn profile_dependency_memory() {
     };
     let before = rss();
     let declarations = match mode.as_str() {
-        "implementation" => (Some((0..50).map(|_| function.clone()).collect::<Vec<_>>()), None),
+        "implementation" => (
+            Some((0..50).map(|_| function.clone()).collect::<Vec<_>>()),
+            None,
+        ),
         "signature" => (
             None,
             Some(
@@ -628,6 +665,45 @@ fn profile_dependency_memory() {
         _ => panic!("unknown profile mode"),
     };
     let after = rss();
-    println!("50 dependency consumers {mode}: RSS {before} -> {after} KiB; delta={} KiB", after.saturating_sub(before));
+    println!(
+        "50 dependency consumers {mode}: RSS {before} -> {after} KiB; delta={} KiB",
+        after.saturating_sub(before)
+    );
     std::hint::black_box(declarations);
+}
+
+#[test]
+fn warm_diamond_checks_observe_transitive_churn_and_cycles() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let main = root.join("main.fl");
+    let source = "import { value as a } from \"./left\"\n\
+                  import { value as b } from \"./right\"\n\
+                  export const total: number = a + b\n";
+    for branch in ["left", "right"] {
+        fs::write(
+            root.join(format!("{branch}.fl")),
+            "export { value } from \"./dep\"\n",
+        )
+        .unwrap();
+    }
+    let warm = PackageCompiler::new(root.into()).in_revision();
+    for dependency in [
+        CONSTANT_NUMBER,
+        CONSTANT_NUMBER,
+        CONSTANT_STRING,
+        "import { value as recursive } from \"./left\"\nexport const value: number = recursive\n",
+        CONSTANT_NUMBER,
+    ] {
+        fs::write(root.join("dep.fl"), dependency).unwrap();
+        let expected = PackageCompiler::new(root.into()).check_file(&main, source);
+        assert_eq!(
+            expected.is_empty(),
+            dependency == CONSTANT_NUMBER,
+            "{expected:?}"
+        );
+        for _ in 0..2 {
+            assert_eq!(warm.check_file(&main, source), expected);
+        }
+    }
 }

@@ -681,8 +681,15 @@ pub fn resolve_imports_with_paths(
     program: &Program,
     tsconfig_paths: &TsconfigPaths,
 ) -> (HashMap<String, ResolvedImports>, HashSet<PathBuf>) {
-    let (resolved, dependencies, _, _) =
-        resolve_imports_inner_with_cache(file_path, program, tsconfig_paths, None, |_| None, None, false);
+    let (resolved, dependencies, _, _) = resolve_imports_inner_with_cache(
+        file_path,
+        program,
+        tsconfig_paths,
+        None,
+        |_| None,
+        None,
+        false,
+    );
     (resolved, dependencies)
 }
 
@@ -724,6 +731,37 @@ pub(crate) fn resolve_imports_inner_with_cache<'a>(
     }
     graph.dependencies.remove(&root);
     (results, graph.dependencies, graph.diagnostics, graph.edges)
+}
+
+/// Rediscover a closed graph without materializing exported declarations.
+/// Content reads and negative resolution probes are identical to full resolution.
+pub(crate) fn discover_imports(
+    file_path: &Path,
+    program: &Program,
+    tsconfig_paths: &TsconfigPaths,
+    cache: &mut ResolveCache,
+) -> (
+    HashSet<PathBuf>,
+    Vec<crate::diagnostic::Diagnostic>,
+    ResolutionEdges,
+) {
+    let root = dependency_path(file_path);
+    let mut graph = ImportGraph {
+        capture_edges: true,
+        discovery_only: true,
+        ..Default::default()
+    };
+    graph.active.insert(root.clone());
+    resolve_imports_inner(
+        &root,
+        program,
+        &mut graph,
+        tsconfig_paths,
+        &mut Some(cache),
+        &|_| None,
+    );
+    graph.dependencies.remove(&root);
+    (graph.dependencies, graph.diagnostics, graph.edges)
 }
 
 /// Normalize unsaved paths too, so nested `../` imports match overlay keys.
@@ -779,10 +817,13 @@ struct ImportGraph {
     edges: ResolutionEdges,
     runtime_enabled: bool,
     capture_edges: bool,
+    discovery_only: bool,
+    discovered: HashSet<PathBuf>,
     // A diamond must not consume two revisions of the same dependency.
     // Cross-analysis cache entries are still validated on the first read.
     syntax: HashMap<PathBuf, std::sync::Arc<Program>>,
-    literal_evidence: HashMap<PathBuf, HashMap<crate::parser::ast::ExprId, std::sync::Arc<crate::checker::Type>>>,
+    literal_evidence:
+        HashMap<PathBuf, HashMap<crate::parser::ast::ExprId, std::sync::Arc<crate::checker::Type>>>,
     // Resolution-local only: a later analysis must observe newly created configs.
     configs: HashMap<PathBuf, Option<PathBuf>>,
     // Filesystem observations belong to this graph, never the persistent syntax
@@ -1015,6 +1056,9 @@ fn resolve_single_import<'a>(
             graph.syntax.insert(path.clone(), parsed.clone());
             parsed
         };
+        if graph.discovery_only && !graph.discovered.insert(path.clone()) {
+            return Some(ResolvedImports::default());
+        }
         // A linked package's aliases belong to its producer, never its consumer.
         let producer_paths;
         let producer_dir = path.parent().unwrap_or(Path::new("."));
@@ -1047,13 +1091,20 @@ fn may_return_literal(expr: &crate::parser::ast::Expr, branch: bool) -> bool {
     use crate::parser::ast::ExprKind;
     match &expr.kind {
         ExprKind::String(_) => branch,
-        ExprKind::Number(_) | ExprKind::Bool(_)
-        | ExprKind::Binary { .. } | ExprKind::TemplateLiteral(_) => false,
-        ExprKind::Block(items) => items.last().is_some_and(|item| {
-            matches!(&item.kind, ItemKind::Expr(expr) if may_return_literal(expr, branch))
-        }),
-        ExprKind::If { branches, otherwise } => {
-            branches.iter().any(|branch| may_return_literal(&branch.body, true))
+        ExprKind::Number(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Binary { .. }
+        | ExprKind::TemplateLiteral(_) => false,
+        ExprKind::Block(items) => items.last().is_some_and(
+            |item| matches!(&item.kind, ItemKind::Expr(expr) if may_return_literal(expr, branch)),
+        ),
+        ExprKind::If {
+            branches,
+            otherwise,
+        } => {
+            branches
+                .iter()
+                .any(|branch| may_return_literal(&branch.body, true))
                 || may_return_literal(otherwise, true)
         }
         ExprKind::Match { arms, .. } => arms.iter().any(|arm| may_return_literal(&arm.body, true)),
@@ -1083,6 +1134,11 @@ fn resolve_from_source<'a>(
         cache,
         overlay,
     );
+    // Warm receipts need discovery evidence, not cloned/flattened exports.
+    // Transitive traversal above still reads content and records every edge.
+    if graph.discovery_only {
+        return imports;
+    }
     let mut factories = HashMap::new();
     for item in &program.items {
         match &item.kind {
@@ -1221,16 +1277,23 @@ fn resolve_from_source<'a>(
     });
     if needs_literal_evidence && !graph.literal_evidence.contains_key(resolved_path) {
         let types = crate::checker::Checker::with_imports(transitive.clone())
-            .check_with_types(program).2;
+            .check_with_types(program)
+            .2;
         // Keep only public return types, not every expression and the entire HIR.
-        let returns = program.items.iter().filter_map(|item| match &item.kind {
-            ItemKind::Function(decl) if decl.exported && decl.return_type.is_none() => {
-                let id = decl.body.id;
-                types.get(&id).map(|ty| (id, ty.clone()))
-            }
-            _ => None,
-        }).collect();
-        graph.literal_evidence.insert(resolved_path.to_owned(), returns);
+        let returns = program
+            .items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                ItemKind::Function(decl) if decl.exported && decl.return_type.is_none() => {
+                    let id = decl.body.id;
+                    types.get(&id).map(|ty| (id, ty.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        graph
+            .literal_evidence
+            .insert(resolved_path.to_owned(), returns);
     }
     let inferred_types = graph.literal_evidence.get(resolved_path);
 
@@ -1378,10 +1441,15 @@ fn resolve_from_source<'a>(
                     && let (Some(values), promise) = {
                         let (payload, promise) = match ty.as_ref() {
                             crate::checker::Type::Promise(inner) => (inner.as_ref(), true),
-                            ty => (ty, decl.async_fn || crate::checker::body_has_promise_await(&decl.body)),
+                            ty => (
+                                ty,
+                                decl.async_fn || crate::checker::body_has_promise_await(&decl.body),
+                            ),
                         };
                         let values = match payload {
-                            crate::checker::Type::StringLiteral(value) => Some(vec![value.as_str()]),
+                            crate::checker::Type::StringLiteral(value) => {
+                                Some(vec![value.as_str()])
+                            }
                             ty => ty.as_string_literal_variants(),
                         };
                         (values, promise)
@@ -1390,10 +1458,13 @@ fn resolve_from_source<'a>(
                     let literal = TypeExpr {
                         kind: TypeExprKind::Named {
                             name: "OneOf".to_string(),
-                            type_args: values.into_iter().map(|value| TypeExpr {
-                                kind: TypeExprKind::StringLiteral(value.to_string()),
-                                span: decl.body.span,
-                            }).collect(),
+                            type_args: values
+                                .into_iter()
+                                .map(|value| TypeExpr {
+                                    kind: TypeExprKind::StringLiteral(value.to_string()),
+                                    span: decl.body.span,
+                                })
+                                .collect(),
                             bounds: Vec::new(),
                         },
                         span: decl.body.span,
@@ -2637,7 +2708,8 @@ mod tests {
 
     #[test]
     fn resolve_path_prefer_fl_over_index() {
-        let (_dir, base) = setup_files(&[("mod.fl", "const a = 1"), ("mod/index.fl", "const b = 2")]);
+        let (_dir, base) =
+            setup_files(&[("mod.fl", "const a = 1"), ("mod/index.fl", "const b = 2")]);
         let result = resolve_path(&base, "./mod");
         assert!(result.is_some());
         // Should prefer mod.fl
@@ -2700,10 +2772,8 @@ mod tests {
 
     #[test]
     fn exported_function_extracted() {
-        let (_dir, base) = setup_files(&[
-            ("main.fl", ""),
-            ("helpers.fl", "export fn greet() { 1 }"),
-        ]);
+        let (_dir, base) =
+            setup_files(&[("main.fl", ""), ("helpers.fl", "export fn greet() { 1 }")]);
         let main_path = base.join("main.fl");
         let program = parse_program("import { greet } from \"./helpers\"");
         let result = resolve_imports(&main_path, &program, &TsconfigPaths::default());
