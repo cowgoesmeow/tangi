@@ -26,11 +26,11 @@ try {
   const transformed = await server.transformRequest("/src/answer.fl");
   assert.ok(transformed?.code.includes("answer"));
   assert.ok(transformed.map?.sources.some((source) => source.includes("answer.fl")), "map must point back to Floe");
-  assert.ok(!transformed.code.includes("->"), "Floe syntax must be compiled");
+  assert.ok(!transformed.code.includes("export fn answer"), "Floe syntax must be compiled");
   const mixed = await server.ssrLoadModule("/src/mixed.ts");
   assert.equal(mixed.doubled(), 84, "TypeScript and extensionless Floe resolution");
   const raw = await server.transformRequest("/src/answer.fl?raw");
-  assert.ok(raw?.code.includes("->"), "raw imports must remain raw");
+  assert.ok(raw?.code.includes("export fn answer"), "raw imports must remain raw");
 
   // Observe Vite's own watcher and HMR processing, including compiler-only
   // dependencies, rather than calling our hooks or invalidating by hand.

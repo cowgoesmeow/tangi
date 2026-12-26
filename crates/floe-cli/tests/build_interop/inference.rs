@@ -1138,3 +1138,17 @@ console.log(names.join(','));
 "#);
     assert_eq!(result.trim(), "Ada,Lin,Sam,Ada,Id");
 }
+
+#[test]
+fn foreign_callbacks_preserve_contextual_mutable_tuple_returns() {
+    let dir = fixture(&[
+        ("sdk.ts", "export function consume(make: () => [number, number]): number { return make()[0]; }\nexport function combine(make: () => [number, number], finish: () => number): number { return make()[0] + finish(); }"),
+        ("main.fl", r#"import { consume, combine } from "./sdk"
+export const first = consume(() => (1, 2))
+export const second = combine(() => (3, 4), () => 1)
+"#),
+    ]);
+    compile(dir.path(), "main.fl");
+    let output = run_checked(dir.path(), "import { first, second } from './main'; console.log(first, second);");
+    assert_eq!(output.trim(), "1 4");
+}

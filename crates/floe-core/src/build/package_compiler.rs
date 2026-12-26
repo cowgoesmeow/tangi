@@ -495,7 +495,7 @@ impl PackageCompiler {
             .canonicalize()
             .unwrap_or_else(|_| path.parent().unwrap_or(Path::new(".")).to_path_buf());
         let target = selection.map(|(_, target)| target);
-        let (resolved, mut dep_paths, graph_diagnostics, resolution_edges) =
+        let (resolved, mut dep_paths, mut graph_diagnostics, resolution_edges) =
             resolve::resolve_imports_inner_with_cache(
                 path,
                 &program,
@@ -553,7 +553,6 @@ impl PackageCompiler {
             }
         };
         dep_paths.extend(tsrs_result.dependencies);
-        let mut graph_diagnostics = graph_diagnostics;
         if !is_test_module(path)
             && let Some(test) = dep_paths
                 .iter()
