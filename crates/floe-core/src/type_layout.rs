@@ -35,6 +35,8 @@ pub const TYPE_ERROR: &str = "Error";
 pub const TYPE_RESPONSE: &str = "Response";
 pub const TYPE_NEVER: &str = "never";
 pub const TYPE_PROMISE: &str = "Promise";
+/// Qualified intrinsic spelling cannot be captured by a source `Awaited` declaration.
+pub(crate) const TYPE_AWAITED: &str = "globalThis.Awaited";
 pub const TYPE_MAP: &str = "Map";
 pub const TYPE_SET: &str = "Set";
 pub const TYPE_JSX_ELEMENT: &str = "JSX.Element";

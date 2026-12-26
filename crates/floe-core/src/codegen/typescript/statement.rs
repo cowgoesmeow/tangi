@@ -26,7 +26,12 @@ impl<'a> TypeScriptGenerator<'a> {
                 pretty::str(format!("export {{ {} as default }};", decl.name))
             }
             ItemKind::Const(decl) => self.emit_const(decl),
-            ItemKind::Assign { name, value, .. } => pretty::concat([pretty::str(name), pretty::str(" = "), self.emit_expr(value), pretty::str(";")]),
+            ItemKind::Assign { name, value, .. } => pretty::concat([
+                pretty::str(name),
+                pretty::str(" = "),
+                self.emit_expr(value),
+                pretty::str(";"),
+            ]),
             ItemKind::Function(decl) => self.emit_function(decl),
             ItemKind::TypeDecl(decl) => {
                 let emitted = self.emit_type_decl(decl);
@@ -362,8 +367,10 @@ impl<'a> TypeScriptGenerator<'a> {
         {
             docs.push(pretty::str(": "));
             docs.push(self.emit_type_expr(type_ann));
-        } else if decl.mutable && decl.type_ann.is_none()
-            && (decl.value.ty.is_string_literal_union() || matches!(decl.value.ty.as_ref(), Type::StringLiteral(_)))
+        } else if decl.mutable
+            && decl.type_ann.is_none()
+            && (decl.value.ty.is_string_literal_union()
+                || matches!(decl.value.ty.as_ref(), Type::StringLiteral(_)))
         {
             // TS retains a called selector's union even for a writable binding.
             docs.push(pretty::str(": string"));
@@ -427,7 +434,16 @@ impl<'a> TypeScriptGenerator<'a> {
             return pretty::concat(docs);
         }
 
+        let async_overload = self
+            .ctx
+            .resolution
+            .inferred_async_overloads
+            .contains(&decl.body.id);
         let mut docs = Vec::new();
+        if async_overload {
+            docs.push(self.emit_async_adoption_overload(decl));
+            docs.push(pretty::str("\n"));
+        }
         if decl.exported {
             docs.push(pretty::str("export "));
         }
@@ -447,7 +463,7 @@ impl<'a> TypeScriptGenerator<'a> {
             |rt| matches!(&rt.kind, TypeExprKind::Named { name, .. } if name == type_layout::TYPE_UNIT),
         );
 
-        if let Some(ret) = &decl.return_type {
+        if !async_overload && let Some(ret) = &decl.return_type {
             docs.push(pretty::str(": "));
             let needs_promise_wrap = decl.async_fn
                 && !matches!(&ret.kind, TypeExprKind::Named { name, type_args, .. } if name == "Promise" && !type_args.is_empty());
@@ -458,8 +474,9 @@ impl<'a> TypeScriptGenerator<'a> {
             } else {
                 docs.push(self.emit_type_expr(ret));
             }
-        } else if decl.body.ty.is_string_literal_union()
-            || matches!(decl.body.ty.as_ref(), Type::StringLiteral(_))
+        } else if !async_overload
+            && (decl.body.ty.is_string_literal_union()
+                || matches!(decl.body.ty.as_ref(), Type::StringLiteral(_)))
         {
             docs.push(pretty::str(": "));
             if decl.async_fn {
@@ -469,9 +486,15 @@ impl<'a> TypeScriptGenerator<'a> {
                 Type::StringLiteral(value) => vec![value.as_str()],
                 ty => ty.as_string_literal_variants().expect("literal union"),
             };
-            docs.push(pretty::str(values.into_iter().map(|value| {
-                serde_json::to_string(value).expect("string literal serialization")
-            }).collect::<Vec<_>>().join(" | ")));
+            docs.push(pretty::str(
+                values
+                    .into_iter()
+                    .map(|value| {
+                        serde_json::to_string(value).expect("string literal serialization")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" | "),
+            ));
             if decl.async_fn {
                 docs.push(pretty::str(">"));
             }
@@ -496,6 +519,54 @@ impl<'a> TypeScriptGenerator<'a> {
         }
 
         self.current_type_param_bounds.clear();
+        pretty::concat(docs)
+    }
+
+    fn emit_async_adoption_overload(&mut self, decl: &TypedFunctionDecl) -> Document {
+        let mut docs = Vec::new();
+        if decl.exported {
+            docs.push(pretty::str("export "));
+        }
+        docs.push(pretty::str("function "));
+        docs.push(pretty::str(&decl.name));
+        if !decl.type_params.is_empty() {
+            docs.push(self.emit_type_params(&decl.type_params));
+        }
+        docs.push(pretty::str("("));
+        let last_required = decl
+            .params
+            .iter()
+            .rposition(|param| param.default.is_none());
+        for (index, param) in decl.params.iter().enumerate() {
+            let optional = param.default.is_some() && last_required.is_none_or(|last| index > last);
+            if index != 0 {
+                docs.push(pretty::str(", "));
+            }
+            docs.push(pretty::str(&param.name));
+            if optional {
+                docs.push(pretty::str("?"));
+            }
+            if let Some(annotation) = &param.type_ann {
+                docs.push(pretty::str(": "));
+                let accepts_undefined = param.default.is_some() && !optional;
+                if accepts_undefined {
+                    docs.push(pretty::str("("));
+                }
+                docs.push(self.emit_type_expr(annotation));
+                if accepts_undefined {
+                    docs.push(pretty::str(") | undefined"));
+                }
+            }
+        }
+        docs.push(pretty::str("): "));
+        docs.push(
+            self.emit_type_expr(
+                decl.return_type
+                    .as_ref()
+                    .expect("checked async adoption signature"),
+            ),
+        );
+        docs.push(pretty::str(";"));
         pretty::concat(docs)
     }
 
@@ -1128,7 +1199,8 @@ impl TypeScriptGenerator<'_> {
             self.callback_input(ty).map(|ty| format!(": {ty}"))
         } else {
             None
-        }.unwrap_or_default();
+        }
+        .unwrap_or_default();
         pretty::str(format!("let {name}{annotation};"))
     }
 
@@ -1139,11 +1211,15 @@ impl TypeScriptGenerator<'_> {
     ) -> Document {
         // Lifting an argument removes its call-site context. Keep the checked
         // callable signature on the captured binding.
-        let annotation = if matches!(value.kind, ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. }) {
+        let annotation = if matches!(
+            value.kind,
+            ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. }
+        ) {
             self.callback_input(&value.ty).map(|ty| format!(": {ty}"))
         } else {
             None
-        }.unwrap_or_default();
+        }
+        .unwrap_or_default();
         pretty::concat([
             pretty::str(format!("const {name}{annotation} = ")),
             self.emit_expr(value),

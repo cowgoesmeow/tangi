@@ -120,6 +120,22 @@ function identity<T>(x: T): T { return x; }
 function pair<A, B>(a: A, b: B): readonly [A, B] { return [a, b] as const; }
 ```
 
+Omitted parameter types can also infer generics. Their input/output relationship
+is preserved in strict TypeScript and generated declarations:
+
+```floe
+export fn identity(value) { value }
+
+type Reply<T> = Ready(T) | Missing
+export fn wrap(value) { Ready(value) }
+```
+
+Calling either function with a string preserves the string payload; a number
+preserves the number payload. Add explicit parameter annotations when inference
+cannot determine a supported signature, such as a receiver used only through
+field or bracket access, or a destructuring pattern without an inferable default. Comparisons
+need concrete operand evidence; annotate inputs when both are unconstrained.
+
 ### Default Parameters
 
 ```floe
@@ -210,7 +226,7 @@ async fn findUser(id: string): Result<Option<User>, Error> {
 }
 ```
 
-Both forms compile to the same `async function` in TypeScript. Callers still use `|> await` to unwrap. See the [Promise reference](/docs/reference/stdlib/promise/#async-fn-sugar) for details.
+When the body supplies the awaited payload, both forms compile to an `async function` in TypeScript, even without an `await`. Async returns adopt returned promises recursively rather than nesting them. A non-`async` function that directly returns an existing `Promise<T>` instead forwards that promise unchanged. Callers still use `|> await` to unwrap. See the [Promise reference](/docs/reference/stdlib/promise/#async-fn-sugar) for details.
 
 ## Callback Flattening with `use`
 
