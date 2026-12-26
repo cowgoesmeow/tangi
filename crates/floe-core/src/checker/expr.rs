@@ -177,7 +177,8 @@ impl Checker {
             ExprKind::Binary { left, op, right } => self.check_binary(left, *op, right, expr.span),
             ExprKind::Unary { op, operand } => self.check_unary(*op, operand, expr.span),
             ExprKind::Pipe { left, right } => {
-                let left_ty = self.check_expr_with_expected(left, None);
+                let expected = self.pipe_input_context(right);
+                let left_ty = self.check_expr_with_expected(left, expected);
                 // Special case: `chain_call() |> await` — look up the awaited chain probe
                 // which captures `Awaited<ReturnType<typeof chain>>`. This handles drizzle-style
                 // thenable builders where the chain result isn't a Promise but resolves via await.
@@ -3472,6 +3473,55 @@ impl Checker {
             .resolution_mut()
             .constructors
             .insert(expr.id, constructor);
+    }
+
+    fn pipe_input_context(&mut self, right: &Expr) -> Option<Type> {
+        let (callee, args) = match &right.kind {
+            ExprKind::Call { callee, args, .. } => (callee.as_ref(), args.as_slice()),
+            _ => (right, &[][..]),
+        };
+        let signature = match &callee.kind {
+            ExprKind::Identifier(name) => self.env.lookup(name).cloned(),
+            ExprKind::Member { object, field } => {
+                if let ExprKind::Identifier(module) = &object.kind {
+                    self.stdlib.lookup(module, field).map(|signature| Type::Function {
+                        params: signature.params.clone(),
+                        required_params: signature.params.len(),
+                        return_type: Arc::new(signature.return_type.clone()),
+                    })
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }?;
+        let signature = self.resolve_type_to_concrete(&signature);
+        let Type::Function { params, return_type, .. } = signature else {
+            return None;
+        };
+        let (params, result) =
+            hydrator::instantiate_signature(&params, &return_type, &mut self.next_var);
+        // Only the callee's shared variables may carry result context back to
+        // its input. A stage returning another type must not constrain its source.
+        if let Some(expected) = &self.ctx.expected_type {
+            let _ = unify::unify(&result, expected);
+        }
+        let expected = if args.iter().any(is_hole) {
+            args.iter().enumerate().filter(|(_, arg)| is_hole(arg)).filter_map(|(index, arg)| {
+                let slot = match arg {
+                    Arg::Positional(_) => Some(index),
+                    Arg::Named { label, .. } => match &callee.kind {
+                        ExprKind::Identifier(name) => self.fn_param_names.get(name)
+                            .and_then(|names| names.iter().position(|name| name == label)),
+                        _ => Some(index),
+                    },
+                }?;
+                params.get(slot)
+            }).find(|ty| !ty.is_undetermined())
+        } else {
+            params.first()
+        }?;
+        Some(expected.deep_resolved())
     }
 
     #[allow(clippy::too_many_lines)]

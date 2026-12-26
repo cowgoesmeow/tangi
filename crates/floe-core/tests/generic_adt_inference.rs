@@ -474,3 +474,72 @@ if (checked.__tag !== 'Ready' || checked.value !== 'tuple' || after !== 4) throw
     let run = std::process::Command::new("bun").arg(root.path().join("driver.ts")).output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
 }
+
+#[test]
+fn piped_constructors_use_the_destination_parameter_context() {
+    let root = tempfile::tempdir().unwrap();
+    let source = r#"
+export type Reply<T> = Ready(T) | Missing
+fn accept(value: Result<number, string>, note: string): Result<number, string> { value }
+fn last(note: string, value: Result<number, string>): Result<number, string> { value }
+fn twice(first: Result<number, string>, second: Result<number, string>): Result<number, string> { first }
+fn untypedFirst(first: unknown, second: Result<number, string>): string { "unknown" }
+fn render(value: Result<number, string>, note: string): string { note }
+fn convert(value: Reply<number>, note: string): Reply<string> { Ready(note) }
+fn optional(value: Option<Reply<number>>): Reply<string> { Ready("optional") }
+fn identity<T>(value: T): T { value }
+fn bare(value: Result<number, string>): Result<number, string> { value }
+export const result: Result<number, string> = Ok(1) |> accept("note")
+export const firstHole: Result<number, string> = Ok(2) |> accept(_, "note")
+export const lastHole: Result<number, string> = Ok(3) |> last("note", _)
+export const namedHole: Result<number, string> = Ok(4) |> last(value: _, note: "note")
+export const repeated: Result<number, string> = Ok(5) |> twice(_, _)
+export const generic: Result<number, string> = Ok(6) |> identity
+export const bareResult: Result<number, string> = Ok(7) |> bare
+export fn changedResult(): string { Ok(8) |> render("rendered") }
+export fn changedAdt(): Reply<string> { Ready(42) |> convert("converted") }
+export fn genericChain(): string { Ok(9) |> identity |> render("chain") }
+export fn repeatedUnknown(): string { Ok(10) |> untypedFirst(_, _) }
+export fn builtin(): boolean { Ok(11) |> Result.isOk }
+export fn optionalInput(): Reply<string> { Some(Missing) |> optional }
+"#;
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let output = compiler.compile_file(&root.path().join("pipe.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    std::fs::write(root.path().join("pipe.ts"), output.code).unwrap();
+    std::fs::write(root.path().join("driver.ts"), r#"
+import * as pipe from './pipe.ts';
+for (const [result, expected] of [
+    [pipe.result, 1], [pipe.firstHole, 2], [pipe.lastHole, 3], [pipe.namedHole, 4],
+    [pipe.repeated, 5], [pipe.generic, 6], [pipe.bareResult, 7],
+] as const) {
+    if (!result.ok || result.value !== expected) throw Error('piped Result payload');
+}
+if (pipe.changedResult() !== 'rendered' || pipe.genericChain() !== 'chain' || pipe.repeatedUnknown() !== 'unknown' || !pipe.builtin()) throw Error('stage result context');
+const converted: pipe.Reply<string> = pipe.changedAdt();
+if (converted.__tag !== 'Ready' || converted.value !== 'converted') throw Error('different ADT result');
+const optional = pipe.optionalInput();
+if (optional.__tag !== 'Ready' || optional.value !== 'optional') throw Error('nested constructor context');
+"#).unwrap();
+    check_strict_consumer(root.path());
+    let run = std::process::Command::new("bun").arg(root.path().join("driver.ts")).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+}
+
+#[test]
+fn piped_constructor_context_rejects_incompatible_slots() {
+    let root = tempfile::tempdir().unwrap();
+    for (name, body) in [
+        ("implicit", "fn stage(value: Result<number, string>, note: string): string { note }\nfn bad(): string { Ok(\"wrong\") |> stage(\"note\") }"),
+        ("placeholder", "fn stage(note: string, value: Result<number, string>): string { note }\nfn bad(): string { Ok(\"wrong\") |> stage(\"note\", _) }"),
+        ("named", "fn stage(note: string, value: Result<number, string>): string { note }\nfn bad(): string { Ok(\"wrong\") |> stage(value: _, note: \"note\") }"),
+        ("repeated", "fn stage(first: Result<number, string>, second: Result<number, boolean>): boolean { true }\nfn bad(): boolean { Ok(1) |> stage(_, _) }"),
+        ("adt", "fn stage(value: Reply<number>): Reply<string> { Ready(\"stage\") }\nfn bad(): Reply<string> { Ready(\"wrong\") |> stage }"),
+        ("optional", "fn stage(value: Option<Reply<number>>): string { \"stage\" }\nfn bad(): string { Some(Ready(\"wrong\")) |> stage }"),
+    ] {
+        let source = format!("type Reply<T> = Ready(T) | Missing\n{body}");
+        let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+        let output = compiler.compile_file(&root.path().join(format!("{name}.fl")), source);
+        assert!(output.has_errors(), "{name} accepted an incompatible piped input");
+    }
+}
