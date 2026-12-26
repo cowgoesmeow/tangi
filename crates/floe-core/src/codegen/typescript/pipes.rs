@@ -72,7 +72,7 @@ impl TypeScriptGenerator<'_> {
             Type::Array(inner) => Some(format!("Array<{}>", self.callback_input(inner)?)),
             Type::Tuple(items) => {
                 let parts = items.iter().map(|item| self.callback_input(item)).collect::<Option<Vec<_>>>()?;
-                Some(format!("readonly [{}]", parts.join(", ")))
+                Some(tuple_parameter(&parts))
             }
             _ => None,
         }
@@ -265,12 +265,26 @@ impl TypeScriptGenerator<'_> {
     }
 }
 
+fn tuple_parameter(parts: &[String]) -> String {
+    format!("readonly [{}]", parts.join(", "))
+}
+
 fn intrinsic_parameter(ty: &Type) -> String {
     match ty {
         Type::String => "string".into(),
         Type::Number => "number".into(),
         Type::Bool => "boolean".into(),
         Type::Array(inner) => format!("Array<{}>", intrinsic_parameter(inner)),
+        Type::Tuple(items) => tuple_parameter(&items.iter().map(intrinsic_parameter).collect::<Vec<_>>()),
+        Type::Record(fields) => {
+            let fields = fields.iter().map(|(name, ty)| {
+                format!("{}: {}", serde_json::Value::from(name.as_str()), intrinsic_parameter(ty))
+            }).collect::<Vec<_>>();
+            format!("{{ {} }}", fields.join("; "))
+        }
+        Type::Union { .. } if ty.is_option() => format!(
+            "({}) | null | undefined", intrinsic_parameter(ty.option_inner().expect("Option payload")),
+        ),
         Type::Function { params, return_type, required_params } => {
             let inputs = params.iter().enumerate().map(|(index, param)| {
                 let optional = if index < *required_params { "" } else { "?" };
