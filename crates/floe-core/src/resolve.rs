@@ -1329,9 +1329,7 @@ fn resolve_from_source<'a>(
                 };
                 if !decl.exported
                     || !(decl.params.iter().any(|param| param.type_ann.is_none())
-                        || (decl.return_type.is_none()
-                            && (decl.async_fn
-                                || crate::checker::body_has_promise_await(&decl.body))))
+                        || decl.return_type.is_none())
                 {
                     return None;
                 }

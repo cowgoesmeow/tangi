@@ -94,8 +94,7 @@ impl Checker {
         else {
             return;
         };
-        let async_adoption = decl.return_type.is_none()
-            && (decl.async_fn || super::body_has_promise_await(&decl.body))
+        let async_adoption = (decl.async_fn || super::body_has_promise_await(&decl.body))
             && super::type_var::any_nested(
                 return_type,
                 &|ty| matches!(ty, Type::Applied { name, .. } if name == crate::type_layout::TYPE_AWAITED),
@@ -146,13 +145,7 @@ impl Checker {
                 );
             }
         }
-        if decl.return_type.is_none()
-            && (async_adoption
-                || decl
-                    .params
-                    .iter()
-                    .any(|p| p.type_ann.is_none() && p.name != "self"))
-        {
+        if async_adoption || decl.return_type.is_none() {
             let return_type = return_type.deep_resolved();
             let mut missing = false;
             let result = annotation(&return_type, decl.body.span, &mut |id| {
@@ -186,7 +179,11 @@ impl Checker {
     }
 }
 
-fn annotation(ty: &Type, span: Span, generic: &mut impl FnMut(u64) -> String) -> Option<TypeExpr> {
+pub(super) fn annotation(
+    ty: &Type,
+    span: Span,
+    generic: &mut impl FnMut(u64) -> String,
+) -> Option<TypeExpr> {
     let mut named = |name: &str, args: &[&Type]| -> Option<TypeExprKind> {
         Some(TypeExprKind::Named {
             name: name.into(),

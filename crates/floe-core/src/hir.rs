@@ -83,6 +83,7 @@ pub struct Resolution {
     /// Promise-annotated functions whose body is a payload rather than an existing promise.
     pub(crate) implicit_async: std::collections::HashSet<ExprId>,
     pub(crate) inferred_async_overloads: std::collections::HashSet<ExprId>,
+    pub(crate) completed_type_args: HashMap<ExprId, Vec<Type>>,
     pub(crate) callback_hints: std::collections::HashSet<ExprId>,
     pub(crate) validators: HashMap<ExprId, Type>,
     pub foreign_types: HashMap<ExprId, crate::interop::TsType>,

@@ -595,6 +595,13 @@ impl Checker {
                 self.active_type_params.insert(tp.name.clone(), g);
             }
         }
+        self.imported_fn_type_params.insert(
+            decl.name.clone(),
+            decl.type_params
+                .iter()
+                .filter_map(|param| self.active_type_params.get(&param.name).cloned())
+                .collect(),
+        );
 
         // Register generic type parameters so they're recognized during type resolution
         for tp in &decl.type_params {
@@ -873,7 +880,11 @@ impl Checker {
         if decl.return_type.is_some() && !body_is_error {
             let signature = super::hydrator::generalise(&Type::Function {
                 params: param_types.clone(),
-                return_type: Arc::new(return_type.clone()),
+                return_type: Arc::new(if decl.async_fn {
+                    return_type.async_return_type()
+                } else {
+                    return_type.clone()
+                }),
                 required_params,
             });
             self.record_inferred_signature(decl, &signature);
