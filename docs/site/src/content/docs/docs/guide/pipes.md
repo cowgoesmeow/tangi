@@ -74,6 +74,15 @@ is a callback that reads each **item**. Nested pipes and closures have their own
 placeholder scope; an outer pipe does not capture their placeholders. Bare `_`
 outside a pipe continues to create partial applications.
 
+A callback captured by a partial application gets its parameter type from the
+function signature, even with named arguments. Only the holes become parameters:
+
+```floe
+fn adjust(value: number, transform: (number) -> number): number { transform(value) }
+const next = adjust(_, (n) => n + 1)
+const values = [1, 2] |> Array.map(next)
+```
+
 ## Dot Shorthand
 
 For simple field access or comparisons, use `.field`:
