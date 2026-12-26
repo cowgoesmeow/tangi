@@ -81,7 +81,8 @@ If the user submits `name: ""`, `email: "bad"`, `age: -1`, all three validators 
 
 Inside `collect {}`:
 - Each `?` that hits `Err` **records** the error and continues (instead of returning early)
-- Variables from failed `?` get a zero value so subsequent lines can still run
+- Use `?` on a `Result`. For an `Option`, first choose the error to report for `None`.
+- A failed assignment leaves the previous value unchanged. Keep checks independent: a failed binding has no usable value.
 - If any failed, the block returns `Err(Array<E>)` with all collected errors
 - If all succeeded, returns `Ok(last_expression)`
 

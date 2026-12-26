@@ -4420,6 +4420,8 @@ fn f(): Result<number, Array<string>> {
 
 #[test]
 fn collect_question_on_non_result_still_errors() {
+    let option = check("fn gather(a: Option<number>) { let n = 0 collect { n = a? n } }");
+    assert!(has_error(&option, ErrorCode::InvalidTryOperator), "{option:?}");
     let diags = check(
         r#"
 fn f(): Result<number, Array<string>> {

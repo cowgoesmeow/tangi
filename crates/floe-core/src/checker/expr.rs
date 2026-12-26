@@ -659,7 +659,18 @@ impl Checker {
             return ok;
         }
         match ty {
-            _ if ty.is_option() => ty.unwrap_option(),
+            _ if ty.is_option() => {
+                if self.ctx.inside_collect {
+                    self.emit_error_with_help(
+                        "`collect` requires a `Result` for `?`",
+                        span,
+                        ErrorCode::InvalidTryOperator,
+                        "an absent option has no error to collect",
+                        "match the option and convert None to an explicit Err before collecting",
+                    );
+                }
+                ty.unwrap_option()
+            }
             _ => {
                 self.emit_error(
                     format!("`?` can only be used on `Result` or `Option`, found `{ty}`"),
