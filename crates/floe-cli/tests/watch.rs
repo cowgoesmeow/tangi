@@ -103,6 +103,52 @@ impl Drop for Watch {
 }
 
 #[test]
+fn commonjs_static_requests_and_declaration_only_edges_invalidate_watch() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    fs::write(root.join("src/main.fl"), "import trusted { compute } from \"./loader.cjs\"\nexport fn answer(): number { compute(21) }\n").unwrap();
+    fs::write(root.join("src/loader.cjs"), "exports.compute = n => n + module.require('./member.cjs').value + require(`./template.cjs`).value;\n").unwrap();
+    fs::write(root.join("src/loader.d.cts"), "import type { Input } from './options.cjs';\nexport declare function compute(n: Input): number;\n").unwrap();
+    let options = root.join("src/options.d.cts");
+    fs::write(&options, "export type Input = number;\n").unwrap();
+    fs::write(root.join("src/member.cjs"), "exports.value = 1;\n").unwrap();
+    fs::write(root.join("src/template.cjs"), "exports.value = 2;\n").unwrap();
+    let watch = Watch::with_args(root, &["watch", "src", "--emit", "js", "--out-dir", "dist"]);
+    assert!(root.join("dist/options.d.cts").is_file());
+    assert!(!root.join("dist/options.cjs").exists());
+    for (file, value, expected) in [("member.cjs", 10, "33"), ("template.cjs", 20, "51")] {
+        fs::write(
+            root.join("src").join(file),
+            format!("exports.value = {value};\n"),
+        )
+        .unwrap();
+        watch.rebuilt();
+        let run = Command::new("node")
+            .current_dir(root)
+            .args([
+                "--input-type=module",
+                "-e",
+                "import { answer } from './dist/main.js'; console.log(answer());",
+            ])
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), expected);
+    }
+    fs::write(&options, "export type Input = string;\n").unwrap();
+    watch.until("watch build failed");
+    fs::write(&options, "export type Input = number;\n").unwrap();
+    watch.rebuilt();
+    assert_eq!(
+        fs::read_to_string(root.join("dist/options.d.cts")).unwrap(),
+        "export type Input = number;\n"
+    );
+}
+
+#[test]
 fn commonjs_nested_runtime_and_companion_edits_invalidate_watch() {
     use std::fs;
     let dir = tempfile::tempdir().unwrap();

@@ -333,8 +333,17 @@ need neither Floe nor a TypeScript loader. Use a directory build to publish a pa
 Relative CommonJS imports such as `import trusted { compute } from "../native/index.cjs"`
 keep their `.cjs` runtime path. Deployment copies the loader and its paired
 `index.d.cts` declaration unchanged, along with explicitly referenced relative
-`.cjs` modules and their declarations. These files must remain inside the project
-and `--root-dir`. If `native/` is a sibling of `src/`, use
+`.cjs` modules and their declarations. Static requests include `require` and
+`module.require`, with quoted strings or substitution-free template literals.
+Declaration imports such as `import type { Options } from "./options.cjs"` in a
+`.d.cts` companion copy `options.d.cts` when present without requiring
+`options.cjs`; nested declaration dependencies are included too.
+
+These files must remain inside the project and `--root-dir`. Preserved relative
+requests cannot traverse outside that root and then re-enter it: for example,
+`../src/dep.cjs` from a root-level loader does not relocate safely when the root
+is `src/`. Use `./dep.cjs` instead, or choose a root containing the entire request.
+If `native/` is a sibling of `src/`, use
 `floe build src/ --root-dir . --emit js --out-dir dist`; the output keeps both
 `dist/src/` and `dist/native/`. Watch observes the loader, nested modules and typed
 companions. Missing relative `.cjs` fallbacks executed inside a caught `try` remain

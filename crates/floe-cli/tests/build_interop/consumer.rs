@@ -19,6 +19,169 @@ fn build_js(root: &Path) -> Output {
 }
 
 #[test]
+fn commonjs_requests_cannot_escape_and_reenter_the_output_root() {
+    for request in ["../src/dep.cjs", "./nested/../../src/dep.cjs"] {
+        let loader = format!("exports.compute = () => require('{request}').value;\n");
+        let dir = fixture(&[
+            ("package.json", r#"{"type":"module"}"#),
+            (
+                "src/main.fl",
+                "import trusted { compute } from \"./loader.cjs\"\nexport fn answer(): number { compute() }\n",
+            ),
+            ("src/loader.cjs", &loader),
+            (
+                "src/loader.d.cts",
+                "export declare function compute(): number;\n",
+            ),
+            ("src/dep.cjs", "exports.value = 42;\n"),
+            (
+                "src/nested/marker.txt",
+                "ensure the traversal directory exists",
+            ),
+        ]);
+        let result = build_js(dir.path());
+        assert!(!result.status.success(), "{request}: {result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("escapes --root-dir"),
+            "{request}: {result:?}"
+        );
+        assert!(!dir.path().join("dist/main.js").exists());
+        success(
+            Command::new(env!("CARGO_BIN_EXE_floe"))
+                .current_dir(dir.path())
+                .args([
+                    "build",
+                    "src",
+                    "--root-dir",
+                    ".",
+                    "--emit",
+                    "js",
+                    "--out-dir",
+                    "dist",
+                ])
+                .output()
+                .unwrap(),
+        );
+        fs::remove_dir_all(dir.path().join("src")).unwrap();
+        for runtime in ["node", "bun"] {
+            let run = Command::new(runtime)
+                .current_dir(dir.path())
+                .args([
+                    "--input-type=module",
+                    "-e",
+                    "import { answer } from './dist/src/main.js'; console.log(answer());",
+                ])
+                .output()
+                .unwrap();
+            assert!(run.status.success(), "{runtime}: {run:?}");
+            assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "42");
+        }
+    }
+}
+
+#[test]
+fn commonjs_static_member_and_template_requests_deploy_source_free() {
+    let dir = fixture(&[
+        ("package.json", r#"{"type":"module"}"#),
+        (
+            "src/main.fl",
+            "import trusted { compute } from \"./nested/loader.cjs\"\nexport fn answer(): number { compute() }\n",
+        ),
+        (
+            "src/nested/loader.cjs",
+            "const a = require(`../template.cjs`).value;\nconst b = module.require('../member.cjs').value;\nconst c = module.require(`../combined.cjs`).value;\nconst d = module['require']('../computed.cjs').value;\nexports.compute = () => a + b + c + d;\n",
+        ),
+        (
+            "src/nested/loader.d.cts",
+            "export declare function compute(): number;\n",
+        ),
+        ("src/template.cjs", "exports.value = 10;\n"),
+        ("src/member.cjs", "exports.value = 20;\n"),
+        ("src/combined.cjs", "exports.value = 30;\n"),
+        ("src/computed.cjs", "exports.value = 40;\n"),
+    ]);
+    let root = dir.path();
+    success(build_js(root));
+    fs::remove_dir_all(root.join("src")).unwrap();
+    for runtime in ["node", "bun"] {
+        let run = Command::new(runtime)
+            .current_dir(root)
+            .args([
+                "--input-type=module",
+                "-e",
+                "import { answer } from './dist/main.js'; console.log(answer());",
+            ])
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{runtime}: {run:?}");
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "100");
+    }
+}
+
+#[test]
+fn commonjs_companion_type_edges_need_only_declaration_files() {
+    let dir = fixture(&[
+        ("package.json", r#"{"type":"module"}"#),
+        (
+            "src/main.fl",
+            "import trusted { compute } from \"./loader.cjs\"\nexport fn answer(): number { compute({ value: 42 }) }\n",
+        ),
+        (
+            "src/loader.cjs",
+            "exports.compute = options => options.value;\n",
+        ),
+        (
+            "src/loader.d.cts",
+            "import type { Options } from './options.cjs';\nexport type { Options } from './options.cjs';\nexport declare function compute(options: Options): number;\n",
+        ),
+        (
+            "src/options.d.cts",
+            "import type { Value } from './nested/value.cjs';\nexport interface Options { value: Value }\n",
+        ),
+        ("src/nested/value.d.cts", "export type Value = number;\n"),
+    ]);
+    let root = dir.path();
+    success(build_js(root));
+    for path in ["loader.d.cts", "options.d.cts", "nested/value.d.cts"] {
+        assert_eq!(
+            fs::read(root.join("src").join(path)).unwrap(),
+            fs::read(root.join("dist").join(path)).unwrap()
+        );
+    }
+    assert!(!root.join("dist/options.cjs").exists());
+    assert!(!root.join("dist/nested/value.cjs").exists());
+    fs::remove_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("consumer.mts"), "import { compute, type Options } from './dist/loader.cjs';\nconst options: Options = { value: 42 };\ncompute(options);\n").unwrap();
+    success(
+        Command::new("node")
+            .current_dir(root)
+            .arg(modules().join("typescript/bin/tsc"))
+            .args([
+                "--strict",
+                "--noEmit",
+                "--module",
+                "nodenext",
+                "consumer.mts",
+            ])
+            .output()
+            .unwrap(),
+    );
+    for runtime in ["node", "bun"] {
+        let run = Command::new(runtime)
+            .current_dir(root)
+            .args([
+                "--input-type=module",
+                "-e",
+                "import { answer } from './dist/main.js'; console.log(answer());",
+            ])
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{runtime}: {run:?}");
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "42");
+    }
+}
+
+#[test]
 fn commonjs_deferred_requires_are_not_protected_by_the_exporting_try() {
     for loader in [
         "try { exports.load = () => require('./missing.cjs'); } catch {}",
@@ -257,7 +420,7 @@ fn commonjs_deployment_rejects_loaders_outside_root_and_output_collisions() {
         .unwrap();
     assert!(!outside.status.success(), "{outside:?}");
     assert!(
-        String::from_utf8_lossy(&outside.stderr).contains("outside --root-dir"),
+        String::from_utf8_lossy(&outside.stderr).contains("--root-dir"),
         "{outside:?}"
     );
     fs::create_dir_all(root.join("dist/native")).unwrap();
