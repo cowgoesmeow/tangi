@@ -436,6 +436,8 @@ pub(crate) struct TypeScriptGenerator<'a> {
     pub(super) projection_bindings: Vec<String>,
     pub(super) projection_aliases: HashMap<String, String>,
     pub(super) next_projection_binding: usize,
+    /// Preserve tuple shape when emitting unannotated control-flow temporaries.
+    pub(super) contextualize_tuples: bool,
 }
 
 impl<'a> TypeScriptGenerator<'a> {
@@ -454,6 +456,7 @@ impl<'a> TypeScriptGenerator<'a> {
             projection_bindings: Vec::new(),
             projection_aliases: HashMap::new(),
             next_projection_binding: 0,
+            contextualize_tuples: false,
         }
     }
 

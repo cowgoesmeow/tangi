@@ -1249,10 +1249,34 @@ export async fn collectedMany(work: (number) -> Promise<number>): Result<number,
         match true { true -> work(b) |> await, false -> 0 }
     }
 }
+export fn reassignTuple(): number {
+    let pair = (1, 2)
+    pair = (3, 4)
+    const (first, second) = pair
+    first + second
+}
+export async fn reassignAsyncTuple(work: (number) -> Promise<number>): number {
+    let tuple = (1, "one", false)
+    tuple = (2, "two", true)
+    const (n, label, enabled) = tuple
+    const result = match enabled {
+        true -> work(n) |> await,
+        false -> 0,
+    }
+    result + (label |> String.length)
+}
+export async fn failedBeforeTail(input: Result<number, string>, work: (number) -> Promise<number>): Result<number, Array<string>> {
+    collect {
+        const n = input?
+        match n {
+            _ -> work(n) |> await,
+        }
+    }
+}
 "#)]);
     compile(dir.path(), "main.fl");
     let result = run_checked(dir.path(), r#"
-import { choose, fallible, subject, guarded, retain, tuple, collected, collectedTail, collectedMany } from './main';
+import { choose, fallible, subject, guarded, retain, tuple, collected, collectedTail, collectedMany, reassignTuple, reassignAsyncTuple, failedBeforeTail } from './main';
 async function check() {
     const events: string[] = [];
     const mark = (s: string) => { events.push(s); };
@@ -1330,6 +1354,21 @@ async function check() {
     try { await collected(1, () => Promise.reject(error), mark); throw Error('resolved'); }
     catch (caught) { if (caught !== error) throw caught; }
     if (events.length) throw Error('collect continued after rejection');
+    if (reassignTuple() !== 7 || await reassignAsyncTuple(async n => n + 1) !== 6)
+        throw Error('tuple reassignment narrowed to initializer literals');
+    let tailCalls = 0;
+    const suppressedTail = await failedBeforeTail({ ok: false, error: 'earlier' }, n => {
+        tailCalls++;
+        return Promise.reject(error);
+    });
+    if (suppressedTail.ok || suppressedTail.error.join() !== 'earlier' || tailCalls)
+        throw Error('failed collect evaluated async tail');
+    const successfulTail = await failedBeforeTail({ ok: true, value: 5 }, async n => {
+        tailCalls++;
+        return n + 1;
+    });
+    if (!successfulTail.ok || successfulTail.value !== 6 || tailCalls !== 1)
+        throw Error('successful collect skipped async tail');
     console.log('ok');
 }
 check().catch(error => { throw error; });

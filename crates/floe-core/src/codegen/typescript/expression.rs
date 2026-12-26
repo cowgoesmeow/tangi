@@ -198,11 +198,9 @@ impl<'a> TypeScriptGenerator<'a> {
             }
 
             ExprKind::Array(elements) | ExprKind::Tuple(elements) => {
-                let mut docs = vec![pretty::str(if matches!(expr.kind, ExprKind::Tuple(_)) {
-                    "(["
-                } else {
-                    "["
-                })];
+                let tuple_context =
+                    self.contextualize_tuples && matches!(expr.kind, ExprKind::Tuple(_));
+                let mut docs = vec![pretty::str(if tuple_context { "([" } else { "[" })];
                 for (i, elem) in elements.iter().enumerate() {
                     if i > 0 {
                         docs.push(pretty::str(", "));
@@ -210,10 +208,17 @@ impl<'a> TypeScriptGenerator<'a> {
                     docs.push(self.emit_expr(elem));
                 }
                 docs.push(pretty::str("]"));
-                // Tuples are immutable fixed-length values, even when control
-                // flow lowers them through an unannotated temporary.
-                if matches!(expr.kind, ExprKind::Tuple(_)) {
-                    docs.push(pretty::str(" as const)"));
+                // A tuple-shaped context preserves arity without narrowing
+                // mutable bindings to the literal values of their initializer.
+                if tuple_context {
+                    docs.push(pretty::str(" satisfies readonly ["));
+                    for index in 0..elements.len() {
+                        if index > 0 {
+                            docs.push(pretty::str(", "));
+                        }
+                        docs.push(pretty::str("unknown"));
+                    }
+                    docs.push(pretty::str("])"));
                 }
                 pretty::concat(docs)
             }
@@ -811,7 +816,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 }
             };
             let tail = matches!(item.kind, ItemKind::Expr(_)) && i + 1 == items.len();
-            if tail && crate::lowering::returns::has_unwrap(expr) {
+            if tail && crate::lowering::returns::needs_plan(expr) {
                 inner.push(pretty::str(
                     "if ($errors.length) return { ok: false as const, error: $errors };",
                 ));
