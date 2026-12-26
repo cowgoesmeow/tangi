@@ -4,6 +4,8 @@
 
 Prioritize readable application code, predictable inference, TypeScript adoption and fast feedback. There is no 1.0 deadline. A missed stretch target guides the next round; it does not justify weakening compatibility or performance gates.
 
+All fifteen tasks are integrated. The [qualification record](COMPATIBILITY.md#026-candidate) distinguishes local release checks from steps that require public assets. See [measurements](BASELINE.md#026-qualification) for the comparison with 0.25.
+
 ## Release sequence
 
 | Release | Focus | Evidence to collect |
@@ -52,7 +54,7 @@ Starting with 0.26, publish a versioned, platform-independent [VS Code extension
 | Editor burst peak RSS | 59.65 MiB | < 50 MiB |
 | Dependency churn peak RSS | 104.06 MiB | < 90 MiB |
 
-Each release uses a fresh previous-version control on the same host. Record ranges, regressions and failed attempts alongside gains in [measurements](BASELINE.md). Keep all nine mandatory budgets. The [0.25 comparison](BASELINE.md#025-qualification) missed all five stretch targets. Retain them, with repeat large builds and collection overhead as priorities.
+Each release uses a fresh previous-version control on the same host. Record ranges, regressions and failed attempts alongside gains in [measurements](BASELINE.md). Keep all nine mandatory budgets. The [0.26 comparison](BASELINE.md#026-qualification) met the repeat-build target at 25.44 ms. Keep the four remaining targets and watch both editor memory workloads.
 
 ## Recurring checks
 

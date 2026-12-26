@@ -40,6 +40,18 @@ Keep the previous binary pin, package lock, API snapshot and deployable output t
 
 ## Release evidence
 
+### 0.26 candidate
+
+Qualified compiler `cee4b46bd89e` (`0.26.0-privfloe.1`) against published `0.25.0-privfloe.1` on Linux x64 with Rust 1.100.1, Bun 1.4.5, Node 22.23.5 and mise 2026.12.10. Started the rehearsal with empty dependency and target caches and rebuilt the final archives after the reviewed lint and watch changes. See [measurements](BASELINE.md#026-qualification).
+
+- **Language and editor.** `bun run verify` passed, including 135 interop and 306 CLI tests. The LSP pytest suite passed 565 tests. Workspace library and binary Clippy, strict declaration tests, `verify:packages` (TS 5.9, 6 and 7), `verify:tools`, `verify:backends` and `verify:migration` passed. For partial generic calls, annotate the result or supply all type arguments when the remaining types cannot be inferred. Strict TS callers cannot assume partial type argument inference.
+- **Applications.** `verify:adoption` and browser refresh checks passed for React and TanStack. The website passed `bun run examples` (17 guide and three homepage examples), `check` and `build` (17 pages). In Wavelength, each of baseline, candidate and rollback passed 37 core and 28 backend tests, both typechecks, scoped lint, and Node and Bun consumers. Rollback reproduced the original generated hashes. No production services were exercised.
+- **Distribution.** `dist:matrix`, `verify:release-assets` and `verify:compatibility` passed for Linux x64 natively and Linux arm64 and Windows x64 under Kiri with QEMU and Wine respectively. Each CLI passed install, upgrade and rollback; the offline deployment ran without compiler or dependencies. Wine also passed concurrent publication, invalid input and repair. For Windows maps, the final JS directive points to the external map: same-drive sources used `../src/step.fl`, cross-drive sources used `floe:///src/step.fl` with embedded content. Reading the first, intermediate inline directive instead gives a stale path. Use Node with `--enable-source-maps` or the [Bun remapping instructions](../docs/site/src/content/docs/docs/reference/cli.md). Guest tests do not establish native OS behavior.
+- **VSIX.** An isolated mise install of the checksummed local archive matched the extracted CLI byte for byte. `verify:vsix` passed with VS Code 1.110.0, including diagnostics, completion, formatting and restart. Version 0.26.1 was tested in a clean profile and over a simulated 0.25.1 package; 0.25 never shipped a fork VSIX. Remove the extension to return to the previous setup.
+- **Recovery.** `FLOE_RECOVERY_ROUNDS=300 FLOE=/path/to/floe bun scripts/recovery-session.ts` passed. Under concurrent qualification load, 600 LSP updates took 0.25/1.35 ms median/p95; 300 watch failure, repair and clean comparison cycles took 196.66/250.65 ms. Peak RSS by successive 100-round windows was 15.10/15.16/15.17 MiB for LSP and 117.12/122.77/121.32 MiB for watch. A Linux SIGKILL during publication left a recoverable journal; the next build protected a handwritten change and recovered after the conflict was resolved.
+
+Public downloads, the GitHub-backed mise pin, live instructions and post-publication installation still require release approval and publication.
+
 ### 0.26 early consumer rehearsal
 
 The authorized `wavelength-floe` workspace migrated password-recovery validation

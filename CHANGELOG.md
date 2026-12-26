@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.26.0-privfloe.1`
+
+- Unannotated functions keep the relationship between arguments and results in strict TypeScript and across Floe modules. If a member access needs more information, the diagnostic points to the access and asks for an annotation.
+- Calls through grouped functions respect named arguments and repeated pipe placeholders. Generic tagged unions retain their payload types across TypeScript calls, including qualified variants with a shared name.
+- Editor diagnostics identify the argument behind a conflicting type. Missing-match fixes retain nested generic payloads.
+- Eligible functions returning `Array.filterMap` use a direct loop. Adjacent stages stay separate so callback order and exception behavior are unchanged. Repeated builds skip unnecessary cache reads.
+- Generated maps retain original source paths and symbol names. Use `node --enable-source-maps` for Floe stack locations; the [CLI guide](docs/site/src/content/docs/docs/reference/cli.md) covers external remapping for Bun.
+- Install the checksummed `floe-vscode-0.26.0-privfloe.1.vsix` alongside the mise CLI. The extension version is `0.26.1`. See [compatibility and rollback](floe-roadmap/COMPATIBILITY.md) before upgrading.
+
 ### Private fork release `0.25.0-privfloe.1`
 
 - Standalone and library projects can import `src/ice.fl` as `#floe/ice` from JavaScript and TypeScript. `floe build` and `floe watch` share `dist/`. Run `floe add imports` to enable this in an existing ESM package.
