@@ -4,7 +4,7 @@
 
 ## 0.27 — TypeScript boundaries and generated code
 
-- [ ] 182. Build relative CommonJS dependencies without TS6504. [#415](https://github.com/cowgoesmeow/privfloe/issues/415)
-- [ ] 183. Preserve imported TypeScript map key and value types. [#416](https://github.com/cowgoesmeow/privfloe/issues/416)
-- [ ] 184. Eliminate redundant generated wrappers without reordering effects. [#417](https://github.com/cowgoesmeow/privfloe/issues/417)
-- [ ] 185. Offer explicit null-only TypeScript boundaries for optional values. [#418](https://github.com/cowgoesmeow/privfloe/issues/418)
+- [x] 182. Build relative CommonJS dependencies without TS6504. [#415](https://github.com/cowgoesmeow/privfloe/issues/415) · [PR #421](https://github.com/cowgoesmeow/privfloe/pull/421)
+- [x] 183. Preserve imported TypeScript map key and value types. [#416](https://github.com/cowgoesmeow/privfloe/issues/416) · [PR #422](https://github.com/cowgoesmeow/privfloe/pull/422)
+- [x] 184. Eliminate redundant generated wrappers without reordering effects. [#417](https://github.com/cowgoesmeow/privfloe/issues/417) · [PR #423](https://github.com/cowgoesmeow/privfloe/pull/423)
+- [x] 185. Offer explicit null-only TypeScript boundaries for optional values. [#418](https://github.com/cowgoesmeow/privfloe/issues/418) · [PR #420](https://github.com/cowgoesmeow/privfloe/pull/420)

@@ -27,6 +27,42 @@ Install a dependency in the consuming package so Floe can read its TypeScript de
 
 An explicit `import trusted { useState } from "react"` calls the hook directly. Exceptions then escape. Reserve this for APIs where the caller accepts that contract. A local TypeScript adapter can catch an exception and return a typed error instead.
 
+## Read a TypeScript Map
+
+Keep the lookup table in TypeScript. For example, `src/states.ts` can export a standard `Map`:
+
+```ts
+export const states = new Map<string, string>([["WA", "Washington"]]);
+```
+
+In `src/index.fl`, use the existing map without rebuilding it from entries:
+
+```floe
+import { states } from "./states"
+
+export fn stateName(code: string): Option<string> {
+    Map.get(states, code)
+}
+
+export fn label(code: string): string {
+    Option.unwrapOr(Map.get(states, code), "unknown")
+}
+```
+
+A missing key returns `None`. An empty label stays empty. The compiler can use `??` for the literal fallback in `label`. A fallback function call still runs eagerly; use `Option.unwrapOrElse` if it should run only on a miss.
+
+Use a TypeScript adapter for `ReadonlyMap`, objects with similar methods, or maps where `null` and `undefined` are distinct keys. `Record.get` indexes a plain object, not a `Map`.
+
+## Ship a relative CommonJS loader
+
+Suppose `src/index.fl` imports `../native/index.cjs`, with `native/index.d.cts` beside it. Include both directories in the deployment root:
+
+```sh
+floe build src/ --root-dir . --emit js --out-dir dist
+```
+
+The generated ESM in `dist/src/` loads the CommonJS file in `dist/native/`. Floe copies the loader, its declaration and its explicit relative `.cjs` dependencies. Your native build still supplies `.node` binaries and dynamically selected assets. Stage them where the loader expects them, or install the add-on as a separate package.
+
 ## Validate external data
 
 Floe uses the TypeScript signatures of Zod, ArkType and Valibot to infer the data returned by a successful parse. Keep throwing operations such as Zod’s `parse` untrusted. Use `?` inside a function returning `Result` to propagate a validation failure, or match the result to show a form error. A TypeScript annotation alone does not validate JSON.
