@@ -34,7 +34,7 @@ impl<'a> TypeScriptGenerator<'a> {
         pretty::str(out)
     }
 
-    pub(super) fn emit_match(&mut self, subject: &TypedExpr, arms: &[TypedMatchArm]) -> Document {
+    pub(super) fn emit_match(&mut self, subject: &TypedExpr, arms: &[TypedMatchArm], jsx_root: bool) -> Document {
         // Projection lowering creates one synthetic irrefutable binding. Keep
         // its value and all stage arguments in the enclosing await context:
         // an async IIFE would assimilate a promise returned by the stage.
@@ -44,7 +44,8 @@ impl<'a> TypeScriptGenerator<'a> {
             && let PatternKind::Binding(name) = &arm.pattern.kind
         {
             let subject = self.emit_expr(subject);
-            return self.emit_expression_capture(name, subject, |this| this.emit_expr(&arm.body));
+            let body = self.emit_expression_capture(name, subject, |this| this.emit_expr(&arm.body));
+            return Self::capture_at(body, jsx_root);
         }
         let plan = self.ctx.lowering.matches.plan(subject.id);
         let lowered_subject = plan.and_then(|plan| plan.subject.as_ref());
@@ -86,13 +87,14 @@ impl<'a> TypeScriptGenerator<'a> {
                 reference.span,
             );
             let body = self.emit_match_arms(&reference, arms, 0);
-            return pretty::concat([
+            let capture = pretty::concat([
                 pretty::str(format!("({name} = ")),
                 value,
                 pretty::str(", "),
                 body,
                 pretty::str(")"),
             ]);
+            return Self::capture_at(capture, jsx_root);
         }
         let body = self.emit_match_arms(reference, arms, 0);
         let name = self.emit_expr_string(reference);
@@ -106,6 +108,16 @@ impl<'a> TypeScriptGenerator<'a> {
         pretty::str(format!(
             "{prefix} const {name} = {value}; return {body}; }})()"
         ))
+    }
+
+    // TS18007 rejects a comma expression directly inside JSX, even in
+    // parentheses. Wrap only that sequence, never a containing expression.
+    fn capture_at(body: Document, jsx_root: bool) -> Document {
+        if jsx_root {
+            pretty::concat([body, pretty::str(" satisfies unknown")])
+        } else {
+            body
+        }
     }
 
     fn emit_expression_capture(
