@@ -56,7 +56,7 @@ Floe embeds TSRS for TypeScript interop and declaration emission. You do not nee
 
 ### VS Code
 
-Install the **Floe** extension from the [VS Code marketplace](https://marketplace.visualstudio.com/) or [Open VSX](https://open-vsx.org/extension/floeorg/floe) -- search for "Floe". This gives you syntax highlighting, LSP diagnostics, hover types, completions, and code snippets.
+Install [Floe (Private Fork) on Open VSX](https://open-vsx.org/extension/cowgoesmoo/floe), open a `.fl` file in a trusted folder and choose **Install compiler** if prompted. Editor-managed installations do not change your terminal's `PATH`. The original [GitHub VSIX](https://github.com/cowgoesmeow/floe-releases/releases) needs a separately installed CLI.
 
 ### Other Editors
 

@@ -11,5 +11,5 @@
     "ignoreDeprecations": "6.0",
     "skipLibCheck": true
   },
-  "exclude": ["node_modules", "out"]
+  "include": ["src/**/*.ts"]
 }

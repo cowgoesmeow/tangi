@@ -1,0 +1,57 @@
+---
+title: CLI reference
+---
+
+Run `floe help` to list commands and `floe help build` for flags. Examples assume an activated [mise installation](/start/).
+
+## Daily commands
+
+| Command                             | Purpose                                                     |
+| ----------------------------------- | ----------------------------------------------------------- |
+| `floe fmt --check src/`             | Check formatting without writing.                           |
+| `floe check src/`                   | Check types without emitting modules.                       |
+| `floe check --fix src/`             | Apply safe corrections, including unambiguous field typos.  |
+| `floe build src/`                   | Build using the package output settings.                    |
+| `floe build src/ --emit js -o dist` | Generate deployable ESM.                                    |
+| `floe watch src/`                   | Recompile on edits.                                         |
+| `floe test`                         | Run generated suites on configured hosts.                   |
+| `floe doctor`                       | Inspect settings, imports and integrations without writing. |
+| `floe lsp`                          | Start the language server.                                  |
+
+On repeat builds, Floe can skip checking and emitting unchanged, self-contained modules. Changes to a dependency's public types can force importers to rebuild.
+
+## Condition diagnostics
+
+In 0.17, an incompatible `if` or `else if` branch points to the result expression, rather than the whole block. Correct that branch or make the branch results share a type.
+
+Conditions must already be booleans. Preview safe corrections without writing:
+
+```sh
+floe check src/ --fix --dry-run
+```
+
+The new automatic edit unquotes `"true"` or `"false"` only when that literal is the entire `if` or `else if` condition. Run `floe check src/ --fix` to apply checked corrections. A file with remaining errors is left unchanged.
+
+A numeric condition instead gets guidance to compare explicitly, such as `count > 0`. A string variable is not automatically parsed or converted; decide whether you mean a particular value or a nonempty string. Option and Result conditions require an explicit presence or success check. The compiler does not guess these choices, and editor quick fixes use the same rules.
+
+## Project changes
+
+`floe init` scaffolds a project. `floe add` integrates tools into an existing one. Preview either with `--dry-run`. Use `floe migrate` for supported TypeScript modules: it writes a sibling `.fl` candidate. Keep the original until you've checked the candidate and switched its callers. Don't emit both siblings to the same JavaScript path.
+
+Run `floe migrate src --analyze` to check readiness without writing files. Supported optional data properties keep missing keys absent. Module initializers can call local functions when dependency order preserves constant evaluation. Review foreign and indirect initializer calls manually: catching an exception could change whether the module loads.
+
+In 0.16, a returning guard followed by a final fallback return can become one conditional. Preview it with `floe migrate input.ts --dry-run`. Keep strict absence checks on nullable generic inputs and multi-statement branches containing `await` in TypeScript when conversion could merge `null` with `undefined` or change when a promise settles.
+
+In 0.13, `floe migrate` accepts local type-only export lists such as `export type { Reading }`. Keep renamed or mixed exports in a TypeScript facade.
+
+Imported record defaults run in their defining module. If a browser build starts pulling in a server-only dependency, move the default into a shared module or pass the field explicitly. Rebuild both modules and test the browser bundle.
+
+When upgrading to 0.12, check object spreads and key enumeration. A required `Settable` field initialized with `Unchanged` now has its own key with value `undefined`. Defaulted fields still allow omission.
+
+## Public API checks
+
+With Node and TypeScript installed in the consuming project, run `floe api snapshot --output public-api.json` before migration. Afterwards run `floe api check public-api.json` to detect removed exports, newly required inputs or incompatible return types. This compares declarations, not runtime behavior. Run your application tests too.
+
+## Compiler service
+
+Ordinary commands work standalone. For repeated checks in a trusted environment, start `floe serve` and set `FLOE_SERVICE` in the client shell to reuse compiler state. See [runtime configuration](/reference/config/) for target selection.

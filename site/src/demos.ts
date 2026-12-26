@@ -1,0 +1,105 @@
+export const demos = [
+  {
+    label: "Data types",
+    name: "label",
+    file: "delivery",
+    source: `type Delivery = Queued | Sent(string) | Failed(string)
+
+fn describe(state: Delivery): string {
+    match state {
+        Queued -> "Waiting",
+        Sent(id) -> \`Tracking: \${id}\`,
+        Failed(reason) -> reason,
+    }
+}
+
+export fn label(id: string) { describe(Sent(id)) }`,
+    typescript: `type Delivery =
+  | { kind: "queued" }
+  | { kind: "sent"; id: string }
+  | { kind: "failed"; reason: string };
+
+function describe(state: Delivery): string {
+  switch (state.kind) {
+    case "queued": return "Waiting";
+    case "sent": return \`Tracking: \${state.id}\`;
+    case "failed": return state.reason;
+  }
+}
+
+export const label = (id: string) =>
+  describe({ kind: "sent", id });`,
+    note: "Only a sent delivery has a tracking ID. Add a fourth state and Floe names the missing case. Strict TypeScript also catches the incomplete switch here because the function promises a string.",
+    call: 'label("A42")',
+    result: "Tracking: A42",
+    link: "/language/data/",
+  },
+  {
+    label: "Missing values",
+    name: "station",
+    file: "station",
+    source: `export fn station(name: Option<string>): string {
+    match name {
+        Some(value) -> value,
+        None -> "offshore",
+    }
+}`,
+    typescript: `export function station(
+  name: string | null | undefined
+): string {
+  return name ?? "offshore";
+}`,
+    note: "For a simple fallback, TypeScript’s ?? is concise. Floe’s Option makes absence a case you can match on. Both keep an empty string instead of treating it as missing.",
+    call: "station(undefined)",
+    result: "offshore",
+    link: "/language/errors/",
+  },
+  {
+    label: "Result",
+    name: "report",
+    file: "readings",
+    source: `fn average(total: number, count: number): Result<number, string> {
+    if count == 0 { Err("No readings") } else { Ok(total / count) }
+}
+
+export fn report(total: number, count: number): string {
+    match average(total, count) {
+        Ok(value) -> \`Average: \${value}°C\`,
+        Err(reason) -> reason,
+    }
+}`,
+    typescript: `type Result<T, E> =
+  | { ok: true; value: T }
+  | { ok: false; error: E };
+
+function average(total: number, count: number): Result<number, string> {
+  return count === 0
+    ? { ok: false, error: "No readings" }
+    : { ok: true, value: total / count };
+}
+
+export function report(total: number, count: number): string {
+  const result = average(total, count);
+  return result.ok ? \`Average: \${result.value}°C\` : result.error;
+}`,
+    note: "Zero readings and an average of zero mean different things. Result keeps that distinction explicit. Floe provides Ok and Err; TypeScript uses a discriminated union.",
+    call: "report(0, 0)",
+    result: "No readings",
+    link: "/language/errors/#recover-from-an-error",
+  },
+  {
+    label: "Pipelines",
+    name: "aboveZero",
+    file: "ice",
+    source: `export fn aboveZero(xs: Array<number>): number {
+    xs |> Array.count((x) => x > 0)
+}`,
+    typescript: `export function aboveZero(xs: number[]): number {
+  return xs.filter(x => x > 0).length;
+}`,
+    note: "The pipe passes the readings to Array.count. It counts positive values in one pass without building a filtered array.",
+    call: "aboveZero([-3, 2, 0, 7])",
+    result: 2,
+    link: "/language/tour/",
+  },
+];

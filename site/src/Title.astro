@@ -1,0 +1,60 @@
+---
+import PageTitle from "@astrojs/starlight/components/PageTitle.astro";
+const section = Astro.locals.starlightRoute.entry.id.split("/")[0];
+---
+
+{section !== "404" && (
+  <p class="context">
+    Floe /{" "}
+    {["start", "why"].includes(section)
+      ? "Start here"
+      : section === "projects"
+        ? "Integration"
+        : section}
+  </p>
+)}
+<PageTitle />
+<style>
+  .context {
+    color: var(--ice);
+    font: 600 0.85rem var(--sl-font-mono);
+    text-transform: capitalize;
+
+    margin-block: 1rem 0.5rem;
+  }
+</style>
+<script>
+  // Without JavaScript, the two complete examples remain readable in order.
+  for (const source of document.querySelectorAll<HTMLElement>(
+    ".sl-markdown-content .expressive-code:has([data-language='floe'])",
+  )) {
+    const alternative = source.nextElementSibling;
+    if (
+      !(alternative instanceof HTMLElement) ||
+      !alternative.matches(".expressive-code:has([data-language='ts'])")
+    )
+      continue;
+    const controls = document.createElement("div");
+    controls.className = "compare-controls";
+    controls.setAttribute("role", "group");
+    controls.setAttribute("aria-label", "Example language");
+    const languages = ["Floe", "TypeScript"];
+    const panels = [source, alternative];
+    const buttons = languages.map((language, index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = language;
+      button.addEventListener("click", () => select(index));
+      controls.append(button);
+      return button;
+    });
+    function select(index: number) {
+      panels.forEach((panel, i) => {
+        panel.hidden = i !== index;
+        buttons[i].setAttribute("aria-pressed", String(i === index));
+      });
+    }
+    source.before(controls);
+    select(0);
+  }
+</script>

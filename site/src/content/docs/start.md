@@ -1,0 +1,119 @@
+---
+title: Get started
+---
+
+Count warm readings in Floe and call the result from TypeScript. You’ll add a module to a starter project and call it from Bun. Already using Floe? [Upgrade your project](#upgrade).
+
+## Install the compiler
+
+This experimental [independent fork](/why/) publishes binaries, not source. Pin the compiler because syntax and output can change before 1.0.
+
+Install [mise](https://mise.jdx.dev/getting-started.html) and [Bun](https://bun.sh/) first. The [release downloads](https://github.com/cowgoesmeow/floe-releases/releases/tag/v0.26.0-privfloe.1) support Linux x64 and ARM64 with glibc, and Windows x64.
+
+```sh
+mise exec github:cowgoesmeow/floe-releases@0.26.0-privfloe.1 -- floe init ice-log
+cd ice-log
+mise use github:cowgoesmeow/floe-releases@0.26.0-privfloe.1
+mise exec -- floe --version
+bun install
+```
+
+Expect `floe 0.26.0-privfloe.1`. Commit `mise.toml` so teammates can run `mise install`. With mise activated you can omit `mise exec --` throughout these guides. The [editor extension](/projects/editor/) can use this project pin or install its own verified compiler for editor features.
+
+## Package imports
+
+The starter uses JavaScript and declarations for Node and Bun. Import your own modules by name, without depending on where the compiler puts them.
+
+Standalone and library starters configure `#floe/*` automatically. For an existing ESM package with `"type": "module"`, run `floe add imports --dry-run` in that package, check `floe.outDir` in `package.json` (defaults to `dist/`), then run `floe add imports`. Both `floe watch` and `floe build` use those settings. React and TanStack projects use direct `.fl` imports instead.
+
+## Count warm readings
+
+Save this as `src/ice.fl`. The pipe passes the readings to `Array.count`, which counts matches without creating another array. A reading of zero doesn't count.
+
+```floe title="ice.fl"
+export fn aboveZero(xs: Array<number>): number {
+    xs |> Array.count((x) => x > 0)
+}
+```
+
+```ts title="ice.ts"
+export function aboveZero(xs: number[]): number {
+  return xs.filter((x) => x > 0).length;
+}
+```
+
+The TypeScript tab shows the same function written by hand. Save only `src/ice.fl` for this build.
+
+```sh
+mise exec -- floe fmt src/ice.fl
+mise exec -- floe check src
+bun run build
+```
+
+The formatter writes in place. Checking reports type errors without emitting files. The build makes `src/ice.fl` available as `#floe/ice`.
+
+## Call it from TypeScript
+
+Create `main.ts` at the project root:
+
+```ts title="main.ts"
+import { aboveZero } from "#floe/ice";
+
+console.log(aboveZero([-3, 2, 0, 7]));
+```
+
+Run `bun main.ts`. It prints `2`. Bun resolves the package import to JavaScript; your application doesn't load the compiler. Change `>` to `>=`, rebuild and the count becomes `3`. To rebuild on save, leave `floe watch src --emit js --out-dir dist` running in another terminal.
+
+Next: [build a readings CLI](/tutorials/readings/), take the [language tour](/language/tour/) or [build JavaScript for Node](/projects/modules/#deployable-esm).
+
+## Upgrade
+
+### Upgrade from 0.25
+
+Use the 0.26 pin above, run `mise install`, and refresh only Floe in an existing mise lockfile with `mise lock github:cowgoesmeow/floe-releases@0.26.0-privfloe.1`. Rebuild generated output and run your TypeScript consumer tests. Install the matching 0.26 VSIX and restart the language server. Keep the previous source, compiler pin, lockfile, package mappings and deployed artifact together: rollback to 0.25 restores that complete set, not just the executable. There is no 0.25 VSIX: disable or uninstall the 0.26 extension and restore your previous editor configuration, then restart the language server.
+
+The [migration cookbook](/tutorials/cookbook/) and [backend tutorial](/tutorials/backend/) compare complete implementations and exercise failures as well as successful calls.
+
+### Upgrade from 0.22, 0.23 or 0.24
+
+Use the 0.26 pin above in your project and run `mise install`. If you track a lockfile, refresh just Floe with `mise lock github:cowgoesmeow/floe-releases@0.26.0-privfloe.1`. Restart your language server, rebuild and check your TypeScript callers. No syntax migration is needed.
+
+Keep the previous manifest, scripts, lockfile and deployment together. Restore them with the compiler on rollback: 0.24 has no `floe add imports` command.
+
+If rolling back to before 0.24 and your TypeScript callers use the [variant helpers](/projects/interop/#consume-tagged-results), roll them back together with the compiler. Versions before 0.24 do not export `Variant` or `assertNever`.
+
+Coming from 0.22? A partial application can report a callback error where you define it. When the array is missing, give the predicate an input type: `Array.count(_, (x: number) => x > 0)`.
+
+### Upgrade from 0.21 and earlier
+
+Version 0.22 changes source syntax. Keep your previous source revision, compiler pin, lockfile and built application together for rollback. With Node and TypeScript installed in the consuming project, run `floe api snapshot --output public-api.json` before changing compilers.
+
+```sh
+mise use github:cowgoesmeow/floe-releases@0.26.0-privfloe.1
+mise exec -- floe --version
+```
+
+If you use a mise lockfile, refresh only this tool with `mise lock github:cowgoesmeow/floe-releases@0.26.0-privfloe.1`. Restart your editor's language server. On a clean branch, preview the migration before writing changes. Replace `src` with your Floe source directory.
+
+```sh
+floe check src --fix --dry-run
+floe check src --fix
+```
+
+Review the changes before rebuilding. Named functions change from `let name(params) -> Return = { body }` to `fn name(params): Return { body }`. Return annotations remain optional. Check exported, async and generic functions as well as methods.
+
+Use `const` for immutable bindings, including tuple destructuring. Reserve `let` for mutable locals inside function bodies; parameters, fields and array elements cannot be reassigned. Closures change from `(x) -> expression` to `(x) => expression`, including zero-argument and async closures. Match arms and function types still use `->`: do not replace every arrow.
+
+The [language tour](/language/tour/#functions-and-bindings) shows the current forms. `floe fmt` is not a legacy-syntax converter: update source before formatting and checking. No manifest migration is required.
+
+Rebuild generated output, then run `floe api check public-api.json` and your downstream tests. API checks compare declarations, not behavior. If a check fails, restore the previous sources, application output, compiler pin and lockfile together.
+
+### Earlier upgrades
+
+Coming from 0.15 or older? Rebuild generated JavaScript and TypeScript even if your source hasn't changed: a piped condition such as `current |> Option.unwrapOr(false)` could previously return the boolean instead of the selected branch's value.
+
+If you're coming from 0.13, also close any unterminated strings with an unescaped quote and review [grouped expressions and tuples](/language/data/#grouping-and-tuples).
+
+Upgrading from 0.12? Rebuild record definitions and their callers together. Omitting a defaulted field can now load the module that defines it. Check [runtime dependencies](/reference/cli/#project-changes) before deploying.
+
+Upgrading from 0.11? `Array.from` now requires an array. See [converting strings and iterables](/language/data/#converting-strings-and-iterables) before rebuilding.

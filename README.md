@@ -2,7 +2,7 @@
   <img src="assets/logo.svg" alt="Floe logo" width="128">
 </p>
 
-Install the CLI with [mise](docs/site/src/content/docs/docs/guide/installation.md#install-the-compiler). The local tarballs below are for testing this checkout.
+Read the [private fork documentation](https://floe.cowgoesmoo.org/) and [install the CLI with mise](https://floe.cowgoesmoo.org/start/). This fork is independent of [the original Floe project](https://github.com/floeorg/floe).
 
 **Private fork · `0.26.0-privfloe.1`.** On Linux x64 glibc, run `bun install --frozen-lockfile` then `bun run dist:verify`. Install from [local tarballs](docs/site/src/content/docs/docs/reference/cli.md#local-linux-packages), not upstream registries. See [migration and rollback](floe-roadmap/COMPATIBILITY.md#upgrade-and-rollback).
 
@@ -72,6 +72,21 @@ Use `const` for immutable bindings and `let` only for mutable locals inside func
 bodies. Closures use `=>`; match arms and function types keep `->`.
 See the [syntax migration guide](docs/site/src/content/docs/docs/guide/from-typescript.md#migrating-older-floe-syntax)
 and [function-value reassignment example](docs/site/src/content/docs/docs/guide/functions.md#mutable-locals-and-function-values).
+
+## Develop the fork documentation
+
+Use the matching `floe` release on `PATH` and the WebAssembly tools described below.
+The static site has its own lockfile.
+
+```sh
+cd site
+bun install --frozen-lockfile
+bun run dev
+```
+
+After stopping the dev server, run `bun run check`, `bun run examples`,
+`bun run build` and `bun run preview`. Search needs the built preview.
+Publish only with owner approval: `bun run deploy` uploads `site/dist/` to `floe-docs`.
 
 ## Run the playground
 

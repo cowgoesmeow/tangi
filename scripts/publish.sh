@@ -40,7 +40,7 @@ cd "$work/source/dist/release"
 bun run "$work/source/scripts/verify-release-assets.ts" .
 sha256sum -c SHA256SUMS
 gh release create "$tag" -R "$public_repo" --target main --title "Floe $version" \
-  --notes "Independent fork of https://github.com/floeorg/floe. Linux x64 and ARM64 (glibc), Windows x64, and the platform-independent Privfloe VS Code extension. Verify all downloads against SHA256SUMS." \
+  --notes "Independent fork of https://github.com/floeorg/floe. Linux x64 and ARM64 (glibc), Windows x64, and the platform-independent Floe VS Code extension. Verify all downloads against SHA256SUMS." \
   floe-linux-x64.tar.gz floe-linux-arm64.tar.gz floe-windows-x64.zip "floe-vscode-$version.vsix" SHA256SUMS
 mkdir "$work/download"
 gh release download "$tag" -R "$public_repo" -D "$work/download"

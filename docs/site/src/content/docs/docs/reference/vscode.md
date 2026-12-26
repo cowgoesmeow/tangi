@@ -6,6 +6,10 @@ The Floe VS Code extension provides syntax highlighting, LSP integration, and co
 
 ## Installation
 
+### From Open VSX
+
+Install [Floe (Private Fork)](https://open-vsx.org/extension/cowgoesmoo/floe) (`cowgoesmoo.floe`) for this fork. It is independent of the [official Floe extension](https://open-vsx.org/extension/floeorg/floe) (`floeorg.floe`). The original 0.26 GitHub VSIX uses `cowgoesmeow.privfloe`. Enable only one extension to avoid competing language servers.
+
 ### From a fork release
 
 Download `floe-vscode-0.26.0-privfloe.1.vsix` and `SHA256SUMS` from the
@@ -19,16 +23,9 @@ awk -v file="$vsix" '$2 == file { hash = $1; count++ }
   sha256sum --strict -c - && code --install-extension "./$vsix" --force
 ```
 
-The fork identity is `cowgoesmeow.privfloe`, not upstream `floeorg.floe`.
-Disable or uninstall the upstream extension to avoid competing language servers.
-The platform-independent VSIX does not contain a compiler: install the matching
-CLI release on `PATH`, or set `floe.serverPath` to its absolute executable path.
-Nothing is published to an extension registry.
+The original GitHub VSIX (`0.26.1`) needs a separate compiler. Open VSX `0.26.3` targets the same `0.26.0-privfloe.1` CLI. Open a `.fl` file in a trusted folder to start discovery. The extension checks an explicit path, project mise pin, compatible `PATH` compiler and verified editor cache, in order. Install missing pins with `mise install`. In Restricted Mode only syntax highlighting and snippets are available.
 
-The VS Code version for `MAJOR.MINOR.PATCH-privfloe.REBUILD` is
-`MAJOR.MINOR.(PATCH * 1000 + REBUILD)`: release `0.26.0-privfloe.1` becomes
-`0.26.1`. Patch and rebuild components must be less than 1000; rebuild starts at 1.
-The manifest also records the exact release as `floeRelease`.
+When prompted, choose **Install compiler** to download a verified binary into editor storage on Linux x64 or ARM64 (glibc), or Windows x64. This requires `tar` and leaves your shell untouched. Click the Floe status bar item to inspect the compiler path and server state. Use **Floe: Select Compiler** for manual selection, or **Floe: Update Compiler** to refresh the managed compiler for this extension version.
 
 ### Upgrade and rollback
 
@@ -131,11 +128,15 @@ change wait for that document's current analysis, not for unrelated projects.
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| `floe.serverPath` | Path to the `floe` binary | `"floe"` |
+| `floe.serverPath` | Explicit executable path, or automatic discovery | Empty |
+| `floe.compiler.autoInstall` | `prompt`, `always` or `never` | `prompt` |
+| `floe.compiler.version` | Extension target or exact fork version | `bundled` |
+| `floe.compiler.useMise` | Check project mise pins | `true` |
+| `floe.trace.server` | `off`, `messages` or `verbose` | `off` |
 
 ## Troubleshooting
 
-**Diagnostics not showing:** Make sure `floe` is installed and in your PATH. Check `floe.serverPath` in settings.
+**Diagnostics not showing:** Check workspace trust, then run **Floe: Show Compiler Information**. Check `floe.serverPath` and any project mise pin.
 
 **Wrong compiler or upgrade not taking effect:** Check `floe --version` in the
 environment that launches VS Code, and any `floe.serverPath` override. Reload the
