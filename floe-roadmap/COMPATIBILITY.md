@@ -36,6 +36,58 @@ Keep the previous binary pin, package lock, API snapshot and deployable output t
 
 ## Release evidence
 
+### 0.25 consumer rehearsal on pinned 0.24
+
+In the existing `wavelength-floe` workspace, search activity recording now uses
+`packages/core/src/floe/search-activity.fl` for the activity model, volunteer-role
+acceptance, business-profile classification, action selection, location/context
+projection and history-before-action sequencing. This is separate from the
+confirmation and PIPL migrations. Nest injection, authentication, query decoding,
+filter permissions, search execution, transactions and service calls remain
+TypeScript. A small TypeScript primitive adapts native decimal `parseInt` into an
+optional number; Floe decides whether that result enables volunteer activity.
+The existing non-user-initiated path still skips activity without another await.
+
+Published `0.24.0-privfloe.1` generated and built the core package without changing
+the toolchain pin. The previous TypeScript policy and the Floe policy agreed on
+448 role/business/location combinations, including absent/null values, empty
+strings, zero, signed and whitespace-prefixed roles, numeric prefixes, invalid
+roles and false-like business flags. Six additional total/query cases preserve
+verbatim text and JavaScript numeric string conversion. Six core tests passed
+(463 assertions), including deferred filter reads, identical history rejection,
+action failure and a fire-and-forget action callback. Five tests exercised the
+actual `SearchWorkflows.getResult` consumer (12 assertions): success, non-user
+searches, search failure, history failure and missing authentication. Both core
+and backend typechecks passed, as did warning-free type-aware lint on the changed
+files. Node consumed the emitted public domain exports and independently passed
+all 448 combinations, deferred-history ordering and rejection identity.
+
+Recheck from `/home/arslan/hobby/wavelength-floe`, without changing the pin:
+
+```sh
+mise exec -- floe --version
+mise exec -- bun run --cwd packages/core build
+mise exec -- bun test packages/core/tests/unit/search-activity.test.ts
+mise exec -- bun run --cwd packages/core typecheck
+(cd apps/backend && NODE_ENV=TEST mise exec -- bun test src/app/workflows/search.workflows.spec.ts)
+mise exec -- bun run --cwd apps/backend typecheck
+```
+
+For the 0.25 candidate, run those commands inside
+`mise exec -- bash`, then prepend the candidate binary directory to `PATH` in
+that shell and check `floe --version` before building. Run the same focused lint
+with `oxlint --type-aware --deny-warnings` in each package on the new generated
+module, numeric primitive, tests and changed callers. Exit that shell and rebuild
+with pinned mise to restore the 0.24-generated output. No Wavelength source is
+copied into this repository, and no compiler regression fixture was needed.
+
+This evidence is local consumer adoption, not a 0.25 qualification or production
+rollout. Transaction and search boundaries in the workflow tests are isolated;
+no database, Docker or live services were used. Ordering and failure propagation
+were checked, not exact Promise microtask counts. All pre-existing workspace
+changes remain in place; no package pin, lockfile or deployment was changed by
+this rehearsal.
+
 ### 0.24 candidate
 
 The archives from `1145f65ca8ef` passed checksums and all nine isolated mise install, upgrade from 0.23 and rollback stages with strict declarations and Node/Bun consumers. Linux x64 ran natively; Kiri ran ARM64 under QEMU and Windows x64 under Wine. Native ARM64 and Windows remain unverified. The packaged CLI built fresh and existing React and TanStack apps. Chromium checks covered publishing, hot updates, state retention, reset and recovery.
