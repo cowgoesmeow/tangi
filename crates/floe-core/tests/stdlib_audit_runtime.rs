@@ -666,3 +666,177 @@ for (const filter of [filterDirect, filterPipe]) {
 "#,
     );
 }
+
+#[test]
+fn error_adapters_preserve_domain_failures_and_async_order() {
+    strict_run(
+        r#"
+export type AppError = Invalid(string) | Storage(Error)
+export fn validate(name: string, age: number): Result<string, Array<AppError>> {
+    collect {
+        const validName = match name {
+            "" -> Err("name is required"),
+            _ -> Ok(name),
+        } |> Result.mapErr(Invalid)?
+        const validAge = match age {
+            n when n < 18 -> Err("must be an adult"),
+            _ -> Ok(age),
+        } |> Result.mapErr(Invalid)?
+        `${validName}:${validAge}`
+    }
+}
+export fn save(input: Result<string, string>, store: (string) -> Result<number, Error>): Result<number, AppError> {
+    const name = input |> Result.mapErr(Invalid)?
+    const id = store(name) |> Result.mapErr(Storage)?
+    Ok(id)
+}
+export async fn saveAsync(input: Result<string, string>, store: (string) -> Promise<Result<number, Error>>): Result<number, AppError> {
+    const name = input |> Result.mapErr(Invalid)?
+    const id = (store(name) |> await) |> Result.mapErr(Storage)?
+    Ok(id)
+}
+export fn requireFlag(value: Option<boolean>, missing: () -> string): Result<boolean, string> {
+    value |> Option.toResultElse(missing)
+}
+export fn requireText(value: Option<string>, missing: () -> string): Result<string, string> {
+    value |> Option.toResultElse(missing)
+}
+export fn transform(value: Result<number, Error>, adapt: (Error) -> Error): Result<number, Error> {
+    value |> Result.mapErr(adapt)
+}
+"#,
+        r#"
+async function exercise(): Promise<void> {
+    type ForeignResult<T> = {ok: true; value: T} | {ok: false; error: Error};
+    const normalize = (cause: unknown): Error =>
+        cause instanceof Error ? cause : new Error("foreign operation failed", {cause});
+    const adapt = <T>(operation: () => T): ForeignResult<T> => {
+        try { return {ok: true, value: operation()}; }
+        catch (cause) { return {ok: false, error: normalize(cause)}; }
+    };
+    const adaptAsync = async <T>(operation: () => Promise<T>): Promise<ForeignResult<T>> => {
+        try { return {ok: true, value: await operation()}; }
+        catch (cause) { return {ok: false, error: normalize(cause)}; }
+    };
+    equal(validate("", 12), {ok: false, error: [
+        {__tag: "Invalid", value: "name is required"},
+        {__tag: "Invalid", value: "must be an adult"}
+    ]});
+    equal(validate("Ada", 18), {ok: true, value: "Ada:18"});
+    const root = new Error("database offline", {cause: {code: "ECONNREFUSED"}});
+    let calls = 0;
+    const store = (_name: string): {ok: false; error: Error} => {
+        calls++;
+        return {ok: false, error: root};
+    };
+    const invalid = {ok: false as const, error: "invalid input"};
+    equal(save(invalid, store), {ok: false, error: {__tag: "Invalid", value: "invalid input"}});
+    equal(await saveAsync(invalid, async name => store(name)),
+        {ok: false, error: {__tag: "Invalid", value: "invalid input"}});
+    equal(calls, 0);
+    for (const result of [
+        save(inputForAdapter(), () => adapt<number>(() => { throw root; })),
+        await saveAsync(inputForAdapter(), () => adaptAsync<number>(async () => { throw root; }))
+    ]) {
+        assert(!result.ok && result.error.__tag === "Storage" && result.error.value === root);
+    }
+    const primitive = {code: "foreign"};
+    const normalized = await adaptAsync<number>(async () => { throw primitive; });
+    assert(!normalized.ok && normalized.error.cause === primitive);
+    equal(adapt(() => 0), {ok: true, value: 0});
+    equal(await adaptAsync(async () => 0), {ok: true, value: 0});
+    function inputForAdapter(): {ok: true; value: string} { return {ok: true, value: "Ada"}; }
+    const input = {ok: true as const, value: "Ada"};
+    for (const result of [save(input, store), await saveAsync(input, async name => store(name))]) {
+        assert(!result.ok && result.error.__tag === "Storage" && result.error.value === root);
+        if (!result.ok && result.error.__tag === "Storage") {
+            assert(result.error.value.cause === root.cause);
+        }
+    }
+    equal(calls, 2);
+    const events: string[] = [];
+    equal(await saveAsync(input, async name => {
+        events.push(name);
+        await Promise.resolve();
+        events.push("saved");
+        return {ok: true, value: 0};
+    }), {ok: true, value: 0});
+    equal(events, ["Ada", "saved"]);
+    for (const run of [
+        () => save(input, () => { throw root; }),
+        () => saveAsync(input, () => { throw root; }),
+        () => saveAsync(input, async () => { throw root; }),
+        () => transform({ok: false, error: root}, () => { throw root; })
+    ]) {
+        let caught: unknown;
+        try { await run(); } catch (error) { caught = error; }
+        assert(caught === root);
+    }
+    let mapped = 0;
+    const ok = {ok: true as const, value: 0};
+    assert(transform(ok, error => { mapped++; return error; }) === ok);
+    equal(mapped, 0);
+    const mappedError = transform({ok: false, error: root}, error => { mapped++; return error; });
+    assert(!mappedError.ok && mappedError.error === root);
+    equal(mapped, 1);
+    let missing = 0;
+    const absent = () => { missing++; return "missing"; };
+    equal(requireFlag(false, absent), {ok: true, value: false});
+    equal(requireText("", absent), {ok: true, value: ""});
+    equal(missing, 0);
+    // JS consumers may supply either nullish representation.
+    for (const value of [undefined, null]) {
+        equal(requireFlag(value as undefined, absent), {ok: false, error: "missing"});
+        equal(requireText(value as undefined, absent), {ok: false, error: "missing"});
+    }
+    equal(missing, 4);
+}
+exercise().catch(error => { console.error(error); throw error; });
+"#,
+    );
+}
+
+#[test]
+fn published_error_adapter_recipe_typechecks_as_a_typescript_consumer() {
+    let docs = include_str!("../../../docs/site/src/content/docs/docs/reference/stdlib/result.md");
+    let recipe = docs.split("## Adapt errors once, at the boundary").nth(1).unwrap();
+    let block = |marker: &str| {
+        recipe.split(marker).nth(1).unwrap().split("```").next().unwrap()
+    };
+    let floe = block("```floe\n");
+    let typescript: Vec<_> = recipe
+        .split("```typescript\n")
+        .skip(1)
+        .map(|part| part.split("```").next().unwrap())
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("save-name.ts"), emit(floe)).unwrap();
+    let consumer = format!(
+        "{}\ndeclare const database: {{ insert(name: string): number; insertAsync(name: string): Promise<number> }};\n{}",
+        typescript[0], typescript[1]
+    );
+    std::fs::write(dir.path().join("consumer.ts"), consumer).unwrap();
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let checked = Command::new("bun")
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--noEmit",
+            "--target",
+            "ES2023",
+            "--module",
+            "esnext",
+            "--moduleResolution",
+            "bundler",
+        ])
+        .arg(dir.path().join("consumer.ts"))
+        .output()
+        .expect("TypeScript is required");
+    assert!(
+        checked.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
+}
