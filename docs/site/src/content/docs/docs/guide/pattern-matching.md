@@ -270,6 +270,28 @@ const label = product
 
 `x |> match { ... }` is pure syntax sugar and compiles identically to `match x { ... }`. See [Pipes](/docs/guide/pipes/#pipe-into-match) for more details.
 
+## Awaiting in match arms
+
+Async functions can await inside `Some`/`None` arms, including multi-statement
+blocks, using the usual `|> await` syntax:
+
+```floe
+async fn loadLabel(id: Option<string>): string {
+    match id {
+        Some(value) -> fetchLabel(value) |> await,
+        None -> "unknown",
+    }
+}
+```
+
+Only the selected arm runs. An arm without an await does not suspend merely
+because another arm awaits. The subject is evaluated once, before the selected
+arm; promise rejections propagate normally. Use `(operation() |> await)?` to
+propagate an awaited `Result` error from the enclosing function.
+
+This is language support, not a promise that the conservative TypeScript
+migration tool can convert nullable async conditionals automatically.
+
 ## Exhaustiveness
 
 The compiler checks that your match is exhaustive:

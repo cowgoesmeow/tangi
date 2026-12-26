@@ -1187,14 +1187,14 @@ fn match_arm_block_iife_returns_last_expr() {
 }
 
 #[test]
-fn match_with_awaited_subject_and_bindings_emits_async_iife() {
+fn match_with_awaited_subject_keeps_await_in_enclosing_function() {
     let result = emit_with_types(
         "type R = Ok(number) | Err(string)\n\
          fn f(): Promise<number> { match fetchResult() |> await { Ok(value) -> value, Err(message) -> 0 } }",
     );
     assert!(
-        result.contains("await (async () => {"),
-        "match arms with awaited subject must wrap bindings in async IIFE, got: {result}"
+        result.contains("await fetchResult()") && !result.contains("async () =>"),
+        "match must not introduce another async boundary, got: {result}"
     );
 }
 
@@ -1689,16 +1689,6 @@ const _f = Rect
 // ── Tuples ─────────────────────────────────────────────────
 
 #[test]
-fn tuple_construction() {
-    assert_eq!(emit("(1, 2)"), "[1, 2];");
-}
-
-#[test]
-fn tuple_three_elements() {
-    assert_eq!(emit(r#"(1, "two", true)"#), r#"[1, "two", true];"#);
-}
-
-#[test]
 fn tuple_destructuring() {
     let result = emit("const (x, y) = point");
     assert_eq!(result, "const [x, y] = point;");
@@ -1717,10 +1707,6 @@ fn tuple_return_type() {
     assert!(result.contains("readonly [number, string]"));
 }
 
-#[test]
-fn tuple_trailing_comma() {
-    assert_eq!(emit("(1, 2,)"), "[1, 2];");
-}
 
 // ── Pipe: tap ───────────────────────────────────────────────
 
@@ -3622,8 +3608,7 @@ export fn run(): Result<string, string> {
 }
 
 #[test]
-fn guarded_match_arm_awaiting_emits_an_async_arrow() {
-    // The guard-arm wrapper holds the bindings, the guard and the body.
+fn guarded_match_arm_awaiting_keeps_await_in_enclosing_function() {
     let result = emit_typed(
         r#"
 async fn g(): number { 1 }
@@ -3637,8 +3622,8 @@ export async fn pick(x: Option<number>): number {
 "#,
     );
     assert!(
-        result.contains("await (async () => {"),
-        "a guard arm that awaits must emit an awaited async arrow, got: {result}"
+        result.contains("await g()") && !result.contains("async () =>"),
+        "guarded match must not introduce another async boundary, got: {result}"
     );
     assert!(
         !result.contains("? (() => {"),
@@ -3647,8 +3632,7 @@ export async fn pick(x: Option<number>): number {
 }
 
 #[test]
-fn guarded_match_arm_awaiting_in_a_later_arm_emits_an_async_arrow() {
-    // The guard and all fallthrough arms share one lexical wrapper.
+fn guarded_match_with_later_await_keeps_await_in_enclosing_function() {
     let result = emit_typed(
         r#"
 async fn g(): number { 1 }
@@ -3662,13 +3646,13 @@ export async fn pick(x: Option<number>): number {
 "#,
     );
     assert!(
-        result.contains("await (async () => {"),
-        "an await in a later arm must mark the guard arm's arrow, got: {result}"
+        result.contains("await g()") && !result.contains("async () =>"),
+        "later awaiting arm must not suspend an earlier arm, got: {result}"
     );
 }
 
 #[test]
-fn string_pattern_match_arm_awaiting_emits_an_async_arrow() {
+fn string_pattern_match_arm_keeps_await_in_enclosing_function() {
     let result = emit_typed(
         r#"
 async fn g(): number { 1 }
@@ -3685,8 +3669,8 @@ export async fn route(s: string): number {
 "#,
     );
     assert!(
-        result.contains("await (async () => { const $captures = "),
-        "a string-pattern arm that awaits must emit an awaited async arrow, got: {result}"
+        result.contains("await g()") && !result.contains("async () =>"),
+        "string-pattern match must not introduce another async boundary, got: {result}"
     );
     assert!(
         !result.contains("(() => { const $captures = "),

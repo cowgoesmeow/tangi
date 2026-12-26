@@ -1186,3 +1186,226 @@ export const second = combine(() => (3, 4), () => 1)
     let output = run_checked(dir.path(), "import { first, second } from './main'; console.log(first, second);");
     assert_eq!(output.trim(), "1 4");
 }
+
+#[test]
+fn async_nullable_matches_preserve_laziness_suspensions_and_errors() {
+    let dir = fixture(&[("main.fl", r#"
+export async fn choose(value: Option<number>, work: (number) -> Promise<number>, mark: (string) -> ()): number {
+    const result = match value {
+        Some(n) -> {
+            mark("some")
+            work(n) |> await
+        },
+        None -> {
+            mark("none")
+            0
+        },
+    }
+    mark("after")
+    result
+}
+export async fn fallible(value: Option<number>, work: (number) -> Promise<Result<number, string>>, mark: (string) -> ()): Result<number, string> {
+    const result = match value {
+        Some(n) -> {
+            const checked = (work(n) |> await)?
+            checked + 1
+        },
+        None -> 0,
+    }
+    mark("after")
+    Ok(result)
+}
+export async fn subject(work: () -> Promise<Option<number>>, mark: (string) -> ()): number {
+    const result = match (work() |> await) {
+        Some(n) -> {
+            mark("some")
+            n
+        },
+        None -> 0,
+    }
+    mark("after")
+    result
+}
+export fn guarded(value: Option<number>, work: (number) -> Promise<number>, mark: (string) -> ()): Promise<number> {
+    match value {
+        Some(n) when (work(n) |> await) > 0 -> {
+            mark("selected")
+            n
+        },
+        _ -> {
+            mark("fallback")
+            0
+        },
+    }
+}
+export async fn retain(value: Option<number>, work: (number) -> Promise<number>, observe: (Promise<number>) -> ()): number {
+    const pending = match value {
+        Some(n) -> {
+            work(n) |> await
+            work(n)
+        },
+        None -> work(0),
+    }
+    observe(pending)
+    pending |> await
+}
+export async fn tuple(flag: boolean, work: () -> Promise<number>): (number, string) {
+    match flag {
+        true -> (work() |> await, "yes"),
+        false -> (0, "no"),
+    }
+}
+export async fn collected(value: Option<number>, work: (number) -> Promise<number>, mark: (string) -> ()): Result<number, Array<Error>> {
+    collect {
+        const n = match value {
+            Some(n) -> work(n) |> await,
+            None -> 0,
+        }
+        mark("after")
+        n
+    }
+}
+export async fn collectedTail(value: Option<number>, work: (number) -> Promise<number>, mark: (string) -> ()): Result<number, Array<Error>> {
+    collect {
+        mark("before")
+        match value {
+            Some(n) -> work(n) |> await,
+            None -> 0,
+        }
+    }
+}
+export async fn collectedMany(work: (number) -> Promise<number>): Result<number, Array<Error>> {
+    collect {
+        const a = match true { true -> work(1) |> await, false -> 0 }
+        let b = 0
+        b = match true { true -> work(a) |> await, false -> 0 }
+        match true { true -> work(b) |> await, false -> 0 }
+        match true { true -> work(b) |> await, false -> 0 }
+    }
+}
+export fn reassignTuple(): number {
+    let pair = (1, 2)
+    pair = (3, 4)
+    const (first, second) = pair
+    first + second
+}
+export async fn reassignAsyncTuple(work: (number) -> Promise<number>): number {
+    let tuple = (1, "one", false)
+    tuple = (2, "two", true)
+    const (n, label, enabled) = tuple
+    const result = match enabled {
+        true -> work(n) |> await,
+        false -> 0,
+    }
+    result + (label |> String.length)
+}
+export async fn failedBeforeTail(input: Result<number, string>, work: (number) -> Promise<number>): Result<number, Array<string>> {
+    collect {
+        const n = input?
+        match n {
+            _ -> work(n) |> await,
+        }
+    }
+}
+"#)]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(dir.path(), r#"
+import { choose, fallible, subject, guarded, retain, tuple, collected, collectedTail, collectedMany, reassignTuple, reassignAsyncTuple, failedBeforeTail } from './main';
+async function check() {
+    const events: string[] = [];
+    const mark = (s: string) => { events.push(s); };
+    const work = async (n: number) => { mark('work'); return n + 1; };
+    const absent: Promise<number> = choose(undefined, work, mark);
+    if (events.join() !== 'none,after') throw Error('absent arm suspended or eager work');
+    if (await absent !== 0) throw Error('absent value');
+    events.length = 0;
+    const present = choose(4, work, mark);
+    queueMicrotask(() => mark('tick'));
+    if (events.join() !== 'some,work') throw Error('work order');
+    if (await present !== 5 || events.join() !== 'some,work,after,tick')
+        throw Error('extra match suspension: ' + events);
+    events.length = 0;
+    const error = new Error('rejection');
+    try { await choose(1, () => Promise.reject(error), mark); throw Error('resolved'); }
+    catch (caught) { if (caught !== error) throw caught; }
+    if (events.join() !== 'some') throw Error('continued after rejection');
+    events.length = 0;
+    const failed = await fallible(1, async () => ({ ok: false as const, error: 'bad' }), mark);
+    if (failed.ok || failed.error !== 'bad' || events.length) throw Error('lost early return');
+    const passed = await fallible(1, async n => ({ ok: true as const, value: n }), mark);
+    if (!passed.ok || passed.value !== 2 || events.join() !== 'after') throw Error('success');
+    events.length = 0;
+    const selected = subject(async () => { mark('subject'); return 7; }, mark);
+    queueMicrotask(() => mark('tick'));
+    if (await selected !== 7 || events.join() !== 'subject,some,after,tick')
+        throw Error('subject evaluation or suspension: ' + events);
+    events.length = 0;
+    const skippedGuard: Promise<number> = guarded(undefined, work, mark);
+    if (events.join() !== 'fallback') throw Error('skipped guard suspended');
+    if (await skippedGuard !== 0) throw Error('guard fallback');
+    events.length = 0;
+    if (await guarded(-2, work, mark) !== 0 || events.join() !== 'work,fallback')
+        throw Error('guard fallthrough');
+    events.length = 0;
+    const selectedGuard = guarded(2, work, mark);
+    queueMicrotask(() => mark('tick'));
+    if (await selectedGuard !== 2 || events.join() !== 'work,selected,tick')
+        throw Error('guard selected timing: ' + events);
+    const promise = Promise.resolve(12);
+    for (const value of [undefined, 1]) {
+        let observed = false;
+        const answer = retain(value, () => promise, pending => {
+            if (pending !== promise) throw Error('match assimilated promise-valued arm');
+            observed = true;
+        });
+        if (value === undefined && !observed) throw Error('unselected await suspended');
+        if (await answer !== 12 || !observed) throw Error('promise result');
+    }
+    const pair: readonly [number, string] = await tuple(true, async () => 5);
+    if (pair[0] !== 5 || pair[1] !== 'yes') throw Error('awaited tuple');
+    const missingPair: readonly [number, string] = await tuple(false, () => { throw Error('eager tuple'); });
+    if (missingPair[0] !== 0 || missingPair[1] !== 'no') throw Error('fallback tuple');
+    events.length = 0;
+    const absentCollection = collected(undefined, work, mark);
+    if (events.join() !== 'after') throw Error('absent collect binding suspended');
+    const absentResult = await absentCollection;
+    if (!absentResult.ok || absentResult.value !== 0) throw Error('absent collect result');
+    events.length = 0;
+    const collection = collected(2, work, mark);
+    queueMicrotask(() => mark('tick'));
+    const collectedResult = await collection;
+    if (!collectedResult.ok || collectedResult.value !== 3 || events.join() !== 'work,after,tick')
+        throw Error('collect binding timing: ' + events);
+    events.length = 0;
+    const tailResult = await collectedTail(3, work, mark);
+    if (!tailResult.ok || tailResult.value !== 4 || events.join() !== 'before,work')
+        throw Error('collect tail');
+    events.length = 0;
+    const many = await collectedMany(work);
+    if (!many.ok || many.value !== 4 || events.join() !== 'work,work,work,work')
+        throw Error('collect plan scopes and assignments');
+    events.length = 0;
+    try { await collected(1, () => Promise.reject(error), mark); throw Error('resolved'); }
+    catch (caught) { if (caught !== error) throw caught; }
+    if (events.length) throw Error('collect continued after rejection');
+    if (reassignTuple() !== 7 || await reassignAsyncTuple(async n => n + 1) !== 6)
+        throw Error('tuple reassignment narrowed to initializer literals');
+    let tailCalls = 0;
+    const suppressedTail = await failedBeforeTail({ ok: false, error: 'earlier' }, n => {
+        tailCalls++;
+        return Promise.reject(error);
+    });
+    if (suppressedTail.ok || suppressedTail.error.join() !== 'earlier' || tailCalls)
+        throw Error('failed collect evaluated async tail');
+    const successfulTail = await failedBeforeTail({ ok: true, value: 5 }, async n => {
+        tailCalls++;
+        return n + 1;
+    });
+    if (!successfulTail.ok || successfulTail.value !== 6 || tailCalls !== 1)
+        throw Error('successful collect skipped async tail');
+    console.log('ok');
+}
+check().catch(error => { throw error; });
+"#);
+    assert_eq!(result.trim(), "ok");
+}

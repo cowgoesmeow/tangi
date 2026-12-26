@@ -1139,6 +1139,7 @@ impl TypeScriptGenerator<'_> {
 
     pub(super) fn emit_return_plan(&mut self, plan: &crate::lowering::returns::Plan) -> Document {
         use crate::lowering::returns::Step;
+        let outer_context = std::mem::replace(&mut self.contextualize_tuples, true);
         let mut docs = Vec::new();
         for step in &plan.steps {
             match step {
@@ -1235,6 +1236,7 @@ impl TypeScriptGenerator<'_> {
             }
             docs.push(pretty::line());
         }
+        self.contextualize_tuples = outer_context;
         pretty::concat(docs)
     }
 
