@@ -1409,3 +1409,71 @@ check().catch(error => { throw error; });
 "#);
     assert_eq!(result.trim(), "ok");
 }
+
+#[test]
+fn async_match_temporaries_preserve_literal_results_and_callback_context() {
+    let dir = fixture(&[("main.fl", r#"
+export async fn label(p: Promise<boolean>) {
+    match (p |> await) {
+        true -> "yes",
+        false -> "no",
+    }
+}
+export async fn blockLabel(p: Promise<boolean>) {
+    match (p |> await) {
+        true -> {
+            "yes"
+        },
+        false -> {
+            "no"
+        },
+    }
+}
+export async fn count(p: Promise<boolean>, mark: (number) -> number) {
+    Array.count(
+        match (p |> await) {
+            true -> [mark(1), mark(2)],
+            false -> [mark(-1)],
+        },
+        (n) => mark(n) > 0,
+    )
+}
+export async fn mapped(p: Promise<boolean>) {
+    Array.map(
+        match (p |> await) { true -> [1], false -> [2] },
+        (n) => n + 1,
+    )
+}
+"#)]);
+    compile(dir.path(), "main.fl");
+    let output = run_checked(dir.path(), r#"
+import { label, blockLabel, count, mapped } from './main';
+async function check() {
+    const yes: 'yes' | 'no' = await label(Promise.resolve(true));
+    const no: 'yes' | 'no' = await label(Promise.resolve(false));
+    if (yes !== 'yes' || no !== 'no') throw Error('literal result');
+    const blocked: 'yes' | 'no' = await blockLabel(Promise.resolve(true));
+    if (blocked !== 'yes' || await blockLabel(Promise.resolve(false)) !== 'no')
+        throw Error('block literal result');
+    const events: number[] = [];
+    const mark = (n: number) => { events.push(n); return n; };
+    const pending: Promise<number> = count(Promise.resolve(true), mark);
+    if (events.length) throw Error('awaited match evaluated early');
+    if (await pending !== 2 || events.join() !== '1,2,1,2')
+        throw Error('callback or match evaluation order: ' + events);
+    events.length = 0;
+    if (await count(Promise.resolve(false), mark) !== 0 || events.join() !== '-1,-1')
+        throw Error('callback or branch selection');
+    const values: number[] = await mapped(Promise.resolve(true));
+    if (values.join() !== '2') throw Error('lifted map callback');
+    const error = new Error('rejected');
+    events.length = 0;
+    try { await count(Promise.reject(error), mark); throw Error('resolved'); }
+    catch (caught) { if (caught !== error) throw caught; }
+    if (events.length) throw Error('callbacks ran after rejection');
+    console.log('ok');
+}
+check().catch(error => { throw error; });
+"#);
+    assert_eq!(output.trim(), "ok");
+}
