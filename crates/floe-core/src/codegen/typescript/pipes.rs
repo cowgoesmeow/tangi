@@ -67,42 +67,79 @@ fn linear(template: &str, count: usize) -> bool {
 impl TypeScriptGenerator<'_> {
     pub(super) fn callback_input(&self, ty: &Type) -> Option<String> {
         match ty {
-            Type::Var(_) => self.ctx.resolution.generic_names.get(&ty.var_id()?).cloned(),
-            Type::Named(name) if self.ctx.type_defs.contains_key(name) => Some(intrinsic_parameter(ty)),
+            Type::Var(_) => self
+                .ctx
+                .resolution
+                .generic_names
+                .get(&ty.var_id()?)
+                .cloned(),
+            Type::Named(name) if self.ctx.type_defs.contains_key(name) => {
+                Some(intrinsic_parameter(ty))
+            }
             Type::String | Type::Number | Type::Bool => Some(intrinsic_parameter(ty)),
             Type::Union { .. } if ty.is_option() => Some(format!(
-                "({}) | null | undefined", self.callback_input(ty.option_inner()?)?,
+                "({}) | null | undefined",
+                self.callback_input(ty.option_inner()?)?,
             )),
             Type::Union { .. } if ty.is_result() => {
                 use crate::type_layout::{ERROR_FIELD, OK_FIELD, VALUE_FIELD};
                 let ok = self.callback_input(ty.result_ok()?)?;
                 let err = self.callback_input(ty.result_err()?)?;
-                Some(format!("{{ {OK_FIELD}: true; {VALUE_FIELD}: {ok} }} | {{ {OK_FIELD}: false; {ERROR_FIELD}: {err} }}"))
+                Some(format!(
+                    "{{ {OK_FIELD}: true; {VALUE_FIELD}: {ok} }} | {{ {OK_FIELD}: false; {ERROR_FIELD}: {err} }}"
+                ))
             }
-            Type::Function { params, required_params, return_type } => {
-                let args = params.iter().enumerate().map(|(i, ty)| {
-                    let optional = if i < *required_params { "" } else { "?" };
-                    Some(format!("arg{i}{optional}: {}", self.callback_input(ty)?))
-                }).collect::<Option<Vec<_>>>()?;
-                Some(format!("({}) => {}", args.join(", "), self.callback_input(return_type)?))
+            Type::Function {
+                params,
+                required_params,
+                return_type,
+            } => {
+                let args = params
+                    .iter()
+                    .enumerate()
+                    .map(|(i, ty)| {
+                        let optional = if i < *required_params { "" } else { "?" };
+                        Some(format!("arg{i}{optional}: {}", self.callback_input(ty)?))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some(format!(
+                    "({}) => {}",
+                    args.join(", "),
+                    self.callback_input(return_type)?
+                ))
             }
             Type::StringLiteral(value) => serde_json::to_string(value).ok(),
-            Type::TsUnion(items) => Some(items.iter().map(|ty| self.callback_input(ty))
-                .collect::<Option<Vec<_>>>()?.join(" | ")),
-            Type::Map { key, value } => Some(format!("Map<{}, {}>", self.callback_input(key)?, self.callback_input(value)?)),
+            Type::TsUnion(items) => Some(
+                items
+                    .iter()
+                    .map(|ty| self.callback_input(ty))
+                    .collect::<Option<Vec<_>>>()?
+                    .join(" | "),
+            ),
+            Type::Map { key, value } => Some(format!(
+                "Map<{}, {}>",
+                self.callback_input(key)?,
+                self.callback_input(value)?
+            )),
             Type::Set { element } => Some(format!("Set<{}>", self.callback_input(element)?)),
             Type::Unit => Some("void".into()),
             Type::Promise(inner) => Some(format!("Promise<{}>", self.callback_input(inner)?)),
             Type::Array(inner) => Some(format!("Array<{}>", self.callback_input(inner)?)),
             Type::Record(fields) => {
-                let parts = fields.iter().map(|(key, ty)| {
-                    let name = serde_json::to_string(key).ok()?;
-                    Some(format!("{name}: {}", self.callback_input(ty)?))
-                }).collect::<Option<Vec<_>>>()?;
+                let parts = fields
+                    .iter()
+                    .map(|(key, ty)| {
+                        let name = serde_json::to_string(key).ok()?;
+                        Some(format!("{name}: {}", self.callback_input(ty)?))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
                 Some(format!("{{ {} }}", parts.join("; ")))
             }
             Type::Tuple(items) => {
-                let parts = items.iter().map(|item| self.callback_input(item)).collect::<Option<Vec<_>>>()?;
+                let parts = items
+                    .iter()
+                    .map(|item| self.callback_input(item))
+                    .collect::<Option<Vec<_>>>()?;
                 Some(format!("readonly [{}]", parts.join(", ")))
             }
             _ => None,
@@ -161,11 +198,18 @@ impl TypeScriptGenerator<'_> {
         };
         // Parameters<typeof fn> loses the instantiation of a generic function.
         // Keep the checked inputs when a captured callback constrains the holes.
-        let contextual_holes = if partial && bindings.contains(&Input::Callee)
-            && args.iter().any(|arg| ctx.resolution.callback_hints.contains(&value(arg).id))
+        let contextual_holes = if partial
+            && bindings.contains(&Input::Callee)
+            && (matches!(plan.target, Target::Guarded { .. })
+                || args
+                    .iter()
+                    .any(|arg| ctx.resolution.callback_hints.contains(&value(arg).id)))
             && let Type::Function { params, .. } = stage.ty.as_ref()
         {
-            params.iter().map(|ty| self.callback_input(ty)).collect::<Vec<_>>()
+            params
+                .iter()
+                .map(|ty| self.callback_input(ty))
+                .collect::<Vec<_>>()
         } else {
             Vec::new()
         };
@@ -198,8 +242,13 @@ impl TypeScriptGenerator<'_> {
                     if matches!(params.as_slice(), [item] if item == element.as_ref())
                         && matches!(return_type.as_ref(), Type::Bool))
             });
-            let generic_pair = array_predicate && matches!(plan.slots.as_slice(), [Input::Hole(_), Input::Hole(_)]);
-            docs.push(pretty::str(if generic_pair { "<$Item extends unknown>(" } else { "(" }));
+            let generic_pair = array_predicate
+                && matches!(plan.slots.as_slice(), [Input::Hole(_), Input::Hole(_)]);
+            docs.push(pretty::str(if generic_pair {
+                "<$Item extends unknown>("
+            } else {
+                "("
+            }));
             let mut holes: Vec<_> = plan
                 .slots
                 .iter()
@@ -259,6 +308,18 @@ impl TypeScriptGenerator<'_> {
                 docs.push(operand(Input::Callee, false));
             }
             docs.push(pretty::str("("));
+            if matches!(plan.target, Target::Guarded { .. }) {
+                let parameters = (0..plan.slots.len())
+                    .map(|i| format!("$arg{i}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                docs.push(pretty::str(format!(
+                    "($fn, {parameters}) => $fn({parameters})"
+                )));
+                if !plan.slots.is_empty() {
+                    docs.push(pretty::str(", "));
+                }
+            }
             docs.push(separated(slots.map(|s| operand(s, false))));
             docs.push(pretty::str(")"));
         }
@@ -294,20 +355,20 @@ impl TypeScriptGenerator<'_> {
         } else if capture && let ExprKind::Index { object, index } = &callee.kind {
             pretty::concat([
                 pretty::str(
-                    "(<O, K extends keyof O, A extends unknown[], R>(o: O, key: K, get: (o: O, k: K) => (this: O, ...args: A) => R) => get(o, key).bind(o))(",
+                    "(<K extends PropertyKey, O extends Record<K, (...args: never[]) => unknown>>(o: O, key: K) => o[key].bind(o) as O[K])(",
                 ),
                 self.emit_expr(object),
                 pretty::str(", "),
                 self.emit_expr(index),
-                pretty::str(", (o, k) => o[k])"),
+                pretty::str(")"),
             ])
         } else if capture && let ExprKind::Member { object, field } = &callee.kind {
             pretty::concat([
                 pretty::str(
-                    "(<O, A extends unknown[], R>(o: O, get: (o: O) => (this: O, ...args: A) => R) => get(o).bind(o))(",
+                    "(<K extends PropertyKey, O extends Record<K, (...args: never[]) => unknown>>(o: O, key: K) => o[key].bind(o) as O[K])(",
                 ),
                 self.emit_expr(object),
-                pretty::str(format!(", o => o.{field})")),
+                pretty::str(format!(", {field:?})")),
             ])
         } else if let ExprKind::Identifier(id) = &callee.kind
             && let Some(alias) = self.import_aliases.get(id)
