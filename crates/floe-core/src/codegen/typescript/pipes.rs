@@ -196,11 +196,13 @@ impl TypeScriptGenerator<'_> {
         } else {
             plan.bindings.as_slice()
         };
+        let inferred_capture = plan.target == Target::Direct && bindings.contains(&Input::Callee);
+        let inference = inferred_capture || matches!(plan.target, Target::Guarded { .. });
         // Parameters<typeof fn> loses the instantiation of a generic function.
         // Keep the checked inputs when a captured callback constrains the holes.
         let contextual_holes = if partial
             && bindings.contains(&Input::Callee)
-            && (matches!(plan.target, Target::Guarded { .. })
+            && (inference
                 || args
                     .iter()
                     .any(|arg| ctx.resolution.callback_hints.contains(&value(arg).id)))
@@ -218,8 +220,12 @@ impl TypeScriptGenerator<'_> {
                 return pretty::str(name(input));
             }
             match input {
+                Input::Pipe if inference => {
+                    self.emit_inference_input(pipe.expect("lowered pipe input"))
+                }
                 Input::Pipe => self.emit_expr(pipe.expect("lowered pipe input")),
                 Input::Callee => self.emit_callable(Some(plan), callee, types, capture),
+                Input::Argument(i) if inference => self.emit_inference_input(value(&args[i])),
                 Input::Argument(i) => self.emit_expr(value(&args[i])),
                 Input::Hole(_) | Input::Default => pretty::str(name(input)),
             }
@@ -267,7 +273,7 @@ impl TypeScriptGenerator<'_> {
                                 // Guarded callables take an inference witness
                                 // before the foreign arguments. Recover F from
                                 // its receiver, not the wrapper's parameter zero.
-                                let callable = if matches!(plan.target, Target::Guarded { .. }) {
+                                let callable = if inference {
                                     "Parameters<Parameters<typeof $fn>[0]>[0][\"call\"]"
                                 } else {
                                     "typeof $fn"
@@ -318,7 +324,7 @@ impl TypeScriptGenerator<'_> {
                 docs.push(operand(Input::Callee, false));
             }
             docs.push(pretty::str("("));
-            if matches!(plan.target, Target::Guarded { .. }) {
+            if inference {
                 let parameters = (0..plan.slots.len())
                     .map(|i| format!("$arg{i}"))
                     .collect::<Vec<_>>()
@@ -348,11 +354,18 @@ impl TypeScriptGenerator<'_> {
     ) -> Document {
         let target = plan.map_or(Target::Direct, |p| p.target);
         let arity = plan.map(|p| p.slots.len());
+        let inferred_capture = capture
+            && target == Target::Direct
+            && plan.is_some_and(|p| p.bindings.contains(&Input::Callee));
         if let Target::Guarded { promise } = target {
             return self.emit_boundary_ref(callee, types, promise, arity);
         }
         if let Some(adapted) = self.emit_abi_ref(callee, types, arity) {
-            return adapted;
+            return if inferred_capture {
+                Self::inference_ref(adapted, None)
+            } else {
+                adapted
+            };
         }
         let function = if target == Target::Static {
             let d = &self.ctx.resolution.dispatch[&callee.id];
@@ -387,7 +400,12 @@ impl TypeScriptGenerator<'_> {
         } else {
             self.emit_expr(callee)
         };
-        pretty::concat([function, self.emit_type_args(types)])
+        let reference = pretty::concat([function, self.emit_type_args(types)]);
+        if inferred_capture {
+            Self::inference_ref(reference, None)
+        } else {
+            reference
+        }
     }
 }
 
