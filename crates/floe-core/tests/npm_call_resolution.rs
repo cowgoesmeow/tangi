@@ -114,6 +114,53 @@ export fn escape(): string { metadata().cause }"#
     }
 }
 
+#[test]
+fn result_forwarding_keeps_nullable_errors_and_structural_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"target":"ES2022","types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("sdk.d.ts"),
+        r#"export function strings(value: { ok: true; value: number } | { ok: false; error: string }): boolean;
+export function tagged(value: { ok: true; value: number } | { ok: false }): boolean;"#,
+    )
+    .unwrap();
+    let source = r#"import trusted { strings, tagged } from "./sdk"
+export fn forward(result: Result<number, string>): boolean { strings(result) }
+export fn literal(): boolean { tagged({ ok: false }) }
+"#;
+    let path = dir.path().join("forward.fl");
+    fs::write(&path, source).unwrap();
+    let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&path, source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(dir.path().join("forward.ts"), compiled.code).unwrap();
+    fs::write(
+        dir.path().join("consumer.ts"),
+        r#"import { forward, literal } from "./forward";
+forward({ ok: false, error: "failed" });
+literal();
+declare const nullable: { ok: true; value: number } | { ok: false; error: string | null | undefined };
+// @ts-expect-error null/undefined errors cannot be forwarded unchanged
+forward(nullable);"#,
+    )
+    .unwrap();
+    check_strict_result_consumer(dir.path());
+    for payload in ["Settable<string>", "Option<string>"] {
+        let bad = source.replace("Result<number, string>", &format!("Result<number, {payload}>"));
+        let analysed = check(dir.path(), &bad);
+        assert!(!analysed.diagnostics.is_empty(), "accepted {bad}");
+        let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+            .in_revision()
+            .compile_file(&path, bad);
+        assert!(compiled.has_errors(), "compiled nullable failure payload");
+    }
+}
+
 fn check_strict_result_consumer(root: &std::path::Path) {
     let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../node_modules/typescript/bin/tsc");

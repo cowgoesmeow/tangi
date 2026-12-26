@@ -94,12 +94,11 @@ impl ForeignType<'_> {
                 return part.project();
             }
         }
-        // TSRS has already checked the complete argument, including its error
-        // payload. Keep only the success contract for this input-only view:
-        // tag-only failure consumers impose no payload requirement, and Error
-        // may contain unknown metadata (for example ES2022's optional cause).
-        // Never use this projection for a returned value.
+        // The native probe preserves Result payloads without present-value
+        // narrowing, so TSRS validates the full argument before this input-only
+        // adaptation. Literal records retain their structural projection.
         if self.flags == 134_217_728
+            && !matches!(expr.kind, ExprKind::Object(_))
             && let Some(result) = self.project_result_input()?
         {
             return Ok(result);
