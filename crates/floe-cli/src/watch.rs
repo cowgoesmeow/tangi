@@ -278,7 +278,7 @@ impl Inputs {
             &project.root,
             pending,
             project.emit,
-            &project.prefix,
+            crate::emit::OutputLayout { prefix: &project.prefix, directory: &project.output },
             Some(&mut self.revision.emission),
             &dirty,
         )?;

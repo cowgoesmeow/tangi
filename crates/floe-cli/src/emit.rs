@@ -20,6 +20,12 @@ pub(super) enum Emit {
 
 type Files = BTreeMap<PathBuf, String>;
 
+#[derive(Clone, Copy)]
+pub(super) struct OutputLayout<'a> {
+    pub prefix: &'a Path,
+    pub directory: &'a Path,
+}
+
 fn output_path<'a>(path: &'a Path, prefix: &Path) -> Result<&'a Path> {
     path.strip_prefix(prefix).with_context(|| {
         format!(
@@ -376,9 +382,9 @@ pub(super) fn test_artifacts(
                     .get(&path)
                     .is_some_and(|p| p.extension().is_some_and(|e| e == "fl"))
                 {
-                    compose(&js, &code, map)?
+                    compose(&js, &code, map, None)?
                 } else if let Some(inner) = graph.rewrite_maps.get(&path) {
-                    compose_maps(&js, inner, &map, true)?
+                    compose_maps(&js, inner, &map, true, None)?
                 } else {
                     relocate_helper_sources(&map)?
                 };
@@ -533,6 +539,7 @@ fn relocate_map(map: &SourceMap, rewrite: &SourceMap, interpolate: bool) -> Resu
             token.get_src_line(),
             token.get_src_col(),
             token.get_source_id().map(|_| source),
+            token.get_name_id().and_then(|id| map.get_name(id)).map(|name| builder.add_name(name)),
         ));
     }
     if interpolate {
@@ -547,14 +554,15 @@ fn relocate_map(map: &SourceMap, rewrite: &SourceMap, interpolate: bool) -> Resu
                     origin.get_src_line(),
                     origin.get_src_col() + boundary.get_src_col() - origin.get_dst_col(),
                     origin.get_source_id().map(|_| source),
+                    origin.get_name_id().and_then(|id| map.get_name(id)).map(|name| builder.add_name(name)),
                 ));
             }
         }
     }
     tokens.sort_unstable_by_key(|token| (token.0, token.1));
     tokens.dedup_by_key(|token| (token.0, token.1));
-    for (row, column, src_row, src_column, source) in tokens {
-        builder.add_token(row, column, src_row, src_column, source, None);
+    for (row, column, src_row, src_column, source, name) in tokens {
+        builder.add_token(row, column, src_row, src_column, source, name);
     }
     Ok(builder.into_sourcemap())
 }
@@ -591,16 +599,16 @@ pub(super) fn artifacts(
     cwd: &Path,
     inputs: Vec<CompiledFile>,
     mode: Emit,
-    prefix: &Path,
+    layout: OutputLayout<'_>,
 ) -> Result<Files> {
-    artifacts_incremental(cwd, inputs, mode, prefix, None, &BTreeSet::new())
+    artifacts_incremental(cwd, inputs, mode, layout, None, &BTreeSet::new())
 }
 
 pub(super) fn artifacts_reusing(
     cwd: &Path,
     inputs: Vec<CompiledFile>,
     mode: Emit,
-    prefix: &Path,
+    layout: OutputLayout<'_>,
     selected: BTreeSet<PathBuf>,
     outputs: Files,
 ) -> Result<Files> {
@@ -612,7 +620,7 @@ pub(super) fn artifacts_reusing(
         cwd,
         inputs,
         mode,
-        prefix,
+        layout,
         Some(&mut cache),
         &BTreeSet::new(),
         Some(selected),
@@ -623,6 +631,7 @@ pub(super) fn artifacts_reusing(
 pub(super) struct Cache {
     sources: Files,
     outputs: Files,
+    layout: Option<(PathBuf, PathBuf)>,
     #[cfg(test)]
     pub(super) selected: BTreeSet<PathBuf>,
 }
@@ -631,11 +640,11 @@ pub(super) fn artifacts_incremental(
     cwd: &Path,
     inputs: Vec<CompiledFile>,
     mode: Emit,
-    prefix: &Path,
+    layout: OutputLayout<'_>,
     cache: Option<&mut Cache>,
     dirty: &BTreeSet<PathBuf>,
 ) -> Result<Files> {
-    artifacts_with_selection(cwd, inputs, mode, prefix, cache, dirty, None)
+    artifacts_with_selection(cwd, inputs, mode, layout, cache, dirty, None)
 }
 
 fn selected_sources(graph: &SourceGraph, selected: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
@@ -675,11 +684,23 @@ fn artifacts_with_selection(
     cwd: &Path,
     inputs: Vec<CompiledFile>,
     mode: Emit,
-    prefix: &Path,
-    cache: Option<&mut Cache>,
+    layout: OutputLayout<'_>,
+    mut cache: Option<&mut Cache>,
     dirty: &BTreeSet<PathBuf>,
     selected: Option<BTreeSet<PathBuf>>,
 ) -> Result<Files> {
+    let prefix = layout.prefix;
+    if let Some(cache) = cache.as_deref_mut()
+        && !cache.layout.as_ref().is_some_and(|(prefix, directory)| {
+            prefix == layout.prefix && directory == layout.directory
+        })
+    {
+        if cache.layout.is_some() {
+            cache.sources.clear();
+            cache.outputs.clear();
+        }
+        cache.layout = Some((layout.prefix.to_owned(), layout.directory.to_owned()));
+    }
     let helpers = mode == Emit::Js && crate::helpers::enabled_at(cwd)?;
     if inputs.is_empty() {
         let mut outputs = Files::new();
@@ -734,15 +755,21 @@ fn artifacts_with_selection(
                 .with_context(|| format!("missing emitted file {}", name.display()))
         };
         let declaration = take("d.ts")?;
+        let original = originals.get(path).context("missing original module path")?;
         let path = output_path(path, prefix)?;
+        let destination = cwd.join(layout.directory).join(path);
+        let source_name = relative_request(
+            destination.parent().context("missing output parent")?,
+            original,
+        )?;
         match mode {
             Emit::Ts => {
                 outputs.insert(path.with_extension("d.fl.ts"), declaration);
-                outputs.insert(path.to_owned(), code.clone());
+                outputs.insert(path.to_owned(), relocate_inline_map(code, &source_name)?);
             }
             Emit::Js => {
                 let js = path.with_extension("js");
-                let map = compose(&js, code, take("js.map")?)?;
+                let map = compose(&js, code, take("js.map")?, Some(&source_name))?;
                 outputs.insert(path.with_extension("js.map"), map);
                 outputs.insert(path.with_extension("d.ts"), declaration);
                 outputs.insert(js, take("js")?);
@@ -1098,14 +1125,38 @@ pub(super) fn inline_map(code: &str) -> Result<Option<SourceMap>> {
     )?)?))
 }
 
-fn compose(js: &Path, code: &str, outer: String) -> Result<String> {
-    let Some(inner) = inline_map(code)? else {
-        return Ok(outer);
+fn relocate_inline_map(code: &str, source: &str) -> Result<String> {
+    let Some(mut map) = inline_map(code)? else {
+        return Ok(code.to_owned());
     };
-    compose_maps(js, &inner, &outer, false)
+    map.set_sources([source]);
+    let end = code.rfind("//# sourceMappingURL=").context("missing inline map trailer")?;
+    let mut output = code[..end].to_owned();
+    output.push_str("//# sourceMappingURL=");
+    output.push_str(&map.to_data_url());
+    output.push('\n');
+    Ok(output)
 }
 
-fn compose_maps(js: &Path, inner: &SourceMap, outer: &str, interpolate: bool) -> Result<String> {
+fn compose(js: &Path, code: &str, outer: String, source: Option<&str>) -> Result<String> {
+    let Some(inner) = inline_map(code)? else {
+        if let Some(source) = source {
+            let mut map = SourceMap::from_json_string(&outer)?;
+            map.set_sources([source]);
+            return Ok(map.to_json_string());
+        }
+        return Ok(outer);
+    };
+    compose_maps(js, &inner, &outer, false, source)
+}
+
+fn compose_maps(
+    js: &Path,
+    inner: &SourceMap,
+    outer: &str,
+    interpolate: bool,
+    source: Option<&str>,
+) -> Result<String> {
     let outer = SourceMap::from_json_string(outer)?;
     let table = inner.generate_lookup_table();
     let mut map = SourceMapBuilder::default();
@@ -1121,10 +1172,15 @@ fn compose_maps(js: &Path, inner: &SourceMap, outer: &str, interpolate: bool) ->
         .file_name()
         .and_then(|s| s.to_str())
         .context("invalid source name")?;
-    let id = map.set_source_and_content(name, content);
+    let id = map.set_source_and_content(source.unwrap_or(name), content);
     for token in outer.get_tokens() {
         if let Some(origin) = inner.lookup_token(&table, token.get_src_line(), token.get_src_col())
         {
+            let name = origin
+                .get_name_id()
+                .and_then(|id| inner.get_name(id))
+                .or_else(|| token.get_name_id().and_then(|id| outer.get_name(id)))
+                .map(|name| map.add_name(name));
             map.add_token(
                 token.get_dst_line(),
                 token.get_dst_col(),
@@ -1136,7 +1192,7 @@ fn compose_maps(js: &Path, inner: &SourceMap, outer: &str, interpolate: bool) ->
                         0
                     },
                 Some(id),
-                None,
+                name,
             );
         }
     }
@@ -1238,5 +1294,38 @@ mod selection_tests {
             "1000-file leaf selection, 3 iterations: reverse {optimized:?}, whole-graph scans {:?}",
             start.elapsed()
         );
+    }
+}
+
+#[cfg(test)]
+mod source_map_tests {
+    use super::*;
+
+    #[test]
+    fn composition_and_relocation_preserve_original_symbol_names() {
+        let mut inner = SourceMapBuilder::default();
+        let source = inner.set_source_and_content("worker.fl", "fn original() { 1 }");
+        let name = inner.add_name("original");
+        inner.add_token(0, 0, 0, 3, Some(source), Some(name));
+        let mut outer = SourceMapBuilder::default();
+        let source = outer.set_source_and_content("worker.ts", "function original() { return 1; }");
+        outer.add_token(0, 0, 0, 0, Some(source), None);
+        let composed = compose_maps(
+            Path::new("worker.js"),
+            &inner.into_sourcemap(),
+            &outer.into_sourcemap().to_json_string(),
+            false,
+            Some("../../src/nested/worker.fl"),
+        ).unwrap();
+        let composed = SourceMap::from_json_string(&composed).unwrap();
+        let token = composed.lookup_token(&composed.generate_lookup_table(), 0, 0).unwrap();
+        assert_eq!(composed.get_name(token.get_name_id().unwrap()).unwrap().as_ref(), "original");
+        assert_eq!(composed.get_source(0).unwrap().as_ref(), "../../src/nested/worker.fl");
+        let mut rewrite = SourceMapBuilder::default();
+        rewrite.add_token(0, 10, 0, 0, None, None);
+        let relocated = relocate_map(&composed, &rewrite.into_sourcemap(), false).unwrap();
+        let token = relocated.lookup_token(&relocated.generate_lookup_table(), 0, 10).unwrap();
+        assert_eq!(relocated.get_name(token.get_name_id().unwrap()).unwrap().as_ref(), "original");
+        assert_eq!((token.get_src_line(), token.get_src_col()), (0, 3));
     }
 }

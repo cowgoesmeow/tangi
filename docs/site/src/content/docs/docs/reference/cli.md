@@ -330,11 +330,38 @@ The compiler refuses to overwrite untracked or manually edited output. If upgrad
 from an older compiler, choose a fresh output directory or move old generated files
 aside first. Generated expression source maps locate diagnostics in Floe source.
 
-Source maps and host stack rendering are separate. Run published JavaScript with
+Source maps and host stack rendering are separate. Maps reference original sources
+relative to the output file, keeping nested modules with the same basename distinct
+without embedding absolute build-machine paths. Run published JavaScript with
 `node --enable-source-maps` to display original `.fl` expression locations.
 Browser DevTools can consume the emitted maps when source maps are enabled.
-Standalone Bun execution of prebuilt `.js` may still display generated JavaScript
-frames; emitting a map does not force the host to use it.
+Standalone Bun (including 1.4.5) can still display generated JavaScript frames for
+prebuilt or bundled JavaScript; emitting a map does not force the host to use it.
+For original Floe stack locations, use Node with `--enable-source-maps` and a bundler
+that composes input maps (such as esbuild). When bundling generated TypeScript,
+preserve its inline maps and enable output maps.
+
+To inspect an actual Bun frame externally, retain the generated `.js.map` and
+use Node's built-in source-map consumer. Copy the generated line and column from
+the Bun stack (both are one-based):
+
+```bash
+node --input-type=module - dist/worker.js.map 3 15 <<'JS'
+import { readFileSync } from "node:fs";
+import { SourceMap } from "node:module";
+const [file, line, column] = process.argv.slice(2);
+const entry = new SourceMap(JSON.parse(readFileSync(file, "utf8")))
+  .findEntry(Number(line) - 1, Number(column) - 1);
+if (entry.originalSource === undefined) {
+  throw new Error("No original mapping for that frame");
+}
+console.log(`${entry.originalSource}:${entry.originalLine + 1}:${entry.originalColumn + 1}`);
+JS
+```
+
+For bundles, use the bundle's composed external map, not an individual module's
+map. For example, esbuild's `--sourcemap` produces a linked external bundle map.
+This remaps the location without depending on Bun's native stack renderer.
 
 Repeated builds still check the source and report warnings. If every import
 resolves directly to another Floe file in the build, Floe can reuse unchanged

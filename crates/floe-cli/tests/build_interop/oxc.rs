@@ -265,6 +265,235 @@ fn stack_trace_points_to_original_floe_after_ts_compilation() {
     );
 }
 
+fn remapped_frames(stack: &str, filename: &str, map: &SourceMap) -> Vec<(String, u32)> {
+    let marker = format!("{filename}:");
+    let positions: Vec<_> = stack
+        .lines()
+        .filter_map(|line| {
+            let (_, position) = line.rsplit_once(&marker)?;
+            let mut parts = position.split(':');
+            let row = parts.next()?.parse::<u32>().ok()?.checked_sub(1)?;
+            let column = parts
+                .next()?
+                .trim_end_matches(|c: char| !c.is_ascii_digit())
+                .parse::<u32>()
+                .ok()?
+                .checked_sub(1)?;
+            Some((row, column))
+        })
+        .collect();
+    // The documented fallback uses Node's public SourceMap API, independent of
+    // the compiler's own map consumer and Bun's native stack renderer.
+    let output = success(
+        Command::new("node")
+            .args(["--input-type=module", "-e", r#"
+import { SourceMap } from "node:module";
+const map = new SourceMap(JSON.parse(process.argv[1]));
+const frames = JSON.parse(process.argv[2]).map(([line, column]) => {
+    const entry = map.findEntry(line, column);
+    return [entry.originalSource, entry.originalLine + 1];
+});
+console.log(JSON.stringify(frames));
+"#])
+            .arg(map.to_json_string())
+            .arg(serde_json::to_string(&positions).unwrap())
+            .output()
+            .unwrap(),
+    );
+    serde_json::from_str(&output).unwrap()
+}
+
+#[test]
+fn multi_file_async_match_pipe_failures_retain_names_and_original_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("src/worker.fl"),
+        "// λ and 𐐀\nexport fn explode(value: number): number {\n    match value {\n        1 -> unreachable,\n        _ -> value,\n    }\n}\nexport fn unused(): string { \"UNUSED_DEBUG_SENTINEL\" }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/main.fl"),
+        "import { explode } from \"./worker\"\nasync fn prepare(value: number): number { value }\nexport async fn run(): number {\n    (1 |> prepare |> await) |> explode\n}\n",
+    )
+    .unwrap();
+    success(
+        Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root)
+            .args(["build", "src", "--emit", "js", "--out-dir", "dist"])
+            .output()
+            .unwrap(),
+    );
+    fs::write(
+        root.join("driver.js"),
+        "import { run } from './dist/main.js';\nawait run();\n",
+    )
+    .unwrap();
+    let node = Command::new("node")
+        .current_dir(root)
+        .args(["--enable-source-maps", "driver.js"])
+        .output()
+        .unwrap();
+    let stack = String::from_utf8_lossy(&node.stderr);
+    assert!(!node.status.success(), "{stack}");
+    assert!(stack.contains("Error: unreachable"), "{stack}");
+    assert!(stack.contains("worker.fl:4:"), "{stack}");
+    assert!(stack.contains("main.fl:4:"), "{stack}");
+    assert!(stack.contains("explode") && stack.contains("run"), "{stack}");
+    let bun_executable = std::env::var_os("FLOE_TEST_BUN").unwrap_or_else(|| "bun".into());
+    let bun = Command::new(&bun_executable)
+        .current_dir(root)
+        .arg("driver.js")
+        .output()
+        .unwrap();
+    let stack = String::from_utf8_lossy(&bun.stderr);
+    assert!(!bun.status.success(), "{stack}");
+    for (file, expected) in [("worker", 4), ("main", 4)] {
+        let map = SourceMap::from_json_string(
+            &fs::read_to_string(root.join(format!("dist/{file}.js.map"))).unwrap(),
+        ).unwrap();
+        let frames = remapped_frames(&stack, &format!("{file}.js"), &map);
+        assert!(frames.iter().any(|(source, line)| source.ends_with(&format!("{file}.fl")) && *line == expected),
+            "{stack}\n{frames:?}");
+    }
+
+    success(
+        Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root)
+            .args(["build", "src", "--out-dir", "generated"])
+            .output()
+            .unwrap(),
+    );
+    fs::write(
+        root.join("driver.js"),
+        "import { run } from './generated/src/main.ts';\nawait run();\n",
+    )
+    .unwrap();
+    // esbuild consumes inline input maps while bundling. Execute its actual
+    // output in both hosts, including the tree-shaken export surface.
+    success(
+        Command::new(modules().join(".bin/esbuild"))
+            .current_dir(root)
+            .args([
+                "--bundle",
+                "driver.js",
+                "--platform=node",
+                "--format=esm",
+                "--sourcemap=inline",
+                "--outfile=bundle.js",
+            ])
+            .output()
+            .unwrap(),
+    );
+    let bundled = fs::read_to_string(root.join("bundle.js")).unwrap();
+    assert!(!bundled.contains("UNUSED_DEBUG_SENTINEL"), "{bundled}");
+    for (host, executable) in [("node", std::ffi::OsStr::new("node")), ("bun", bun_executable.as_os_str())] {
+        let output = Command::new(executable)
+            .current_dir(root)
+            .args(["--enable-source-maps", "bundle.js"])
+            .output()
+            .unwrap();
+        let stack = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{host}: {stack}");
+        assert!(stack.contains("unreachable"), "{host}: {stack}");
+        if host == "node" {
+            assert!(stack.contains("worker.fl:4:"), "{host}: {stack}");
+            assert!(stack.contains("main.fl:4:"), "{host}: {stack}");
+            assert!(stack.contains("explode") && stack.contains("run"), "{host}: {stack}");
+        } else {
+            let encoded = bundled.rsplit_once(";base64,").unwrap().1.trim();
+            let bytes = base64_simd::STANDARD.decode_to_vec(encoded).unwrap();
+            let map = SourceMap::from_json_string(std::str::from_utf8(&bytes).unwrap()).unwrap();
+            let frames = remapped_frames(&stack, "bundle.js", &map);
+            assert!(frames.iter().any(|(source, line)| source.ends_with("worker.fl") && *line == 4),
+                "{stack}\n{frames:?}");
+            assert!(frames.iter().any(|(source, line)| source.ends_with("main.fl") && *line == 4),
+                "{stack}\n{frames:?}");
+        }
+    }
+}
+
+#[test]
+fn published_maps_keep_relative_nested_source_identity_across_cached_builds() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    for folder in ["left", "right"] {
+        fs::create_dir_all(root.join("src").join(folder)).unwrap();
+        fs::write(
+            root.join(format!("src/{folder}/worker.fl")),
+            format!("// {folder}\nexport fn crash(): number {{\n    unreachable\n}}\n"),
+        ).unwrap();
+    }
+    let build = |mode: &str, output: &str| {
+        success(
+            Command::new(env!("CARGO_BIN_EXE_floe"))
+                .current_dir(root)
+                .args(["build", "src", "--emit", mode, "--out-dir", output])
+                .output()
+                .unwrap(),
+        );
+    };
+    build("js", "dist");
+    let left = fs::read(root.join("dist/left/worker.js.map")).unwrap();
+    for folder in ["left", "right"] {
+        let file = root.join(format!("dist/{folder}/worker.js.map"));
+        let json = fs::read_to_string(&file).unwrap();
+        assert!(!json.contains(root.to_str().unwrap()), "{json}");
+        let map = SourceMap::from_json_string(&json).unwrap();
+        let source = map.get_source(0).unwrap();
+        assert!(!Path::new(source.as_ref()).is_absolute(), "{json}");
+        assert_eq!(
+            file.parent().unwrap().join(source.as_ref()).canonicalize().unwrap(),
+            root.join(format!("src/{folder}/worker.fl")).canonicalize().unwrap(),
+        );
+        let output = Command::new("node")
+            .current_dir(root)
+            .args(["--enable-source-maps", "--input-type=module", "-e"])
+            .arg(format!("import {{ crash }} from './dist/{folder}/worker.js'; crash();"))
+            .output()
+            .unwrap();
+        let stack = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{stack}");
+        assert!(stack.contains(&format!("src/{folder}/worker.fl:3:")), "{stack}");
+    }
+    build("js", "dist");
+    assert_eq!(fs::read(root.join("dist/left/worker.js.map")).unwrap(), left);
+    fs::write(
+        root.join("src/right/worker.fl"),
+        "// right changed\n\nexport fn crash(): number {\n    unreachable\n}\n",
+    ).unwrap();
+    build("js", "dist");
+    assert_eq!(fs::read(root.join("dist/left/worker.js.map")).unwrap(), left);
+    let output = Command::new("node")
+        .current_dir(root)
+        .args(["--enable-source-maps", "--input-type=module", "-e"])
+        .arg("import { crash } from './dist/right/worker.js'; crash();")
+        .output()
+        .unwrap();
+    let stack = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stack}");
+    assert!(stack.contains("src/right/worker.fl:4:"), "{stack}");
+    build("ts", "generated");
+    for folder in ["left", "right"] {
+        let file = root.join(format!("generated/src/{folder}/worker.ts"));
+        let code = fs::read_to_string(&file).unwrap();
+        let encoded = code.rsplit_once(";base64,").unwrap().1.trim();
+        let bytes = base64_simd::STANDARD.decode_to_vec(encoded).unwrap();
+        let json = std::str::from_utf8(&bytes).unwrap();
+        assert!(!json.contains(root.to_str().unwrap()), "{json}");
+        let map = SourceMap::from_json_string(json).unwrap();
+        let source = map.get_source(0).unwrap();
+        assert!(!Path::new(source.as_ref()).is_absolute(), "{json}");
+        assert_eq!(
+            file.parent().unwrap().join(source.as_ref()).canonicalize().unwrap(),
+            root.join(format!("src/{folder}/worker.fl")).canonicalize().unwrap(),
+        );
+    }
+}
+
 #[test]
 fn array_last_emits_strict_code_with_option_runtime_behavior() {
     for backend in [None, Some("oxc")] {

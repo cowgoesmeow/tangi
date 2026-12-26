@@ -52,7 +52,11 @@ fn at(origin: Origin) -> Span {
 
 // Oxc coalesces consecutive references to one source offset across newlines.
 // A JS→TS lookup still needs an origin on each generated line of an expansion.
-fn continuous_map(map: &oxc_sourcemap::SourceMap, name: &str, source: &str) -> String {
+fn continuous_map(
+    map: &oxc_sourcemap::SourceMap,
+    name: &str,
+    source: &str,
+) -> oxc_sourcemap::SourceMap {
     let mut builder = oxc_sourcemap::SourceMapBuilder::default();
     let id = builder.set_source_and_content(name, source);
     let mut last = None::<(u32, u32, u32)>;
@@ -63,17 +67,21 @@ fn continuous_map(map: &oxc_sourcemap::SourceMap, name: &str, source: &str) -> S
                 builder.add_token(gap, 0, row, col, Some(id), None);
             }
         }
+        let name_id = token
+            .get_name_id()
+            .and_then(|id| map.get_name(id))
+            .map(|name| builder.add_name(name));
         builder.add_token(
             line,
             token.get_dst_col(),
             token.get_src_line(),
             token.get_src_col(),
             Some(id),
-            None,
+            name_id,
         );
         last = Some((line, token.get_src_line(), token.get_src_col()));
     }
-    builder.into_sourcemap().to_data_url()
+    builder.into_sourcemap()
 }
 
 fn scoped_names(mut scopes: oxc_semantic::Scoping) -> oxc_semantic::Scoping {
@@ -210,12 +218,30 @@ pub(crate) fn emit(
         code = printed.code;
         let map = printed.map.expect("source_map_path requests a map");
         code.push_str("//# sourceMappingURL=");
-        code.push_str(&continuous_map(&map, name, source));
+        code.push_str(&continuous_map(&map, name, source).to_data_url());
         code.push('\n');
     }
     CodegenOutput {
         code,
         has_jsx,
         diagnostics,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn continuous_map_preserves_symbol_names_and_expansion_lines() {
+        let mut input = oxc_sourcemap::SourceMapBuilder::default();
+        let source = input.set_source_and_content("main.fl", "fn original() { 1 }");
+        let name = input.add_name("original");
+        input.add_token(0, 0, 0, 3, Some(source), Some(name));
+        input.add_token(2, 4, 0, 16, Some(source), None);
+        let output = super::continuous_map(&input.into_sourcemap(), "main.fl", "fn original() { 1 }");
+        let table = output.generate_lookup_table();
+        let named = output.lookup_token(&table, 0, 0).unwrap();
+        assert_eq!(output.get_name(named.get_name_id().unwrap()).unwrap().as_ref(), "original");
+        let expanded = output.lookup_token(&table, 1, 0).unwrap();
+        assert_eq!((expanded.get_src_line(), expanded.get_src_col()), (0, 3));
     }
 }
