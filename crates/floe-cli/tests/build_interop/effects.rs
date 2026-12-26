@@ -311,6 +311,110 @@ console.log(value);
 }
 
 #[test]
+fn guarded_literals_keep_mutable_nested_arrays_and_exact_overloads() {
+    let dir = fixture(&[
+        (
+            "node_modules/arrays/package.json",
+            r#"{"name":"arrays","version":"1.0.0","main":"index.js","types":"index.d.ts"}"#,
+        ),
+        (
+            "node_modules/arrays/index.d.ts",
+            r#"export function sum(values: number[]): number;
+export function nested(input: { rows: number[][] }): number;
+export function pair(values: ["left", "right"]): string;
+export function readonlyValues(): readonly number[];
+export function mutability(values: number[]): "mutable";
+export function mutability(values: readonly number[]): "readonly";
+export function literal<const T extends readonly string[]>(values: T): T[0];
+"#,
+        ),
+        (
+            "node_modules/arrays/index.js",
+            r#"exports.sum = values => { values.push(3); return values.reduce((a,b) => a+b, 0); };
+exports.nested = input => { input.rows[0].push(3); input.rows.push([4]); return input.rows.flat().reduce((a,b) => a+b, 0); };
+exports.pair = values => values.join(':');
+exports.readonlyValues = () => Object.freeze([1,2]);
+exports.mutability = values => Object.isFrozen(values) ? 'readonly' : 'mutable';
+exports.literal = values => values[0];
+"#,
+        ),
+        (
+            "main.fl",
+            r#"import { sum, nested, pair, readonlyValues, mutability, literal } from "arrays"
+export fn total(): Result<number, Error> { sum([1, 2]) }
+export fn nestedTotal(): Result<number, Error> { nested({ rows: [[1, 2]] }) }
+export fn exactPair(): Result<string, Error> { pair(["left", "right"]) }
+export fn mutableChoice(): Result<"mutable", Error> { mutability([1, 2]) }
+export fn readonlyChoice(): Result<"readonly", Error> {
+    const values = readonlyValues()?
+    mutability(values)
+}
+export fn firstLiteral(): Result<"left", Error> { literal(["left", "right"]) }
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let actual = run_checked(
+        dir.path(),
+        r#"
+import { total, nestedTotal, exactPair, mutableChoice, readonlyChoice, firstLiteral } from './main';
+const results = [total(), nestedTotal(), exactPair(), mutableChoice(), readonlyChoice(), firstLiteral()];
+for (const result of results) if (!result.ok) throw result.error;
+console.log(results.map(result => result.ok && result.value).join(','));
+"#,
+    );
+    assert_eq!(actual.trim(), "6,10,left:right,mutable,readonly,left");
+}
+
+#[test]
+fn trusted_explicit_this_methods_remain_bound_when_partially_applied() {
+    let dir = fixture(&[
+        (
+            "node_modules/receiver/package.json",
+            r#"{"name":"receiver","version":"1.0.0","main":"index.js","types":"index.d.ts"}"#,
+        ),
+        (
+            "node_modules/receiver/index.d.ts",
+            "export interface Api { prefix: string; choose(this: Api, value: string): string }\nexport const api: Api;\nexport const error: Error;\n",
+        ),
+        (
+            "node_modules/receiver/index.js",
+            "exports.error = new Error('trusted');\nexports.api = { prefix: 'bound:', choose(value) { if (value === 'throw') throw exports.error; return this.prefix + value; } };\n",
+        ),
+        (
+            "main.fl",
+            r#"import trusted { api } from "receiver"
+export fn partial(value: string): string {
+    const choose = api.choose(_)
+    choose(value)
+}
+export fn handler(): (string) -> string { api.choose(_) }
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let actual = run_checked(
+        dir.path(),
+        r#"
+import { partial, handler } from './main';
+import { error } from 'receiver';
+const chosen: string = partial('value');
+const choose: (value: string) => string = handler();
+if (chosen !== 'bound:value' || choose('returned') !== 'bound:returned') throw new Error('trusted receiver');
+try { choose('throw'); throw new Error('missing failure'); } catch (cause) {
+    if (cause !== error) throw new Error('trusted failure was converted');
+}
+if (false) {
+    // @ts-expect-error a trusted partial preserves its original argument
+    choose(42);
+}
+console.log(chosen);
+"#,
+    );
+    assert_eq!(actual.trim(), "bound:value");
+}
+
+#[test]
 fn guarded_partial_holes_retain_the_original_foreign_parameter() {
     let dir = fixture(&[
         (

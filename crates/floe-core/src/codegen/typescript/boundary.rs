@@ -4,6 +4,35 @@ use crate::pretty::{self, Document};
 use super::generator::TypeScriptGenerator;
 
 impl TypeScriptGenerator<'_> {
+    pub(super) fn emit_inference_input(&mut self, expr: &TypedExpr) -> Document {
+        use super::generator::CaptureContext;
+        let previous = std::mem::replace(&mut self.capture_context, CaptureContext::ConstArgument);
+        let doc = self.emit_expr(expr);
+        self.capture_context = previous;
+        doc
+    }
+
+    pub(super) fn inference_ref(reference: Document, boundary: Option<bool>) -> Document {
+        let promise = boundary == Some(true);
+        let async_keyword = if promise { "async " } else { "" };
+        let await_keyword = if promise { "await " } else { "" };
+        let invoke = "(fn as ((...args: A) => R) & F)(...args)";
+        let body = if boundary.is_some() {
+            format!(
+                "try {{ return {{ ok: true as const, value: {await_keyword}({invoke}) }}; }} catch (error) {{ return {{ ok: false as const, error: error instanceof Error ? error : new Error(\"Foreign call failed\", {{ cause: error }}) }}; }}"
+            )
+        } else {
+            format!("return {invoke};")
+        };
+        pretty::concat([
+            pretty::str(format!(
+                "((<F extends (...args: never[]) => unknown>(fn: F) => {async_keyword}<const A extends unknown[], R>(_infer: (receiver: ThisParameterType<F> & {{ call: F }}, ...args: A) => R, ...args: A) => {{ {body} }})("
+            )),
+            reference,
+            pretty::str("))"),
+        ])
+    }
+
     pub(super) fn emit_abi_ref(
         &mut self,
         callee: &TypedExpr,
@@ -137,16 +166,12 @@ impl TypeScriptGenerator<'_> {
         promise: bool,
         arity: Option<usize>,
     ) -> Document {
-        let async_keyword = if promise { "async " } else { "" };
-        let await_keyword = if promise { "await " } else { "" };
+        let mut docs = Vec::new();
         // Keep F itself until arguments are available. The inference witness
         // invokes it as a member of its declared receiver type, so explicit
         // `this`, generic methods and overloads all retain their contracts.
         // Execute the captured function instead of the witness: its receiver
         // is already bound, and neither getters nor arguments may run again.
-        let mut docs = vec![pretty::str(format!(
-            "((<F extends (...args: never[]) => unknown>(fn: F) => {async_keyword}<const A extends unknown[], R>(_infer: (receiver: ThisParameterType<F> & {{ call: F }}, ...args: A) => R, ...args: A) => {{ try {{ return {{ ok: true as const, value: {await_keyword}((fn as ((...args: A) => R) & F)(...args)) }}; }} catch (error) {{ return {{ ok: false as const, error: error instanceof Error ? error : new Error(\"Foreign call failed\", {{ cause: error }}) }}; }} }})("
-        ))];
         if let Some(adapted) = self.emit_abi_ref(callee, type_args, arity) {
             docs.push(adapted);
         } else if let ExprKind::Member { object, field } = &callee.kind {
@@ -165,7 +190,6 @@ impl TypeScriptGenerator<'_> {
             docs.push(self.emit_expr(callee));
             docs.push(self.emit_type_args(type_args));
         }
-        docs.push(pretty::str("))"));
-        pretty::concat(docs)
+        Self::inference_ref(pretty::concat(docs), Some(promise))
     }
 }
