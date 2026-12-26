@@ -638,3 +638,99 @@ def test_unrelated_unknown_label_does_not_hide_required_arguments(lsp):
     assert any("unknown argument `unrelated`" in d["message"] for d in errors)
     assert any("missing required argument `count`" in d["message"] for d in errors)
     assert any("missing required argument `size`" in d["message"] for d in errors)
+
+
+def test_import_choices_are_stable_and_recheck_each_candidate(lsp, tmp_path):
+    for name in ["z_helpers", "a_helpers"]:
+        module = tmp_path / f"{name}.fl"
+        module.write_text("export fn candidate377(): number { 1 }\n")
+        open_doc(lsp, module.as_uri(), module.read_text())
+    uri = (tmp_path / "main.fl").as_uri()
+    source = "const answer = candidate377()\n"
+    diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "is not defined" in d["message"])
+    imports = [a for a in actions_for(lsp, uri, diagnostic) if a["title"].startswith("Import `candidate377`")]
+    assert [a["title"] for a in imports] == [
+        "Import `candidate377` from `./a_helpers.fl`",
+        "Import `candidate377` from `./z_helpers.fl`",
+    ]
+    for action in imports:
+        assert not open_doc(lsp, uri, apply_action(source, uri, action)).errors
+    assert actions_for(lsp, uri, diagnostic) == []
+
+
+def test_missing_import_rechecks_changed_export(lsp, tmp_path):
+    module = tmp_path / "helpers.fl"
+    module.write_text("export fn removed377(): number { 1 }\n")
+    open_doc(lsp, module.as_uri(), module.read_text())
+    uri = (tmp_path / "main.fl").as_uri()
+    source = "const answer = removed377()\n"
+    diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "is not defined" in d["message"])
+    assert any(a["title"].startswith("Import `removed377`") for a in actions_for(lsp, uri, diagnostic))
+    open_doc(lsp, module.as_uri(), "export fn renamed(): number { 1 }\n")
+    assert not any(a["title"].startswith("Import `removed377`") for a in actions_for(lsp, uri, diagnostic))
+
+
+def test_imported_nested_generic_coverage_keeps_completed_constructor(lsp, tmp_path):
+    module = tmp_path / "choices.fl"
+    module.write_text(
+        "export type Inner<T> = Present(T) | Absent\n"
+        "export type Outer<T> = Wrapped(Inner<T>) | Finished\n"
+    )
+    open_doc(lsp, module.as_uri(), module.read_text())
+    uri = (tmp_path / "main.fl").as_uri()
+    source = (
+        'import { Outer, Inner } from "./choices.fl"\n'
+        "fn choose(value: Outer<boolean>): number {\n"
+        "    match value { Wrapped(Present(true)) -> 1, Wrapped(Present(false)) -> 2, Wrapped(Absent) -> 3 }\n"
+        "}\n"
+    )
+    diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "non-exhaustive" in d["message"])
+    action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"] == "Generate missing match branches")
+    fixed = apply_action(source, uri, action)
+    assert "Finished -> todo" in fixed
+    assert "Wrapped(_) -> todo" not in fixed
+    assert not open_doc(lsp, uri, fixed).errors
+    assert actions_for(lsp, uri, diagnostic) == []
+
+
+def test_generic_callback_conflict_identifies_later_inference_evidence(lsp, request, tmp_path):
+    import subprocess
+
+    source = (
+        "fn combine<T>(map: (number) -> T, value: T): T { value }\n"
+        'const answer = combine((n) => "wrong", 1)\n'
+    )
+    path = tmp_path / "main.fl"
+    path.write_text(source)
+    diagnostic = next(d for d in open_doc(lsp, path.as_uri(), source).errors if "argument 1" in d["message"])
+    assert "number" in diagnostic["message"] and "string" in diagnostic["message"]
+    assert "argument 2 at 2:" in diagnostic["message"]
+    assert "constrains a shared type variable" in diagnostic["message"]
+    line = source.splitlines()[1]
+    assert diagnostic["range"]["start"] == {"line": 1, "character": line.index("(n)")}
+    assert diagnostic["range"]["end"] == {"line": 1, "character": line.index(", 1")}
+    assert not any("edit" in a for a in actions_for(lsp, path.as_uri(), diagnostic))
+    cli = subprocess.run(
+        [request.config.getoption("--floe-bin"), "check", str(path)],
+        capture_output=True, text=True,
+    )
+    assert cli.returncode != 0
+    assert "argument 1" in cli.stderr
+    assert "argument 2 at 2:" in cli.stderr
+    assert "number" in cli.stderr and "string" in cli.stderr
+
+
+def test_imported_generic_named_variant_uses_declared_field_names(lsp, tmp_path):
+    module = tmp_path / "events.fl"
+    module.write_text("export type Event<T> = Data { payload: T } | End\n")
+    open_doc(lsp, module.as_uri(), module.read_text())
+    uri = (tmp_path / "main.fl").as_uri()
+    source = (
+        'import { Event } from "./events.fl"\n'
+        "fn choose(value: Event<boolean>): number { match value { End -> 0 } }\n"
+    )
+    diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "non-exhaustive" in d["message"])
+    action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"] == "Generate missing match branches")
+    fixed = apply_action(source, uri, action)
+    assert "Data { payload: _ } -> todo" in fixed
+    assert not open_doc(lsp, uri, fixed).errors

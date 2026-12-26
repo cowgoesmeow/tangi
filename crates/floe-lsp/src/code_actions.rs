@@ -259,6 +259,7 @@ impl FloeLsp {
             return Ok(None);
         }
         let source = doc.content.clone();
+        let snapshot = source.clone();
         let version = doc.version;
         let overlays = docs
             .iter()
@@ -282,7 +283,9 @@ impl FloeLsp {
             .read()
             .await
             .get(&uri)
-            .is_none_or(|doc| doc.version != version)
+            .is_none_or(|doc| {
+                doc.version != version || !std::sync::Arc::ptr_eq(&doc.content, &snapshot)
+            })
         {
             return Ok(None);
         }
@@ -402,9 +405,16 @@ fn validated_actions(
             )
         })
     });
-    actions.sort_by_key(|candidate| {
-        matches!(candidate,
-        CodeActionOrCommand::CodeAction(action) if action.disabled.is_some())
+    actions.sort_by(|left, right| {
+        fn key(candidate: &CodeActionOrCommand) -> (bool, &str) {
+            match candidate {
+                CodeActionOrCommand::CodeAction(action) => {
+                    (action.disabled.is_some(), action.title.as_str())
+                }
+                CodeActionOrCommand::Command(command) => (false, command.title.as_str()),
+            }
+        }
+        key(left).cmp(&key(right))
     });
     actions
 }
@@ -534,6 +544,19 @@ fn match_type(
         Type::Applied { name, args } => (name, args.as_ref()),
         _ => return ty.clone(),
     };
+    if let Some((module, local)) = name.rsplit_once("::")
+        && let Ok(target) = Url::from_file_path(module)
+    {
+        let local = if args.is_empty() {
+            Type::Named(local.to_owned())
+        } else {
+            Type::Applied {
+                name: local.to_owned(),
+                args: args.into(),
+            }
+        };
+        return match_type(docs, &target, &local, seen);
+    }
     if !seen.insert((uri.clone(), name.clone())) {
         return ty.clone();
     }
@@ -564,7 +587,14 @@ fn match_type(
                                     variant
                                         .fields
                                         .iter()
-                                        .map(|field| resolve(&field.type_ann))
+                                        .map(|field| {
+                                            match_type(
+                                                docs,
+                                                uri,
+                                                &resolve(&field.type_ann),
+                                                &mut seen.clone(),
+                                            )
+                                        })
                                         .collect(),
                                 )
                             })
@@ -618,6 +648,11 @@ fn named_variant_fields(
     seen: &mut std::collections::HashSet<Url>,
 ) -> Option<Vec<String>> {
     use floe_core::parser::ast::TypeDef;
+    if let Some((module, local)) = owner.rsplit_once("::")
+        && let Ok(target) = Url::from_file_path(module)
+    {
+        return named_variant_fields(docs, &target, local, variant, seen);
+    }
     if !seen.insert(uri.clone()) {
         return None;
     }
