@@ -4,6 +4,10 @@ use crate::parser::Parser;
 
 #[test]
 fn inference_conflict_reports_call_constraint_location() {
+    let contextual = check(r#"fn f<T>(cb: (T) -> T, x: T, y: T): T { cb(x) }
+const bad = f((v) => v, 1, "wrong")"#);
+    assert!(contextual.iter().any(|d| d.message.contains("argument 3")
+        && d.help.as_deref().is_some_and(|h| h.contains("argument 2 at 2:"))), "{contextual:?}");
     for (signature, arguments) in [
         ("fn same<T>(first: T, second: T): T { first }", "1, \"wrong\""),
         ("fn same<T>(first: Array<T>, second: Array<T>): Array<T> { first }", "[1], [\"wrong\"]"),

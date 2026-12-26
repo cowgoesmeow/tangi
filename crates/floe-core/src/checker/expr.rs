@@ -1675,9 +1675,13 @@ impl Checker {
                                 }
                                 let argument = previous.checked_sub(param_offset)
                                     .and_then(|index| args.get(index))?;
-                                let location = match argument {
-                                    Arg::Positional(e) | Arg::Named { value: e, .. } => e.span,
-                                };
+                                let (Arg::Positional(expr) | Arg::Named { value: expr, .. }) = argument;
+                                // Arrow bodies receive contextual hints after ordinary arguments
+                                // unify. Their inferred inputs cannot establish an earlier origin.
+                                if matches!(expr.kind, ExprKind::Arrow { .. }) {
+                                    return None;
+                                }
+                                let location = expr.span;
                                 Some(format!(
                                     "argument {} at {}:{} constrains a shared type variable with `{actual}`; pass arguments satisfying the same inferred type",
                                     previous + 1, location.line, location.column
