@@ -191,11 +191,6 @@ impl TypeScriptGenerator<'_> {
                 .expect("checked intrinsic")
         });
         let template = intrinsic.map(|function| function.codegen);
-        if template == Some("$floeFilterMap($0, $1)")
-            && let Some(inline) = self.emit_inline_filter_map(plan, args, pipe)
-        {
-            return inline;
-        }
         let partial = plan.slots.iter().any(|slot| matches!(slot, Input::Hole(_)));
         let bindings = if !partial
             && !plan.bindings.is_empty()
@@ -357,14 +352,55 @@ impl TypeScriptGenerator<'_> {
         pretty::concat(docs)
     }
 
-    /// Inline a literal expression callback, not adjacent collection stages.
-    /// Keeping for-of preserves custom iterators, holes, growth and IteratorClose.
-    fn emit_inline_filter_map(
+    /// Lower a whole, explicitly array-returning function to a loop. Other
+    /// expression positions retain the generic helper and its TS inference.
+    pub(super) fn emit_filter_map_function_body(
         &mut self,
-        plan: &Invocation,
-        args: &[TypedArg],
-        pipe: Option<&TypedExpr>,
+        expr: &TypedExpr,
+        return_type: &TypedTypeExpr,
     ) -> Option<Document> {
+        let array_return = match &return_type.kind {
+            crate::parser::ast::TypeExprKind::Array(_) => true,
+            crate::parser::ast::TypeExprKind::Named { name, .. } => name == "Array",
+            _ => false,
+        };
+        if !array_return || crate::lowering::returns::needs_plan(expr) {
+            return None;
+        }
+        let expr = match &expr.kind {
+            ExprKind::Block(items) => {
+                let [item] = items.as_slice() else {
+                    return None;
+                };
+                let crate::parser::ast::ItemKind::Expr(expr) = &item.kind else {
+                    return None;
+                };
+                expr
+            }
+            _ => expr,
+        };
+        let (stage, pipe) = match &expr.kind {
+            ExprKind::Pipe { left, right } => (right.as_ref(), Some(left.as_ref())),
+            ExprKind::Call { .. } => (expr, None),
+            _ => return None,
+        };
+        let plan = self.ctx.lowering.calls.get(&stage.id)?;
+        if plan.target != Target::Intrinsic {
+            return None;
+        }
+        let ExprKind::Call { callee, args, .. } = &stage.kind else {
+            return None;
+        };
+        let dispatch = self.ctx.resolution.dispatch.get(&callee.id)?;
+        if self
+            .ctx
+            .stdlib
+            .lookup(&dispatch.receiver, &dispatch.method)?
+            .codegen
+            != "$floeFilterMap($0, $1)"
+        {
+            return None;
+        }
         let operand = |input| match input {
             Input::Pipe => pipe,
             Input::Argument(i) => Some(value(&args[i])),
@@ -390,36 +426,43 @@ impl TypeScriptGenerator<'_> {
             || param.destructure.is_some()
             || matches!(body.kind, ExprKind::Block(_))
             || crate::lowering::returns::needs_plan(body)
-            || super::expression::expr_contains_await(array)
         {
             return None;
         }
-        // Infer unannotated inputs from their emitted TS expression, which can
-        // retain null even when Floe's Option payload type does not.
+        let result_type = self.emit_type_expr(return_type);
         let input_annotation = param.type_ann.as_ref().map(|ty| self.emit_type_expr(ty));
-        let array = self.emit_expr(array);
-        let (declarations, body) = self.in_projection_scope(|this| this.emit_expr(body));
-        Some(pretty::concat([
-            pretty::str("(() => { const $array"),
-            input_annotation.map_or_else(
-                || pretty::str(""),
-                |ty| pretty::concat([pretty::str(": Array<"), ty, pretty::str(">")]),
-            ),
-            pretty::str(" = "),
-            array,
-            // Hoist only the type witness, not mapper evaluation. Its initializer
-            // is inside the undefined check, so TS infers the actual accepted
-            // element type (including generic and nullable values) without a
-            // shadowable utility type or an evolving-array inference requirement.
-            pretty::str(format!(
-                "; const $result: (typeof $present)[] = []; for (const {} of $array) {{ ",
-                param.name
-            )),
-            declarations.unwrap_or_else(|| pretty::str("")),
-            pretty::str("const $mapped = "),
-            body,
-            pretty::str("; if ($mapped !== undefined) { var $present = $mapped; $result.push($mapped); } } return $result; })()"),
-        ]))
+        let (declarations, contents) = self.in_projection_scope(|this| {
+            let array = this.emit_expr(array);
+            // `satisfies` gives [] a context without widening nullable or
+            // generic elements inferred from the emitted source expression.
+            let (annotation, context) = input_annotation.map_or_else(
+                || (pretty::str(""), pretty::str(" satisfies unknown[]")),
+                |ty| {
+                    (
+                        pretty::concat([pretty::str(": Array<"), ty, pretty::str(">")]),
+                        pretty::str(""),
+                    )
+                },
+            );
+            pretty::concat([
+                pretty::line(),
+                pretty::str("const $array"),
+                annotation,
+                pretty::str(" = ("),
+                array,
+                pretty::str(")"),
+                context,
+                pretty::str("; const $result: "),
+                result_type,
+                pretty::str(format!(
+                    " = []; for (const {} of $array) {{ const $mapped = ",
+                    param.name
+                )),
+                this.emit_expr(body),
+                pretty::str("; if ($mapped !== undefined) $result.push($mapped); } return $result;"),
+            ])
+        });
+        Some(Self::function_block(declarations, contents))
     }
 
     fn captures_receiver(plan: &Invocation, callee: &TypedExpr) -> bool {

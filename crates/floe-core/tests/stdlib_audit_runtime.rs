@@ -107,6 +107,9 @@ fn stdlib_filter_map_preserves_composed_nullable_types_and_null_checking_modes()
 typealias Mapper = (number) -> Option<number>
 typealias Exclude = number
 export const shadowedUtility: Exclude = 7
+export const emptyLiteral = Array.filterMap([], (n) => Some(1))
+export fn emptyLiteralReturn(): Array<number> { Array.filterMap([], (n) => Some(1)) }
+export fn emptyLiteralPipe(): Array<number> { [] |> Array.filterMap((n) => Some(1)) }
 type Box<T> = { value: T }
 export fn boxed<T>(xs: Array<T>) {
     Array.filterMap(xs, (x) => Some(Box { value: x }))
@@ -143,6 +146,9 @@ equal(double([]), []);
 equal(empty([-1, 0, 2]), [4]);
 equal(empty([]), []);
 equal(shadowedUtility, 7);
+equal(emptyLiteral, []);
+equal(emptyLiteralReturn(), []);
+equal(emptyLiteralPipe(), []);
 equal(boxed([undefined, null, 0, false, ""]),
     [{ value: undefined }, { value: null }, { value: 0 }, { value: false }, { value: "" }]);
 equal(boxed([]), []);
@@ -311,6 +317,15 @@ typealias Mapper = (number) -> Option<number>
 export fn direct(xs: Array<number>, mapper: Mapper) { Array.filterMap(xs, mapper) }
 export fn piped(xs: Array<number>, mapper: Mapper) { xs |> Array.filterMap(mapper) }
 export fn inline(xs: Array<number>, mapper: Mapper) { Array.filterMap(xs, (n) => mapper(n)) }
+export fn loop(xs: Array<number>, mapper: (number) -> number): Array<number> {
+    Array.filterMap(xs, (n) => Some(mapper(n)))
+}
+export fn typedLoop(xs: Array<number>, mapper: (number) -> number): Array<number> {
+    xs |> Array.filterMap((n: number) => Some(mapper(n)))
+}
+export fn loopSource(source: () -> Array<number>, mapper: (number) -> number): Array<number> {
+    Array.filterMap(source(), (n) => Some(mapper(n)))
+}
 export fn ordered(left: () -> Array<number>, right: () -> Mapper) { Array.filterMap(left(), right()) }
 export fn orderedPipe(left: () -> Array<number>, right: () -> Mapper) { left() |> Array.filterMap(right()) }
 export const falsity = Array.filterMap([1, 2], (n) => if n == 1 { Some(false) } else { None })
@@ -336,6 +351,23 @@ assert(factories === 1);
 equal(selected([1, 2]), [1, 2]);
 equal(selected([3]), [3]);
 assert(factories === 1);
+const sourceEvents: string[] = [];
+equal(loopSource(
+    () => { sourceEvents.push("source"); return [1, 2]; },
+    n => { sourceEvents.push(`visit:${n}`); return n * 2; }
+), [2, 4]);
+equal(sourceEvents, ["source", "visit:1", "visit:2"]);
+sourceEvents.length = 0;
+equal(loopSource(
+    () => { sourceEvents.push("source"); return []; },
+    () => { throw Error("empty loop callback"); }
+), []);
+equal(sourceEvents, ["source"]);
+const sourceFailure = Error("loop source");
+try {
+    loopSource(() => { throw sourceFailure; }, () => { throw Error("early mapper"); });
+    throw Error("did not throw");
+} catch (error) { assert(error === sourceFailure); }
 const stageEvents: string[] = [];
 equal(stages([1, 2, 3], n => {
     stageEvents.push(`filter:${n}`);
@@ -358,10 +390,15 @@ const large = Array.from({length: 16384}, (_, i) => i);
 equal(direct(large, n => n % 2 === 0 ? n * 3 : undefined),
     large.filter(n => n % 2 === 0).map(n => n * 3));
 for (const filter of [direct, piped, inline]) {
+    equal(filter(large, n => n % 2 === 0 ? n * 3 : undefined),
+        large.filter(n => n % 2 === 0).map(n => n * 3));
     equal(filter([0, 1, 2], n => n === 1 ? undefined : n), [0, 2]);
     // The existing operation removes undefined, not null.
     const nullable = filter([1], () => null);
     assert(nullable.length === 1 && nullable[0] === null);
+}
+for (const filter of [direct, piped, inline, loop, typedLoop]) {
+    equal(filter(large, n => n * 2), large.map(n => n * 2));
     equal(filter([], () => { throw Error("empty callback"); }), []);
     const sparse = [1, , 3] as number[];
     const visited: unknown[] = [];
