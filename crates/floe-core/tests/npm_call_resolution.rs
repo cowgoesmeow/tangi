@@ -28,6 +28,99 @@ fn check(root: &std::path::Path, source: &str) -> floe_core::analyse::AnalysedMo
 }
 
 #[test]
+fn generic_union_foreign_probes_preserve_tagged_payloads() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"target":"ES2022","types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("counter.ts"),
+        r#"export function tick(): number { return 1; }
+export function accept(value: { __tag: "Ready"; value: number } | { __tag: "Missing" }): boolean { return true; }
+export function fields(value: { __tag: "Pair"; _0: number; _1: string } | { __tag: "Named"; count: number }): boolean { return true; }
+export function flag(value: { __tag: "All" } | { __tag: "None" }): boolean { return true; }"#,
+    )
+    .unwrap();
+    let source = r#"import trusted { tick, accept, fields, flag } from "./counter"
+export type Reply<T> = Ready(T) | Missing
+type Details<T> = Pair(T, string) | Named { count: T }
+type Filter = All | None
+export fn run(): Reply<number> { Ready(tick()) }
+export fn forward(value: Reply<number>): boolean { accept(value) }
+export fn detail(value: Details<number>): boolean { fields(value) }
+export fn qualified(): boolean { flag(Filter.All) }
+"#;
+    let resolved = resolve(dir.path(), source);
+    assert!(!resolved.calls.is_empty(), "{:?}", resolved.diagnostics);
+    let original = r#"import { tick } from "./counter.ts"
+export type Reply<T> = Ready(T) | Missing
+export fn run(): Reply<number> { Ready(tick()) }"#;
+    let original = resolve(dir.path(), original);
+    assert!(original.diagnostics.is_empty(), "{:?}", original.diagnostics);
+    let analysed = check(dir.path(), source);
+    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    let path = dir.path().join("forward.fl");
+    fs::write(&path, source).unwrap();
+    let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&path, source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(dir.path().join("forward.ts"), compiled.code).unwrap();
+    fs::write(
+        dir.path().join("consumer.ts"),
+        r#"import { run, forward, detail, qualified, type Reply } from "./forward";
+const reply: Reply<number> = run();
+if (reply.__tag === "Ready") { const value: number = reply.value; }
+forward({ __tag: "Ready", value: 1 });
+forward({ __tag: "Missing" });
+detail({ __tag: "Pair", _0: 1, _1: "two" });
+detail({ __tag: "Named", count: 1 });
+qualified();
+// @ts-expect-error generic payload stays numeric
+forward({ __tag: "Ready", value: "wrong" });
+// @ts-expect-error positional payloads retain their positions
+detail({ __tag: "Pair", _0: "wrong", _1: 1 });
+// @ts-expect-error named payload remains required
+detail({ __tag: "Named" });
+// @ts-expect-error missing variants do not carry ready payloads
+forward({ __tag: "Missing", value: 1 });"#,
+    )
+    .unwrap();
+    check_strict_result_consumer(dir.path());
+    for bad in [
+        source.replace("value: Reply<number>", "value: Reply<string>"),
+        source.replace("value: Details<number>", "value: Details<string>"),
+        source.replace("Ready(tick())", "Ready(\"wrong\")"),
+        source.replace("Filter.All", "Filter.Unknown"),
+    ] {
+        let analysed = check(dir.path(), &bad);
+        assert!(!analysed.diagnostics.is_empty(), "accepted {bad}");
+    }
+    for contract in [
+        r#"{ __tag: "Ready"; value: string } | { __tag: "Missing" }"#,
+        r#"{ __tag: "Ready"; value: number; extra: boolean } | { __tag: "Missing" }"#,
+        r#"{ __tag: "Wrong"; value: number } | { __tag: "Missing" }"#,
+    ] {
+        fs::write(
+            dir.path().join("counter.ts"),
+            format!("export function accept(value: {contract}): boolean {{ return true; }}"),
+        )
+        .unwrap();
+        let bad = r#"import trusted { accept } from "./counter"
+type Reply<T> = Ready(T) | Missing
+export fn forward(value: Reply<number>): boolean { accept(value) }"#;
+        let result = resolve(dir.path(), bad);
+        assert!(
+            result.diagnostics.iter().any(|d| d.code.as_deref() == Some("TS2345")),
+            "accepted incompatible tagged contract {contract}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
 fn modern_result_forwarding_preserves_native_and_emitted_contracts() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

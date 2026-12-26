@@ -397,6 +397,12 @@ impl<'a> Plan<'a> {
             if let ItemKind::TypeDecl(decl) = &item.kind {
                 self.source.push_str(&type_decl_to_ts(decl));
                 self.source.push('\n');
+                if let crate::parser::ast::TypeDef::Union(variants) = &decl.def {
+                    if variants.iter().any(|variant| variant.fields.is_empty()) {
+                        bindings.push(decl.name.as_str());
+                    }
+                    bindings.extend(variants.iter().map(|variant| variant.name.as_str()));
+                }
             }
         }
         Some(bindings)

@@ -1830,7 +1830,10 @@ impl Checker {
                     }
                     for (i, arg_ty, param_ty) in pairs.clone() {
                         let resolved_param = param_ty.deep_resolved();
-                        if !self.types_compatible(&resolved_param, arg_ty) {
+                        if !self.types_compatible(&resolved_param, arg_ty)
+                            && !(self.foreign_calls.contains_key(&callee.id)
+                                && self.native_tagged_argument(&resolved_param, arg_ty))
+                        {
                             let (msg, label) = self.type_mismatch_detail(&resolved_param, arg_ty);
                             let conflicting = self.conflicting_inference_variable(param_ty, arg_ty);
                             let origin = pairs.clone().find_map(|(previous, actual, expected)| {
