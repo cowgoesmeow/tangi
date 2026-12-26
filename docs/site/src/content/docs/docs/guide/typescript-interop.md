@@ -363,6 +363,33 @@ A required structural Floe record contract needs explicit construction of its
 required fields from the imported value; annotating the return alone does not
 materialize missing keys.
 
+### Consuming tagged unions from TypeScript
+
+Generated unions use a `__tag` string discriminant. TypeScript callers can switch
+on it directly; no runtime package is needed. Opt in with `floe config helpers`
+to expose generated helpers from your package's `/helpers` subpath:
+
+```ts
+import { isTag, assertNever, type Variant } from "@acme/users/helpers";
+import type { Reply } from "./generated/replies.js";
+
+type ReadyReply = Variant<Reply, "Ready">;
+function label(reply: Reply): string {
+  if (isTag(reply, "Ready")) return reply.value;
+  switch (reply.__tag) {
+    case "Missing": return "missing";
+    default: return assertNever(reply);
+  }
+}
+```
+
+Here `Reply` is a generated union with `Ready(string)` and `Missing` variants.
+`isTag` narrows a literal tag without copying the original value. Dynamic
+union-valued tags return a boolean without narrowing away possible variants.
+`Variant` selects a payload type, and `assertNever` makes an unhandled variant
+a compile error. Keep `strict` and `exactOptionalPropertyTypes` enabled in
+declaration consumers.
+
 ## Using React hooks
 
 React hooks work directly:
