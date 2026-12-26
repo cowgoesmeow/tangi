@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.23.0-privfloe.1`
+
+- Use `Array.count(predicate)` in a pipeline to count matches without allocating a filtered array. Direct and partially applied forms work too.
+- Record updates no longer warn about deliberately overwritten fields. The checker reports missing fields in incomplete spreads and infers destructured callback parameters in nested updates.
+- Partially applied functions check callback bodies before invocation and infer inputs from fixed arguments. Invalid captured callbacks can now fail at the definition site.
+- Literal-returning selectors preserve string unions across exports. Use `OneOf<"a", "b">` to state an exact public contract.
+- Awaited match branches preserve evaluation order and propagate errors through the enclosing function.
+- The compiler shares imported declarations during analysis and checks cached compiler contents in eight partitions. Every byte is still verified.
+
 ### Private fork release `0.22.0-privfloe.1`
 
 - Breaking syntax change: use `fn name(params): ResultType { body }`, `const` for immutable bindings, local `let` for reassignment and `=>` for closures. Preview migration with `floe check . --fix --dry-run`. Keep the old source and compiler together for rollback.

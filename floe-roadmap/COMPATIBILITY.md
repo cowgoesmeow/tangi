@@ -42,11 +42,13 @@ The isolated Wavelength consumer now uses Floe for job selection, position proje
 
 Against published 0.22 the original and migrated implementations agreed on 114 cases (84 job combinations, six malformed or absent job lists, 24 image inputs). The core typecheck and eight focused tests passed. The deployment workspace has not switched compilers.
 
+The 0.23 rehearsal moves both image-field key unions and the exhaustive mapping into Floe using `OneOf`. The TypeScript method writes through the returned key and re-exports the existing public type names. The candidate passed the core typecheck, 87 focused tests, the package build and Bun and Node callers. Keep this conversion paired with its compiler: 0.22 rejects the literal return contract.
+
 ### 0.22 consumer rehearsal
 
 Wavelength's customer module moved seven business helpers to Floe. The initial rehearsal compared published 0.21 with a disposable 0.22 conversion before the dedicated workspace moved to 0.22. Both passed the core typecheck and 79 focused tests. Across the original, migrated and converted implementations, all 72 parity comparisons passed. Restoring the original customer implementation passed six customer tests.
 
-Keep the TypeScript class boundary, local calendar extraction and image mutation there for now. Floe widens literal return values, so the exact image-field union still comes from TypeScript. Generic payloads preserve nullable values without collapsing distinct absence states. Use explicit exported return types for isolated declarations.
+Keep the TypeScript class boundary, local calendar extraction and image mutation there for now. In 0.22 the exact image-field union came from TypeScript because the compiler widened literal return values. Generic payloads preserve nullable values without collapsing distinct absence states. Use explicit exported return types for isolated declarations.
 
 ## Native Windows handoff
 
@@ -55,7 +57,7 @@ On an authorized Windows x64 machine with Node and mise on `PATH`, copy only `sc
 ```powershell
 node --version
 mise --version
-node .\verify-native.mjs 0.20.0-privfloe.1 0.21.0-privfloe.1
+node .\verify-native.mjs 0.21.0-privfloe.1 0.22.0-privfloe.1
 if ($LASTEXITCODE -ne 0) { throw 'Floe qualification failed' }
 ```
 

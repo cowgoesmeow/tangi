@@ -2,7 +2,7 @@
 
 Run from the repository root on Linux with GNU `time`, `/proc` and Bun. Use the actual binary, not a mise shim: the harness changes project directories. Keep both runs on the same host and use optimized release binaries.
 
-For the 0.21 → 0.22 comparison, run each standalone and LSP harness from its matching checkout: the numeric functions have the same behavior but the declaration syntax changed. Run the paired release gate and generated-code comparison from 0.22; these choose the source syntax per binary.
+Run standalone and LSP probes from the matching checkout for each compiler. Run paired budgets and the generated-code comparison from the candidate checkout. Both 0.22 and 0.23 use the same declaration syntax.
 
 ```sh
 bun install --frozen-lockfile
