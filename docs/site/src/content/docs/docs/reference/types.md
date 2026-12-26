@@ -154,6 +154,18 @@ type Shape =
 
 Positional: single field uses `value`, multiple use `_0`, `_1`. Named fields keep their names.
 
+Generic constructors infer their type arguments from payloads and annotated result
+types. Payloads sharing a type parameter must agree:
+
+```floe
+type Reply<T> = Ready(T) | Missing
+fn ready(value: string): Reply<string> { Ready(value) }
+fn missing(): Reply<string> { Missing }
+```
+
+The expected result also supplies context for nested constructors and callback
+payloads. A `Ready(42)` payload cannot satisfy `Reply<string>`.
+
 ## Newtypes
 
 Single-variant wrappers that are distinct at compile time but erase to their base type at runtime:

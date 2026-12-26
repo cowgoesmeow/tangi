@@ -425,6 +425,7 @@ fn type_base_name(ty: &Type) -> &str {
         Type::Function { .. } => "function",
         Type::TsUnion(_) => "union",
         Type::Named(name)
+        | Type::Applied { name, .. }
         | Type::Foreign { name, .. }
         | Type::Opaque { name, .. }
         | Type::Union { name, .. } => name,

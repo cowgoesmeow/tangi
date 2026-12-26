@@ -630,7 +630,7 @@ fn project_pattern_type(
                 project_pattern_type(ctx, &resolved, variant, field, index)
             }
         }
-        Type::Named(name) => {
+        Type::Named(name) | Type::Applied { name, .. } => {
             if let Some(variant) = variant
                 && let Some(crate::parser::ast::TypeDef::Union(variants)) = ctx.type_defs.get(name)
             {
@@ -638,13 +638,13 @@ fn project_pattern_type(
                     .and_then(|item| {
                         field.map_or_else(|| item.fields.get(index), |name| item.fields.iter().find(|item| item.name.as_deref() == Some(name)))
                     })
-                    .map_or(Type::Unknown, |item| crate::parse_validation::expression_type(&item.type_ann));
+                    .map_or(Type::Unknown, |item| ctx.pattern_field_type(subject, &item.type_ann));
             }
             if let Some(field) = field {
                 return crate::record_resolution::fields_for_emission(name, |name| {
                     ctx.type_defs.get(name).map(|def| (Vec::new(), def.clone()))
                 }).and_then(|fields| fields.into_iter().find(|item| item.name == field))
-                    .map_or(Type::Unknown, |item| crate::parse_validation::expression_type(&item.type_ann));
+                    .map_or(Type::Unknown, |item| ctx.pattern_field_type(subject, &item.type_ann));
             }
             Type::Unknown
         }
