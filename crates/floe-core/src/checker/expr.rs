@@ -1333,7 +1333,7 @@ impl Checker {
             // Validate non-arrow args against the now-resolved param types.
             for &(i, ref actual_ty, arg_span) in &non_arrow_args {
                 if let Some(param_ty) = inst_params.get(i) {
-                    let resolved_param = param_ty.resolved();
+                    let resolved_param = param_ty.deep_resolved();
                     if !self.stdlib_compatible(&resolved_param, actual_ty) {
                         let (msg, label) = self.type_mismatch_detail(&resolved_param, actual_ty);
                         self.emit_error(
@@ -4184,7 +4184,7 @@ impl Checker {
         if unify::unify(param, input).is_ok() {
             return;
         }
-        let expected = param.resolved();
+        let expected = param.deep_resolved();
         if !self.types_compatible(&expected, input) {
             let (msg, label) = self.type_mismatch_detail(&expected, input);
             self.emit_error(
@@ -4496,9 +4496,10 @@ impl Checker {
             | (Type::Set { element: p }, Type::Set { element: a }) => {
                 Self::visit_generic_evidence(p, a, generics, visit);
             }
-            (
-                Type::Map { key: pk, value: pv } | Type::RecordMap { key: pk, value: pv },
-                Type::Map { key: ak, value: av } | Type::RecordMap { key: ak, value: av },
+            (Type::Map { key: pk, value: pv }, Type::Map { key: ak, value: av })
+            | (
+                Type::RecordMap { key: pk, value: pv },
+                Type::RecordMap { key: ak, value: av },
             ) => {
                 Self::visit_generic_evidence(pk, ak, generics, visit);
                 Self::visit_generic_evidence(pv, av, generics, visit);

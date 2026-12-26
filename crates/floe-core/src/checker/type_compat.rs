@@ -639,15 +639,20 @@ impl Checker {
                 _ => false,
             },
 
-            Type::Map { key: k1, value: v1 } | Type::RecordMap { key: k1, value: v1 } => {
-                match actual {
-                    Type::Map { key: k2, value: v2 } | Type::RecordMap { key: k2, value: v2 } => {
-                        self.types_compatible_inner(k1, k2, unknown_is_absence)
-                            && self.types_compatible_inner(v1, v2, unknown_is_absence)
-                    }
-                    _ => false,
+            Type::Map { key: k1, value: v1 } => match actual {
+                Type::Map { key: k2, value: v2 } => {
+                    self.types_compatible_inner(k1, k2, unknown_is_absence)
+                        && self.types_compatible_inner(v1, v2, unknown_is_absence)
                 }
-            }
+                _ => false,
+            },
+            Type::RecordMap { key: k1, value: v1 } => match actual {
+                Type::RecordMap { key: k2, value: v2 } => {
+                    self.types_compatible_inner(k1, k2, unknown_is_absence)
+                        && self.types_compatible_inner(v1, v2, unknown_is_absence)
+                }
+                _ => false,
+            },
 
             Type::Set { element: e1 } => match actual {
                 Type::Set { element: e2 } => {

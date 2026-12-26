@@ -143,9 +143,10 @@ pub fn unify(a: &Type, b: &Type) -> Result<(), UnifyError> {
         | (Type::Settable(x), Type::Settable(y))
         | (Type::Set { element: x }, Type::Set { element: y }) => unify(x, y),
 
-        (
-            Type::Map { key: k1, value: v1 } | Type::RecordMap { key: k1, value: v1 },
-            Type::Map { key: k2, value: v2 } | Type::RecordMap { key: k2, value: v2 },
+        (Type::Map { key: k1, value: v1 }, Type::Map { key: k2, value: v2 })
+        | (
+            Type::RecordMap { key: k1, value: v1 },
+            Type::RecordMap { key: k2, value: v2 },
         ) => {
             unify(k1, k2)?;
             unify(v1, v2)
