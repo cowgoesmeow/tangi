@@ -819,7 +819,7 @@ fn relative_request(from: &Path, target: &Path) -> Result<String> {
         .replace('%', "%25")
         .replace('#', "%23")
         .replace('?', "%3F");
-    Ok(if path.starts_with('.') {
+    Ok(if path.starts_with("../") || path.starts_with("./") {
         path
     } else {
         format!("./{path}")
@@ -1404,6 +1404,16 @@ fn rewrite_map(file: &Path, code: &str, edits: &[(oxc_span::Span, String)]) -> S
     map.into_sourcemap()
 }
 
+// A source request like ../app may resolve back to this package's own
+// index. Keeping ../app/index.js would escape the deployed directory.
+fn js_request(base: &Path, source: &Path, stem: &str, suffix: &str) -> Result<String> {
+    if stem.split('/').any(|part| part == "..") {
+        relative_request(base, &source.with_extension("js"))
+    } else {
+        Ok(format!("{stem}{suffix}.js"))
+    }
+}
+
 pub(super) fn deployment_target(
     file: &Path,
     name: &str,
@@ -1438,8 +1448,12 @@ pub(super) fn deployment_target(
             "{}: unresolved relative module {name}",
             file.display()
         );
-        pending.insert(canonical_module(&target)?);
-        return Ok(explicit.map(|stem| format!("{stem}.js")));
+        let source = canonical_module(&target)?;
+        let request = explicit
+            .map(|stem| js_request(base, &source, stem, ""))
+            .transpose()?;
+        pending.insert(source);
+        return Ok(request);
     }
     let stem = name.strip_suffix(".js").unwrap_or(name);
     let mut found = None;
@@ -1452,7 +1466,9 @@ pub(super) fn deployment_target(
                     "{}: ambiguous relative module {name}; both TypeScript and Floe candidates may exist after migration. Pin the intended source with an explicit .ts, .tsx or .fl extension (including /index for directory imports)",
                     file.display()
                 );
-                found = Some((path.canonicalize()?, format!("{stem}{suffix}.js")));
+                let source = path.canonicalize()?;
+                let request = js_request(base, &source, stem, suffix)?;
+                found = Some((source, request));
             }
         }
     }

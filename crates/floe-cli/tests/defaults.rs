@@ -315,6 +315,8 @@ fn parent_traversal_rechecks_external_siblings_of_project_index() {
     let args = ["build", ".", "--emit", "js", "--out-dir", "dist"];
     success(&root, &args);
     let previous = fs::read(root.join("dist/main.js")).unwrap();
+    let emitted = std::str::from_utf8(&previous).unwrap();
+    assert!(emitted.contains("\"./index.js\""), "{emitted}");
     put(tmp.path(), "app.ts", "export const value = () => 2;");
     let warm = run(&root, &args);
     assert!(!warm.status.success(), "{warm:?}");
