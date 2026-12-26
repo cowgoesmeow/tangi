@@ -145,6 +145,14 @@ export fn imported(source: () -> number): number {
 }
 "#,
         ),
+        (
+            "default.ts",
+            r#"
+import $projection0 from "./dependency"
+export default $projection0
+const chosen = match 1 + 1 { 2 -> 7, _ -> 0 }
+"#,
+        ),
         ("left.ts", "const left = match 1 + 1 { 2 -> 7, _ -> 0 }"),
         ("right.ts", "const right = match 1 + 1 { 2 -> 9, _ -> 0 }"),
     ];
@@ -153,7 +161,7 @@ export fn imported(source: () -> number): number {
     }
     std::fs::write(
         dir.path().join("dependency.ts"),
-        "export const $projection0 = 13;",
+        "export const $projection0 = 13; export default 23;",
     )
     .unwrap();
     let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -187,6 +195,8 @@ import assert from "node:assert/strict";
 import {{ moduleValue, parameter, local, arrow }} from {:?};
 import {{ other }} from {:?};
 import {{ imported }} from {:?};
+import value from {:?};
+assert.equal(value, 23);
 const source = () => 0;
 assert.equal(moduleValue(source), 7);
 assert.equal(parameter(17, source), 17);
@@ -198,6 +208,7 @@ assert.equal(imported(source), 13);
         dir.path().join("bindings.ts"),
         dir.path().join("other-temporaries.ts"),
         dir.path().join("imported.ts"),
+        dir.path().join("default.ts"),
     );
     let execution = std::process::Command::new("bun")
         .args(["--eval", &runner])

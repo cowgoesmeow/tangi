@@ -69,6 +69,9 @@ fn item_bindings(item: &TypedItem, names: &mut HashSet<String>) {
             parameters(&decl.params, names);
         }
         ItemKind::Import(decl) => {
+            if let Some(name) = &decl.default_import {
+                reserve(name, names);
+            }
             for spec in &decl.specifiers {
                 reserve(spec.alias.as_deref().unwrap_or(&spec.name), names);
             }
