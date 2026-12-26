@@ -825,6 +825,18 @@ fn invalid(a, b) {
 }
 
 #[test]
+fn operators_reject_equality_between_distinct_nominal_types() {
+    for operator in ["==", "!="] {
+        let diags = check(&format!(
+            "type User = {{ id: number }}\n\
+             type Order = {{ id: number }}\n\
+             fn same(a: User, b: Order) {{ a {operator} b }}"
+        ));
+        assert!(has_error(&diags, ErrorCode::InvalidComparison), "{diags:?}");
+    }
+}
+
+#[test]
 fn operators_accept_valid_numeric_and_string_operands() {
     let diags = check(
         r#"

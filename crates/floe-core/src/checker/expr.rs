@@ -2301,8 +2301,17 @@ impl Checker {
         right: &Type,
         span: Span,
     ) {
-        let left = self.resolve_type_to_concrete(&left.deep_resolved());
-        let right = self.resolve_type_to_concrete(&right.deep_resolved());
+        let equality = matches!(op, BinOp::Eq | BinOp::NotEq);
+        let left = left.deep_resolved();
+        let right = right.deep_resolved();
+        let (left, right) = if equality {
+            (left, right)
+        } else {
+            (
+                self.resolve_type_to_concrete(&left),
+                self.resolve_type_to_concrete(&right),
+            )
+        };
         if left.is_undetermined() || right.is_undetermined() {
             return;
         }

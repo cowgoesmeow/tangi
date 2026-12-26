@@ -77,8 +77,18 @@ impl Checker {
                     if (left.is_unbound() || right.is_unbound())
                         && !matches!(op, BinOp::Eq | BinOp::NotEq)
                     {
+                        let operation = match op {
+                            BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq => {
+                                "relational comparison"
+                            }
+                            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                                "arithmetic"
+                            }
+                            BinOp::And | BinOp::Or => "logical operation",
+                            BinOp::Eq | BinOp::NotEq => unreachable!(),
+                        };
                         self.emit_error_with_help(
-                            "cannot infer a parameter type from an operator",
+                            format!("cannot infer a parameter type from {operation}"),
                             span,
                             ErrorCode::TypeMismatch,
                             "the input has no inferred concrete type",
