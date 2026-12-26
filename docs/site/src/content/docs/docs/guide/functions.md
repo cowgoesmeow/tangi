@@ -120,6 +120,21 @@ function identity<T>(x: T): T { return x; }
 function pair<A, B>(a: A, b: B): readonly [A, B] { return [a, b] as const; }
 ```
 
+Omitted parameter types can also infer generics. Their input/output relationship
+is preserved in strict TypeScript and generated declarations:
+
+```floe
+export fn identity(value) { value }
+
+type Reply<T> = Ready(T) | Missing
+export fn wrap(value) { Ready(value) }
+```
+
+Calling either function with a string preserves the string payload; a number
+preserves the number payload. Add explicit parameter annotations when inference
+cannot determine a supported signature, such as a receiver used only through
+field or bracket access.
+
 ### Default Parameters
 
 ```floe

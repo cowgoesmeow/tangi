@@ -76,6 +76,10 @@ pub struct Resolution {
     pub dispatch: HashMap<ExprId, Dispatch>,
     /// Source spelling of rigid function parameters used by contextual callbacks.
     pub(crate) generic_names: HashMap<u64, String>,
+    /// Checked annotations for parameters omitted in source, keyed by their binding span.
+    pub(crate) inferred_params: HashMap<Span, crate::parser::ast::TypeExpr>,
+    pub(crate) inferred_generics: HashMap<ExprId, Vec<crate::parser::ast::TypeParam>>,
+    pub(crate) inferred_returns: HashMap<ExprId, crate::parser::ast::TypeExpr>,
     pub(crate) callback_hints: std::collections::HashSet<ExprId>,
     pub(crate) validators: HashMap<ExprId, Type>,
     pub foreign_types: HashMap<ExprId, crate::interop::TsType>,

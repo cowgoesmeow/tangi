@@ -7,6 +7,7 @@ pub mod error_codes;
 mod expr;
 mod hydrator;
 mod imports;
+mod inferred_signature;
 mod items;
 mod match_check;
 pub mod prelude;
@@ -153,9 +154,9 @@ pub(crate) fn body_has_promise_await<T>(expr: &Expr<T>) -> bool {
             } => branches.iter().any(|b| walk(&b.condition) || walk(&b.body)) || walk(otherwise),
             ExprKind::Match { subject, arms } => {
                 walk(subject)
-                    || arms.iter().any(|arm| {
-                        arm.guard.as_ref().is_some_and(walk) || walk(&arm.body)
-                    })
+                    || arms
+                        .iter()
+                        .any(|arm| arm.guard.as_ref().is_some_and(walk) || walk(&arm.body))
             }
             ExprKind::Array(items) | ExprKind::Tuple(items) => items.iter().any(walk),
             // Don't recurse into nested arrows — they're separate async contexts
@@ -253,6 +254,7 @@ pub struct Checker {
     /// them to `ExprKind::Invalid` so codegen skips broken subtrees.
     invalid_exprs: HashSet<ExprId>,
     next_var: u64,
+    inferred_input_requirements: Vec<(Type, Span, &'static str)>,
     /// Standard library function registry.
     stdlib: StdlibRegistry,
     /// Maps expression IDs to their resolved types.
@@ -580,6 +582,7 @@ impl Checker {
             problems: Problems::new(),
             invalid_exprs: HashSet::new(),
             next_var: 0,
+            inferred_input_requirements: Vec::new(),
             stdlib: StdlibRegistry::new(),
             expr_types: ExprTypeMap::new(),
             argument_slots: HashMap::new(),
