@@ -1731,7 +1731,7 @@ impl Checker {
                     };
                     if !self
                         .resolve_type_to_concrete(expected)
-                        .is_string_literal_union()
+                        .has_string_literal_constraint()
                     {
                         continue;
                     }
@@ -4051,7 +4051,7 @@ impl Checker {
                     if let Some(first_param) = inst_params.first() {
                         let expects_literal = self
                             .resolve_type_to_concrete(first_param)
-                            .is_string_literal_union();
+                            .has_string_literal_constraint();
                         let literal = self
                             .ctx
                             .pipe_input_literal
@@ -4059,9 +4059,9 @@ impl Checker {
                             .filter(|_| expects_literal)
                             .map(|value| Type::StringLiteral(value.clone()));
                         let left_ty = literal.as_ref().unwrap_or(left_ty);
-                        let unified = unify::unify(first_param, left_ty).is_ok();
-                        let resolved_first = first_param.resolved();
-                        if !unified && !self.types_compatible(&resolved_first, left_ty) {
+                        let _ = unify::unify(first_param, left_ty);
+                        let resolved_first = first_param.deep_resolved();
+                        if !self.types_compatible(&resolved_first, left_ty) {
                             let (msg, label) = self.type_mismatch_detail(&resolved_first, left_ty);
                             self.emit_error(
                                 format!("argument 1 to `{name}`: {msg}"),
@@ -4113,7 +4113,7 @@ impl Checker {
         let actual = self.check_expr_with_expected(expr, expected.cloned());
         let actual = if expected.is_some_and(|ty| {
             self.resolve_type_to_concrete(&ty.deep_resolved())
-                .is_string_literal_union()
+                .has_string_literal_constraint()
         }) {
             self.refine_literal_result(expr, actual)
         } else {
@@ -4190,7 +4190,7 @@ impl Checker {
     ) {
         let expects_literal = self
             .resolve_type_to_concrete(&param.deep_resolved())
-            .is_string_literal_union();
+            .has_string_literal_constraint();
         let literal = self
             .ctx
             .pipe_input_literal
@@ -4198,9 +4198,7 @@ impl Checker {
             .filter(|_| expects_literal)
             .map(|value| Type::StringLiteral(value.clone()));
         let input = literal.as_ref().unwrap_or(input);
-        if unify::unify(param, input).is_ok() && !expects_literal {
-            return;
-        }
+        let _ = unify::unify(param, input);
         let expected = param.deep_resolved();
         if !self.types_compatible(&expected, input) {
             let (msg, label) = self.type_mismatch_detail(&expected, input);

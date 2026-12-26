@@ -76,6 +76,8 @@ Wrong key or value types are rejected. Direct TypeScript methods such as `states
 
 Literal-union keys and values accept matching literal arguments in direct calls and pipes, but not wider `string` parameters. Local aliases (`const local = states`) keep typed native methods such as `local.get(key)`, `local.set(key, value)` and `local.size`; native `set`, `delete` and `clear` mutate their receiver.
 
+Singleton literal types such as `Map<"ready", "yes">` follow the same rule. Mutable Map references are invariant in both key and value types: a `Map<string, "yes" | "no">` cannot be widened to `Map<string, string>`, because native `.set` could otherwise write an invalid value through that alias. Immutable `Map.*` operations still infer their types from the supplied map.
+
 Maps whose key or value types require lossy boundary wrapping, including nullable keys or values, remain on the structural TypeScript surface and cannot be passed to Floe `Map.*`. In particular, `null` and `undefined` are distinct JavaScript Map keys; Floe's `Option` must not silently conflate them.
 
 ## Audit and compatibility decisions

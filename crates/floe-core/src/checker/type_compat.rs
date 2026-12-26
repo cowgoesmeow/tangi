@@ -302,7 +302,9 @@ impl Checker {
         let Type::Record(fields) = expected else {
             return false;
         };
-        let Some((_, tag)) = fields.iter().find(|(name, _)| name == crate::type_layout::TAG_FIELD)
+        let Some((_, tag)) = fields
+            .iter()
+            .find(|(name, _)| name == crate::type_layout::TAG_FIELD)
         else {
             return false;
         };
@@ -317,11 +319,19 @@ impl Checker {
             return false;
         };
         if let Some(crate::parser::ast::Expr {
-            kind: crate::parser::ast::ExprKind::Construct { type_name, args, spread: None, .. },
+            kind:
+                crate::parser::ast::ExprKind::Construct {
+                    type_name,
+                    args,
+                    spread: None,
+                    ..
+                },
             ..
         }) = argument
             && args.is_empty()
-            && variants.iter().any(|variant| variant.name == *type_name && variant.fields.is_empty())
+            && variants
+                .iter()
+                .any(|variant| variant.name == *type_name && variant.fields.is_empty())
         {
             return self.types_compatible(tag, &Type::StringLiteral(type_name.clone()));
         }
@@ -641,8 +651,10 @@ impl Checker {
 
             Type::Map { key: k1, value: v1 } => match actual {
                 Type::Map { key: k2, value: v2 } => {
-                    self.types_compatible_inner(k1, k2, unknown_is_absence)
-                        && self.types_compatible_inner(v1, v2, unknown_is_absence)
+                    self.types_compatible_inner(k1, k2, false)
+                        && self.types_compatible_inner(k2, k1, false)
+                        && self.types_compatible_inner(v1, v2, false)
+                        && self.types_compatible_inner(v2, v1, false)
                 }
                 _ => false,
             },

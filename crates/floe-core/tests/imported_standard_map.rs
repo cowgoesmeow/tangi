@@ -256,3 +256,103 @@ fn imported_maps_do_not_match_plain_records_or_different_merge_values() {
         assert!(result.has_errors(), "accepted {body}");
     }
 }
+
+#[test]
+fn singleton_literal_maps_support_direct_piped_and_native_calls() {
+    let dir = fixture();
+    fs::write(
+        dir.path().join("singleton.ts"),
+        "export const states = new Map<\"ready\", \"yes\">();",
+    )
+    .unwrap();
+    let imports = "import { states } from \"./singleton\"";
+    let result = compile(
+        dir.path(),
+        imports,
+        r#"
+const local = states
+export fn direct(): boolean { Map.has(states, "ready") }
+export fn piped(): boolean { states |> Map.has("ready") }
+export fn hole(): boolean { "ready" |> Map.has(states, _) }
+export fn update() { Map.set(states, "ready", "yes") }
+export fn pipedValue() { "yes" |> Map.set(states, "ready", _) }
+export fn nativeGet() { local.get("ready") }
+export fn nativeSet() { local.set("ready", "yes") }
+"#,
+    );
+    assert!(!result.has_errors(), "{:?}", result.diagnostics);
+    assert_typescript(&dir, &result);
+    for body in [
+        "export fn wrong(): boolean { Map.has(states, \"pending\") }",
+        "export fn wide(key: string): boolean { states |> Map.has(key) }",
+        "export fn wrong() { Map.set(states, \"ready\", \"no\") }",
+        "const local = states\nexport fn wrong() { local.set(\"ready\", \"no\") }",
+        "const local = states\nexport fn wide(key: string) { local.get(key) }",
+    ] {
+        let result = compile(dir.path(), imports, body);
+        assert!(result.has_errors(), "accepted {body}");
+    }
+}
+
+#[test]
+fn mutable_maps_are_invariant_through_function_and_pipe_aliases() {
+    let dir = fixture();
+    fs::write(
+        dir.path().join("variance.ts"),
+        r#"
+export const narrow = new Map<"ready" | "pending", number>();
+export const wide = new Map<string, number>();
+export const narrowValues = new Map<string, "yes" | "no">();
+"#,
+    )
+    .unwrap();
+    for (imports, body) in [
+        (
+            "import { narrow, wide } from \"./variance\"",
+            "export fn wrong() { wide |> Map.merge(narrow, _) }",
+        ),
+        (
+            "import { narrow, wide } from \"./variance\"",
+            "export fn wrong() { narrow |> Map.merge(wide) }",
+        ),
+        (
+            "import { narrowValues } from \"./variance\"",
+            "fn mutate(map: Map<string, string>) { map.set(\"ready\", \"maybe\") }\nexport fn wrong() { mutate(narrowValues) }",
+        ),
+        (
+            "import { narrowValues } from \"./variance\"",
+            "fn mutate(map: Map<string, string>) { map.set(\"ready\", \"maybe\") }\nexport fn wrong() { narrowValues |> mutate }",
+        ),
+        (
+            "import { narrowValues } from \"./variance\"",
+            "export fn wrong() { const local: Map<string, string> = narrowValues\nlocal.set(\"ready\", \"maybe\") }",
+        ),
+        (
+            "import { narrow } from \"./variance\"",
+            "fn mutate(map: Map<string, number>) { map.set(\"missing\", 1) }\nexport fn wrong() { mutate(narrow) }",
+        ),
+    ] {
+        let result = compile(dir.path(), imports, body);
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code.as_deref() == Some("E001")),
+            "expected a type mismatch for {body}: {:?}",
+            result.diagnostics
+        );
+    }
+    let result = compile(
+        dir.path(),
+        "import { narrowValues } from \"./variance\"",
+        r#"
+export fn unchanged(map: Map<string, string>): Map<string, string> { map }
+export fn get(): Option<string> { Map.get(narrowValues, "ready") }
+export fn update() { Map.set(narrowValues, "ready", "yes") }
+export fn native() { const local = narrowValues
+local.set("ready", "no") }
+"#,
+    );
+    assert!(!result.has_errors(), "{:?}", result.diagnostics);
+    assert_typescript(&dir, &result);
+}

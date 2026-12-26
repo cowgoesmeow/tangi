@@ -460,6 +460,10 @@ impl Type {
         }
     }
 
+    pub(crate) fn has_string_literal_constraint(&self) -> bool {
+        matches!(self, Type::StringLiteral(_)) || self.is_string_literal_union()
+    }
+
     /// If this is a TsUnion of all StringLiterals, return the string values.
     pub(crate) fn as_string_literal_variants(&self) -> Option<Vec<&str>> {
         if let Type::TsUnion(members) = self {
