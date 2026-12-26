@@ -26,6 +26,7 @@ Collection and value-transforming stdlib functions are **data-first**, so `Array
 | `Array.map` | `(Array<T>, (T) -> U) -> Array<U>` | Transform each element |
 | `Array.filter` | `(Array<T>, (T) -> boolean) -> Array<T>` | Keep elements matching predicate |
 | `Array.find` | `(Array<T>, (T) -> boolean) -> Option<T>` | First element matching predicate |
+| `Array.count` | `(Array<T>, (T) -> boolean) -> number` | Count matches in one pass, without allocating a filtered array |
 | `Array.findMap` | `(Array<T>, (T) -> Option<U>) -> Option<U>` | First Some returned by the callback; stops immediately, or returns None |
 | `Array.findIndex` | `(Array<T>, (T) -> boolean) -> Option<number>` | Index of first match |
 | `Array.findLast` | `(Array<T>, (T) -> boolean) -> Option<T>` | Last element matching predicate |
@@ -101,6 +102,9 @@ const csv = ["a", "b", "c"] |> Array.join(", ")  // "a, b, c"
 
 // filterMap — map + filter in one pass
 const ages = inputs |> Array.filterMap((s) => Number.parse(s) |> Result.toOption)
+
+// Count matching items without building a temporary array.
+const positives = [-1, 0, 3] |> Array.count((x) => x > 0)
 
 // findMap — stop at the first successful conversion (including 0, false or "")
 const firstAge = inputs |> Array.findMap((s) => Number.parse(s) |> Result.toOption)

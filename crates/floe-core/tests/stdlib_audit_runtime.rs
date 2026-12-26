@@ -140,6 +140,35 @@ equal(calls, ["left", "right"]);
 }
 
 #[test]
+fn stdlib_array_count_visits_present_items_once() {
+    strict_run(
+        r#"
+export fn direct(xs: Array<number>, test: (number) -> boolean) { Array.count(xs, test) }
+export fn piped(xs: Array<number>, test: (number) -> boolean) { xs |> Array.count(test) }
+typealias Predicate = (number) -> boolean
+export fn ordered(xs: () -> Array<number>, test: () -> Predicate) { xs() |> Array.count(test()) }
+export const positive = [-1, 0, 3] |> Array.count((value) => value > 0)
+"#,
+        r#"
+const result: number = positive;
+equal(result, 1);
+for (const count of [direct, piped]) {
+    const xs = [0, 1, 2, 3];
+    const visited: number[] = [];
+    delete xs[1];
+    equal(count(xs, n => { visited.push(n); xs.push(4); return n % 2 === 0; }), 2);
+    equal(visited, [0, 2, 3]);
+    equal(count([], () => { throw Error('visited empty input'); }), 0);
+}
+const order: string[] = [];
+equal(ordered(() => { order.push('array'); return [0, 1]; },
+    () => { order.push('factory'); return n => { order.push(String(n)); return false; }; }), 0);
+equal(order, ['array', 'factory', '0', '1']);
+"#,
+    );
+}
+
+#[test]
 fn stdlib_array_find_map_infers_and_short_circuits_in_expression_order() {
     strict_run(
         r#"
