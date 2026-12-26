@@ -28,6 +28,12 @@ Keep the previous binary pin, package lock, API snapshot and deployable output t
 3. Each platform's mise installs its checksummed, unpublished archive in a clean home. Linux ARM64 runs under QEMU and Windows x64 under Wine in offline Kiri containers. Each installed compiler checks the project and builds ESM, source maps and declarations. The Linux host checks the same strict NodeNext consumer against each output and runs it with Node and Bun. This does not test GitHub asset selection, native Windows shell activation or ARM hardware. Wine can reject unversioned symlinks; the exact version must resolve through mise.
 4. On each native target after publication, run `node scripts/verify-native.mjs PREVIOUS CURRENT` with exact published versions without `v`. This exercises GitHub asset selection through mise, separate builds in a Unicode path, execution and rollback. Record native host evidence independently of the archive tests.
 
+### 0.22 consumer rehearsal
+
+Wavelength's customer module moved seven business helpers to Floe. The live workspace uses published 0.21; the 0.22 conversion ran in a disposable copy. Both passed the core typecheck and 79 focused tests. Across the original, migrated and converted implementations, all 72 parity comparisons passed. Restoring the original customer implementation passed six customer tests.
+
+Keep the TypeScript class boundary, local calendar extraction and image mutation there for now. Floe widens literal return values, so the exact image-field union still comes from TypeScript. Generic payloads preserve nullable values without collapsing distinct absence states. Use explicit exported return types for isolated declarations.
+
 ## Native Windows handoff
 
 On an authorized Windows x64 machine with Node and mise on `PATH`, copy only `scripts/verify-native.mjs` into a temporary directory. In PowerShell, run the following for the two published versions (advance both pins after publication):
