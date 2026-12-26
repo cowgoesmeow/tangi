@@ -50,11 +50,13 @@ pub enum Step {
     },
     If {
         name: String,
+        ty: std::sync::Arc<crate::checker::Type>,
         branches: Vec<(Plan, Plan)>,
         otherwise: Plan,
     },
     Match {
         name: String,
+        ty: std::sync::Arc<crate::checker::Type>,
         subject: TypedExpr,
         arms: Vec<Arm>,
     },
@@ -68,7 +70,7 @@ impl Returns {
     }
 
     pub fn plan(&self, expr: &TypedExpr) -> Option<Plan> {
-        if !has_unwrap(expr) {
+        if !needs_plan(expr) {
             return None;
         }
         let mut builder = Builder {
@@ -204,6 +206,7 @@ impl Builder<'_> {
         Plan {
             steps: vec![Step::If {
                 name,
+                ty: expr.ty.clone(),
                 branches,
                 otherwise,
             }],
@@ -212,7 +215,7 @@ impl Builder<'_> {
     }
 
     fn lower(&mut self, expr: &TypedExpr) -> Plan {
-        if !has_unwrap(expr) {
+        if !matches!(expr.kind, ExprKind::Block(_)) && !needs_plan(expr) {
             return Plan {
                 steps: Vec::new(),
                 value: expr.clone(),
@@ -264,6 +267,7 @@ impl Builder<'_> {
                 let name = self.name();
                 steps.push(Step::Match {
                     name: name.clone(),
+                    ty: expr.ty.clone(),
                     subject,
                     arms,
                 });
@@ -312,76 +316,78 @@ impl Builder<'_> {
     }
 }
 
+/// Async matches need statement control flow rather than an async IIFE,
+/// which would add suspension points and assimilate promise-valued arms.
+pub(crate) fn needs_plan(expr: &TypedExpr) -> bool {
+    contains_control_flow(expr, |value| {
+        matches!(value.kind, ExprKind::Unwrap(_))
+            || matches!(value.kind, ExprKind::Match { .. })
+                && crate::checker::body_has_promise_await(value)
+    })
+}
+
 /// Stop at function and collect boundaries: those own their `?` operators.
 pub(crate) fn has_unwrap(expr: &TypedExpr) -> bool {
+    contains_control_flow(expr, |value| matches!(value.kind, ExprKind::Unwrap(_)))
+}
+
+fn contains_control_flow(expr: &TypedExpr, predicate: fn(&TypedExpr) -> bool) -> bool {
+    if predicate(expr) {
+        return true;
+    }
+    let contains = |value: &TypedExpr| contains_control_flow(value, predicate);
+    let arg_contains = |arg: &crate::parser::ast::TypedArg| {
+        let (Arg::Positional(value) | Arg::Named { value, .. }) = arg;
+        contains(value)
+    };
+    let part_contains = |part: &crate::parser::ast::TypedTemplatePart| {
+        matches!(part, TemplatePart::Expr(value) if contains(value))
+    };
     match &expr.kind {
-        ExprKind::Unwrap(_) => true,
         ExprKind::Block(items) => items.iter().any(|item| match &item.kind {
-            ItemKind::Const(decl) => has_unwrap(&decl.value),
-            ItemKind::Expr(value) | ItemKind::Assign { value, .. } => has_unwrap(value),
+            ItemKind::Const(decl) => contains(&decl.value),
+            ItemKind::Expr(value) | ItemKind::Assign { value, .. } => contains(value),
             _ => false,
         }),
         ExprKind::Binary { left, right, .. } | ExprKind::Pipe { left, right } => {
-            has_unwrap(left) || has_unwrap(right)
+            contains(left) || contains(right)
         }
-        ExprKind::Unary { operand, .. } => has_unwrap(operand),
-        ExprKind::Value(inner) | ExprKind::Grouped(inner) | ExprKind::Spread(inner) => {
-            has_unwrap(inner)
-        }
-        ExprKind::Call { callee, args, .. } => {
-            has_unwrap(callee) || args.iter().any(arg_has_unwrap)
-        }
+        ExprKind::Unary { operand, .. } => contains(operand),
+        ExprKind::Unwrap(inner) | ExprKind::Value(inner) | ExprKind::Grouped(inner)
+        | ExprKind::Spread(inner) => contains(inner),
+        ExprKind::Call { callee, args, .. } => contains(callee) || args.iter().any(arg_contains),
         ExprKind::Construct { spread, args, .. } => {
-            spread.as_ref().is_some_and(|value| has_unwrap(value))
-                || args.iter().any(arg_has_unwrap)
+            spread.as_ref().is_some_and(|value| contains(value)) || args.iter().any(arg_contains)
         }
-        ExprKind::Member { object, .. } => has_unwrap(object),
-        ExprKind::Index { object, index } => has_unwrap(object) || has_unwrap(index),
-        ExprKind::If {
-            branches,
-            otherwise,
-        } => {
-            branches
-                .iter()
-                .any(|branch| has_unwrap(&branch.condition) || has_unwrap(&branch.body))
-                || has_unwrap(otherwise)
+        ExprKind::Member { object, .. } => contains(object),
+        ExprKind::Index { object, index } => contains(object) || contains(index),
+        ExprKind::If { branches, otherwise } => {
+            branches.iter().any(|branch| contains(&branch.condition) || contains(&branch.body))
+                || contains(otherwise)
         }
         ExprKind::Match { subject, arms } => {
-            has_unwrap(subject)
-                || arms
-                    .iter()
-                    .any(|arm| arm.guard.as_ref().is_some_and(has_unwrap) || has_unwrap(&arm.body))
+            contains(subject) || arms.iter().any(|arm| {
+                arm.guard.as_ref().is_some_and(contains) || contains(&arm.body)
+            })
         }
-        ExprKind::Parse { value, .. } => has_unwrap(value),
-        ExprKind::Mock { overrides, .. } => overrides.iter().any(arg_has_unwrap),
-        ExprKind::Array(values) | ExprKind::Tuple(values) => values.iter().any(has_unwrap),
-        ExprKind::Object(fields) => fields.iter().any(|(_, value)| has_unwrap(value)),
-        ExprKind::TemplateLiteral(parts) => parts.iter().any(part_has_unwrap),
-        ExprKind::TaggedTemplate { tag, parts } => {
-            has_unwrap(tag) || parts.iter().any(part_has_unwrap)
-        }
-        ExprKind::Jsx(element) => jsx_has_unwrap(element),
+        ExprKind::Parse { value, .. } => contains(value),
+        ExprKind::Mock { overrides, .. } => overrides.iter().any(arg_contains),
+        ExprKind::Array(values) | ExprKind::Tuple(values) => values.iter().any(contains),
+        ExprKind::Object(fields) => fields.iter().any(|(_, value)| contains(value)),
+        ExprKind::TemplateLiteral(parts) => parts.iter().any(part_contains),
+        ExprKind::TaggedTemplate { tag, parts } => contains(tag) || parts.iter().any(part_contains),
+        ExprKind::Jsx(element) => jsx_contains_control_flow(element, predicate),
         _ => false,
     }
 }
 
-fn arg_has_unwrap(arg: &crate::parser::ast::TypedArg) -> bool {
-    let (Arg::Positional(value) | Arg::Named { value, .. }) = arg;
-    has_unwrap(value)
-}
-
-fn part_has_unwrap(part: &crate::parser::ast::TypedTemplatePart) -> bool {
-    matches!(part, TemplatePart::Expr(value) if has_unwrap(value))
-}
-
-fn jsx_has_unwrap(element: &TypedJsxElement) -> bool {
+fn jsx_contains_control_flow(element: &TypedJsxElement, predicate: fn(&TypedExpr) -> bool) -> bool {
+    let contains = |value: &TypedExpr| contains_control_flow(value, predicate);
     let children = match &element.kind {
-        JsxElementKind::Element {
-            props, children, ..
-        } => {
+        JsxElementKind::Element { props, children, .. } => {
             if props.iter().any(|prop| match prop {
-                JsxProp::Named { value, .. } => value.as_ref().is_some_and(has_unwrap),
-                JsxProp::Spread { expr, .. } => has_unwrap(expr),
+                JsxProp::Named { value, .. } => value.as_ref().is_some_and(contains),
+                JsxProp::Spread { expr, .. } => contains(expr),
             }) {
                 return true;
             }
@@ -390,8 +396,8 @@ fn jsx_has_unwrap(element: &TypedJsxElement) -> bool {
         JsxElementKind::Fragment { children } => children,
     };
     children.iter().any(|child| match child {
-        JsxChild::Expr(value) => has_unwrap(value),
-        JsxChild::Element(element) => jsx_has_unwrap(element),
+        JsxChild::Expr(value) => contains(value),
+        JsxChild::Element(element) => jsx_contains_control_flow(element, predicate),
         JsxChild::Text(_) => false,
     })
 }

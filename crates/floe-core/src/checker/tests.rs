@@ -3,6 +3,72 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn literal_union_function_returns() {
+    let diagnostics = check(r#"
+typealias Field = OneOf<"img_url", "background_img_url">
+typealias Key = OneOf<"imgUrl", "backgroundImgUrl">
+export fn imageKey(field: Field): Key {
+    match field {
+        "img_url" -> "imgUrl",
+        "background_img_url" -> "backgroundImgUrl",
+    }
+}
+export fn inferred(flag: boolean) {
+    if flag { "imgUrl" } else { "backgroundImgUrl" }
+}
+export fn consume(field: Field): Key { imageKey(field) }
+export fn inferredCall(flag: boolean): Key { inferred(flag) }
+export fn literalCall(): Key { imageKey("img_url") }
+export fn widened(flag: boolean, value: string): string {
+    if flag { "imgUrl" } else { value }
+}
+export fn plain(): string { "ordinary" }
+"#);
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn literal_union_function_returns_reject_wrong_and_wide_strings() {
+    for body in [r#""wrong""#, "value", r#"if flag { "imgUrl" } else { "wrong" }"#] {
+        let source = format!(r#"
+typealias Key = OneOf<"imgUrl", "backgroundImgUrl">
+export fn invalid(value: string, flag: boolean): Key {{ {body} }}
+"#);
+        let diagnostics = check(&source);
+        assert!(has_error(&diagnostics, ErrorCode::TypeMismatch), "{diagnostics:?}");
+    }
+}
+
+#[test]
+fn literal_union_function_returns_reject_invalid_partial_and_piped_literals() {
+    for expression in [
+        r#"select("wrong", _)"#,
+        r#""wrong" |> select(true)"#,
+        r#""wrong" |> select(_, true)"#,
+        r#""wrong" |> single"#,
+    ] {
+        let source = format!(r#"
+typealias Key = OneOf<"a", "b">
+fn single(key: Key): Key {{ key }}
+fn select(key: Key, flag: boolean): Key {{ if flag {{ key }} else {{ "b" }} }}
+export fn invalid() {{ {expression} }}
+"#);
+        assert!(has_error(&check(&source), ErrorCode::TypeMismatch), "{expression}");
+    }
+}
+
+#[test]
+fn literal_union_function_returns_are_visible_to_editor() {
+    let program = Parser::new(r#"export fn key(flag: boolean) {
+        if flag { "imgUrl" } else { "backgroundImgUrl" }
+    }"#).parse_program().unwrap();
+    let (diagnostics, names, _, _) = Checker::new().check_with_types(&program);
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    let signature = &names["key"];
+    assert!(signature.contains("\"imgUrl\"") && signature.contains("\"backgroundImgUrl\""), "{signature}");
+}
+
+#[test]
 fn inference_conflict_reports_call_constraint_location() {
     let contextual = check(r#"fn f<T>(cb: (T) -> T, x: T, y: T): T { cb(x) }
 const bad = f((v) => v, 1, "wrong")"#);
@@ -5102,6 +5168,19 @@ fn unresolved_destructuring_does_not_infer_error_by_name() {
 }
 
 // ── Partial application with _ placeholder ──────────────────
+
+#[test]
+fn partial_application_checks_captured_callback_bodies() {
+    let diagnostics = check("export const positive = Array.count(_, (n) => n > 0)");
+    assert!(has_error(&diagnostics, ErrorCode::TypeMismatch), "{diagnostics:?}");
+    let diags = check(r#"
+fn apply(n: number, f: (number) -> string): string { f(n) }
+const wrong = apply(_, (n) => n + 1)
+const missing = apply(_, (n) => absent(n))
+"#);
+    assert!(has_error(&diags, ErrorCode::TypeMismatch), "{diags:?}");
+    assert!(has_error_containing(&diags, "absent"), "{diags:?}");
+}
 
 #[test]
 fn partial_application_no_error() {
@@ -10735,7 +10814,7 @@ fn ambient_type_alias_resolves_as_type() {
 
     let source = "export fn f(v: AlgorithmIdentifier): number { 0 }";
     let program = Parser::new(source).parse_program().expect("parse");
-    let checker = Checker::from_context(HashMap::new(), HashMap::new(), Some(ambient));
+    let checker = Checker::from_context(Default::default(), HashMap::new(), Some(ambient));
     let diags = checker.check(&program);
     assert!(
         !has_error(&diags, ErrorCode::UndefinedName),
@@ -10773,7 +10852,7 @@ export fn f(u: URL): string {
 }
 "#;
     let program = Parser::new(source).parse_program().expect("parse");
-    let checker = Checker::from_context(HashMap::new(), HashMap::new(), Some(ambient));
+    let checker = Checker::from_context(Default::default(), HashMap::new(), Some(ambient));
     let diags = checker.check(&program);
     assert!(
         diags.iter().all(|d| d.severity != Severity::Error),
@@ -11119,7 +11198,7 @@ fn an_ambient_global_value_does_not_shadow_a_stdlib_type() {
 
     let source = "export fn f(u: URL): number { 0 }";
     let program = Parser::new(source).parse_program().expect("parse");
-    let checker = Checker::from_context(HashMap::new(), HashMap::new(), Some(ambient));
+    let checker = Checker::from_context(Default::default(), HashMap::new(), Some(ambient));
     let diags = checker.check(&program);
     assert!(
         !has_error_containing(&diags, "is a value, not a type"),
@@ -11202,7 +11281,7 @@ fn an_ambient_global_does_not_replace_a_stdlib_module() {
 
     let source = "export fn f(): Date { Date.now() }";
     let program = Parser::new(source).parse_program().expect("parse");
-    let checker = Checker::from_context(HashMap::new(), HashMap::new(), Some(ambient));
+    let checker = Checker::from_context(Default::default(), HashMap::new(), Some(ambient));
     let diags = checker.check(&program);
     assert!(
         diags.iter().all(|d| d.severity != Severity::Error),
@@ -11339,7 +11418,7 @@ fn check_with_ambient(source: &str, interfaces: &[&str], namespaces: &[&str]) ->
         ambient.namespaces.insert((*name).to_string());
     }
     let program = Parser::new(source).parse_program().expect("parse");
-    let checker = Checker::from_context(HashMap::new(), HashMap::new(), Some(ambient));
+    let checker = Checker::from_context(Default::default(), HashMap::new(), Some(ambient));
 
     checker.check(&program)
 }
@@ -11619,7 +11698,7 @@ fn check_npm_import(
     dts: HashMap<String, Vec<crate::interop::DtsExport>>,
 ) -> Vec<Diagnostic> {
     let program = Parser::new(source).parse_program().expect("parse");
-    let mut checker = Checker::from_context(HashMap::new(), dts, None);
+    let mut checker = Checker::from_context(Default::default(), dts, None);
     checker.set_missing_npm_packages(
         missing
             .iter()
@@ -11939,7 +12018,7 @@ export fn main(): unknown { mystery(1) }
             ts_type: TsType::Named("typeof mystery".to_string()),
         }],
     );
-    let checker = Checker::from_context(HashMap::new(), dts, None);
+    let checker = Checker::from_context(Default::default(), dts, None);
     let (diags, _types, invalid_exprs, _shadowed) = checker.check_full(&program);
 
     assert!(

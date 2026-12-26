@@ -190,7 +190,11 @@ impl Checker {
         self.references.record(def, target);
         let expected = self.env.lookup(name).cloned().expect("resolved local");
         let prev = self.ctx.expected_type.replace(expected.clone());
-        let actual = self.check_expr(value);
+        let actual = if expected.is_string_literal_union() {
+            self.check_literal_result(value)
+        } else {
+            self.check_expr(value)
+        };
         self.ctx.expected_type = prev;
         self.resolve_const_type(actual, Some(&expected), &None, value, target);
     }
@@ -213,7 +217,11 @@ impl Checker {
             self.ctx.expected_type = Some(dt.clone());
         }
 
-        let value_type = self.check_expr(&decl.value);
+        let value_type = if declared_type.as_ref().is_some_and(Type::is_string_literal_union) {
+            self.check_literal_result(&decl.value)
+        } else {
+            self.check_expr(&decl.value)
+        };
 
         self.ctx.expected_type = prev_expected;
 
@@ -249,6 +257,13 @@ impl Checker {
             &decl.value,
             span,
         );
+
+        // A mutable initializer describes the first value, not every future write.
+        if decl.mutable && declared_type.is_none()
+            && (final_type.is_string_literal_union() || matches!(final_type, Type::StringLiteral(_)))
+        {
+            final_type = Type::String;
+        }
 
         // If the checker inferred Result (untrusted import wrapping) but the tsrs probe
         // resolved to a concrete unwrapped type, re-wrap so the Result isn't lost.
@@ -547,6 +562,9 @@ impl Checker {
                     continue;
                 }
                 let g = hydrator.generic_for(&tp.name, &mut self.next_var);
+                self.expr_types.resolution_mut().generic_names.insert(
+                    g.var_id().expect("hydrated generic"), tp.name.clone(),
+                );
                 self.active_type_params.insert(tp.name.clone(), g);
             }
         }
@@ -723,7 +741,13 @@ impl Checker {
         }
 
         // Check body
-        let body_type = self.check_expr(&decl.body);
+        let body_type = if self.ctx.current_return_type.as_ref().is_some_and(|ty| {
+            ty.is_string_literal_union() || matches!(ty, Type::StringLiteral(_))
+        }) {
+            self.check_literal_result(&decl.body)
+        } else {
+            self.check_expr(&decl.body)
+        };
         let uses_await = super::body_has_promise_await(&decl.body);
 
         // Unify the body type with the declared/fresh return type. This

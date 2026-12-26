@@ -74,6 +74,8 @@ pub struct Resolution {
     pub constructors: HashMap<ExprId, Constructor>,
     pub calls: HashMap<ExprId, ResolvedCall>,
     pub dispatch: HashMap<ExprId, Dispatch>,
+    /// Source spelling of rigid function parameters used by contextual callbacks.
+    pub(crate) generic_names: HashMap<u64, String>,
     pub(crate) callback_hints: std::collections::HashSet<ExprId>,
     pub(crate) validators: HashMap<ExprId, Type>,
     pub foreign_types: HashMap<ExprId, crate::interop::TsType>,

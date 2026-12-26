@@ -13,7 +13,7 @@ use crate::type_layout;
 use crate::type_layout::TAG_FIELD;
 
 use super::super::{escape_string, for_block_base_type_name, for_block_fn_name};
-use super::generator::TypeScriptGenerator;
+use super::generator::{CaptureContext, TypeScriptGenerator};
 
 impl<'a> TypeScriptGenerator<'a> {
     // ── Items ────────────────────────────────────────────────────
@@ -352,6 +352,11 @@ impl<'a> TypeScriptGenerator<'a> {
         {
             docs.push(pretty::str(": "));
             docs.push(self.emit_type_expr(type_ann));
+        } else if decl.mutable && decl.type_ann.is_none()
+            && (decl.value.ty.is_string_literal_union() || matches!(decl.value.ty.as_ref(), Type::StringLiteral(_)))
+        {
+            // TS retains a called selector's union even for a writable binding.
+            docs.push(pretty::str(": string"));
         }
         docs.push(pretty::str(" = "));
         if widen_union {
@@ -442,6 +447,23 @@ impl<'a> TypeScriptGenerator<'a> {
                 docs.push(pretty::str(">"));
             } else {
                 docs.push(self.emit_type_expr(ret));
+            }
+        } else if decl.body.ty.is_string_literal_union()
+            || matches!(decl.body.ty.as_ref(), Type::StringLiteral(_))
+        {
+            docs.push(pretty::str(": "));
+            if decl.async_fn {
+                docs.push(pretty::str("Promise<"));
+            }
+            let values = match decl.body.ty.as_ref() {
+                Type::StringLiteral(value) => vec![value.as_str()],
+                ty => ty.as_string_literal_variants().expect("literal union"),
+            };
+            docs.push(pretty::str(values.into_iter().map(|value| {
+                serde_json::to_string(value).expect("string literal serialization")
+            }).collect::<Vec<_>>().join(" | ")));
+            if decl.async_fn {
+                docs.push(pretty::str(">"));
             }
         }
 
@@ -1085,10 +1107,41 @@ impl<'a> TypeScriptGenerator<'a> {
 }
 
 impl TypeScriptGenerator<'_> {
+    fn emit_control_flow_binding(&self, name: &str, ty: &crate::checker::Type) -> Document {
+        // Only literal results need protection from widening. Let TypeScript
+        // infer structural values so optional properties stay omittable.
+        let annotation = if ty.is_string_literal_union() || matches!(ty, Type::StringLiteral(_)) {
+            self.callback_input(ty).map(|ty| format!(": {ty}"))
+        } else {
+            None
+        }.unwrap_or_default();
+        pretty::str(format!("let {name}{annotation};"))
+    }
+
+    fn emit_control_flow_capture(
+        &mut self,
+        name: &str,
+        value: &crate::parser::ast::TypedExpr,
+    ) -> Document {
+        // Lifting an argument removes its call-site context. Keep the checked
+        // callable signature on the captured binding.
+        let annotation = if matches!(value.kind, ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. }) {
+            self.callback_input(&value.ty).map(|ty| format!(": {ty}"))
+        } else {
+            None
+        }.unwrap_or_default();
+        pretty::concat([
+            pretty::str(format!("const {name}{annotation} = ")),
+            self.emit_expr(value),
+            pretty::str(";"),
+        ])
+    }
+
     /// Emit structured control flow in the enclosing function, never an IIFE.
     fn emit_fallible_if(
         &mut self,
         name: &str,
+        ty: &crate::checker::Type,
         branches: &[(
             crate::lowering::returns::Plan,
             crate::lowering::returns::Plan,
@@ -1128,7 +1181,7 @@ impl TypeScriptGenerator<'_> {
             pretty::str(";"),
         ]);
         pretty::concat([
-            pretty::str(format!("let {name};")),
+            self.emit_control_flow_binding(name, ty),
             pretty::line(),
             pretty::str(format!("{label}: {{")),
             pretty::nest(2, pretty::concat(statements)),
@@ -1139,15 +1192,13 @@ impl TypeScriptGenerator<'_> {
 
     pub(super) fn emit_return_plan(&mut self, plan: &crate::lowering::returns::Plan) -> Document {
         use crate::lowering::returns::Step;
+        let outer_context =
+            std::mem::replace(&mut self.capture_context, CaptureContext::ControlFlow);
         let mut docs = Vec::new();
         for step in &plan.steps {
             match step {
                 Step::Bind { name, value } => {
-                    docs.push(pretty::concat([
-                        pretty::str(format!("const {name} = ")),
-                        self.emit_expr(value),
-                        pretty::str(";"),
-                    ]));
+                    docs.push(self.emit_control_flow_capture(name, value));
                 }
                 Step::Callable { name, value } => {
                     docs.push(pretty::concat([
@@ -1164,7 +1215,7 @@ impl TypeScriptGenerator<'_> {
                     let statements = self.emit_return_plan(body);
                     let value = self.emit_expr(&body.value);
                     docs.push(pretty::concat([
-                        pretty::str(format!("let {name};")),
+                        self.emit_control_flow_binding(name, &body.value.ty),
                         pretty::line(),
                         pretty::str("{"),
                         pretty::nest(
@@ -1220,21 +1271,24 @@ impl TypeScriptGenerator<'_> {
                 }
                 Step::If {
                     name,
+                    ty,
                     branches,
                     otherwise,
                 } => {
-                    docs.push(self.emit_fallible_if(name, branches, otherwise));
+                    docs.push(self.emit_fallible_if(name, ty, branches, otherwise));
                 }
                 Step::Match {
                     name,
+                    ty,
                     subject,
                     arms,
                 } => {
-                    self.emit_fallible_match(name, subject, arms, &mut docs);
+                    self.emit_fallible_match(name, ty, subject, arms, &mut docs);
                 }
             }
             docs.push(pretty::line());
         }
+        self.capture_context = outer_context;
         pretty::concat(docs)
     }
 
@@ -1275,6 +1329,7 @@ impl TypeScriptGenerator<'_> {
     fn emit_fallible_match(
         &mut self,
         name: &str,
+        ty: &crate::checker::Type,
         subject: &crate::parser::ast::TypedExpr,
         arms: &[crate::lowering::returns::Arm],
         docs: &mut Vec<Document>,
@@ -1326,7 +1381,7 @@ impl TypeScriptGenerator<'_> {
         arm_docs.push(pretty::line());
         arm_docs.push(pretty::str("throw new Error('Non-exhaustive match');"));
         docs.push(pretty::concat([
-            pretty::str(format!("let {name};")),
+            self.emit_control_flow_binding(name, ty),
             pretty::line(),
             pretty::str(format!("{label}: {{")),
             pretty::nest(2, pretty::concat(arm_docs)),

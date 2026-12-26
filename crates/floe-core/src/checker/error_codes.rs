@@ -105,8 +105,6 @@ pub enum ErrorCode {
     // ── Warnings ─────────────────────────────────────────────────────
     /// `todo` placeholder will panic at runtime.
     TodoPlaceholder,
-    /// Spread field overwritten by explicit field.
-    SpreadFieldOverwritten,
     /// Foreign callee has unknown type - arguments are not type-checked (warning).
     UncheckedForeignArguments,
     /// Binding pattern on a finite type (boolean, union) - likely a typo.
@@ -203,7 +201,6 @@ impl ErrorCode {
             Self::VariantPatternArity => "E039",
             Self::LiteralPatternMismatch => "E040",
             Self::TodoPlaceholder => "W002",
-            Self::SpreadFieldOverwritten => "W003",
             Self::UncheckedForeignArguments => "W004",
             Self::UncheckedArguments => "E051",
             Self::SuspiciousBinding => "W005",
