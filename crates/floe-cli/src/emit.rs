@@ -1408,7 +1408,16 @@ fn rewrite_map(file: &Path, code: &str, edits: &[(oxc_span::Span, String)]) -> S
 // index. Keeping ../app/index.js would escape the deployed directory.
 fn js_request(base: &Path, source: &Path, stem: &str, suffix: &str) -> Result<String> {
     if stem.split('/').any(|part| part == "..") {
-        relative_request(base, &source.with_extension("js"))
+        // Build receipts also resolve requests from package-relative paths.
+        // Compare both sides in the same absolute coordinate system.
+        let absolute;
+        let parent = if base.is_absolute() {
+            base
+        } else {
+            absolute = base.canonicalize()?;
+            &absolute
+        };
+        relative_request(parent, &source.with_extension("js"))
     } else {
         Ok(format!("{stem}{suffix}.js"))
     }
