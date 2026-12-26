@@ -272,9 +272,9 @@ export fn chosen(value: string): Result<string, Error> {
     const api = make()?
     api.choose(value)
 }
-export fn chosenNumber(value: number): Result<number, Error> {
+export fn chosenNumber(Reflect: number): Result<number, Error> {
     const api = make()?
-    api.choose(value)
+    api.choose(Reflect)
 }
 "#,
         ),
