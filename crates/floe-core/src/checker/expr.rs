@@ -1247,6 +1247,7 @@ impl Checker {
                 }
             }
 
+            let partial = args.iter().any(is_hole);
             // Pass 2: check arrow args with lambda_param_hints derived from the
             // resolved instantiated params.
             for (i, arg) in args.iter().enumerate() {
@@ -1258,6 +1259,18 @@ impl Checker {
                         self.ctx.lambda_param_hints = params.iter().map(|p| p.resolved()).collect();
                     }
                     let actual_ty = self.check_expr(e);
+                    if partial {
+                        self.expr_types.resolution_mut().callback_hints.insert(e.id);
+                        if let Type::Function { params, .. } = &actual_ty
+                            && params.iter().any(Type::is_undetermined)
+                        {
+                            self.emit_error_with_help(
+                                format!("cannot infer callback input in partial application of `{display}`"),
+                                e.span, ErrorCode::TypeMismatch, "missing callback input type",
+                                "annotate the callback parameter or supply the collection directly",
+                            );
+                        }
+                    }
                     if let Some(param_ty) = inst_params.get(i) {
                         let _ = unify::unify(param_ty, &actual_ty);
                         if !self.stdlib_compatible(&param_ty.deep_resolved(), &actual_ty) {
@@ -1286,7 +1299,7 @@ impl Checker {
                 "wrong number of arguments",
             );
 
-            if args.iter().any(is_hole) {
+            if partial {
                 let params: Vec<_> = args
                     .iter()
                     .zip(&inst_params)
