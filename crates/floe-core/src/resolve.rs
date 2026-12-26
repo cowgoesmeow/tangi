@@ -782,7 +782,7 @@ struct ImportGraph {
     // A diamond must not consume two revisions of the same dependency.
     // Cross-analysis cache entries are still validated on the first read.
     syntax: HashMap<PathBuf, std::sync::Arc<Program>>,
-    literal_evidence: HashMap<PathBuf, crate::checker::ExprTypeMap>,
+    literal_evidence: HashMap<PathBuf, HashMap<crate::parser::ast::ExprId, std::sync::Arc<crate::checker::Type>>>,
     // Resolution-local only: a later analysis must observe newly created configs.
     configs: HashMap<PathBuf, Option<PathBuf>>,
     // Filesystem observations belong to this graph, never the persistent syntax
@@ -1222,7 +1222,15 @@ fn resolve_from_source<'a>(
     if needs_literal_evidence && !graph.literal_evidence.contains_key(resolved_path) {
         let types = crate::checker::Checker::with_imports(transitive.clone())
             .check_with_types(program).2;
-        graph.literal_evidence.insert(resolved_path.to_owned(), types);
+        // Keep only public return types, not every expression and the entire HIR.
+        let returns = program.items.iter().filter_map(|item| match &item.kind {
+            ItemKind::Function(decl) if decl.exported && decl.return_type.is_none() => {
+                let id = decl.body.id;
+                types.get(&id).map(|ty| (id, ty.clone()))
+            }
+            _ => None,
+        }).collect();
+        graph.literal_evidence.insert(resolved_path.to_owned(), returns);
     }
     let inferred_types = graph.literal_evidence.get(resolved_path);
 
@@ -1334,7 +1342,6 @@ fn resolve_from_source<'a>(
 
     // Track exported type names so we don't duplicate them
     let mut exported_type_names: HashSet<String> = HashSet::new();
-
 
     for item in &program.items {
         let name = match &item.kind {

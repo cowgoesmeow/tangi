@@ -1583,44 +1583,25 @@ impl Checker {
                     return_type.as_ref().clone()
                 };
 
-                if has_placeholder && piped_ty_was_none {
-                    // Partial application: type-check non-placeholder args, return function
+                let partial = has_placeholder && piped_ty_was_none;
+                let is_partial_hole = |i: usize| partial && is_hole(&args[i]);
+                {
+                    // Bind the non-arrow evidence before checking callback bodies.
+                    // Use parameter slots rather than source order for named args;
+                    // piped inputs already occupy their corresponding arg_types slot.
                     for (i, arg_ty) in arg_types.iter().enumerate() {
-                        if is_hole(&args[i]) {
-                            continue;
-                        }
-                        let Some(param_ty) = param_at(i) else {
-                            continue;
-                        };
-                        let _ = unify::unify(param_ty, arg_ty);
-                        if !self.types_compatible(param_ty, arg_ty) {
-                            let (msg, label) = self.type_mismatch_detail(param_ty, arg_ty);
-                            self.emit_error_with_help(
-                                format!("argument {} to `{callee_name}`: {}", i + 1, msg),
-                                match &args[i] {
-                                    Arg::Positional(e) | Arg::Named { value: e, .. } => e.span,
-                                },
-                                ErrorCode::TypeMismatch,
-                                label,
-                                "pass a value of the parameter's expected type",
-                            );
+                        let deferred = i
+                            .checked_sub(param_offset)
+                            .and_then(|index| args.get(index))
+                            .is_some_and(|arg| {
+                                let (Arg::Positional(e) | Arg::Named { value: e, .. }) = arg;
+                                matches!(e.kind, ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. })
+                            });
+                        if !deferred && !is_partial_hole(i) && let Some(param_ty) = param_at(i) {
+                            let _ = unify::unify(param_ty, arg_ty);
                         }
                     }
 
-                    let placeholder_param_types: Vec<Type> = args
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, arg)| is_hole(arg))
-                        .filter_map(|(i, _)| param_at(i).map(Type::deep_resolved))
-                        .collect();
-
-                    let required_params = placeholder_param_types.len();
-                    Type::Function {
-                        params: placeholder_param_types,
-                        return_type: Arc::new(return_type.deep_resolved()),
-                        required_params,
-                    }
-                } else {
                     // Resolve dot shorthand args against expected function params.
                     // `.field` becomes `(x) => x.field` when the expected param is a function.
                     // When a piped arg is prepended, args are offset by 1 in arg_types/params.
@@ -1634,36 +1615,26 @@ impl Checker {
                             }) = param_at(i + param_offset)
                             && let Some(self_ty) = fn_params.first()
                         {
-                            let field_ty = self.resolve_member_type(self_ty, field, e.span);
+                            if partial {
+                                self.expr_types.resolution_mut().callback_hints.insert(e.id);
+                            }
+                            let field_ty = self.resolve_member_type(&self_ty.deep_resolved(), field, e.span);
                             let resolved_ret = if predicate.is_some() {
                                 Type::Bool
                             } else {
                                 field_ty
                             };
                             let resolved = Type::Function {
-                                params: fn_params.clone(),
+                                params: fn_params.iter().map(Type::deep_resolved).collect(),
                                 return_type: Arc::new(resolved_ret),
                                 required_params: fn_params.len(),
                             };
+                            if let Some(expected) = param_at(i + param_offset) {
+                                let _ = unify::unify(expected, &resolved);
+                            }
                             self.expr_types
                                 .insert(e.id, std::sync::Arc::new(resolved.clone()));
                             arg_types[i + param_offset] = resolved;
-                        }
-                    }
-
-                    // Bind the non-arrow evidence before checking callback bodies.
-                    // Use parameter slots rather than source order for named args;
-                    // piped inputs already occupy their corresponding arg_types slot.
-                    for (i, arg_ty) in arg_types.iter().enumerate() {
-                        let deferred = i
-                            .checked_sub(param_offset)
-                            .and_then(|index| args.get(index))
-                            .is_some_and(|arg| {
-                                let (Arg::Positional(e) | Arg::Named { value: e, .. }) = arg;
-                                matches!(e.kind, ExprKind::Arrow { .. })
-                            });
-                        if !deferred && let Some(param_ty) = param_at(i) {
-                            let _ = unify::unify(param_ty, arg_ty);
                         }
                     }
 
@@ -1694,8 +1665,9 @@ impl Checker {
                         Some(pending.remove(ready.unwrap_or(0)))
                     }) {
                         let slot = source_slots.as_ref().map_or(idx, |slots| slots[idx]);
-                        if slot < last_slot {
-                            // TS contextual inference runs left-to-right in emitted slot order.
+                        if partial || slot < last_slot {
+                            // Captured callbacks live outside the call's TS context.
+                            // Ordinary calls infer left-to-right in emitted slot order.
                             self.expr_types.resolution_mut().callback_hints.insert(e.id);
                         }
                         last_slot = last_slot.max(slot);
@@ -1736,6 +1708,7 @@ impl Checker {
                     let pairs = arg_types
                         .iter()
                         .enumerate()
+                        .filter(|(i, _)| !is_partial_hole(*i))
                         .filter_map(|(i, arg)| param_at(i).map(|param| (i, arg, param)));
                     for (_, arg_ty, param_ty) in pairs.clone() {
                         let _ = unify::unify(param_ty, arg_ty);
@@ -1790,7 +1763,19 @@ impl Checker {
                             required_params: type_required_params,
                         }),
                     );
-                    return_type.deep_resolved()
+                    if partial {
+                        let holes: Vec<_> = args.iter().enumerate()
+                            .filter(|(_, arg)| is_hole(arg))
+                            .filter_map(|(i, _)| param_at(i).map(Type::deep_resolved))
+                            .collect();
+                        Type::Function {
+                            required_params: holes.len(),
+                            params: holes,
+                            return_type: Arc::new(return_type.deep_resolved()),
+                        }
+                    } else {
+                        return_type.deep_resolved()
+                    }
                 }
             }
             // Foreign member access (chained call on opaque npm type like
@@ -2682,6 +2667,11 @@ impl Checker {
                 })
         };
 
+        let spread_type = spread.map(|expr| {
+            let ty = self.check_expr(expr);
+            self.resolve_record_spread(ty)
+        });
+
         // Validate named arguments against known fields
         if let Some(ref fields) = valid_fields {
             let named_labels: Vec<&str> = args
@@ -2734,8 +2724,8 @@ impl Checker {
                 }
             }
 
-            // Check for missing required fields (only when no spread)
-            if spread.is_none() {
+            // A known partial spread supplies only the fields it actually contains.
+            if matches!(spread_type, None | Some(Type::Record(_))) {
                 let has_defaults: Vec<String> = if let Some(ref info) = type_info {
                     if let TypeDef::Record(record_entries) = &info.def {
                         record_entries
@@ -2756,7 +2746,9 @@ impl Checker {
                     let provided_by_position = i < positional_count;
                     let has_default = has_defaults.contains(field);
 
-                    if !provided_by_name && !provided_by_position && !has_default {
+                    let inherited = matches!(&spread_type, Some(Type::Record(source))
+                        if source.iter().any(|(name, _)| name == field));
+                    if !provided_by_name && !provided_by_position && !has_default && !inherited {
                         let help = if matches!(syntax, ConstructSyntax::Brace)
                             && self.env.lookup(field).is_some()
                         {
@@ -2814,9 +2806,7 @@ impl Checker {
             .unwrap_or_default();
         let mut record_inputs = Vec::new();
 
-        if let Some(spread_expr) = spread {
-            let spread_type = self.check_expr(spread_expr);
-            let spread_type = self.resolve_record_spread(spread_type);
+        if let (Some(spread_expr), Some(spread_type)) = (spread, spread_type) {
 
             // Reject Result spreads — the Result must be unwrapped first (match or `?`)
             if spread_type.is_result() {
@@ -2845,34 +2835,11 @@ impl Checker {
             }
 
             if let Type::Record(spread_fields) = spread_type {
-                let spread_keys: Vec<&str> =
-                    spread_fields.iter().map(|(k, _)| k.as_str()).collect();
-                let explicit_labels: Vec<&str> = args
-                    .iter()
-                    .filter_map(|a| match a {
-                        Arg::Named { label, .. } => Some(label.as_str()),
-                        Arg::Positional(_) => None,
-                    })
-                    .collect();
-                for arg in args {
-                    if let Arg::Named { label, .. } = arg
-                        && spread_keys.contains(&label.as_str())
-                    {
-                        self.emit_warning_with_help(
-                            format!("field `{label}` from spread is overwritten by explicit field"),
-                            span,
-                            ErrorCode::SpreadFieldOverwritten,
-                            format!("`{label}` exists in the spread source"),
-                            "the spread value will be replaced by the explicit field",
-                        );
-                    }
-                }
-
                 // Spread fields overwritten by an explicit arg are skipped —
                 // the explicit arg is checked below with its own span.
                 if let Some(field_types) = &field_type_map {
                     for (name, ty) in spread_fields {
-                        if !explicit_labels.contains(&name.as_str())
+                        if !args.iter().any(|arg| matches!(arg, Arg::Named { label, .. } if label == &name))
                             && field_types.iter().any(|(field, _)| field == &name)
                         {
                             record_inputs.push(RecordFieldInput {
@@ -2906,11 +2873,22 @@ impl Checker {
                 Arg::Named {
                     label, value: e, ..
                 } => {
-                    let arg_ty = self.check_expr(e);
-                    if field_type_map
-                        .as_ref()
-                        .is_some_and(|fields| fields.iter().any(|(name, _)| name == label))
+                    let expected = field_type_map.as_ref().and_then(|fields| {
+                        fields.iter().find(|(name, _)| name == label).map(|(_, ty)| ty)
+                    });
+                    // A field initializer has no surrounding TS call to provide
+                    // context, especially in a local nested record update.
+                    if let ExprKind::Arrow { .. } = e.kind
+                        && let Some(Type::Function { params, .. }) = expected
+                        && !params.iter().any(|ty| super::type_var::any_nested(ty, &|inner| {
+                            matches!(inner, Type::Named(name) if record_params.contains(name))
+                        }))
                     {
+                        self.ctx.lambda_param_hints.clone_from(params);
+                        self.expr_types.resolution_mut().callback_hints.insert(e.id);
+                    }
+                    let arg_ty = self.check_expr(e);
+                    if expected.is_some() {
                         record_inputs.push(RecordFieldInput {
                             name: label.clone(),
                             ty: arg_ty,

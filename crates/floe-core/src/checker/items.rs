@@ -547,6 +547,9 @@ impl Checker {
                     continue;
                 }
                 let g = hydrator.generic_for(&tp.name, &mut self.next_var);
+                self.expr_types.resolution_mut().generic_names.insert(
+                    g.var_id().expect("hydrated generic"), tp.name.clone(),
+                );
                 self.active_type_params.insert(tp.name.clone(), g);
             }
         }

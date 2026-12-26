@@ -127,8 +127,8 @@ impl Checker {
             return true;
         }
         match (a, b) {
-            (Type::StringLiteral(_), Type::StringLiteral(_)) => true,
-            (Type::String, Type::StringLiteral(_)) | (Type::StringLiteral(_), Type::String) => true,
+            (Type::StringLiteral(_), Type::StringLiteral(_) | Type::String)
+            | (Type::String, Type::StringLiteral(_)) => true,
             (a, b) if a.is_string_literal_union() && b.is_string_literal_union() => true,
             (a, b) if a.is_result() && b.is_result() => {
                 match (a.result_ok(), a.result_err(), b.result_ok(), b.result_err()) {

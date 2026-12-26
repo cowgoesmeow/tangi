@@ -5170,6 +5170,17 @@ fn unresolved_destructuring_does_not_infer_error_by_name() {
 // ── Partial application with _ placeholder ──────────────────
 
 #[test]
+fn partial_application_checks_captured_callback_bodies() {
+    let diags = check(r#"
+fn apply(n: number, f: (number) -> string): string { f(n) }
+const wrong = apply(_, (n) => n + 1)
+const missing = apply(_, (n) => absent(n))
+"#);
+    assert!(has_error(&diags, ErrorCode::TypeMismatch), "{diags:?}");
+    assert!(has_error_containing(&diags, "absent"), "{diags:?}");
+}
+
+#[test]
 fn partial_application_no_error() {
     let diags = check(
         r#"

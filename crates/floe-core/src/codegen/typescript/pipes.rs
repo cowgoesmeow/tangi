@@ -67,9 +67,40 @@ fn linear(template: &str, count: usize) -> bool {
 impl TypeScriptGenerator<'_> {
     pub(super) fn callback_input(&self, ty: &Type) -> Option<String> {
         match ty {
+            Type::Var(_) => self.ctx.resolution.generic_names.get(&ty.var_id()?).cloned(),
             Type::Named(name) if self.ctx.type_defs.contains_key(name) => Some(intrinsic_parameter(ty)),
             Type::String | Type::Number | Type::Bool => Some(intrinsic_parameter(ty)),
+            Type::Union { .. } if ty.is_option() => Some(format!(
+                "({}) | null | undefined", self.callback_input(ty.option_inner()?)?,
+            )),
+            Type::Union { .. } if ty.is_result() => {
+                use crate::type_layout::{ERROR_FIELD, OK_FIELD, VALUE_FIELD};
+                let ok = self.callback_input(ty.result_ok()?)?;
+                let err = self.callback_input(ty.result_err()?)?;
+                Some(format!("{{ {OK_FIELD}: true; {VALUE_FIELD}: {ok} }} | {{ {OK_FIELD}: false; {ERROR_FIELD}: {err} }}"))
+            }
+            Type::Function { params, required_params, return_type } => {
+                let args = params.iter().enumerate().map(|(i, ty)| {
+                    let optional = if i < *required_params { "" } else { "?" };
+                    Some(format!("arg{i}{optional}: {}", self.callback_input(ty)?))
+                }).collect::<Option<Vec<_>>>()?;
+                Some(format!("({}) => {}", args.join(", "), self.callback_input(return_type)?))
+            }
+            Type::StringLiteral(value) => serde_json::to_string(value).ok(),
+            Type::TsUnion(items) => Some(items.iter().map(|ty| self.callback_input(ty))
+                .collect::<Option<Vec<_>>>()?.join(" | ")),
+            Type::Map { key, value } => Some(format!("Map<{}, {}>", self.callback_input(key)?, self.callback_input(value)?)),
+            Type::Set { element } => Some(format!("Set<{}>", self.callback_input(element)?)),
+            Type::Unit => Some("void".into()),
+            Type::Promise(inner) => Some(format!("Promise<{}>", self.callback_input(inner)?)),
             Type::Array(inner) => Some(format!("Array<{}>", self.callback_input(inner)?)),
+            Type::Record(fields) => {
+                let parts = fields.iter().map(|(key, ty)| {
+                    let name = serde_json::to_string(key).ok()?;
+                    Some(format!("{name}: {}", self.callback_input(ty)?))
+                }).collect::<Option<Vec<_>>>()?;
+                Some(format!("{{ {} }}", parts.join("; ")))
+            }
             Type::Tuple(items) => {
                 let parts = items.iter().map(|item| self.callback_input(item)).collect::<Option<Vec<_>>>()?;
                 Some(format!("readonly [{}]", parts.join(", ")))
@@ -109,13 +140,13 @@ impl TypeScriptGenerator<'_> {
             }
             _ => (stage, &[], &[]),
         };
-        let template = (plan.target == Target::Intrinsic).then(|| {
+        let intrinsic = (plan.target == Target::Intrinsic).then(|| {
             let dispatch = &ctx.resolution.dispatch[&callee.id];
             ctx.stdlib
                 .lookup(&dispatch.receiver, &dispatch.method)
                 .expect("checked intrinsic")
-                .codegen
         });
+        let template = intrinsic.map(|function| function.codegen);
         let partial = plan.slots.iter().any(|slot| matches!(slot, Input::Hole(_)));
         let bindings = if !partial
             && !plan.bindings.is_empty()
@@ -127,6 +158,16 @@ impl TypeScriptGenerator<'_> {
             &[][..]
         } else {
             plan.bindings.as_slice()
+        };
+        // Parameters<typeof fn> loses the instantiation of a generic function.
+        // Keep the checked inputs when a captured callback constrains the holes.
+        let contextual_holes = if partial && bindings.contains(&Input::Callee)
+            && args.iter().any(|arg| ctx.resolution.callback_hints.contains(&value(arg).id))
+            && let Type::Function { params, .. } = stage.ty.as_ref()
+        {
+            params.iter().map(|ty| self.callback_input(ty)).collect::<Vec<_>>()
+        } else {
+            Vec::new()
         };
         let mut operand = |input: Input, capture: bool| {
             if !capture && bindings.contains(&input) {
@@ -152,7 +193,13 @@ impl TypeScriptGenerator<'_> {
             docs.push(pretty::str(") => ("));
         }
         if partial {
-            docs.push(pretty::str("("));
+            let array_predicate = intrinsic.is_some_and(|function| {
+                matches!(function.params.as_slice(), [Type::Array(element), Type::Function { params, return_type, .. }]
+                    if matches!(params.as_slice(), [item] if item == element.as_ref())
+                        && matches!(return_type.as_ref(), Type::Bool))
+            });
+            let generic_pair = array_predicate && matches!(plan.slots.as_slice(), [Input::Hole(_), Input::Hole(_)]);
+            docs.push(pretty::str(if generic_pair { "<$Item,>(" } else { "(" }));
             let mut holes: Vec<_> = plan
                 .slots
                 .iter()
@@ -166,7 +213,15 @@ impl TypeScriptGenerator<'_> {
             docs.push(separated(holes.iter().enumerate().map(
                 |(index, (i, slot))| {
                     let ty = if bindings.contains(&Input::Callee) {
-                        format!("Parameters<typeof $fn>[{slot}]")
+                        contextual_holes.get(index).and_then(Option::as_ref).cloned()
+                            .unwrap_or_else(|| format!("Parameters<typeof $fn>[{slot}]"))
+                    } else if generic_pair {
+                        if *slot == 0 { "Array<$Item>".into() } else { "(item: $Item) => boolean".into() }
+                    } else if array_predicate && *slot == 1 {
+                        // Preserve the actual element type, including imported aliases and tagged unions.
+                        format!("(item: (typeof {})[number]) => boolean", name(plan.slots[0]))
+                    } else if array_predicate && bindings.contains(&plan.slots[1]) {
+                        format!("Array<typeof {} extends (item: infer $Item) => boolean ? $Item : never>", name(plan.slots[1]))
                     } else if let Type::Function { params, .. } = stage.ty.as_ref() {
                         params
                             .get(index)
