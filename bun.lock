@@ -35,8 +35,8 @@
       },
     },
     "editors/vscode": {
-      "name": "privfloe",
-      "version": "0.26.1",
+      "name": "floe",
+      "version": "0.26.3",
       "dependencies": {
         "vscode-languageclient": "^9.0.1",
       },
@@ -933,6 +933,8 @@
 
     "flattie": ["flattie@1.1.1", "", {}, "sha512-9UbaD6XdAL97+k/n+N7JwX46K/M6Zc6KcFYskrYL8wbBV/Uyk0CTAMY0VT+qiK5PM7AIc9aTWYtq65U7T+aCNQ=="],
 
+    "floe": ["floe@workspace:editors/vscode"],
+
     "floe-docs": ["floe-docs@workspace:docs/site"],
 
     "floe-hono-api": ["floe-hono-api@workspace:examples/hono-api"],
@@ -1266,8 +1268,6 @@
     "postcss-selector-parser": ["postcss-selector-parser@6.1.4", "", { "dependencies": { "cssesc": "3.0.0", "util-deprecate": "1.0.2" } }, "sha512-bIoJLOmjCO1S9XdY/DcnR5hJxvrDir1PbGChrzXG3vw0/FOliy/fA3dmdhQ441kah4gKv+TwckGzex6wNS5cnQ=="],
 
     "prismjs": ["prismjs@1.30.0", "", {}, "sha512-DEvV2ZF2r2/63V+tK8hQvrR2ZGn10srHbXviTlcv7Kpzw8jWiNTqbVgjO3IY8RxrrOUF8VPMQQFysYYYv0YZxw=="],
-
-    "privfloe": ["privfloe@workspace:editors/vscode"],
 
     "property-information": ["property-information@7.2.0", "", {}, "sha512-IAtzIB6sUiWaJYrX9smp3V46pBGbBeLFRGdh25kg1334VcBlD8HzhPeNIWQH9zhGmo2itIe25EHt9dQP7G5hmg=="],
 

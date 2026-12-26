@@ -1,10 +1,20 @@
 {
-  "name": "privfloe",
-  "displayName": "Privfloe",
-  "description": "Language support for Floe (.fl) - syntax highlighting, diagnostics, and LSP integration",
-  "version": "0.26.1",
+  "name": "floe",
+  "displayName": "Floe (Private Fork)",
+  "description": "Unofficial support for cowgoesmoo's private fork of Floe: verified compiler setup, diagnostics, completions and formatting. For official Floe, install floeorg.floe.",
+  "version": "0.26.3",
+  "floeRelease": "0.26.0-privfloe.1",
+  "homepage": "https://floe.cowgoesmoo.org/projects/editor/",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Syntax highlighting and snippets only. Trust the workspace to run the compiler or create projects.",
+      "restrictedConfigurations": ["floe.serverPath", "floe.compiler.useMise", "floe.compiler.version"]
+    },
+    "virtualWorkspaces": false
+  },
   "license": "MIT",
-  "publisher": "cowgoesmeow",
+  "publisher": "cowgoesmoo",
   "icon": "icons/floe-icon.png",
   "repository": {
     "type": "git",
@@ -52,6 +62,13 @@
       }
     ],
     "commands": [
+      { "command": "floe.installCompiler", "title": "Floe: Install Compiler" },
+      { "command": "floe.updateCompiler", "title": "Floe: Update Compiler" },
+      { "command": "floe.selectCompiler", "title": "Floe: Select Compiler" },
+      { "command": "floe.compilerInfo", "title": "Floe: Show Compiler Information" },
+      { "command": "floe.createProject", "title": "Floe: Create Project" },
+      { "command": "floe.openPlayground", "title": "Floe: Open Playground" },
+      { "command": "floe.openDocs", "title": "Floe: Open Documentation" },
       {
         "command": "floe.restartServer",
         "title": "Floe: Restart Language Server"
@@ -62,8 +79,27 @@
       "properties": {
         "floe.serverPath": {
           "type": "string",
-          "default": "floe",
-          "description": "Path to the floe binary"
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Absolute path to the Floe executable. Leave empty to discover a project mise pin, PATH or the managed compiler."
+        },
+        "floe.compiler.autoInstall": {
+          "type": "string",
+          "scope": "machine",
+          "enum": ["prompt", "always", "never"],
+          "default": "prompt",
+          "description": "When no compiler is available, ask before downloading, install automatically, or leave installation to you. Only applies in trusted workspaces."
+        },
+        "floe.compiler.version": {
+          "type": "string",
+          "default": "bundled",
+          "pattern": "^(bundled|[0-9]+\\.[0-9]+\\.[0-9]+-privfloe\\.[1-9][0-9]*)$",
+          "description": "Use the extension-matched release (bundled) or require an exact fork version, e.g. 0.26.0-privfloe.1. Only releases with embedded checksums can be downloaded."
+        },
+        "floe.compiler.useMise": {
+          "type": "boolean",
+          "default": true,
+          "description": "Look for a trusted project's mise pin before searching PATH."
         },
         "floe.trace.server": {
           "type": "string",
