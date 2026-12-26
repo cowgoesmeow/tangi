@@ -94,6 +94,16 @@ impl ForeignType<'_> {
                 return part.project();
             }
         }
+        // TSRS has already checked the complete argument, including its error
+        // payload. Keep only the success contract for this input-only view:
+        // tag-only failure consumers impose no payload requirement, and Error
+        // may contain unknown metadata (for example ES2022's optional cause).
+        // Never use this projection for a returned value.
+        if self.flags == 134_217_728
+            && let Some(result) = self.project_result_input()?
+        {
+            return Ok(result);
+        }
         if let ExprKind::Array(elements) = &expr.kind
             && self.tuple
         {
@@ -178,6 +188,61 @@ impl ForeignType<'_> {
             }
         }
         Ok(ty)
+    }
+
+    fn project_result_input(&self) -> Result<Option<TsType>, String> {
+        let members = self.members()?;
+        if members.len() != 2 {
+            return Ok(None);
+        }
+        let mut success = None;
+        let mut failure = false;
+        for member in &members {
+            let Some((tag, optional)) = member.lookup_property("ok")? else {
+                return Ok(None);
+            };
+            if optional {
+                return Ok(None);
+            }
+            match tag.project()? {
+                TsType::BooleanLiteral(true) if success.is_none() => {
+                    let Some((payload, false)) = member.lookup_property("value")? else {
+                        return Ok(None);
+                    };
+                    success = Some(payload.project()?);
+                }
+                TsType::BooleanLiteral(false) if !failure => failure = true,
+                _ => return Ok(None),
+            }
+        }
+        Ok(success.filter(|_| failure).map(|payload| {
+            TsType::Union(vec![
+                TsType::Object(vec![
+                    ObjectField {
+                        name: "ok".into(),
+                        ty: TsType::BooleanLiteral(true),
+                        optional: false,
+                    },
+                    ObjectField {
+                        name: "value".into(),
+                        ty: payload,
+                        optional: false,
+                    },
+                ]),
+                TsType::Object(vec![
+                    ObjectField {
+                        name: "ok".into(),
+                        ty: TsType::BooleanLiteral(false),
+                        optional: false,
+                    },
+                    ObjectField {
+                        name: "error".into(),
+                        ty: TsType::Unknown,
+                        optional: false,
+                    },
+                ]),
+            ])
+        }))
     }
 
     fn materialize(&self, stack: &mut Vec<u64>, remaining: &mut usize) -> Result<TsType, String> {
