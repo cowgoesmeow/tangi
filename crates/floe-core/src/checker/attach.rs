@@ -479,16 +479,7 @@ impl Attacher<'_> {
                             .get(&callee.id)
                             .into_iter()
                             .flatten()
-                            .map(|ty| {
-                                super::inferred_signature::annotation(
-                                    &ty.deep_resolved(),
-                                    callee.span,
-                                    &mut |id| {
-                                        self.types.resolution.generic_names[&id].clone()
-                                    },
-                                )
-                                .expect("checked inferred call type argument")
-                            }),
+                            .cloned(),
                     )
                     .map(|t| self.type_expr(t))
                     .collect(),

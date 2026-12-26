@@ -1600,8 +1600,8 @@ impl Checker {
             if !trailing.is_empty() {
                 self.expr_types
                     .resolution_mut()
-                    .completed_type_args
-                    .insert(callee.id, trailing);
+                    .pending_type_args
+                    .insert(callee.id, (span, trailing));
             }
             signature
         } else {

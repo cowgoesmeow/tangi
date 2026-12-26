@@ -104,3 +104,68 @@ for (const fn of [adopt, wrap, localForward, localWrapped, forward, wrapped]) {
     let output = std::process::Command::new("node").arg("check.mjs").current_dir(root.path().join("runtime")).output().unwrap();
     assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
 }
+
+#[test]
+fn trailing_arguments_preserve_empty_literals_and_contextual_partial_applications() {
+    let root = tempfile::tempdir().unwrap();
+    let source = r#"
+export fn pair<T>(left: T, right) { (left, right) }
+export fn emptyPair() { pair<string>("hello", []) }
+export fn partial(): (number) -> (string, number) { pair<string>("hello", _) }
+export fn fullyExplicit(): (number) -> (string, number) { pair<string, number>("hello", _) }
+"#;
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let output = compiler.compile_file(&root.path().join("producer.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    std::fs::write(root.path().join("producer.ts"), output.code).unwrap();
+    let consumer = r#"
+import { emptyPair, partial, fullyExplicit } from './producer';
+const empty: readonly [string, unknown[]] = emptyPair();
+const contextual: readonly [string, number] = partial()(42);
+const explicit: readonly [string, number] = fullyExplicit()(42);
+// @ts-expect-error empty literal inference must not invent a numeric payload
+const wrongEmpty: readonly [string, number[]] = emptyPair();
+// @ts-expect-error the contextual partial application retains its argument type
+partial()('wrong');
+"#;
+    std::fs::write(root.path().join("consumer.ts"), consumer).unwrap();
+    tsc(root.path(), &["--noEmit"], "consumer.ts");
+    tsc(
+        root.path(),
+        &["--declaration", "--emitDeclarationOnly", "--outDir", "declarations"],
+        "producer.ts",
+    );
+    std::fs::write(root.path().join("declarations/consumer.ts"), consumer).unwrap();
+    tsc(&root.path().join("declarations"), &["--noEmit"], "consumer.ts");
+}
+
+#[test]
+fn unresolved_or_unrepresentable_trailing_arguments_report_diagnostics() {
+    let root = tempfile::tempdir().unwrap();
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    for source in [
+        r#"
+fn pair<T>(left: T, right) { (left, right) }
+const partial = pair<string>("hello", _)
+"#,
+        r#"
+fn pair<T>(left: T, right) { (left, right) }
+fn optional(value: number = 1): number { value }
+const result = pair<string>("hello", optional)
+"#,
+    ] {
+        let output = compiler.compile_file(&root.path().join("invalid.fl"), source.into());
+        assert!(output.has_errors(), "unsupported trailing argument was emitted");
+        let diagnostic = output
+            .diagnostics
+            .iter()
+            .find(|diagnostic| {
+                diagnostic.message == "cannot infer a representable trailing type argument"
+            })
+            .unwrap_or_else(|| panic!("{:?}", output.diagnostics));
+        assert!(
+            source[diagnostic.span.start..diagnostic.span.end].starts_with("pair<string>"),
+            "{diagnostic:?}"
+        );
+    }
+}

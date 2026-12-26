@@ -177,9 +177,51 @@ impl Checker {
             resolution.inferred_generics.insert(decl.body.id, generics);
         }
     }
+
+    pub(super) fn complete_type_arguments(&mut self) {
+        let pending = std::mem::take(&mut self.expr_types.resolution_mut().pending_type_args);
+        for (callee, (span, types)) in pending {
+            let mut unresolved = false;
+            let annotations = types
+                .iter()
+                .map(|ty| {
+                    // Empty literals carry unknown element types. Preserve that
+                    // checked contract rather than inventing a concrete payload.
+                    let ty = super::type_var::map_children(&ty.deep_resolved(), &mut |ty| {
+                        matches!(ty, Type::Unknown).then(|| Type::Named("unknown".into()))
+                    });
+                    annotation(&ty, span, &mut |id| {
+                        self.expr_types
+                            .resolution()
+                            .generic_names
+                            .get(&id)
+                            .cloned()
+                            .unwrap_or_else(|| {
+                                unresolved = true;
+                                String::new()
+                            })
+                    })
+                })
+                .collect::<Option<Vec<_>>>();
+            if !unresolved && let Some(annotations) = annotations {
+                self.expr_types
+                    .resolution_mut()
+                    .completed_type_args
+                    .insert(callee, annotations);
+            } else {
+                self.emit_error_with_help(
+                    "cannot infer a representable trailing type argument",
+                    span,
+                    ErrorCode::TypeMismatch,
+                    "explicit type application needs a resolved trailing type",
+                    "supply all type arguments or add a type annotation to the partial application",
+                );
+            }
+        }
+    }
 }
 
-pub(super) fn annotation(
+fn annotation(
     ty: &Type,
     span: Span,
     generic: &mut impl FnMut(u64) -> String,
