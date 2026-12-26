@@ -565,11 +565,7 @@ impl Checker {
                                 .is_some_and(|(_, actual)| {
                                     fields.len() == actual.len()
                                         && fields.iter().zip(actual).all(|(expected, actual)| {
-                                            self.types_compatible_inner(
-                                                expected,
-                                                actual,
-                                                unknown_is_absence,
-                                            )
+                                            self.types_compatible_inner(expected, actual, false)
                                         })
                                 })
                         })

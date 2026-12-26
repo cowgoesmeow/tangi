@@ -1367,6 +1367,8 @@ impl Checker {
         let has_placeholder = args.iter().any(is_hole);
 
         let callee_ty = self.check_expr(callee);
+        let argument_context = hydrator::instantiate(&callee_ty, &mut self.next_var);
+        let context_offset = usize::from(!piped_ty_was_none && !has_placeholder);
         // Pass 1: check non-arrow args now. Arrow args are deferred (marked
         // with `Type::Unknown`) until the callee's parameter types are known
         // so lambda-param hints can flow in. Without this, a destructured
@@ -1374,12 +1376,19 @@ impl Checker {
         // as `unknown` (#1204).
         let mut arg_types: Vec<Type> = args
             .iter()
-            .map(|arg| match arg {
+            .enumerate()
+            .map(|(index, arg)| match arg {
                 Arg::Positional(e) | Arg::Named { value: e, .. } => {
                     if matches!(e.kind, ExprKind::Arrow { .. }) {
                         Type::Unknown
                     } else {
-                        self.check_expr(e)
+                        let expected = match (&argument_context, arg) {
+                            (Type::Function { params, .. }, Arg::Positional(_)) => {
+                                params.get(index + context_offset).cloned()
+                            }
+                            _ => None,
+                        };
+                        self.check_variant_payload(e, expected)
                     }
                 }
             })
@@ -3187,6 +3196,7 @@ impl Checker {
         owner: &str,
         name: &str,
         params: &[String],
+        span: Span,
     ) -> Option<(Type, Vec<Option<String>>)> {
         let info = self.env.lookup_type(owner)?.clone();
         let TypeDef::Union(variants) = info.def else {
@@ -3206,22 +3216,24 @@ impl Checker {
                 .map(|name| (name.clone(), Type::Named(name.clone())))
                 .collect(),
         );
-        let union = Type::Union {
-            name: owner.to_string(),
-            variants: variants
-                .iter()
-                .map(|variant| {
-                    (
-                        variant.name.clone(),
-                        variant
-                            .fields
-                            .iter()
-                            .map(|field| self.resolve_type(&field.type_ann))
-                            .collect(),
-                    )
-                })
-                .collect(),
-        };
+        let union = self.resolve_type(&TypeExpr {
+            kind: TypeExprKind::Named {
+                name: owner.to_string(),
+                type_args: params
+                    .iter()
+                    .map(|name| TypeExpr {
+                        kind: TypeExprKind::Named {
+                            name: name.clone(),
+                            type_args: Vec::new(),
+                            bounds: Vec::new(),
+                        },
+                        span,
+                    })
+                    .collect(),
+                bounds: Vec::new(),
+            },
+            span,
+        });
         self.active_type_params = previous;
         Some((union, labels))
     }
@@ -3253,7 +3265,8 @@ impl Checker {
         let Type::Union { name: owner, .. } = union else {
             unreachable!("variant belongs to a union");
         };
-        let Some((union, labels)) = self.generic_variant_signature(owner, name, params) else {
+        let Some((union, labels)) = self.generic_variant_signature(owner, name, params, span)
+        else {
             return Type::Error;
         };
         let union = &union;
@@ -3325,7 +3338,7 @@ impl Checker {
         }
         let substitutions = substitutions
             .into_iter()
-            .map(|(name, ty)| (name, Self::finish_record_inference(&ty)))
+            .map(|(name, ty)| (name, ty.deep_resolved()))
             .collect();
         for (template, actual, expression, conflict) in inputs {
             let expected = Self::substitute_generics(template, &substitutions);

@@ -25,12 +25,18 @@ export fn unrelated(): Reply<string> {
     Ready("ok")
 }
 export fn nestedMissing(): Nested<string> { NestedValue(Some(Missing)) }
+export type Tree<T> = Leaf(T) | Branch(Tree<T>)
+export fn tree(): Reply<Tree<string>> { Ready(Leaf("leaf")) }
+export fn convert(value: Reply<number>): Reply<string> { Ready("converted") }
+export fn argumentContext(): Reply<string> { convert(Ready(42)) }
+export fn wrap<T>(value: T): Reply<T> { Ready(value) }
+export fn wrapped(): Reply<string> { wrap("wrapped") }
 "#;
     let output = compiler.compile_file(&root.path().join("positive.fl"), source.into());
     assert!(!output.has_errors(), "{:?}", output.diagnostics);
     std::fs::write(root.path().join("positive.ts"), output.code).unwrap();
     std::fs::write(root.path().join("driver.ts"), r#"
-import { ready, missing, nested, inferred, callback, generic, echo, absent, unrelated, nestedMissing, type Reply } from './positive.ts';
+import { ready, missing, nested, inferred, callback, generic, echo, absent, unrelated, nestedMissing, tree, argumentContext, wrap, wrapped as wrappedReply, type Reply } from './positive.ts';
 const result: Reply<string> = ready('hello');
 if (result.__tag !== 'Ready' || result.value !== 'hello') throw Error('payload');
 if (missing().__tag !== 'Missing') throw Error('missing');
@@ -51,6 +57,13 @@ const local = unrelated();
 if (local.__tag !== 'Ready' || local.value !== 'ok') throw Error('local context');
 const nestedUnit = nestedMissing();
 if (nestedUnit.__tag !== 'NestedValue' || nestedUnit.value?.__tag !== 'Missing') throw Error('nested unit');
+const recursive = tree();
+if (recursive.__tag !== 'Ready' || recursive.value.__tag !== 'Leaf' || recursive.value.value !== 'leaf') throw Error('tree');
+const converted = argumentContext();
+if (converted.__tag !== 'Ready' || converted.value !== 'converted') throw Error('argument context');
+const inferredWrap: Reply<number> = wrap(42);
+const stringWrap: Reply<string> = wrap('wrapped');
+if (inferredWrap.__tag !== 'Ready' || inferredWrap.value !== 42 || wrappedReply().__tag !== 'Ready' || stringWrap.__tag !== 'Ready') throw Error('generalization');
 "#).unwrap();
     let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../node_modules/typescript/bin/tsc");
@@ -105,6 +118,18 @@ fn generic_adt_rejects_conflicting_substitutions() {
             "argument",
             "fn consume(x: Reply<string>): Reply<string> { x }\nfn bad(x: Reply<number>) { consume(x) }",
         ),
+        (
+            "rigid_return",
+            "fn bad<T>(x: Reply<T>): Reply<string> { x }",
+        ),
+        (
+            "rigid_assignment",
+            "fn bad<T>(x: Reply<T>) { const wrong: Reply<string> = x\nwrong }",
+        ),
+        (
+            "inferred_return",
+            "fn wrap(value) { Ready(value) }\nfn bad(): Reply<string> { wrap(42) }",
+        ),
     ] {
         let source = format!(
             "type Reply<T> = Ready(T) | Missing\ntype Pair<T> = Both(T, T) | Empty\n{body}"
@@ -113,4 +138,37 @@ fn generic_adt_rejects_conflicting_substitutions() {
         let output = compiler.compile_file(&root.path().join(format!("{name}.fl")), source);
         assert!(output.has_errors(), "{name} accepted inconsistent payloads");
     }
+}
+
+#[test]
+fn generic_adt_preserves_inferred_parameter_relationship() {
+    let root = tempfile::tempdir().unwrap();
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let output = compiler.compile_file(
+        &root.path().join("inferred.fl"),
+        r#"
+type Reply<T> = Ready(T) | Missing
+fn wrap(value) { Ready(value) }
+export fn stringReply(): Reply<string> { wrap("wrapped") }
+export fn numberReply(): Reply<number> { wrap(42) }
+"#
+        .into(),
+    );
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    std::fs::write(root.path().join("inferred.ts"), output.code).unwrap();
+    std::fs::write(root.path().join("driver.ts"), r#"
+import { stringReply, numberReply } from './inferred.ts';
+const text = stringReply();
+const number = numberReply();
+if (text.__tag !== 'Ready' || text.value !== 'wrapped' || number.__tag !== 'Ready' || number.value !== 42) throw Error('inferred payload');
+"#).unwrap();
+    let run = std::process::Command::new("bun")
+        .arg(root.path().join("driver.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }
