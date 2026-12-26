@@ -160,7 +160,7 @@ impl Checker {
             ItemKind::TraitDecl(decl) => self.check_trait_decl(decl),
             ItemKind::TestBlock(block) => self.check_test_block(block),
             ItemKind::Expr(expr) => {
-                let ty = self.check_expr(expr);
+                let ty = self.check_expr_with_expected(expr, None);
                 // Rule 5: No floating Results/Options
                 if ty.is_result() {
                     self.emit_error_with_help(
@@ -725,7 +725,7 @@ impl Checker {
         // Type-check default parameter values
         for (param, ty) in decl.params.iter().zip(param_types.iter()) {
             if let Some(default_expr) = &param.default {
-                let default_ty = self.check_expr(default_expr);
+                let default_ty = self.check_expr_with_expected(default_expr, Some(ty.clone()));
                 if !self.types_compatible(ty, &default_ty) {
                     self.emit_error(
                         format!(
@@ -1067,7 +1067,7 @@ impl Checker {
             // Type-check default parameter values
             for (param, ty) in func.params.iter().zip(param_types.iter()) {
                 if let Some(default_expr) = &param.default {
-                    let default_ty = self.check_expr(default_expr);
+                    let default_ty = self.check_expr_with_expected(default_expr, Some(ty.clone()));
                     if !self.types_compatible(ty, &default_ty) {
                         self.emit_error(
                             format!(

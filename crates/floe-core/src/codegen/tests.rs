@@ -715,14 +715,14 @@ fn pipe_into_match_with_guard() {
 
 #[test]
 fn ok_constructor() {
-    assert_eq!(emit("Ok(42)"), "{ ok: true as const, value: 42 };");
+    assert_eq!(emit("Ok(42)"), "({ ok: true as const, value: 42 });");
 }
 
 #[test]
 fn err_constructor() {
     assert_eq!(
         emit(r#"Err("not found")"#),
-        r#"{ ok: false as const, error: "not found" };"#
+        r#"({ ok: false as const, error: "not found" });"#
     );
 }
 
@@ -744,7 +744,7 @@ fn none_literal() {
 fn constructor_named() {
     assert_eq!(
         emit(r#"User(name: "Ryan", email: e)"#),
-        r#"{ name: "Ryan", email: e };"#
+        r#"({ name: "Ryan", email: e });"#
     );
 }
 
@@ -752,7 +752,7 @@ fn constructor_named() {
 fn constructor_with_spread() {
     assert_eq!(
         emit(r#"User(name: "New", ..user)"#),
-        r#"{ ...user, name: "New" };"#
+        r#"({ ...user, name: "New" });"#
     );
 }
 
@@ -3874,21 +3874,40 @@ fn untrusted_call_keeps_awaiting_arguments_outside_the_boundary() {
         r#"
 import { someFn } from "untrusted-pkg"
 
-async fn g(): number { 1 }
-
-export async fn wrap(): Result<number, Error> {
-    someFn(g() |> Promise.await)
+export async fn wrap(input: Promise<number>): Result<number, Error> {
+    someFn(input |> Promise.await)
 }
 "#,
     );
-    assert!(
-        result.contains("})(someFn))((await g()))"),
-        "the argument must await in the caller, outside the catch, got: {result}"
-    );
-    assert!(
-        !result.contains("return async"),
-        "a synchronous target must not acquire a promise boundary, got: {result}"
-    );
+    let dir = tempfile::tempdir().unwrap();
+    let package = dir.path().join("node_modules/untrusted-pkg");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("package.json"),
+        r#"{"type":"module","exports":"./index.ts"}"#).unwrap();
+    std::fs::write(package.join("index.ts"), r#"
+export let calls = 0;
+export function someFn(value: number): number {
+    calls += 1;
+    if (typeof value !== 'number') throw Error('argument was not awaited');
+    if (value < 0) throw Error('target failure');
+    return value + 1;
+}
+"#).unwrap();
+    std::fs::write(dir.path().join("generated.ts"), result).unwrap();
+    std::fs::write(dir.path().join("driver.ts"), r#"
+import assert from 'node:assert/strict';
+import { wrap } from './generated.ts';
+import { calls } from 'untrusted-pkg';
+assert.deepEqual(await wrap(Promise.resolve(1)), { ok: true, value: 2 });
+const failed = await wrap(Promise.resolve(-1));
+assert.equal(failed.ok, false);
+assert.equal(failed.error.message, 'target failure');
+const reason = Error('input failure');
+await assert.rejects(wrap(Promise.reject(reason)), error => error === reason);
+assert.equal(calls, 2);
+"#).unwrap();
+    let run = std::process::Command::new("bun").arg(dir.path().join("driver.ts")).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
 }
 
 // ── Codegen reports what it cannot emit (#1493) ────────────────

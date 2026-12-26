@@ -45,7 +45,17 @@ impl<'a> TypeScriptGenerator<'a> {
             ItemKind::ForBlock(block) => self.emit_for_block(block),
             ItemKind::TraitDecl(_) => pretty::nil(),
             ItemKind::TestBlock(block) => self.emit_test_block(block),
-            ItemKind::Expr(expr) => pretty::concat([self.emit_expr(expr), pretty::str(";")]),
+            ItemKind::Expr(expr) => {
+                let emitted = self.emit_expr(expr);
+                if matches!(expr.kind, ExprKind::Construct { .. } | ExprKind::Object(_))
+                    || matches!(self.ctx.resolution.constructors.get(&expr.id),
+                        Some(crate::hir::Constructor::Variant { fields, .. }) if fields.is_empty())
+                {
+                    pretty::concat([pretty::str("("), emitted, pretty::str(");")])
+                } else {
+                    pretty::concat([emitted, pretty::str(";")])
+                }
+            }
         }
     }
 

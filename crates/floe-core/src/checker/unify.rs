@@ -129,7 +129,8 @@ pub fn unify(a: &Type, b: &Type) -> Result<(), UnifyError> {
 
         (Type::StringLiteral(x), Type::StringLiteral(y)) if x == y => Ok(()),
 
-        (Type::Named(x), Type::Named(y)) if x == y => Ok(()),
+        (Type::Named(x) | Type::Union { name: x, .. }, Type::Named(y))
+        | (Type::Named(x), Type::Union { name: y, .. }) if x == y => Ok(()),
         (Type::Applied { name: x, args: xs }, Type::Applied { name: y, args: ys })
             if x == y && xs.len() == ys.len() =>
         {

@@ -152,7 +152,7 @@ impl Checker {
             ExprKind::TemplateLiteral(parts) => {
                 for part in parts {
                     if let TemplatePart::Expr(e) = part {
-                        self.check_expr(e);
+                        self.check_expr_with_expected(e, None);
                     }
                 }
                 Type::String
@@ -177,7 +177,7 @@ impl Checker {
             ExprKind::Binary { left, op, right } => self.check_binary(left, *op, right, expr.span),
             ExprKind::Unary { op, operand } => self.check_unary(*op, operand, expr.span),
             ExprKind::Pipe { left, right } => {
-                let left_ty = self.check_expr(left);
+                let left_ty = self.check_expr_with_expected(left, None);
                 // Special case: `chain_call() |> await` — look up the awaited chain probe
                 // which captures `Awaited<ReturnType<typeof chain>>`. This handles drizzle-style
                 // thenable builders where the chain result isn't a Promise but resolves via await.
@@ -291,7 +291,7 @@ impl Checker {
                 let t = self.resolve_type(type_arg);
                 self.plan_parse(expr.id, &t, type_arg);
                 if !matches!(value.kind, ExprKind::Placeholder) {
-                    self.check_expr(value);
+                    self.check_expr_with_expected(value, None);
                 }
                 Type::result_of(t, Type::Named(type_layout::TYPE_ERROR.to_string()))
             }
@@ -303,10 +303,10 @@ impl Checker {
                 for arg in overrides {
                     match arg {
                         Arg::Positional(e) => {
-                            self.check_expr(e);
+                            self.check_expr_with_expected(e, None);
                         }
                         Arg::Named { value, .. } => {
-                            self.check_expr(value);
+                            self.check_expr_with_expected(value, None);
                         }
                     }
                 }
@@ -314,7 +314,11 @@ impl Checker {
             }
             // Ok/Err/Some/None are handled by check_construct as variant constructors
             ExprKind::Value(inner) => {
-                let inner_ty = self.check_expr(inner);
+                let expected = match self.ctx.expected_type.as_ref() {
+                    Some(Type::Settable(inner)) => Some((**inner).clone()),
+                    _ => None,
+                };
+                let inner_ty = self.check_expr_with_expected(inner, expected);
                 self.check_erased_payload(type_layout::TYPE_SETTABLE, &inner_ty, expr.span);
                 Type::Settable(Arc::new(inner_ty))
             }
@@ -366,19 +370,32 @@ impl Checker {
             ExprKind::Grouped(inner) | ExprKind::Spread(inner) => self.check_expr(inner),
             ExprKind::Array(elements) => self.check_array(elements),
             ExprKind::Tuple(elements) => {
-                let types: Vec<Type> = elements.iter().map(|el| self.check_expr(el)).collect();
+                let expected = self.ctx.expected_type.clone();
+                let types = elements.iter().enumerate().map(|(index, element)| {
+                    let expected = match &expected {
+                        Some(Type::Tuple(types)) => types.get(index).cloned(),
+                        _ => None,
+                    };
+                    self.check_expr_with_expected(element, expected)
+                }).collect();
                 Type::Tuple(types)
             }
             ExprKind::Object(fields) => {
-                let field_types: Vec<(String, Type)> = fields
-                    .iter()
-                    .map(|(key, value)| (key.clone(), self.check_expr(value)))
-                    .collect();
+                let expected = self.ctx.expected_type.clone();
+                let field_types = fields.iter().map(|(key, value)| {
+                    let expected = match &expected {
+                        Some(Type::Record(fields)) =>
+                            fields.iter().find(|(name, _)| name == key).map(|(_, ty)| ty.clone()),
+                        Some(Type::RecordMap { value, .. }) => Some((**value).clone()),
+                        _ => None,
+                    };
+                    (key.clone(), self.check_expr_with_expected(value, expected))
+                }).collect();
                 Type::Record(field_types)
             }
             ExprKind::DotShorthand { predicate, .. } => {
                 if let Some((_op, rhs)) = predicate {
-                    self.check_expr(rhs);
+                    self.check_expr_with_expected(rhs, None);
                 }
                 Type::Unknown
             }
@@ -520,7 +537,7 @@ impl Checker {
     }
 
     fn check_unary(&mut self, op: UnaryOp, operand: &Expr, span: Span) -> Type {
-        let ty = self.check_expr(operand);
+        let ty = self.check_expr_with_expected(operand, None);
         match op {
             UnaryOp::Neg => {
                 if !ty.is_numeric() && !ty.is_undetermined() {
@@ -624,7 +641,7 @@ impl Checker {
     }
 
     fn check_unwrap(&mut self, inner: &Expr, span: Span) -> Type {
-        let ty = self.check_expr(inner);
+        let ty = self.check_expr_with_expected(inner, None);
         // Rule 5: ? only allowed in functions returning Result/Option,
         // OR inside a collect block (where ? accumulates errors)
         if !self.ctx.inside_collect {
@@ -725,7 +742,7 @@ impl Checker {
             return Type::Error;
         }
 
-        let obj_ty = self.check_expr(object);
+        let obj_ty = self.check_expr_with_expected(object, None);
         // A selected foreign member belongs to this receiver occurrence only.
         if matches!(
             object.kind,
@@ -779,8 +796,8 @@ impl Checker {
     }
 
     fn check_index(&mut self, object: &Expr, index: &Expr, span: Span) -> Type {
-        let obj_ty = self.check_expr(object);
-        let idx_ty = self.check_expr(index);
+        let obj_ty = self.check_expr_with_expected(object, None);
+        let idx_ty = self.check_expr_with_expected(index, None);
 
         // Resolve Named types to their concrete definition
         let concrete = self.resolve_type_to_concrete(&obj_ty);
@@ -897,7 +914,11 @@ impl Checker {
         let was_inside = std::mem::replace(&mut self.ctx.inside_lambda, true);
         let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
         let outer_errors = self.ctx.collect_err_type.take();
-        let return_type = self.check_expr(body);
+        let expected = self.ctx.expected_type.as_ref().and_then(|ty| match ty.resolved() {
+            Type::Function { return_type, .. } => Some((*return_type).clone()),
+            _ => None,
+        });
+        let return_type = self.check_expr_with_expected(body, expected);
         self.ctx.inside_collect = outer_collect;
         self.ctx.collect_err_type = outer_errors;
         self.ctx.inside_lambda = was_inside;
@@ -972,7 +993,7 @@ impl Checker {
     }
 
     fn check_match(&mut self, subject: &Expr, arms: &[MatchArm], span: Span) -> Type {
-        let subject_ty = self.check_expr(subject);
+        let subject_ty = self.check_expr_with_expected(subject, None);
         self.check_match_exhaustiveness(&subject_ty, arms, span);
         let mut result_type: Option<Type> = None;
         for arm in arms {
@@ -980,7 +1001,7 @@ impl Checker {
             self.check_pattern(&arm.pattern, &subject_ty);
             // Type-check guard expression if present
             if let Some(guard) = &arm.guard {
-                self.check_expr(guard);
+                self.check_expr_with_expected(guard, None);
             }
             let arm_type = self.check_literal_result(&arm.body);
             self.env.pop_scope();
@@ -1023,7 +1044,7 @@ impl Checker {
     fn check_if(&mut self, branches: &[crate::parser::ast::IfBranch], otherwise: &Expr) -> Type {
         let mut types = Vec::with_capacity(branches.len());
         for branch in branches {
-            let ty = self.check_expr(&branch.condition);
+            let ty = self.check_expr_with_expected(&branch.condition, None);
             let concrete = self.resolve_type_to_concrete(&ty);
             if !matches!(concrete, Type::Bool | Type::Error)
                 && (!matches!(concrete, Type::Var(_))
@@ -1096,7 +1117,8 @@ impl Checker {
             let is_last = i == items.len() - 1;
             if is_last {
                 if let ItemKind::Expr(e) = &item.kind {
-                    last_type = self.check_expr(e);
+                    let expected = self.ctx.expected_type.as_ref().and_then(|ty| ty.result_ok().cloned());
+                    last_type = self.check_expr_with_expected(e, expected);
                 } else {
                     self.check_item(item);
                 }
@@ -1123,8 +1145,12 @@ impl Checker {
     fn check_array(&mut self, elements: &[Expr]) -> Type {
         let mut elem_type: Option<Type> = None;
         let mut mixed = false;
+        let expected = self.ctx.expected_type.as_ref().and_then(|ty| match ty {
+            Type::Array(inner) => Some((**inner).clone()),
+            _ => None,
+        });
         for el in elements {
-            let ty = self.check_expr(el);
+            let ty = self.check_expr_with_expected(el, expected.clone());
             if let Some(ref prev) = elem_type {
                 // Unify each element with the running type so unbound vars
                 // get pinned down. `fn bad(x) { [x, bad(x)] }` tries to unify
@@ -1162,11 +1188,11 @@ impl Checker {
         // Check them for side effects/diagnostics, regardless of the tag type.
         for part in parts {
             if let TemplatePart::Expr(e) = part {
-                self.check_expr(e);
+                self.check_expr_with_expected(e, None);
             }
         }
 
-        let tag_ty = self.check_expr(tag).resolved();
+        let tag_ty = self.check_expr_with_expected(tag, None).resolved();
         match tag_ty {
             Type::Function { return_type, .. } => (*return_type).clone(),
             // Foreign/Unknown callees come from .d.ts imports whose signature
@@ -1292,7 +1318,7 @@ impl Checker {
                     {
                         self.ctx.lambda_param_hints = params.iter().map(|p| p.resolved()).collect();
                     }
-                    let actual_ty = self.check_expr(e);
+                    let actual_ty = self.check_expr_with_expected(e, inst_params.get(i).cloned());
                     if partial {
                         self.expr_types.resolution_mut().callback_hints.insert(e.id);
                         if let Type::Function { params, .. } = &actual_ty
@@ -1366,7 +1392,7 @@ impl Checker {
         // `add3(_, 5, _)` lowers to `(a, c) => add3(a, 5, c)`.
         let has_placeholder = args.iter().any(is_hole);
 
-        let callee_ty = self.check_expr(callee);
+        let callee_ty = self.check_expr_with_expected(callee, None);
         let argument_context = hydrator::instantiate(&callee_ty, &mut self.next_var);
         let context_offset = usize::from(!piped_ty_was_none && !has_placeholder);
         // Pass 1: check non-arrow args now. Arrow args are deferred (marked
@@ -1382,13 +1408,19 @@ impl Checker {
                     if matches!(e.kind, ExprKind::Arrow { .. }) {
                         Type::Unknown
                     } else {
-                        let expected = match (&argument_context, arg) {
-                            (Type::Function { params, .. }, Arg::Positional(_)) => {
-                                params.get(index + context_offset).cloned()
-                            }
+                        let slot = match arg {
+                            Arg::Positional(_) => Some(index + context_offset),
+                            Arg::Named { label, .. } => match &callee.kind {
+                                ExprKind::Identifier(name) => self.fn_param_names.get(name)
+                                    .and_then(|names| names.iter().position(|name| name == label)),
+                                _ => None,
+                            },
+                        };
+                        let expected = match &argument_context {
+                            Type::Function { params, .. } => slot.and_then(|slot| params.get(slot)).cloned(),
                             _ => None,
                         };
-                        self.check_variant_payload(e, expected)
+                        self.check_expr_with_expected(e, expected)
                     }
                 }
             })
@@ -1749,7 +1781,7 @@ impl Checker {
                             self.ctx.lambda_param_hints =
                                 fn_params.iter().map(|p| p.resolved()).collect();
                         }
-                        let actual_ty = self.check_expr(e);
+                        let actual_ty = self.check_expr_with_expected(e, param_at(idx).cloned());
                         self.ctx.lambda_param_hints.clear();
                         // A callback's result can constrain a later callback's input.
                         // Keep the final compatibility check: failed unification
@@ -1913,7 +1945,7 @@ impl Checker {
         for arg in args {
             match arg {
                 Arg::Positional(e) | Arg::Named { value: e, .. } => {
-                    self.check_expr(e);
+                    self.check_expr_with_expected(e, None);
                 }
             }
         }
@@ -2104,8 +2136,8 @@ impl Checker {
     // ── Binary Expression Checking ───────────────────────────────
 
     fn check_binary(&mut self, left: &Expr, op: BinOp, right: &Expr, span: Span) -> Type {
-        let left_ty = self.check_expr(left);
-        let right_ty = self.check_expr(right);
+        let left_ty = self.check_expr_with_expected(left, None);
+        let right_ty = self.check_expr_with_expected(right, None);
 
         match op {
             // Rule 8: == only between same types
@@ -2997,7 +3029,7 @@ impl Checker {
                         self.ctx.lambda_param_hints.clone_from(params);
                         self.expr_types.resolution_mut().callback_hints.insert(e.id);
                     }
-                    let arg_ty = self.check_expr(e);
+                    let arg_ty = self.check_expr_with_expected(e, None);
                     if expected.is_some() {
                         record_inputs.push(RecordFieldInput {
                             name: label.clone(),
@@ -3026,11 +3058,9 @@ impl Checker {
                     } else {
                         None
                     };
-                    let arg_ty = if payload_context.is_some() {
-                        self.check_variant_payload(e, payload_context)
-                    } else {
-                        self.check_expr(e)
-                    };
+                    let payload_context = payload_context.or_else(||
+                        variant_field_types.as_ref().and_then(|fields| fields.get(positional_index)).cloned());
+                    let arg_ty = self.check_variant_payload(e, payload_context);
                     if let Some(ref field_types) = variant_field_types
                         && let Some(expected_ty) = field_types.get(positional_index)
                         && !self.types_compatible(expected_ty, &arg_ty)
@@ -3226,6 +3256,11 @@ impl Checker {
                 .callback_hints
                 .insert(expression.id);
         }
+        self.check_expr_with_expected(expression, expected)
+    }
+
+    /// Context belongs to this expression's result, not to arbitrary descendants.
+    pub(super) fn check_expr_with_expected(&mut self, expression: &Expr, expected: Option<Type>) -> Type {
         let previous = std::mem::replace(&mut self.ctx.expected_type, expected);
         let actual = self.check_expr(expression);
         self.ctx.expected_type = previous;
@@ -3718,7 +3753,7 @@ impl Checker {
     // A shorthand needs the callback's input type. A stdlib member passed as
     // a value denotes the function, not the result of invoking it.
     fn check_stdlib_value(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {
-        let actual = self.check_expr(expr);
+        let actual = self.check_expr_with_expected(expr, expected.cloned());
         let Some(Type::Function { params, .. }) = expected else {
             return actual;
         };

@@ -351,3 +351,126 @@ if (read(envelope()) !== 'record' || aliasRead(aliasEnvelope()) !== 'alias') thr
         assert!(output.has_errors(), "{name} projection erased its type argument");
     }
 }
+
+#[test]
+fn result_context_follows_named_slots_and_result_positions() {
+    let root = tempfile::tempdir().unwrap();
+    let source = r#"
+export type Reply<T> = Ready(T) | Missing
+export type Color = Red | Blue
+export type Pair<T> = Both(T, T) | Neither
+type Holder = { ignored: Reply<number>, selected: Reply<string> }
+fn accept(value: Result<number, string>): Result<number, string> { value }
+fn reordered(note: string, value: Result<number, string>): Result<number, string> { value }
+fn piped(seed: number, value: Result<number, string>): Result<number, string> { value }
+fn callback(action: () -> Result<number, string>): Result<number, string> { action() }
+fn numberToReply(value: Reply<number>): Reply<string> { Ready("pipe") }
+fn defaulted(value: Reply<number> = Ready(42)): Reply<string> { Ready("default") }
+export const result: Result<number, string> = accept(value: Ok(1))
+export const reorderedResult: Result<number, string> = reordered(value: Ok(2), note: "named")
+export const pipedResult: Result<number, string> = 7 |> piped(value: Ok(3))
+export const callbackResult: Result<number, string> = callback(action: () => Ok(4))
+export fn convert(): Reply<string> {
+    match Ready(42) { Ready(_) -> Ready("yes"), Missing -> Missing }
+}
+export fn guarded(): Reply<string> {
+    match Ready(42) {
+        Ready(_) when Ready(true) != Missing -> Ready("guard"),
+        _ -> Missing,
+    }
+}
+export fn conditional(): Reply<string> {
+    if Ready(true) != Missing { Ready("condition") } else { Missing }
+}
+export fn statement(): Reply<string> { Ready(42)
+    Ready("statement") }
+export fn pipeline(): Reply<string> { Ready(42) |> numberToReply }
+export fn member(): Reply<string> { ({ ignored: Ready(42), selected: Ready("member") }).selected }
+export fn indexed(): Reply<string> { (Ready(42), Ready("index"))[1] }
+export fn recordMember(): Reply<string> { Holder { ignored: Ready(42), selected: Ready("record") }.selected }
+export fn callTarget(): Reply<string> { ({ action: (value: Reply<number>) => Ready("call") }).action(Ready(42)) }
+export fn defaults(): Reply<string> { defaulted() }
+export fn color(): Reply<Color> { Ready(Red) }
+export fn colors(): Pair<Color> { Both(Red, Blue) }
+export fn colorArray(): Reply<Array<Color>> { Ready([Red, Blue]) }
+"#;
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let output = compiler.compile_file(&root.path().join("context.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    std::fs::write(root.path().join("context.ts"), output.code).unwrap();
+    std::fs::write(root.path().join("driver.ts"), r#"
+import * as context from './context.ts';
+for (const [result, expected] of [[context.result, 1], [context.reorderedResult, 2], [context.pipedResult, 3], [context.callbackResult, 4]] as const) {
+    if (!result.ok || result.value !== expected) throw Error('named Result context');
+}
+for (const [call, expected] of [
+    [context.convert, 'yes'], [context.guarded, 'guard'], [context.conditional, 'condition'],
+    [context.statement, 'statement'], [context.pipeline, 'pipe'], [context.member, 'member'],
+    [context.indexed, 'index'], [context.recordMember, 'record'], [context.callTarget, 'call'], [context.defaults, 'default'],
+] as const) {
+    const result: context.Reply<string> = call();
+    if (result.__tag !== 'Ready' || result.value !== expected) throw Error('non-result context');
+}
+const color: context.Reply<context.Color> = context.color();
+if (color.__tag !== 'Ready' || color.value.__tag !== 'Red') throw Error('nominal payload');
+const pair = context.colors();
+if (pair.__tag !== 'Both' || pair._0.__tag !== 'Red' || pair._1.__tag !== 'Blue') throw Error('nominal pair');
+const colors = context.colorArray();
+if (colors.__tag !== 'Ready' || colors.value[0].__tag !== 'Red' || colors.value[1].__tag !== 'Blue') throw Error('nested nominal payload');
+"#).unwrap();
+    check_strict_consumer(root.path());
+    let run = std::process::Command::new("bun").arg(root.path().join("driver.ts")).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+}
+
+#[test]
+fn contextual_inference_still_rejects_wrong_result_payloads() {
+    let root = tempfile::tempdir().unwrap();
+    for (name, body) in [
+        ("named", "fn accept(value: Result<number, string>): Result<number, string> { value }\nfn bad(): Result<number, string> { accept(value: Ok(\"wrong\")) }"),
+        ("match_arm", "fn bad(): Reply<string> { match Ready(42) { Ready(_) -> Ready(7), Missing -> Missing } }"),
+        ("if_arm", "fn bad(): Reply<string> { if true { Ready(7) } else { Missing } }"),
+        ("nominal", "fn bad(): Reply<Color> { Ready(Yellow) }"),
+        ("nominal_pair", "fn bad(): Pair<Color> { Both(Red, Yellow) }"),
+    ] {
+        let source = format!("type Reply<T> = Ready(T) | Missing\ntype Pair<T> = Both(T, T) | Neither\ntype Color = Red | Blue\ntype Shade = Yellow | Green\n{body}");
+        let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+        let output = compiler.compile_file(&root.path().join(format!("{name}.fl")), source);
+        assert!(output.has_errors(), "{name} accepted an incompatible result");
+    }
+}
+
+#[test]
+fn constructor_statements_and_tuple_projection_evaluate_payloads_once() {
+    let root = tempfile::tempdir().unwrap();
+    let source = r#"
+export type Reply<T> = Ready(T) | Missing
+type Holder = { value: number }
+export fn run(): (Reply<string>, number, Reply<string>, number) {
+    let count = 0
+    const tick = () => { count = count + 1
+        count }
+    Ready(tick())
+    Missing
+    Holder { value: tick() }
+    ({ value: tick() })
+    const before = count
+    const projected: Reply<string> = (Ready(tick()), Ready("tuple"))[1]
+    (Ready("statement"), before, projected, count)
+}
+"#;
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let output = compiler.compile_file(&root.path().join("statements.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    std::fs::write(root.path().join("statements.ts"), output.code).unwrap();
+    std::fs::write(root.path().join("driver.ts"), r#"
+import { run, type Reply } from './statements.ts';
+const [statement, before, projected, after] = run();
+const checked: Reply<string> = projected;
+if (statement.__tag !== 'Ready' || statement.value !== 'statement' || before !== 3) throw Error('statement evaluation');
+if (checked.__tag !== 'Ready' || checked.value !== 'tuple' || after !== 4) throw Error('tuple evaluation');
+"#).unwrap();
+    check_strict_consumer(root.path());
+    let run = std::process::Command::new("bun").arg(root.path().join("driver.ts")).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+}
