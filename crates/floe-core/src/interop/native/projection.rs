@@ -6,7 +6,7 @@ use super::ForeignType;
 
 // The protocol flags are from the pinned TSRS TypeFlags, not JS compiler enums.
 // A query that only selects a property never walks the owner's other members.
-impl ForeignType<'_> {
+impl<'a> ForeignType<'a> {
     pub(crate) fn project(&self) -> Result<TsType, String> {
         self.materialize(&mut Vec::new(), &mut 128)
     }
@@ -30,7 +30,7 @@ impl ForeignType<'_> {
         &self,
         arg: &crate::parser::ast::Arg,
         optional: &mut bool,
-        result_input: bool,
+        result_error: Option<&ForeignType<'_>>,
     ) -> Result<TsType, String> {
         use crate::parser::ast::Arg;
         if matches!(self.flags, 1 | 2) {
@@ -38,9 +38,9 @@ impl ForeignType<'_> {
         }
         // Adapt only an actual Result, not a structural argument accepted by
         // the same TypeScript union. Expression syntax cannot establish this.
-        if result_input
+        if let Some(error) = result_error
             && self.flags == 134_217_728
-            && let Some(result) = self.project_result_input()?
+            && let Some(result) = self.project_result_input(error)?
         {
             return Ok(result);
         }
@@ -189,11 +189,13 @@ impl ForeignType<'_> {
         Ok(ty)
     }
 
-    pub(super) fn has_result_payloads(&self) -> Result<bool, String> {
-        Ok(self.result_input_shape()?.is_some_and(|(_, error)| error))
+    pub(super) fn result_error(&self) -> Result<Option<ForeignType<'a>>, String> {
+        Ok(self.result_input_shape()?.and_then(|(_, error)| error))
     }
 
-    fn result_input_shape(&self) -> Result<Option<(ForeignType<'_>, bool)>, String> {
+    fn result_input_shape(
+        &self,
+    ) -> Result<Option<(ForeignType<'a>, Option<ForeignType<'a>>)>, String> {
         if self.flags != 134_217_728 {
             return Ok(None);
         }
@@ -215,7 +217,10 @@ impl ForeignType<'_> {
                     success = Some(payload);
                 }
                 TsType::BooleanLiteral(false) if failure.is_none() => {
-                    failure = Some(matches!(member.lookup_property("error")?, Some((_, false))));
+                    failure = Some(match member.lookup_property("error")? {
+                        Some((payload, false)) => Some(payload),
+                        Some((_, true)) | None => None,
+                    });
                 }
                 _ => return Ok(None),
             }
@@ -223,11 +228,22 @@ impl ForeignType<'_> {
         Ok(success.zip(failure))
     }
 
-    fn project_result_input(&self) -> Result<Option<TsType>, String> {
-        let Some((payload, _)) = self.result_input_shape()? else {
+    fn project_result_input(
+        &self,
+        actual_error: &ForeignType<'_>,
+    ) -> Result<Option<TsType>, String> {
+        let Some((payload, error)) = self.result_input_shape()? else {
             return Ok(None);
         };
         let payload = payload.project()?;
+        // Keep a concrete input contract for ABI emission as well as checking.
+        // Named metadata-rich types such as Error need not expose their unknown
+        // fields to Floe merely to be forwarded unchanged.
+        let error = error.as_ref().unwrap_or(actual_error);
+        let error = match error.project() {
+            Ok(projected) => projected,
+            Err(reason) => error.nominal_type()?.ok_or(reason)?,
+        };
         Ok(Some(TsType::Union(vec![
             TsType::Object(vec![
                 ObjectField {
@@ -249,7 +265,7 @@ impl ForeignType<'_> {
                 },
                 ObjectField {
                     name: "error".into(),
-                    ty: TsType::Unknown,
+                    ty: error,
                     optional: false,
                 },
             ]),

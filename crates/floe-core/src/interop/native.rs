@@ -716,7 +716,7 @@ impl Snapshot<'_> {
         {
             let formal = self.symbol_type(&symbol["reference"])?;
             let (mut optional, rest) = self.parameter_modifiers(symbol)?.unwrap_or_default();
-            let result_input = if formal.flags == 134_217_728 {
+            let result_error = if formal.flags == 134_217_728 {
                 let argument_location = self
                     .session
                     .node_handle_from(*argument)
@@ -725,12 +725,12 @@ impl Snapshot<'_> {
                     "getTypeAtLocation",
                     json!({"location":Self::request_handle(&argument_location)?}),
                 )?)?
-                .has_result_payloads()?
+                .result_error()?
             } else {
-                false
+                None
             };
             let mut ty = formal
-                .project_input(arg, &mut optional, result_input)
+                .project_input(arg, &mut optional, result_error.as_ref())
                 .map_err(|error| {
                     format!(
                         "parameter `{}`: {error}",
