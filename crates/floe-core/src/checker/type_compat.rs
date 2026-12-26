@@ -306,9 +306,9 @@ impl Checker {
         else {
             return false;
         };
-        let name = match actual {
-            Type::Named(name) | Type::Applied { name, .. } | Type::Union { name, .. } => name,
-            _ => return false,
+        let (Type::Named(name) | Type::Applied { name, .. } | Type::Union { name, .. }) = actual
+        else {
+            return false;
         };
         let Some(info) = self.env.lookup_type(name) else {
             return false;

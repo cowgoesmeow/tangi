@@ -636,8 +636,19 @@ fn match_type(
             }
         }
     }
+    imported_match_type(docs, uri, doc, name, ty, seen)
+}
+
+fn imported_match_type(
+    docs: &HashMap<Url, Document>,
+    uri: &Url,
+    doc: &Document,
+    name: &str,
+    ty: &Type,
+    seen: &mut std::collections::HashSet<(Url, String)>,
+) -> Type {
     for symbol in &doc.index.symbols {
-        if symbol.name != *name {
+        if symbol.name != name {
             continue;
         }
         let Some(source) = &symbol.import_source else {
