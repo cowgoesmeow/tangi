@@ -125,12 +125,27 @@ fn result_forwarding_keeps_nullable_errors_and_structural_tags() {
     fs::write(
         dir.path().join("sdk.d.ts"),
         r#"export function strings(value: { ok: true; value: number } | { ok: false; error: string }): boolean;
-export function tagged(value: { ok: true; value: number } | { ok: false }): boolean;"#,
+export function tagged(value: { ok: true; value: number } | { ok: false }): boolean;
+export function makeFailure(): { ok: false };
+export function nestedFailure(): { failure: { ok: false } };
+export function makeResult(): { ok: true; value: number } | { ok: false; error: string };
+export function nestedResult(): { result: { ok: true; value: number } | { ok: false; error: string } };"#,
     )
     .unwrap();
-    let source = r#"import trusted { strings, tagged } from "./sdk"
+    let source = r#"import trusted { strings, tagged, makeFailure, nestedFailure, makeResult, nestedResult } from "./sdk"
 export fn forward(result: Result<number, string>): boolean { strings(result) }
 export fn literal(): boolean { tagged({ ok: false }) }
+export fn bound(): boolean {
+    const failure = makeFailure()
+    tagged(failure)
+}
+export fn nested(): boolean {
+    const envelope = nestedFailure()
+    tagged(envelope.failure) && tagged(makeFailure())
+}
+export fn nestedResults(): boolean {
+    tagged(makeResult()) && tagged(nestedResult().result)
+}
 "#;
     let path = dir.path().join("forward.fl");
     fs::write(&path, source).unwrap();
@@ -141,9 +156,12 @@ export fn literal(): boolean { tagged({ ok: false }) }
     fs::write(dir.path().join("forward.ts"), compiled.code).unwrap();
     fs::write(
         dir.path().join("consumer.ts"),
-        r#"import { forward, literal } from "./forward";
+        r#"import { forward, literal, bound, nested, nestedResults } from "./forward";
 forward({ ok: false, error: "failed" });
 literal();
+bound();
+nested();
+nestedResults();
 declare const nullable: { ok: true; value: number } | { ok: false; error: string | null | undefined };
 // @ts-expect-error null/undefined errors cannot be forwarded unchanged
 forward(nullable);"#,

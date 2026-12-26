@@ -30,10 +30,19 @@ impl ForeignType<'_> {
         &self,
         arg: &crate::parser::ast::Arg,
         optional: &mut bool,
+        result_input: bool,
     ) -> Result<TsType, String> {
         use crate::parser::ast::Arg;
         if matches!(self.flags, 1 | 2) {
             return Ok(TsType::Unknown);
+        }
+        // Adapt only an actual Result, not a structural argument accepted by
+        // the same TypeScript union. Expression syntax cannot establish this.
+        if result_input
+            && self.flags == 134_217_728
+            && let Some(result) = self.project_result_input()?
+        {
+            return Ok(result);
         }
         let Arg::Positional(expr) = arg else {
             return self.project();
@@ -93,15 +102,6 @@ impl ForeignType<'_> {
                 *optional = false;
                 return part.project();
             }
-        }
-        // The native probe preserves Result payloads without present-value
-        // narrowing, so TSRS validates the full argument before this input-only
-        // adaptation. Literal records retain their structural projection.
-        if self.flags == 134_217_728
-            && !matches!(expr.kind, ExprKind::Object(_))
-            && let Some(result) = self.project_result_input()?
-        {
-            return Ok(result);
         }
         if let ExprKind::Array(elements) = &expr.kind
             && self.tuple
@@ -189,59 +189,71 @@ impl ForeignType<'_> {
         Ok(ty)
     }
 
-    fn project_result_input(&self) -> Result<Option<TsType>, String> {
+    pub(super) fn has_result_payloads(&self) -> Result<bool, String> {
+        Ok(self.result_input_shape()?.is_some_and(|(_, error)| error))
+    }
+
+    fn result_input_shape(&self) -> Result<Option<(ForeignType<'_>, bool)>, String> {
+        if self.flags != 134_217_728 {
+            return Ok(None);
+        }
         let members = self.members()?;
         if members.len() != 2 {
             return Ok(None);
         }
         let mut success = None;
-        let mut failure = false;
-        for member in &members {
-            let Some((tag, optional)) = member.lookup_property("ok")? else {
+        let mut failure = None;
+        for member in members {
+            let Some((tag, false)) = member.lookup_property("ok")? else {
                 return Ok(None);
             };
-            if optional {
-                return Ok(None);
-            }
             match tag.project()? {
                 TsType::BooleanLiteral(true) if success.is_none() => {
                     let Some((payload, false)) = member.lookup_property("value")? else {
                         return Ok(None);
                     };
-                    success = Some(payload.project()?);
+                    success = Some(payload);
                 }
-                TsType::BooleanLiteral(false) if !failure => failure = true,
+                TsType::BooleanLiteral(false) if failure.is_none() => {
+                    failure = Some(matches!(member.lookup_property("error")?, Some((_, false))));
+                }
                 _ => return Ok(None),
             }
         }
-        Ok(success.filter(|_| failure).map(|payload| {
-            TsType::Union(vec![
-                TsType::Object(vec![
-                    ObjectField {
-                        name: "ok".into(),
-                        ty: TsType::BooleanLiteral(true),
-                        optional: false,
-                    },
-                    ObjectField {
-                        name: "value".into(),
-                        ty: payload,
-                        optional: false,
-                    },
-                ]),
-                TsType::Object(vec![
-                    ObjectField {
-                        name: "ok".into(),
-                        ty: TsType::BooleanLiteral(false),
-                        optional: false,
-                    },
-                    ObjectField {
-                        name: "error".into(),
-                        ty: TsType::Unknown,
-                        optional: false,
-                    },
-                ]),
-            ])
-        }))
+        Ok(success.zip(failure))
+    }
+
+    fn project_result_input(&self) -> Result<Option<TsType>, String> {
+        let Some((payload, _)) = self.result_input_shape()? else {
+            return Ok(None);
+        };
+        let payload = payload.project()?;
+        Ok(Some(TsType::Union(vec![
+            TsType::Object(vec![
+                ObjectField {
+                    name: "ok".into(),
+                    ty: TsType::BooleanLiteral(true),
+                    optional: false,
+                },
+                ObjectField {
+                    name: "value".into(),
+                    ty: payload,
+                    optional: false,
+                },
+            ]),
+            TsType::Object(vec![
+                ObjectField {
+                    name: "ok".into(),
+                    ty: TsType::BooleanLiteral(false),
+                    optional: false,
+                },
+                ObjectField {
+                    name: "error".into(),
+                    ty: TsType::Unknown,
+                    optional: false,
+                },
+            ]),
+        ])))
     }
 
     fn materialize(&self, stack: &mut Vec<u64>, remaining: &mut usize) -> Result<TsType, String> {

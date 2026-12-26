@@ -706,15 +706,37 @@ impl Snapshot<'_> {
             json!({"objectId":signature["id"]}),
         )?;
         // TSRS checked arity. Unsupplied options may refer to a library's entire type graph.
-        for (symbol, arg) in symbols.as_array().into_iter().flatten().zip(args) {
+        let arguments = node.as_call_expression().arguments().nodes();
+        for ((symbol, arg), argument) in symbols
+            .as_array()
+            .into_iter()
+            .flatten()
+            .zip(args)
+            .zip(arguments)
+        {
             let formal = self.symbol_type(&symbol["reference"])?;
             let (mut optional, rest) = self.parameter_modifiers(symbol)?.unwrap_or_default();
-            let mut ty = formal.project_input(arg, &mut optional).map_err(|error| {
-                format!(
-                    "parameter `{}`: {error}",
-                    symbol["name"].as_str().unwrap_or("?")
-                )
-            })?;
+            let result_input = if formal.flags == 134_217_728 {
+                let argument_location = self
+                    .session
+                    .node_handle_from(*argument)
+                    .map_err(|error| error.to_string())?;
+                self.foreign(&self.query(
+                    "getTypeAtLocation",
+                    json!({"location":Self::request_handle(&argument_location)?}),
+                )?)?
+                .has_result_payloads()?
+            } else {
+                false
+            };
+            let mut ty = formal
+                .project_input(arg, &mut optional, result_input)
+                .map_err(|error| {
+                    format!(
+                        "parameter `{}`: {error}",
+                        symbol["name"].as_str().unwrap_or("?")
+                    )
+                })?;
             if rest && let crate::interop::TsType::Array(inner) = ty {
                 ty = crate::interop::TsType::Rest(inner);
             }
