@@ -18,6 +18,27 @@ fn build_js(root: &Path) -> Output {
         .expect("build prebuilt ESM")
 }
 
+#[test]
+fn array_count_generics_survive_js_module_rewriting() {
+    let root = fixture(&[
+        ("package.json", r#"{"type":"module"}"#),
+        ("src/count.fl", r#"
+export fn positives(xs: Array<number>) { xs |> Array.count((x) => x > 0) }
+export const matching = Array.count(_, _)
+"#),
+    ]);
+    let build = build_js(root.path());
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let run = Command::new("node")
+        .current_dir(root.path())
+        .args(["--input-type=module", "-e", r#"
+import { positives, matching } from './dist/count.js';
+console.log(positives([-1, 0, 3]), matching(['a', '', 'b'], s => s.length > 0));
+"#])
+        .output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "1 2", "{run:?}");
+}
+
 fn project() -> tempfile::TempDir {
     fixture(&[
         ("package.json", r#"{"type":"module"}"#),
