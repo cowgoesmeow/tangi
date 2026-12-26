@@ -28,6 +28,7 @@ pub(super) fn render(
 ) -> Option<()> {
     let start = out.len();
     match &expr.kind {
+        ExprKind::Unwrap(inner) => render(out, inner, scope, nested, regions)?,
         ExprKind::Identifier(name) if scope.contains(&name.as_str()) => out.push_str(name),
         // Use the same present-value query as for an Option parameter. TSRS
         // selects the formal; the checker enforces optionality and codegen

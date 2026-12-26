@@ -124,7 +124,7 @@ pub fn ts_type_to_string(ty: &TsType) -> String {
             let ps: Vec<String> = parts.iter().map(ts_type_to_string).collect();
             format!("[{}]", ps.join(", "))
         }
-        TsType::StringLiteral(s) => format!("\"{s}\""),
+        TsType::StringLiteral(s) => serde_json::to_string(s).expect("JSON string literal"),
         TsType::NumberLiteral(n) => n.to_string(),
         TsType::BooleanLiteral(b) => b.to_string(),
         TsType::This => "this".to_string(),

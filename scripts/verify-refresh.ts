@@ -1,6 +1,6 @@
 // Run with the disposable output directory of verify-react.ts and agent-browser on PATH.
 import assert from "node:assert/strict";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { $ } from "bun";
 
@@ -14,54 +14,59 @@ const wait = async (text: string) => {
     throw new Error(`Expected ${text}; got ${await browser("snapshot", "-i")}`, { cause: error });
   }
 };
-const click = () => browser("click", "button[type=button]");
+const click = (text: string) => browser("find", "role", "button", "click", "--name", text, "--exact");
 const origin = () => browser("eval", "performance.timeOrigin");
 
 for (const name of ["react", "tanstack"]) {
   const app = resolve(root, `new ${name}`);
   process.chdir(app);
-  const counter = "src/FloeCounter.fl";
-  const source = readFileSync(counter, "utf8");
-  const helper = "src/refreshStep.fl";
+  const component = "src/FloeReview.tsx";
+  const domain = "src/review.fl";
+  const source = readFileSync(component, "utf8");
+  const logic = readFileSync(domain, "utf8");
   const { createServer } = await import(Bun.resolveSync("vite", app));
   const server = await createServer({ server: { host: "127.0.0.1", port: 0 } });
-  writeFileSync(helper, "export fn step(): number { 2 }\n", { flag: "wx" });
   try {
     await server.listen();
     const url = server.resolvedUrls.local[0];
-    if (name === "tanstack") assert.match(await (await fetch(url)).text(), /Floe count: 0/);
+    if (name === "tanstack") assert.match(await (await fetch(url)).text(), /Publish with Floe/);
     await browser("open", url);
-    await wait("Floe count: 0");
-    // Start can serve the button before React attaches the click handler.
-    await browser("wait", "--fn", `Object.keys(document.querySelector('button[type=button]') ?? {}).some(k => k.startsWith('__reactProps$'))`);
+    await wait("Remaining: Review the content");
+    // Start can serve markup before React attaches the handlers.
+    await browser("wait", "--fn", `Object.keys(document.querySelector('input[type=checkbox]') ?? {}).some(k => k.startsWith('__reactProps$'))`);
     const document = await origin();
-    for (let i = 0; i < 5; i++) await click();
-    await wait("Floe count: 5");
-    const edited = 'import { step } from "./refreshStep"\n' + source
-      .replace("count + 1", "count + step()")
-      .replace("${props.label}:", "${props.label} step ${step()}:");
-    writeFileSync(counter, edited);
-    await wait("step 2: 5");
-    await click();
-    await wait("step 2: 7");
-    writeFileSync(helper, "export fn step(): number { 3 }\n");
-    await wait("step 3: 7");
-    const hooks = edited.replace("    <button", "    const (extra, setExtra) = useState<number>(1)\n    <button")
-      .replace("count + step()", "count + step() + extra");
-    writeFileSync(counter, hooks);
-    await wait("step 3: 0");
-    writeFileSync(counter, hooks.replace("+ extra", "+ missingValue"));
+    assert.equal((await browser("eval", `Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Submit for review').disabled`)).trim(), "true");
+    await browser("find", "role", "checkbox", "check", "--name", "Content reviewed");
+    await wait("Ready to submit");
+    await click("Submit for review");
+    await wait("In review");
+    const edited = source.replace("<h2>{title}</h2>", "<h2>{title} — live edit</h2>");
+    writeFileSync(component, edited);
+    await wait("live edit");
+    await wait("In review");
+    await click("Publish");
+    await wait("Published");
+    writeFileSync(domain, logic.replace('Published -> "Published"', 'Published -> "Released"'));
+    await wait("Released");
+    const hooks = edited.replace("  const [state, setState]", "  useState(0)\n  const [state, setState]");
+    writeFileSync(component, hooks);
+    await wait("Remaining: Review the content");
+    writeFileSync(domain, logic.replace('Draft -> "Draft"', 'Draft -> missingValue'));
     await browser("wait", "vite-error-overlay");
-    writeFileSync(counter, hooks.replace("step ${step()}", "fixed"));
-    await wait("fixed: 0");
-    await click();
-    await wait("fixed: 4");
+    writeFileSync(domain, logic);
+    await wait("Remaining: Review the content");
+    await browser("find", "role", "checkbox", "check", "--name", "Content reviewed");
+    await click("Submit for review");
+    await click("Publish");
+    await wait("Published");
+    await click("Reset draft");
+    await wait("Remaining: Review the content");
     assert.equal(await origin(), document, "document reloaded");
-    console.log(`PASS ${name}: refresh, dependency, hook reset and recovery`);
+    console.log(`PASS ${name}: workflow, refresh, domain dependency, hook reset and recovery`);
   } finally {
     await server.close();
-    writeFileSync(counter, source);
-    rmSync(helper);
+    writeFileSync(component, source);
+    writeFileSync(domain, logic);
     await browser("close");
   }
 }

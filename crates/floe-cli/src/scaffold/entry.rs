@@ -10,11 +10,11 @@ use oxc_span::{GetSpan, SourceType};
 /// options, imports and all original markup, including fragments.
 pub(super) fn integrate(source: &str, tanstack: bool) -> Result<String> {
     let (name, path) = if tanstack {
-        ("Home", "../FloeCounter.fl")
+        ("Home", "../FloeReview")
     } else {
-        ("App", "./FloeCounter.fl")
+        ("App", "./FloeReview")
     };
-    let import = format!("import {{ FloeCounter }} from '{path}'");
+    let import = format!("import {{ FloeReview }} from '{path}'");
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::tsx()).parse();
     ensure!(parsed.errors.is_empty(), "invalid TSX entry");
@@ -24,13 +24,13 @@ pub(super) fn integrate(source: &str, tanstack: bool) -> Result<String> {
             continue;
         };
         if decl.source.value == path {
-            ensure!(decl.specifiers.iter().flatten().any(|spec| matches!(spec, ImportDeclarationSpecifier::ImportSpecifier(named) if named.local.name == "FloeCounter" && named.imported.name() == "FloeCounter")), "conflicting FloeCounter import");
+            ensure!(decl.specifiers.iter().flatten().any(|spec| matches!(spec, ImportDeclarationSpecifier::ImportSpecifier(named) if named.local.name == "FloeReview" && named.imported.name() == "FloeReview")), "conflicting FloeReview import");
             return Ok(source.to_owned());
         }
     }
     ensure!(
-        !source.contains("FloeCounter"),
-        "conflicting FloeCounter in entry"
+        !source.contains("FloeReview"),
+        "conflicting FloeReview in entry"
     );
     let component = program
         .body
@@ -73,7 +73,7 @@ pub(super) fn integrate(source: &str, tanstack: bool) -> Result<String> {
         jsx.span().start as usize,
         r#"<>
       <div style={{ textAlign: 'center', padding: '1rem' }}>
-        <FloeCounter label="Floe count" />
+        <FloeReview title="Publish with Floe" />
       </div>
       "#,
     );

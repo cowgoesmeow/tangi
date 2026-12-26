@@ -121,6 +121,7 @@ struct SourceGraph {
     sources: Files,
     originals: BTreeMap<PathBuf, PathBuf>,
     edges: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+    rewrite_maps: BTreeMap<PathBuf, SourceMap>,
 }
 
 impl SourceGraph {
@@ -186,6 +187,34 @@ fn reserve_output(outputs: &mut BTreeSet<PathBuf>, rel: &Path) -> Result<()> {
     Ok(())
 }
 
+fn graph_compiler(file: &Path, environment: Option<&Environment>) -> Result<PackageCompiler> {
+    let mut compiler = PackageCompiler::new(super::source_project(file));
+    if let Some(environment) = environment {
+        let target = compiler
+            .config()
+            .map_err(|error| anyhow::anyhow!("{error}"))?
+            .map(|config| config.select(file))
+            .transpose()
+            .map_err(anyhow::Error::msg)?
+            .and_then(|targets| {
+                targets
+                    .iter()
+                    .find(|target| target.name == environment.name)
+                    .or_else(|| {
+                        targets
+                            .iter()
+                            .find(|target| target.runtime == environment.runtime)
+                    })
+                    .or_else(|| targets.iter().find(|target| target.runtime == Runtime::Es))
+                    .map(|target| target.name.clone())
+            });
+        if let Some(target) = target {
+            compiler = compiler.with_emit_target(target);
+        }
+    }
+    Ok(compiler)
+}
+
 fn source_graph(
     cwd: &Path,
     inputs: Vec<CompiledFile>,
@@ -198,6 +227,7 @@ fn source_graph(
     let mut pending = BTreeSet::new();
     let mut visited = BTreeSet::new();
     let mut edges = BTreeMap::new();
+    let mut rewrite_maps = BTreeMap::new();
     for input in inputs {
         let source = input.source_path.canonicalize()?;
         let path = source_relative_to_cwd(&source, cwd)?.with_extension(if input.has_jsx {
@@ -235,32 +265,7 @@ fn source_graph(
                     path.set_extension("tsx");
                 }
                 if !sources.contains_key(&path) {
-                    let mut compiler = PackageCompiler::new(super::source_project(&file));
-                    if let Some(environment) = environment {
-                        let target = compiler
-                            .config()
-                            .map_err(|error| anyhow::anyhow!("{error}"))?
-                            .map(|config| config.select(&file))
-                            .transpose()
-                            .map_err(anyhow::Error::msg)?
-                            .and_then(|targets| {
-                                targets
-                                    .iter()
-                                    .find(|target| target.name == environment.name)
-                                    .or_else(|| {
-                                        targets
-                                            .iter()
-                                            .find(|target| target.runtime == environment.runtime)
-                                    })
-                                    .or_else(|| {
-                                        targets.iter().find(|target| target.runtime == Runtime::Es)
-                                    })
-                                    .map(|target| target.name.clone())
-                            });
-                        if let Some(target) = target {
-                            compiler = compiler.with_emit_target(target);
-                        }
-                    }
+                    let compiler = graph_compiler(&file, environment)?;
                     let compiled = compile_checked(&compiler, &file, read_fl_file(&file)?)?;
                     if compiled.has_jsx {
                         path.set_extension("tsx");
@@ -270,14 +275,26 @@ fn source_graph(
                 }
                 path
             } else {
+                originals.insert(rel.to_owned(), file.clone());
                 sources.insert(rel.to_owned(), std::fs::read_to_string(&file)?);
                 rel.to_owned()
             };
             let code = sources.get_mut(&path).context("missing module body")?;
             let mut targets = BTreeSet::new();
-            rewrite(&file, code, requests, |name| {
-                deployment_target(&file, name, &mut targets)
-            })?;
+            let map = rewrite_inner(
+                &file,
+                code,
+                requests,
+                |name| deployment_target(&file, name, &mut targets),
+                matches!(requests, Requests::Runtime)
+                    && matches!(
+                        file.extension().and_then(|ext| ext.to_str()),
+                        Some("ts" | "tsx" | "mts" | "cts")
+                    ),
+            )?;
+            if let Some(map) = map {
+                rewrite_maps.insert(path.clone(), map);
+            }
             pending.extend(targets.iter().cloned());
             edges.insert(path, targets);
         }
@@ -286,6 +303,7 @@ fn source_graph(
         sources,
         originals,
         edges,
+        rewrite_maps,
     })
 }
 
@@ -312,9 +330,15 @@ pub(super) fn test_artifacts(
             &graph.originals,
             environment,
             directory,
+            &mut graph.rewrite_maps,
         )?;
         if coverage {
             crate::test_runner::coverage::instrument(&mut graph.sources, &graph.originals)?;
+        }
+        for (path, map) in graph.rewrite_maps {
+            graph
+                .sources
+                .insert(path.with_added_extension("map"), map.to_json_string());
         }
         return Ok((graph.sources, graph.originals));
     }
@@ -338,6 +362,7 @@ pub(super) fn test_artifacts(
         .emit_batch(&borrowed, true, None)
         .map_err(anyhow::Error::msg)?;
     let mut outputs = Files::new();
+    let mut helper_maps = BTreeMap::new();
     for (path, code) in graph.sources {
         if matches!(
             path.extension().and_then(|ext| ext.to_str()),
@@ -352,9 +377,18 @@ pub(super) fn test_artifacts(
                     .is_some_and(|p| p.extension().is_some_and(|e| e == "fl"))
                 {
                     compose(&js, &code, map)?
+                } else if let Some(inner) = graph.rewrite_maps.get(&path) {
+                    compose_maps(&js, inner, &map, true)?
                 } else {
-                    map
+                    relocate_helper_sources(&map)?
                 };
+                if graph
+                    .originals
+                    .get(&path)
+                    .is_some_and(|p| p.extension().is_some_and(|e| e != "fl"))
+                {
+                    helper_maps.insert(js.clone(), SourceMap::from_json_string(&map)?);
+                }
                 outputs.insert(path.with_extension("js.map"), map);
             }
             outputs.insert(js, javascript);
@@ -362,11 +396,39 @@ pub(super) fn test_artifacts(
             outputs.insert(path, code);
         }
     }
-    pin_portable_imports(cwd, &mut outputs, &graph.originals, environment, directory)?;
+    pin_portable_imports(
+        cwd,
+        &mut outputs,
+        &graph.originals,
+        environment,
+        directory,
+        &mut helper_maps,
+    )?;
+    for (path, map) in helper_maps {
+        outputs.insert(path.with_added_extension("map"), map.to_json_string());
+    }
     if coverage {
         crate::test_runner::coverage::instrument(&mut outputs, &graph.originals)?;
     }
     Ok((outputs, graph.originals))
+}
+
+// Native TS emission describes sources relative to .floe-emit. Each suite
+// relocates its graph, including helpers whose imports needed no rewriting.
+fn relocate_helper_sources(map: &str) -> Result<String> {
+    let mut map: serde_json::Value = serde_json::from_str(map)?;
+    for source in map["sources"]
+        .as_array_mut()
+        .context("missing helper map sources")?
+    {
+        let name = Path::new(source.as_str().context("invalid helper map source")?)
+            .file_name()
+            .context("missing helper map source filename")?
+            .to_str()
+            .context("invalid helper map source filename")?;
+        *source = serde_json::json!(name);
+    }
+    Ok(serde_json::to_string(&map)?)
 }
 
 fn pin_portable_imports(
@@ -375,6 +437,7 @@ fn pin_portable_imports(
     originals: &BTreeMap<PathBuf, PathBuf>,
     environment: Option<&Environment>,
     directory: &Path,
+    maps: &mut BTreeMap<PathBuf, SourceMap>,
 ) -> Result<()> {
     if environment.is_some_and(|env| env.runtime != Runtime::Es) {
         return Ok(());
@@ -409,15 +472,91 @@ fn pin_portable_imports(
         let from = output
             .parent()
             .context("missing generated module directory")?;
-        rewrite(&original, code, Requests::Runtime, |name| {
-            let target = floe_core::resolve::workspace::resolve_runtime(base, name, &conditions)
-                .map_err(anyhow::Error::msg)?;
-            target
-                .map(|target| relative_request(from, &target))
-                .transpose()
-        })?;
+        let rewrite = rewrite_inner(
+            &original,
+            code,
+            Requests::Runtime,
+            |name| {
+                let target =
+                    floe_core::resolve::workspace::resolve_runtime(base, name, &conditions)
+                        .map_err(anyhow::Error::msg)?;
+                target
+                    .map(|target| relative_request(from, &target))
+                    .transpose()
+            },
+            matches!(
+                original.extension().and_then(|ext| ext.to_str()),
+                Some("ts" | "tsx" | "mts" | "cts")
+            ),
+        )?;
+        if let Some(rewrite) = rewrite {
+            let map = match maps.remove(path) {
+                Some(map) => relocate_map(
+                    &map,
+                    &rewrite,
+                    path.extension().is_some_and(|ext| ext != "js"),
+                )?,
+                None => rewrite,
+            };
+            maps.insert(path.clone(), map);
+        }
     }
     Ok(())
+}
+
+// A second import pass (workspace/package pinning) moves generated coordinates,
+// not original ones. Relocate existing tokens rather than composing in reverse.
+fn relocate_map(map: &SourceMap, rewrite: &SourceMap, interpolate: bool) -> Result<SourceMap> {
+    let mut builder = SourceMapBuilder::default();
+    let (source, content) = map
+        .get_source_and_content(0)
+        .context("missing helper source")?;
+    let source = builder.set_source_and_content(source, content);
+    let boundaries: Vec<_> = rewrite.get_tokens().collect();
+    let mut tokens = Vec::new();
+    for token in map.get_tokens() {
+        let point = (token.get_dst_line(), token.get_dst_col());
+        let index = boundaries
+            .partition_point(|boundary| (boundary.get_src_line(), boundary.get_src_col()) <= point);
+        let Some(boundary) = index.checked_sub(1).map(|index| &boundaries[index]) else {
+            continue;
+        };
+        let row = boundary.get_dst_line() + point.0 - boundary.get_src_line();
+        let column = if point.0 == boundary.get_src_line() {
+            boundary.get_dst_col() + point.1 - boundary.get_src_col()
+        } else {
+            point.1
+        };
+        tokens.push((
+            row,
+            column,
+            token.get_src_line(),
+            token.get_src_col(),
+            token.get_source_id().map(|_| source),
+        ));
+    }
+    if interpolate {
+        let table = map.generate_lookup_table();
+        for boundary in &boundaries {
+            if let Some(origin) =
+                map.lookup_token(&table, boundary.get_src_line(), boundary.get_src_col())
+            {
+                tokens.push((
+                    boundary.get_dst_line(),
+                    boundary.get_dst_col(),
+                    origin.get_src_line(),
+                    origin.get_src_col() + boundary.get_src_col() - origin.get_dst_col(),
+                    origin.get_source_id().map(|_| source),
+                ));
+            }
+        }
+    }
+    tokens.sort_unstable_by_key(|token| (token.0, token.1));
+    tokens.dedup_by_key(|token| (token.0, token.1));
+    for (row, column, src_row, src_column, source) in tokens {
+        builder.add_token(row, column, src_row, src_column, source, None);
+    }
+    Ok(builder.into_sourcemap())
 }
 
 fn relative_request(from: &Path, target: &Path) -> Result<String> {
@@ -738,8 +877,19 @@ fn rewrite(
     file: &Path,
     code: &mut String,
     requests: Requests,
-    mut target: impl FnMut(&str) -> Result<Option<String>>,
+    target: impl FnMut(&str) -> Result<Option<String>>,
 ) -> Result<()> {
+    rewrite_inner(file, code, requests, target, false)?;
+    Ok(())
+}
+
+fn rewrite_inner(
+    file: &Path,
+    code: &mut String,
+    requests: Requests,
+    mut target: impl FnMut(&str) -> Result<Option<String>>,
+    mapped: bool,
+) -> Result<Option<SourceMap>> {
     let arena = Allocator::default();
     let kind = if file.extension().is_some_and(|ext| ext == "ts") {
         SourceType::ts()
@@ -778,10 +928,97 @@ fn rewrite(
         request(&text[1..text.len() - 1], span)?;
     }
     edits.sort_unstable_by_key(|(span, _)| span.start);
+    let map = (mapped && !edits.is_empty()).then(|| rewrite_map(file, code, &edits));
     for (span, target) in edits.into_iter().rev() {
         code.replace_range(span.start as usize..span.end as usize, &target);
     }
-    Ok(())
+    Ok(map)
+}
+
+// Import replacement changes only bounded spans. Keep line-start and edit-boundary
+// mappings rather than allocating a token for every character of a helper.
+fn rewrite_map(file: &Path, code: &str, edits: &[(oxc_span::Span, String)]) -> SourceMap {
+    fn lines(mut text: &str) -> impl Iterator<Item = &str> {
+        std::iter::from_fn(move || {
+            if text.is_empty() {
+                return None;
+            }
+            let end = text
+                .find(['\r', '\n', '\u{2028}', '\u{2029}'])
+                .map_or(text.len(), |index| {
+                    let width = if text[index..].starts_with("\r\n") {
+                        2
+                    } else {
+                        text[index..].chars().next().unwrap().len_utf8()
+                    };
+                    index + width
+                });
+            let (line, rest) = text.split_at(end);
+            text = rest;
+            Some(line)
+        })
+    }
+    fn advance(position: &mut (u32, u32), text: &str) {
+        for line in lines(text) {
+            if line.ends_with(['\r', '\n', '\u{2028}', '\u{2029}']) {
+                position.0 += 1;
+                position.1 = 0;
+            } else {
+                position.1 += line.encode_utf16().count() as u32;
+            }
+        }
+    }
+    let mut map = SourceMapBuilder::default();
+    let source = map.set_source_and_content(&file.to_string_lossy(), code);
+    let mut generated = (0, 0);
+    let mut original = (0, 0);
+    let mut cursor = 0;
+    for (span, replacement) in edits {
+        for line in lines(&code[cursor..span.start as usize]) {
+            map.add_token(
+                generated.0,
+                generated.1,
+                original.0,
+                original.1,
+                Some(source),
+                None,
+            );
+            advance(&mut generated, line);
+            advance(&mut original, line);
+        }
+        map.add_token(
+            generated.0,
+            generated.1,
+            original.0,
+            original.1,
+            Some(source),
+            None,
+        );
+        advance(&mut generated, replacement);
+        advance(&mut original, span.source_text(code));
+        map.add_token(
+            generated.0,
+            generated.1,
+            original.0,
+            original.1,
+            Some(source),
+            None,
+        );
+        cursor = span.end as usize;
+    }
+    for line in lines(&code[cursor..]) {
+        map.add_token(
+            generated.0,
+            generated.1,
+            original.0,
+            original.1,
+            Some(source),
+            None,
+        );
+        advance(&mut generated, line);
+        advance(&mut original, line);
+    }
+    map.into_sourcemap()
 }
 
 pub(super) fn deployment_target(
@@ -812,7 +1049,11 @@ pub(super) fn deployment_target(
         for ext in ["fl", "ts", "tsx"] {
             let path = base.join(format!("{stem}{suffix}.{ext}"));
             if path.is_file() {
-                ensure!(found.is_none(), "ambiguous relative module {name}");
+                ensure!(
+                    found.is_none(),
+                    "{}: ambiguous relative module {name}; both TypeScript and Floe candidates may exist after migration. Pin the intended source with an explicit .ts, .tsx or .fl extension (including /index for directory imports)",
+                    file.display()
+                );
                 found = Some((path.canonicalize()?, format!("{stem}{suffix}.js")));
             }
         }
@@ -861,7 +1102,11 @@ fn compose(js: &Path, code: &str, outer: String) -> Result<String> {
     let Some(inner) = inline_map(code)? else {
         return Ok(outer);
     };
-    let outer = SourceMap::from_json_string(&outer)?;
+    compose_maps(js, &inner, &outer, false)
+}
+
+fn compose_maps(js: &Path, inner: &SourceMap, outer: &str, interpolate: bool) -> Result<String> {
+    let outer = SourceMap::from_json_string(outer)?;
     let table = inner.generate_lookup_table();
     let mut map = SourceMapBuilder::default();
     map.set_file(
@@ -884,7 +1129,12 @@ fn compose(js: &Path, code: &str, outer: String) -> Result<String> {
                 token.get_dst_line(),
                 token.get_dst_col(),
                 origin.get_src_line(),
-                origin.get_src_col(),
+                origin.get_src_col()
+                    + if interpolate {
+                        token.get_src_col() - origin.get_dst_col()
+                    } else {
+                        0
+                    },
                 Some(id),
                 None,
             );
@@ -921,6 +1171,7 @@ mod selection_tests {
             sources,
             originals,
             edges,
+            rewrite_maps: BTreeMap::new(),
         }
     }
 

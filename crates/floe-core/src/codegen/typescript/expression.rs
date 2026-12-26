@@ -8,7 +8,9 @@ use crate::type_layout::{ERROR_FIELD, OK_FIELD, TAG_FIELD, VALUE_FIELD};
 use super::super::{
     DEEP_EQUAL_FN, GlobalName, binop_str, checker_agrees, escape_string, unaryop_str,
 };
-use super::generator::{CaptureContext, THROW_NOT_IMPLEMENTED, THROW_UNREACHABLE, TypeScriptGenerator};
+use super::generator::{
+    CaptureContext, THROW_NOT_IMPLEMENTED, THROW_UNREACHABLE, TypeScriptGenerator,
+};
 
 impl<'a> TypeScriptGenerator<'a> {
     // ── Expressions ──────────────────────────────────────────────
@@ -98,7 +100,8 @@ impl<'a> TypeScriptGenerator<'a> {
                             docs.push(pretty::str(", "));
                         }
                         docs.push(self.emit_param(param));
-                        if param.type_ann.is_none() && param.default.is_none()
+                        if param.type_ann.is_none()
+                            && param.default.is_none()
                             && let Some(input) = inputs.get(i)
                             && let Some(name) = self.callback_input(input)
                         {
@@ -111,7 +114,8 @@ impl<'a> TypeScriptGenerator<'a> {
                 docs.push(pretty::str(")"));
                 // Generic inference otherwise widens a tuple literal to an array
                 // before a dependent callback gets a chance to constrain it.
-                if !async_fn && self.ctx.resolution.callback_hints.contains(&expr.id)
+                if !async_fn
+                    && self.ctx.resolution.callback_hints.contains(&expr.id)
                     && matches!(body.ty.as_ref(), crate::checker::Type::Tuple(_))
                     && let Some(result) = self.callback_input(&body.ty)
                 {
@@ -198,10 +202,20 @@ impl<'a> TypeScriptGenerator<'a> {
             }
 
             ExprKind::Array(elements) | ExprKind::Tuple(elements) => {
-                let tuple_context =
-                    self.capture_context == CaptureContext::ControlFlow
-                        && matches!(expr.kind, ExprKind::Tuple(_));
-                let mut docs = vec![pretty::str(if tuple_context { "([" } else { "[" })];
+                // A const inference witness must not turn a fresh mutable
+                // array into a readonly tuple. Keep its exact tuple elements
+                // through a mutable tuple context, returning the same array.
+                let mutable_literal = self.capture_context == CaptureContext::ConstArgument
+                    && matches!(expr.kind, ExprKind::Array(_));
+                let tuple_context = self.capture_context == CaptureContext::ControlFlow
+                    && matches!(expr.kind, ExprKind::Tuple(_));
+                let mut docs = vec![pretty::str(if mutable_literal {
+                    "(<const T extends unknown[]>(value: [...T]) => value)(["
+                } else if tuple_context {
+                    "(["
+                } else {
+                    "["
+                })];
                 for (i, elem) in elements.iter().enumerate() {
                     if i > 0 {
                         docs.push(pretty::str(", "));
@@ -220,6 +234,9 @@ impl<'a> TypeScriptGenerator<'a> {
                         docs.push(pretty::str("unknown"));
                     }
                     docs.push(pretty::str("])"));
+                }
+                if mutable_literal {
+                    docs.push(pretty::str(")"));
                 }
                 pretty::concat(docs)
             }
@@ -266,7 +283,7 @@ impl<'a> TypeScriptGenerator<'a> {
                     None => pretty::str(format!("_x.{field}")),
                 };
                 pretty::concat([input, body])
-            },
+            }
 
             // The checker rejected this expression, so `attach_types`
             // replaced the subtree with `Invalid`. There is no
@@ -846,7 +863,9 @@ impl<'a> TypeScriptGenerator<'a> {
                     } else {
                         let mut item = item.clone();
                         let value = TypedExpr::synthetic_with_type(
-                            ExprKind::Identifier(temp), expr.ty.clone(), expr.span,
+                            ExprKind::Identifier(temp),
+                            expr.ty.clone(),
+                            expr.span,
                         );
                         match &mut item.kind {
                             ItemKind::Const(decl) => decl.value = value,

@@ -28,6 +28,327 @@ fn check(root: &std::path::Path, source: &str) -> floe_core::analyse::AnalysedMo
 }
 
 #[test]
+fn bare_builtin_annotations_keep_unknown_defaults_in_native_probes() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("sdk.d.ts"),
+        r#"export function lookup(): string | undefined;
+export function update(): string | null | undefined;
+export function result(): { ok: true; value: number } | { ok: false; error: string };"#,
+    )
+    .unwrap();
+    let source = r#"import trusted { lookup, result } from "./sdk"
+export fn optional(): Option {
+    const value: Option = lookup()
+    value
+}
+export fn guarded(): Result {
+    const value: Result = result()
+    value
+}
+"#;
+    // Unknown defaults describe these bindings but must not weaken the
+    // initializer evidence or turn into unresolved TypeScript identifiers.
+    let analysed = check(dir.path(), source);
+    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    let settable = r#"import trusted { update } from "./sdk"
+export fn settable(): Settable {
+    const value: Settable = update()
+    value
+}
+"#;
+    let projected = resolve(dir.path(), settable);
+    assert!(projected.diagnostics.is_empty(), "{:?}", projected.diagnostics);
+    let bad = source.replace(
+        "const value: Result",
+        "const value: Result<string, string>",
+    );
+    let analysed = check(dir.path(), &bad);
+    assert!(
+        analysed.diagnostics.iter().any(|diagnostic| {
+            diagnostic.message.contains("number") && diagnostic.message.contains("string")
+        }),
+        "{:?}",
+        analysed.diagnostics
+    );
+}
+
+#[test]
+fn annotated_foreign_bindings_preserve_wrapping_records_and_inline_unions() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"target":"ES2020","lib":["ES2020"],"types":[]}}"#,
+    )
+    .unwrap();
+    let package = dir.path().join("node_modules/sdk");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"name":"sdk","types":"index.d.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        package.join("index.d.ts"),
+        r#"export function fetchCount(): number;
+export function load(): { name: string; count: number };
+export function status(): "ready" | "failed";
+export function escaped(): { kind: "quote\"slash\\line\n"; name: string };
+export function consume(value: { ok: true; value: number } | { ok: false; error: Error }): boolean;
+export function accept(value: { kind: "quote\"slash\\line\n"; name: string }): boolean;"#,
+    )
+    .unwrap();
+    let source = r#"import { fetchCount, trusted consume, trusted load, trusted status, trusted escaped, trusted accept } from "sdk"
+typealias Row = { name: string, count: number }
+typealias Escaped = { kind: "quote\"slash\\line\n", name: string }
+export fn count(): Result<number, Error> {
+    const result: Result<number, Error> = fetchCount()
+    result
+}
+export fn propagated(): Result<number, Error> {
+    const value: number = fetchCount()?
+    Ok(value + 1)
+}
+export fn forwarded(): boolean {
+    const result: Result<number, Error> = fetchCount()
+    consume(result)
+}
+export fn name(): string {
+    const row: Row = load()
+    row.name
+}
+export fn state(): OneOf<"ready", "failed"> {
+    const value: OneOf<"ready", "failed"> = status()
+    value
+}
+export fn tagged(): boolean {
+    const value: Escaped = escaped()
+    accept(value)
+}
+"#;
+    let analysed = check(dir.path(), source);
+    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    // Compile the actual escaped alias and its boundary use, not merely the
+    // probe. Keep unrelated automatic catch emission out of this fixture.
+    let escaped_source = r#"import trusted { escaped, accept } from "sdk"
+typealias Escaped = { kind: "quote\"slash\\line\n", name: string }
+export fn tagged(): boolean {
+    const value: Escaped = escaped()
+    accept(value)
+}
+"#;
+    let path = dir.path().join("escaped.fl");
+    fs::write(&path, escaped_source).unwrap();
+    let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&path, escaped_source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(dir.path().join("escaped.ts"), compiled.code).unwrap();
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let consumer = std::process::Command::new("bun")
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--exactOptionalPropertyTypes",
+            "--noUncheckedIndexedAccess",
+            "--noEmit",
+            "--target",
+            "es2022",
+            "--module",
+            "esnext",
+            "--moduleResolution",
+            "bundler",
+            "--skipLibCheck",
+        ])
+        .arg(dir.path().join("escaped.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        consumer.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&consumer.stdout),
+        String::from_utf8_lossy(&consumer.stderr)
+    );
+    for bad in [
+        source.replace(
+            "const result: Result<number, Error>",
+            "const result: Result<string, Error>",
+        ),
+        source.replace("count: number }", "count: string }"),
+        source.replace(
+            "const value: OneOf<\"ready\", \"failed\">",
+            "const value: OneOf<\"other\", \"failed\">",
+        ),
+        source.replace("kind: \"quote\\\"slash\\\\line\\n\"", "kind: \"wrong\""),
+    ] {
+        let analysed = check(dir.path(), &bad);
+        assert!(
+            !analysed.diagnostics.is_empty(),
+            "invalid annotation accepted: {bad}"
+        );
+    }
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        package.join("index.d.ts"),
+        r#"export function fetchCount(): number;
+export function consume(value: { ok: true; value: number } | { ok: false }): boolean;"#,
+    )
+    .unwrap();
+    let default_libs = r#"import { fetchCount, trusted consume } from "sdk"
+export fn forwarded(): boolean {
+    const result: Result<number, Error> = fetchCount()
+    consume(result)
+}
+"#;
+    let analysed = resolve(dir.path(), default_libs);
+    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    fs::write(
+        package.join("index.d.ts"),
+        r#"export function fetchCount(): number;
+export function consume(value: { ok: true; value: string } | { ok: false }): boolean;"#,
+    )
+    .unwrap();
+    let analysed = resolve(dir.path(), default_libs);
+    assert!(
+        analysed.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code.as_deref() == Some("TS2345")
+                && diagnostic.message.contains("number")
+                && diagnostic.message.contains("string")
+        }),
+        "{:?}",
+        analysed.diagnostics
+    );
+}
+
+#[test]
+fn annotated_bindings_retain_advanced_native_inference() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"noUncheckedIndexedAccess":true,"types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("sdk.d.ts"),
+        r#"
+export type Row = { kind: "ready"; value: string } | { kind: "failed"; error: number };
+export type Fields<T> = { [K in keyof T]: T[K] };
+export type Payload<T> = T extends { value: infer V } ? V : number;
+export function identity<T>(value: T): T;
+export function fields<T>(value: T): Fields<T>;
+export function payload<T extends Row>(value: T): Payload<T>;
+export function select(value: string): { text: string };
+export function select(value: number): { count: number };
+export function accept(value: { kind: "ready"; value: string }): boolean;
+"#,
+    )
+    .unwrap();
+    let source = r#"import trusted { identity, fields, payload, select, accept } from "./sdk"
+typealias Ready = { kind: "ready", value: string }
+export fn text(input: Ready): string {
+    const row: Ready = identity(input)
+    const mapped: Ready = fields(row)
+    const value: string = payload(mapped)
+    const selected = select(value)
+    selected.text
+}
+export fn count(input: number): number {
+    const value: number = identity(input)
+    const selected = select(value)
+    selected.count
+}
+export fn ready(input: Ready): boolean {
+    const value: Ready = fields(input)
+    accept(value)
+}
+"#;
+    let analysed = check(dir.path(), source);
+    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    let path = dir.path().join("main.fl");
+    fs::write(&path, source).unwrap();
+    let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&path, source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(dir.path().join("main.ts"), compiled.code).unwrap();
+    fs::write(
+        dir.path().join("consumer.ts"),
+        r#"
+import { text, count, ready } from "./main";
+const label: string = text({ kind: "ready", value: "Floe" });
+const total: number = count(42);
+const accepted: boolean = ready({ kind: "ready", value: "Floe" });
+// @ts-expect-error The exported input keeps its literal discriminator.
+text({ kind: "failed", value: "Floe" });
+// @ts-expect-error Generic inference must not leak any into declarations.
+const wrong: number = text({ kind: "ready", value: "Floe" });
+// @ts-expect-error The overload's numeric input remains numeric.
+count("42");
+void [label, total, accepted];
+"#,
+    )
+    .unwrap();
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let consumer = std::process::Command::new("bun")
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--exactOptionalPropertyTypes",
+            "--noUncheckedIndexedAccess",
+            "--noEmit",
+            "--target",
+            "es2022",
+            "--module",
+            "esnext",
+            "--moduleResolution",
+            "bundler",
+            "--skipLibCheck",
+        ])
+        .arg(dir.path().join("consumer.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        consumer.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&consumer.stdout),
+        String::from_utf8_lossy(&consumer.stderr)
+    );
+    // Both branches must retain their literal payload tag, including after a
+    // mapped return and an explicitly annotated intermediate binding.
+    let failed = source
+        .replace("select, accept", "select")
+        .replace("kind: \"ready\", value: string", "kind: \"failed\", error: number")
+        .replace("export fn text(input: Ready): string", "export fn text(input: Ready): number")
+        .replace("const value: string = payload(mapped)", "const value: number = payload(mapped)")
+        .replace("selected.text", "selected.count")
+        .replace("    accept(value)", "    true");
+    let analysed = check(dir.path(), &failed);
+    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    for bad in [
+        source.replace("const value: string", "const value: number"),
+        source.replace("selected.text", "selected.count"),
+        source.replace("kind: \"ready\", value: string", "kind: \"failed\", value: string"),
+    ] {
+        let analysed = check(dir.path(), &bad);
+        assert!(
+            !analysed.diagnostics.is_empty(),
+            "invalid consumer accepted: {bad}"
+        );
+    }
+}
+
+#[test]
 fn contextual_primitive_fields_use_native_member_evidence() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
@@ -316,7 +637,7 @@ export fn count(): number { z.string().transform((value) => value.length).parse(
         analysed
             .diagnostics
             .iter()
-            .any(|d| d.message.contains("number") && d.message.contains("string")),
+            .any(|d| d.message.contains("number") && d.message.contains("ready") && d.message.contains("failed")),
         "{:?}",
         analysed.diagnostics
     );

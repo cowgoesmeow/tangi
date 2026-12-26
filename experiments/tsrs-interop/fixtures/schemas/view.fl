@@ -1,0 +1,10 @@
+import trusted { string as textSchema } from "valibot"
+import { parse } from "valibot"
+
+export fn validatedTitle(title: string): Result<string, Error> {
+    parse(textSchema(), title)
+}
+
+export fn ValidatorView(): JSX.Element {
+    <span>Validation</span>
+}

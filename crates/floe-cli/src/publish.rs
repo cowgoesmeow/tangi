@@ -135,10 +135,6 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
         .and_then(Value::as_object)
         .context("invalid manifest files")?;
     let mut result = BTreeMap::new();
-    // This phase only reads: share existing parent checks across owned files.
-    // Every leaf and its content are still validated; mutation paths below
-    // perform fresh full inspections rather than retaining this cache.
-    let mut inspection = Inspection::default();
     for (name, value) in entries {
         let path = PathBuf::from(name);
         relative(&path, false)?;
@@ -177,16 +173,6 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
         if !valid_fingerprint {
             bail!("invalid manifest fingerprint");
         }
-        let target = root.join(&path);
-        inspection.inspect(&target)?;
-        match fs::read(&target) {
-            Ok(bytes) if fingerprint != self::fingerprint(&bytes) => {
-                bail!("owned output was modified: {}", target.display())
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
         result.insert(
             path,
             Entry {
@@ -197,7 +183,60 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
             },
         );
     }
+    if result.len() != entries.len() {
+        bail!("duplicate output path in Floe manifest");
+    }
+    validate_owned_outputs(root, &result)?;
     Ok(result)
+}
+
+// Read-only checks can overlap while the publisher holds the directory lock.
+// Mutation still rechecks the full path and current bytes at each destination.
+fn validate_owned_outputs(root: &Path, entries: &BTreeMap<PathBuf, Entry>) -> Result<()> {
+    fn validate<'a>(
+        root: &Path,
+        batch: impl Iterator<Item = (&'a PathBuf, &'a Entry)>,
+    ) -> Result<()> {
+        let mut inspection = Inspection::default();
+        for (path, entry) in batch {
+            let target = root.join(path);
+            inspection.inspect(&target)?;
+            match fs::read(&target) {
+                Ok(bytes) if entry.fingerprint != fingerprint(&bytes) => {
+                    bail!("owned output was modified: {}", target.display())
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
+    }
+    let mut remaining = entries.iter();
+    if entries.len() < 256 {
+        return validate(root, remaining);
+    }
+    let size = entries.len().div_ceil(4);
+    std::thread::scope(|scope| {
+        let workers = [(); 3].map(|_| {
+            let batch = remaining.clone().take(size);
+            remaining.nth(size - 1);
+            let work = batch.clone();
+            std::thread::Builder::new()
+                .spawn_scoped(scope, move || validate(root, work))
+                .map_err(|_| batch)
+        });
+        let last = validate(root, remaining);
+        for worker in workers {
+            match worker {
+                Ok(handle) => handle
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("output validation worker panicked"))??,
+                Err(batch) => validate(root, batch)?,
+            }
+        }
+        last
+    })
 }
 
 pub(super) fn generated_paths(root: &Path) -> Result<impl Iterator<Item = PathBuf> + '_> {
@@ -545,7 +584,7 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let root = directory.path();
         let scope = Path::new("src");
-        let artifacts: BTreeMap<_, _> = (0..128)
+        let artifacts: BTreeMap<_, _> = (0..257)
             .map(|index| {
                 (
                     PathBuf::from(format!("src/nested/m{index}.ts")),
@@ -563,6 +602,12 @@ mod tests {
         edited.insert(PathBuf::from("src/nested/m0.ts"), "after!".into());
         publish(root, scope, edited.clone())?;
         assert_eq!(fs::read_to_string(&missing)?, "after!");
+        let last = root.join("src/nested/m99.ts");
+        fs::write(&last, "manual")?;
+        let error = publish(root, scope, edited.clone()).unwrap_err();
+        assert!(error.to_string().contains("owned output was modified"));
+        assert_eq!(fs::read_to_string(&last)?, "manual");
+        fs::write(last, "before")?;
         fs::write(&missing, "manual")?;
         let error = publish(root, scope, edited).unwrap_err();
         assert!(error.to_string().contains("owned output was modified"));
@@ -704,6 +749,22 @@ mod tests {
             r#"{"version":1,"files":{"../victim":{"scope":"","fingerprint":"0:0"}}}"#,
         )?;
         assert!(publish(root, Path::new(""), BTreeMap::new()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn aliased_manifest_entries_cannot_hide_modified_outputs() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        fs::create_dir(root.join("src"))?;
+        fs::write(root.join("src/out.ts"), "manual")?;
+        let manifest = json!({"version": 1, "files": {
+            "src//out.ts": {"scope": "", "fingerprint": fingerprint(b"before")},
+            "src/out.ts": {"scope": "", "fingerprint": fingerprint(b"manual")}
+        }});
+        fs::write(root.join(MANIFEST), manifest.to_string())?;
+        assert!(publish(root, Path::new(""), BTreeMap::new()).is_err());
+        assert_eq!(fs::read_to_string(root.join("src/out.ts"))?, "manual");
         Ok(())
     }
 
