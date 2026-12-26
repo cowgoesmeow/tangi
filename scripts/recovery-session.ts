@@ -12,6 +12,7 @@ const binary = resolve(process.env.FLOE ?? "target/ci/floe");
 const rounds = Number(process.env.FLOE_RECOVERY_ROUNDS ?? 24);
 assert(Number.isInteger(rounds) && rounds >= 2 && rounds <= 400, "rounds must be 2..400");
 const root = mkdtempSync(join(tmpdir(), "floe-recovery-"));
+const cleanOut = mkdtempSync(join(tmpdir(), "floe-recovery-clean-"));
 const started = performance.now();
 const measurements: object[] = [];
 const env = { ...process.env, NO_COLOR: "1", FLOE_SERVICE: "" };
@@ -31,8 +32,13 @@ function run(args: string[], success: boolean) {
   const result = spawnSync(binary, args, { cwd: root, env, encoding: "utf8", timeout: 15000 });
   assert.ifError(result.error);
   assert.equal(result.signal, null, `${args}: terminated ${result.signal}`);
-  assert.equal(result.status === 0, success, `${args}: ${result.stdout}\n${result.stderr}`);
-  if (!success) assert.match(result.stdout + result.stderr, /error|expected|unexpected/i);
+  const output = result.stdout + result.stderr;
+  assert.doesNotMatch(output, /panicked at|thread ['"].*panicked|stack overflow|fatal runtime error/i);
+  assert.equal(result.status, success ? 0 : 1, `${args}: ${output}`);
+  if (!success) {
+    assert.match(output, /(?:src[/\\])?value\.fl(?::\d+|[^\n]*\n)/);
+    assert.match(output, /error|expected|unexpected|nesting limit/i);
+  }
   measurements.push({ command: args, elapsedMs: performance.now() - start, status: result.status });
 }
 async function bounded<T>(promise: Promise<T>) {
@@ -115,7 +121,15 @@ try {
   const waitFor = async (pattern: RegExp) => {
     const ready = Promise.withResolvers<void>();
     const exited = (code: number | null) => ready.reject(new Error(`watch exited ${code}: ${output}`));
-    changed = () => { if (pattern.test(output)) { output = ""; changed = undefined; ready.resolve(); } };
+    changed = () => {
+      if (/panicked at|stack overflow|fatal runtime error/i.test(output)) {
+        ready.reject(new Error(`watch crashed: ${output}`));
+      } else if (pattern.test(output)) {
+        output = "";
+        changed = undefined;
+        ready.resolve();
+      }
+    };
     watch.once("exit", exited);
     changed();
     try { await bounded(ready.promise); }
@@ -127,21 +141,31 @@ try {
       const start = performance.now();
       output = "";
       writeFileSync(file, cases.incomplete);
-      await waitFor(/error|expected/i);
+      await waitFor(/value\.fl:\d+:\d+/);
       output = "";
       writeFileSync(file, good(100 + i));
       await waitFor(/watch build complete/i);
       assert.match(readFileSync(join(root, "watch-out/src/value.ts"), "utf8"), new RegExp(`return ${100 + i}`));
-      rmSync(join(root, "clean-out"), { recursive: true, force: true });
-      run(["build", "src", "--out-dir", "clean-out"], true);
-      assert.deepEqual(tree(join(root, "watch-out")), tree(join(root, "clean-out")));
+      // Successful syntax/type changes must invalidate the importer without a
+      // preceding parse failure clearing watch caches.
+      output = "";
+      writeFileSync(file, 'export fn value(): string { "changed" }\n');
+      await waitFor(/main\.fl:\d+:\d+/);
+      output = "";
+      writeFileSync(file, good(100 + i));
+      await waitFor(/watch build complete/i);
+      rmSync(cleanOut, { recursive: true, force: true });
+      run(["build", "src", "--out-dir", cleanOut], true);
+      assert.deepEqual(tree(join(root, "watch-out")), tree(cleanOut));
       measurements.push({ phase: "watch-recovery-parity", round: i, elapsedMs: performance.now() - start });
       memory(watch, `watch-${i}`);
     }
   } finally { await stop(watch); }
   console.log(JSON.stringify({ binary, rounds, platform: process.platform, measurements }, null, 2));
   rmSync(root, { recursive: true, force: true });
+  rmSync(cleanOut, { recursive: true, force: true });
 } catch (error) {
   console.error(`Recovery fixture retained: ${root}`);
+  console.error(`Clean output retained: ${cleanOut}`);
   throw error;
 }
