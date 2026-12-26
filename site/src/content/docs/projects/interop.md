@@ -29,16 +29,16 @@ An explicit `import trusted { useState } from "react"` calls the hook directly. 
 
 ## Read a TypeScript Map
 
-Keep the lookup table in TypeScript. For example, `src/states.ts` can export a standard `Map`:
+Keep the lookup table in TypeScript. For example, `src/boundary.ts` can export a standard `Map`:
 
-```ts
+```ts title="boundary.ts"
 export const states = new Map<string, string>([["WA", "Washington"]]);
 ```
 
-In `src/index.fl`, use the existing map without rebuilding it from entries:
+In `src/lookup.fl`, use the existing map without rebuilding it from entries. The TypeScript equivalent below lives at the project root.
 
-```floe
-import { states } from "./states"
+```floe title="lookup.fl"
+import { states } from "./boundary"
 
 export fn stateName(code: string): Option<string> {
     Map.get(states, code)
@@ -47,6 +47,27 @@ export fn stateName(code: string): Option<string> {
 export fn label(code: string): string {
     Option.unwrapOr(Map.get(states, code), "unknown")
 }
+```
+
+```ts title="lookup.ts"
+import { states } from "./src/boundary";
+
+export function stateName(code: string): string | undefined {
+  return states.get(code);
+}
+
+export function label(code: string): string {
+  return states.get(code) ?? "unknown";
+}
+```
+
+```ts title="main.ts"
+import { label } from "#floe/lookup";
+console.log(label("WA"), label("XX"));
+```
+
+```text
+Washington unknown
 ```
 
 A missing key returns `None`. An empty label stays empty. The compiler can use `??` for the literal fallback in `label`. A fallback function call still runs eagerly; use `Option.unwrapOrElse` if it should run only on a miss.
