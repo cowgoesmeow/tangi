@@ -111,24 +111,55 @@ fn commonjs_nested_runtime_and_companion_edits_invalidate_watch() {
     fs::create_dir_all(root.join("src/app")).unwrap();
     fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
     fs::write(root.join("src/app/main.fl"), "import trusted { twice } from \"../native/index.cjs\"\nexport fn answer(): number { twice(21) }\n").unwrap();
-    fs::write(root.join("src/native/index.cjs"), "exports.twice = n => n * require('./nested/factor.cjs').factor;\nif (false) require(process.env.BINDING);\n").unwrap();
-    fs::write(root.join("src/native/index.d.cts"), "export declare function twice(n: number): number;\n").unwrap();
+    fs::write(root.join("src/native/index.cjs"), "try { require('./probe.wasi.cjs'); } catch {}\nexports.twice = n => n * require('./nested/factor.cjs').factor;\nif (false) require(process.env.BINDING);\n").unwrap();
+    fs::write(
+        root.join("src/native/index.d.cts"),
+        "export declare function twice(n: number): number;\n",
+    )
+    .unwrap();
     let factor = root.join("src/native/nested/factor.cjs");
     fs::write(&factor, "exports.factor = 2;\n").unwrap();
     let watch = Watch::with_args(root, &["watch", "src", "--emit", "js", "--out-dir", "dist"]);
     assert!(root.join("dist/native/index.d.cts").is_file());
     fs::write(&factor, "exports.factor = 3;\n").unwrap();
     watch.rebuilt();
-    let run = Command::new("node").current_dir(root)
-        .args(["--input-type=module", "-e", "import { answer } from './dist/app/main.js'; console.log(answer());"])
-        .output().unwrap();
+    let run = Command::new("node")
+        .current_dir(root)
+        .args([
+            "--input-type=module",
+            "-e",
+            "import { answer } from './dist/app/main.js'; console.log(answer());",
+        ])
+        .output()
+        .unwrap();
     assert!(run.status.success(), "{run:?}");
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "63");
-    fs::write(root.join("src/native/index.d.cts"), "export declare function twice(n: string): number;\n").unwrap();
+    fs::write(
+        root.join("src/native/index.d.cts"),
+        "export declare function twice(n: string): number;\n",
+    )
+    .unwrap();
     watch.until("watch build failed");
-    fs::write(root.join("src/native/index.d.cts"), "export declare function twice(n: number): number;\n").unwrap();
+    fs::write(
+        root.join("src/native/index.d.cts"),
+        "export declare function twice(n: number): number;\n",
+    )
+    .unwrap();
     watch.rebuilt();
-    assert_eq!(fs::read_to_string(root.join("dist/native/nested/factor.cjs")).unwrap(), "exports.factor = 3;\n");
+    assert_eq!(
+        fs::read_to_string(root.join("dist/native/nested/factor.cjs")).unwrap(),
+        "exports.factor = 3;\n"
+    );
+    let optional = root.join("src/native/probe.wasi.cjs");
+    fs::write(&optional, "exports.available = true;\n").unwrap();
+    watch.rebuilt();
+    assert_eq!(
+        fs::read_to_string(root.join("dist/native/probe.wasi.cjs")).unwrap(),
+        "exports.available = true;\n"
+    );
+    fs::remove_file(optional).unwrap();
+    watch.rebuilt();
+    assert!(!root.join("dist/native/probe.wasi.cjs").exists());
 }
 
 // Inline map paths are relative to each output file. Compare their resolved
@@ -139,7 +170,8 @@ fn emitted_file(path: &Path) -> Option<(String, Option<serde_json::Value>)> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
         Err(error) => panic!("{}: {error}", path.display()),
     };
-    let Some((code, trailer)) = source.rsplit_once("//# sourceMappingURL=data:application/json;") else {
+    let Some((code, trailer)) = source.rsplit_once("//# sourceMappingURL=data:application/json;")
+    else {
         return Some((source, None));
     };
     let (encoding, bytes) = trailer.trim_end().split_once("base64,").unwrap();
@@ -147,7 +179,11 @@ fn emitted_file(path: &Path) -> Option<(String, Option<serde_json::Value>)> {
     let mut map: serde_json::Value = serde_json::from_slice(&decoded).unwrap();
     let base = url::Url::from_file_path(path).unwrap();
     for name in map["sources"].as_array_mut().unwrap() {
-        *name = base.join(name.as_str().unwrap()).unwrap().to_string().into();
+        *name = base
+            .join(name.as_str().unwrap())
+            .unwrap()
+            .to_string()
+            .into();
     }
     Some((format!("{code}{encoding}"), Some(map)))
 }

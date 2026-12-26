@@ -334,8 +334,12 @@ Relative CommonJS imports such as `import trusted { compute } from "../native/in
 keep their `.cjs` runtime path. Deployment copies the loader and its paired
 `index.d.cts` declaration unchanged, along with explicitly referenced relative
 `.cjs` modules and their declarations. These files must remain inside the project
-and `--root-dir`. Watch observes the loader, nested modules and typed companions.
-Bare package imports remain external.
+and `--root-dir`. If `native/` is a sibling of `src/`, use
+`floe build src/ --root-dir . --emit js --out-dir dist`; the output keeps both
+`dist/src/` and `dist/native/`. Watch observes the loader, nested modules and typed
+companions. Missing relative `.cjs` fallbacks inside a caught `try` remain optional;
+watch also notices when those files appear or disappear. Bare package imports
+remain external.
 
 The compiler never runs CommonJS loaders or discovers native binaries. Dynamic
 `require` calls remain untouched; package any `.node` files and other runtime

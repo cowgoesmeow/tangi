@@ -45,6 +45,22 @@ impl Project {
         javascript: bool,
         selected: Option<&BTreeSet<PathBuf>>,
     ) -> Result<BTreeMap<PathBuf, String>, String> {
+        self.emit_configured_sources(
+            sources.iter().map(|(path, code)| (path, code.as_str())),
+            originals,
+            javascript,
+            selected,
+        )
+    }
+
+    /// Emit borrowed sources without requiring a second owned source map.
+    pub fn emit_configured_sources<'a>(
+        self,
+        sources: impl IntoIterator<Item = (&'a PathBuf, &'a str)>,
+        originals: &BTreeMap<PathBuf, PathBuf>,
+        javascript: bool,
+        selected: Option<&BTreeSet<PathBuf>>,
+    ) -> Result<BTreeMap<PathBuf, String>, String> {
         let mut groups = BTreeMap::<
             (PathBuf, String),
             (

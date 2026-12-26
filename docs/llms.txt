@@ -1325,6 +1325,8 @@ floe build src/ --out-dir dist/  # specify output directory
 floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/; include reachable local TS
 # build/watch --root-dir overrides the stripped directory (JS: input directory or file parent; TS: project root). Use --root-dir . for the old JS layout or sibling imports.
 # Relative .cjs imports preserve runtime paths; build/watch copy reachable .cjs loaders and paired .d.cts types, including literal relative .cjs require edges.
+# For sibling src/ and native/ directories use: floe build src/ --root-dir . --emit js --out-dir dist (outputs dist/src/ and dist/native/).
+# Missing .cjs require fallbacks inside caught try blocks are optional; watch tracks their appearance/removal.
 # Loaders are not executed. Dynamic require and native .node assets are not discovered: package runtime assets yourself. Bare imports stay external.
 floe build src/ --backend oxc  # explicit spelling of the sole default TS/TSX target
 floe build --module-json src/main.fl  # checked TS/TSX + inline map and dependency paths, no writes
