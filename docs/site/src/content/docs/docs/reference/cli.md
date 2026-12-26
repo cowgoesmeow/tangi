@@ -505,11 +505,18 @@ Environment selection uses `floe env` rules before choosing a host. Unconfigured
 Each suite/environment graph is isolated. By default Floe runs up to eight graphs concurrently, limited by available CPUs, and prints results in discovery order. Set `--jobs` from 1 to 64; use 1 for suites sharing external resources. Assertions retain expressions, comparison values and source locations. Async callbacks and rejected expression statements fail their case.
 
 Test failures map available frames from the generated suite and its imported Floe
-modules back to original expressions on Node, Bun, Chromium pages and dedicated
-workers, including UTF-16 columns. Assertion failures keep their assertion
+and TypeScript helpers back to their original sources on Node, Bun, Chromium pages
+and dedicated workers, including UTF-16 columns. This also applies to standalone
+emit-only runners. Assertion failures keep their assertion
 locations. Without a known mapped frame, the failing statement or test block is
 the fallback. Frames absent from the host stack are not reconstructed, and
 foreign or unrelated stack paths are not used to load additional maps.
+
+Keep shared test helpers in TypeScript while migrating individual modules to Floe.
+If both `value.ts` and `value.fl` exist, pin helper imports to `./value.ts` for the
+baseline or `./value.fl` for the candidate (use `./directory/index.fl` for an index
+module). Ambiguous relative imports fail before execution and identify the importing
+file and the extension needed to select a source; Floe never silently picks a side.
 
 Bun and Node write the complete report at suite teardown instead of rewriting it after every case. Let the host exit naturally. Calling `process.exit()` before results are complete fails the suite even if the exit code is zero.
 
