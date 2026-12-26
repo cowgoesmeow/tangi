@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.22.0-privfloe.1`
+
+- Breaking syntax change: use `fn name(params): ResultType { body }`, `const` for immutable bindings, local `let` for reassignment and `=>` for closures. Preview migration with `floe check . --fix --dry-run`. Keep the old source and compiler together for rollback.
+
 ### Private fork release `0.21.0-privfloe.1`
 
 - The checker shares imported interfaces across registration passes, reducing allocations when many files consume a large module.

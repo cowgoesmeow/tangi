@@ -1,11 +1,14 @@
 # Release tasks
 
-[Roadmap](README.md) · [Previous tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.20.0-privfloe.1/floe-roadmap/TASKS.md)
+[Roadmap](README.md) · [Previous tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.21.0-privfloe.1/floe-roadmap/TASKS.md)
 
-## 0.21.0-privfloe.1 — compiler and generated JavaScript performance
+## 0.22.0-privfloe.1 — everyday usability and inference
 
-- [x] 130. Profile and optimize first-build compiler work. [#280](https://github.com/cowgoesmeow/privfloe/pull/280)
-- [x] 131. Reduce repeated or incremental build overhead without trusting timestamps. [#278](https://github.com/cowgoesmeow/privfloe/pull/278)
-- [x] 132. Optimize emitted JavaScript with effect-order and allocation evidence. [#279](https://github.com/cowgoesmeow/privfloe/pull/279)
-- [x] 133. Measure generated size, allocations and execution for a representative program; check source maps and tree shaking. [#277](https://github.com/cowgoesmeow/privfloe/pull/277)
-- [x] 135. Avoid unnecessary backup probes on first publication without skipping ownership validation. [#281](https://github.com/cowgoesmeow/privfloe/pull/281)
+- [ ] #285. Adopt `fn`, `const`, mutable local `let` and `=>` closures.
+- [ ] 137. Upgrade Wavelength and migrate a business-logic module in wavelength-floe.
+- [ ] 138. Preserve null, undefined and omission at TypeScript boundaries.
+- [ ] 139. Infer generic callbacks across pipelines and imported functions.
+- [ ] 140. Resolve TypeScript utilities, indexed access and overloads.
+- [ ] 141. Improve nested pattern coverage and missing cases.
+- [ ] 142. Reduce warm-check latency and dependency memory.
+- [ ] 143. Explain conflicting inference constraints and their origins.
