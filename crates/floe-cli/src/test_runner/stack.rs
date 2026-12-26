@@ -59,7 +59,7 @@ pub(super) fn mapper(
                 ]
             })
             .collect();
-        maps.push(json!({"generated": format!("{prefix}{}", super::slash(&generated)), "source": super::slash(&original), "original": format!("{prefix}{}", super::slash(&original)), "absolute": super::slash(&root.join(original)), "tokens": tokens, "interpolate": interpolate}));
+        maps.push(json!({"generated": format!("{prefix}{}", super::slash(&generated)), "source": super::slash(original), "original": format!("{prefix}{}", super::slash(original)), "absolute": super::slash(&root.join(original)), "tokens": tokens, "interpolate": interpolate}));
     }
     Ok(format!(
         r#"function floeFrames(error) {{
