@@ -19,6 +19,65 @@ fn build_js(root: &Path) -> Output {
 }
 
 #[test]
+fn commonjs_loaders_keep_runtime_paths_and_typed_companions() {
+    let dir = fixture(&[
+        ("package.json", r#"{"type":"module"}"#),
+        ("src/app/main.fl", "import trusted { twice } from \"../native/index.cjs\"\nexport fn answer(): number { twice(21) }\n"),
+        ("src/native/index.cjs", "const { factor } = require('./nested/factor.cjs');\nexports.twice = n => n * factor;\nif (false) require(process.env.NATIVE_BINDING);\n"),
+        ("src/native/index.d.cts", "export declare function twice(n: number): number;\n"),
+        ("src/native/nested/factor.cjs", "exports.factor = 2;\n"),
+        ("src/native/nested/factor.d.cts", "export declare const factor: number;\n"),
+        ("src/native/nested/factor.fl", "export const floeFactor = 5\n"),
+        ("src/native/binding.node", "native assets must not be discovered"),
+        ("src/native/unrequested.cjs", "throw new Error('must not discover me');\n"),
+    ]);
+    let root = dir.path();
+    success(build_js(root));
+    for path in ["native/index.cjs", "native/index.d.cts", "native/nested/factor.cjs", "native/nested/factor.d.cts"] {
+        assert_eq!(fs::read(root.join("src").join(path)).unwrap(), fs::read(root.join("dist").join(path)).unwrap());
+    }
+    assert!(!root.join("dist/native/unrequested.cjs").exists());
+    assert!(!root.join("dist/native/binding.node").exists());
+    assert!(root.join("dist/native/nested/factor.js").is_file());
+    assert!(!root.join("dist/native/index.js").exists());
+    for runtime in ["node", "bun"] {
+        let run = Command::new(runtime).current_dir(root)
+            .args(["--input-type=module", "-e", "import { answer } from './dist/app/main.js'; console.log(answer());"])
+            .output().unwrap();
+        assert!(run.status.success(), "{runtime}: {run:?}");
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "42");
+    }
+    fs::write(root.join("src/native/nested/factor.cjs"), "exports.factor = 3;\n").unwrap();
+    success(build_js(root));
+    let run = Command::new("node").current_dir(root)
+        .args(["--input-type=module", "-e", "import { answer } from './dist/app/main.js'; console.log(answer());"])
+        .output().unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "63");
+}
+
+#[test]
+fn commonjs_deployment_rejects_loaders_outside_root_and_output_collisions() {
+    let dir = fixture(&[
+        ("package.json", r#"{"type":"module"}"#),
+        ("src/app/main.fl", "import trusted { value } from \"../native/index.cjs\"\nexport fn answer(): number { value() }\n"),
+        ("src/native/index.cjs", "exports.value = () => 42;\n"),
+        ("src/native/index.d.cts", "export declare function value(): number;\n"),
+    ]);
+    let root = dir.path();
+    let outside = Command::new(env!("CARGO_BIN_EXE_floe")).current_dir(root)
+        .args(["build", "src/app/main.fl", "--emit", "js", "--out-dir", "dist", "--root-dir", "src/app"])
+        .output().unwrap();
+    assert!(!outside.status.success(), "{outside:?}");
+    assert!(String::from_utf8_lossy(&outside.stderr).contains("outside --root-dir"), "{outside:?}");
+    fs::create_dir_all(root.join("dist/native")).unwrap();
+    fs::write(root.join("dist/native/index.cjs"), "user-owned loader").unwrap();
+    let collision = build_js(root);
+    assert!(!collision.status.success(), "{collision:?}");
+    assert_eq!(fs::read_to_string(root.join("dist/native/index.cjs")).unwrap(), "user-owned loader");
+}
+
+#[test]
 fn array_count_generics_survive_js_module_rewriting() {
     let root = fixture(&[
         ("package.json", r#"{"type":"module"}"#),

@@ -6,6 +6,8 @@ use floe_core::build::{CompiledFile, PackageCompiler};
 use floe_core::environment::{Environment, Runtime};
 use floe_core::interop::native::Project;
 use oxc_allocator::Allocator;
+use oxc_ast::ast::{Argument, CallExpression, Expression};
+use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
 use oxc_sourcemap::{SourceMap, SourceMapBuilder};
 use oxc_span::SourceType;
@@ -63,6 +65,9 @@ pub(super) fn watch_dependencies(dependencies: &mut BTreeSet<PathBuf>) -> Result
             continue;
         };
         let mut targets = BTreeSet::new();
+        if commonjs_dependencies(&file, &code, &mut targets).is_err() {
+            complete = false;
+        }
         // References can introduce ambient types without a module edge. Fall
         // back globally, but still observe path references outside the project.
         for line in code
@@ -177,19 +182,63 @@ impl SourceGraph {
     }
 }
 
+// CommonJS loaders are runtime artifacts, not TypeScript compilation roots.
+// In particular napi loaders can contain dynamic require calls.
+fn copied_module(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "cjs")
+        || path.to_string_lossy().ends_with(".d.cts")
+}
+
+#[derive(Default)]
+struct CommonJsRequests(Vec<String>);
+
+impl<'a> Visit<'a> for CommonJsRequests {
+    fn visit_call_expression(&mut self, node: &CallExpression<'a>) {
+        if matches!(&node.callee, Expression::Identifier(name) if name.name == "require")
+            && let Some(Argument::StringLiteral(name)) = node.arguments.first()
+            && name.value.ends_with(".cjs")
+        {
+            self.0.push(name.value.to_string());
+        }
+        walk::walk_call_expression(self, node);
+    }
+}
+
+fn commonjs_dependencies(file: &Path, code: &str, targets: &mut BTreeSet<PathBuf>) -> Result<()> {
+    if !file.extension().is_some_and(|ext| ext == "cjs") {
+        return Ok(());
+    }
+    let companion = file.with_extension("d.cts");
+    if companion.is_file() {
+        targets.insert(companion.canonicalize()?);
+    }
+    let arena = Allocator::default();
+    let parsed = Parser::new(&arena, code, SourceType::cjs()).parse();
+    if let Some(error) = parsed.errors.first() {
+        bail!("{}: {error}", file.display());
+    }
+    let mut requires = CommonJsRequests::default();
+    requires.visit_program(&parsed.program);
+    for name in requires.0 {
+        ensure!(!Path::new(&name).is_absolute(), "absolute import: {name}");
+        deployment_target(file, &name, targets)?;
+    }
+    Ok(())
+}
+
 // A retained migration original is harmless until both implementations
 // are selected for the same output in a single graph.
 fn reserve_output(outputs: &mut BTreeSet<PathBuf>, rel: &Path) -> Result<()> {
-    if matches!(
-        rel.extension().and_then(|ext| ext.to_str()),
-        Some("fl" | "ts" | "tsx" | "js")
-    ) {
-        ensure!(
-            outputs.insert(rel.with_extension("js")),
-            "multiple modules emit {}",
-            rel.with_extension("js").display()
-        );
-    }
+    let output = if copied_module(rel) {
+        rel.to_owned()
+    } else {
+        rel.with_extension("js")
+    };
+    ensure!(
+        outputs.insert(output.clone()),
+        "multiple modules emit {}",
+        output.display()
+    );
     Ok(())
 }
 
@@ -287,6 +336,7 @@ fn source_graph(
             };
             let code = sources.get_mut(&path).context("missing module body")?;
             let mut targets = BTreeSet::new();
+            commonjs_dependencies(&file, code, &mut targets)?;
             let map = rewrite_inner(
                 &file,
                 code,
@@ -357,7 +407,7 @@ pub(super) fn test_artifacts(
         .sources
         .iter()
         .filter(|(path, _)| {
-            matches!(
+            !copied_module(path) && matches!(
                 path.extension().and_then(|ext| ext.to_str()),
                 Some("ts" | "tsx" | "mts" | "cts")
             )
@@ -370,7 +420,7 @@ pub(super) fn test_artifacts(
     let mut outputs = Files::new();
     let mut helper_maps = BTreeMap::new();
     for (path, code) in graph.sources {
-        if matches!(
+        if !copied_module(&path) && matches!(
             path.extension().and_then(|ext| ext.to_str()),
             Some("ts" | "tsx" | "mts" | "cts")
         ) {
@@ -745,6 +795,10 @@ fn selected_sources(graph: &SourceGraph, selected: &BTreeSet<PathBuf>) -> BTreeS
 fn expected_outputs(sources: &Files, prefix: &Path, mode: Emit) -> Result<BTreeSet<PathBuf>> {
     let mut expected = BTreeSet::new();
     for path in sources.keys() {
+        if copied_module(path) {
+            expected.insert(output_path(path, prefix)?.to_owned());
+            continue;
+        }
         let path = output_path(path, prefix)?;
         match mode {
             Emit::Ts => {
@@ -816,7 +870,7 @@ fn artifacts_with_selection(
             .map(|cache| graph.selected(cwd, cache, dirty)),
     };
     let SourceGraph {
-        sources, originals, ..
+        mut sources, originals, ..
     } = graph;
     if helpers {
         check_helper_collision(&sources, prefix)?;
@@ -826,10 +880,17 @@ fn artifacts_with_selection(
         // No selected outputs means there is no native work to initialize.
         Files::new()
     } else {
-        Project::open(cwd)
+        let paths: Vec<_> = sources.keys().filter(|path| copied_module(path)).cloned().collect();
+        let copied: Files = paths.into_iter().map(|path| {
+            let code = sources.remove(&path).expect("known copied module");
+            (path, code)
+        }).collect();
+        let emitted = Project::open(cwd)
             .map_err(anyhow::Error::msg)?
             .emit_configured_selected(&sources, &originals, mode == Emit::Js, selected.as_ref())
-            .map_err(anyhow::Error::msg)?
+            .map_err(anyhow::Error::msg)?;
+        sources.extend(copied);
+        emitted
     };
     let mut outputs = Files::new();
     for (path, code) in &sources {
@@ -837,6 +898,10 @@ fn artifacts_with_selection(
             .as_ref()
             .is_some_and(|selected| !selected.contains(path))
         {
+            continue;
+        }
+        if copied_module(path) {
+            outputs.insert(output_path(path, prefix)?.to_owned(), code.clone());
             continue;
         }
         let mut take = |ext: &str| {
@@ -1148,11 +1213,15 @@ pub(super) fn deployment_target(
     if !name.starts_with("./") && !name.starts_with("../") {
         return Ok(None);
     }
+    ensure!(
+        !name.contains(['\\', '?', '#', '\0']),
+        "unsupported relative module specifier: {name}"
+    );
     let base = file.parent().context("missing module directory")?;
     let explicit = [".fl", ".ts", ".tsx"]
         .iter()
         .find_map(|ext| name.strip_suffix(ext));
-    if explicit.is_some() || name.ends_with(".mjs") || name.ends_with(".cjs") {
+    if explicit.is_some() || name.ends_with(".mjs") || name.ends_with(".cjs") || name.ends_with(".d.cts") {
         let target = base.join(name);
         ensure!(
             target.is_file(),

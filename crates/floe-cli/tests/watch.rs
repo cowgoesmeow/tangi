@@ -102,6 +102,35 @@ impl Drop for Watch {
     }
 }
 
+#[test]
+fn commonjs_nested_runtime_and_companion_edits_invalidate_watch() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("src/native/nested")).unwrap();
+    fs::create_dir_all(root.join("src/app")).unwrap();
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    fs::write(root.join("src/app/main.fl"), "import trusted { twice } from \"../native/index.cjs\"\nexport fn answer(): number { twice(21) }\n").unwrap();
+    fs::write(root.join("src/native/index.cjs"), "exports.twice = n => n * require('./nested/factor.cjs').factor;\nif (false) require(process.env.BINDING);\n").unwrap();
+    fs::write(root.join("src/native/index.d.cts"), "export declare function twice(n: number): number;\n").unwrap();
+    let factor = root.join("src/native/nested/factor.cjs");
+    fs::write(&factor, "exports.factor = 2;\n").unwrap();
+    let watch = Watch::with_args(root, &["watch", "src", "--emit", "js", "--out-dir", "dist"]);
+    assert!(root.join("dist/native/index.d.cts").is_file());
+    fs::write(&factor, "exports.factor = 3;\n").unwrap();
+    watch.rebuilt();
+    let run = Command::new("node").current_dir(root)
+        .args(["--input-type=module", "-e", "import { answer } from './dist/app/main.js'; console.log(answer());"])
+        .output().unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "63");
+    fs::write(root.join("src/native/index.d.cts"), "export declare function twice(n: string): number;\n").unwrap();
+    watch.until("watch build failed");
+    fs::write(root.join("src/native/index.d.cts"), "export declare function twice(n: number): number;\n").unwrap();
+    watch.rebuilt();
+    assert_eq!(fs::read_to_string(root.join("dist/native/nested/factor.cjs")).unwrap(), "exports.factor = 3;\n");
+}
+
 // Inline map paths are relative to each output file. Compare their resolved
 // source URLs and every other field, including mappings and embedded content.
 fn emitted_file(path: &Path) -> Option<(String, Option<serde_json::Value>)> {

@@ -330,6 +330,17 @@ including reachable local TypeScript dependencies. Package imports stay external
 The deployment build checks the generated and local TypeScript together. Consumers
 need neither Floe nor a TypeScript loader. Use a directory build to publish a package.
 
+Relative CommonJS imports such as `import trusted { compute } from "../native/index.cjs"`
+keep their `.cjs` runtime path. Deployment copies the loader and its paired
+`index.d.cts` declaration unchanged, along with explicitly referenced relative
+`.cjs` modules and their declarations. These files must remain inside the project
+and `--root-dir`. Watch observes the loader, nested modules and typed companions.
+Bare package imports remain external.
+
+The compiler never runs CommonJS loaders or discovers native binaries. Dynamic
+`require` calls remain untouched; package any `.node` files and other runtime
+assets yourself at the paths expected by the loader.
+
 Keep `.floe-manifest.json` in the output directory between builds. A successful
 build removes obsolete files it owns in the rebuilt scope, not unrelated files.
 The compiler refuses to overwrite untracked or manually edited output. If upgrading
