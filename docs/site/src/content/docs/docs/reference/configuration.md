@@ -116,6 +116,19 @@ checks to preserve its distinct states. `isTag(value, tag)` narrows tagged union
 named, positional and empty variants. Adding a variant makes missing handlers a
 TypeScript error. These functions consume already-typed values, not arbitrary JSON.
 
+## Generated Option expressions
+
+`Option.unwrapOr` evaluates its fallback eagerly, even when the option is present.
+Use `Option.unwrapOrElse` when fallback computation should run only for None.
+
+For a primitive literal or local immutable fallback binding, generated TypeScript
+can use nullish coalescing without a continuation wrapper. For example,
+`Option.unwrapOr(Map.get(map, key), "")` with simple local bindings emits
+`((map.has(key) ? map.get(key) : undefined) ?? (""))`.
+The lookup is evaluated once and preserves the `has`-then-`get` order. Calls,
+property reads, allocations and imported fallback bindings retain eager evaluation.
+`false`, `0` and `""` remain present values, not fallback triggers.
+
 ## Runtime environments
 
 Use `floe.config.fl` or `floe.jsonc` for optional runtime configuration. If both exist in the same directory, Floe uses `floe.config.fl` and warns that it ignored `floe.jsonc`. An invalid native file still fails validation. Run `floe env` to check which file was selected. Floe does not load `floe.json` or `floe.config.ts`.

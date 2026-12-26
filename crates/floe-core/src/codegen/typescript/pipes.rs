@@ -65,6 +65,28 @@ fn linear(template: &str, count: usize) -> bool {
 }
 
 impl TypeScriptGenerator<'_> {
+    /// Only local immutable bindings and primitive literals can be read again
+    /// or later without observing a different value. Imports are live bindings;
+    /// members and indexes may invoke getters.
+    fn stable_operand(&self, expr: &TypedExpr) -> bool {
+        match &expr.kind {
+            ExprKind::Number(_) | ExprKind::String(_) | ExprKind::Bool(_) => true,
+            ExprKind::Identifier(_) => self
+                .ctx
+                .resolution
+                .references
+                .get(&expr.id)
+                .map(|symbol| self.ctx.resolution.declaration(*symbol))
+                .is_some_and(|declaration| {
+                    declaration.module == crate::hir::Module::Local
+                        && declaration.span.is_some_and(|span| {
+                            !self.ctx.resolution.imports.contains_key(&span)
+                        })
+                }),
+            _ => false,
+        }
+    }
+
     pub(super) fn callback_input(&self, ty: &Type) -> Option<String> {
         match ty {
             Type::Var(_) => self
@@ -190,14 +212,29 @@ impl TypeScriptGenerator<'_> {
                 .lookup(&dispatch.receiver, &dispatch.method)
                 .expect("checked intrinsic")
         });
-        let template = intrinsic.map(|function| function.codegen);
+        let mut template = intrinsic.map(|function| function.codegen);
         let partial = plan.slots.iter().any(|slot| matches!(slot, Input::Hole(_)));
+        let stable = |input: Input| match input {
+            Input::Pipe => pipe.is_some_and(|expr| self.stable_operand(expr)),
+            Input::Argument(i) => self.stable_operand(value(&args[i])),
+            _ => false,
+        };
+        let dispatch = intrinsic.map(|_| &ctx.resolution.dispatch[&callee.id]);
+        // Coalescing evaluates the option once. Skip the eager fallback read
+        // only when it cannot call, throw, allocate, or observe a mutation.
+        let coalesce = !partial
+            && dispatch.is_some_and(|d| d.receiver == "Option" && d.method == "unwrapOr")
+            && plan.slots.get(1).copied().is_some_and(stable);
+        if coalesce {
+            template = Some("(($0) ?? ($1))");
+        }
         let bindings = if !partial
             && !plan.bindings.is_empty()
-            && (pipe.is_none()
-                || (plan.slots.first() == Some(&Input::Pipe)
-                    && !plan.slots[1..].contains(&Input::Pipe)))
-            && template.is_some_and(|t| linear(t, plan.slots.len()))
+            && (coalesce
+                || ((pipe.is_none()
+                    || (plan.slots.first() == Some(&Input::Pipe)
+                        && !plan.slots[1..].contains(&Input::Pipe)))
+                    && template.is_some_and(|t| linear(t, plan.slots.len()))))
         {
             &[][..]
         } else {
@@ -558,6 +595,10 @@ fn intrinsic_parameter(ty: &Type) -> String {
         Type::Number => "number".into(),
         Type::Bool => "boolean".into(),
         Type::Array(inner) => format!("Array<{}>", intrinsic_parameter(inner)),
+        Type::Union { .. } if ty.is_option() => format!(
+            "({}) | null | undefined",
+            intrinsic_parameter(ty.option_inner().expect("option payload"))
+        ),
         Type::Named(name) => crate::record_resolution::display_name(name).to_owned(),
         _ => "unknown".into(),
     }
