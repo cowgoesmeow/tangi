@@ -785,7 +785,7 @@ fn test() {
         };
 
         let mut imports = ResolvedImports::default();
-        imports.function_decls.push(fetch_fn);
+        imports.function_decls.push((&fetch_fn).into());
         resolved.insert("./api".to_string(), imports);
 
         let probe = generate_probe(&program, &resolved, &HashMap::new());

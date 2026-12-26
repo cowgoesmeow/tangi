@@ -227,7 +227,7 @@ impl CacheStore {
     fn cache_path(&self, relative_source: &Path) -> PathBuf {
         let mut out = self.cache_dir.clone();
         out.push(relative_source);
-        out.set_extension("v5.cache");
+        out.set_extension("v6.cache");
         out
     }
 

@@ -518,6 +518,30 @@ pub struct ImportTypeScope {
     pub foreign_type_names: Vec<String>,
 }
 
+/// An imported callable carries its contract, never its implementation tree.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ImportedFunction {
+    pub exported: bool,
+    pub async_fn: bool,
+    pub name: String,
+    pub type_params: Vec<crate::parser::ast::TypeParam>,
+    pub params: Vec<crate::parser::ast::Param>,
+    pub return_type: Option<TypeExpr>,
+}
+
+impl From<&FunctionDecl> for ImportedFunction {
+    fn from(decl: &FunctionDecl) -> Self {
+        Self {
+            exported: decl.exported,
+            async_fn: decl.async_fn,
+            name: decl.name.clone(),
+            type_params: decl.type_params.clone(),
+            params: decl.params.clone(),
+            return_type: decl.return_type.clone(),
+        }
+    }
+}
+
 /// Symbols exported from a resolved module.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ResolvedImports {
@@ -531,8 +555,8 @@ pub struct ResolvedImports {
     /// Exported record binding -> exported runtime factory in this module.
     #[serde(default)]
     pub record_factories: HashMap<String, String>,
-    /// Exported function declarations: name -> FunctionDecl
-    pub function_decls: Vec<FunctionDecl>,
+    /// Exported callable contracts, without implementation bodies.
+    pub function_decls: Vec<ImportedFunction>,
     #[serde(default)]
     pub value_type_scopes: HashMap<String, PathBuf>,
     #[serde(default)]
@@ -1296,7 +1320,7 @@ fn resolve_from_source<'a>(
                 }
             }
             ItemKind::Function(decl) if decl.exported => {
-                imports.function_decls.push(decl.clone());
+                imports.function_decls.push(ImportedFunction::from(decl));
             }
             ItemKind::TraitDecl(decl) if decl.exported => {
                 imports.trait_decls.push(decl.clone());
