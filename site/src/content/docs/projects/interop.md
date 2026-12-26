@@ -35,6 +35,18 @@ Floe uses the TypeScript signatures of Zod, ArkType and Valibot to infer the dat
 
 For a library emitting JavaScript, run `floe config helpers` and rebuild. Import `Variant` as a type and `assertNever` as a value from the package’s `/helpers` entry, not its root. For example, `Variant<Reply, "Ready">` selects the ready case from a tagged union. In TypeScript, use `return assertNever(reply)` in the default branch of a switch on `reply.__tag`. Adding a new case to the union then points TypeScript at the missing branch.
 
+## Returning null to TypeScript
+
+Floe represents `None` as `undefined`, and an `Option<string>` can also carry `null` from TypeScript. If the next API accepts only `string | null`, convert at that boundary. With helpers enabled, you can pass `toNullable` directly to `map`:
+
+```ts
+import { toNullable } from "@acme/users/helpers";
+
+const names: (string | null)[] = nicknames.map(toNullable);
+```
+
+For a single value without helpers, `user.nickname ?? null` does the same job. Both forms preserve empty strings. Avoid this conversion for `Settable`: an omitted update and a request to clear a field mean different things.
+
 ## React projects
 
 Start with a TypeScript component that owns events, hooks and rendering. Import a Floe function to decide what an action does. The [checkout tutorial](/tutorials/checkout/) shows how to keep state transitions independent of the UI framework.
