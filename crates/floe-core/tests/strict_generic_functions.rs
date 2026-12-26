@@ -43,6 +43,8 @@ export fn numeric(value) { value + 1 }
 export fn defaulted(value = 1) { value }
 export fn annotated(value): number { value + 1 }
 export async fn asynchronous(value) { value }
+export async fn forwardPromise(value: Promise<string>, flag = true) { value }
+export async fn forwardNested(value: Promise<Promise<string>>, flag = true) { value }
 export fn positive(value) { value > 0 }
 export fn negative(value) { 0 > value }
 export fn atLeast(value) { value >= 0 }
@@ -50,6 +52,8 @@ export fn atMost(value) { value <= 0 }
 export fn before(value) { value < "z" }
 type Person = { name: string }
 export fn field({ name }: Person): string { name }
+export fn defaultField({ name } = { name: "Ada" }) { name }
+export fn defaultGreeting({ name } = { name: "Ada" }, greeting = name) { greeting }
 "#;
     std::fs::write(root.path().join("producer.fl"), source).unwrap();
     let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
@@ -57,7 +61,7 @@ export fn field({ name }: Person): string { name }
     assert!(!output.has_errors(), "{:?}", output.diagnostics);
     std::fs::write(root.path().join("producer.ts"), output.code).unwrap();
     let consumer = r#"
-import { identity, wrap, pair, numeric, defaulted, annotated, asynchronous, positive, negative, atLeast, atMost, before, field, type Reply } from './producer';
+import { identity, wrap, pair, numeric, defaulted, annotated, asynchronous, forwardPromise, forwardNested, positive, negative, atLeast, atMost, before, field, defaultField, defaultGreeting, type Reply } from './producer';
 const text: string = identity('hello');
 const number: number = identity(42);
 const record: { id: number } = identity({ id: 1 });
@@ -70,6 +74,16 @@ const explicitReturn: number = annotated(1);
 const awaited: Promise<string> = asynchronous('hello');
 const comparison: boolean = positive(1) && negative(-1) && atLeast(0) && atMost(0) && before("a");
 const named: string = field({ name: "hello" });
+const flattened: Promise<string> = forwardPromise(Promise.resolve("hello"));
+declare const nested: Promise<Promise<string>>;
+const deeplyFlattened: Promise<string> = forwardNested(nested);
+const defaultName: string = defaultField();
+const suppliedName: string = defaultField({ name: "Grace" });
+const greeting: string = defaultGreeting();
+// @ts-expect-error async returns adopt rather than nest promises
+const wrongNesting: Promise<Promise<string>> = forwardPromise(Promise.resolve("hello"));
+// @ts-expect-error inferred destructured defaults retain their field type
+defaultField({ name: 42 });
 // @ts-expect-error a numeric comparison must constrain the input type
 positive("one");
 // @ts-expect-error a string comparison must constrain the input type
@@ -246,6 +260,8 @@ export async fn wrap(value) { Ready(value) }
 export async fn explicitNoAwait(value: number): number { value }
 export fn implicitNoAwait(): Promise<string> { "hello" }
 export fn forward(value: Promise<string>): Promise<string> { value }
+export async fn forwardPromise(value: Promise<string>, flag = true) { value }
+export async fn forwardNested(value: Promise<Promise<string>>, flag = true) { value }
 "#;
     std::fs::write(root.path().join("producer.fl"), producer).unwrap();
     let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
@@ -258,13 +274,15 @@ export fn forward(value: Promise<string>): Promise<string> { value }
     let valid = compiler.compile_file(
         &root.path().join("consumer.fl"),
         r#"
-import { asynchronous, wrap, explicitNoAwait, implicitNoAwait, Reply } from "./producer"
+import { asynchronous, wrap, explicitNoAwait, implicitNoAwait, forwardPromise, forwardNested, Reply } from "./producer"
 export fn promised(): Promise<string> { asynchronous("hello") }
 export async fn awaited(): string { asynchronous("hello") |> await }
 export fn wrapped(): Promise<Reply<number>> { wrap(42) }
 export async fn awaitedWrapper(): Reply<string> { wrap("hello") |> await }
 export fn explicitForwarder(): Promise<number> { explicitNoAwait(42) }
 export fn implicitForwarder(): Promise<string> { implicitNoAwait() }
+export fn flattened(value: Promise<string>): Promise<string> { forwardPromise(value) }
+export fn flattenedNested(value: Promise<Promise<string>>): Promise<string> { forwardNested(value) }
 "#
         .into(),
     );
@@ -309,6 +327,86 @@ if (await explicitNoAwait(42) !== 42) throw new Error("explicit async payload");
         assert!(
             output.has_errors(),
             "accepted invalid imported async result: {declaration}"
+        );
+    }
+}
+
+#[test]
+fn deferred_members_are_revalidated_against_final_parameter_types() {
+    let root = tempfile::tempdir().unwrap();
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let source = "export fn broken(value) { const result = value.missing\nvalue + 1 }";
+    let invalid = compiler.compile_file(&root.path().join("broken.fl"), source.into());
+    assert!(
+        invalid.has_errors(),
+        "deferred member access escaped final validation"
+    );
+    let diagnostic = invalid
+        .diagnostics
+        .iter()
+        .find(|d| d.message.contains(".missing") && d.message.contains("number"))
+        .unwrap();
+    assert_eq!(
+        &source[diagnostic.span.start..diagnostic.span.end],
+        "missing"
+    );
+
+    let valid_source = r#"
+type Person = { name: string }
+fn requirePerson(value: Person): Person { value }
+export fn resolvedField(value) {
+    const name = value.name
+    const checked = requirePerson(value)
+    name
+}
+"#;
+    let valid = compiler.compile_file(&root.path().join("resolved.fl"), valid_source.into());
+    assert!(!valid.has_errors(), "{:?}", valid.diagnostics);
+    std::fs::write(root.path().join("resolved.ts"), valid.code).unwrap();
+    std::fs::write(
+        root.path().join("consumer.ts"),
+        r#"
+import { resolvedField } from "./resolved";
+const name: string = resolvedField({ name: "Ada" });
+// @ts-expect-error the late receiver constraint must remain in the public signature
+resolvedField({ name: 42 });
+"#,
+    )
+    .unwrap();
+    tsc(root.path(), &["--noEmit"], "consumer.ts");
+}
+
+#[test]
+fn destructured_defaults_preserve_cross_module_parameter_and_result_types() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("producer.fl"),
+        r#"
+export fn field({ name } = { name: "Ada" }) { name }
+"#,
+    )
+    .unwrap();
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let valid = compiler.compile_file(
+        &root.path().join("consumer.fl"),
+        r#"
+import { field } from "./producer.fl"
+export fn defaultName(): string { field() }
+"#
+        .into(),
+    );
+    assert!(!valid.has_errors(), "{:?}", valid.diagnostics);
+    for (index, declaration) in ["export fn wrongResult(): number { field() }"]
+        .into_iter()
+        .enumerate()
+    {
+        let output = compiler.compile_file(
+            &root.path().join(format!("invalid{index}.fl")),
+            format!("import {{ field }} from \"./producer.fl\"\n{declaration}"),
+        );
+        assert!(
+            output.has_errors(),
+            "invalid defaulted destructuring contract accepted: {declaration}"
         );
     }
 }

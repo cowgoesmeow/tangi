@@ -32,9 +32,8 @@ function createClient(): LanguageClient {
   );
 }
 
-export function activate(context: vscode.ExtensionContext) {
+export async function activate(context: vscode.ExtensionContext) {
   client = createClient();
-  client.start();
 
   const restartCommand = vscode.commands.registerCommand(
     "floe.restartServer",
@@ -51,6 +50,7 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   context.subscriptions.push(restartCommand);
+  await client.start();
 }
 
 export function deactivate(): Thenable<void> | undefined {

@@ -239,6 +239,15 @@ impl Type {
         type_var::deep_resolve(self)
     }
 
+    /// JavaScript async functions recursively adopt returned promises.
+    pub(crate) fn async_return_type(&self) -> Type {
+        let mut payload = self.resolved();
+        while let Type::Promise(inner) = payload {
+            payload = inner.resolved();
+        }
+        Type::Promise(Arc::new(payload))
+    }
+
     /// Is this an unbound type variable after resolving links?
     pub fn is_unbound(&self) -> bool {
         type_var::is_unbound(&self.resolved())
@@ -436,8 +445,9 @@ impl PartialEq for Type {
             (Type::Named(a), Type::Named(b))
             | (Type::Foreign { name: a, .. }, Type::Foreign { name: b, .. })
             | (Type::StringLiteral(a), Type::StringLiteral(b)) => a == b,
-            (Type::Applied { name: a, args: xs }, Type::Applied { name: b, args: ys }) =>
-                a == b && xs == ys,
+            (Type::Applied { name: a, args: xs }, Type::Applied { name: b, args: ys }) => {
+                a == b && xs == ys
+            }
             (Type::Promise(a), Type::Promise(b))
             | (Type::Settable(a), Type::Settable(b))
             | (Type::Array(a), Type::Array(b))

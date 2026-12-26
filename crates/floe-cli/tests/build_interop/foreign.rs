@@ -144,7 +144,7 @@ export fn greeting(): string { read().greet() }"#;
         "Ada Ada Ada"
     );
     for (body, codes) in [
-        ("bad() { read().missing }", &["E021", "E059"][..]),
+        ("bad() { read().missing }", &["E021"][..]),
         ("bad(): number { read().label }", &["E001"]),
     ] {
         let invalid = format!("import trusted {{ read }} from \"./sdk\"\nexport fn {body}");
@@ -181,7 +181,7 @@ export fn input(): string { select({ label: "ok" }) }"#;
     );
     for (body, codes) in [
         ("read().child.payload", &["E059"][..]),
-        ("read().missing", &["E021", "E059"]),
+        ("read().missing", &["E021"]),
         (
             "const row = read()\n    const label = row.label\n    row",
             &["E059"],
@@ -248,8 +248,8 @@ export fn chained(): string {
         "Ada 37 Ada Ada Ada"
     );
     for (body, codes) in [
-        ("read().missing", &["E021", "E059"][..]),
-        ("person.missing", &["E021", "E059"]),
+        ("read().missing", &["E021"][..]),
+        ("person.missing", &["E021"]),
         ("read().payload", &["E059"]),
         ("person.child.payload", &["E059"]),
         ("const alias = person\n    alias.payload", &["E059"]),
@@ -287,7 +287,7 @@ export fn count(): number {
         "Ada 37"
     );
     for (replacement, codes) in [
-        ("first.get().wrong", &["E021", "E059"][..]),
+        ("first.get().wrong", &["E021"][..]),
         ("first.missing()", &["TS2339"]),
         ("first.unchecked()", &["E059"]),
     ] {
@@ -385,7 +385,7 @@ export fn valid(): boolean { validate(builder).success }"#;
     for field in ["output", "issues", "missing"] {
         let invalid = source.replace(".success", &format!(".{field}"));
         let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
-        rejected(dir.path(), "main.fl", &["E021", "E059"]);
+        rejected(dir.path(), "main.fl", &["E021"]);
     }
 }
 

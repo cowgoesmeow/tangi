@@ -8,7 +8,74 @@ use crate::parser::ast::{
 
 use super::{Checker, ErrorCode, Type};
 
+pub(super) enum InputRequirement {
+    Member {
+        receiver: Type,
+        field: String,
+        result: Type,
+        span: Span,
+    },
+    Operation {
+        ty: Type,
+        span: Span,
+        operation: &'static str,
+    },
+}
+
 impl Checker {
+    pub(super) fn validate_inferred_inputs(&mut self) {
+        for requirement in std::mem::take(&mut self.inferred_input_requirements) {
+            match requirement {
+                InputRequirement::Member {
+                    receiver,
+                    field,
+                    result,
+                    span,
+                } => {
+                    let receiver = receiver.deep_resolved();
+                    if matches!(receiver, Type::Var(_)) {
+                        self.emit_error_with_help(
+                            "cannot infer a parameter type from member access",
+                            span,
+                            ErrorCode::TypeMismatch,
+                            "the input has no inferred concrete type",
+                            "add an explicit parameter type annotation",
+                        );
+                        continue;
+                    }
+                    // Reuse ordinary member validation, including nominal and opaque ownership.
+                    let actual = self.resolve_member_type(&receiver, &field, span);
+                    let _ = super::unify::unify(&result, &actual);
+                    if !self.types_compatible(&result, &actual) {
+                        self.emit_error(
+                            format!(
+                                "member `.{field}`: expected `{}`, found `{actual}`",
+                                result.resolved()
+                            ),
+                            span,
+                            ErrorCode::TypeMismatch,
+                            format!("expected `{}`", result.resolved()),
+                        );
+                    }
+                }
+                InputRequirement::Operation {
+                    ty,
+                    span,
+                    operation,
+                } => {
+                    if matches!(ty.resolved(), Type::Var(_)) {
+                        self.emit_error_with_help(
+                            format!("cannot infer a parameter type from {operation}"),
+                            span,
+                            ErrorCode::TypeMismatch,
+                            "the input has no inferred concrete type",
+                            "add an explicit parameter type annotation",
+                        );
+                    }
+                }
+            }
+        }
+    }
     pub(super) fn record_inferred_signature(&mut self, decl: &FunctionDecl, signature: &Type) {
         let Type::Function {
             params,
@@ -24,7 +91,7 @@ impl Checker {
             if param.type_ann.is_some() || param.name == "self" {
                 continue;
             }
-            if param.destructure.is_some() {
+            if param.destructure.is_some() && param.default.is_none() {
                 continue;
             }
             let ty = ty.deep_resolved();
@@ -87,19 +154,6 @@ impl Checker {
                     .resolution_mut()
                     .inferred_returns
                     .insert(decl.body.id, result);
-            }
-        }
-        for (ty, span, operation) in std::mem::take(&mut self.inferred_input_requirements) {
-            if let Some(id) = ty.resolved().var_id()
-                && names.contains_key(&id)
-            {
-                self.emit_error_with_help(
-                    format!("cannot infer a parameter type from {operation}"),
-                    span,
-                    ErrorCode::TypeMismatch,
-                    "the input has no inferred concrete type",
-                    "add an explicit parameter type annotation",
-                );
             }
         }
         let resolution = self.expr_types.resolution_mut();

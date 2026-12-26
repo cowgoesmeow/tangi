@@ -572,6 +572,7 @@ impl Checker {
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::cognitive_complexity)]
     pub(crate) fn check_function(&mut self, decl: &FunctionDecl, span: Span) {
+        let outer_inferred_inputs = std::mem::take(&mut self.inferred_input_requirements);
         // Hydrate the fn's generic type parameters into `Generic` vars. Each
         // unconstrained name (`T`, `U`, …) becomes a unique Generic variable
         // shared across every occurrence inside the signature. Trait-bounded
@@ -624,15 +625,6 @@ impl Checker {
         }
 
         for param in &decl.params {
-            if param.type_ann.is_none() && param.destructure.is_some() {
-                self.emit_error_with_help(
-                    "cannot infer a destructured parameter type",
-                    param.span,
-                    ErrorCode::TypeMismatch,
-                    "destructuring requires a known record or tuple shape",
-                    "add an explicit parameter type annotation",
-                );
-            }
             if let Some(type_ann) = &param.type_ann
                 && matches!(type_ann.kind, TypeExprKind::Record(_))
             {
@@ -750,11 +742,6 @@ impl Checker {
             // scope-merge never reaches them. Matches the equivalent insert
             // for lambda params in `check_arrow`.
             self.name_types.insert(param.name.clone(), ty.to_string());
-
-            // For destructured params, define the individual field names in scope
-            if let Some(ref destructure) = param.destructure {
-                self.define_destructured_bindings(destructure, ty, param.span);
-            }
         }
 
         // Type-check default parameter values
@@ -776,6 +763,19 @@ impl Checker {
                     );
                 }
             }
+            if let Some(destructure) = &param.destructure {
+                let resolved = ty.resolved();
+                if param.type_ann.is_none() && resolved.is_undetermined() {
+                    self.emit_error_with_help(
+                        "cannot infer a destructured parameter type",
+                        param.span,
+                        ErrorCode::TypeMismatch,
+                        "destructuring requires a known record or tuple shape",
+                        "add an explicit parameter type annotation",
+                    );
+                }
+                self.define_destructured_bindings(destructure, &resolved, param.span);
+            }
         }
 
         // Check body
@@ -794,8 +794,8 @@ impl Checker {
         // check on recursive types like `fn bad(x) { [x, bad(x)] }` where
         // unifying `return_var` with `Array<return_var>` would build an
         // infinite type.
-        let effective_body_type = if decl.async_fn {
-            Type::Promise(Arc::new(body_type.clone()))
+        let effective_body_type = if decl.async_fn || uses_await {
+            body_type.async_return_type()
         } else {
             body_type.clone()
         };
@@ -812,6 +812,8 @@ impl Checker {
                 "recursive type has no finite form",
             );
         }
+        self.validate_inferred_inputs();
+        self.inferred_input_requirements = outer_inferred_inputs;
 
         // When no return type annotation, infer from body and update the function type.
         // Body type may itself be an unbound type variable (e.g. `fn id(x) { x }`);
@@ -830,10 +832,8 @@ impl Checker {
                 .insert(decl.body.id);
         }
         if decl.return_type.is_none() && !body_is_error {
-            // If the body uses await, or the function is declared `async`,
-            // wrap the inferred return type in Promise<T>
-            let inferred_return = if uses_await || decl.async_fn {
-                Type::Promise(Arc::new(body_type.clone()))
+            let inferred_return = if decl.async_fn || uses_await {
+                body_type.async_return_type()
             } else {
                 body_type.clone()
             };

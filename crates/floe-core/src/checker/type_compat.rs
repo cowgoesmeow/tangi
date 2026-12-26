@@ -290,6 +290,47 @@ impl Checker {
         })
     }
 
+    /// Native call probes check the complete tagged payload contract before
+    /// projecting a signature. Object-union projection retains only common
+    /// fields, so it cannot independently express a nominal sum's payloads.
+    pub(super) fn native_tagged_argument(
+        &self,
+        expected: &Type,
+        actual: &Type,
+        argument: Option<&crate::parser::ast::Expr>,
+    ) -> bool {
+        let Type::Record(fields) = expected else {
+            return false;
+        };
+        let Some((_, tag)) = fields.iter().find(|(name, _)| name == crate::type_layout::TAG_FIELD)
+        else {
+            return false;
+        };
+        let name = match actual {
+            Type::Named(name) | Type::Applied { name, .. } | Type::Union { name, .. } => name,
+            _ => return false,
+        };
+        let Some(info) = self.env.lookup_type(name) else {
+            return false;
+        };
+        let crate::parser::ast::TypeDef::Union(variants) = &info.def else {
+            return false;
+        };
+        if let Some(crate::parser::ast::Expr {
+            kind: crate::parser::ast::ExprKind::Construct { type_name, args, spread: None, .. },
+            ..
+        }) = argument
+            && args.is_empty()
+            && variants.iter().any(|variant| variant.name == *type_name && variant.fields.is_empty())
+        {
+            return self.types_compatible(tag, &Type::StringLiteral(type_name.clone()));
+        }
+        !variants.is_empty()
+            && variants.iter().all(|variant| {
+                self.types_compatible(tag, &Type::StringLiteral(variant.name.clone()))
+            })
+    }
+
     pub(crate) fn types_compatible(&self, expected: &Type, actual: &Type) -> bool {
         self.types_compatible_inner(expected, actual, true)
     }

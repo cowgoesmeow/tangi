@@ -32,6 +32,7 @@ pub use prelude::UNKNOWN;
 pub use printer::TypeDisplay;
 pub use problems::Problems;
 pub use type_var::any_nested as type_any_nested;
+pub use type_var::map_children as map_type_children;
 pub use type_var::substitute_params;
 pub use types::Type;
 
@@ -254,7 +255,7 @@ pub struct Checker {
     /// them to `ExprKind::Invalid` so codegen skips broken subtrees.
     invalid_exprs: HashSet<ExprId>,
     next_var: u64,
-    inferred_input_requirements: Vec<(Type, Span, &'static str)>,
+    inferred_input_requirements: Vec<inferred_signature::InputRequirement>,
     /// Standard library function registry.
     stdlib: StdlibRegistry,
     /// Maps expression IDs to their resolved types.

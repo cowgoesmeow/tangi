@@ -1,3 +1,4 @@
+use super::inferred_signature::InputRequirement;
 use std::sync::Arc;
 
 use super::{
@@ -1857,11 +1858,25 @@ impl Checker {
                     }
                     for (i, arg_ty, param_ty) in pairs.clone() {
                         let resolved_param = param_ty.deep_resolved();
-                        if !self.types_compatible(&resolved_param, arg_ty) {
+                        if !self.types_compatible(&resolved_param, arg_ty)
+                            && !((self.foreign_calls.contains_key(&callee.id)
+                                || matches!(&callee.kind, ExprKind::Member { object, .. }
+                                    if self.foreign_calls.contains_key(&object.id)))
+                                && self.native_tagged_argument(
+                                    &resolved_param,
+                                    arg_ty,
+                                    i.checked_sub(param_offset)
+                                        .and_then(|index| args.get(index))
+                                        .map(|arg| match arg {
+                                            Arg::Positional(expr)
+                                            | Arg::Named { value: expr, .. } => expr,
+                                        }),
+                                ))
+                        {
                             let (msg, label) = self.type_mismatch_detail(&resolved_param, arg_ty);
                             let conflicting = self.conflicting_inference_variable(param_ty, arg_ty);
                             let origin = pairs.clone().find_map(|(previous, actual, expected)| {
-                                if previous >= i
+                                if previous == i
                                     || !conflicting.as_ref().is_some_and(|variable| Self::shares_inference_variable(variable, expected))
                                     || super::type_var::any_nested(actual, &|ty| {
                                         matches!(ty, Type::Unknown | Type::Error | Type::Var(_))
@@ -1873,9 +1888,10 @@ impl Checker {
                                 let argument = previous.checked_sub(param_offset)
                                     .and_then(|index| args.get(index))?;
                                 let (Arg::Positional(expr) | Arg::Named { value: expr, .. }) = argument;
-                                // Arrow bodies receive contextual hints after ordinary arguments
-                                // unify. Their inferred inputs cannot establish an earlier origin.
-                                if matches!(expr.kind, ExprKind::Arrow { .. }) {
+                                // Ordinary arguments establish callback context even when
+                                // they appear later in source order. Contextual callbacks
+                                // themselves cannot establish an independent origin.
+                                if matches!(expr.kind, ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. }) {
                                     return None;
                                 }
                                 let location = expr.span;
@@ -2201,11 +2217,12 @@ impl Checker {
                         if let Some(evidence) = evidence {
                             let _ = super::unify::unify(ty, &evidence);
                         } else {
-                            self.inferred_input_requirements.push((
-                                ty.clone(),
-                                operand.span,
-                                "relational comparison",
-                            ));
+                            self.inferred_input_requirements
+                                .push(InputRequirement::Operation {
+                                    ty: ty.clone(),
+                                    span: operand.span,
+                                    operation: "relational comparison",
+                                });
                         }
                     }
                 }
@@ -2264,11 +2281,12 @@ impl Checker {
                 if !string_concat {
                     for (ty, operand) in [(&left_ty, left), (&right_ty, right)] {
                         if ty.is_unbound() {
-                            self.inferred_input_requirements.push((
-                                ty.clone(),
-                                operand.span,
-                                "arithmetic",
-                            ));
+                            self.inferred_input_requirements
+                                .push(InputRequirement::Operation {
+                                    ty: ty.clone(),
+                                    span: operand.span,
+                                    operation: "arithmetic",
+                                });
                         }
                     }
                 }
@@ -2848,6 +2866,7 @@ impl Checker {
         // Rule 3: Opaque enforcement
         if let Some(ref info) = type_info
             && info.opaque
+            && !self.local_type_names.contains(type_name)
         {
             self.emit_error_with_help(
                 format!("cannot construct opaque type `{type_name}` outside its defining module"),
@@ -4856,11 +4875,17 @@ impl Checker {
             return Type::Never;
         }
 
-        // Unresolved type variables — can't diagnose yet, return Unknown
+        // Defer both validation and result inference until the receiver is solved.
         if matches!(obj_ty, Type::Var(_)) {
+            let result = self.fresh_type_var();
             self.inferred_input_requirements
-                .push((obj_ty.clone(), span, "member access"));
-            return Type::Unknown;
+                .push(InputRequirement::Member {
+                    receiver: obj_ty.clone(),
+                    field: field.into(),
+                    result: result.clone(),
+                    span,
+                });
+            return result;
         }
 
         // Fallback: type doesn't support member access
