@@ -70,6 +70,13 @@ impl TypeScriptGenerator<'_> {
             Type::Named(name) if self.ctx.type_defs.contains_key(name) => Some(intrinsic_parameter(ty)),
             Type::String | Type::Number | Type::Bool => Some(intrinsic_parameter(ty)),
             Type::Array(inner) => Some(format!("Array<{}>", self.callback_input(inner)?)),
+            Type::Record(fields) => {
+                let parts = fields.iter().map(|(key, ty)| {
+                    let name = serde_json::to_string(key).ok()?;
+                    Some(format!("{name}: {}", self.callback_input(ty)?))
+                }).collect::<Option<Vec<_>>>()?;
+                Some(format!("{{ {} }}", parts.join("; ")))
+            }
             Type::Tuple(items) => {
                 let parts = items.iter().map(|item| self.callback_input(item)).collect::<Option<Vec<_>>>()?;
                 Some(format!("readonly [{}]", parts.join(", ")))

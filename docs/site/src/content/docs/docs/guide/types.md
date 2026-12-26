@@ -71,6 +71,17 @@ Update with spread — explicit fields first, `..base` last, explicit wins:
 const updated = User { age: 31, ..user }
 ```
 
+A spread can supply part of a record. Give the remaining required fields
+explicitly. Overriding a field is an ordinary update; it leaves the original
+unchanged. A callback field also supplies the types for destructured parameters:
+
+```floe
+type Row = { points: number }
+type Rule = { label: string, score: (Row) -> number }
+const base = Rule { label: "score", score: ({ points }) => points }
+const bonus = Rule { score: ({ points }) => points + 2, ..base }
+```
+
 Two types with identical fields are NOT interchangeable. `User` is not `Product` even if both have `name: string`.
 
 ### Default Field Values
