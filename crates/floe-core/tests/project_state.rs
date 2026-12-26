@@ -480,6 +480,59 @@ fn warm_checks_rediscover_retargeted_dependency_symlinks() {
     );
 }
 
+#[cfg(unix)]
+fn check_swapped_dependency_symlinks(transitive: bool) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("number.fl"), CONSTANT_NUMBER).unwrap();
+    fs::write(root.join("string.fl"), CONSTANT_STRING).unwrap();
+    let (left, right) = if transitive {
+        fs::write(root.join("left.fl"), "export { value } from \"./a\"\n").unwrap();
+        fs::write(root.join("right.fl"), "export { value } from \"./b\"\n").unwrap();
+        ("left", "right")
+    } else {
+        ("a", "b")
+    };
+    let source = format!(
+        "import {{ value as a }} from \"./{left}\"\n\
+         import {{ value as b }} from \"./{right}\"\n\
+         export const first: number = a\n\
+         export const second: string = b\n"
+    );
+    let path = root.join("main.fl");
+    let mut warm = PackageCompiler::new(root.into()).in_revision();
+    for (iteration, swapped) in [false, true, false, true].into_iter().enumerate() {
+        let targets = if swapped { ["string.fl", "number.fl"] } else { ["number.fl", "string.fl"] };
+        for (link, target) in ["a.fl", "b.fl"].into_iter().zip(targets) {
+            let link = root.join(link);
+            if iteration != 0 {
+                fs::remove_file(&link).unwrap();
+            }
+            std::os::unix::fs::symlink(root.join(target), link).unwrap();
+        }
+        let expected = PackageCompiler::new(root.into()).check_file(&path, &source);
+        assert_eq!(expected.is_empty(), !swapped, "{expected:?}");
+        for _ in 0..2 {
+            assert_eq!(warm.check_file(&path, &source), expected);
+        }
+        if iteration == 2 {
+            warm = warm.next_revision();
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn warm_checks_observe_direct_symlink_target_swaps() {
+    check_swapped_dependency_symlinks(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn warm_checks_observe_transitive_symlink_target_swaps() {
+    check_swapped_dependency_symlinks(true);
+}
+
 #[test]
 #[ignore = "focused 50-file warm-check and dependency payload measurement"]
 fn profile_warm_checks_and_dependency_payload() {

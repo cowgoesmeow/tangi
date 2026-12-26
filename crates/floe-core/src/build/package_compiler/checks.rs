@@ -4,16 +4,30 @@ use std::path::{Path, PathBuf};
 
 use super::{ModuleInterface, PackageCompiler, Parser, resolve};
 
+struct Checked {
+    source_hash: u64,
+    dependencies: HashMap<PathBuf, u64>,
+    resolution_edges: resolve::ResolutionEdges,
+}
+
+impl Checked {
+    fn weight(&self) -> usize {
+        1 + self.dependencies.len()
+            + self.resolution_edges.len()
+            + self.resolution_edges.values().map(Vec::len).sum::<usize>()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Checks {
-    entries: HashMap<PathBuf, (u64, HashMap<PathBuf, u64>)>,
+    entries: HashMap<PathBuf, Checked>,
     weight: usize,
 }
 
 impl Checks {
     fn remove(&mut self, path: &Path) {
-        if let Some((_, dependencies)) = self.entries.remove(path) {
-            self.weight -= dependencies.len() + 1;
+        if let Some(checked) = self.entries.remove(path) {
+            self.weight -= checked.weight();
         }
     }
 }
@@ -31,14 +45,14 @@ impl PackageCompiler {
             return false;
         }
         let checks = self.checks.borrow();
-        let Some((hash, dependencies)) = checks.entries.get(path) else {
+        let Some(checked) = checks.entries.get(path) else {
             return false;
         };
-        if *hash != ModuleInterface::fingerprint(source.as_bytes()) {
+        if checked.source_hash != ModuleInterface::fingerprint(source.as_bytes()) {
             return false;
         }
         // A closed module without imports has no discovery inputs to revisit.
-        if dependencies.is_empty() {
+        if checked.dependencies.is_empty() {
             return true;
         }
         let Ok(program) = Parser::new(source).parse_program() else {
@@ -46,18 +60,21 @@ impl PackageCompiler {
         };
         // Re-run discovery, including negative candidates and symlinks. Hashing
         // only yesterday's positive paths would hide a newly selected module.
-        let (_, paths, diagnostics) = resolve::resolve_imports_checked(
+        let (_, paths, diagnostics, resolution_edges) = resolve::resolve_imports_inner_with_cache(
             path,
             &program,
             &self.tsconfig_paths,
-            &mut self.syntax.borrow_mut(),
+            Some(&mut self.syntax.borrow_mut()),
             |_| None,
+            None,
+            true,
         );
         let syntax = self.syntax.borrow();
         diagnostics.is_empty()
-            && paths.len() == dependencies.len()
+            && resolution_edges == checked.resolution_edges
+            && paths.len() == checked.dependencies.len()
             && paths.iter().all(|path| {
-                syntax.get(path).is_some_and(|(hash, _)| dependencies.get(path) == Some(hash))
+                syntax.get(path).is_some_and(|(hash, _)| checked.dependencies.get(path) == Some(hash))
             })
     }
 
@@ -65,7 +82,7 @@ impl PackageCompiler {
         &self,
         path: &Path,
         source: &str,
-        pass: &super::AnalysePass,
+        pass: &mut super::AnalysePass,
     ) {
         // Native/package discovery is deliberately excluded. Its consumed input
         // set belongs to TSRS, and cannot be proven fresh by Floe source hashes.
@@ -87,10 +104,15 @@ impl PackageCompiler {
         else {
             return;
         };
+        let checked = Checked {
+            source_hash: ModuleInterface::fingerprint(source.as_bytes()),
+            dependencies,
+            resolution_edges: std::mem::take(&mut pass.resolution_edges),
+        };
+        let weight = checked.weight();
         let mut checks = self.checks.borrow_mut();
         checks.remove(path);
-        let weight = dependencies.len() + 1;
-        // Bound both module count and dependency fan-out in long-lived services.
+        // Bound module count, dependency fan-out and all retained resolution edges.
         if weight > 16384 {
             return;
         }
@@ -99,9 +121,6 @@ impl PackageCompiler {
             checks.weight = 0;
         }
         checks.weight += weight;
-        checks.entries.insert(
-            path.to_owned(),
-            (ModuleInterface::fingerprint(source.as_bytes()), dependencies),
-        );
+        checks.entries.insert(path.to_owned(), checked);
     }
 }

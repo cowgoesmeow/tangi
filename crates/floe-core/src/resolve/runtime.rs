@@ -28,12 +28,13 @@ pub fn diagnostics<'a>(
         Some(cache),
         overlay,
         Some((config, environment)),
+        false,
     )
     .2
 }
 
-#[derive(Clone)]
-pub(super) struct Edge {
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Edge {
     pub source: String,
     pub path: Option<PathBuf>,
     pub span: Span,

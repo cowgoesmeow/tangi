@@ -227,9 +227,9 @@ impl PackageCompiler {
             return Vec::new();
         }
         match self.analyse_path(path, source) {
-            Ok(pass) => {
+            Ok(mut pass) => {
                 if self.resolvers.is_some() {
-                    self.remember_check(path, source, &pass);
+                    self.remember_check(path, source, &mut pass);
                 }
                 if !pass.foreign && pass.analysed.diagnostics.is_empty() {
                     self.write_cache(
@@ -495,7 +495,7 @@ impl PackageCompiler {
             .canonicalize()
             .unwrap_or_else(|_| path.parent().unwrap_or(Path::new(".")).to_path_buf());
         let target = selection.map(|(_, target)| target);
-        let (resolved, mut dep_paths, graph_diagnostics) =
+        let (resolved, mut dep_paths, graph_diagnostics, resolution_edges) =
             resolve::resolve_imports_inner_with_cache(
                 path,
                 &program,
@@ -503,6 +503,7 @@ impl PackageCompiler {
                 Some(&mut self.syntax.borrow_mut()),
                 overlay,
                 selection,
+                self.resolvers.is_some() && self.closed_checks(),
             );
         let foreign = program.items.iter().any(|item| match &item.kind {
             ItemKind::Import(decl) => !resolved.contains_key(&decl.source),
@@ -586,6 +587,7 @@ impl PackageCompiler {
             foreign,
             analysed,
             dep_paths,
+            resolution_edges,
             environment_globals: Vec::new(),
             environment_label: None,
         }
@@ -599,6 +601,7 @@ pub struct AnalysePass {
     pub analysed: analyse::AnalysedModule,
     /// Sources and resolution inputs reached during this analysis.
     pub dep_paths: std::collections::HashSet<PathBuf>,
+    resolution_edges: resolve::ResolutionEdges,
     /// Globals present in every selected ambient scope, for editor completion.
     pub environment_globals: Vec<String>,
     pub environment_label: Option<String>,
@@ -613,6 +616,7 @@ impl AnalysePass {
             foreign: false,
             analysed,
             dep_paths: Default::default(),
+            resolution_edges: Default::default(),
             environment_globals: Vec::new(),
             environment_label: None,
         }
