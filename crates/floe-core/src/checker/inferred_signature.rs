@@ -113,12 +113,17 @@ impl Checker {
         else {
             return;
         };
-        let async_adoption = decl.return_type.is_none()
-            && (decl.async_fn || super::body_has_promise_await(&decl.body))
-            && super::type_var::any_nested(
-                return_type,
-                &|ty| matches!(ty, Type::Applied { name, .. } if name == crate::type_layout::TYPE_AWAITED),
-            );
+        let deferred_adoption = super::type_var::any_nested(
+            return_type,
+            &|ty| matches!(ty, Type::Applied { name, .. } if name == crate::type_layout::TYPE_AWAITED),
+        );
+        let async_adoption =
+            (decl.async_fn || super::body_has_promise_await(&decl.body)) && deferred_adoption;
+        let bound_names: HashMap<_, _> = self
+            .active_type_params
+            .iter()
+            .filter_map(|(name, ty)| ty.var_id().map(|id| (id, name.clone())))
+            .collect();
         let mut names = HashMap::new();
         let mut generics = Vec::new();
         for (param, ty) in decl.params.iter().zip(params) {
@@ -130,7 +135,7 @@ impl Checker {
             }
             let ty = ty.deep_resolved();
             let annotation = annotation(&ty, param.span, &mut |id| {
-                if let Some(name) = self.expr_types.resolution().generic_names.get(&id) {
+                if let Some(name) = bound_names.get(&id) {
                     return name.clone();
                 }
                 names
@@ -165,19 +170,20 @@ impl Checker {
                 );
             }
         }
-        if decl.return_type.is_none()
-            && (async_adoption
-                || decl
-                    .params
-                    .iter()
-                    .any(|p| p.type_ann.is_none() && p.name != "self"))
+        if async_adoption
+            || (decl.return_type.is_none()
+                && (deferred_adoption
+                    || decl
+                        .params
+                        .iter()
+                        .any(|param| param.type_ann.is_none() && param.name != "self")))
         {
             let return_type = return_type.deep_resolved();
             let mut missing = false;
             let result = annotation(&return_type, decl.body.span, &mut |id| {
                 names
                     .get(&id)
-                    .or_else(|| self.expr_types.resolution().generic_names.get(&id))
+                    .or_else(|| bound_names.get(&id))
                     .cloned()
                     .unwrap_or_else(|| {
                         missing = true;
@@ -198,14 +204,65 @@ impl Checker {
             }
         }
         let resolution = self.expr_types.resolution_mut();
+        resolution.generic_scopes.insert(
+            decl.name.clone(),
+            bound_names.into_iter().chain(names.clone()).collect(),
+        );
         resolution.generic_names.extend(names);
         if !generics.is_empty() {
             resolution.inferred_generics.insert(decl.body.id, generics);
         }
     }
+
+    pub(super) fn complete_type_arguments(&mut self) {
+        let pending = std::mem::take(&mut self.expr_types.resolution_mut().pending_type_args);
+        let scopes = std::mem::take(&mut self.expr_types.resolution_mut().generic_scopes);
+        for (callee, (span, types, owner)) in pending {
+            let mut unresolved = false;
+            let annotations = types
+                .iter()
+                .map(|ty| {
+                    // Empty literals carry unknown element types. Preserve that
+                    // checked contract rather than inventing a concrete payload.
+                    let ty = super::type_var::map_children(&ty.deep_resolved(), &mut |ty| {
+                        matches!(ty, Type::Unknown).then(|| Type::Named("unknown".into()))
+                    });
+                    annotation(&ty, span, &mut |id| {
+                        owner
+                            .as_ref()
+                            .and_then(|owner| scopes.get(owner))
+                            .and_then(|scope| scope.get(&id))
+                            .cloned()
+                            .unwrap_or_else(|| {
+                                unresolved = true;
+                                String::new()
+                            })
+                    })
+                })
+                .collect::<Option<Vec<_>>>();
+            if !unresolved && let Some(annotations) = annotations {
+                self.expr_types
+                    .resolution_mut()
+                    .completed_type_args
+                    .insert(callee, annotations);
+            } else {
+                self.emit_error_with_help(
+                    "cannot infer a representable trailing type argument",
+                    span,
+                    ErrorCode::TypeMismatch,
+                    "explicit type application needs a resolved trailing type",
+                    "supply all type arguments or add a type annotation to the partial application",
+                );
+            }
+        }
+    }
 }
 
-fn annotation(ty: &Type, span: Span, generic: &mut impl FnMut(u64) -> String) -> Option<TypeExpr> {
+fn annotation(
+    ty: &Type,
+    span: Span,
+    generic: &mut impl FnMut(u64) -> String,
+) -> Option<TypeExpr> {
     let mut named = |name: &str, args: &[&Type]| -> Option<TypeExprKind> {
         Some(TypeExprKind::Named {
             name: name.into(),

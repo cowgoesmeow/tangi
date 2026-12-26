@@ -582,6 +582,9 @@ impl<'a> TypeScriptGenerator<'a> {
                 s.push_str(" extends ");
                 s.push_str(&tp.bounds.join(" & "));
             }
+            if tp.name.starts_with("$T") {
+                s.push_str(" = unknown");
+            }
         }
         s.push('>');
         pretty::str(s)

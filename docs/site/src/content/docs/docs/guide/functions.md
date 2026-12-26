@@ -113,6 +113,20 @@ fn mapResult<T, U, E>(r: Result<T, E>, f: (T) -> U): Result<U, E> {
 }
 ```
 
+When declared and inferred parameters are mixed, Floe still infers the omitted
+parameter types in explicit applications:
+
+```floe
+fn pair<T>(left: T, right) { (left, right) }
+const result: (string, number) = pair<string>("hello", 42)
+```
+
+In generated TypeScript, inferred trailing type parameters default to `unknown`.
+TypeScript cannot partially infer type arguments: `pair<string>("hello", 42)`
+therefore returns `readonly [string, unknown]` in a TypeScript caller. Omit type
+arguments or supply both (`pair<string, number>(...)`) to retain both result types.
+
+
 Generic functions compile directly to TypeScript generics:
 
 ```typescript
