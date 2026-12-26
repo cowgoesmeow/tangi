@@ -72,7 +72,7 @@ impl TypeScriptGenerator<'_> {
             Type::Array(inner) => Some(format!("Array<{}>", self.callback_input(inner)?)),
             Type::Tuple(items) => {
                 let parts = items.iter().map(|item| self.callback_input(item)).collect::<Option<Vec<_>>>()?;
-                Some(tuple_parameter(&parts))
+                Some(format!("readonly [{}]", parts.join(", ")))
             }
             _ => None,
         }
@@ -109,13 +109,13 @@ impl TypeScriptGenerator<'_> {
             }
             _ => (stage, &[], &[]),
         };
-        let template = (plan.target == Target::Intrinsic).then(|| {
+        let intrinsic = (plan.target == Target::Intrinsic).then(|| {
             let dispatch = &ctx.resolution.dispatch[&callee.id];
             ctx.stdlib
                 .lookup(&dispatch.receiver, &dispatch.method)
                 .expect("checked intrinsic")
-                .codegen
         });
+        let template = intrinsic.map(|function| function.codegen);
         let partial = plan.slots.iter().any(|slot| matches!(slot, Input::Hole(_)));
         let bindings = if !partial
             && !plan.bindings.is_empty()
@@ -167,6 +167,16 @@ impl TypeScriptGenerator<'_> {
                 |(index, (i, slot))| {
                     let ty = if bindings.contains(&Input::Callee) {
                         format!("Parameters<typeof $fn>[{slot}]")
+                    } else if let Some(function) = intrinsic
+                        && let Some(input) = plan.slots.first().filter(|input| bindings.contains(input))
+                        && let Some(Type::Array(element)) = function.params.first()
+                        && let Some(Type::Function { params, return_type, .. }) = function.params.get(*slot)
+                        && matches!(params.as_slice(), [item] if item == element.as_ref())
+                        && matches!(return_type.as_ref(), Type::Bool)
+                    {
+                        // Derive a predicate's input from the captured array. The TS
+                        // value retains imported aliases, tuples and tagged unions.
+                        format!("(item: (typeof {})[number]) => boolean", name(*input))
                     } else if let Type::Function { params, .. } = stage.ty.as_ref() {
                         params
                             .get(index)
@@ -265,33 +275,12 @@ impl TypeScriptGenerator<'_> {
     }
 }
 
-fn tuple_parameter(parts: &[String]) -> String {
-    format!("readonly [{}]", parts.join(", "))
-}
-
 fn intrinsic_parameter(ty: &Type) -> String {
     match ty {
         Type::String => "string".into(),
         Type::Number => "number".into(),
         Type::Bool => "boolean".into(),
         Type::Array(inner) => format!("Array<{}>", intrinsic_parameter(inner)),
-        Type::Tuple(items) => tuple_parameter(&items.iter().map(intrinsic_parameter).collect::<Vec<_>>()),
-        Type::Record(fields) => {
-            let fields = fields.iter().map(|(name, ty)| {
-                format!("{}: {}", serde_json::Value::from(name.as_str()), intrinsic_parameter(ty))
-            }).collect::<Vec<_>>();
-            format!("{{ {} }}", fields.join("; "))
-        }
-        Type::Union { .. } if ty.is_option() => format!(
-            "({}) | null | undefined", intrinsic_parameter(ty.option_inner().expect("Option payload")),
-        ),
-        Type::Function { params, return_type, required_params } => {
-            let inputs = params.iter().enumerate().map(|(index, param)| {
-                let optional = if index < *required_params { "" } else { "?" };
-                format!("arg{index}{optional}: {}", intrinsic_parameter(param))
-            }).collect::<Vec<_>>();
-            format!("({}) => {}", inputs.join(", "), intrinsic_parameter(return_type))
-        }
         Type::Named(name) => crate::record_resolution::display_name(name).to_owned(),
         _ => "unknown".into(),
     }
