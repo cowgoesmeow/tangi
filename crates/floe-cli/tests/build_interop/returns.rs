@@ -76,6 +76,14 @@ export typealias Key = OneOf<"a", "b">
 export fn choose(flag: boolean) { if flag { "a" } else { "b" } }
 export async fn later(flag: boolean) { if flag { "a" } else { "b" } }
 export fn select(key: Key, flag: boolean): Key { if flag { key } else { "b" } }
+export fn rewrite(flag: boolean): string {
+    let key = if flag { "a" } else { "b" }
+    key = "a"
+    key = "other"
+    let exact: Key = "a"
+    exact = "b"
+    key + exact
+}
 export fn concat(flag: boolean) {
     const key = if flag { "a" } else { "b" }
     key + key
@@ -115,7 +123,8 @@ export fn bare(): Key { "a" |> single }
     }
     let actual = run_checked(dir.path(), r#"
 import { result, resultOther, promise, asyncDirect, inferredAwait, partial, piped, pipedHole, bare } from './main';
-import { concat } from './keys';
+import { concat, rewrite } from './keys';
+if (rewrite(false) !== 'otherb') throw Error('mutation');
 type Key = 'a' | 'b';
 const a: Key = result(true);
 const b: Key = resultOther(false);
