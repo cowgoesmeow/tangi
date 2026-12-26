@@ -1996,6 +1996,11 @@ pub(super) fn type_expr_to_ts(ty: &TypeExpr) -> String {
                     let inner = type_expr_to_ts(&type_args[0]);
                     return format!("({inner} | null | undefined)");
                 }
+                "OneOf" | "Intersect" => {
+                    let separator = if name == "OneOf" { " | " } else { " & " };
+                    let parts: Vec<_> = type_args.iter().map(type_expr_to_ts).collect();
+                    return format!("({})", parts.join(separator));
+                }
                 "Result" if type_args.len() == 2 => {
                     // Result<T, E> → discriminated union matching Floe's codegen
                     let ok = type_expr_to_ts(&type_args[0]);
@@ -2045,7 +2050,7 @@ pub(super) fn type_expr_to_ts(ty: &TypeExpr) -> String {
             let parts: Vec<String> = types.iter().map(type_expr_to_ts).collect();
             parts.join(" & ")
         }
-        TypeExprKind::StringLiteral(value) => format!("\"{value}\""),
+        TypeExprKind::StringLiteral(value) => serde_json::Value::from(value.as_str()).to_string(),
     }
 }
 

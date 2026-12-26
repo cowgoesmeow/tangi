@@ -28,6 +28,72 @@ fn check(root: &std::path::Path, source: &str) -> floe_core::analyse::AnalysedMo
 }
 
 #[test]
+fn annotated_foreign_bindings_preserve_wrapping_records_and_inline_unions() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"types":[]}}"#,
+    )
+    .unwrap();
+    let package = dir.path().join("node_modules/sdk");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("package.json"),
+        r#"{"name":"sdk","types":"index.d.ts"}"#,
+    )
+    .unwrap();
+    fs::write(
+        package.join("index.d.ts"),
+        r#"export function fetchCount(): number;
+export function load(): { name: string; count: number };
+export function status(): "ready" | "failed";
+export function escaped(): { kind: "quote\"slash\\line\n"; name: string };
+export function accept(value: { kind: "quote\"slash\\line\n"; name: string }): boolean;"#,
+    )
+    .unwrap();
+    let source = r#"import { fetchCount, trusted load, trusted status, trusted escaped, trusted accept } from "sdk"
+typealias Row = { name: string, count: number }
+typealias Escaped = { kind: "quote\"slash\\line\n", name: string }
+export fn count(): Result<number, Error> {
+    const result: Result<number, Error> = fetchCount()
+    result
+}
+export fn name(): string {
+    const row: Row = load()
+    row.name
+}
+export fn state(): OneOf<"ready", "failed"> {
+    const value: OneOf<"ready", "failed"> = status()
+    value
+}
+export fn tagged(): boolean {
+    const value: Escaped = escaped()
+    accept(value)
+}
+"#;
+    let analysed = check(dir.path(), source);
+    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    for bad in [
+        source.replace(
+            "const result: Result<number, Error>",
+            "const result: Result<string, Error>",
+        ),
+        source.replace("count: number }", "count: string }"),
+        source.replace(
+            "const value: OneOf<\"ready\", \"failed\">",
+            "const value: OneOf<\"other\", \"failed\">",
+        ),
+        source.replace("kind: \"quote\\\"slash\\\\line\\n\"", "kind: \"wrong\""),
+    ] {
+        let analysed = check(dir.path(), &bad);
+        assert!(
+            !analysed.diagnostics.is_empty(),
+            "invalid annotation accepted: {bad}"
+        );
+    }
+}
+
+#[test]
 fn annotated_bindings_retain_advanced_native_inference() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

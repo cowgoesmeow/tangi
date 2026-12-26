@@ -95,7 +95,7 @@ impl<'a> FieldReads<'a> {
         // A public binding or a use as a value needs its complete contract.
         // Never narrow a record just because another occurrence reads a field.
         let binding = names.get(&expr.id);
-        if module && binding.is_some() {
+        if binding.is_some_and(|(_, annotation)| module || annotation.is_some()) {
             self.whole.insert(self.source(expr));
         } else if matches!(expr.kind, ExprKind::Identifier(_))
             && binding.is_none()
@@ -578,7 +578,27 @@ impl<'a> Plan<'a> {
                     return;
                 };
                 let name = names.get(&expr.id).copied();
-                let Some(end) = self.attempt(|plan| plan.render_call(expr, name, scope, generic))
+                // npm calls are projected before Floe's automatic Result wrapping.
+                // Their binding annotation describes that wrapped value, not the
+                // raw TypeScript return. The Floe checker validates it afterwards.
+                let untrusted = name.is_some_and(|(_, annotation)| annotation.is_some())
+                    && program.items.iter().any(|item| {
+                        let ItemKind::Import(decl) = &item.kind else {
+                            return false;
+                        };
+                        !decl.trusted
+                            && !decl.source.starts_with("./")
+                            && !decl.source.starts_with("../")
+                            && (decl.default_import.as_deref() == Some(root)
+                                || decl.specifiers.iter().any(|spec| {
+                                    !spec.trusted
+                                        && spec.alias.as_deref().unwrap_or(&spec.name) == root
+                                }))
+                    });
+                let projected_binding =
+                    name.map(|(name, annotation)| (name, if untrusted { None } else { annotation }));
+                let Some(end) =
+                    self.attempt(|plan| plan.render_call(expr, projected_binding, scope, generic))
                 else {
                     valid = false;
                     return;
