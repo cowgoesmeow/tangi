@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 
-const cli = resolve(process.env.FLOE ?? "target/ci/floe");
+const cli = process.env.FLOE
+  ? resolve(process.env.FLOE)
+  : resolve(import.meta.dir, "../../../../target/ci/floe");
 const dependencies = resolve(import.meta.dir, "../../node_modules");
 const workspace = mkdtempSync(join(tmpdir(), "floe-real-declarations-"));
 const compilers = ["typescript-5-9", "typescript-6", "typescript"];
@@ -75,19 +77,19 @@ export async fn query(id: number): string {
 const cases = [
   ['statement({ name: "Ada" })', true],
   ['statement({ id: 7, name: "Ada" })', true],
-  ['statement({ id: "bad", name: "Ada" })', false],
-  ['statement({ id: 7 })', false],
+  ['statement({ id: "bad", name: "Ada" })', false, ["TS2322", "id:"], ["TS2322", '{ id:']],
+  ['statement({ id: 7 })', false, ["TS2345|TS2741", '{ id:'], ["TS2741", '{ id:']],
   ['projection({ id: 7, name: "Ada" }).name', true],
-  ['projection({ id: 7, name: "Ada" }).missing', false],
+  ['projection({ id: 7, name: "Ada" }).missing', false, ["TS2339", "missing"], ["E021", "missing"]],
   ['format(parseISO("2026-12-25"), "yyyy")', true],
   ['format(0, "yyyy")', true],
-  ['format(true, "yyyy")', false],
+  ['format(true, "yyyy")', false, ["TS2345", "true"], ["TS2345", "true"]],
   ['z.string().transform((text) => text.length).parse("Ada")', true],
-  ['z.string().transform((text) => text.missing).parse("Ada")', false],
-  ['parse(string(), "Ada")', true], ['parse(string(42), "Ada")', false],
-  ['z.string().min("two").parse("Ada")', false],
-  ['request("Ada")', true], ['request(42)', false],
-  ['cached(7)', true], ['cached("7")', false],
+  ['z.string().transform((text) => text.missing).parse("Ada")', false, ["TS2339", "missing"], ["TS2339", "text.missing"]],
+  ['parse(string(), "Ada")', true], ['parse(string(42), "Ada")', false, ["TS2345", "42"], ["TS2345", "42"]],
+  ['z.string().min("two").parse("Ada")', false, ["TS2345", '"two"'], ["TS2345", '"two"']],
+  ['request("Ada")', true], ['request(42)', false, ["TS2345", "42"], ["TS2345", "42"]],
+  ['cached(7)', true], ['cached("7")', false, ["TS2345", '"7"'], ["TS2345", '"7"']],
 ] as const;
 try {
   symlinkSync(dependencies, join(workspace, "node_modules"), "dir");
@@ -98,11 +100,15 @@ try {
     skipLibCheck: true, target: "ES2022", module: "ESNext", moduleResolution: "bundler", noEmit: true, types: [] };
   writeFileSync(join(workspace, "tsconfig.json"), JSON.stringify({ compilerOptions, files: ["oracle.ts", "sdk.ts"] }));
   const imports = 'import { format, parseISO } from "date-fns";\nimport { z } from "zod";\nimport { parse, string } from "valibot";\nimport { statement, projection, request, cached } from "./sdk";\n';
-  for (const [call, accepted] of cases) {
+  for (const [call, accepted, tsDiagnostic, floeDiagnostic] of cases) {
     writeFileSync(join(workspace, "oracle.ts"), imports + `export const result = ${call};\n`);
     for (const compiler of compilers) {
       const output = run(process.execPath, [join(dependencies, compiler, "bin/tsc"), "-p", "."], accepted ? 0 : 2);
-      if (!accepted) assert(output.includes("oracle.ts("), output);
+      if (!accepted) {
+        const [code, token] = tsDiagnostic!;
+        const column = "export const result = ".length + call.indexOf(token) + 1;
+        assert(code.split("|").some(value => output.includes(`oracle.ts(5,${column}): error ${value}:`)), output);
+      }
     }
     const floeImports = imports.replace(/import \{ ([^}]+) \} from "([^"]+)";\n/g, (_, names: string, module: string) => {
       const used = names.split(", ").filter(name => new RegExp(`(?<![\\w.])${name}\\b`).test(call));
@@ -110,26 +116,33 @@ try {
     });
     writeFileSync(join(workspace, "case.fl"), floeImports + `export fn result() { ${call} }\n`);
     const output = run(cli, ["check", "case.fl"], accepted ? 0 : 1);
-    if (!accepted) assert(output.includes("case.fl:") && !output.includes("[W004]"), output);
+    assert(!output.includes("[W004]"), output);
+    if (!accepted) {
+      const [code, token] = floeDiagnostic!;
+      const line = floeImports.split("\n").length;
+      const column = "export fn result() { ".length + call.indexOf(token) + 1;
+      assert(output.includes(`[${code}]`) && output.includes(`case.fl:${line}:${column}`) && output.includes(call), output);
+    }
   }
-  run(cli, ["check", "main.fl"]);
+  assert(!run(cli, ["check", "main.fl"]).includes("[W004]"));
   run(cli, ["build", "main.fl"]);
   const declarations = readFileSync(join(workspace, ".floe/main.d.fl.ts"), "utf8");
   run(cli, ["build", "main.fl"]);
   assert.equal(readFileSync(join(workspace, ".floe/main.d.fl.ts"), "utf8"), declarations);
   copyFileSync(join(workspace, "sdk.ts"), join(workspace, ".floe/sdk.ts"));
   writeFileSync(join(workspace, "consumer.ts"), `import * as api from "./.floe/main.d.fl";
-const sql: string = api.sql("Ada");
-const explicit: string = api.explicitId("Ada");
-const projected: string = api.projectedName();
-const row: { id: number; name: string } = api.projected();
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
-type MappedReturn = Assert<Equal<ReturnType<typeof api.projected>, { id: number; name: string }>>;
-const date: string = api.dateLabel();
-const length: number = api.transformedLength("Ada");
-const hello: Promise<string> = api.hello("Ada");
-const query: Promise<string> = api.query(7);
+type Contracts = [
+  Assert<Equal<typeof api.sql, (name: string) => string>>,
+  Assert<Equal<typeof api.explicitId, (name: string) => string>>,
+  Assert<Equal<typeof api.projectedName, () => string>>,
+  Assert<Equal<typeof api.projected, () => { id: number; name: string }>>,
+  Assert<Equal<typeof api.dateLabel, () => string>>,
+  Assert<Equal<typeof api.transformedLength, (input: string) => number>>,
+  Assert<Equal<typeof api.hello, (name: string) => Promise<string>>>,
+  Assert<Equal<typeof api.query, (id: number) => Promise<string>>>
+];
 // @ts-expect-error generated declarations preserve callback-inferred number returns
 const wrong: string = api.transformedLength("Ada");
 // @ts-expect-error generated query input is numeric
