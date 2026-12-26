@@ -1,6 +1,6 @@
 # Floe roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [0.24 results](https://github.com/cowgoesmeow/privfloe/tree/v0.24.0-privfloe.1/floe-roadmap)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [0.25 results](https://github.com/cowgoesmeow/privfloe/tree/v0.25.0-privfloe.1/floe-roadmap)
 
 Prioritize readable application code, predictable inference, TypeScript adoption and fast feedback. There is no 1.0 deadline. A missed stretch target guides the next round; it does not justify weakening compatibility or performance gates.
 
@@ -16,10 +16,11 @@ Prioritize readable application code, predictable inference, TypeScript adoption
 | 0.23 | Language ergonomics | Audit real programs; improve async, records, composition, collections and domain modelling across editor tools. |
 | 0.24 | TypeScript ecosystem | Delegate JSX to existing tooling. Check typed boundaries, validation, framework integration, migration and runtime testing. |
 | 0.25 | Semi-production readiness | Compare generated code with handwritten TypeScript, qualify cache safety, upgrade and rollback, and document support limits. |
+| 0.26 | Generic TypeScript interop | Preserve inferred relationships in strict TypeScript and model generic tagged unions accurately when checking foreign calls. |
 
-## 0.25 acceptance
+## 0.26 acceptance
 
-Build a meaningful application feature with typed boundaries and no production compiler dependency. Compare it to TypeScript, preserve the last good output across failures, and rehearse a full application and compiler rollback. Record limitations rather than promising a stable API. Split work by independently testable behavior; there is no fixed task count.
+Compile an unannotated identity function and an inferred generic variant wrapper with strict TypeScript callers ([#361](https://github.com/cowgoesmeow/privfloe/issues/361)). Check a generic variant wrapping a TypeScript call without losing its payload type or rejecting valid source ([#367](https://github.com/cowgoesmeow/privfloe/issues/367)). Verify both paths together, including incompatible payloads and qualified enum access.
 
 ## Performance targets
 
