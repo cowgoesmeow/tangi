@@ -788,6 +788,22 @@ impl Checker {
                 self.check_expr(&decl.body)
             };
         let uses_await = super::body_has_promise_await(&decl.body);
+        // An explicit async payload contract constrains a still-unknown value
+        // before adoption turns it into a deferred `Awaited` application.
+        if decl.async_fn
+            && decl.return_type.is_some()
+            && body_type.is_unbound()
+            && let Type::Promise(payload) = &return_type
+            && super::unify::unify(&body_type, payload).is_err()
+        {
+            self.emit_error_with_help(
+                "async return payload cannot satisfy its annotation",
+                last_expr_span(&decl.body),
+                ErrorCode::TypeMismatch,
+                format!("expected `{payload}`"),
+                "add an explicit parameter type annotation",
+            );
+        }
 
         // Unify the body type with the declared/fresh return type. This
         // propagates inference into the return var and triggers the occurs
@@ -894,6 +910,11 @@ impl Checker {
                 );
             }
 
+            let body_type = if decl.async_fn || uses_await {
+                body_type.awaited_type().deep_resolved()
+            } else {
+                body_type.deep_resolved()
+            };
             // Promise annotations support implicit async payload bodies as well as
             // forwarding an existing promise without erasing its payload contract.
             let effective_declared = match &resolved {

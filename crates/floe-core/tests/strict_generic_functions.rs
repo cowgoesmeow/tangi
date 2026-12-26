@@ -539,3 +539,103 @@ numeric({ count: "two" });
     .unwrap();
     tsc(root.path(), &["--noEmit"], "consumer.ts");
 }
+
+#[test]
+fn annotated_async_returns_constrain_inferred_inputs_and_imports() {
+    let root = tempfile::tempdir().unwrap();
+    let producer = r#"
+export type Reply<T> = Ready(T) | Missing
+export async fn asNumber(value): number { value }
+export async fn asText(value): string { value }
+export async fn fromPromise(value: Promise<number>): number { value }
+export async fn wrapped(value): Reply<number> { Ready(value) }
+export async fn defaultNumber(value = 0): number { value }
+export async fn constant(value): number { 42 }
+export fn localNumber(): Promise<number> { asNumber(1) }
+"#;
+    std::fs::write(root.path().join("producer.fl"), producer).unwrap();
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let output = compiler.compile_file(&root.path().join("producer.fl"), producer.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    let imported = compiler.compile_file(
+        &root.path().join("imported.fl"),
+        r#"
+import { asNumber, asText, fromPromise, wrapped, defaultNumber, constant, Reply } from "./producer"
+export fn number(): Promise<number> { asNumber(1) }
+export fn text(): Promise<string> { asText("hello") }
+export fn promise(value: Promise<number>): Promise<number> { fromPromise(value) }
+export fn reply(): Promise<Reply<number>> { wrapped(1) }
+export fn defaultValue(): Promise<number> { defaultNumber() }
+export fn ignoredInput(): Promise<number> { constant("ignored") }
+"#
+        .into(),
+    );
+    assert!(!imported.has_errors(), "{:?}", imported.diagnostics);
+    std::fs::write(root.path().join("producer.ts"), output.code).unwrap();
+    std::fs::write(root.path().join("imported.ts"), imported.code).unwrap();
+    tsc(root.path(), &["--noEmit"], "imported.ts");
+    let consumer = r#"
+import { asNumber, asText, fromPromise, wrapped, defaultNumber, constant, type Reply } from "./producer";
+const number: Promise<number> = asNumber(1);
+const text: Promise<string> = asText("hello");
+const promised: Promise<number> = fromPromise(Promise.resolve(1));
+const reply: Promise<Reply<number>> = wrapped(1);
+const defaultValue: Promise<number> = defaultNumber();
+const ignoredInput: Promise<number> = constant("ignored");
+// @ts-expect-error the explicit numeric result constrains the inferred input
+asNumber("wrong");
+// @ts-expect-error the string contract constrains the inferred input independently
+asText(1);
+// @ts-expect-error the constructor payload follows the explicit result contract
+wrapped("wrong");
+// @ts-expect-error a defaulted input must still satisfy its numeric contract
+defaultNumber("wrong");
+"#;
+    std::fs::write(root.path().join("consumer.ts"), consumer).unwrap();
+    tsc(root.path(), &["--noEmit"], "consumer.ts");
+    tsc(
+        root.path(),
+        &[
+            "--declaration",
+            "--emitDeclarationOnly",
+            "--outDir",
+            "declarations",
+        ],
+        "producer.ts",
+    );
+    std::fs::write(root.path().join("declarations/consumer.ts"), consumer).unwrap();
+    tsc(
+        &root.path().join("declarations"),
+        &["--noEmit"],
+        "consumer.ts",
+    );
+    for (index, declaration) in [
+        "export fn wrongInput(): Promise<number> { asNumber(\"wrong\") }",
+        "export fn wrongResult(): Promise<string> { asNumber(1) }",
+        "export fn wrongText(): Promise<string> { asText(1) }",
+        "export fn wrongPromise(value: Promise<string>): Promise<number> { fromPromise(value) }",
+        "export fn wrongReply(): Promise<Reply<number>> { wrapped(\"wrong\") }",
+        "export fn wrongDefault(): Promise<number> { defaultNumber(value: \"wrong\") }",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let output = compiler.compile_file(
+            &root.path().join(format!("invalidImported{index}.fl")),
+            format!("import {{ asNumber, asText, fromPromise, wrapped, defaultNumber, Reply }} from \"./producer.fl\"\n{declaration}"),
+        );
+        assert!(
+            output.has_errors(),
+            "invalid imported async contract accepted: {declaration}"
+        );
+    }
+    for (index, source) in [
+        "export async fn wrongDefault(value = \"wrong\"): number { value }",
+        "export async fn wrongPromise(value: Promise<string>): number { value }",
+        "export async fn wrongGeneric<T>(value: T): number { value }",
+        "async fn asNumber(value): number { value }\nexport fn wrongLocal(): Promise<number> { asNumber(\"wrong\") }",
+    ].into_iter().enumerate() {
+        let output = compiler.compile_file(&root.path().join(format!("invalidLocal{index}.fl")), source.into());
+        assert!(output.has_errors(), "invalid local async contract accepted: {source}");
+    }
+}
