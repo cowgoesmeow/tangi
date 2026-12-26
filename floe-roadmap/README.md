@@ -16,11 +16,13 @@ Prioritize readable application code, predictable inference, TypeScript adoption
 | 0.23 | Language ergonomics | Audit real programs; improve async, records, composition, collections and domain modelling across editor tools. |
 | 0.24 | TypeScript ecosystem | Delegate JSX to existing tooling. Check typed boundaries, validation, framework integration, migration and runtime testing. |
 | 0.25 | Semi-production readiness | Compare generated code with handwritten TypeScript, qualify cache safety, upgrade and rollback, and document support limits. |
-| 0.26 | Generic TypeScript interop | Preserve inferred relationships in strict TypeScript and model generic tagged unions accurately when checking foreign calls. |
+| 0.26 | TypeScript interop and editor distribution | Preserve generic types across TypeScript boundaries and ship the VS Code extension with every public release. |
 
 ## 0.26 acceptance
 
 Compile an unannotated identity function and an inferred generic variant wrapper with strict TypeScript callers ([#361](https://github.com/cowgoesmeow/privfloe/issues/361)). Check a generic variant wrapping a TypeScript call without losing its payload type or rejecting valid source ([#367](https://github.com/cowgoesmeow/privfloe/issues/367)). Verify both paths together, including incompatible payloads and qualified enum access.
+
+Starting with 0.26, publish a versioned, platform-independent [VS Code extension](https://github.com/cowgoesmeow/privfloe/issues/371) with the three CLI archives on every public GitHub release. Include the VSIX in `SHA256SUMS`. Verify a clean install and upgrade against the mise-installed CLI, and document the `floe.serverPath` override. No marketplace account or bundled compiler should be required.
 
 ## Performance targets
 
