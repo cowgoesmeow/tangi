@@ -258,10 +258,16 @@ pub(super) fn plan_probe(
     // Emit Floe runtime type aliases so tsrs preserves them through inference
     lines.push("type FloeOption<T> = T | null | undefined;".to_string());
 
+    let bare_variants = unambiguous_variants(
+        program.items.iter().filter_map(|item| match &item.kind {
+            ItemKind::TypeDecl(decl) => Some(decl),
+            _ => None,
+        }).chain(resolved_imports.values().flat_map(|resolved| &resolved.type_decls)),
+    );
     // Emit type declarations from the program so tsrs can resolve them
     for item in &program.items {
         if let ItemKind::TypeDecl(decl) = &item.kind {
-            let ts_type = type_decl_to_ts(decl);
+            let ts_type = type_decl_with_variants_to_ts(decl, &bare_variants);
             if !ts_type.is_empty() {
                 lines.push(ts_type);
             }
@@ -271,7 +277,7 @@ pub(super) fn plan_probe(
     // Also emit type declarations from resolved .fl imports
     for resolved in resolved_imports.values() {
         for decl in &resolved.type_decls {
-            let ts_type = type_decl_to_ts(decl);
+            let ts_type = type_decl_with_variants_to_ts(decl, &bare_variants);
             if !ts_type.is_empty() {
                 lines.push(ts_type);
             }
@@ -1917,8 +1923,29 @@ fn probe_type_name(name: &str) -> std::borrow::Cow<'_, str> {
     encoded.into()
 }
 
+pub(super) fn unambiguous_variants<'a>(
+    declarations: impl Iterator<Item = &'a TypeDecl>,
+) -> HashSet<&'a str> {
+    let mut owners = HashMap::new();
+    for decl in declarations {
+        if let TypeDef::Union(variants) = &decl.def {
+            for variant in variants {
+                *owners.entry(variant.name.as_str()).or_insert(0usize) += 1;
+            }
+        }
+    }
+    owners.into_iter().filter_map(|(name, count)| (count == 1).then_some(name)).collect()
+}
+
 /// Convert a Floe TypeDecl to a TypeScript type declaration string.
 pub(super) fn type_decl_to_ts(decl: &TypeDecl) -> String {
+    type_decl_with_variants_to_ts(decl, &HashSet::new())
+}
+
+pub(super) fn type_decl_with_variants_to_ts(
+    decl: &TypeDecl,
+    bare_variants: &HashSet<&str>,
+) -> String {
     let name = probe_type_name(&decl.name);
     let type_params = if decl.type_params.is_empty() {
         String::new()
@@ -1964,12 +1991,66 @@ pub(super) fn type_decl_to_ts(decl: &TypeDecl) -> String {
             format!("type {name}{type_params} = {};", type_expr_to_ts(ty))
         }
         TypeDef::Union(variants) => {
-            // Emit as const enum so Filter.All works in the probe
+            // Use the same discriminant and payload layout as TypeScript emission.
+            // A value namespace keeps qualified fieldless constructors available
+            // without turning their object representation into a string enum.
             let members: Vec<String> = variants
                 .iter()
-                .map(|v| format!("  {} = \"{}\"", v.name, v.name))
+                .map(|variant| {
+                    let mut fields = vec![format!(
+                        "{}: \"{}\"",
+                        crate::type_layout::TAG_FIELD,
+                        variant.name
+                    )];
+                    for (index, field) in variant.fields.iter().enumerate() {
+                        let field_name = field.name.clone().unwrap_or_else(|| {
+                            crate::type_layout::positional_field_name(index, variant.fields.len())
+                        });
+                        fields.push(format!("{field_name}: {}", type_expr_to_ts(&field.type_ann)));
+                    }
+                    format!("{{ {} }}", fields.join("; "))
+                })
                 .collect();
-            format!("const enum {name} {{\n{}\n}}", members.join(",\n"))
+            let mut declaration =
+                format!("type {name}{type_params} = {};", members.join(" | "));
+            for (variant, member) in variants.iter().zip(&members) {
+                if !bare_variants.contains(variant.name.as_str()) {
+                    continue;
+                }
+                if variant.fields.is_empty() {
+                    declaration.push_str(&format!(
+                        "\ndeclare const {}: {member};",
+                        variant.name
+                    ));
+                    continue;
+                }
+                let parameters: Vec<String> = variant
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .map(|(index, field)| {
+                        format!("arg{index}: {}", type_expr_to_ts(&field.type_ann))
+                    })
+                    .collect();
+                declaration.push_str(&format!(
+                    "\ndeclare function {}{type_params}({}): {member};",
+                    variant.name,
+                    parameters.join(", ")
+                ));
+            }
+            let constants: Vec<String> = variants
+                .iter()
+                .zip(&members)
+                .filter(|(variant, _)| variant.fields.is_empty())
+                .map(|(variant, member)| format!("readonly {}: {member};", variant.name))
+                .collect();
+            if !constants.is_empty() {
+                declaration.push_str(&format!(
+                    "\ndeclare const {name}: {{ {} }};",
+                    constants.join(" ")
+                ));
+            }
+            declaration
         }
         TypeDef::StringLiteralUnion(variants) => {
             let members: Vec<String> = variants.iter().map(|v| format!("\"{v}\"")).collect();
