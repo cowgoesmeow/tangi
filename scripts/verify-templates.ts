@@ -143,7 +143,10 @@ export fn count(): number {
   for (const dir of [sdk, domain]) assert(!existsSync(join(dir, "dist")));
   const nested = join(app, "src");
   run(nested, "floe", "check", ".");
-  run(app, "floe", "build", "src", "--emit", "js", "--out-dir", "dist");
+  run(app, "floe", "add", "imports");
+  const { imports } = JSON.parse(readFileSync(join(app, "package.json"), "utf8"));
+  assert.equal(readFileSync(join(repo, "package.json"), "utf8"), original);
+  run(app, "floe", "build");
   for (const [producer, path, bad, importer] of [
     [domain, "src/index.fl", 'export fn greet(name: string): number { 0 }', "sample0.fl"],
     [sdk, "src/index.ts", 'export function twice(n: number): string { return String(n); }', "sample1.fl"],
@@ -167,9 +170,11 @@ export fn count(): number {
     run(dir, "bun", "x", "tsc", name === "web" ? "-b" : "--noEmit");
   }
   run(app, "floe", "check", "src");
-  run(app, "floe", "build", "src", "--emit", "js", "--out-dir", "dist");
+  run(app, "floe", "build");
+  write(app, "local.mts", 'import { count } from "#floe/abi"; const n: number = count(); console.log(n);');
+  run(app, "bun", "x", "tsc", "--strict", "--module", "NodeNext", "--noEmit", "local.mts");
   run(app, "bun", "x", "tsc", "--strict", "--module", "NodeNext", "--noEmit", "app.ts");
-  write(app, "consume.mjs", 'import { welcome } from "./dist/sample0.js"; import { double } from "./dist/sample1.js"; import { count } from "./dist/abi.js"; console.log(welcome("Ada"), double(21), count());');
+  write(app, "consume.mjs", 'import { welcome } from "#floe/sample0"; import { double } from "#floe/sample1"; import { count } from "#floe/abi"; console.log(welcome("Ada"), double(21), count());');
   for (const runtime of ["node", "bun"]) {
     assert.equal(run(app, runtime, "consume.mjs"), "Hello, Ada! 42 42");
     assert.equal(run(app, runtime, ...(runtime === "node" ? ["--experimental-strip-types"] : []), "app.ts"), "Hello, Ada!");
@@ -179,7 +184,7 @@ export fn count(): number {
     run(dir, "bun", "pm", "pack", "--filename", join(root, name + ".tgz"));
   }
   const packed = join(root, "packed");
-  manifest(packed, { dependencies: { "@local/domain": "file:../domain.tgz", "@example/scale": "file:../scale.tgz" } });
+  manifest(packed, { imports, dependencies: { "@local/domain": "file:../domain.tgz", "@example/scale": "file:../scale.tgz" } });
   cpSync(join(app, "dist"), join(packed, "dist"), { recursive: true });
   cpSync(join(app, "consume.mjs"), join(packed, "consume.mjs"));
   rmSync(repo, { recursive: true });
