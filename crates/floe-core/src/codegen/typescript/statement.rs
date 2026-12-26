@@ -1288,7 +1288,7 @@ impl TypeScriptGenerator<'_> {
                 &subject_str,
                 &subject.ty,
                 &arm.original.pattern,
-                &self.ctx.variant_info,
+                self.ctx,
             );
             let mut body = Vec::new();
             for (binding, access) in bindings {

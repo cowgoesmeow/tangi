@@ -448,6 +448,10 @@ fn format_tuple_expr_in_ok() {
 #[test]
 fn format_match_tuple_pattern() {
     assert_fmt(
+        "const x = match row { { data: (true, n) } -> n, _ -> 0 }",
+        "const x = match row {\n    { data: (true, n) } -> n,\n    _ -> 0,\n}",
+    );
+    assert_fmt(
         r#"const x = match point { (0, 0) -> "origin", (x, y) -> "other" }"#,
         "const x = match point {\n    (0, 0) -> \"origin\",\n    (x, y) -> \"other\",\n}",
     );
