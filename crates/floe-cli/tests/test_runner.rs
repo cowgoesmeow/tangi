@@ -28,6 +28,42 @@ fn text(output: &Output) -> String {
 }
 
 #[test]
+fn import_free_helper_locations_survive_node_source_maps_in_generated_runners() {
+    let root = fixture(&[
+        (
+            "helpers/check.ts",
+            "export function fail(): void {\n  const message: string = 'import-free sentinel';\n  throw new Error(message);\n}\n",
+        ),
+        (
+            "suite.fl",
+            "import { fail } from \"./helpers/check.ts\"\ntest \"helper\" { fail() }",
+        ),
+    ]);
+    let emitted = command(root.path())
+        .args(["--host", "node", "--emit-only"])
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{}", text(&emitted));
+    let directory = root.path().join(".floe/tests/es");
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(directory.join("manifest.json")).unwrap()).unwrap();
+    let runner = directory.join(manifest["suites"][0]["runner"].as_str().unwrap());
+    let output = Command::new("node")
+        .args(["--enable-source-maps", "--test"])
+        .arg(&runner)
+        .current_dir(root.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    let results: serde_json::Value =
+        serde_json::from_slice(&fs::read(runner.parent().unwrap().join("results.json")).unwrap())
+            .unwrap();
+    let error = results["results"][0]["error"].as_str().unwrap();
+    assert!(error.starts_with("Error: helpers/check.ts:3:9:"), "{error}");
+    assert!(error.contains("import-free sentinel"), "{error}");
+}
+
+#[test]
 fn typescript_helper_failures_keep_source_locations_in_native_and_generated_runs() {
     let helper = "import './dep'; import 'column-dep'; /* 𐐀 */ export function check(value: number): void { if (value !== 42) { throw new Error('helper rejected value'); } }\n";
     let column = helper[..helper.find("new Error").unwrap()]

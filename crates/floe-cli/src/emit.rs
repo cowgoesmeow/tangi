@@ -187,6 +187,34 @@ fn reserve_output(outputs: &mut BTreeSet<PathBuf>, rel: &Path) -> Result<()> {
     Ok(())
 }
 
+fn graph_compiler(file: &Path, environment: Option<&Environment>) -> Result<PackageCompiler> {
+    let mut compiler = PackageCompiler::new(super::source_project(file));
+    if let Some(environment) = environment {
+        let target = compiler
+            .config()
+            .map_err(|error| anyhow::anyhow!("{error}"))?
+            .map(|config| config.select(file))
+            .transpose()
+            .map_err(anyhow::Error::msg)?
+            .and_then(|targets| {
+                targets
+                    .iter()
+                    .find(|target| target.name == environment.name)
+                    .or_else(|| {
+                        targets
+                            .iter()
+                            .find(|target| target.runtime == environment.runtime)
+                    })
+                    .or_else(|| targets.iter().find(|target| target.runtime == Runtime::Es))
+                    .map(|target| target.name.clone())
+            });
+        if let Some(target) = target {
+            compiler = compiler.with_emit_target(target);
+        }
+    }
+    Ok(compiler)
+}
+
 fn source_graph(
     cwd: &Path,
     inputs: Vec<CompiledFile>,
@@ -237,32 +265,7 @@ fn source_graph(
                     path.set_extension("tsx");
                 }
                 if !sources.contains_key(&path) {
-                    let mut compiler = PackageCompiler::new(super::source_project(&file));
-                    if let Some(environment) = environment {
-                        let target = compiler
-                            .config()
-                            .map_err(|error| anyhow::anyhow!("{error}"))?
-                            .map(|config| config.select(&file))
-                            .transpose()
-                            .map_err(anyhow::Error::msg)?
-                            .and_then(|targets| {
-                                targets
-                                    .iter()
-                                    .find(|target| target.name == environment.name)
-                                    .or_else(|| {
-                                        targets
-                                            .iter()
-                                            .find(|target| target.runtime == environment.runtime)
-                                    })
-                                    .or_else(|| {
-                                        targets.iter().find(|target| target.runtime == Runtime::Es)
-                                    })
-                                    .map(|target| target.name.clone())
-                            });
-                        if let Some(target) = target {
-                            compiler = compiler.with_emit_target(target);
-                        }
-                    }
+                    let compiler = graph_compiler(&file, environment)?;
                     let compiled = compile_checked(&compiler, &file, read_fl_file(&file)?)?;
                     if compiled.has_jsx {
                         path.set_extension("tsx");
@@ -377,7 +380,7 @@ pub(super) fn test_artifacts(
                 } else if let Some(inner) = graph.rewrite_maps.get(&path) {
                     compose_maps(&js, inner, &map, true)?
                 } else {
-                    map
+                    relocate_helper_sources(&map)?
                 };
                 if graph
                     .originals
@@ -408,6 +411,24 @@ pub(super) fn test_artifacts(
         crate::test_runner::coverage::instrument(&mut outputs, &graph.originals)?;
     }
     Ok((outputs, graph.originals))
+}
+
+// Native TS emission describes sources relative to .floe-emit. Each suite
+// relocates its graph, including helpers whose imports needed no rewriting.
+fn relocate_helper_sources(map: &str) -> Result<String> {
+    let mut map: serde_json::Value = serde_json::from_str(map)?;
+    for source in map["sources"]
+        .as_array_mut()
+        .context("missing helper map sources")?
+    {
+        let name = Path::new(source.as_str().context("invalid helper map source")?)
+            .file_name()
+            .context("missing helper map source filename")?
+            .to_str()
+            .context("invalid helper map source filename")?;
+        *source = serde_json::json!(name);
+    }
+    Ok(serde_json::to_string(&map)?)
 }
 
 fn pin_portable_imports(
