@@ -60,7 +60,7 @@ persistence, external delivery and production rollout were not exercised.
 | Annotations / adapter | 18 Floe lines; six parameter and one return annotations, four generic parameters. Twelve-line TS call boundary plus one import; no new caller type annotations, casts, dependencies or model-shape adapters. |
 | Build | Single-policy emit including mise: 0.11 s; core generation/package build: 1.36 s (bundler reported 118 ms). |
 | Artifact | New package JS 374 B, declaration 330 B. Matched standalone minification: TS oracle 177 B / 155 B gzip; Floe 194 B / 165 B gzip. |
-| Runtime | Five alternating samples of 2,000 in-memory calls after warmup: median TS/Floe 0.267/0.491 ms on Bun 1.5.0 and 0.832/0.852 ms on Node 26.15.1. Includes identity assertions; noisy microbenchmark, not network latency or a performance threshold. |
+| Runtime | Five alternating samples of 2,000 in-memory calls after warmup: median TS/Floe 0.228/0.355 ms on Bun 1.5.0 and 0.303/0.447 ms on Node 26.15.1. Includes identity assertions; noisy microbenchmark, not network latency or a performance threshold. |
 
 Early friction: backend callers resolve built core exports, so generating source
 alone leaves a stale package and fails import resolution; rebuild core before
@@ -69,7 +69,9 @@ ordering and rejection are covered, not exact microtask equivalence. No compiler
 blocker was found, so no private source or synthetic compiler regression was
 copied here. The candidate must rerun the consumer's focused recovery tests,
 typechecks and `tests/consumer/password-recovery.ts` against freshly rebuilt
-artifacts, then restore/rebuild with the pin. This is adopted-consumer evidence
+artifacts. The measurement script builds both standalone sizes from current
+sources in a fresh temporary directory and removes it; no measurement cache
+is required. Restore/rebuild with the pin afterward. This is adopted-consumer evidence
 for 0.25, not candidate qualification, a pin change or production signoff.
 
 ### 0.25 candidate
