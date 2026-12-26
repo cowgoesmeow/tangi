@@ -113,7 +113,7 @@ export fn name(): Result<string, Error> {
 "#,
         ),
     ]);
-    let diagnostics = rejected(dir.path(), "main.fl", &["E005", "E059"]);
+    let diagnostics = rejected(dir.path(), "main.fl", &["E005"]);
     assert!(
         diagnostics.contains("not a `Result` or `Option`"),
         "{diagnostics}"
@@ -493,11 +493,7 @@ fn invalid_native_operations_are_located_and_publish_nothing() {
         ),
     ] {
         let dir = fixture(&[("main.fl", source)]);
-        if code == "E021" {
-            rejected(dir.path(), "main.fl", &[code, "E059"]);
-        } else {
-            rejected(dir.path(), "main.fl", &[code]);
-        }
+        rejected(dir.path(), "main.fl", &[code]);
         let program = floe_core::parser::Parser::parse(source).expect("valid syntax");
         let diagnostics = floe_core::checker::Checker::new().check(&program);
         let start = source.find(anchor).expect("anchor");
@@ -507,5 +503,136 @@ fn invalid_native_operations_are_located_and_publish_nothing() {
                 && d.span.end > start),
             "{source}: {diagnostics:?}"
         );
+    }
+}
+
+#[test]
+fn integrated_semantics_survive_formatting_and_both_runtimes() {
+    integrated_semantics(false);
+}
+
+#[test]
+#[ignore = "requires FLOE_PLAYWRIGHT_PROJECT and installed Chromium"]
+fn integrated_semantics_in_chromium() {
+    integrated_semantics(true);
+}
+
+fn integrated_semantics(browser: bool) {
+    use std::{fs, process::Command};
+
+    let dir = fixture(&[
+        ("counter.ts", RECORDER),
+        ("model.fl", r#"export opaque type Token = Token(number)
+export fn token(value: number): Token { Token(value) }
+export fn read(value: Token): number { match value { Token(n) -> n } }
+export type Chain<T> = End | Link(T, Chain<T>)
+export fn first<T>(value: Chain<T>, fallback: T): T {
+    match value { Link(item, _) -> item, End -> fallback }
+}
+"#),
+        ("main.fl", r#"import trusted { record } from "./counter"
+import { token, read, first, Chain } from "./model"
+type Row = { value: number, label: string }
+fn positive(value: number): Result<number, string> {
+    match value {
+        n when n > 0 -> Ok(record(n)),
+        _ -> Err("stop"),
+    }
+}
+export async fn run(value: number): Result<number, string> {
+    const checked = positive(value)?
+    const original = Row { value: read(token(checked)), label: "original" }
+    const changed = Row { value: original.value + 1, ..original }
+    let total = 0
+    const add = (n: number) => { total = total + n }
+    add(first(Link(changed.value, End), 0))
+    const result = record(total) |> Promise.resolve |> await
+    Ok(result + original.value)
+}
+"#),
+    ]);
+    let root = dir.path();
+    for file in ["model.fl", "main.fl"] {
+        super::success(Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root).args(["fmt", file]).output().unwrap());
+        let once = fs::read_to_string(root.join(file)).unwrap();
+        super::success(Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root).args(["fmt", file]).output().unwrap());
+        assert_eq!(fs::read_to_string(root.join(file)).unwrap(), once);
+        if browser {
+            let grammar = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../editors/tree-sitter-floe");
+            super::success(Command::new("tree-sitter").current_dir(root)
+                .arg("parse").arg("--grammar-path").arg(grammar)
+                .args(["--quiet", file]).output().expect("editor grammar parser"));
+        }
+        compile(root, file);
+    }
+    let driver = r#"import { run } from "./main";
+import { calls } from "./counter";
+async function main() {
+    const failed = await run(0);
+    const passed = await run(3);
+    console.log(JSON.stringify([failed, passed, calls]));
+}
+void main();
+"#;
+    let expected = r#"[{"ok":false,"error":"stop"},{"ok":true,"value":7},[3,4]]"#;
+    assert_eq!(run_checked(root, driver).trim(), expected);
+    let bun = super::success(Command::new("bun").current_dir(root)
+        .arg("dist/driver.js").output().expect("Bun runtime"));
+    assert_eq!(bun.trim(), expected);
+    for file in ["model.ts", "main.ts"] {
+        fs::remove_file(root.join(file)).unwrap();
+    }
+    fs::write(root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    super::success(Command::new(env!("CARGO_BIN_EXE_floe")).current_dir(root)
+        .args(["build", "main.fl", "--emit", "js", "--out-dir", "esm"])
+        .output().unwrap());
+    fs::write(root.join("esm/driver.js"), driver.replace("\"./main\"", "\"./main.js\"")
+        .replace("\"./counter\"", "\"./counter.js\"")).unwrap();
+    for runtime in ["node", "bun"] {
+        let actual = super::success(Command::new(runtime).current_dir(root)
+            .arg("esm/driver.js").output().unwrap());
+        assert_eq!(actual.trim(), expected, "{runtime} emitted ESM");
+    }
+    if browser {
+        let project = std::env::var("FLOE_PLAYWRIGHT_PROJECT").expect("set FLOE_PLAYWRIGHT_PROJECT");
+        fs::write(root.join("browser.cjs"), r#"const { chromium } = require(process.argv[2] + '/node_modules/playwright');
+const http = require('node:http');
+const fs = require('node:fs');
+(async () => {
+  const server = http.createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/javascript');
+    res.end(fs.readFileSync(__dirname + '/esm' + req.url));
+  }).listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const browser = await chromium.launch({headless:true});
+  try {
+    const page = await browser.newPage();
+    const output = page.waitForEvent('console', {timeout: 10000});
+    await page.goto('http://127.0.0.1:' + server.address().port + '/driver.js');
+    await page.evaluate(url => import(url), 'http://127.0.0.1:' + server.address().port + '/driver.js');
+    console.log((await output).text());
+  } finally { await browser.close(); server.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"#).unwrap();
+        let actual = super::success(Command::new("node").current_dir(root)
+            .args(["browser.cjs", &project]).output().unwrap());
+        assert_eq!(actual.trim(), expected, "Chromium emitted ESM");
+    }
+}
+
+#[test]
+fn opaque_construction_stays_private_across_modules() {
+    for (name, import) in [("Token", "Token"), ("Secret", "Token as Secret")] {
+        let source = format!("import {{ {import} }} from \"./model\"\nexport fn forge(): {name} {{ {name}(1) }}\n");
+        let dir = fixture(&[
+            ("model.fl", "export opaque type Token = Token(number)\nexport fn token(n: number): Token { Token(n) }\n"),
+            ("main.fl", &source),
+        ]);
+        compile(dir.path(), "model.fl");
+        let error = rejected(dir.path(), "main.fl", &["E003"]);
+        assert!(error.contains("main.fl:2:"), "{error}");
     }
 }
