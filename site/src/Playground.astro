@@ -1,0 +1,186 @@
+---
+import { demos } from "./demos";
+import { version } from "../package.json";
+---
+
+<div class="lab not-content">
+  <div class="tools">
+    <label>
+      Example{" "}
+      <select id="sample">
+        {demos.map((d) => (
+          <option value={d.file}>{d.label}</option>
+        ))}
+      </select>
+    </label>
+    <button id="reset">Reset</button>
+    <button id="share">Copy link</button>
+    <span id="notice" role="status"></span>
+  </div>
+  <div class="feedback" role="status">
+    <strong id="status">Loading compiler…</strong>
+    <div id="messages"></div>
+  </div>
+  <div class="panes">
+    <section>
+      <header>
+        <strong>Floe</strong>
+        <span>main.fl</span>
+      </header>
+      <div id="source"></div>
+    </section>
+    <section>
+      <header>
+        <strong>TypeScript</strong>
+        <button id="copy" disabled>
+          Copy output
+        </button>
+      </header>
+      <div id="output"></div>
+    </section>
+  </div>
+  <p>
+    Floe {version.split("-")[0]} · Edits compile locally in your browser. The preview checks one
+    file without npm imports and never executes your code.{" "}
+    <a href="/start/">Use the CLI for projects →</a>
+  </p>
+  <noscript>Enable JavaScript to load the editor and compiler.</noscript>
+</div>
+<script>
+  import "./playground";
+</script>
+<style>
+  :global(:root:has(.lab)) {
+    --sl-content-width: 90rem;
+  }
+  .lab {
+    min-width: 0;
+    color: var(--sl-color-text);
+  }
+  .lab :is(div, section, header, label, select, button, span, strong) {
+    margin-top: 0;
+  }
+  .tools,
+  header,
+  label {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    font-size: 0.9rem;
+    font-weight: 650;
+  }
+  .tools {
+    margin-bottom: 1rem;
+  }
+  button,
+  select {
+    font: inherit;
+    background: var(--wash);
+    color: var(--ink);
+    padding: 0.38rem 0.8rem;
+    border: 1px solid var(--line);
+    border-radius: 0.45rem;
+    cursor: pointer;
+  }
+  button:hover,
+  select:hover {
+    border-color: var(--ice);
+  }
+  button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  #share {
+    color: var(--sl-color-bg);
+    background: var(--ice);
+    font-weight: 800;
+  }
+  .panes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+  section {
+    min-width: 0;
+    border-radius: 0.75rem;
+    border: 1px solid var(--line);
+    overflow: hidden;
+  }
+  header {
+    justify-content: space-between;
+    background: var(--wash);
+    padding: 0.5rem 1rem;
+    min-height: 3.5rem;
+    border-bottom: 1px solid var(--line);
+  }
+  header strong,
+  #notice,
+  #status {
+    color: var(--ice);
+  }
+  header span {
+    font: 0.85rem var(--sl-font-mono);
+  }
+  :global([data-theme="dark"]) .lab {
+    color-scheme: dark;
+  }
+  :global([data-theme="light"]) .lab {
+    color-scheme: light;
+  }
+  .lab :global(.cm-editor) {
+    height: clamp(22rem, 53vh, 42rem);
+    font-size: 0.9rem;
+    color: var(--ink);
+  }
+  .lab :global(.cm-scroller) {
+    font-family: var(--sl-font-mono);
+    line-height: 1.65;
+    overflow: auto;
+  }
+  .lab :global(.cm-gutters) {
+    background: var(--wash);
+    color: var(--sl-color-text);
+    border: none;
+  }
+  .lab :global(.cm-activeLineGutter),
+  .lab :global(.cm-activeLine) {
+    background: color-mix(in srgb, var(--ice) 9%, transparent);
+  }
+  .lab :global(.cm-content) {
+    caret-color: var(--ice);
+  }
+  .lab :global(.cm-editor.cm-focused) {
+    outline: 2px solid var(--ice);
+    outline-offset: -2px;
+  }
+  .lab .feedback {
+    margin-bottom: 1rem;
+    background: var(--wash);
+    border-radius: 0.65rem;
+    padding: 0.8rem 1rem;
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+  }
+  #messages {
+    color: var(--ink);
+    white-space: pre-wrap;
+    font-family: var(--sl-font-mono);
+    max-height: 12rem;
+    overflow: auto;
+  }
+  .lab p {
+    font-size: 0.9rem;
+  }
+  @media (max-width: 50rem) {
+    .panes {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .lab :global(.cm-editor) {
+      height: 18rem;
+    }
+    .tools {
+      gap: 0.5rem;
+    }
+  }
+</style>

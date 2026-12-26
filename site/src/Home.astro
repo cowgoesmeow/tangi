@@ -1,0 +1,170 @@
+---
+import { Code } from "@astrojs/starlight/components";
+import { demos } from "./demos";
+import { version } from "../package.json";
+import Glacier from "./Glacier.astro";
+const releases = "https://github.com/cowgoesmeow/floe-releases/releases";
+---
+
+<div class="landing">
+  <div class="shelf">
+    <section class="intro wrap">
+      <div>
+        <a class="release" href={`${releases}/tag/v${version}`}>
+          <span>v{version.split("-")[0]}</span> Release notes ↗︎
+        </a>
+        <h1 id="_top">
+          Model your data.
+          <br />
+          <em>Match every case.</em>
+        </h1>
+        <p>
+          Floe is a functional language that compiles to TypeScript. Make invalid states harder to
+          represent and catch missing cases before your code runs.
+        </p>
+        <div class="actions">
+          <a class="primary" href="/start/">
+            Get started <span>→</span>
+          </a>
+          <a href="#examples">Compare with TypeScript</a>
+        </div>
+      </div>
+      <Glacier />
+    </section>
+  </div>
+  <section class="wrap compare" id="examples" aria-labelledby="compare-title">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">Floe &amp; TypeScript</p>
+        <h2 id="compare-title">One problem, two approaches.</h2>
+      </div>
+    </div>
+    <fieldset>
+      <legend class="sr-only">Choose an example to compare</legend>
+      {demos.map((demo, i) => (
+        <div class="choice">
+          <label>
+            <input type="radio" name="sample" checked={i === 0} />
+            {demo.label}
+          </label>
+          <div class="sample">
+            <div class="pair">
+              <div>
+                <h3>
+                  <img src="/mark.svg" width="19" height="19" alt="" />
+                  Floe
+                </h3>
+                <Code code={demo.source} lang="floe" title={`${demo.file}.fl`} />
+              </div>
+              <div>
+                <h3>
+                  <span class="ts-logo" aria-hidden="true">
+                    TS
+                  </span>
+                  TypeScript
+                </h3>
+                <Code code={demo.typescript} lang="ts" title={`${demo.file}.ts`} />
+              </div>
+            </div>
+            <div class="result">
+              <span>Both return</span>{" "}
+              <code>
+                {demo.call} → {JSON.stringify(demo.result)}
+              </code>
+            </div>
+            <p>
+              {demo.note} <a href={demo.link}>Explore the syntax →</a>
+              {" · "}
+              <a href={`/playground/?example=${demo.file}`}>Try in playground →</a>
+            </p>
+          </div>
+        </div>
+      ))}
+    </fieldset>
+  </section>
+  <section class="reason">
+    <div class="wrap">
+      <div>
+        <p class="eyebrow">Why Floe?</p>
+        <h2>
+          Keep your stack.
+          <br />
+          Move one rule.
+        </h2>
+        <p>
+          We built Floe for the part of an app where a new state can quietly break an old
+          assumption. Put that decision in a checked module. Keep your React components, npm
+          packages and test runner.
+        </p>
+        <a href="/why/">How Floe fits into TypeScript →</a>
+      </div>
+      <ol>
+        <li>
+          <strong>Model the possibilities</strong>Give each state its own data. A failed request
+          carries a reason, a successful one carries a value.
+        </li>
+        <li>
+          <strong>Check the decisions</strong>Match those states in one expression. Floe checks
+          which cases are missing as the model changes.
+        </li>
+        <li>
+          <strong>Call from TypeScript</strong>Build to readable TypeScript or JavaScript with
+          declarations. Import the function like any other module. No Floe runtime to install.
+        </li>
+      </ol>
+    </div>
+  </section>
+  <section class="wrap projects" id="tutorials">
+    <p class="eyebrow">Hands-on tutorials</p>
+    <h2>Build it both ways.</h2>
+    <div class="cards">
+      <a href="/tutorials/readings/">
+        <svg viewBox="0 0 120 80" aria-hidden="true">
+          <path d="M4 62H116M4 40H116M4 18H116" stroke="currentColor" opacity=".2" />
+          <path
+            d="M4 61 24 31 44 48 65 15 89 53 116 24"
+            stroke="currentColor"
+            stroke-width="4"
+            stroke-linejoin="round"
+            fill="none"
+          />
+          <circle cx="65" cy="15" r="7" fill="#ff9260" />
+        </svg>
+        <small>01 / Data processing</small>
+        <h3>Validate sensor readings →</h3>
+        <p>Turn raw readings into a useful report. Handle bad input explicitly with Result.</p>
+      </a>
+      <a href="/tutorials/checkout/">
+        <svg viewBox="0 0 120 80" aria-hidden="true">
+          <path
+            d="M18 40H52V17H98M52 40V63H98"
+            stroke="currentColor"
+            stroke-width="3"
+            fill="none"
+          />
+          <g fill="currentColor">
+            <rect x="5" y="27" width="26" height="26" rx="6" />
+            <circle cx="98" cy="17" r="12" />
+          </g>
+          <circle cx="98" cy="63" r="12" fill="#ff9260" />
+        </svg>
+        <small>02 / Application logic</small>
+        <h3>Model a checkout →</h3>
+        <p>Give a TypeScript UI a state machine that knows which actions are allowed.</p>
+      </a>
+    </div>
+  </section>
+  <footer class="wrap">
+    <p>
+      Experimental, independent fork of{" "}
+      <a href="https://github.com/floeorg/floe">Floe by floeorg</a> (MIT). Private source, public
+      binaries. Not affiliated with the original project.
+    </p>
+    <div>
+      <a href={releases}>Downloads ↗︎</a>
+      <a href="/reference/cli/">CLI</a>
+      <a href="/llms.txt">LLMs</a>
+      <a href="/llms-full.txt">Full text</a>
+    </div>
+  </footer>
+</div>

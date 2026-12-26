@@ -8,9 +8,9 @@ import { asset, editorVersion, packVsix, verifyVsix, verifyCurrentVsix } from ".
 import { verifyReleaseAssets } from "./verify-release-assets";
 
 test("release version mapping preserves rebuild order and rejects collisions", () => {
-  expect(editorVersion("0.26.0-privfloe.1")).toBe("0.26.1");
-  expect(editorVersion("0.26.0-privfloe.2")).toBe("0.26.2");
-  expect(editorVersion("0.26.1-privfloe.1")).toBe("0.26.1001");
+  expect(editorVersion("0.26.0-privfloe.1")).toBe("0.26.3");
+  expect(editorVersion("0.26.0-privfloe.2")).toBe("0.26.101");
+  expect(editorVersion("0.26.1-privfloe.1")).toBe("0.26.100001");
   for (const bad of ["0.26.0", "0.26.0-privfloe.0", "0.26.0-privfloe.1000", "0.26.1000-privfloe.1"]) expect(() => editorVersion(bad)).toThrow();
 });
 

@@ -1,0 +1,53 @@
+---
+title: Language tour
+---
+
+Floe compiles `.fl` modules to TypeScript. These pairs implement the same behavior; the TypeScript is an alternative implementation, not code you must write alongside Floe. Nothing here needs a runtime library.
+
+## Functions and bindings
+
+Named functions use `fn name(params): Return { body }`; return annotations are optional. A binding stays private to its module until marked `export`. The last expression in a block supplies its value. Use `const` for immutable values and `let` only for mutable locals inside a function. Closures use `=>`; match arms and function types keep `->`.
+
+For example, `typealias Transform = (number) -> number` describes a function type, while `(value) => value + 1` creates a closure. See [the upgrade guide](/start/#upgrade-from-021-and-earlier) when moving older source.
+
+```floe title="state.fl"
+const freezeAt = 0
+
+export fn state(celsius: number): string {
+    if celsius < freezeAt { "ice" } else { "water" }
+}
+```
+
+```ts title="state.ts"
+const freezeAt = 0;
+
+export function state(celsius: number): string {
+  return celsius < freezeAt ? "ice" : "water";
+}
+```
+
+Both return `"ice"` for `state(-5)` and `"water"` for `state(0)`. Floe's `if` is an expression: both branches produce a value, and a value-producing `if` needs an `else`. TypeScript uses a ternary here; ordinary `if` statements work too, with explicit returns.
+
+Floe requires a boolean condition. TypeScript also permits truthiness checks on numbers and strings. In Floe, write the comparison you mean rather than relying on `0` or `""` being falsy. See [condition diagnostics](/reference/cli/#condition-diagnostics).
+
+## Pipeline order
+
+Read `|>` from left to right: pass the readings to `Array.count` and count each positive value.
+
+```floe title="warm-hours.fl"
+export fn warmHours(readings: Array<number>): number {
+    readings |> Array.count((reading) => reading > 0)
+}
+```
+
+```ts title="warm-hours.ts"
+export function warmHours(readings: Array<number>): number {
+  return readings.filter((reading) => reading > 0).length;
+}
+```
+
+Both return `2` for `[0, 4, 8]`. The TypeScript example creates a filtered array. `Array.count` counts matches directly, as a loop or `reduce` would in TypeScript. Floe's pipe also works with ordinary functions, inserting its input as the first argument by default. Use `_` to select another argument position, or [project fields from the pipe input](/language/data/#pipe-a-record).
+
+## Where next?
+
+Continue with [records and variants](/language/data/) and [absence and failure](/language/errors/). Then build something complete: [checkout rules](/tutorials/checkout/) or a [readings report](/tutorials/readings/).

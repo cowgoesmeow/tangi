@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { demos } from "../src/demos";
+const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+const exampleVersion = process.env.FLOE_EXAMPLES_VERSION ?? version;
+assert.equal(
+  execFileSync("floe", ["--version"], { encoding: "utf8" }).trim(),
+  `floe ${exampleVersion}`,
+);
+if (exampleVersion !== version)
+  console.warn(`Compatibility run with ${exampleVersion}; release ${version} remains unverified`);
+const start = readFileSync("src/content/docs/start.md", "utf8");
+assert.ok(start.includes(`releases/tag/v${version}`), "Download link must match the site release");
+assert.ok(start.includes(`mise use github:cowgoesmeow/floe-releases@${version}`));
+assert.ok(start.includes(`Expect \`floe ${version}\``));
+const suite = mkdtempSync(join(tmpdir(), "floe-comparisons-"));
+const modules: string[] = [];
+const typeRoots = [join(process.cwd(), "node_modules/@types")];
+function build(cwd: string, file: string, source: string) {
+  const run = (cmd: string, ...args: string[]) =>
+    execFileSync(cmd, args, { cwd, encoding: "utf8" });
+  writeFileSync(join(cwd, file), source);
+  for (const command of ["fmt", "check", "build"]) run("floe", command, file);
+  return run;
+}
+function compare(
+  source: string,
+  file: string,
+  typescript: string,
+  main?: string,
+  expected?: string,
+  inputs: string[][] = [[]],
+  adapters: Array<[string, string]> = [],
+  dependencies: string[] = [],
+) {
+  const cwd = join(suite, String(modules.length));
+  mkdirSync(cwd);
+  const generated = "#floe/" + file;
+  const run = (cmd: string, ...args: string[]) =>
+    execFileSync(cmd, args, { cwd, encoding: "utf8" });
+  if (main) {
+    run("floe", "init");
+    run("bun", "install", "--ignore-scripts");
+    if (dependencies.length) run("bun", "add", "--exact", "--ignore-scripts", ...dependencies);
+    typeRoots.push(join(cwd, "node_modules/@types"));
+    writeFileSync(join(cwd, "src", file + ".fl"), source);
+    for (const [name, code] of adapters) writeFileSync(join(cwd, "src", name), code);
+    run("bun", "run", "build");
+    modules.push(join(cwd, "dist", file + ".d.ts"));
+  } else {
+    build(cwd, file + ".fl", source);
+    modules.push(join(cwd, ".floe", file + ".ts"));
+  }
+  writeFileSync(join(cwd, file + ".ts"), typescript);
+  modules.push(join(cwd, file + ".ts"));
+  if (!main) return;
+  assert.ok(main.includes(generated), file);
+  for (const code of [main, main.replace(generated, "./" + file + ".ts")]) {
+    const consumer = code === main ? "main-floe.ts" : "main-typescript.ts";
+    writeFileSync(join(cwd, consumer), code);
+    modules.push(join(cwd, consumer));
+    writeFileSync(join(cwd, "main.ts"), code);
+    const output = inputs.map((args) => run("bun", "main.ts", ...args).trim()).join("\n");
+    assert.equal(output, expected, file);
+  }
+}
+assert.ok(demos.length);
+let count = 0;
+try {
+  for (const demo of demos) {
+    const main = `import { ${demo.name} } from "#floe/${demo.file}"; console.log(${demo.call})`;
+    compare(demo.source, demo.file, demo.typescript, main, String(demo.result));
+  }
+  for (const page of globSync("src/content/docs/**/*.md")) {
+    const text = readFileSync(page, "utf8");
+    const pairs = [
+      ...text.matchAll(
+        /^```floe title="([\w-]+)\.fl"\n([\s\S]*?)^```\s+```ts title="\1\.ts"\n([\s\S]*?)^```/gm,
+      ),
+    ];
+    assert.equal(pairs.length, text.match(/^```floe\b/gm)?.length ?? 0, page);
+    for (const [, file, source, ts] of pairs) {
+      const main = text.match(/^```ts title="main.ts"\n([\s\S]*?)^```/m)?.[1];
+      const expected = page.endsWith("/start.md")
+        ? "2"
+        : text.match(/^```text\n([\s\S]*?)^```/m)?.[1].trim();
+      const inputs = [...text.matchAll(/^bun main\.ts(.*)$/gm)].map(([, args]) =>
+        args.trim() ? args.trim().split(/\s+/) : [],
+      );
+      if (page.includes("/tutorials/") || page.endsWith("/start.md"))
+        assert.ok(main && expected, page);
+      const adapters = [...text.matchAll(/^```ts title="(boundary\.ts)"\n([\s\S]*?)^```/gm)].map(
+        ([, name, code]): [string, string] => [name, code],
+      );
+      const dependencies = [...text.matchAll(/^bun add --exact ([\w@./-]+)$/gm)].map(
+        ([, name]) => name,
+      );
+      compare(
+        source,
+        file,
+        ts,
+        main,
+        expected,
+        inputs.length ? inputs : [[]],
+        adapters,
+        dependencies,
+      );
+      count++;
+    }
+  }
+  assert.ok(count, "No Floe fences discovered");
+  execFileSync(
+    "bun",
+    [
+      "node_modules/typescript/bin/tsc",
+      "--ignoreConfig",
+      "--noEmit",
+      "--strict",
+      "--target",
+      "esnext",
+      "--module",
+      "esnext",
+      "--moduleDetection",
+      "force",
+      "--skipLibCheck",
+      "--moduleResolution",
+      "bundler",
+      "--typeRoots",
+      typeRoots.join(","),
+      "--types",
+      "node,bun",
+      "--allowImportingTsExtensions",
+      ...modules,
+    ],
+    { stdio: "inherit" },
+  );
+} finally {
+  rmSync(suite, { recursive: true, force: true });
+}
+const diagnostics = mkdtempSync(join(tmpdir(), ".conditions-"));
+try {
+  const file = join(diagnostics, "condition.fl");
+  const quoted = 'export fn selected(): number { if "true" { 1 } else { 2 } }\n';
+  writeFileSync(file, quoted);
+  const preview = execFileSync("floe", ["check", file, "--fix", "--dry-run"], {
+    encoding: "utf8",
+  });
+  assert.ok(preview.includes("Use boolean `true`"));
+  assert.equal(readFileSync(file, "utf8"), quoted, "Preview must not change source");
+  execFileSync("floe", ["check", file, "--fix"]);
+  const corrected = readFileSync(file, "utf8");
+  assert.ok(corrected.includes("if true"));
+  const run = build(diagnostics, "ice.fl", corrected);
+  writeFileSync(
+    join(diagnostics, "main.ts"),
+    'import { selected } from "./.floe/ice.ts"; console.log(selected());',
+  );
+  assert.equal(run("bun", "main.ts").trim(), "1");
+
+  const numeric = "export fn selected(value: number): number { if value { 1 } else { 2 } }\n";
+  writeFileSync(file, numeric);
+  const rejected = spawnSync("floe", ["check", file, "--fix", "--dry-run"], {
+    encoding: "utf8",
+  });
+  assert.equal(rejected.status, 1);
+  assert.ok(`${rejected.stdout}${rejected.stderr}`.includes("compare the number explicitly"));
+  assert.equal(readFileSync(file, "utf8"), numeric, "Numeric conditions require a decision");
+} finally {
+  rmSync(diagnostics, { recursive: true, force: true });
+}
+console.log(
+  `${count} guide examples, ${demos.length} homepage examples and condition fixes passed`,
+);

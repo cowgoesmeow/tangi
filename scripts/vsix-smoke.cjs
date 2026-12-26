@@ -12,7 +12,7 @@ async function until(get, label) {
   throw new Error(`Timed out: ${label}`);
 }
 exports.run = async function () {
-  const extension = vscode.extensions.getExtension('cowgoesmeow.privfloe');
+  const extension = vscode.extensions.getExtension('cowgoesmoo.floe');
   assert(extension, 'Packaged extension installed');
   assert.equal(extension.packageJSON.version, process.env.FLOE_SMOKE_VERSION);
   assert(!extension.extensionPath.includes('driver'), 'Must test installed artifact');
