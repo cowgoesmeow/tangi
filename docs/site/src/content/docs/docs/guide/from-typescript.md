@@ -73,3 +73,12 @@ for a complete function-value reassignment example.
 ## Incremental Adoption
 
 Floe compiles to `.ts/.tsx`, so you can adopt it file by file. Write new files as `.fl`, compile them alongside your existing `.ts` files, and your build tool (Vite, Next.js) treats the output as normal TypeScript.
+
+## Tested 0.26 recipes
+
+The [migration cookbook](/docs/guide/migration-cookbook/) pairs complete TypeScript
+and Floe implementations, including an async filesystem boundary and consumer
+tests for success and rejection. The [backend tutorial](/docs/guide/backend-tutorial/)
+builds an exhaustive request handler, connects it to Bun HTTP, and describes the
+deployment artifact and rollback boundary. Keep unsupported framework code in
+TypeScript rather than weakening a migration's types or changing execution order.
