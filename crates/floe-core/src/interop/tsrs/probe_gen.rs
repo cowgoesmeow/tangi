@@ -1988,12 +1988,16 @@ pub(super) fn type_expr_to_ts(ty: &TypeExpr) -> String {
                 "()" => "void",
                 "undefined" => "undefined",
                 "never" => "never",
-                "Option" if type_args.len() == 1 => {
-                    let inner = type_expr_to_ts(&type_args[0]);
+                "Option" => {
+                    let inner = type_args
+                        .first()
+                        .map_or_else(|| "unknown".into(), type_expr_to_ts);
                     return format!("FloeOption<{inner}>");
                 }
-                "Settable" if type_args.len() == 1 => {
-                    let inner = type_expr_to_ts(&type_args[0]);
+                "Settable" => {
+                    let inner = type_args
+                        .first()
+                        .map_or_else(|| "unknown".into(), type_expr_to_ts);
                     return format!("({inner} | null | undefined)");
                 }
                 "OneOf" | "Intersect" => {
@@ -2001,10 +2005,15 @@ pub(super) fn type_expr_to_ts(ty: &TypeExpr) -> String {
                     let parts: Vec<_> = type_args.iter().map(type_expr_to_ts).collect();
                     return format!("({})", parts.join(separator));
                 }
-                "Result" if type_args.len() == 2 => {
-                    // Result<T, E> → discriminated union matching Floe's codegen
-                    let ok = type_expr_to_ts(&type_args[0]);
-                    let err = type_expr_to_ts(&type_args[1]);
+                "Result" => {
+                    // Result<T, E> → discriminated union matching Floe's codegen.
+                    // Missing arguments use the same unknown defaults.
+                    let ok = type_args
+                        .first()
+                        .map_or_else(|| "unknown".into(), type_expr_to_ts);
+                    let err = type_args
+                        .get(1)
+                        .map_or_else(|| "unknown".into(), type_expr_to_ts);
                     return format!("{{ ok: true, value: {ok} }} | {{ ok: false, error: {err} }}");
                 }
                 other => other,

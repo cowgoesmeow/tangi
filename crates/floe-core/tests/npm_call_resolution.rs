@@ -28,6 +28,57 @@ fn check(root: &std::path::Path, source: &str) -> floe_core::analyse::AnalysedMo
 }
 
 #[test]
+fn bare_builtin_annotations_keep_unknown_defaults_in_native_probes() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("sdk.d.ts"),
+        r#"export function lookup(): string | undefined;
+export function update(): string | null | undefined;
+export function result(): { ok: true; value: number } | { ok: false; error: string };"#,
+    )
+    .unwrap();
+    let source = r#"import trusted { lookup, result } from "./sdk"
+export fn optional(): Option {
+    const value: Option = lookup()
+    value
+}
+export fn guarded(): Result {
+    const value: Result = result()
+    value
+}
+"#;
+    // Unknown defaults describe these bindings but must not weaken the
+    // initializer evidence or turn into unresolved TypeScript identifiers.
+    let analysed = check(dir.path(), source);
+    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    let settable = r#"import trusted { update } from "./sdk"
+export fn settable(): Settable {
+    const value: Settable = update()
+    value
+}
+"#;
+    let projected = resolve(dir.path(), settable);
+    assert!(projected.diagnostics.is_empty(), "{:?}", projected.diagnostics);
+    let bad = source.replace(
+        "const value: Result",
+        "const value: Result<string, string>",
+    );
+    let analysed = check(dir.path(), &bad);
+    assert!(
+        analysed.diagnostics.iter().any(|diagnostic| {
+            diagnostic.message.contains("number") && diagnostic.message.contains("string")
+        }),
+        "{:?}",
+        analysed.diagnostics
+    );
+}
+
+#[test]
 fn annotated_foreign_bindings_preserve_wrapping_records_and_inline_unions() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
