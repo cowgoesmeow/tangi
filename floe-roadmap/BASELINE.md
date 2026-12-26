@@ -25,6 +25,26 @@ From 0.16 the Linux gate uses `taskset` on the first two permitted CPUs (one if 
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+## 0.24 qualification
+
+Linux x64, published 0.23 versus the optimized archive from `1145f65ca8ef`. Medians (min–max) for five standalone rounds, twelve alternating editor pairs and six dependency-change pairs.
+
+| Workload | 0.23 | 0.24 | Stretch target |
+|---|---:|---:|---:|
+| First 1,000-file build | 259.96 ms (255.67–281.72) | 263.51 ms (257.01–269.36) | < 250 ms |
+| Repeat 1,000-file build | 33.72 ms (33.61–36.04) | 31.66 ms (28.20–33.99) | < 32 ms |
+| Warm 50-file CLI check | 5.01 ms (5.00–5.20) | 4.78 ms (4.56–5.52) | < 4 ms |
+| Editor burst peak RSS | 68.46 MiB (55.43–83.03) | 75.98 MiB (58.89–95.86) | < 50 MiB |
+| Dependency churn peak RSS | 90.53 MiB (87.70–109.40) | 94.08 MiB (81.12–110.99) | < 90 MiB |
+| First 50-file build | 38.15 ms (37.23–41.42) | 39.08 ms (37.99–42.60) | — |
+| Repeat 50-file build | 5.89 ms (5.70–7.00) | 5.72 ms (5.64–6.74) | — |
+
+Only repeat build met its stretch goal. Both editor memory medians rose despite overlapping ranges. The dependency run was restarted after updating the benchmark to recognize the native TypeScript diagnostic for the same string-to-number error.
+
+All nine mandatory budgets passed on CPUs 0 and 1 at six pairs. Cold build rose from 16.74 to 17.21 ms, the 25-file check from 17.22 to 17.60 ms, local edit from 0.125 to 0.133 ms and hover from 0.040 to 0.042 ms. The 50-suite run went from 149.38 to 150.50 ms and its peak from 30,300 to 30,302 KiB. Runtime fell from 0.688 to 0.635 ms, foreign edit from 0.363 to 0.356 ms and server peak from 48,690 to 48,334 KiB.
+
+Seven alternating TypeScript-backed runs on 0.24 took 21.90 ms standalone versus 4.41 ms through the service for checks, and 44.00 versus 25.44 ms for builds. The filterMap fixture stayed at 2,211 emitted and 581 bundled bytes. For batches of 8 and 1,024 the inline medians were 3.146 → 2.984 and 1.278 → 1.294 ms; factory medians were 1.803 → 1.787 and 1.167 → 1.155 ms.
+
 ## 0.23 qualification
 
 Linux x64, published 0.22 versus the stripped 0.23 archive from `2357cf8cbea4`. Medians (min–max) for five standalone rounds, twelve alternating editor pairs and six dependency-change pairs. The repeat-build and dependency targets below use the tighter 0.23 goals.
