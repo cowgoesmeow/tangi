@@ -3196,19 +3196,13 @@ impl Checker {
         owner: &str,
         name: &str,
         params: &[String],
-        span: Span,
-    ) -> Option<(Type, Vec<Option<String>>)> {
+    ) -> Option<(Vec<Type>, Vec<Option<String>>)> {
         let info = self.env.lookup_type(owner)?.clone();
         let TypeDef::Union(variants) = info.def else {
             return None;
         };
-        let labels = variants
-            .iter()
-            .find(|variant| variant.name == name)?
-            .fields
-            .iter()
-            .map(|field| field.name.clone())
-            .collect();
+        let variant = variants.iter().find(|variant| variant.name == name)?;
+        let labels = variant.fields.iter().map(|field| field.name.clone()).collect();
         let previous = std::mem::replace(
             &mut self.active_type_params,
             params
@@ -3216,26 +3210,10 @@ impl Checker {
                 .map(|name| (name.clone(), Type::Named(name.clone())))
                 .collect(),
         );
-        let union = self.resolve_type(&TypeExpr {
-            kind: TypeExprKind::Named {
-                name: owner.to_string(),
-                type_args: params
-                    .iter()
-                    .map(|name| TypeExpr {
-                        kind: TypeExprKind::Named {
-                            name: name.clone(),
-                            type_args: Vec::new(),
-                            bounds: Vec::new(),
-                        },
-                        span,
-                    })
-                    .collect(),
-                bounds: Vec::new(),
-            },
-            span,
-        });
+        let fields = variant.fields.iter()
+            .map(|field| self.resolve_type(&field.type_ann)).collect();
         self.active_type_params = previous;
-        Some((union, labels))
+        Some((fields, labels))
     }
 
     fn check_variant_payload(&mut self, expression: &Expr, expected: Option<Type>) -> Type {
@@ -3265,15 +3243,14 @@ impl Checker {
         let Type::Union { name: owner, .. } = union else {
             unreachable!("variant belongs to a union");
         };
-        let Some((union, labels)) = self.generic_variant_signature(owner, name, params, span)
-        else {
+        if !self.local_type_names.contains(owner)
+            && self.env.lookup_type(owner).is_some_and(|info| info.opaque)
+        {
+            self.emit_error(format!("cannot construct opaque type `{owner}` outside its defining module"),
+                span, ErrorCode::OpaqueConstruction, "opaque representation is private");
             return Type::Error;
-        };
-        let union = &union;
-        let Type::Union { variants, .. } = union else {
-            unreachable!()
-        };
-        let Some((_, fields)) = variants.iter().find(|(variant, _)| variant == name) else {
+        }
+        let Some((fields, labels)) = self.generic_variant_signature(owner, name, params) else {
             return Type::Error;
         };
         let substitutions: HashMap<_, _> = params
@@ -3286,8 +3263,11 @@ impl Checker {
             .collect();
         let context = self.ctx.expected_type.clone();
         if let Some(context) = context {
-            let context = self.resolve_type_to_concrete(&context);
-            Self::visit_generic_evidence(union, &context, params, &mut |name, evidence| {
+            let result = Type::Applied {
+                name: owner.clone(),
+                args: params.iter().map(|name| Type::Named(name.clone())).collect(),
+            };
+            Self::visit_generic_evidence(&result, &context, params, &mut |name, evidence| {
                 let _ = unify::unify(&substitutions[name], evidence);
             });
         }
@@ -3349,7 +3329,10 @@ impl Checker {
                 self.emit_error(message, expression.span, ErrorCode::TypeMismatch, label);
             }
         }
-        Self::substitute_generics(union, &substitutions)
+        Type::Applied {
+            name: owner.clone(),
+            args: params.iter().map(|name| substitutions[name].clone()).collect(),
+        }
     }
 
     pub(super) fn record_constructor(&mut self, expr: &Expr, ty: &Type) {
@@ -4001,6 +3984,9 @@ impl Checker {
         seen: &mut std::collections::HashSet<String>,
     ) {
         match ty {
+            Type::Applied { args, .. } => {
+                for arg in args.iter() { Self::collect_generic_params_from_type(arg, names, seen); }
+            }
             Type::Named(n) if is_generic_param(n) => {
                 if seen.insert(n.clone()) {
                     names.push(n.clone());
@@ -4098,6 +4084,13 @@ impl Checker {
         match (param, arg) {
             (_, Type::Unknown | Type::Error) => {}
             (Type::Named(name), _) if generics.contains(name) => visit(name, arg),
+            (Type::Applied { name: p, args: ps }, Type::Applied { name: a, args: actual })
+                if p == a && ps.len() == actual.len() =>
+            {
+                for (p, a) in ps.iter().zip(actual.iter()) {
+                    Self::visit_generic_evidence(p, a, generics, visit);
+                }
+            }
             (Type::Array(p), Type::Array(a))
             | (Type::Promise(p), Type::Promise(a))
             | (Type::Settable(p), Type::Settable(a))
@@ -4182,6 +4175,10 @@ impl Checker {
     fn substitute_generics(ty: &Type, subs: &HashMap<String, Type>) -> Type {
         match ty {
             Type::Named(n) if subs.contains_key(n) => subs[n].clone(),
+            Type::Applied { name, args } => Type::Applied {
+                name: name.clone(),
+                args: args.iter().map(|arg| Self::substitute_generics(arg, subs)).collect(),
+            },
             Type::Array(inner) => Type::Array(Arc::new(Self::substitute_generics(inner, subs))),
             Type::Map { key, value } => Type::Map {
                 key: Arc::new(Self::substitute_generics(key, subs)),
@@ -5018,6 +5015,10 @@ pub fn simple_resolve_type_expr<T>(type_expr: &crate::parser::ast::TypeExpr<T>) 
                 type_layout::TYPE_BOOLEAN => Type::Bool,
                 type_layout::TYPE_UNIT => Type::Unit,
                 type_layout::TYPE_UNDEFINED => Type::Undefined,
+                _ if !type_args.is_empty() => Type::Applied {
+                    name: name.to_string(),
+                    args: type_args.iter().map(simple_resolve_type_expr).collect(),
+                },
                 _ => Type::Named(name.to_string()),
             }
         }

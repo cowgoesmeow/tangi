@@ -345,7 +345,7 @@ impl<'a> TypeScriptGenerator<'a> {
         let widen_union = decl.type_ann.is_some()
             && matches!(
                 decl.value.ty.as_ref(),
-                Type::Union { .. } | Type::TsUnion(_)
+                Type::Union { .. } | Type::Applied { .. } | Type::TsUnion(_)
             );
         if let Some(type_ann) = &decl.type_ann
             && !widen_union

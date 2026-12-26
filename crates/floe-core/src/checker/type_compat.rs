@@ -551,6 +551,12 @@ impl Checker {
                     _ => true,
                 }
             }
+            Type::Applied { name, args } => {
+                matches!(actual, Type::Applied { name: other, args: actual }
+                    if name == other && args.len() == actual.len()
+                    && args.iter().zip(actual.iter()).all(|(expected, actual)|
+                        self.types_compatible_inner(expected, actual, false)))
+            }
             Type::Union {
                 name: exp_name,
                 variants: expected_variants,

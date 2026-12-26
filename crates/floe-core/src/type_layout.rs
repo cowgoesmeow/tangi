@@ -185,7 +185,7 @@ pub fn variant_layout_for(subject_ty: &crate::checker::Type, name: &str) -> Vari
         Type::Union {
             name: union_name, ..
         } => Some(union_name),
-        Type::Named(n) => Some(n),
+        Type::Named(n) | Type::Applied { name: n, .. } => Some(n),
         _ => None,
     };
     match union_name.as_deref() {

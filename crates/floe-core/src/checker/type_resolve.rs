@@ -51,7 +51,7 @@ pub(super) fn charge_substituted_type_structure(
             return_type,
             ..
         } => params.iter().all(&mut child) && child(return_type),
-        Type::Foreign { args, .. } => args.iter().all(child),
+        Type::Applied { args, .. } | Type::Foreign { args, .. } => args.iter().all(child),
         Type::Var(var) => match type_var::snapshot(var) {
             type_var::TypeVar::Link { type_ } => child(&type_),
             type_var::TypeVar::Unbound { .. } | type_var::TypeVar::Generic { .. } => true,
@@ -500,6 +500,16 @@ impl Checker {
                 return self.type_expansion_error(span);
             }
             return g.clone();
+        }
+        if let Some(info) = self.env.lookup_type(name)
+            && !info.type_params.is_empty()
+            && matches!(info.def, super::TypeDef::Union(_))
+        {
+            self.check_type_arg_arity(name, info.type_params.len(), type_args.len(), span);
+            return Type::Applied {
+                name: name.to_string(),
+                args: type_args.iter().map(|arg| self.resolve_type(arg)).collect(),
+            };
         }
         if let Some(builtin) = super::types::BuiltinGeneric::named(name) {
             self.check_type_arg_arity(name, builtin.arity(), type_args.len(), span);

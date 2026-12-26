@@ -79,6 +79,7 @@ pub(crate) struct TypeContext {
     /// names). An empty field list marks a unit variant.
     pub variant_info: HashMap<String, (String, Vec<String>)>,
     pub type_defs: HashMap<String, TypedTypeDef>,
+    pub union_params: HashMap<String, Vec<String>>,
     pub record_default_helpers: HashMap<String, Vec<crate::parser::ast::TypedRecordField>>,
     pub local_names: HashSet<String>,
     /// True when the file's own imports bind the name `JSX`. Codegen
@@ -118,6 +119,7 @@ impl TypeContext {
             stdlib: StdlibRegistry::new(),
             variant_info: HashMap::new(),
             type_defs: HashMap::new(),
+            union_params: HashMap::new(),
             record_default_helpers: HashMap::new(),
             local_names: HashSet::new(),
             imports_jsx: source_imports_jsx(program),
@@ -179,10 +181,9 @@ impl TypeContext {
                                     resolved,
                                 );
                                 let typed = crate::checker::attach_type_decl_shallow(&declaration);
-                                ctx.type_defs.insert(
-                                    spec.alias.as_ref().unwrap_or(&spec.name).clone(),
-                                    typed.def,
-                                );
+                                let binding = spec.alias.as_ref().unwrap_or(&spec.name);
+                                ctx.register_union_params(binding, &typed);
+                                ctx.type_defs.insert(binding.clone(), typed.def);
                             }
                         }
                         ctx.register_imported_traits(resolved);
@@ -303,7 +304,16 @@ impl TypeContext {
         }
     }
 
+    fn register_union_params(&mut self, name: &str, decl: &TypedTypeDecl) {
+        if !decl.type_params.is_empty() && matches!(decl.def, TypeDef::Union(_)) {
+            self.union_params.insert(name.to_owned(), decl.type_params.clone());
+        } else {
+            self.union_params.remove(name);
+        }
+    }
+
     fn register_union_variants(&mut self, decl: &TypedTypeDecl) {
+        self.register_union_params(&decl.name, decl);
         if let TypeDef::Union(variants) = &decl.def {
             for variant in variants {
                 let field_names: Vec<String> = variant

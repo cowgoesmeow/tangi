@@ -65,31 +65,7 @@ const inferredWrap: Reply<number> = wrap(42);
 const stringWrap: Reply<string> = wrap('wrapped');
 if (inferredWrap.__tag !== 'Ready' || inferredWrap.value !== 42 || wrappedReply().__tag !== 'Ready' || stringWrap.__tag !== 'Ready') throw Error('generalization');
 "#).unwrap();
-    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../node_modules/typescript/bin/tsc");
-    let checked = std::process::Command::new("node")
-        .arg(tsc)
-        .args([
-            "--strict",
-            "--noEmit",
-            "--skipLibCheck",
-            "--target",
-            "esnext",
-            "--module",
-            "esnext",
-            "--moduleResolution",
-            "bundler",
-            "--allowImportingTsExtensions",
-        ])
-        .arg(root.path().join("driver.ts"))
-        .output()
-        .unwrap();
-    assert!(
-        checked.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&checked.stdout),
-        String::from_utf8_lossy(&checked.stderr)
-    );
+    check_strict_consumer(root.path());
     let run = std::process::Command::new("bun")
         .arg(root.path().join("driver.ts"))
         .output()
@@ -171,4 +147,120 @@ if (text.__tag !== 'Ready' || text.value !== 'wrapped' || number.__tag !== 'Read
         "{}",
         String::from_utf8_lossy(&run.stderr)
     );
+}
+
+fn check_strict_consumer(root: &std::path::Path) {
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let checked = std::process::Command::new("node")
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--noEmit",
+            "--skipLibCheck",
+            "--target",
+            "esnext",
+            "--module",
+            "esnext",
+            "--moduleResolution",
+            "bundler",
+            "--allowImportingTsExtensions",
+        ])
+        .arg(root.join("driver.ts"))
+        .output()
+        .unwrap();
+    assert!(
+        checked.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
+}
+
+#[test]
+fn recursive_and_opaque_generic_constructors_preserve_arguments() {
+    let root = tempfile::tempdir().unwrap();
+    let source = r#"
+export type Tree<T> = Leaf(T) | Branch(Tree<T>)
+export type Reply<T> = Ready(T) | Missing
+export opaque type Secret<T> = SecretValue(T) | NoSecret
+export fn branch(): Tree<string> { Branch(Branch(Leaf("leaf"))) }
+export fn nested(): Reply<Tree<string>> { Ready(Branch(Leaf("nested"))) }
+export fn secret(): Secret<string> { SecretValue("secret") }
+export fn emptySecret(): Secret<string> { NoSecret }
+export fn nestedSecret(): Reply<Secret<string>> { Ready(SecretValue("nested secret")) }
+export fn echoSecret(value: Secret<string>): Secret<string> { value }
+export fn leafValue(value: Tree<string>): string {
+    match value { Leaf(text) -> text, Branch(child) -> leafValue(child) }
+}
+export fn nestedOption(): Tree<Option<string>> { Branch(Leaf(Some("option"))) }
+export fn optionValue(value: Tree<Option<string>>): string {
+    match value {
+        Branch(Leaf(Some(text))) -> text,
+        _ -> "missing",
+    }
+}
+"#;
+    std::fs::write(root.path().join("producer.fl"), source).unwrap();
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let output = compiler.compile_file(&root.path().join("producer.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    std::fs::write(root.path().join("producer.ts"), output.code).unwrap();
+    std::fs::write(root.path().join("driver.ts"), r#"
+import { branch, nested, secret, emptySecret, nestedSecret, echoSecret, leafValue, nestedOption, optionValue, type Tree, type Secret } from './producer.ts';
+const tree: Tree<string> = branch();
+if (leafValue(tree) !== 'leaf') throw Error('recursive payload');
+const result = nested();
+if (result.__tag !== 'Ready' || leafValue(result.value) !== 'nested') throw Error('nested branch');
+const opaque: Secret<string> = secret();
+if (echoSecret(opaque) !== opaque) throw Error('opaque identity');
+if (emptySecret().__tag !== 'NoSecret' || nestedSecret().__tag !== 'Ready') throw Error('opaque constructor');
+if (optionValue(nestedOption()) !== 'option') throw Error('nested builtin layout');
+"#).unwrap();
+    check_strict_consumer(root.path());
+    let run = std::process::Command::new("bun").arg(root.path().join("driver.ts")).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+}
+
+#[test]
+fn recursive_and_opaque_generic_boundaries_reject_changed_arguments() {
+    let root = tempfile::tempdir().unwrap();
+    for (name, body) in [
+        ("recursive_child", "fn bad(child: Tree<number>): Tree<string> { Branch(child) }"),
+        ("recursive_nested", "fn bad(child: Tree<number>): Reply<Tree<string>> { Ready(Branch(child)) }"),
+        ("recursive_return", "fn bad(child: Tree<number>): Tree<string> { child }"),
+        ("recursive_assignment", "fn bad(child: Tree<number>) { const wrong: Tree<string> = child\nwrong }"),
+        ("recursive_argument", "fn consume(child: Tree<string>): Tree<string> { child }\nfn bad(child: Tree<number>) { consume(child) }"),
+        ("opaque_payload", "fn bad(): Secret<string> { SecretValue(42) }"),
+        ("opaque_return", "fn bad(value: Secret<number>): Secret<string> { value }"),
+        ("opaque_assignment", "fn bad(value: Secret<number>) { const wrong: Secret<string> = value\nwrong }"),
+        ("opaque_argument", "fn consume(value: Secret<string>): Secret<string> { value }\nfn bad(value: Secret<number>) { consume(value) }"),
+    ] {
+        let source = format!("type Tree<T> = Leaf(T) | Branch(Tree<T>)\ntype Reply<T> = Ready(T) | Missing\nopaque type Secret<T> = SecretValue(T) | NoSecret\n{body}");
+        let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+        let output = compiler.compile_file(&root.path().join(format!("{name}.fl")), source);
+        assert!(output.has_errors(), "{name} accepted changed arguments");
+    }
+}
+
+#[test]
+fn opaque_generic_union_cannot_be_opened_in_another_module() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("secret.fl"), r#"
+export opaque type Secret<T> = SecretValue(T) | NoSecret
+export fn secret(): Secret<string> { SecretValue("secret") }
+"#).unwrap();
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let good = compiler.check_file(&root.path().join("good.fl"),
+        "import { Secret, secret } from \"./secret\"\nexport fn identity(): Secret<string> { secret() }");
+    assert!(good.is_empty(), "{good:?}");
+    for (name, body) in [
+        ("construct", "fn bad(): Secret<string> { SecretValue(\"forged\") }"),
+        ("destructure", "fn bad(): string { match secret() { SecretValue(value) -> value, NoSecret -> \"empty\" } }"),
+    ] {
+        let source = format!("import {{ Secret, secret }} from \"./secret\"\n{body}");
+        let diagnostics = compiler.check_file(&root.path().join(format!("{name}.fl")), &source);
+        assert!(diagnostics.iter().any(|diag| diag.severity == floe_core::diagnostic::Severity::Error),
+            "{name} exposed an opaque union: {diagnostics:?}");
+    }
 }
