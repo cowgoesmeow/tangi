@@ -1553,25 +1553,66 @@ impl Checker {
         // each call site gets its own fresh `Unbound` vars for the callee's
         // `Generic` vars so multiple calls to a polymorphic function can use
         // different types without the first call fixing the second.
-        let callee_ty = if matches!(callee_ty, Type::Function { .. }) {
-            if let ExprKind::Identifier(name) = &target.kind
-                && let Some(params) = self.imported_fn_type_params.get(name)
-                && !resolved_type_args.is_empty()
-            {
-                let substitutions: HashMap<_, _> = params
-                    .iter()
-                    .filter_map(Type::var_id)
-                    .zip(resolved_type_args.iter().cloned())
-                    .collect();
-                let signature = super::type_var::map_children(&callee_ty, &mut |ty| {
-                    ty.var_id().and_then(|id| substitutions.get(&id).cloned())
-                });
-                hydrator::instantiate(&signature, &mut self.next_var)
-            } else {
-                hydrator::instantiate(&callee_ty, &mut self.next_var)
+        let callee_ty = if matches!(callee_ty, Type::Function { .. })
+            && !resolved_type_args.is_empty()
+            && matches!(&target.kind, ExprKind::Identifier(name)
+                if self.imported_fn_type_params.get(name).is_some_and(|params| !params.is_empty()))
+        {
+            let declared = match &target.kind {
+                ExprKind::Identifier(name) => self.imported_fn_type_params.get(name),
+                _ => None,
+            };
+            let mut substitutions: HashMap<_, _> = declared
+                .into_iter()
+                .flatten()
+                .filter_map(Type::var_id)
+                .zip(resolved_type_args.iter().cloned())
+                .collect();
+            let mut trailing = Vec::new();
+            let mut remaining_explicit = resolved_type_args
+                .iter()
+                .skip(declared.map_or(0, Vec::len));
+            // Instantiate once, retaining the shared inference variables so the
+            // typed call can emit the missing trailing type arguments.
+            if let Some(declared) = declared {
+                for param in declared.iter().skip(resolved_type_args.len()) {
+                    if let Some(id) = param.var_id() {
+                        let fresh = Type::unbound(self.next_var);
+                        self.next_var += 1;
+                        trailing.push(fresh.clone());
+                        substitutions.insert(id, fresh);
+                    }
+                }
             }
+            let signature = super::type_var::map_children(&callee_ty, &mut |ty| {
+                if !ty.is_generic_var() {
+                    return None;
+                }
+                let id = ty.var_id().expect("generic variable");
+                Some(
+                    substitutions
+                        .entry(id)
+                        .or_insert_with(|| {
+                            if let Some(explicit) = remaining_explicit.next() {
+                                return explicit.clone();
+                            }
+                            let fresh = Type::unbound(self.next_var);
+                            self.next_var += 1;
+                            trailing.push(fresh.clone());
+                            fresh
+                        })
+                        .clone(),
+                )
+            });
+            if !trailing.is_empty() {
+                self.expr_types
+                    .resolution_mut()
+                    .pending_type_args
+                    .insert(callee.id, (span, trailing, self.ctx.current_function.clone()));
+            }
+            signature
         } else {
-            callee_ty
+            hydrator::instantiate(&callee_ty, &mut self.next_var)
         };
 
         match callee_ty {

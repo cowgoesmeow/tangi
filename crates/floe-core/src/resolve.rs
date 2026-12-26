@@ -1327,16 +1327,14 @@ fn resolve_from_source<'a>(
                 let ItemKind::Function(decl) = &item.kind else {
                     return None;
                 };
+                let resolution = types.resolution();
                 if !decl.exported
                     || !(decl.params.iter().any(|param| param.type_ann.is_none())
-                        || (decl.return_type.is_none()
-                            && (decl.async_fn
-                                || crate::checker::body_has_promise_await(&decl.body))))
+                        || resolution.inferred_returns.contains_key(&decl.body.id))
                 {
                     return None;
                 }
                 let mut function = ImportedFunction::from(decl);
-                let resolution = types.resolution();
                 if let Some(generics) = resolution.inferred_generics.get(&decl.body.id) {
                     function.type_params.extend(generics.iter().cloned());
                 }

@@ -185,15 +185,13 @@ impl Attacher<'_> {
             name: decl.name,
             type_params: decl.type_params,
             params: decl.params.into_iter().map(|p| self.param(p)).collect(),
-            return_type: decl
-                .return_type
-                .or_else(|| {
-                    self.types
-                        .resolution
-                        .inferred_returns
-                        .get(&decl.body.id)
-                        .cloned()
-                })
+            return_type: self
+                .types
+                .resolution
+                .inferred_returns
+                .get(&decl.body.id)
+                .cloned()
+                .or(decl.return_type)
                 .map(|t| self.type_expr(t)),
             body: Box::new(self.expr(*decl.body)),
         }
@@ -472,8 +470,20 @@ impl Attacher<'_> {
                 type_args,
                 args,
             } => ExprKind::Call {
+                type_args: type_args
+                    .into_iter()
+                    .chain(
+                        self.types
+                            .resolution
+                            .completed_type_args
+                            .get(&callee.id)
+                            .into_iter()
+                            .flatten()
+                            .cloned(),
+                    )
+                    .map(|t| self.type_expr(t))
+                    .collect(),
                 callee: self.boxed_expr(callee),
-                type_args: type_args.into_iter().map(|t| self.type_expr(t)).collect(),
                 args: args.into_iter().map(|a| self.arg(a)).collect(),
             },
             ExprKind::TaggedTemplate { tag, parts } => ExprKind::TaggedTemplate {

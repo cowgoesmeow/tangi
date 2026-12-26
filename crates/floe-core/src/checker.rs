@@ -1215,6 +1215,7 @@ impl Checker {
         for item in &program.items {
             self.check_item(item);
         }
+        self.complete_type_arguments();
 
         self.check_default_exports(program);
 
