@@ -19,6 +19,13 @@ use super::TsrsResult;
 use super::probe_gen::{type_decl_to_ts, type_expr_to_ts};
 use super::render::{render, render_type_args};
 
+#[derive(Clone, Copy)]
+struct NamedBinding<'a> {
+    name: &'a str,
+    annotation: Option<&'a crate::parser::ast::TypeExpr>,
+    propagated: bool,
+}
+
 struct Call<'a> {
     id: ExprId,
     import: Option<(&'a str, &'a str)>,
@@ -38,6 +45,7 @@ struct Plan<'a> {
     nested: HashMap<ExprId, usize>,
     bound_arguments: Vec<(usize, usize, usize)>,
     reads: FieldReads<'a>,
+    caught_imports: HashSet<&'a str>,
 }
 
 #[derive(Default)]
@@ -72,7 +80,7 @@ impl<'a> FieldReads<'a> {
         expr.id
     }
 
-    fn observe(&mut self, expr: &'a Expr, names: &HashMap<ExprId, &'a str>, module: bool) {
+    fn observe(&mut self, expr: &'a Expr, names: &HashMap<ExprId, NamedBinding<'a>>, module: bool) {
         // The walker is preorder. Leave each callback before resolving the
         // next expression outside its body, including a sibling callback.
         while self
@@ -88,7 +96,7 @@ impl<'a> FieldReads<'a> {
         // A public binding or a use as a value needs its complete contract.
         // Never narrow a record just because another occurrence reads a field.
         let binding = names.get(&expr.id);
-        if module && binding.is_some() {
+        if binding.is_some_and(|binding| module || binding.annotation.is_some()) {
             self.whole.insert(self.source(expr));
         } else if matches!(expr.kind, ExprKind::Identifier(_))
             && binding.is_none()
@@ -118,7 +126,7 @@ impl<'a> FieldReads<'a> {
             self.receiver = Some(object.id);
             self.by_source.entry(source).or_default().push(expr);
         }
-        if let Some(name) = binding {
+        if let Some(NamedBinding { name, .. }) = binding {
             self.bindings.push((name, Some(self.source(expr))));
         }
     }
@@ -231,6 +239,13 @@ impl<'a> Plan<'a> {
                     .is_some()
                 {
                     return None;
+                }
+                let trusted = decl.trusted
+                    || decl.specifiers.iter().any(|spec| {
+                        spec.alias.as_ref().unwrap_or(&spec.name) == local && spec.trusted
+                    });
+                if !trusted && !decl.source.starts_with("./") && !decl.source.starts_with("../") {
+                    self.caught_imports.insert(local);
                 }
                 let start = self.source.len();
                 writeln!(
@@ -373,6 +388,7 @@ impl<'a> Plan<'a> {
         self.source
             .push_str("type FloeOption<T> = T | null | undefined;\n");
         self.source.push_str("type $Present<T> = T extends null | undefined ? never : T extends (...args: never[]) => unknown ? T : T extends object ? { [K in keyof T]: $Present<T[K]> } : T;\ndeclare function $out<T>(value: T): $Present<T>;\n");
+        self.source.push_str("type $Result<T> = { ok: true; value: T } | { ok: false; error: Error };\ndeclare function $caught<T>(value: T): [T] extends [Promise<infer U>] ? Promise<$Result<U>> : $Result<T>;\n");
         let mut bindings: Vec<_> = imports.keys().copied().collect();
         self.declare_locals(program, &mut bindings)?;
         for item in &program.items {
@@ -385,17 +401,26 @@ impl<'a> Plan<'a> {
     }
 
     // Only simple, lexically visible bindings can become receivers in a later query.
-    fn binding_names(item: &ItemKind) -> HashMap<ExprId, &str> {
-        fn binding(item: &ItemKind) -> Option<(ExprId, &str)> {
+    fn binding_names(item: &ItemKind) -> HashMap<ExprId, NamedBinding<'_>> {
+        fn binding(item: &ItemKind) -> Option<(ExprId, NamedBinding<'_>)> {
             let ItemKind::Const(decl) = item else {
                 return None;
             };
             let ConstBinding::Name(name) = &decl.binding else {
                 return None;
             };
-            decl.type_ann
-                .is_none()
-                .then_some((decl.value.id, name.as_str()))
+            let (value, propagated) = match &decl.value.kind {
+                ExprKind::Unwrap(inner) => (inner.as_ref(), true),
+                _ => (&decl.value, false),
+            };
+            Some((
+                value.id,
+                NamedBinding {
+                    name,
+                    annotation: decl.type_ann.as_ref(),
+                    propagated,
+                },
+            ))
         }
         if let ItemKind::Function(function) = item
             && let ExprKind::Block(items) = &function.body.kind
@@ -424,7 +449,7 @@ impl<'a> Plan<'a> {
     fn render_call(
         &mut self,
         expr: &Expr,
-        name: Option<&str>,
+        binding: Option<NamedBinding<'_>>,
         scope: &[&str],
         generic: bool,
     ) -> Option<usize> {
@@ -434,11 +459,18 @@ impl<'a> Plan<'a> {
             return Some(end);
         }
         let start = self.source.len();
-        if let Some(name) = name {
+        if let Some(NamedBinding {
+            name, annotation, ..
+        }) = binding
+        {
             if scope.contains(&name) {
                 return None;
             }
-            write!(self.source, "const {name} = ").ok()?;
+            write!(self.source, "const {name}").ok()?;
+            if let Some(annotation) = annotation {
+                write!(self.source, ":{}", type_expr_to_ts(annotation)).ok()?;
+            }
+            self.source.push_str(" = ");
         } else {
             write!(self.source, "const $result{} = ", expr.id.0).ok()?;
         }
@@ -503,17 +535,71 @@ impl<'a> Plan<'a> {
         })
     }
 
+    fn render_binding(
+        &mut self,
+        expr: &Expr,
+        binding: Option<NamedBinding<'_>>,
+        scope: &[&str],
+        generic: bool,
+        guarded: bool,
+    ) -> Option<usize> {
+        // A guarded annotation describes the caught Result, but the query
+        // must still return the raw call type. Propagation selects that raw type.
+        if guarded
+            && let Some(NamedBinding {
+                name,
+                annotation: Some(annotation),
+                propagated: false,
+            }) = binding
+        {
+            let end = self.render_call(expr, None, scope, generic)?;
+            let start = self.source.len();
+            writeln!(
+                self.source,
+                "const {name}:{} = $caught($result{});",
+                type_expr_to_ts(annotation),
+                expr.id.0
+            )
+            .ok()?;
+            self.regions.push((start..self.source.len(), expr.span));
+            return Some(end);
+        }
+        self.render_call(expr, binding, scope, generic)
+    }
+
+    // The native query sees a successful foreign return before automatic
+    // Result wrapping. Local Result/Option operations need full projection.
+    fn propagates_foreign_call(inner: &Expr, caught: &[&str]) -> bool {
+        matches!(inner.kind, ExprKind::Call { .. })
+            && call_root(inner).is_some_and(|root| caught.contains(&root))
+    }
+
+    fn probe_root<'e>(
+        expr: &'e Expr,
+        binding: &'e Expr,
+        references: &mut HashSet<ExprId>,
+    ) -> Option<&'e str> {
+        if let ExprKind::Construct { type_name, .. } = &expr.kind {
+            references.insert(expr.id);
+            Some(type_name)
+        } else {
+            call_root(binding)
+        }
+    }
+
     fn collect_calls(&mut self, program: &'a Program, imports: &Imports<'a>) -> Option<()> {
         let mut references = HashSet::new();
         let mut unused: HashSet<_> = imports.keys().copied().collect();
         let mut bindings = self.declare_module(program, imports)?;
         let declared = bindings.len();
+        let mut caught: Vec<_> = self.caught_imports.iter().copied().collect();
         let mut valid = true;
         for (index, item) in program.items.iter().enumerate() {
             let names = Self::binding_names(&item.kind);
             let module_scope = matches!(item.kind, ItemKind::Const(_));
             let inherited = bindings.len();
             let inherited_reads = self.reads.bindings.len();
+            let inherited_caught = caught.len();
             self.reads.enter_scope(&item.kind);
             let generic = matches!(&item.kind, ItemKind::Function(f) if !f.type_params.is_empty());
             let mut scope = None;
@@ -526,9 +612,8 @@ impl<'a> Plan<'a> {
                     }
                     return;
                 }
-                // Early-return effects need the declaration projection of the whole pipeline.
-                if matches!(expr.kind, ExprKind::Unwrap(_)) {
-                    valid = false;
+                if let ExprKind::Unwrap(inner) = &expr.kind {
+                    valid &= Self::propagates_foreign_call(inner, &caught);
                     return;
                 }
                 if let ExprKind::Identifier(name) = &expr.kind
@@ -540,12 +625,7 @@ impl<'a> Plan<'a> {
                 let Some((binding, member, args)) = Self::call_parts(expr, imports) else {
                     return;
                 };
-                let root = if let ExprKind::Construct { type_name, .. } = &expr.kind {
-                    references.insert(expr.id);
-                    type_name.as_str()
-                } else if let Some(root) = call_root(binding) {
-                    root
-                } else {
+                let Some(root) = Self::probe_root(expr, binding, &mut references) else {
                     return;
                 };
                 let import = imports.get(root).copied();
@@ -569,14 +649,19 @@ impl<'a> Plan<'a> {
                     return;
                 };
                 let name = names.get(&expr.id).copied();
-                let Some(end) = self.attempt(|plan| plan.render_call(expr, name, scope, generic))
+                let guarded = caught.contains(&root);
+                let Some(end) =
+                    self.attempt(|plan| plan.render_binding(expr, name, scope, generic, guarded))
                 else {
                     valid = false;
                     return;
                 };
-                if let Some(name) = name {
+                if let Some(NamedBinding { name, .. }) = name {
                     scope.push(name);
                     bindings.push(name);
+                    if guarded {
+                        caught.push(name);
+                    }
                 }
                 self.calls.push(Call {
                     id: expr.id,
@@ -588,19 +673,30 @@ impl<'a> Plan<'a> {
                     end,
                 });
             });
-            if !module_scope {
-                bindings.truncate(inherited);
-                self.reads.bindings.truncate(inherited_reads);
+            if module_scope {
+                continue;
             }
-            if scope.is_some() && !module_scope {
+            bindings.truncate(inherited);
+            self.reads.bindings.truncate(inherited_reads);
+            caught.truncate(inherited_caught);
+            if scope.is_some() {
                 self.source.push_str("}\n");
             }
         }
-        (valid
-            && !self.calls.is_empty()
+        valid.then_some(())?;
+        self.all_imports_accounted_for(program, &unused, references.len())
+    }
+
+    fn all_imports_accounted_for(
+        &self,
+        program: &Program,
+        unused: &HashSet<&str>,
+        reference_count: usize,
+    ) -> Option<()> {
+        (!self.calls.is_empty()
             && unused.iter().all(|name| references_type(program, name))
-            && self.calls.iter().filter(|c| c.import.is_some()).count() == references.len())
-        .then_some(())
+            && self.calls.iter().filter(|c| c.import.is_some()).count() == reference_count)
+            .then_some(())
     }
 
     fn scope<'s>(
@@ -875,7 +971,7 @@ impl<'a> Plan<'a> {
 fn call_root(expr: &Expr) -> Option<&str> {
     match &expr.kind {
         ExprKind::Identifier(name) => Some(name),
-        ExprKind::Call { callee, .. } => call_root(callee),
+        ExprKind::Call { callee, .. } | ExprKind::Unwrap(callee) => call_root(callee),
         ExprKind::Member { object, .. } => call_root(object),
         _ => None,
     }

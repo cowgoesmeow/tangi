@@ -36,7 +36,8 @@ enum Layout {
     Workspace,
 }
 
-const COUNTER: &str = include_str!("scaffold/FloeCounter.fl");
+const REVIEW: &str = include_str!("scaffold/review.fl");
+const REVIEW_UI: &str = include_str!("scaffold/FloeReview.tsx");
 const CORE: &str = include_str!("../../../integrations/core/src/index.ts");
 const VITE: &str = include_str!("../../../integrations/vite-plugin/src/index.ts");
 
@@ -137,7 +138,7 @@ fn framework(
         Layout::Independent => "Run bun run dev in the app.",
     };
     if dry_run {
-        println!("Integrate the Floe Vite plugin, strict TypeScript and src/FloeCounter.fl.");
+        println!("Integrate the Floe Vite plugin, strict TypeScript, src/review.fl and src/FloeReview.tsx.");
         if layout == Layout::Independent {
             println!("Install dependencies with bun install.");
         }
@@ -299,7 +300,8 @@ fn integrate(plan: &mut Plan<'_>, template: Framework, fresh: Option<Layout>) ->
         "vite.config.ts",
         config,
         app,
-        "src/FloeCounter.fl",
+        "src/review.fl",
+        "src/FloeReview.tsx",
         "floe/core.ts",
         "floe/vite.ts",
         ".gitignore",
@@ -313,11 +315,21 @@ fn integrate(plan: &mut Plan<'_>, template: Framework, fresh: Option<Layout>) ->
         !root.join("floe").exists() || root.join("floe").is_dir(),
         "expected floe/ directory"
     );
+    // Vite and TypeScript resolve extensionless imports in different orders.
+    for suffix in ["", ".mjs", ".js", ".mts", ".ts", ".jsx", ".json"] {
+        let sibling = root.join(format!("src/FloeReview{suffix}"));
+        ensure!(
+            !sibling.try_exists()? && !sibling.is_symlink(),
+            "conflicting module: {}",
+            sibling.display()
+        );
+    }
     plan.edit("package.json", |s| package(s, fresh))?;
     plan.edit("vite.config.ts", |s| bundler::integrate(s, tanstack))?;
     plan.edit(config, typescript::integrate)?;
     plan.edit(app, |s| entry::integrate(s, tanstack))?;
-    plan.create("src/FloeCounter.fl", COUNTER)?;
+    plan.create("src/review.fl", REVIEW)?;
+    plan.create("src/FloeReview.tsx", REVIEW_UI)?;
     // Ship the matching integration sources inside the standalone binary.
     // Vite bundles these two TS files with its config, not with the client.
     plan.create("floe/core.ts", CORE)?;

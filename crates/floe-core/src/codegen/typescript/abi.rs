@@ -53,12 +53,15 @@ fn render_type(t: &TsType, floe: bool, exact_optional: bool) -> String {
                         // Our outbound objects omit that state, so do not claim
                         // an explicit undefined write under exact optional types.
                         match &f.ty {
-                            TsType::Union(parts) => parts
-                                .iter()
-                                .filter(|part| !matches!(part, TsType::Undefined))
-                                .map(|part| render_type(part, false, exact_optional))
-                                .collect::<Vec<_>>()
-                                .join(" | "),
+                            TsType::Union(parts) => {
+                                let types = parts
+                                    .iter()
+                                    .filter(|part| !matches!(part, TsType::Undefined))
+                                    .map(|part| render_type(part, false, exact_optional))
+                                    .collect::<Vec<_>>();
+                                if types.is_empty() { "never".into() } else { types.join(" | ") }
+                            }
+                            TsType::Undefined => "never".into(),
                             _ => render_type(&f.ty, false, exact_optional),
                         }
                     } else {
@@ -91,11 +94,11 @@ fn render_type(t: &TsType, floe: bool, exact_optional: bool) -> String {
                         ""
                     },
                     if p.optional { "?" } else { "" },
-                    ty(&p.ty, floe)
+                    render_type(&p.ty, floe, exact_optional)
                 ))
                 .collect::<Vec<_>>()
                 .join(", "),
-            ty(return_type, floe)
+            render_type(return_type, floe, exact_optional)
         ),
         TsType::Any | TsType::Unknown => "unknown".into(),
         _ => crate::interop::ts_type_to_string(t),
@@ -206,6 +209,44 @@ mod tests {
     use super::{convert, ty};
     use crate::interop::{ObjectField, TsType, native::Project};
     use std::{collections::BTreeMap, fs, path::PathBuf, process::Command};
+
+    #[test]
+    fn callback_optional_contracts_preserve_exact_writes() {
+        let shape = TsType::Object(vec![ObjectField {
+            name: "label".into(),
+            optional: true,
+            ty: TsType::Union(vec![TsType::Primitive("string".into()), TsType::Undefined]),
+        }]);
+        let callback = TsType::Function {
+            params: Vec::new(),
+            return_type: Box::new(shape),
+        };
+        let rendered = super::parameter_ty(&callback, false);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("consumer.ts");
+        fs::write(&file, format!(
+            "declare const callback: {rendered};\n\
+             const publicCallback: () => {{ label?: string }} = callback;\n\
+             declare const originalCallback: () => {{ label?: string }};\n\
+             const candidateCallback: typeof callback = originalCallback;\n\
+             const result = publicCallback();\n\
+             const label: string | undefined = result.label;\n\
+             // @ts-expect-error a string payload must not become unchecked\n\
+             const invalid: number = result.label;\n"
+        )).unwrap();
+        let compiler = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../node_modules/typescript/bin/tsc");
+        let checked = Command::new("bun").arg(compiler)
+            .args(["--strict", "--exactOptionalPropertyTypes", "--noEmit", "--skipLibCheck", "--target", "ES2022"])
+            .arg(file).output().unwrap();
+        assert!(checked.status.success(), "{}{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
+        let empty = TsType::Object(vec![ObjectField {
+            name: "absent".into(),
+            optional: true,
+            ty: TsType::Undefined,
+        }]);
+        assert_eq!(super::parameter_ty(&empty, false), "{ \"absent\"?: never }");
+    }
 
     #[test]
     fn optional_nested_payload_without_union_guards_absence() {

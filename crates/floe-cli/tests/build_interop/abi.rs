@@ -11,6 +11,7 @@ fn null_only_undefined_optional_and_nested_generic_boundaries() {
         (
             "node_modules/wire/index.d.ts",
             r#"
+export function quoted(): "a\"b" | undefined;
 export function nullable(value: number | null): number | null;
 export function undef(value: number | undefined): number | undefined;
 export function optional(first?: number, second?: number): number;
@@ -22,6 +23,7 @@ export function patch(value: { value?: number | null }): { value?: number | null
         (
             "node_modules/wire/index.js",
             r#"
+exports.quoted = () => 'a"b';
 exports.nullable = value => { if (value === undefined) throw new Error('expected null'); return value; };
 exports.undef = value => { if (value === null) throw new Error('expected undefined'); return value; };
 exports.optional = function(first, second) {
@@ -36,8 +38,9 @@ exports.patch = value => { if (Object.hasOwn(value, 'value') && value.value === 
         ),
         (
             "main.fl",
-            r#"import trusted { nullable, undef, optional, nested, patch } from "wire"
+            r#"import trusted { quoted, nullable, undef, optional, nested, patch } from "wire"
 import { later } from "wire"
+export fn quotedSlot(): Option<string> { quoted() }
 export fn nullSlot(value: Option<number>): Option<number> { nullable(value) }
 export fn undefinedSlot(value: Option<number>): Option<number> { undef(value) }
 export fn optionalSlots(first: Option<number>, second: Option<number>): number { optional(first, second) }
@@ -51,8 +54,9 @@ export async fn delayed(value: Option<number>): Result<Option<number>, Error> { 
     let actual = run_checked(
         dir.path(),
         r#"
-import { nullSlot, undefinedSlot, optionalSlots, nestedSlots, delayed, patchSlot } from './main';
+import { quotedSlot, nullSlot, undefinedSlot, optionalSlots, nestedSlots, delayed, patchSlot } from './main';
 async function check() {
+if (quotedSlot() !== 'a"b') throw new Error('quoted literal');
 for (const absent of [null, undefined]) {
   if (nullSlot(absent) !== undefined || undefinedSlot(absent) !== undefined) throw new Error('canonical None');
   if (optionalSlots(absent, absent) !== 0 || optionalSlots(absent, 4) !== 2) throw new Error('optional arguments');

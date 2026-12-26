@@ -1,6 +1,6 @@
 # Floe roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [0.22 results](https://github.com/cowgoesmeow/privfloe/tree/v0.22.0-privfloe.1/floe-roadmap)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [0.23 results](https://github.com/cowgoesmeow/privfloe/tree/v0.23.0-privfloe.1/floe-roadmap)
 
 Prioritize readable application code, predictable inference, TypeScript adoption and fast feedback. There is no 1.0 deadline. A missed stretch target guides the next round; it does not justify weakening compatibility or performance gates.
 
@@ -22,14 +22,12 @@ Prioritize readable application code, predictable inference, TypeScript adoption
 | Median workload | Published 0.17 reference | Stretch target |
 |---|---:|---:|
 | First 1,000-file build | 266.04 ms | < 250 ms |
-| Repeat 1,000-file build | 46.49 ms | < 40 ms |
+| Repeat 1,000-file build | 46.49 ms | < 32 ms |
 | Warm 50-file check | 5.08 ms | < 4 ms |
 | Editor burst peak RSS | 59.65 MiB | < 50 MiB |
-| Dependency churn peak RSS | 104.06 MiB | < 100 MiB |
+| Dependency churn peak RSS | 104.06 MiB | < 90 MiB |
 
 Each release uses a fresh previous-version control on the same host. Record ranges, regressions and failed attempts alongside gains in [measurements](BASELINE.md). Keep all nine mandatory budgets. Revisit these targets at 0.25.
-
-For 0.23, aim for repeat builds below 35 ms and dependency churn below 90 MiB. Keep the other three stretch targets and all nine mandatory budgets unchanged.
 
 ## Recurring checks
 

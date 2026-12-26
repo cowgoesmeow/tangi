@@ -102,6 +102,8 @@ fn packed_package_resolves_from_isolated_strict_consumer() {
         .arg(tsc)
         .args([
             "--strict",
+            "--exactOptionalPropertyTypes",
+            "--noUncheckedIndexedAccess",
             "--target",
             "es2022",
             "--module",
@@ -112,11 +114,13 @@ fn packed_package_resolves_from_isolated_strict_consumer() {
         ])
         .output()
         .unwrap());
-    ok(Command::new("node")
-        .current_dir(cwd)
-        .arg("out/consumer.js")
-        .output()
-        .unwrap());
+    for runtime in ["node", "bun"] {
+        ok(Command::new(runtime)
+            .current_dir(cwd)
+            .arg("out/consumer.js")
+            .output()
+            .unwrap());
+    }
     fs::remove_file(target.join("generated/floe-helpers.js")).unwrap();
     fs::remove_file(target.join("generated/floe-helpers.d.ts")).unwrap();
     ok(Command::new("node")
@@ -367,9 +371,9 @@ fn full_build_reclaims_obsolete_source_outputs_after_renaming() {
 
 fn write_consumer(cwd: &Path) {
     fs::write(cwd.join("consumer.ts"), r#"
-import { twice, state as getState, load, nickname } from '@acme/users';
+import { twice, state as getState, load, nickname, type State as GeneratedState } from '@acme/users';
 import * as root from '@acme/users';
-import { isOk, isErr, matchResult, isSome, isNone, matchOption, unwrapOr, isTag, matchTag } from '@acme/users/helpers';
+import { isOk, isErr, matchResult, isSome, isNone, matchOption, unwrapOr, isTag, matchTag, assertNever, type Variant } from '@acme/users/helpers';
 const result: {ok:true,value:number}|{ok:false,error:string} = Math.random() ? {ok:true,value:twice(2)} : {ok:false,error:'bad'};
 const label: string = matchResult(result, {Ok: n => n.toFixed(), Err: e => e.toUpperCase()});
 if (isOk(result)) result.value.toFixed();
@@ -395,6 +399,34 @@ const generated: string = matchResult(load(2), {Ok: n => n.toFixed(), Err: e => 
 const nick: string = unwrapOr(nickname(), 'fallback');
 const generatedTag: string = matchTag(getState(), {Ready: r => r.user, Pair: p => String(p._0), Empty: () => ''});
 if (generated !== '2' || nick !== 'fallback' || generatedTag !== 'Ada') throw Error('generated ABI');
+const ready: Variant<GeneratedState, 'Ready'> = { __tag: 'Ready', user: 'Ada' };
+const generatedInput: GeneratedState = ready;
+const generatedOutput: State = getState();
+function describe(value: GeneratedState): string {
+  if (isTag(value, 'Ready')) return value.user;
+  switch (value.__tag) {
+    case 'Pair': return String(value._0);
+    case 'Empty': return '';
+    default: return assertNever(value);
+  }
+}
+if (describe(generatedInput) !== 'Ada' || describe(generatedOutput) !== 'Ada') throw Error('variant ABI');
+let exhaustiveError = false;
+try {
+  // @ts-expect-error a real unhandled variant is not never
+  assertNever(ready);
+} catch (error) {
+  exhaustiveError = error instanceof Error && error.message.startsWith('Unexpected Floe variant:');
+}
+if (!exhaustiveError) throw Error('exhaustive runtime guard');
+if (false) {
+  // @ts-expect-error Variant only accepts real generated tags
+  const badTag: Variant<GeneratedState, 'Other'> = ready;
+  // @ts-expect-error selected variants retain their payload type
+  const badPayload: Variant<GeneratedState, 'Ready'> = { __tag: 'Ready', user: 42 };
+  // @ts-expect-error an incomplete switch must not accept the remaining union
+  assertNever(getState());
+}
 if (false) {
   // @ts-expect-error a real generated union requires all handlers
   matchTag(getState(), {Ready: r => r.user});
@@ -411,7 +443,58 @@ for (const value of [false, 0, '']) if (unwrapOr(value, 'fallback') !== value) t
 for (const value of [null, undefined]) if (!isNone(value) || isSome(value) || unwrapOr(value, 3) !== 3) throw Error('absence');
 if (matchOption(0, {Some: n => n + 1, None: () => { throw Error('unselected'); }}) !== 1) throw Error('option');
 if (matchResult({ok:true,value:2}, {Ok:n=>n, Err:()=>{throw Error('unselected');}}) !== 2) throw Error('result');
-if ('matchTag' in root) throw Error('root polluted');
+if ('matchTag' in root || 'assertNever' in root || 'isTag' in root) throw Error('root polluted');
 if (text !== 'Ada' || !label) throw Error('consumer');
 "#).unwrap();
+}
+
+#[test]
+fn generated_helpers_preserve_public_unions_and_exact_optional_records() {
+    let dir = init(tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap());
+    let root = dir.path();
+    fs::write(root.join("src/index.fl"), r#"
+export type Reply<T> = Ready(T) | Missing
+export typealias Patch = Partial<{ label: string }>
+export fn echo(reply: Reply<string>): Reply<string> { reply }
+export fn patch(value: Patch): Patch { value }
+export fn ready<T>(value: T): Reply<T> { Ready(value) }
+"#).unwrap();
+    ok(floe(root, &["config", "helpers"]));
+    ok(floe(root, &["build"]));
+    fs::write(root.join("consumer.ts"), r#"
+import { echo, patch, ready, type Reply, type Patch } from '@acme/users';
+import { isTag, assertNever, type Variant } from '@acme/users/helpers';
+const input: Reply<string> = { __tag: 'Ready', value: '' };
+const output: Reply<string> = echo(input);
+if (output !== input) throw Error('union identity changed');
+const selected: Variant<Reply<string>, 'Ready'> = input;
+if (selected.value !== '') throw Error('empty payload lost');
+function describe(reply: Reply<string>): string {
+  if (isTag(reply, 'Ready')) return reply.value;
+  switch (reply.__tag) {
+    case 'Missing': return 'missing';
+    default: return assertNever(reply);
+  }
+}
+if (describe(output) !== '' || describe({ __tag: 'Missing' }) !== 'missing' || describe(ready('ok')) !== 'ok') throw Error('variant lost');
+const omitted: Patch = {};
+const present: { label?: string } = patch({ label: '' });
+if (Object.hasOwn(patch(omitted), 'label') || present.label !== '') throw Error('optional property lost');
+if (false) {
+  // @ts-expect-error omission does not permit an explicit undefined write
+  const invalidPatch: Patch = { label: undefined };
+  // @ts-expect-error payloads retain their generated type
+  echo({ __tag: 'Ready', value: 42 });
+  // @ts-expect-error tags are restricted to generated variants
+  const invalidReply: Reply<string> = { __tag: 'Other' };
+}
+"#).unwrap();
+    let tsc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/bin/tsc");
+    ok(Command::new("node").current_dir(root).arg(tsc)
+        .args(["--strict", "--exactOptionalPropertyTypes", "--noUncheckedIndexedAccess", "--target", "es2022", "--module", "nodenext", "--rootDir", ".", "--outDir", "out", "consumer.ts"])
+        .output().unwrap());
+    fs::remove_dir_all(root.join("src")).unwrap();
+    for runtime in ["node", "bun"] {
+        ok(Command::new(runtime).current_dir(root).arg("out/consumer.js").output().unwrap());
+    }
 }

@@ -24,6 +24,19 @@ impl Checker {
     }
 
     pub(super) fn record_alias(&mut self, value: &Expr, span: Span) {
+        // A successful value from a caught foreign call remains an
+        // untrusted receiver even when its native type projects structurally.
+        if let ExprKind::Unwrap(inner) = &value.kind {
+            let hir = self.expr_types.resolution_mut();
+            if hir
+                .calls
+                .get(&inner.id)
+                .is_some_and(|call| call.boundary == Boundary::Catch)
+            {
+                hir.imports.insert(span, Boundary::Catch);
+            }
+            return;
+        }
         let ExprKind::Identifier(name) = &value.kind else {
             return;
         };

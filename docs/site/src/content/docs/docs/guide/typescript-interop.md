@@ -57,6 +57,13 @@ not need to be representable in Floe; parameters you declare still do. Argument
 and callback mismatches point at the offending expression and retain TypeScript's
 expected-type details.
 
+Explicitly annotated intermediate bindings participate in the same native
+checks as direct calls. Generic results, conditional return types and mapped
+records are evaluated from the installed TypeScript declarations, not approximated
+by Floe. String-literal discriminants remain precise when those records cross the
+boundary, so subsequent overloads can select by their declared tag. An annotation
+does not cast a foreign value: incompatible annotations and later calls still fail.
+
 Standard libraries follow the effective tsconfig, including when `target` and
 `lib` are omitted under `NodeNext`. Floe uses installed TypeScript libraries when
 they contain the native compiler's required default library; otherwise it uses
@@ -100,6 +107,39 @@ export fn accepts(value: string): boolean { validCount(value) }
 ```
 
 Here `safeParse` reports invalid input as data, so the adapter can return a boolean without throwing.
+
+### Returning validation failures as Result
+
+Use ordinary (untrusted) imports for throwing validators. Both schema construction
+and validation then return `Result`; `?` propagates a failure without throwing:
+
+```floe
+import { z } from "zod"
+
+typealias User = { name: string, age: number }
+
+export fn validateUser(name: string, age: number): Result<User, Error> {
+    const schema = z.object({ name: z.string()?, age: z.number()?.min(0)? })?
+
+    schema.parse({ name: name, age: age })
+}
+```
+
+The successful schema keeps its inferred methods and field types after `?`.
+Validation exceptions become `Err(Error)`; existing `Error` objects retain their
+identity. Argument evaluation happens before the catch: a throwing argument
+expression is not a validation failure.
+
+The same workflow works with ArkType's `type(...)?.assert(...)` (bind the
+unwrapped schema locally) and Valibot's untrusted `parse(schema, input)`.
+Valibot builders can be imported `trusted` separately, leaving only `parse`
+caught. `safeParse` returns the library's own success/failure data, not Floe
+`Result`; do not treat it as `Ok`/`Err`. Use the throwing validation entry point
+with an untrusted import when you want Floe's `match` and `?` workflow.
+
+Run the real-package regression with
+`FLOE=/absolute/path/to/floe bun experiments/tsrs-interop/fixtures/schemas/verify.ts`
+from the checkout after the frozen interop dependency install.
 
 ## A package that is not installed is an error
 
@@ -362,6 +402,33 @@ still yields `None` or `Unchanged`. Keep inferred returns optional in TypeScript
 A required structural Floe record contract needs explicit construction of its
 required fields from the imported value; annotating the return alone does not
 materialize missing keys.
+
+### Consuming tagged unions from TypeScript
+
+Generated unions use a `__tag` string discriminant. TypeScript callers can switch
+on it directly; no runtime package is needed. Opt in with `floe config helpers`
+to expose generated helpers from your package's `/helpers` subpath:
+
+```ts
+import { isTag, assertNever, type Variant } from "@acme/users/helpers";
+import type { Reply } from "./generated/replies.js";
+
+type ReadyReply = Variant<Reply, "Ready">;
+function label(reply: Reply): string {
+  if (isTag(reply, "Ready")) return reply.value;
+  switch (reply.__tag) {
+    case "Missing": return "missing";
+    default: return assertNever(reply);
+  }
+}
+```
+
+Here `Reply` is a generated union with `Ready(string)` and `Missing` variants.
+`isTag` narrows a literal tag without copying the original value. Dynamic
+union-valued tags return a boolean without narrowing away possible variants.
+`Variant` selects a payload type, and `assertNever` makes an unhandled variant
+a compile error. Keep `strict` and `exactOptionalPropertyTypes` enabled in
+declaration consumers.
 
 ## Using React hooks
 

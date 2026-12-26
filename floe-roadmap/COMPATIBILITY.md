@@ -25,6 +25,18 @@ Keep the previous binary pin, package lock, API snapshot and deployable output t
 
 ## Release evidence
 
+### 0.24 candidate
+
+The archives from `1145f65ca8ef` passed checksums and all nine isolated mise install, upgrade from 0.23 and rollback stages with strict declarations and Node/Bun consumers. Linux x64 ran natively; Kiri ran ARM64 under QEMU and Windows x64 under Wine. Native ARM64 and Windows remain unverified. The packaged CLI built fresh and existing React and TanStack apps. Chromium checks covered publishing, hot updates, state retention, reset and recovery.
+
+The first reverse API comparison correctly reported that 0.23 lacks `Variant` and `assertNever`. Roll back the consumer together with the compiler if using those additions. The contract check now compares every shared export in both directions and requires an exact match to the original snapshot after rollback. Known inference limits: [generic ADT constructors](https://github.com/cowgoesmeow/privfloe/issues/335) and [modern Error.cause](https://github.com/cowgoesmeow/privfloe/issues/338).
+
+### 0.24 consumer rehearsal
+
+Wavelength’s email confirmation workflow uses Floe to reject unusable links, enforce the seven-day limit and sequence asynchronous updates. TypeScript retains schema validation, database transactions, date conversion and service calls. An absent request and a missing user produce different messages. A rejected operation propagates without running later writes. An already-confirmed but active request remains eligible at exactly seven days, matching the existing behavior.
+
+The 0.23 and packaged 0.24 builds produced 29 byte-identical declaration files. Both passed 87 core tests, three workflow tests, both typechecks and Bun/Node consumer checks. A separate 0.23 source API snapshot failed on existing ambient TZ declarations and exact optional property violations, so this comparison covers emitted declarations rather than the entire source graph.
+
 ### 0.23 candidate
 
 The three archives from `2357cf8cbea4` passed checksum verification, isolated mise install, upgrade from published 0.22 and rollback. All nine stages passed strict declaration checks and Node/Bun consumers. Linux x64 ran natively; Kiri ran ARM64 under QEMU and Windows x64 under Wine. Native Windows and ARM64 installation and public asset selection remain unverified.

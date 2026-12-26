@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.24.0-privfloe.1`
+
+- Annotated foreign calls retain TypeScript’s selected overload and literal discriminants, including generic, mapped and conditional returns. An explicit record annotation checks the whole record even when you read only one property.
+- Validator calls preserve inferred outputs through `?`. Untrusted operations surface failures as `Result`; argument failures still propagate. See the [interop guide](docs/site/src/content/docs/docs/guide/typescript-interop.md) for Zod, Valibot and ArkType.
+- Strict TypeScript callbacks retain optional record properties. Import `Variant` and `assertNever` from the generated `/helpers` entry when enabled. No additional package is required.
+- The React and TanStack templates now model publishing in Floe and keep hooks, events and markup in TSX. Existing projects keep their current components.
+- Mixed tests report original TypeScript helper locations across rewritten imports. Ambiguous migration imports explain how to choose the intended source.
+- Warm checks reuse results across shared dependencies, the editor drops obsolete check receipts and large repeat builds validate owned outputs concurrently. See [measurements](floe-roadmap/BASELINE.md).
+
 ### Private fork release `0.23.0-privfloe.1`
 
 - Use `Array.count(predicate)` in a pipeline to count matches without allocating a filtered array. Direct and partially applied forms work too.

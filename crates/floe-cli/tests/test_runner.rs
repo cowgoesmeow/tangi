@@ -28,6 +28,201 @@ fn text(output: &Output) -> String {
 }
 
 #[test]
+fn import_free_helper_locations_survive_node_source_maps_in_generated_runners() {
+    let root = fixture(&[
+        (
+            "helpers/check.ts",
+            "export function fail(): void {\n  const message: string = 'import-free sentinel';\n  throw new Error(message);\n}\n",
+        ),
+        (
+            "suite.fl",
+            "import { fail } from \"./helpers/check.ts\"\ntest \"helper\" { fail() }",
+        ),
+    ]);
+    let emitted = command(root.path())
+        .args(["--host", "node", "--emit-only"])
+        .output()
+        .unwrap();
+    assert!(emitted.status.success(), "{}", text(&emitted));
+    let directory = root.path().join(".floe/tests/es");
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(directory.join("manifest.json")).unwrap()).unwrap();
+    let runner = directory.join(manifest["suites"][0]["runner"].as_str().unwrap());
+    let output = Command::new("node")
+        .args(["--enable-source-maps", "--test"])
+        .arg(&runner)
+        .current_dir(root.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    let results: serde_json::Value =
+        serde_json::from_slice(&fs::read(runner.parent().unwrap().join("results.json")).unwrap())
+            .unwrap();
+    let error = results["results"][0]["error"].as_str().unwrap();
+    assert!(error.starts_with("Error: helpers/check.ts:3:9:"), "{error}");
+    assert!(error.contains("import-free sentinel"), "{error}");
+}
+
+#[test]
+fn typescript_helper_failures_keep_source_locations_in_native_and_generated_runs() {
+    let helper = "import './dep'; import 'column-dep'; /* 𐐀 */ export function check(value: number): void { if (value !== 42) { throw new Error('helper rejected value'); } }\n";
+    let column = helper[..helper.find("new Error").unwrap()]
+        .encode_utf16()
+        .count()
+        + 1;
+    let root = fixture(&[
+        ("helpers/check.ts", helper),
+        ("helpers/dep.ts", "export const marker = true;"),
+        (
+            "node_modules/column-dep/package.json",
+            "{\"type\":\"module\",\"exports\":\"./index.js\"}",
+        ),
+        (
+            "node_modules/column-dep/index.js",
+            "export const marker = true;",
+        ),
+        (
+            "suite.fl",
+            "import { check } from \"./helpers/check.ts\"\ntest \"helper\" { check(1) }",
+        ),
+    ]);
+    for host in ["bun", "node"] {
+        // Bun reports the Error identifier; V8 reports the start of `new Error`.
+        let expected = format!(
+            "helpers/check.ts:1:{}",
+            column + if host == "bun" { 4 } else { 0 }
+        );
+        let output = command(root.path())
+            .args(["--host", host, "--reporter", "json"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{}", text(&output));
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let error = report["cases"][0]["error"].as_str().unwrap();
+        assert!(
+            error.contains(&expected),
+            "{host}: expected {expected}: {error}"
+        );
+        assert!(error.contains("helper rejected value"), "{error}");
+        let emitted = command(root.path())
+            .args(["--host", host, "--emit-only"])
+            .output()
+            .unwrap();
+        assert!(emitted.status.success(), "{}", text(&emitted));
+        let directory = root.path().join(".floe/tests/es");
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(directory.join("manifest.json")).unwrap()).unwrap();
+        let runner = directory.join(manifest["suites"][0]["runner"].as_str().unwrap());
+        let mut generated = Command::new(host);
+        if host == "node" {
+            generated.args(["--enable-source-maps", "--test"]);
+        } else {
+            generated.arg("test");
+        }
+        let output = generated
+            .arg(runner)
+            .current_dir(root.path())
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{}", text(&output));
+        assert!(text(&output).contains(&expected), "{}", text(&output));
+    }
+}
+
+#[test]
+fn typescript_helper_rewrites_preserve_all_ecmascript_line_breaks() {
+    let tail = "export function fail(): void { /* 𐐀 */ throw new Error('line break sentinel'); }";
+    let column = tail[..tail.find("new Error").unwrap()]
+        .encode_utf16()
+        .count()
+        + 1;
+    for line_break in ["\n", "\r", "\r\n", "\u{2028}", "\u{2029}"] {
+        let helper = format!("import './first';{line_break}import './second';{line_break}{tail}");
+        let root = fixture(&[
+            ("helper.ts", &helper),
+            ("first.ts", "export const first = 1;"),
+            ("second.ts", "export const second = 2;"),
+            (
+                "suite.fl",
+                "import { fail } from \"./helper.ts\"\ntest \"line breaks\" { fail() }",
+            ),
+        ]);
+        for host in ["bun", "node"] {
+            let output = command(root.path())
+                .args(["--host", host, "--reporter", "json"])
+                .output()
+                .unwrap();
+            assert!(!output.status.success(), "{}", text(&output));
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            let error = report["cases"][0]["error"].as_str().unwrap();
+            let expected = format!("helper.ts:3:{}", column + if host == "bun" { 4 } else { 0 });
+            assert!(
+                error.contains(&expected),
+                "{host}, {line_break:?}: expected {expected}: {error}"
+            );
+            assert!(error.contains("line break sentinel"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn malformed_typescript_inline_map_does_not_prevent_bun_execution() {
+    let root = fixture(&[
+        (
+            "helper.ts",
+            "export function value(): number { return 42; }\n//# sourceMappingURL=data:application/json;base64,not-a-map\n",
+        ),
+        (
+            "suite.fl",
+            "import { value } from \"./helper.ts\"\ntest \"helper\" { assert value() == 42 }",
+        ),
+    ]);
+    let output = command(root.path())
+        .args(["--host", "bun", "--reporter", "json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["passed"], 1);
+}
+
+#[test]
+fn migration_ambiguity_in_typescript_helpers_explains_how_to_pin_source() {
+    let root = fixture(&[
+        ("value.fl", "export fn value(): number { 42 }"),
+        ("value.ts", "export function value(): number { return 1; }"),
+        (
+            "helper.ts",
+            "import { value } from './value';\nexport function read(): number { return value(); }",
+        ),
+        (
+            "suite.fl",
+            "import { read } from \"./helper.ts\"\ntest \"candidate\" { assert read() == 42 }",
+        ),
+    ]);
+    let output = command(root.path()).output().unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    let message = text(&output);
+    assert!(
+        message.contains("helper.ts: ambiguous relative module ./value"),
+        "{message}"
+    );
+    assert!(
+        message.contains("explicit .ts, .tsx or .fl extension"),
+        "{message}"
+    );
+    fs::write(
+        root.path().join("helper.ts"),
+        "import { value } from './value.fl';\nexport function read(): number { return value(); }",
+    )
+    .unwrap();
+    for args in [vec![], vec!["--host", "node"], vec!["--emit-only"]] {
+        let output = command(root.path()).args(args).output().unwrap();
+        assert!(output.status.success(), "{}", text(&output));
+    }
+}
+
+#[test]
 fn list_and_failed_preserve_duplicate_identity_and_unrelated_failures() {
     let root = fixture(&[(
         "suite.fl",
@@ -1615,7 +1810,7 @@ fn serial_suites_observe_earlier_host_changes_to_typed_inputs() {
     assert!(!output.status.success(), "{}", text(&output));
     assert!(text(&output).contains("PASS mutate"), "{}", text(&output));
     assert!(
-        text(&output).contains("expected `number`, found `string`"),
+        text(&output).contains("TS2322") && text(&output).contains("b.fl:2:"),
         "{}",
         text(&output)
     );

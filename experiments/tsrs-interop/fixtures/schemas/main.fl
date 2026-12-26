@@ -3,10 +3,18 @@ import trusted { parseISO } from "date-fns/parseISO"
 import trusted { isValid } from "date-fns/isValid"
 import trusted { object, string as textSchema, safeParse } from "valibot"
 import trusted { greet, denied, forbiddenStatus } from "./sdk"
+import { z } from "zod"
+import { parse as parseValue } from "valibot"
+import { type as checkedType } from "arktype"
 
 const person = arkType({ name: "string", age: "number >= 0" })
 
 const eventSchema = object({ title: textSchema() })
+
+typealias User = {
+    name: string,
+    age: number,
+}
 
 export fn validEvent(title: string, date: string): boolean {
     const event = safeParse(eventSchema, { title: title })
@@ -30,4 +38,20 @@ export async fn greeting(name: string, age: number): string {
 
 export async fn forbidden(): string {
     denied() |> Promise.await
+}
+
+export fn zodUser(name: string, age: number): Result<User, Error> {
+    const schema = z.object({ name: z.string()?, age: z.number()?.min(0)? })?
+
+    schema.parse({ name: name, age: age })
+}
+
+export fn valibotEvent(title: string) {
+    parseValue(eventSchema, { title: title })
+}
+
+export fn arkUser(name: string, age: number): Result<User, Error> {
+    const schema = checkedType({ name: "string", age: "number >= 0" })?
+
+    schema.assert({ name: name, age: age })
 }

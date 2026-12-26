@@ -10,3 +10,7 @@ type IsUnion<T, Whole = T> = T extends Whole ? [Whole] extends [T] ? false : tru
 export declare function isTag<T extends { __tag: string }, K extends T['__tag']>(value: T, tag: K & (true extends IsUnion<K> ? never : unknown)): value is Extract<T, { __tag: K }>;
 export declare function isTag<T extends { __tag: string }>(value: T, tag: T['__tag']): boolean;
 export declare function matchTag<T extends { __tag: string }, R>(value: T, handlers: { [K in T['__tag']]: (variant: Extract<T, { __tag: K }>) => R }): R;
+/** Select a named variant from a generated tagged union. */
+export type Variant<T extends { __tag: string }, K extends T['__tag']> = Extract<T, { __tag: K }>;
+/** Require exhaustive handling of a generated union. */
+export declare function assertNever(value: never): never;

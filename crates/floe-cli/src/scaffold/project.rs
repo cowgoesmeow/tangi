@@ -209,7 +209,7 @@ pub(super) fn react_guide(tanstack: bool, layout: Layout) -> String {
         ("src/App.tsx", "bun x tsc -b")
     };
     format!(
-        "# Floe in React 19\n\n{install} Run `bun run dev` and click the counter in `{entry}`. It imports the typed `FloeCounter` from `src/FloeCounter.fl` through the local Vite plugin. Keep `floe` on PATH.\n\nRun `bun run floe:fmt`, `bun run floe:check`, `bun run build` and `{check}` to test changes. Build before type-checking so generated declarations and routes exist. Use `bun run floe:build` to refresh declarations while developing.\n\n{}",
+        "# Floe in React 19\n\n{install} Run `bun run dev` and try the publishing workflow in `{entry}`. `src/FloeReview.tsx` owns React hooks, events and markup. `src/review.fl` owns typed state transitions, exhaustive ADT matching and checklist transformations. Complete the checklist, submit for review, publish, then reset the draft. Keep `floe` on PATH.\n\nRun `bun run floe:fmt`, `bun run floe:check`, `bun run build` and `{check}` to test changes. Build before type-checking so generated declarations and routes exist. Use `bun run floe:build` to refresh declarations while developing. Add a state or action in Floe and update every match; TypeScript consumers use exported action factories and generated declarations without handwritten duplicate types.\n\n{}",
         include_str!("project/interop.md.in")
     )
 }

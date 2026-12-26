@@ -118,7 +118,7 @@ try {
     tails.push(performance.now() - start);
     if (dependencyChanges) dependencyEditMs.push(performance.now() - dependencyStart);
     const errors = diagnostic.params?.diagnostics?.filter(d => d.severity === 1) ?? [];
-    if (incompatible ? errors.length !== 1 || !/expected `number`.*found `string`/s.test(errors[0].message) : errors.length !== 0) {
+    if (incompatible ? errors.length !== 1 || !/expected `number`.*found `string`|Type 'string' is not assignable to type 'number'/s.test(errors[0].message) : errors.length !== 0) {
       throw new Error(`Dependency diagnostics did not reflect the current TypeScript signature: ${JSON.stringify(errors)}`);
     }
     const sample = await readFile(`/proc/${child.pid}/status`, "utf8");
