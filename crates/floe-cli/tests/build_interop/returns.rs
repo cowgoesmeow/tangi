@@ -1,6 +1,74 @@
 use super::{RECORDER, compile, fixture, rejected, run_checked};
 
 #[test]
+fn literal_union_returns_survive_exports_imports_and_declarations() {
+    let dir = fixture(&[
+        ("keys.fl", r#"
+export typealias Field = OneOf<"img_url", "background_img_url">
+export typealias Key = OneOf<"imgUrl", "backgroundImgUrl">
+export fn imageKey(field: Field): Key {
+    match field {
+        "img_url" -> "imgUrl",
+        "background_img_url" -> "backgroundImgUrl",
+    }
+}
+export fn inferred(flag: boolean) {
+    if flag { "imgUrl" } else { "backgroundImgUrl" }
+}
+export fn widened(flag: boolean, value: string) {
+    if flag { "imgUrl" } else { value }
+}
+export fn ordinary() { "ordinary" }
+export fn nested(a: boolean, b: boolean) {
+    if a {
+        if b { "imgUrl" } else { "backgroundImgUrl" }
+    } else {
+        if b { "backgroundImgUrl" } else { "imgUrl" }
+    }
+}
+"#),
+        ("main.fl", r#"
+import { Field, Key, imageKey, inferred } from "./keys"
+export fn imported(field: Field): Key { imageKey(field) }
+export fn importedInferred(flag: boolean): Key { inferred(flag) }
+export fn importedLiteral(): Key { imageKey("img_url") }
+"#),
+    ]);
+    compile(dir.path(), "keys.fl");
+    compile(dir.path(), "main.fl");
+    let actual = run_checked(dir.path(), r#"
+import { imageKey, inferred, ordinary, widened, nested } from './keys';
+import type { Field, Key } from './keys';
+import { imported, importedInferred } from './main';
+const fields: Field[] = ['img_url', 'background_img_url'];
+const keys: Key[] = fields.map(imageKey);
+const a: Key = inferred(true);
+const b: Key = imported(fields[1]);
+const nestedKey: Key = nested(false, true);
+const c: Key = importedInferred(false);
+// @ts-expect-error ordinary functions still widen to string
+const narrow: 'ordinary' = ordinary();
+// @ts-expect-error a dynamic string branch widens the result
+const dynamic: Key = widened(false, 'custom');
+if (false) {
+    // @ts-expect-error invalid input literal
+    imageKey('wrong');
+}
+console.log(JSON.stringify([keys, a, b, c]));
+"#);
+    assert_eq!(actual.trim(), r#"[["imgUrl","backgroundImgUrl"],"imgUrl","backgroundImgUrl","backgroundImgUrl"]"#);
+    let output = std::process::Command::new("node")
+        .current_dir(dir.path())
+        .arg(super::modules().join("typescript/bin/tsc"))
+        .args(["--strict", "--declaration", "--emitDeclarationOnly", "--target", "es2022",
+            "--module", "node16", "--outDir", "types", "keys.ts", "main.ts"])
+        .output().unwrap();
+    super::success(output);
+    std::fs::copy(dir.path().join("driver.ts"), dir.path().join("types/driver.ts")).unwrap();
+    super::success(super::typecheck(&dir.path().join("types"), "driver.ts"));
+}
+
+#[test]
 fn nested_result_returns_stop_at_the_first_failure_in_source_order() {
     let dir = fixture(&[
         ("counter.ts", RECORDER),

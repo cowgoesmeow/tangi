@@ -443,6 +443,23 @@ impl<'a> TypeScriptGenerator<'a> {
             } else {
                 docs.push(self.emit_type_expr(ret));
             }
+        } else if decl.body.ty.is_string_literal_union()
+            || matches!(decl.body.ty.as_ref(), Type::StringLiteral(_))
+        {
+            docs.push(pretty::str(": "));
+            if decl.async_fn {
+                docs.push(pretty::str("Promise<"));
+            }
+            let values = match decl.body.ty.as_ref() {
+                Type::StringLiteral(value) => vec![value.as_str()],
+                ty => ty.as_string_literal_variants().expect("literal union"),
+            };
+            docs.push(pretty::str(values.into_iter().map(|value| {
+                serde_json::to_string(value).expect("string literal serialization")
+            }).collect::<Vec<_>>().join(" | ")));
+            if decl.async_fn {
+                docs.push(pretty::str(">"));
+            }
         }
 
         for tp in &decl.type_params {

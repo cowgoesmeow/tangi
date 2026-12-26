@@ -1300,6 +1300,12 @@ fn resolve_from_source<'a>(
     // Track exported type names so we don't duplicate them
     let mut exported_type_names: HashSet<String> = HashSet::new();
 
+    // Imported inferred contracts must use the producer's checker, not a second
+    // syntactic inference rule. Only request evidence when a signature needs it.
+    let inferred_types = program.items.iter().any(|item| {
+        matches!(&item.kind, ItemKind::Function(decl) if decl.exported && decl.return_type.is_none())
+    }).then(|| crate::checker::Checker::with_imports(transitive.clone()).check_with_types(program).2);
+
     for item in &program.items {
         let name = match &item.kind {
             ItemKind::Function(f) => Some(&f.name),
@@ -1329,7 +1335,27 @@ fn resolve_from_source<'a>(
                 }
             }
             ItemKind::Function(decl) if decl.exported => {
-                imports.function_decls.push(ImportedFunction::from(decl));
+                let mut function = ImportedFunction::from(decl);
+                if function.return_type.is_none()
+                    && let Some(ty) = inferred_types.as_ref().and_then(|types| types.get(&decl.body.id))
+                    && let Some(values) = match ty.as_ref() {
+                        crate::checker::Type::StringLiteral(value) => Some(vec![value.as_str()]),
+                        ty => ty.as_string_literal_variants(),
+                    }
+                {
+                    function.return_type = Some(TypeExpr {
+                        kind: TypeExprKind::Named {
+                            name: "OneOf".to_string(),
+                            type_args: values.into_iter().map(|value| TypeExpr {
+                                kind: TypeExprKind::StringLiteral(value.to_string()),
+                                span: decl.body.span,
+                            }).collect(),
+                            bounds: Vec::new(),
+                        },
+                        span: decl.body.span,
+                    });
+                }
+                imports.function_decls.push(function);
             }
             ItemKind::TraitDecl(decl) if decl.exported => {
                 imports.trait_decls.push(decl.clone());

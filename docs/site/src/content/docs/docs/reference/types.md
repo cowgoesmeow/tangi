@@ -210,6 +210,27 @@ match method {
 
 Exhaustiveness is checked. Writing `type M = "a" | "b"` with a bare `|` is a compile error (**E201**) — use `OneOf<"a", "b">`.
 
+Literal return values are checked against the declared union, including match and
+if branches. Export the aliases from Floe rather than maintaining a TypeScript copy:
+
+```floe
+export typealias CustomerImgField = OneOf<"img_url", "background_img_url">
+export typealias CustomerImgFieldCamelCase = OneOf<"imgUrl", "backgroundImgUrl">
+
+export fn imageKey(field: CustomerImgField): CustomerImgFieldCamelCase {
+    match field {
+        "img_url" -> "imgUrl",
+        "background_img_url" -> "backgroundImgUrl",
+    }
+}
+```
+
+Unannotated literal-only branches infer a string-literal union, preserved by
+exported and imported calls and generated TypeScript declarations. A branch
+returning a general `string` widens the result to `string`. Ordinary string
+bindings and single-string unannotated functions retain normal string inference.
+An unsupported literal or general string cannot satisfy a narrower union return.
+
 ## Structural Intersections (`Intersect<>`)
 
 Combine types structurally:

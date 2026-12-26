@@ -723,7 +723,11 @@ impl Checker {
         }
 
         // Check body
-        let body_type = self.check_expr(&decl.body);
+        let body_type = if decl.return_type.is_some() {
+            self.check_literal_result(&decl.body)
+        } else {
+            self.check_expr(&decl.body)
+        };
         let uses_await = super::body_has_promise_await(&decl.body);
 
         // Unify the body type with the declared/fresh return type. This

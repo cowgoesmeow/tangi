@@ -127,6 +127,9 @@ impl Checker {
             return true;
         }
         match (a, b) {
+            (Type::StringLiteral(_), Type::StringLiteral(_)) => true,
+            (Type::String, Type::StringLiteral(_)) | (Type::StringLiteral(_), Type::String) => true,
+            (a, b) if a.is_string_literal_union() && b.is_string_literal_union() => true,
             (a, b) if a.is_result() && b.is_result() => {
                 match (a.result_ok(), a.result_err(), b.result_ok(), b.result_err()) {
                     (Some(o1), Some(e1), Some(o2), Some(e2)) => {
@@ -174,10 +177,28 @@ impl Checker {
         match (a, b) {
             (Type::Unknown | Type::Error, _) => b.clone(),
             (_, Type::Unknown | Type::Error) => a.clone(),
+            (Type::String, Type::StringLiteral(_)) | (Type::StringLiteral(_), Type::String) => {
+                Type::String
+            }
+            (Type::StringLiteral(a), Type::StringLiteral(b)) if a != b => {
+                Type::TsUnion(vec![Type::StringLiteral(a.clone()), Type::StringLiteral(b.clone())])
+            }
             (Type::Foreign { name: a_name, .. }, Type::Foreign { name: b_name, .. })
                 if a_name != b_name && same_foreign_base(a_name, b_name) =>
             {
                 Type::TsUnion(vec![a.clone(), b.clone()])
+            }
+            (Type::String, union) | (union, Type::String) if union.is_string_literal_union() => {
+                Type::String
+            }
+            (Type::TsUnion(left), Type::TsUnion(right)) => {
+                let mut merged = left.clone();
+                for member in right {
+                    if !merged.contains(member) {
+                        merged.push(member.clone());
+                    }
+                }
+                Type::TsUnion(merged)
             }
             (Type::TsUnion(parts), other) => {
                 let mut merged = parts.clone();

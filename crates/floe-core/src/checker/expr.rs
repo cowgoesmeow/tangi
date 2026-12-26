@@ -926,6 +926,29 @@ impl Checker {
         );
     }
 
+    /// Preserve literal evidence only at branch/annotated return boundaries.
+    /// Ordinary bindings, arrays and unannotated single-string functions widen.
+    pub(super) fn check_literal_result(&mut self, expr: &Expr) -> Type {
+        let ty = self.check_expr(expr);
+        self.refine_literal_result(expr, ty)
+    }
+
+    fn refine_literal_result(&mut self, expr: &Expr, ty: Type) -> Type {
+        let refined = match &expr.kind {
+            ExprKind::String(value) => Type::StringLiteral(value.clone()),
+            ExprKind::Block(items) => {
+                if let Some(ItemKind::Expr(tail)) = items.last().map(|item| &item.kind) {
+                    self.refine_literal_result(tail, ty)
+                } else {
+                    ty
+                }
+            }
+            _ => ty,
+        };
+        self.expr_types.insert(expr.id, Arc::new(refined.clone()));
+        refined
+    }
+
     fn check_match(&mut self, subject: &Expr, arms: &[MatchArm], span: Span) -> Type {
         let subject_ty = self.check_expr(subject);
         self.check_match_exhaustiveness(&subject_ty, arms, span);
@@ -937,7 +960,7 @@ impl Checker {
             if let Some(guard) = &arm.guard {
                 self.check_expr(guard);
             }
-            let arm_type = self.check_expr(&arm.body);
+            let arm_type = self.check_literal_result(&arm.body);
             self.env.pop_scope();
 
             self.merge_branch_result(
@@ -1011,11 +1034,11 @@ impl Checker {
                 );
             }
             self.env.push_scope();
-            types.push(self.check_expr(&branch.body));
+            types.push(self.check_literal_result(&branch.body));
             self.env.pop_scope();
         }
         self.env.push_scope();
-        let mut tail = self.check_expr(otherwise);
+        let mut tail = self.check_literal_result(otherwise);
         self.env.pop_scope();
         let result_span = |body: &Expr| {
             if let ExprKind::Block(items) = &body.kind
@@ -1581,6 +1604,12 @@ impl Checker {
                         let e = match arg {
                             Arg::Positional(e) | Arg::Named { value: e, .. } => e,
                         };
+                        if let Some(expected) = param_at(i + param_offset)
+                            && self.resolve_type_to_concrete(expected).is_string_literal_union()
+                        {
+                            arg_types[i + param_offset] =
+                                self.refine_literal_result(e, arg_types[i + param_offset].clone());
+                        }
                         if let ExprKind::DotShorthand { field, predicate } = &e.kind
                             && let Some(Type::Function {
                                 params: fn_params, ..
@@ -4672,6 +4701,9 @@ pub fn simple_resolve_type_expr<T>(type_expr: &crate::parser::ast::TypeExpr<T>) 
                     .map(simple_resolve_type_expr)
                     .unwrap_or(Type::Unknown)
             };
+            if name == "OneOf" {
+                return Type::TsUnion(type_args.iter().map(simple_resolve_type_expr).collect());
+            }
             if let Some(builtin) = super::types::BuiltinGeneric::named(name) {
                 return builtin.resolve(arg);
             }
@@ -4715,7 +4747,7 @@ pub fn simple_resolve_type_expr<T>(type_expr: &crate::parser::ast::TypeExpr<T>) 
             // Without environment context, typeof can't be resolved
             Type::Unknown
         }
-        TypeExprKind::StringLiteral(value) => Type::foreign(format!("\"{value}\"")),
+        TypeExprKind::StringLiteral(value) => Type::StringLiteral(value.clone()),
         TypeExprKind::Intersection(types) => {
             let resolved: Vec<Type> = types.iter().map(simple_resolve_type_expr).collect();
             let mut fields = Vec::new();
