@@ -502,6 +502,9 @@ pub fn check_match_exhaustiveness<T>(
     }
 
     if matches!(subject_ty, Type::Record(_))
+        // Invalid constructor patterns already have a type error.
+        && arms.iter().all(|arm| matches!(arm.pattern.kind,
+            PatternKind::Record { .. } | PatternKind::Wildcard | PatternKind::Binding(_)))
         && !coverage.product_is_covered(subject_ty, arms)
     {
             diagnostics.push(

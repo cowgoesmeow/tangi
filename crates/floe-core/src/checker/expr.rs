@@ -1668,6 +1668,12 @@ impl Checker {
                         if let Some(param_ty) = param_at(idx) {
                             let _ = unify::unify(param_ty, &actual_ty);
                         }
+                        if !pending.is_empty()
+                            && matches!(&actual_ty, Type::Function { return_type, .. }
+                                if matches!(return_type.as_ref(), Type::Tuple(_)))
+                        {
+                            self.expr_types.resolution_mut().callback_hints.insert(e.id);
+                        }
                         if idx < arg_types.len() {
                             arg_types[idx] = actual_ty;
                         }
