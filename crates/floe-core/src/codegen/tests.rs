@@ -85,6 +85,131 @@ assert.equal(defaults(), 14);
     );
 }
 
+#[test]
+fn captured_match_names_are_hygienic_in_strict_typescript() {
+    let dir = tempfile::tempdir().unwrap();
+    let modules = [
+        (
+            "bindings.ts",
+            r#"
+const $projection0 = 7
+export fn moduleValue(source: () -> number): number {
+    match source() { 0 -> $projection0, _ -> 8 }
+}
+export fn parameter($projection1: number, source: () -> number): number {
+    match source() { 0 -> $projection1, _ -> 8 }
+}
+export fn local(source: () -> number): number {
+    const $projection2 = 9
+    const ($projection3, $projection4) = (10, 11)
+    match source() { 0 -> $projection2 + $projection3 + $projection4, _ -> 8 }
+}
+export fn arrow(source: () -> number): number {
+    const read = ($projection5: number) => match source() { 0 -> $projection5, _ -> 8 }
+    read(12)
+}
+"#,
+        ),
+        (
+            "unused-parameter.ts",
+            r#"
+export fn unusedParameter($projection0: number, source: () -> number): number {
+    match source() { 0 -> 7, _ -> 8 }
+}
+"#,
+        ),
+        (
+            "unused-local.ts",
+            r#"
+export fn unusedLocal(source: () -> number): number {
+    const $projection0 = 7
+    match source() { 0 -> 7, _ -> 8 }
+}
+"#,
+        ),
+        (
+            "other-temporaries.ts",
+            r#"
+const $match2 = 19
+export fn other(source: () -> number): number {
+    match source() { 0 -> $match2, _ -> 8 }
+}
+"#,
+        ),
+        (
+            "imported.ts",
+            r#"
+import trusted { $projection0 } from "./dependency"
+export fn imported(source: () -> number): number {
+    match source() { 0 -> $projection0, _ -> 8 }
+}
+"#,
+        ),
+        ("left.ts", "const left = match 1 + 1 { 2 -> 7, _ -> 0 }"),
+        ("right.ts", "const right = match 1 + 1 { 2 -> 9, _ -> 0 }"),
+    ];
+    for (name, source) in modules {
+        std::fs::write(dir.path().join(name), emit_typed(source)).unwrap();
+    }
+    std::fs::write(
+        dir.path().join("dependency.ts"),
+        "export const $projection0 = 13;",
+    )
+    .unwrap();
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let checked = std::process::Command::new("node")
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--noEmit",
+            "--skipLibCheck",
+            "--target",
+            "es2022",
+            "--module",
+            "esnext",
+            "--moduleResolution",
+            "bundler",
+        ])
+        .args(modules.map(|(name, _)| dir.path().join(name)))
+        .current_dir(dir.path())
+        .output()
+        .expect("Node and the checkout TypeScript dependency must be available");
+    assert!(
+        checked.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let runner = format!(
+        r#"
+import assert from "node:assert/strict";
+import {{ moduleValue, parameter, local, arrow }} from {:?};
+import {{ other }} from {:?};
+import {{ imported }} from {:?};
+const source = () => 0;
+assert.equal(moduleValue(source), 7);
+assert.equal(parameter(17, source), 17);
+assert.equal(local(source), 30);
+assert.equal(arrow(source), 12);
+assert.equal(other(source), 19);
+assert.equal(imported(source), 13);
+"#,
+        dir.path().join("bindings.ts"),
+        dir.path().join("other-temporaries.ts"),
+        dir.path().join("imported.ts"),
+    );
+    let execution = std::process::Command::new("bun")
+        .args(["--eval", &runner])
+        .output()
+        .expect("Bun must be available for generated TypeScript regression");
+    assert!(
+        execution.status.success(),
+        "{}",
+        String::from_utf8_lossy(&execution.stderr)
+    );
+}
+
 // ── Basic Expressions ────────────────────────────────────────
 
 #[test]
