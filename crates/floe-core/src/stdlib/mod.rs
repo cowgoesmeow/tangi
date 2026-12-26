@@ -29,6 +29,8 @@ use std::sync::{Arc, LazyLock};
 
 use crate::checker::{Type, type_any_nested};
 
+pub(crate) const ARRAY_FILTER_MAP_CODEGEN: &str = "$floeFilterMap($0, $1)";
+
 /// A standard library function definition.
 #[derive(Debug, Clone)]
 pub struct StdlibFn {

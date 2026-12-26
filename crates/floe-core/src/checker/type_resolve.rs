@@ -343,7 +343,7 @@ impl Checker {
             }
             // Private aliases must expand before leaving producer scope.
             // Locally, keep the name of a nested record for field navigation.
-            return self.resolving_import_signatures
+            return self.signature_scope == super::SignatureScope::Imported
                 || self.expanding_types.is_empty()
                 || !matches!(alias.kind, super::TypeExprKind::Record(_));
         }

@@ -56,20 +56,29 @@ export function transform<T,U>(x:T, fn:(v:T)=>U):U { return fn(x); }";
 #[test]
 fn indexed_utility_overloads_preserve_the_selected_result() {
     let dir = fixture(&[
-        ("sdk.ts", r#"
+        (
+            "sdk.ts",
+            r#"
 type Row = Readonly<Pick<{ id: number; name: string; hidden: boolean }, 'id' | 'name'>>;
 export function read(key: 'id'): Row['id'];
 export function read(key: 'name'): Row['name'];
 export function read(key: keyof Row) { return ({id: 42, name: 'Ada'})[key]; }
-"#),
-        ("main.fl", r#"
+"#,
+        ),
+        (
+            "main.fl",
+            r#"
 import trusted { read } from "./sdk"
 export fn id(): number { read("id") }
 export fn name(): string { read("name") }
-"#),
+"#,
+        ),
     ]);
     compile(dir.path(), "main.fl");
-    let output = run_checked(dir.path(), "import { id, name } from './main'; console.log(id(), name());");
+    let output = run_checked(
+        dir.path(),
+        "import { id, name } from './main'; console.log(id(), name());",
+    );
     assert_eq!(output.trim(), "42 Ada");
 }
 
@@ -144,7 +153,7 @@ export fn greeting(): string { read().greet() }"#;
         "Ada Ada Ada"
     );
     for (body, codes) in [
-        ("bad() { read().missing }", &["E021", "E059"][..]),
+        ("bad() { read().missing }", &["E021"][..]),
         ("bad(): number { read().label }", &["E001"]),
     ] {
         let invalid = format!("import trusted {{ read }} from \"./sdk\"\nexport fn {body}");
@@ -181,7 +190,7 @@ export fn input(): string { select({ label: "ok" }) }"#;
     );
     for (body, codes) in [
         ("read().child.payload", &["E059"][..]),
-        ("read().missing", &["E021", "E059"]),
+        ("read().missing", &["E021"]),
         (
             "const row = read()\n    const label = row.label\n    row",
             &["E059"],
@@ -218,6 +227,13 @@ export fn label(): string {
     let invalid = source.replace("row.label", "row.age");
     let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
     rejected(dir.path(), "main.fl", &["E059"]);
+    let unrelated = format!("{invalid}\nexport fn make() {{ (value) => value.name }}");
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &unrelated)]);
+    let diagnostics = rejected(dir.path(), "main.fl", &["E001", "E059"]);
+    assert!(
+        diagnostics.contains("main.fl:7:37"),
+        "{diagnostics}"
+    );
 }
 
 #[test]
@@ -248,8 +264,8 @@ export fn chained(): string {
         "Ada 37 Ada Ada Ada"
     );
     for (body, codes) in [
-        ("read().missing", &["E021", "E059"][..]),
-        ("person.missing", &["E021", "E059"]),
+        ("read().missing", &["E021"][..]),
+        ("person.missing", &["E021"]),
         ("read().payload", &["E059"]),
         ("person.child.payload", &["E059"]),
         ("const alias = person\n    alias.payload", &["E059"]),
@@ -287,7 +303,7 @@ export fn count(): number {
         "Ada 37"
     );
     for (replacement, codes) in [
-        ("first.get().wrong", &["E021", "E059"][..]),
+        ("first.get().wrong", &["E021"][..]),
         ("first.missing()", &["TS2339"]),
         ("first.unchecked()", &["E059"]),
     ] {
@@ -385,7 +401,7 @@ export fn valid(): boolean { validate(builder).success }"#;
     for field in ["output", "issues", "missing"] {
         let invalid = source.replace(".success", &format!(".{field}"));
         let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
-        rejected(dir.path(), "main.fl", &["E021", "E059"]);
+        rejected(dir.path(), "main.fl", &["E021"]);
     }
 }
 

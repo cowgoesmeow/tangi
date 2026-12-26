@@ -1,4 +1,7 @@
-use super::{StdlibFn, Type, array_of, fun, option_of, record_of, result_of, stdlib_fn, tv};
+use super::{
+    ARRAY_FILTER_MAP_CODEGEN, StdlibFn, Type, array_of, fun, option_of, record_of, result_of,
+    stdlib_fn, tv,
+};
 
 #[rustfmt::skip]
 pub fn register(fns: &mut Vec<StdlibFn>) {
@@ -41,7 +44,7 @@ pub fn register(fns: &mut Vec<StdlibFn>) {
         stdlib_fn!("Array", "zip", [array_of(t.clone()), array_of(u.clone())], array_of(Type::Tuple(vec![t.clone(), u.clone()])), "(() => { const $array = $0; const $other = $1; const $count = Math.min($array.length, $other.length); const $pairs = []; for (let $index = 0; $index < $count; $index++) $pairs.push([$array[$index], $other[$index]] as const); return $pairs; })()"),
         stdlib_fn!("Array", "from", [array_of(t.clone()), fun(vec![t.clone(), Type::Number], u.clone())], array_of(u.clone()), "Array.from($0, $1)"),
         stdlib_fn!("Array", "mapResult", [array_of(t.clone()), fun(vec![t.clone()], result_of(u.clone(), tv(2)))], result_of(array_of(u.clone()), tv(2)), "(() => { const _a = $0; const _f = $1; const _r = []; for (const _v of _a) { const _res = _f(_v); if (!_res.ok) return _res; _r.push(_res.value); } return { ok: true as const, value: _r }; })()"),
-        stdlib_fn!("Array", "filterMap", [array_of(t.clone()), fun(vec![t.clone()], option_of(u.clone()))], array_of(u.clone()), "$floeFilterMap($0, $1)"),
+        stdlib_fn!("Array", "filterMap", [array_of(t.clone()), fun(vec![t.clone()], option_of(u.clone()))], array_of(u.clone()), ARRAY_FILTER_MAP_CODEGEN),
         stdlib_fn!("Array", "partition", [array_of(t.clone()), fun(vec![t.clone()], Type::Bool)], Type::Tuple(vec![array_of(t.clone()), array_of(t.clone())]), "(() => { const _a = $0; const _f = $1; const _t = []; const _u = []; for (const _v of _a) { (_f(_v) ? _t : _u).push(_v); } return [_t, _u] as const; })()"),
         stdlib_fn!("Array", "flatten", [array_of(array_of(t.clone()))], array_of(t.clone()), "$0.flat()"),
         stdlib_fn!("Array", "findLast", [array_of(t.clone()), fun(vec![t.clone()], Type::Bool)], option_of(t.clone()), "$0.findLast($1)"),

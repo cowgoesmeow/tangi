@@ -26,15 +26,32 @@ pub(super) fn render(
     nested: &mut HashMap<ExprId, usize>,
     regions: &mut Vec<(Range<usize>, Span)>,
 ) -> Option<()> {
+    render_variants(out, expr, scope, nested, regions, &[])
+}
+
+pub(super) fn render_variants(
+    out: &mut String,
+    expr: &Expr,
+    scope: &[&str],
+    nested: &mut HashMap<ExprId, usize>,
+    regions: &mut Vec<(Range<usize>, Span)>,
+    unit_variants: &[&str],
+) -> Option<()> {
     let start = out.len();
     match &expr.kind {
-        ExprKind::Unwrap(inner) => render(out, inner, scope, nested, regions)?,
+        ExprKind::Unwrap(inner) => render_variants(out, inner, scope, nested, regions, unit_variants)?,
         ExprKind::Identifier(name) if scope.contains(&name.as_str()) => out.push_str(name),
         // Use the same present-value query as for an Option parameter. TSRS
         // selects the formal; the checker enforces optionality and codegen
         // chooses the formal's null or undefined representation.
         ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE => {
             out.push_str("undefined")
+        }
+        ExprKind::Construct { type_name, args, spread: None, .. }
+            if args.is_empty() && unit_variants.contains(&type_name.as_str()) =>
+        {
+            write!(out, "{{ {}: {} }}", crate::type_layout::TAG_FIELD,
+                serde_json::to_string(type_name).ok()?).ok()?;
         }
         ExprKind::Call { args, .. }
         | ExprKind::Construct {
@@ -47,7 +64,7 @@ pub(super) fn render(
                 ExprKind::Call {
                     callee, type_args, ..
                 } => {
-                    render(out, callee, scope, nested, regions)?;
+                    render_variants(out, callee, scope, nested, regions, unit_variants)?;
                     render_type_args(out, type_args);
                 }
                 ExprKind::Construct { type_name, .. } if scope.contains(&type_name.as_str()) => {
@@ -59,7 +76,7 @@ pub(super) fn render(
                     let [Arg::Positional(value)] = args.as_slice() else {
                         return None;
                     };
-                    return render(out, value, scope, nested, regions);
+                    return render_variants(out, value, scope, nested, regions, unit_variants);
                 }
                 _ => return None,
             }
@@ -69,7 +86,7 @@ pub(super) fn render(
                     return None;
                 };
                 // Recursive rendering records the most specific source origin.
-                render(out, arg, scope, nested, regions)?;
+                render_variants(out, arg, scope, nested, regions, unit_variants)?;
                 out.push(',');
             }
             out.push(')');
@@ -79,21 +96,21 @@ pub(super) fn render(
         ExprKind::String(s) => out.push_str(&serde_json::to_string(s).ok()?),
         ExprKind::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         ExprKind::Member { object, field } => {
-            render(out, object, scope, nested, regions)?;
+            render_variants(out, object, scope, nested, regions, unit_variants)?;
             out.push('.');
             out.push_str(field);
         }
         ExprKind::Binary { left, op, right } => {
             out.push('(');
-            render(out, left, scope, nested, regions)?;
+            render_variants(out, left, scope, nested, regions, unit_variants)?;
             write!(out, " {} ", crate::codegen::binop_str(*op)).ok()?;
-            render(out, right, scope, nested, regions)?;
+            render_variants(out, right, scope, nested, regions, unit_variants)?;
             out.push(')');
         }
         ExprKind::Array(elements) => {
             out.push('[');
             for e in elements {
-                render(out, e, scope, nested, regions)?;
+                render_variants(out, e, scope, nested, regions, unit_variants)?;
                 out.push(',');
             }
             out.push(']');
@@ -102,7 +119,7 @@ pub(super) fn render(
             out.push('{');
             for (key, e) in fields {
                 write!(out, "{}:", serde_json::to_string(key).ok()?).ok()?;
-                render(out, e, scope, nested, regions)?;
+                render_variants(out, e, scope, nested, regions, unit_variants)?;
                 out.push(',');
             }
             out.push('}');
@@ -112,7 +129,7 @@ pub(super) fn render(
             params,
             body,
         } => {
-            render_callback(out, params, body, scope, nested, regions)?;
+            render_callback(out, params, body, scope, nested, regions, unit_variants)?;
         }
         _ => return None,
     }
@@ -127,6 +144,7 @@ fn render_callback(
     scope: &[&str],
     nested: &mut HashMap<ExprId, usize>,
     regions: &mut Vec<(Range<usize>, Span)>,
+    unit_variants: &[&str],
 ) -> Option<()> {
     let mut inner = scope.to_vec();
     out.push('(');
@@ -145,7 +163,7 @@ fn render_callback(
     // Keep contextual return typing: a temporary widens discriminant literals
     // before overload selection and generic inference can use the callback.
     out.push_str(")=>(");
-    render(out, body, &inner, nested, regions)?;
+    render_variants(out, body, &inner, nested, regions, unit_variants)?;
     out.push(')');
     Some(())
 }

@@ -9,11 +9,11 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.25.0-privfloe.1.tgz
+bun add -d ./linux-x64/cli-0.26.0-privfloe.1.tgz
 bunx --no-install floe --version
 ```
 
-The fork version in this checkout is `0.25.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The fork version in this checkout is `0.26.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
@@ -25,7 +25,7 @@ zip and unzip. Start Kiri, run `bun install --frozen-lockfile`, then
 run downloads the builder image and Rust targets. Kiri caches them and the
 cross-build output under `target/kiri` and in its image store.
 
-`dist/release/` contains `SHA256SUMS` and these standalone CLI archives:
+`dist/release/` contains `SHA256SUMS`, `floe-vscode-<release>.vsix` and these standalone CLI archives:
 
 | Platform | Archive | Local verification |
 |---|---|---|
@@ -36,6 +36,12 @@ cross-build output under `target/kiri` and in its image store.
 Verify the archive against `SHA256SUMS`, extract it, and put `floe`
 (`floe.exe` on Windows) on `PATH`. Test filesystem watching and editor
 integration on the target machine before relying on them.
+
+The VSIX is platform-independent and contains no compiler. Install and upgrade it
+using the [editor guide](./vscode/). The local release gate requires exactly the three
+CLI archives, the versioned VSIX and `SHA256SUMS`; unexpected or stale files fail
+before upload. mise continues to install only the platform-specific CLI archive,
+not the VSIX.
 
 ## Commands
 
@@ -330,11 +336,40 @@ The compiler refuses to overwrite untracked or manually edited output. If upgrad
 from an older compiler, choose a fresh output directory or move old generated files
 aside first. Generated expression source maps locate diagnostics in Floe source.
 
-Source maps and host stack rendering are separate. Run published JavaScript with
+Source maps and host stack rendering are separate. Maps reference original sources
+relative to the output file, keeping nested modules with the same basename distinct
+without embedding absolute build-machine paths. Across Windows drives, maps instead
+use stable `floe:///` identities with embedded source content. Inline maps supplied
+by TypeScript peers retain their original source paths and content. Run published JavaScript with
 `node --enable-source-maps` to display original `.fl` expression locations.
 Browser DevTools can consume the emitted maps when source maps are enabled.
-Standalone Bun execution of prebuilt `.js` may still display generated JavaScript
-frames; emitting a map does not force the host to use it.
+Standalone Bun (including 1.4.5) can still display generated JavaScript frames for
+prebuilt or bundled JavaScript; emitting a map does not force the host to use it.
+For original Floe stack locations, use Node with `--enable-source-maps` and a bundler
+that composes input maps (such as esbuild). When bundling generated TypeScript,
+preserve its inline maps and enable output maps.
+
+To inspect an actual Bun frame externally, retain the generated `.js.map` and
+use Node's built-in source-map consumer. Copy the generated line and column from
+the Bun stack (both are one-based):
+
+```bash
+node --input-type=module - dist/worker.js.map 3 15 <<'JS'
+import { readFileSync } from "node:fs";
+import { SourceMap } from "node:module";
+const [file, line, column] = process.argv.slice(2);
+const entry = new SourceMap(JSON.parse(readFileSync(file, "utf8")))
+  .findEntry(Number(line) - 1, Number(column) - 1);
+if (entry.originalSource === undefined) {
+  throw new Error("No original mapping for that frame");
+}
+console.log(`${entry.originalSource}:${entry.originalLine + 1}:${entry.originalColumn + 1}`);
+JS
+```
+
+For bundles, use the bundle's composed external map, not an individual module's
+map. For example, esbuild's `--sourcemap` produces a linked external bundle map.
+This remaps the location without depending on Bun's native stack renderer.
 
 Repeated builds still check the source and report warnings. If every import
 resolves directly to another Floe file in the build, Floe can reuse unchanged

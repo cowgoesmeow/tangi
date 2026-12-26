@@ -1142,6 +1142,59 @@ export fn make(): Row { Row { text: loadPerson().text } }
 }
 
 #[test]
+fn grouped_calls_and_awaited_imports_preserve_nested_result_context() {
+    let worker = r#"
+export async fn later<T>(value: T): T { value }
+export fn select(note: string, value: Result<number, string>, other: Result<number, string>): Result<number, string> {
+    if note == "first" { value } else { other }
+}
+"#;
+    let main = r#"
+import { later, select } from "./worker"
+export type Reply<T> = Ready(T) | Missing
+export type Batch = { rows: Array<(Reply<number>, Reply<string>)> }
+fn transform(make: () -> Reply<string>): Reply<string> { make() }
+export async fn load(): Batch {
+    const n = 7 |> later |> await
+    const name = transform(() => match Ready(n) { Ready(_) -> Ready("Ada"), Missing -> Missing })
+    Batch { rows: [(Ready(n), name), (Missing, Ready("Lin"))] }
+}
+export const repeated: Result<number, string> = Ok(9) |> (select)(other: _, note: "first", value: _)
+export const direct: Result<number, string> = (select)(other: Ok(3), value: Ok(2), note: "second")
+"#;
+    let dir = fixture(&[("worker.fl", worker), ("main.fl", main)]);
+    compile(dir.path(), "worker.fl");
+    compile(dir.path(), "main.fl");
+    let result = run_checked(dir.path(), r#"
+import { load, repeated, direct, type Reply } from './main';
+async function verify() {
+    const rows: Array<readonly [Reply<number>, Reply<string>]> = (await load()).rows;
+    // @ts-expect-error a numeric reply cannot be consumed as a string reply
+    const wrong: Reply<string> = (await load()).rows[0][0];
+    if (!repeated.ok || repeated.value !== 9 || !direct.ok || direct.value !== 3) throw Error('slots');
+    const [n, name] = rows[0];
+    if (n.__tag !== 'Ready' || name.__tag !== 'Ready') throw Error('payload');
+    console.log(n.value, name.value);
+}
+verify();
+"#);
+    assert_eq!(result.trim(), "7 Ada");
+    for invalid in [
+        "export fn wrong(): number { later(1) }",
+        "export async fn wrong(): string { later(1) |> await }",
+        "export const wrong = Ok(1) |> (select)(note: _, value: _, other: Ok(3))",
+        "export const wrong = (select)(value: Ok(2), other: Ok(3), bad: \"first\")",
+    ] {
+        let source = format!("{main}\n{invalid}\n");
+        let dir = fixture(&[("worker.fl", worker), ("main.fl", &source)]);
+        let output = build_file(dir.path(), "main.fl");
+        assert!(!output.status.success(), "{invalid}");
+        let diagnostics = String::from_utf8_lossy(&output.stderr);
+        assert!(diagnostics.contains("main.fl") && diagnostics.contains("E001"), "{diagnostics}");
+    }
+}
+
+#[test]
 fn imported_callbacks_follow_parameter_dependencies_in_named_pipes() {
     let dir = fixture(&[
         ("compose.fl", r#"

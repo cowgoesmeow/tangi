@@ -564,7 +564,12 @@ fn cmd_build_file_stdout(path: &Path) -> Result<()> {
     let cwd = current_working_dir()?;
     let canonical = path.canonicalize()?;
     let relative = source_relative_to_cwd(&canonical, &cwd)?;
-    let mut artifacts = emit::artifacts(&cwd, vec![output], Emit::Ts, Path::new(""))?;
+    let mut artifacts = emit::artifacts(
+        &cwd,
+        vec![output],
+        Emit::Ts,
+        emit::OutputLayout { prefix: Path::new(""), directory: &cwd },
+    )?;
     let body = artifacts
         .remove(&relative.with_extension("ts"))
         .or_else(|| artifacts.remove(&relative.with_extension("tsx")))
@@ -758,7 +763,7 @@ fn build_project(
             cwd,
             pending,
             project.emit,
-            &project.prefix,
+            emit::OutputLayout { prefix: &project.prefix, directory: &project.output },
             cache.changed(),
             cache.take_artifacts(),
         )?
@@ -770,7 +775,12 @@ fn build_project(
         if let Some(files) = receipt.as_ref().and_then(|r| r.reuse(&project.output)) {
             files
         } else {
-            let files = emit::artifacts(cwd, pending, project.emit, &project.prefix)?;
+            let files = emit::artifacts(
+                cwd,
+                pending,
+                project.emit,
+                emit::OutputLayout { prefix: &project.prefix, directory: &project.output },
+            )?;
             stamp = receipt
                 .filter(|_| !standalone.as_ref().is_some_and(|cache| cache.complete()))
                 .map(|r| (r.digest(&files), r));
@@ -1089,7 +1099,7 @@ fn collect_fl_files(
         if kind.is_symlink() && path.is_dir() {
             bail!("cannot traverse symlinked directory {}", path.display());
         }
-        if path.is_dir() {
+        if kind.is_dir() {
             if implicit && path.join("package.json").is_file() {
                 skip_package(&path)?;
                 continue;

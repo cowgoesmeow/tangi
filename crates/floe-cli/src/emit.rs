@@ -20,6 +20,12 @@ pub(super) enum Emit {
 
 type Files = BTreeMap<PathBuf, String>;
 
+#[derive(Clone, Copy)]
+pub(super) struct OutputLayout<'a> {
+    pub prefix: &'a Path,
+    pub directory: &'a Path,
+}
+
 fn output_path<'a>(path: &'a Path, prefix: &Path) -> Result<&'a Path> {
     path.strip_prefix(prefix).with_context(|| {
         format!(
@@ -376,9 +382,9 @@ pub(super) fn test_artifacts(
                     .get(&path)
                     .is_some_and(|p| p.extension().is_some_and(|e| e == "fl"))
                 {
-                    compose(&js, &code, map)?
+                    compose(&js, &code, map, None)?
                 } else if let Some(inner) = graph.rewrite_maps.get(&path) {
-                    compose_maps(&js, inner, &map, true)?
+                    relocate_helper_sources(&compose_maps(&js, inner, &map, true)?)?
                 } else {
                     relocate_helper_sources(&map)?
                 };
@@ -533,6 +539,7 @@ fn relocate_map(map: &SourceMap, rewrite: &SourceMap, interpolate: bool) -> Resu
             token.get_src_line(),
             token.get_src_col(),
             token.get_source_id().map(|_| source),
+            token.get_name_id().and_then(|id| map.get_name(id)).map(|name| builder.add_name(name)),
         ));
     }
     if interpolate {
@@ -547,14 +554,15 @@ fn relocate_map(map: &SourceMap, rewrite: &SourceMap, interpolate: bool) -> Resu
                     origin.get_src_line(),
                     origin.get_src_col() + boundary.get_src_col() - origin.get_dst_col(),
                     origin.get_source_id().map(|_| source),
+                    origin.get_name_id().and_then(|id| map.get_name(id)).map(|name| builder.add_name(name)),
                 ));
             }
         }
     }
     tokens.sort_unstable_by_key(|token| (token.0, token.1));
     tokens.dedup_by_key(|token| (token.0, token.1));
-    for (row, column, src_row, src_column, source) in tokens {
-        builder.add_token(row, column, src_row, src_column, source, None);
+    for (row, column, src_row, src_column, source, name) in tokens {
+        builder.add_token(row, column, src_row, src_column, source, name);
     }
     Ok(builder.into_sourcemap())
 }
@@ -587,20 +595,101 @@ fn relative_request(from: &Path, target: &Path) -> Result<String> {
     })
 }
 
+struct SourceMapLocation<'a> {
+    parent: &'a Path,
+    module: &'a Path,
+    package: &'a Path,
+}
+
+impl SourceMapLocation<'_> {
+    fn source_name(&self, source: &Path, index: Option<usize>) -> Result<String> {
+        let parent = floe_core::environment::absolute(self.parent);
+        let source = floe_core::environment::absolute(source);
+        if parent.components().next() == source.components().next() {
+            return relative_request(&parent, &source);
+        }
+        self.virtual_name(&source, index)
+    }
+
+    fn virtual_name(&self, source: &Path, index: Option<usize>) -> Result<String> {
+        // No filesystem-relative path exists across Windows volumes. Preserve
+        // embedded-source identity without exposing the build machine's paths.
+        let module = floe_core::environment::absolute(self.module);
+        let package = floe_core::environment::absolute(self.package);
+        let relative = source_relative_to_cwd(&module, &package)?;
+        let mut path = relative.to_string_lossy().replace('\\', "/");
+        if source != module {
+            let index = index.context("missing upstream source index")?;
+            let filename = source.file_name().context("missing upstream filename")?;
+            path.push_str(&format!("/sources/{index}/{}", filename.to_string_lossy()));
+        }
+        let mut identity = url::Url::parse("floe:///")?;
+        identity.set_path(&path);
+        Ok(identity.into())
+    }
+
+    fn sources(&self, map: &SourceMap) -> Result<Vec<String>> {
+        if self.module.extension().is_some_and(|ext| ext == "fl") {
+            return Ok(vec![self.source_name(self.module, None)?]);
+        }
+        let module = floe_core::environment::absolute(self.module);
+        let mut base = url::Url::from_file_path(&module)
+            .map_err(|()| anyhow!("invalid source-map module path {}", module.display()))?;
+        if let Some(root) = map.get_source_root().filter(|root| !root.is_empty()) {
+            let path = Path::new(root);
+            base = if path.is_absolute() {
+                url::Url::from_directory_path(floe_core::environment::absolute(path))
+                    .map_err(|()| anyhow!("invalid source-map root {root}"))?
+            } else {
+                let root = if root.ends_with('/') { root.to_owned() } else { format!("{root}/") };
+                base.join(&root)?
+            };
+        }
+        map.get_sources()
+            .enumerate()
+            .map(|(index, source)| {
+                // File paths omit URL query and fragment identifiers. A single
+                // component can supply several independently mapped modules.
+                let tail = source.strip_prefix(r"\\?\").unwrap_or(source);
+                let suffix = tail
+                    .find(['?', '#'])
+                    .map_or(source.len(), |i| source.len() - tail.len() + i);
+                let path = Path::new(&source[..suffix]);
+                let resolved = if base.scheme() == "file" && path.is_absolute() {
+                    let file = url::Url::from_file_path(floe_core::environment::absolute(path))
+                        .map_err(|()| anyhow!("invalid source-map path {source}"))?;
+                    file.join(&source[suffix..])?
+                } else {
+                    base.join(source)?
+                };
+                if resolved.scheme() != "file" {
+                    return Ok(resolved.into());
+                }
+                let mut name = match resolved.to_file_path() {
+                    Ok(path) => self.source_name(&path, Some(index)),
+                    Err(()) => self.virtual_name(Path::new(resolved.path()), Some(index)),
+                }?;
+                name.push_str(&resolved[url::Position::AfterPath..]);
+                Ok(name)
+            })
+            .collect()
+    }
+}
+
 pub(super) fn artifacts(
     cwd: &Path,
     inputs: Vec<CompiledFile>,
     mode: Emit,
-    prefix: &Path,
+    layout: OutputLayout<'_>,
 ) -> Result<Files> {
-    artifacts_incremental(cwd, inputs, mode, prefix, None, &BTreeSet::new())
+    artifacts_incremental(cwd, inputs, mode, layout, None, &BTreeSet::new())
 }
 
 pub(super) fn artifacts_reusing(
     cwd: &Path,
     inputs: Vec<CompiledFile>,
     mode: Emit,
-    prefix: &Path,
+    layout: OutputLayout<'_>,
     selected: BTreeSet<PathBuf>,
     outputs: Files,
 ) -> Result<Files> {
@@ -612,7 +701,7 @@ pub(super) fn artifacts_reusing(
         cwd,
         inputs,
         mode,
-        prefix,
+        layout,
         Some(&mut cache),
         &BTreeSet::new(),
         Some(selected),
@@ -623,6 +712,7 @@ pub(super) fn artifacts_reusing(
 pub(super) struct Cache {
     sources: Files,
     outputs: Files,
+    layout: Option<(PathBuf, PathBuf)>,
     #[cfg(test)]
     pub(super) selected: BTreeSet<PathBuf>,
 }
@@ -631,11 +721,11 @@ pub(super) fn artifacts_incremental(
     cwd: &Path,
     inputs: Vec<CompiledFile>,
     mode: Emit,
-    prefix: &Path,
+    layout: OutputLayout<'_>,
     cache: Option<&mut Cache>,
     dirty: &BTreeSet<PathBuf>,
 ) -> Result<Files> {
-    artifacts_with_selection(cwd, inputs, mode, prefix, cache, dirty, None)
+    artifacts_with_selection(cwd, inputs, mode, layout, cache, dirty, None)
 }
 
 fn selected_sources(graph: &SourceGraph, selected: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
@@ -671,15 +761,44 @@ fn expected_outputs(sources: &Files, prefix: &Path, mode: Emit) -> Result<BTreeS
     Ok(expected)
 }
 
+impl Cache {
+    fn select_layout(&mut self, layout: &OutputLayout<'_>) {
+        if let Some((prefix, directory)) = &self.layout {
+            if prefix == layout.prefix && directory == layout.directory {
+                return;
+            }
+            self.sources.clear();
+            self.outputs.clear();
+        }
+        self.layout = Some((layout.prefix.to_owned(), layout.directory.to_owned()));
+    }
+}
+
+fn check_helper_collision(sources: &Files, prefix: &Path) -> Result<()> {
+    for path in sources.keys() {
+        let path = output_path(path, prefix)?.with_extension("js");
+        ensure!(
+            path != Path::new("floe-helpers.js"),
+            "helper output collision: {}",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
 fn artifacts_with_selection(
     cwd: &Path,
     inputs: Vec<CompiledFile>,
     mode: Emit,
-    prefix: &Path,
-    cache: Option<&mut Cache>,
+    layout: OutputLayout<'_>,
+    mut cache: Option<&mut Cache>,
     dirty: &BTreeSet<PathBuf>,
     selected: Option<BTreeSet<PathBuf>>,
 ) -> Result<Files> {
+    let prefix = layout.prefix;
+    if let Some(cache) = cache.as_deref_mut() {
+        cache.select_layout(&layout);
+    }
     let helpers = mode == Emit::Js && crate::helpers::enabled_at(cwd)?;
     if inputs.is_empty() {
         let mut outputs = Files::new();
@@ -700,14 +819,7 @@ fn artifacts_with_selection(
         sources, originals, ..
     } = graph;
     if helpers {
-        for path in sources.keys() {
-            let path = output_path(path, prefix)?.with_extension("js");
-            ensure!(
-                path != Path::new("floe-helpers.js"),
-                "helper output collision: {}",
-                path.display()
-            );
-        }
+        check_helper_collision(&sources, prefix)?;
     }
     let mut emitted = if selected.as_ref().is_some_and(BTreeSet::is_empty) {
         // The in-memory cache already validated this complete source graph.
@@ -734,15 +846,22 @@ fn artifacts_with_selection(
                 .with_context(|| format!("missing emitted file {}", name.display()))
         };
         let declaration = take("d.ts")?;
+        let original = originals.get(path).context("missing original module path")?;
         let path = output_path(path, prefix)?;
+        let destination = cwd.join(layout.directory).join(path);
+        let location = SourceMapLocation {
+            parent: destination.parent().context("missing output parent")?,
+            module: original,
+            package: cwd,
+        };
         match mode {
             Emit::Ts => {
                 outputs.insert(path.with_extension("d.fl.ts"), declaration);
-                outputs.insert(path.to_owned(), code.clone());
+                outputs.insert(path.to_owned(), relocate_inline_map(code, &location)?);
             }
             Emit::Js => {
                 let js = path.with_extension("js");
-                let map = compose(&js, code, take("js.map")?)?;
+                let map = compose(&js, code, take("js.map")?, Some(&location))?;
                 outputs.insert(path.with_extension("js.map"), map);
                 outputs.insert(path.with_extension("d.ts"), declaration);
                 outputs.insert(js, take("js")?);
@@ -1098,14 +1217,45 @@ pub(super) fn inline_map(code: &str) -> Result<Option<SourceMap>> {
     )?)?))
 }
 
-fn compose(js: &Path, code: &str, outer: String) -> Result<String> {
-    let Some(inner) = inline_map(code)? else {
+fn relocate_inline_map(code: &str, location: &SourceMapLocation<'_>) -> Result<String> {
+    let Some(mut map) = inline_map(code)? else {
+        return Ok(code.to_owned());
+    };
+    map.set_sources(location.sources(&map)?);
+    let end = code.rfind("//# sourceMappingURL=").context("missing inline map trailer")?;
+    let mut output = code[..end].to_owned();
+    output.push_str("//# sourceMappingURL=");
+    output.push_str(&map.to_data_url());
+    output.push('\n');
+    Ok(output)
+}
+
+fn compose(
+    js: &Path,
+    code: &str,
+    outer: String,
+    location: Option<&SourceMapLocation<'_>>,
+) -> Result<String> {
+    let Some(mut inner) = inline_map(code)? else {
+        if let Some(location) = location {
+            let mut map = SourceMap::from_json_string(&outer)?;
+            map.set_sources([location.source_name(location.module, None)?]);
+            return Ok(map.to_json_string());
+        }
         return Ok(outer);
     };
+    if let Some(location) = location {
+        inner.set_sources(location.sources(&inner)?);
+    }
     compose_maps(js, &inner, &outer, false)
 }
 
-fn compose_maps(js: &Path, inner: &SourceMap, outer: &str, interpolate: bool) -> Result<String> {
+fn compose_maps(
+    js: &Path,
+    inner: &SourceMap,
+    outer: &str,
+    interpolate: bool,
+) -> Result<String> {
     let outer = SourceMap::from_json_string(outer)?;
     let table = inner.generate_lookup_table();
     let mut map = SourceMapBuilder::default();
@@ -1114,17 +1264,14 @@ fn compose_maps(js: &Path, inner: &SourceMap, outer: &str, interpolate: bool) ->
             .and_then(|n| n.to_str())
             .context("invalid JS filename")?,
     );
-    let (path, content) = inner
-        .get_source_and_content(0)
-        .context("missing source content")?;
-    let name = Path::new(path.as_ref())
-        .file_name()
-        .and_then(|s| s.to_str())
-        .context("invalid source name")?;
-    let id = map.set_source_and_content(name, content);
     for token in outer.get_tokens() {
         if let Some(origin) = inner.lookup_token(&table, token.get_src_line(), token.get_src_col())
         {
+            let name = origin
+                .get_name_id()
+                .and_then(|id| inner.get_name(id))
+                .or_else(|| token.get_name_id().and_then(|id| outer.get_name(id)))
+                .map(|name| map.add_name(name));
             map.add_token(
                 token.get_dst_line(),
                 token.get_dst_col(),
@@ -1135,12 +1282,17 @@ fn compose_maps(js: &Path, inner: &SourceMap, outer: &str, interpolate: bool) ->
                     } else {
                         0
                     },
-                Some(id),
-                None,
+                origin.get_source_id(),
+                name,
             );
         }
     }
-    Ok(map.into_sourcemap().to_json_string())
+    let mut output = map.into_sourcemap();
+    output.set_sources(inner.get_sources());
+    output.set_source_contents(
+        inner.get_source_contents().map(|content| content.map(AsRef::as_ref)).collect(),
+    );
+    Ok(output.to_json_string())
 }
 
 #[cfg(test)]
@@ -1238,5 +1390,151 @@ mod selection_tests {
             "1000-file leaf selection, 3 iterations: reverse {optimized:?}, whole-graph scans {:?}",
             start.elapsed()
         );
+    }
+}
+
+#[cfg(test)]
+mod source_map_tests {
+    use super::*;
+
+    #[test]
+    fn composition_and_relocation_preserve_original_symbol_names() {
+        let mut inner = SourceMapBuilder::default();
+        let source = inner.set_source_and_content("../../src/nested/worker.fl", "fn original() { 1 }");
+        let name = inner.add_name("original");
+        inner.add_token(0, 0, 0, 3, Some(source), Some(name));
+        let mut outer = SourceMapBuilder::default();
+        let source = outer.set_source_and_content("worker.ts", "function original() { return 1; }");
+        outer.add_token(0, 0, 0, 0, Some(source), None);
+        let composed = compose_maps(
+            Path::new("worker.js"),
+            &inner.into_sourcemap(),
+            &outer.into_sourcemap().to_json_string(),
+            false,
+        ).unwrap();
+        let composed = SourceMap::from_json_string(&composed).unwrap();
+        let token = composed.lookup_token(&composed.generate_lookup_table(), 0, 0).unwrap();
+        assert_eq!(composed.get_name(token.get_name_id().unwrap()).unwrap().as_ref(), "original");
+        assert_eq!(composed.get_source(0).unwrap().as_ref(), "../../src/nested/worker.fl");
+        let mut rewrite = SourceMapBuilder::default();
+        rewrite.add_token(0, 10, 0, 0, None, None);
+        let relocated = relocate_map(&composed, &rewrite.into_sourcemap(), false).unwrap();
+        let token = relocated.lookup_token(&relocated.generate_lookup_table(), 0, 10).unwrap();
+        assert_eq!(relocated.get_name(token.get_name_id().unwrap()).unwrap().as_ref(), "original");
+        assert_eq!((token.get_src_line(), token.get_src_col()), (0, 3));
+    }
+
+    #[test]
+    fn virtual_source_identities_are_private_and_distinguish_upstream_roots() {
+        let package = floe_core::environment::absolute(Path::new("source-map-test-package"));
+        let module = package.join("generated/peer.ts");
+        let parent = package.join("dist");
+        let location = SourceMapLocation { parent: &parent, module: &module, package: &package };
+        let first = location.virtual_name(Path::new("/private/one/original.fl"), Some(0)).unwrap();
+        let second = location.virtual_name(Path::new("/private/two/original.fl"), Some(1)).unwrap();
+        assert_eq!(first, "floe:///generated/peer.ts/sources/0/original.fl");
+        assert_eq!(second, "floe:///generated/peer.ts/sources/1/original.fl");
+        let module_identity = location.virtual_name(&module, None).unwrap();
+        assert_eq!(module_identity, "floe:///generated/peer.ts");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_map_names_normalize_verbatim_prefixes_and_allow_other_drives() {
+        let package = Path::new(r"\\?\C:\package");
+        let module = Path::new(r"\\?\C:\package\src\worker.fl");
+        let location = SourceMapLocation {
+            parent: Path::new(r"C:\package\dist"),
+            module,
+            package,
+        };
+        assert_eq!(location.source_name(module, None).unwrap(), "../src/worker.fl");
+        let remote_output = SourceMapLocation {
+            parent: Path::new(r"D:\dist"),
+            module,
+            package,
+        };
+        assert_eq!(remote_output.source_name(module, None).unwrap(), "floe:///src/worker.fl");
+        let unc = SourceMapLocation {
+            parent: Path::new(r"\\server\share\package\dist"),
+            module: Path::new(r"\\?\UNC\server\share\package\src\worker.fl"),
+            package: Path::new(r"\\?\UNC\server\share\package"),
+        };
+        assert_eq!(unc.source_name(unc.module, None).unwrap(), "../src/worker.fl");
+        for (root, path) in [
+            (&location, r"\\?\C:\package\src\Component.vue?type=script"),
+            (&unc, r"\\?\UNC\server\share\package\src\Component.vue?type=script"),
+        ] {
+            let json = serde_json::json!({
+                "version": 3, "sources": [path], "names": [], "mappings": "AAAA"
+            });
+            let map = SourceMap::from_json_string(&json.to_string()).unwrap();
+            let peer = SourceMapLocation {
+                parent: root.parent,
+                module: &root.module.with_extension("ts"),
+                package: root.package,
+            };
+            assert_eq!(peer.sources(&map).unwrap(), ["../src/Component.vue?type=script"]);
+        }
+    }
+
+    #[test]
+    fn upstream_component_sections_keep_distinct_source_identities() {
+        let package = floe_core::environment::absolute(Path::new("component-project"));
+        let module = package.join("src/peer.ts");
+        let parent = package.join("dist");
+        let location = SourceMapLocation {
+            parent: &parent,
+            module: &module,
+            package: &package,
+        };
+        let map = SourceMap::from_json_string(
+            r#"{
+                "version":3,
+                "sources":["./Component.vue?type=script#setup","./Component.vue?type=template","./Component.vue#style"],
+                "sourcesContent":["script","template","style"],
+                "names":[],"mappings":"AAAA;ACAA;ACAA"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            location.sources(&map).unwrap(),
+            [
+                "../src/Component.vue?type=script#setup",
+                "../src/Component.vue?type=template",
+                "../src/Component.vue#style",
+            ]
+        );
+    }
+
+    #[test]
+    fn upstream_urls_preserve_identity_without_requiring_embedded_content() {
+        let package = floe_core::environment::absolute(Path::new("source-map-url-package"));
+        let module = package.join("generated/peer.ts");
+        let parent = package.join("dist");
+        let location = SourceMapLocation { parent: &parent, module: &module, package: &package };
+        let map = SourceMap::from_json_string(r#"{
+            "version":3,
+            "sourceRoot":"https://example.test/sources/",
+            "sources":["../original.fl"],
+            "names":[],
+            "mappings":"AAAA"
+        }"#).unwrap();
+        let names = location.sources(&map).unwrap();
+        assert_eq!(names, ["https://example.test/original.fl"]);
+        let mut inner = map;
+        inner.set_sources(names);
+        let mut outer = SourceMapBuilder::default();
+        let source = outer.set_source_and_content("peer.ts", "export const value = 1;");
+        outer.add_token(0, 0, 0, 0, Some(source), None);
+        let composed = compose_maps(
+            Path::new("peer.js"),
+            &inner,
+            &outer.into_sourcemap().to_json_string(),
+            false,
+        ).unwrap();
+        let composed = SourceMap::from_json_string(&composed).unwrap();
+        assert_eq!(composed.get_source(0).unwrap().as_ref(), "https://example.test/original.fl");
+        assert!(composed.get_source_content(0).is_none());
     }
 }

@@ -23,6 +23,10 @@ fn strict_run(source: &str, driver: &str) {
 }
 
 fn strict_run_many(sources: &[&str], driver: &str) {
+    run_many_with_options(sources, driver, &["--strict"]);
+}
+
+fn run_many_with_options(sources: &[&str], driver: &str, compiler_options: &[&str]) {
     let dir = tempfile::tempdir().expect("temporary directory");
     let assertions = r#"
 function equal(actual: unknown, expected: unknown): void {
@@ -55,8 +59,8 @@ function assert(value: boolean): void { if (!value) throw Error("assertion faile
         .join("../../node_modules/typescript/bin/tsc");
     let checked = Command::new("bun")
         .arg(tsc)
+        .args(compiler_options)
         .args([
-            "--strict",
             "--declaration",
             "--skipLibCheck",
             "--target",
@@ -87,7 +91,7 @@ function assert(value: boolean): void { if (!value) throw Error("assertion faile
 }
 
 #[test]
-fn stdlib_filter_map_helpers_are_isolated_between_script_files() {
+fn stdlib_filter_map_calls_are_isolated_between_script_files() {
     strict_run_many(
         &[
             "const first = Array.filterMap([1, 2], (n) => Some(n * 2))",
@@ -95,6 +99,88 @@ fn stdlib_filter_map_helpers_are_isolated_between_script_files() {
         ],
         "equal(first, [2, 4]);",
     );
+}
+
+#[test]
+fn stdlib_filter_map_preserves_composed_nullable_types_and_null_checking_modes() {
+    let source = r#"
+typealias Mapper = (number) -> Option<number>
+typealias Exclude = number
+export const shadowedUtility: Exclude = 7
+export const emptyLiteral = Array.filterMap([], (n) => Some(1))
+export fn emptyLiteralReturn(): Array<number> { Array.filterMap([], (n) => Some(1)) }
+export fn emptyLiteralPipe(): Array<number> { [] |> Array.filterMap((n) => Some(1)) }
+export fn buckets(xs: Array<number>): Array<Array<number>> {
+    Array.filterMap(xs, (n) => Some([]))
+}
+export fn selectedBuckets(xs: Array<number>): Array<Array<number>> {
+    xs |> Array.filterMap((n) => if n > 0 { Some([]) } else { None })
+}
+type Box<T> = { value: T }
+export fn boxed<T>(xs: Array<T>) {
+    Array.filterMap(xs, (x) => Some(Box { value: x }))
+}
+export fn composed(xs: Array<number>, mapper: Mapper) {
+    Array.filterMap(Array.filterMap(xs, mapper), (n) => Some(n))
+}
+export fn local(xs: Array<number>, mapper: Mapper) {
+    const mapped = xs |> Array.filterMap(mapper)
+    mapped |> Array.filterMap((n) => Some(n))
+}
+export fn typed(xs: Array<number>, mapper: Mapper) {
+    Array.filterMap(xs, (n: number) => mapper(n))
+}
+export fn double(xs: Array<number>): Array<number> {
+    Array.filterMap(xs, (n: number) => Some(n * 2))
+}
+export fn empty(xs: Array<number>): Array<number> {
+    Array.filterMap(xs, (n: number) => if n > 0 { Some(n * 2) } else { None })
+}
+export async fn awaited(source: () -> Promise<Array<number>>): Array<number> {
+    Array.filterMap(source() |> await, (n: number) => Some(n * 2))
+}
+"#;
+    let driver = r#"
+for (const filter of [composed, local, typed]) {
+    const result: (number | null)[] = filter([1, 2, 3], n => n === 1 ? null : n === 2 ? undefined : n);
+    equal(result, [null, 3]);
+    const declared: ReturnType<typeof filter> = [null, 3];
+    equal(declared, [null, 3]);
+}
+equal(double([1, 2, 3]), [2, 4, 6]);
+equal(double([]), []);
+equal(empty([-1, 0, 2]), [4]);
+equal(empty([]), []);
+equal(shadowedUtility, 7);
+equal(emptyLiteral, []);
+equal(emptyLiteralReturn(), []);
+equal(emptyLiteralPipe(), []);
+const nested: number[][] = buckets([1, 2]);
+equal(nested, [[], []]);
+assert(nested[0] !== nested[1]);
+equal(buckets([]), []);
+equal(selectedBuckets([-1, 0, 1, 2]), [[], []]);
+equal(selectedBuckets([]), []);
+equal(boxed([undefined, null, 0, false, ""]),
+    [{ value: undefined }, { value: null }, { value: 0 }, { value: false }, { value: "" }]);
+equal(boxed([]), []);
+const records = [{ value: 1 }, { value: 2 }];
+const kept = boxed(records);
+assert(kept[0].value === records[0] && kept[1].value === records[1]);
+const events: string[] = [];
+const waiting = awaited(async () => { events.push("source"); return [1, 2]; });
+events.push("after-call");
+waiting.then(result => {
+    equal(result, [2, 4]);
+    equal(events, ["source", "after-call"]);
+});
+"#;
+    for options in [
+        &["--strict"][..],
+        &["--strictNullChecks", "--noImplicitAny", "false"][..],
+    ] {
+        run_many_with_options(&[source], driver, options);
+    }
 }
 
 #[test]
@@ -242,12 +328,26 @@ fn stdlib_filter_map_preserves_iterator_and_callback_effects() {
 typealias Mapper = (number) -> Option<number>
 export fn direct(xs: Array<number>, mapper: Mapper) { Array.filterMap(xs, mapper) }
 export fn piped(xs: Array<number>, mapper: Mapper) { xs |> Array.filterMap(mapper) }
+export fn inline(xs: Array<number>, mapper: Mapper) { Array.filterMap(xs, (n) => mapper(n)) }
+export fn loop(xs: Array<number>, mapper: (number) -> number): Array<number> {
+    Array.filterMap(xs, (n) => Some(mapper(n)))
+}
+export fn typedLoop(xs: Array<number>, mapper: (number) -> number): Array<number> {
+    xs |> Array.filterMap((n: number) => Some(mapper(n)))
+}
+export fn loopSource(source: () -> Array<number>, mapper: (number) -> number): Array<number> {
+    Array.filterMap(source(), (n) => Some(mapper(n)))
+}
 export fn ordered(left: () -> Array<number>, right: () -> Mapper) { Array.filterMap(left(), right()) }
 export fn orderedPipe(left: () -> Array<number>, right: () -> Mapper) { left() |> Array.filterMap(right()) }
 export const falsity = Array.filterMap([1, 2], (n) => if n == 1 { Some(false) } else { None })
 export const emptyString = [1] |> Array.filterMap((n) => Some(""))
 export fn captured(_a: Array<number>, _f: number) { Array.filterMap(_a, (n) => Some(n + _f)) }
 export fn partial(right: () -> Mapper) { Array.filterMap(_, right()) }
+export fn stages(xs: Array<number>, mapper: (number) -> number, visit: (number) -> number) {
+    xs |> Array.filterMap((n) => Some(mapper(n))) |> Array.map(visit)
+}
+export fn indexed(xs: Array<number>) { xs |> Array.from((n, i) => n + i) }
 "#,
         r#"
 equal(captured([1, 2], 10), [11, 12]);
@@ -263,11 +363,54 @@ assert(factories === 1);
 equal(selected([1, 2]), [1, 2]);
 equal(selected([3]), [3]);
 assert(factories === 1);
-for (const filter of [direct, piped]) {
+const sourceEvents: string[] = [];
+equal(loopSource(
+    () => { sourceEvents.push("source"); return [1, 2]; },
+    n => { sourceEvents.push(`visit:${n}`); return n * 2; }
+), [2, 4]);
+equal(sourceEvents, ["source", "visit:1", "visit:2"]);
+sourceEvents.length = 0;
+equal(loopSource(
+    () => { sourceEvents.push("source"); return []; },
+    () => { throw Error("empty loop callback"); }
+), []);
+equal(sourceEvents, ["source"]);
+const sourceFailure = Error("loop source");
+try {
+    loopSource(() => { throw sourceFailure; }, () => { throw Error("early mapper"); });
+    throw Error("did not throw");
+} catch (error) { assert(error === sourceFailure); }
+const stageEvents: string[] = [];
+equal(stages([1, 2, 3], n => {
+    stageEvents.push(`filter:${n}`);
+    return n * 2;
+}, n => { stageEvents.push(`map:${n}`); return n + 1; }), [3, 5, 7]);
+equal(stageEvents, ["filter:1", "filter:2", "filter:3", "map:2", "map:4", "map:6"]);
+const stageFailure = Error("first stage");
+stageEvents.length = 0;
+try {
+    stages([1, 2, 3], n => {
+        stageEvents.push(`filter:${n}`);
+        if (n === 2) throw stageFailure;
+        return n;
+    }, n => { stageEvents.push(`map:${n}`); return n; });
+    throw Error("did not throw");
+} catch (error) { assert(error === stageFailure); }
+equal(stageEvents, ["filter:1", "filter:2"]);
+equal(indexed([10, 10, 10]), [10, 11, 12]);
+const large = Array.from({length: 16384}, (_, i) => i);
+equal(direct(large, n => n % 2 === 0 ? n * 3 : undefined),
+    large.filter(n => n % 2 === 0).map(n => n * 3));
+for (const filter of [direct, piped, inline]) {
+    equal(filter(large, n => n % 2 === 0 ? n * 3 : undefined),
+        large.filter(n => n % 2 === 0).map(n => n * 3));
     equal(filter([0, 1, 2], n => n === 1 ? undefined : n), [0, 2]);
     // The existing operation removes undefined, not null.
     const nullable = filter([1], () => null);
     assert(nullable.length === 1 && nullable[0] === null);
+}
+for (const filter of [direct, piped, inline, loop, typedLoop]) {
+    equal(filter(large, n => n * 2), large.map(n => n * 2));
     equal(filter([], () => { throw Error("empty callback"); }), []);
     const sparse = [1, , 3] as number[];
     const visited: unknown[] = [];
@@ -664,5 +807,179 @@ for (const filter of [filterDirect, filterPipe]) {
     equal([...xs], [["a", 1], ["c", 30], ["inserted", 99]]);
 }
 "#,
+    );
+}
+
+#[test]
+fn error_adapters_preserve_domain_failures_and_async_order() {
+    strict_run(
+        r#"
+export type AppError = Invalid(string) | Storage(Error)
+export fn validate(name: string, age: number): Result<string, Array<AppError>> {
+    collect {
+        const validName = match name {
+            "" -> Err("name is required"),
+            _ -> Ok(name),
+        } |> Result.mapErr(Invalid)?
+        const validAge = match age {
+            n when n < 18 -> Err("must be an adult"),
+            _ -> Ok(age),
+        } |> Result.mapErr(Invalid)?
+        `${validName}:${validAge}`
+    }
+}
+export fn save(input: Result<string, string>, store: (string) -> Result<number, Error>): Result<number, AppError> {
+    const name = input |> Result.mapErr(Invalid)?
+    const id = store(name) |> Result.mapErr(Storage)?
+    Ok(id)
+}
+export async fn saveAsync(input: Result<string, string>, store: (string) -> Promise<Result<number, Error>>): Result<number, AppError> {
+    const name = input |> Result.mapErr(Invalid)?
+    const id = (store(name) |> await) |> Result.mapErr(Storage)?
+    Ok(id)
+}
+export fn requireFlag(value: Option<boolean>, missing: () -> string): Result<boolean, string> {
+    value |> Option.toResultElse(missing)
+}
+export fn requireText(value: Option<string>, missing: () -> string): Result<string, string> {
+    value |> Option.toResultElse(missing)
+}
+export fn transform(value: Result<number, Error>, adapt: (Error) -> Error): Result<number, Error> {
+    value |> Result.mapErr(adapt)
+}
+"#,
+        r#"
+async function exercise(): Promise<void> {
+    type ForeignResult<T> = {ok: true; value: T} | {ok: false; error: Error};
+    const normalize = (cause: unknown): Error =>
+        cause instanceof Error ? cause : new Error("foreign operation failed", {cause});
+    const adapt = <T>(operation: () => T): ForeignResult<T> => {
+        try { return {ok: true, value: operation()}; }
+        catch (cause) { return {ok: false, error: normalize(cause)}; }
+    };
+    const adaptAsync = async <T>(operation: () => Promise<T>): Promise<ForeignResult<T>> => {
+        try { return {ok: true, value: await operation()}; }
+        catch (cause) { return {ok: false, error: normalize(cause)}; }
+    };
+    equal(validate("", 12), {ok: false, error: [
+        {__tag: "Invalid", value: "name is required"},
+        {__tag: "Invalid", value: "must be an adult"}
+    ]});
+    equal(validate("Ada", 18), {ok: true, value: "Ada:18"});
+    const root = new Error("database offline", {cause: {code: "ECONNREFUSED"}});
+    let calls = 0;
+    const store = (_name: string): {ok: false; error: Error} => {
+        calls++;
+        return {ok: false, error: root};
+    };
+    const invalid = {ok: false as const, error: "invalid input"};
+    equal(save(invalid, store), {ok: false, error: {__tag: "Invalid", value: "invalid input"}});
+    equal(await saveAsync(invalid, async name => store(name)),
+        {ok: false, error: {__tag: "Invalid", value: "invalid input"}});
+    equal(calls, 0);
+    for (const result of [
+        save(inputForAdapter(), () => adapt<number>(() => { throw root; })),
+        await saveAsync(inputForAdapter(), () => adaptAsync<number>(async () => { throw root; }))
+    ]) {
+        assert(!result.ok && result.error.__tag === "Storage" && result.error.value === root);
+    }
+    const primitive = {code: "foreign"};
+    const normalized = await adaptAsync<number>(async () => { throw primitive; });
+    assert(!normalized.ok && normalized.error.cause === primitive);
+    equal(adapt(() => 0), {ok: true, value: 0});
+    equal(await adaptAsync(async () => 0), {ok: true, value: 0});
+    function inputForAdapter(): {ok: true; value: string} { return {ok: true, value: "Ada"}; }
+    const input = {ok: true as const, value: "Ada"};
+    for (const result of [save(input, store), await saveAsync(input, async name => store(name))]) {
+        assert(!result.ok && result.error.__tag === "Storage" && result.error.value === root);
+        if (!result.ok && result.error.__tag === "Storage") {
+            assert(result.error.value.cause === root.cause);
+        }
+    }
+    equal(calls, 2);
+    const events: string[] = [];
+    equal(await saveAsync(input, async name => {
+        events.push(name);
+        await Promise.resolve();
+        events.push("saved");
+        return {ok: true, value: 0};
+    }), {ok: true, value: 0});
+    equal(events, ["Ada", "saved"]);
+    for (const run of [
+        () => save(input, () => { throw root; }),
+        () => saveAsync(input, () => { throw root; }),
+        () => saveAsync(input, async () => { throw root; }),
+        () => transform({ok: false, error: root}, () => { throw root; })
+    ]) {
+        let caught: unknown;
+        try { await run(); } catch (error) { caught = error; }
+        assert(caught === root);
+    }
+    let mapped = 0;
+    const ok = {ok: true as const, value: 0};
+    assert(transform(ok, error => { mapped++; return error; }) === ok);
+    equal(mapped, 0);
+    const mappedError = transform({ok: false, error: root}, error => { mapped++; return error; });
+    assert(!mappedError.ok && mappedError.error === root);
+    equal(mapped, 1);
+    let missing = 0;
+    const absent = () => { missing++; return "missing"; };
+    equal(requireFlag(false, absent), {ok: true, value: false});
+    equal(requireText("", absent), {ok: true, value: ""});
+    equal(missing, 0);
+    // JS consumers may supply either nullish representation.
+    for (const value of [undefined, null]) {
+        equal(requireFlag(value as undefined, absent), {ok: false, error: "missing"});
+        equal(requireText(value as undefined, absent), {ok: false, error: "missing"});
+    }
+    equal(missing, 4);
+}
+exercise().catch(error => { console.error(error); throw error; });
+"#,
+    );
+}
+
+#[test]
+fn published_error_adapter_recipe_typechecks_as_a_typescript_consumer() {
+    let docs = include_str!("../../../docs/site/src/content/docs/docs/reference/stdlib/result.md");
+    let recipe = docs.split("## Adapt errors once, at the boundary").nth(1).unwrap();
+    let block = |marker: &str| {
+        recipe.split(marker).nth(1).unwrap().split("```").next().unwrap()
+    };
+    let floe = block("```floe\n");
+    let typescript: Vec<_> = recipe
+        .split("```typescript\n")
+        .skip(1)
+        .map(|part| part.split("```").next().unwrap())
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("save-name.ts"), emit(floe)).unwrap();
+    let consumer = format!(
+        "{}\ndeclare const database: {{ insert(name: string): number; insertAsync(name: string): Promise<number> }};\n{}",
+        typescript[0], typescript[1]
+    );
+    std::fs::write(dir.path().join("consumer.ts"), consumer).unwrap();
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let checked = Command::new("bun")
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--noEmit",
+            "--target",
+            "ES2023",
+            "--module",
+            "esnext",
+            "--moduleResolution",
+            "bundler",
+        ])
+        .arg(dir.path().join("consumer.ts"))
+        .output()
+        .expect("TypeScript is required");
+    assert!(
+        checked.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
     );
 }

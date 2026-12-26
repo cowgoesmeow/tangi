@@ -2,7 +2,7 @@
 
 Run from the repository root on Linux with GNU `time`, `/proc` and Bun. Use the actual binary, not a mise shim: the harness changes project directories. Keep both runs on the same host and use optimized release binaries.
 
-Run standalone and LSP probes from the matching checkout for each compiler. Run paired budgets and the generated-code comparison from the candidate checkout. Both 0.24 and 0.25 use the same declaration syntax.
+Run standalone and LSP probes from the matching checkout for each compiler. Run paired budgets and the generated-code comparison from the candidate checkout. Both 0.25 and 0.26 use the same declaration syntax.
 
 ```sh
 bun install --frozen-lockfile
@@ -24,6 +24,51 @@ Run `bun run verify:performance /absolute/path/to/previous/floe /absolute/path/t
 From 0.16 the Linux gate uses `taskset` on the first two permitted CPUs (one if restricted), copies both binaries into one temporary directory and gives each a separate project and test cache. The gate disables `FLOE_SERVICE` and reports the affinity on stderr. Choose a quiet pair with `taskset -c 3,4 bun run verify:performance ...` if those CPUs are available. For a longer investigation use `FLOE_PERF_PAIRS=36 bun scripts/verify-performance.ts PREVIOUS CANDIDATE` without the short gate's timeout. Keep the same thresholds and report standalone scale results separately.
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
+
+## 0.26 qualification
+
+Published 0.25 versus optimized Linux x64 archive from `cee4b46bd89e`. Medians (min–max) for five standalone rounds, twelve alternating editor pairs and six dependency-change pairs using the commands above.
+
+| Workload | 0.25 | 0.26 | Stretch target |
+|---|---:|---:|---:|
+| First 1,000-file build | 263.34 ms (258.25–287.51) | 260.21 ms (255.70–274.41) | < 250 ms |
+| Repeat 1,000-file build | 32.30 ms (28.76–32.91) | 25.44 ms (24.81–26.57) | < 30 ms |
+| Warm 50-file CLI check | 4.40 ms (4.08–4.92) | 4.24 ms (4.11–5.78) | < 4 ms |
+| Editor burst peak RSS | 59.99 MiB (51.25–85.25) | 62.67 MiB (42.46–85.50) | < 50 MiB |
+| Dependency churn peak RSS | 93.81 MiB (82.50–102.78) | 95.10 MiB (80.14–103.13) | < 90 MiB |
+| First 50-file build | 40.23 ms (38.08–40.88) | 38.51 ms (36.27–43.15) | — |
+| Repeat 50-file build | 5.21 ms (5.07–6.73) | 5.16 ms (4.97–5.67) | — |
+
+Skipping redundant cache reads brought repeat large builds below 30 ms, a 21.2% improvement. The other four stretch targets remain open. Both editor RSS medians increased, with wide overlapping ranges. Neither fixture demonstrates a memory saving.
+
+All nine mandatory budgets passed at six pairs on CPUs 0 and 1. Cold build went from 17.18 to 16.57 ms, 25-file check from 17.51 to 17.17 ms, runtime from 0.718 to 0.495 ms and foreign edit from 0.384 to 0.365 ms. Local edit increased from 0.127 to 0.139 ms and hover from 0.041 to 0.043 ms; both p95s decreased. Server peak rose from 48,950 to 49,000 KiB. The 50-suite run went from 149.88 to 152.98 ms and peak RSS from 30,328 to 30,334 KiB. Standalone versus service-backed 0.26 checks took 22.96 versus 4.64 ms; builds took 42.44 versus 24.44 ms.
+
+A separate 100-file CLI comparison used six alternating pairs and checked recovered output against a clean build. Reuse helps unchanged builds more than edits that invalidate the graph. Deletion showed the largest slowdown (+2.19 ms).
+
+| Step | 0.25 median ms | 0.26 median ms |
+|---|---:|---:|
+| first | 64.98 | 63.16 |
+| repeat | 6.87 | 6.36 |
+| single | 50.18 | 50.81 |
+| same-size | 37.05 | 36.33 |
+| dependency | 38.60 | 37.31 |
+| config | 50.47 | 51.43 |
+| rename | 51.07 | 51.87 |
+| delete | 48.75 | 50.94 |
+| failed | 6.90 | 6.16 |
+| repair | 50.85 | 51.37 |
+
+`bun run bench:generated` reports median batch time in ms (sampled bytes per call; sampling is approximate). The direct filterMap loop reduced the collection export from 456 to 424 bytes and the bundle from 900 to 868 bytes. Handwritten TS still bundled to 508 bytes. Matching, nested matching and partial application timings rose despite unchanged retained export sizes; the absolute differences were under 0.06 ms per batch. Do not extrapolate these microbenchmarks to whole applications.
+
+| Workload | 0.25 | 0.26 | Handwritten TS |
+|---|---:|---:|---:|
+| matching | 0.036 (0.13) | 0.067 (0.40) | 0.066 (0.00) |
+| nested | 0.030 (0.00) | 0.084 (0.39) | 0.082 (0.15) |
+| pipes | 0.071 (1.20) | 0.069 (0.14) | 0.068 (0.13) |
+| partials | 0.028 (0.13) | 0.071 (0.40) | 0.069 (0.14) |
+| collections | 0.732 (547.59) | 0.658 (498.17) | 0.595 (493.18) |
+| records | 0.066 (35.05) | 0.061 (37.83) | 0.058 (43.30) |
+| propagation | 0.622 (771.61) | 0.676 (746.34) | 0.689 (774.23) |
 
 ## 0.25 qualification
 

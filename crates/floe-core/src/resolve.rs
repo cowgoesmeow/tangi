@@ -852,6 +852,7 @@ struct ImportGraph {
     syntax: HashMap<PathBuf, std::sync::Arc<Program>>,
     literal_evidence:
         HashMap<PathBuf, HashMap<crate::parser::ast::ExprId, std::sync::Arc<crate::checker::Type>>>,
+    inferred_signatures: HashMap<PathBuf, HashMap<crate::parser::ast::ExprId, ImportedFunction>>,
     // Resolution-local only: a later analysis must observe newly created configs.
     configs: HashMap<PathBuf, Option<PathBuf>>,
     // Filesystem observations belong to this graph, never the persistent syntax
@@ -1311,13 +1312,56 @@ fn resolve_from_source<'a>(
     // Cache within this graph only: editor overlays/config changes start a new graph.
     let needs_literal_evidence = program.items.iter().any(|item| {
         matches!(&item.kind, ItemKind::Function(decl)
-            if decl.exported && decl.return_type.is_none()
-                && may_return_literal(&decl.body, false))
+            if decl.exported && ((decl.return_type.is_none()
+                && (decl.async_fn || crate::checker::body_has_promise_await(&decl.body) || may_return_literal(&decl.body, false)))
+                || decl.params.iter().any(|param| param.type_ann.is_none())))
     });
     if needs_literal_evidence && !graph.literal_evidence.contains_key(resolved_path) {
         let types = crate::checker::Checker::with_imports(transitive.clone())
             .check_with_types(program)
             .2;
+        let signatures = program
+            .items
+            .iter()
+            .filter_map(|item| {
+                let ItemKind::Function(decl) = &item.kind else {
+                    return None;
+                };
+                let resolution = types.resolution();
+                if !decl.exported
+                    || !(decl.params.iter().any(|param| param.type_ann.is_none())
+                        || resolution.inferred_returns.contains_key(&decl.body.id))
+                {
+                    return None;
+                }
+                let mut function = ImportedFunction::from(decl);
+                if let Some(generics) = resolution.inferred_generics.get(&decl.body.id) {
+                    function.type_params.extend(generics.iter().cloned());
+                }
+                for param in &mut function.params {
+                    if param.type_ann.is_none() {
+                        param.type_ann = resolution.inferred_params.get(&param.span).cloned();
+                    }
+                }
+                if function.return_type.is_none() {
+                    function.return_type = resolution.inferred_returns.get(&decl.body.id).cloned();
+                    if function.async_fn
+                        && let Some(ret) = &function.return_type
+                        && let TypeExprKind::Named {
+                            name, type_args, ..
+                        } = &ret.kind
+                        && name == "Promise"
+                        && type_args.len() == 1
+                    {
+                        function.return_type = Some(type_args[0].clone());
+                    }
+                }
+                Some((decl.body.id, function))
+            })
+            .collect();
+        graph
+            .inferred_signatures
+            .insert(resolved_path.to_owned(), signatures);
         // Keep only public return types, not every expression and the entire HIR.
         let returns = program
             .items
@@ -1474,7 +1518,12 @@ fn resolve_from_source<'a>(
                 }
             }
             ItemKind::Function(decl) if decl.exported => {
-                let mut function = ImportedFunction::from(decl);
+                let mut function = graph
+                    .inferred_signatures
+                    .get(resolved_path)
+                    .and_then(|functions| functions.get(&decl.body.id))
+                    .cloned()
+                    .unwrap_or_else(|| ImportedFunction::from(decl));
                 if function.return_type.is_none()
                     && let Some(ty) = inferred_types.and_then(|types| types.get(&decl.body.id))
                     && let (Some(values), promise) = {

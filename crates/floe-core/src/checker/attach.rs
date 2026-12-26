@@ -147,7 +147,15 @@ impl Attacher<'_> {
             ItemKind::ReExport(d) => ItemKind::ReExport(d),
             ItemKind::DefaultExport(d) => ItemKind::DefaultExport(d),
             ItemKind::Const(c) => ItemKind::Const(self.const_decl(c)),
-            ItemKind::Assign { name, target, value } => ItemKind::Assign { name, target, value: self.expr(value) },
+            ItemKind::Assign {
+                name,
+                target,
+                value,
+            } => ItemKind::Assign {
+                name,
+                target,
+                value: self.expr(value),
+            },
             ItemKind::Function(f) => ItemKind::Function(self.function_decl(f)),
             ItemKind::TypeDecl(t) => ItemKind::TypeDecl(self.type_decl(t)),
             ItemKind::ForBlock(b) => ItemKind::ForBlock(self.for_block(b)),
@@ -167,14 +175,24 @@ impl Attacher<'_> {
         }
     }
 
-    fn function_decl(&self, decl: FunctionDecl<()>) -> FunctionDecl<Arc<Type>> {
+    fn function_decl(&self, mut decl: FunctionDecl<()>) -> FunctionDecl<Arc<Type>> {
+        if let Some(params) = self.types.resolution.inferred_generics.get(&decl.body.id) {
+            decl.type_params.extend(params.iter().cloned());
+        }
         FunctionDecl {
             exported: decl.exported,
-            async_fn: decl.async_fn,
+            async_fn: decl.async_fn || self.types.resolution.implicit_async.contains(&decl.body.id),
             name: decl.name,
             type_params: decl.type_params,
             params: decl.params.into_iter().map(|p| self.param(p)).collect(),
-            return_type: decl.return_type.map(|t| self.type_expr(t)),
+            return_type: self
+                .types
+                .resolution
+                .inferred_returns
+                .get(&decl.body.id)
+                .cloned()
+                .or(decl.return_type)
+                .map(|t| self.type_expr(t)),
             body: Box::new(self.expr(*decl.body)),
         }
     }
@@ -182,7 +200,16 @@ impl Attacher<'_> {
     fn param(&self, param: Param<()>) -> Param<Arc<Type>> {
         Param {
             name: param.name,
-            type_ann: param.type_ann.map(|t| self.type_expr(t)),
+            type_ann: param
+                .type_ann
+                .or_else(|| {
+                    self.types
+                        .resolution
+                        .inferred_params
+                        .get(&param.span)
+                        .cloned()
+                })
+                .map(|t| self.type_expr(t)),
             default: param.default.map(|e| self.expr(e)),
             destructure: param.destructure,
             span: param.span,
@@ -443,8 +470,20 @@ impl Attacher<'_> {
                 type_args,
                 args,
             } => ExprKind::Call {
+                type_args: type_args
+                    .into_iter()
+                    .chain(
+                        self.types
+                            .resolution
+                            .completed_type_args
+                            .get(&callee.id)
+                            .into_iter()
+                            .flatten()
+                            .cloned(),
+                    )
+                    .map(|t| self.type_expr(t))
+                    .collect(),
                 callee: self.boxed_expr(callee),
-                type_args: type_args.into_iter().map(|t| self.type_expr(t)).collect(),
                 args: args.into_iter().map(|a| self.arg(a)).collect(),
             },
             ExprKind::TaggedTemplate { tag, parts } => ExprKind::TaggedTemplate {
