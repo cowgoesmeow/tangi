@@ -407,17 +407,18 @@ impl TypeScriptGenerator<'_> {
             ),
             pretty::str(" = "),
             array,
-            // `var` makes this type query visible before the loop without
-            // evaluating the mapper on empty input. An explicit element type
-            // also works when strictNullChecks is on but noImplicitAny is off.
+            // Hoist only the type witness, not mapper evaluation. Its initializer
+            // is inside the undefined check, so TS infers the actual accepted
+            // element type (including generic and nullable values) without a
+            // shadowable utility type or an evolving-array inference requirement.
             pretty::str(format!(
-                "; const $result: Exclude<typeof $mapped, undefined>[] = []; for (const {} of $array) {{ ",
+                "; const $result: (typeof $present)[] = []; for (const {} of $array) {{ ",
                 param.name
             )),
             declarations.unwrap_or_else(|| pretty::str("")),
-            pretty::str("var $mapped = "),
+            pretty::str("const $mapped = "),
             body,
-            pretty::str("; if ($mapped !== undefined) $result.push($mapped); } return $result; })()"),
+            pretty::str("; if ($mapped !== undefined) { var $present = $mapped; $result.push($mapped); } } return $result; })()"),
         ]))
     }
 

@@ -105,6 +105,12 @@ fn stdlib_filter_map_calls_are_isolated_between_script_files() {
 fn stdlib_filter_map_preserves_composed_nullable_types_and_null_checking_modes() {
     let source = r#"
 typealias Mapper = (number) -> Option<number>
+typealias Exclude = number
+export const shadowedUtility: Exclude = 7
+type Box<T> = { value: T }
+export fn boxed<T>(xs: Array<T>) {
+    Array.filterMap(xs, (x) => Some(Box { value: x }))
+}
 export fn composed(xs: Array<number>, mapper: Mapper) {
     Array.filterMap(Array.filterMap(xs, mapper), (n) => Some(n))
 }
@@ -136,6 +142,13 @@ equal(double([1, 2, 3]), [2, 4, 6]);
 equal(double([]), []);
 equal(empty([-1, 0, 2]), [4]);
 equal(empty([]), []);
+equal(shadowedUtility, 7);
+equal(boxed([undefined, null, 0, false, ""]),
+    [{ value: undefined }, { value: null }, { value: 0 }, { value: false }, { value: "" }]);
+equal(boxed([]), []);
+const records = [{ value: 1 }, { value: 2 }];
+const kept = boxed(records);
+assert(kept[0].value === records[0] && kept[1].value === records[1]);
 const events: string[] = [];
 const waiting = awaited(async () => { events.push("source"); return [1, 2]; });
 events.push("after-call");
