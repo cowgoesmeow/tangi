@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use crate::lexer::span::Span;
 use crate::parser::ast::{
-    FnTypeParam, FunctionDecl, RecordField, TypeExpr, TypeExprKind, TypeParam,
+    BinOp, FnTypeParam, FunctionDecl, RecordField, TypeExpr, TypeExprKind, TypeParam,
 };
 
 use super::{Checker, ErrorCode, Type};
@@ -16,9 +16,10 @@ pub(super) enum InputRequirement {
         span: Span,
     },
     Operation {
-        ty: Type,
+        left: Type,
+        right: Type,
+        op: BinOp,
         span: Span,
-        operation: &'static str,
     },
 }
 
@@ -68,18 +69,23 @@ impl Checker {
                     }
                 }
                 InputRequirement::Operation {
-                    ty,
+                    left,
+                    right,
+                    op,
                     span,
-                    operation,
                 } => {
-                    if matches!(ty.resolved(), Type::Var(_)) {
+                    if (left.is_unbound() || right.is_unbound())
+                        && !matches!(op, BinOp::Eq | BinOp::NotEq)
+                    {
                         self.emit_error_with_help(
-                            format!("cannot infer a parameter type from {operation}"),
+                            "cannot infer a parameter type from an operator",
                             span,
                             ErrorCode::TypeMismatch,
                             "the input has no inferred concrete type",
                             "add an explicit parameter type annotation",
                         );
+                    } else {
+                        self.validate_binary_operands(&left, op, &right, span);
                     }
                 }
             }

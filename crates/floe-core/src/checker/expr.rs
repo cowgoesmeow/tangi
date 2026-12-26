@@ -556,6 +556,9 @@ impl Checker {
         let ty = self.check_expr_with_expected(operand, None);
         match op {
             UnaryOp::Neg => {
+                if ty.is_unbound() {
+                    let _ = super::unify::unify(&ty, &Type::Number);
+                }
                 if !ty.is_numeric() && !ty.is_undetermined() {
                     self.emit_error(
                         format!("cannot negate type `{ty}`, expected `number`"),
@@ -2205,9 +2208,7 @@ impl Checker {
         // Keep ordinary type validation below; only solve still-unbound inputs.
         match op {
             BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq => {
-                for (ty, other, operand) in
-                    [(&left_ty, &right_ty, left), (&right_ty, &left_ty, right)]
-                {
+                for (ty, other) in [(&left_ty, &right_ty), (&right_ty, &left_ty)] {
                     if ty.is_unbound() {
                         let evidence = match other.resolved() {
                             Type::Number => Some(Type::Number),
@@ -2216,13 +2217,6 @@ impl Checker {
                         };
                         if let Some(evidence) = evidence {
                             let _ = super::unify::unify(ty, &evidence);
-                        } else {
-                            self.inferred_input_requirements
-                                .push(InputRequirement::Operation {
-                                    ty: ty.clone(),
-                                    span: operand.span,
-                                    operation: "relational comparison",
-                                });
                         }
                     }
                 }
@@ -2244,22 +2238,21 @@ impl Checker {
             }
             _ => {}
         }
+        if left_ty.is_unbound() || right_ty.is_unbound() {
+            self.inferred_input_requirements.push(InputRequirement::Operation {
+                left: left_ty.clone(),
+                right: right_ty.clone(),
+                op,
+                span,
+            });
+        } else {
+            self.validate_binary_operands(&left_ty, op, &right_ty, span);
+        }
 
         match op {
             // Rule 8: == only between same types
             BinOp::Eq | BinOp::NotEq => {
-                if !self.types_compatible(&left_ty, &right_ty)
-                    && !left_ty.is_undetermined()
-                    && !right_ty.is_undetermined()
-                {
-                    self.emit_error_with_help(
-                        format!("cannot compare `{left_ty}` with `{right_ty}`"),
-                        span,
-                        ErrorCode::InvalidComparison,
-                        "mismatched types",
-                        "both sides of `==` must have the same type",
-                    );
-                }
+                // Operand validation is shared with deferred inference above.
                 Type::Bool
             }
             BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq => Type::Bool,
@@ -2278,18 +2271,6 @@ impl Checker {
                         || concrete.is_string_literal_union()
                 };
                 let string_concat = is_string(&left_ty) || is_string(&right_ty);
-                if !string_concat {
-                    for (ty, operand) in [(&left_ty, left), (&right_ty, right)] {
-                        if ty.is_unbound() {
-                            self.inferred_input_requirements
-                                .push(InputRequirement::Operation {
-                                    ty: ty.clone(),
-                                    span: operand.span,
-                                    operation: "arithmetic",
-                                });
-                        }
-                    }
-                }
                 // Rule 12: String concat with + warning
                 if string_concat {
                     self.emit_warning_with_help(
@@ -2309,6 +2290,61 @@ impl Checker {
                 }
             }
             BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => Type::Number,
+        }
+    }
+
+    /// Validate both initial and deferred operands using their final concrete types.
+    pub(super) fn validate_binary_operands(
+        &mut self,
+        left: &Type,
+        op: BinOp,
+        right: &Type,
+        span: Span,
+    ) {
+        let left = self.resolve_type_to_concrete(&left.deep_resolved());
+        let right = self.resolve_type_to_concrete(&right.deep_resolved());
+        if left.is_undetermined() || right.is_undetermined() {
+            return;
+        }
+        let is_string = |ty: &Type| {
+            matches!(ty, Type::String | Type::StringLiteral(_)) || ty.is_string_literal_union()
+        };
+        let valid = match op {
+            BinOp::Eq | BinOp::NotEq => self.types_compatible(&left, &right),
+            BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq => {
+                (left.is_numeric() && right.is_numeric())
+                    || (is_string(&left) && is_string(&right))
+            }
+            BinOp::Add => {
+                (left.is_numeric() && right.is_numeric())
+                    || ((is_string(&left) || is_string(&right))
+                        && [&left, &right].iter().all(|ty| {
+                            is_string(ty) || ty.is_numeric() || matches!(ty, Type::Bool)
+                        }))
+            }
+            BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                left.is_numeric() && right.is_numeric()
+            }
+            // Logical operands have their own truthiness diagnostics.
+            BinOp::And | BinOp::Or => true,
+        };
+        if !valid {
+            if matches!(op, BinOp::Eq | BinOp::NotEq) {
+                self.emit_error_with_help(
+                    format!("cannot compare `{left}` with `{right}`"),
+                    span,
+                    ErrorCode::InvalidComparison,
+                    "mismatched types",
+                    "both sides of `==` must have the same type",
+                );
+            } else {
+                self.emit_error(
+                    format!("operator cannot be applied to `{left}` and `{right}`"),
+                    span,
+                    ErrorCode::TypeMismatch,
+                    "invalid operand types",
+                );
+            }
         }
     }
 
@@ -2866,7 +2902,8 @@ impl Checker {
         // Rule 3: Opaque enforcement
         if let Some(ref info) = type_info
             && info.opaque
-            && !self.local_type_names.contains(type_name)
+            && (!self.local_type_names.contains(type_name)
+                || !matches!(info.def, TypeDef::Record(_) | TypeDef::Union(_)))
         {
             self.emit_error_with_help(
                 format!("cannot construct opaque type `{type_name}` outside its defining module"),
