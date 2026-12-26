@@ -1202,7 +1202,11 @@ impl Checker {
             && !args.iter().any(is_hole)
             && let ExprKind::Identifier(name) = &callee.kind
             && let Some(union @ Type::Union { .. }) = self.env.lookup(name).cloned()
-            && let Type::Union { name: owner, .. } = &union
+            && let Type::Union {
+                name: owner,
+                variants,
+            } = &union
+            && variants.iter().any(|(variant, _)| variant == name)
             && let Some(params) = self
                 .env
                 .lookup_type(owner)
@@ -2995,7 +2999,29 @@ impl Checker {
                     }
                 }
                 Arg::Positional(e) => {
-                    let arg_ty = self.check_expr(e);
+                    let payload_context = if builtin {
+                        self.ctx.expected_type.as_ref().and_then(|expected| {
+                            match (builtin_owner.as_deref(), type_name) {
+                                (Some("Option"), type_layout::VARIANT_SOME) => {
+                                    expected.option_inner().cloned()
+                                }
+                                (Some("Result"), type_layout::VARIANT_OK) => {
+                                    expected.result_ok().cloned()
+                                }
+                                (Some("Result"), type_layout::VARIANT_ERR) => {
+                                    expected.result_err().cloned()
+                                }
+                                _ => None,
+                            }
+                        })
+                    } else {
+                        None
+                    };
+                    let arg_ty = if payload_context.is_some() {
+                        self.check_variant_payload(e, payload_context)
+                    } else {
+                        self.check_expr(e)
+                    };
                     if let Some(ref field_types) = variant_field_types
                         && let Some(expected_ty) = field_types.get(positional_index)
                         && !self.types_compatible(expected_ty, &arg_ty)
@@ -3245,11 +3271,7 @@ impl Checker {
                 (name.clone(), variable)
             })
             .collect();
-        let context = self
-            .ctx
-            .expected_type
-            .clone()
-            .or_else(|| self.ctx.current_return_type.clone());
+        let context = self.ctx.expected_type.clone();
         if let Some(context) = context {
             let context = self.resolve_type_to_concrete(&context);
             Self::visit_generic_evidence(union, &context, params, &mut |name, evidence| {

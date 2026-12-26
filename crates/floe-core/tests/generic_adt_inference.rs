@@ -20,12 +20,17 @@ export fn nested(value: string): Nested<string> { NestedValue(Some(Ready(value))
 export fn inferred() { Both("first", "second") }
 export fn echo(value: Reply<string>): Reply<string> { value }
 export fn absent(): Nested<string> { NestedValue(None) }
+export fn unrelated(): Reply<string> {
+    const n = Ready(42)
+    Ready("ok")
+}
+export fn nestedMissing(): Nested<string> { NestedValue(Some(Missing)) }
 "#;
     let output = compiler.compile_file(&root.path().join("positive.fl"), source.into());
     assert!(!output.has_errors(), "{:?}", output.diagnostics);
     std::fs::write(root.path().join("positive.ts"), output.code).unwrap();
     std::fs::write(root.path().join("driver.ts"), r#"
-import { ready, missing, nested, inferred, callback, generic, echo, absent, type Reply } from './positive.ts';
+import { ready, missing, nested, inferred, callback, generic, echo, absent, unrelated, nestedMissing, type Reply } from './positive.ts';
 const result: Reply<string> = ready('hello');
 if (result.__tag !== 'Ready' || result.value !== 'hello') throw Error('payload');
 if (missing().__tag !== 'Missing') throw Error('missing');
@@ -42,6 +47,10 @@ if (genericResult.__tag !== 'Ready' || genericResult.value !== 42) throw Error('
 if (echo(result) !== result) throw Error('identity');
 const empty = absent();
 if (empty.__tag !== 'NestedValue' || empty.value != null) throw Error('absence');
+const local = unrelated();
+if (local.__tag !== 'Ready' || local.value !== 'ok') throw Error('local context');
+const nestedUnit = nestedMissing();
+if (nestedUnit.__tag !== 'NestedValue' || nestedUnit.value?.__tag !== 'Missing') throw Error('nested unit');
 "#).unwrap();
     let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../node_modules/typescript/bin/tsc");
@@ -86,6 +95,16 @@ fn generic_adt_rejects_conflicting_substitutions() {
         ("expected", "fn bad(): Reply<string> { Ready(42) }"),
         ("payload", "fn bad() { Both(42, \"wrong\") }"),
         ("nested", "fn bad(): Reply<string> { Ready(Some(42)) }"),
+        ("variable_call", "fn bad(x: Reply<string>) { x(42) }"),
+        ("return", "fn bad(x: Reply<number>): Reply<string> { x }"),
+        (
+            "assignment",
+            "fn bad(x: Reply<number>) { const wrong: Reply<string> = x\nwrong }",
+        ),
+        (
+            "argument",
+            "fn consume(x: Reply<string>): Reply<string> { x }\nfn bad(x: Reply<number>) { consume(x) }",
+        ),
     ] {
         let source = format!(
             "type Reply<T> = Ready(T) | Missing\ntype Pair<T> = Both(T, T) | Empty\n{body}"
