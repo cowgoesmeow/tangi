@@ -1139,6 +1139,28 @@ fn evaluate_indexed_access_concrete_object() {
 }
 
 #[test]
+fn indexed_reads_preserve_optional_keys_and_tuple_positions() {
+    use super::wrapper::evaluate_indexed_access as read;
+    let key = |name: &str| TsType::StringLiteral(name.into());
+    let number = TsType::Primitive("number".into());
+    let obj = TsType::Object(vec![
+        ObjectField { name: "a".into(), ty: number.clone(), optional: true },
+        ObjectField { name: "b".into(), ty: number.clone(), optional: false },
+    ]);
+    let keys = TsType::Union(vec![key("a"), key("b")]);
+    assert_eq!(wrap_boundary_type(&read(&obj, &keys).unwrap()), Type::option_of(Type::Number));
+    assert_eq!(read(&obj, &TsType::Union(vec![key("a"), key("missing")])), None);
+    let optional = TsType::Union(vec![number.clone(), TsType::Undefined]);
+    let tuple = TsType::Tuple(vec![optional, number.clone()]);
+    assert_eq!(wrap_boundary_type(&read(&tuple, &number).unwrap()), Type::option_of(Type::Number));
+    let pair = TsType::Tuple(vec![key("first"), number.clone()]);
+    assert_eq!(read(&pair, &TsType::NumberLiteral(1.0)), Some(number));
+    for index in [-1.0, 0.5, 2.0] {
+        assert_eq!(read(&pair, &TsType::NumberLiteral(index)), None);
+    }
+}
+
+#[test]
 fn evaluate_indexed_access_missing_key_is_none() {
     use super::wrapper::evaluate_indexed_access;
     let obj = TsType::Object(vec![ObjectField {

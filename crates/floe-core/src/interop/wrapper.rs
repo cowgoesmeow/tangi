@@ -168,20 +168,47 @@ fn render_generic_arg_ts(arg: &TsType) -> String {
     }
 }
 
-/// Evaluate `object[index]` when both sides are concrete enough. Returns
-/// `Some(field_type)` for `Object`-plus-`StringLiteral` matches and for
-/// bottom-out `Any`/`Unknown` objects (widest answer preserved). Returns
-/// `None` when the lookup can't be decided yet — callers fall back to
-/// `Type::Unknown`, matching TypeScript's own deferred-evaluation
-/// behavior for abstract type params.
+/// Evaluate concrete indexed reads after substitution. A missing key in any
+/// branch must defer the entire lookup, not silently narrow the result.
 pub(super) fn evaluate_indexed_access(object: &TsType, index: &TsType) -> Option<TsType> {
-    let TsType::StringLiteral(key) = index else {
-        return None;
-    };
-    match object {
-        TsType::Object(fields) => fields.iter().find(|f| &f.name == key).map(|f| f.ty.clone()),
-        TsType::Any => Some(TsType::Any),
-        TsType::Unknown => Some(TsType::Unknown),
+    use TsType::*;
+    fn union(values: impl Iterator<Item = Option<TsType>>) -> Option<TsType> {
+        let mut parts = Vec::new();
+        for value in values {
+            match value? {
+                Union(types) => parts.extend(types),
+                ty => parts.push(ty),
+            }
+        }
+        Some(Union(parts))
+    }
+    if let Union(keys) = index {
+        return union(keys.iter().map(|key| evaluate_indexed_access(object, key)));
+    }
+    match (object, index) {
+        (Object(fields), StringLiteral(key)) => {
+            let field = fields.iter().find(|f| &f.name == key)?;
+            let ty = field.ty.clone();
+            if !field.optional {
+                return Some(ty);
+            }
+            let mut types = match ty {
+                Union(types) => types,
+                ty => vec![ty],
+            };
+            if !types.contains(&Undefined) {
+                types.push(Undefined);
+            }
+            Some(Union(types))
+        }
+        (Tuple(items), NumberLiteral(n)) if *n >= 0.0 && n.fract() == 0.0 => {
+            items.get(*n as usize).cloned()
+        }
+        (Tuple(items), Primitive(name)) if name == "number" => union(items.iter().cloned().map(Some)),
+        (Array(item), Primitive(name)) if name == "number" => Some(item.as_ref().clone()),
+        (Array(item), NumberLiteral(_)) => Some(item.as_ref().clone()),
+        (Any, _) => Some(Any),
+        (Unknown, _) => Some(Unknown),
         _ => None,
     }
 }
