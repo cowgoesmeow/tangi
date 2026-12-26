@@ -153,6 +153,11 @@ fn pair<T>(left: T, right) { (left, right) }
 fn optional(value: number = 1): number { value }
 const result = pair<string>("hello", optional)
 "#,
+        r#"
+fn identity<T>(value: T): T { value }
+fn pair<T>(left: T, right) { (left, right) }
+const result = pair<string>("hello", identity)
+"#,
     ] {
         let output = compiler.compile_file(&root.path().join("invalid.fl"), source.into());
         assert!(output.has_errors(), "unsupported trailing argument was emitted");
@@ -168,4 +173,48 @@ const result = pair<string>("hello", optional)
             "{diagnostic:?}"
         );
     }
+}
+
+#[test]
+fn returned_generic_functions_keep_their_own_type_parameters() {
+    let root = tempfile::tempdir().unwrap();
+    let source = r#"
+fn identity<T>(value: T): T { value }
+export fn getIdentity() { identity }
+export fn getIdentityWithUnused(ignored) { identity }
+export fn sameName<T>(marker: T) { identity }
+export fn sameNameWithUnused<T>(marker: T, ignored) { identity }
+export fn pair<T>(left: T, right) { (left, right) }
+export fn explicitWrapper<T>(value: T) { pair<string>("hello", value) }
+export fn inferredWrapper(value) { pair<string>("hello", value) }
+"#;
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let output = compiler.compile_file(&root.path().join("producer.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    std::fs::write(root.path().join("producer.ts"), output.code).unwrap();
+    let consumer = r#"
+import { getIdentity, getIdentityWithUnused, sameName, sameNameWithUnused, explicitWrapper, inferredWrapper } from './producer';
+const identity = getIdentity();
+const identityWithUnused = getIdentityWithUnused(false);
+const same = sameName<string>('marker');
+const sameUnused = sameNameWithUnused<string>('marker', false);
+for (const fn of [identity, identityWithUnused, same, sameUnused]) {
+    const text: string = fn('hello');
+    const number: number = fn(42);
+    const record: { id: number } = fn({ id: 1 });
+    // @ts-expect-error each returned function retains its generic result relationship
+    const wrong: string = fn(42);
+}
+const explicit: readonly [string, number] = explicitWrapper(42);
+const inferred: readonly [string, number] = inferredWrapper(42);
+"#;
+    std::fs::write(root.path().join("consumer.ts"), consumer).unwrap();
+    tsc(root.path(), &["--noEmit"], "consumer.ts");
+    tsc(
+        root.path(),
+        &["--declaration", "--emitDeclarationOnly", "--outDir", "declarations"],
+        "producer.ts",
+    );
+    std::fs::write(root.path().join("declarations/consumer.ts"), consumer).unwrap();
+    tsc(&root.path().join("declarations"), &["--noEmit"], "consumer.ts");
 }

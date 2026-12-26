@@ -94,11 +94,17 @@ impl Checker {
         else {
             return;
         };
-        let async_adoption = (decl.async_fn || super::body_has_promise_await(&decl.body))
-            && super::type_var::any_nested(
-                return_type,
-                &|ty| matches!(ty, Type::Applied { name, .. } if name == crate::type_layout::TYPE_AWAITED),
-            );
+        let deferred_adoption = super::type_var::any_nested(
+            return_type,
+            &|ty| matches!(ty, Type::Applied { name, .. } if name == crate::type_layout::TYPE_AWAITED),
+        );
+        let async_adoption =
+            (decl.async_fn || super::body_has_promise_await(&decl.body)) && deferred_adoption;
+        let bound_names: HashMap<_, _> = self
+            .active_type_params
+            .iter()
+            .filter_map(|(name, ty)| ty.var_id().map(|id| (id, name.clone())))
+            .collect();
         let mut names = HashMap::new();
         let mut generics = Vec::new();
         for (param, ty) in decl.params.iter().zip(params) {
@@ -110,7 +116,7 @@ impl Checker {
             }
             let ty = ty.deep_resolved();
             let annotation = annotation(&ty, param.span, &mut |id| {
-                if let Some(name) = self.expr_types.resolution().generic_names.get(&id) {
+                if let Some(name) = bound_names.get(&id) {
                     return name.clone();
                 }
                 names
@@ -145,13 +151,20 @@ impl Checker {
                 );
             }
         }
-        if async_adoption || decl.return_type.is_none() {
+        if async_adoption
+            || (decl.return_type.is_none()
+                && (deferred_adoption
+                    || decl
+                        .params
+                        .iter()
+                        .any(|param| param.type_ann.is_none() && param.name != "self")))
+        {
             let return_type = return_type.deep_resolved();
             let mut missing = false;
             let result = annotation(&return_type, decl.body.span, &mut |id| {
                 names
                     .get(&id)
-                    .or_else(|| self.expr_types.resolution().generic_names.get(&id))
+                    .or_else(|| bound_names.get(&id))
                     .cloned()
                     .unwrap_or_else(|| {
                         missing = true;
@@ -172,6 +185,10 @@ impl Checker {
             }
         }
         let resolution = self.expr_types.resolution_mut();
+        resolution.generic_scopes.insert(
+            decl.name.clone(),
+            bound_names.into_iter().chain(names.clone()).collect(),
+        );
         resolution.generic_names.extend(names);
         if !generics.is_empty() {
             resolution.inferred_generics.insert(decl.body.id, generics);
@@ -180,7 +197,8 @@ impl Checker {
 
     pub(super) fn complete_type_arguments(&mut self) {
         let pending = std::mem::take(&mut self.expr_types.resolution_mut().pending_type_args);
-        for (callee, (span, types)) in pending {
+        let scopes = std::mem::take(&mut self.expr_types.resolution_mut().generic_scopes);
+        for (callee, (span, types, owner)) in pending {
             let mut unresolved = false;
             let annotations = types
                 .iter()
@@ -191,10 +209,10 @@ impl Checker {
                         matches!(ty, Type::Unknown).then(|| Type::Named("unknown".into()))
                     });
                     annotation(&ty, span, &mut |id| {
-                        self.expr_types
-                            .resolution()
-                            .generic_names
-                            .get(&id)
+                        owner
+                            .as_ref()
+                            .and_then(|owner| scopes.get(owner))
+                            .and_then(|scope| scope.get(&id))
                             .cloned()
                             .unwrap_or_else(|| {
                                 unresolved = true;

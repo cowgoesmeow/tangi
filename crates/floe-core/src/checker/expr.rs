@@ -1601,7 +1601,7 @@ impl Checker {
                 self.expr_types
                     .resolution_mut()
                     .pending_type_args
-                    .insert(callee.id, (span, trailing));
+                    .insert(callee.id, (span, trailing, self.ctx.current_function.clone()));
             }
             signature
         } else {
