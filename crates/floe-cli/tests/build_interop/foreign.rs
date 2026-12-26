@@ -54,6 +54,26 @@ export function pick(x:string|number) { return x; }
 export function transform<T,U>(x:T, fn:(v:T)=>U):U { return fn(x); }";
 
 #[test]
+fn indexed_utility_overloads_preserve_the_selected_result() {
+    let dir = fixture(&[
+        ("sdk.ts", r#"
+type Row = Readonly<Pick<{ id: number; name: string; hidden: boolean }, 'id' | 'name'>>;
+export function read(key: 'id'): Row['id'];
+export function read(key: 'name'): Row['name'];
+export function read(key: keyof Row) { return ({id: 42, name: 'Ada'})[key]; }
+"#),
+        ("main.fl", r#"
+import trusted { read } from "./sdk"
+export fn id(): number { read("id") }
+export fn name(): string { read("name") }
+"#),
+    ]);
+    compile(dir.path(), "main.fl");
+    let output = run_checked(dir.path(), "import { id, name } from './main'; console.log(id(), name());");
+    assert_eq!(output.trim(), "42 Ada");
+}
+
+#[test]
 fn foreign_overloads_and_generics_are_instantiated_per_use() {
     let dir = fixture(&[
         ("lib.ts", LIB),
