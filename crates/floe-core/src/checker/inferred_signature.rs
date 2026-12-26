@@ -23,7 +23,7 @@ pub(super) enum InputRequirement {
 }
 
 impl Checker {
-    pub(super) fn validate_inferred_inputs(&mut self) {
+    pub(super) fn validate_inferred_inputs(&mut self, params: &[Type]) {
         for requirement in std::mem::take(&mut self.inferred_input_requirements) {
             match requirement {
                 InputRequirement::Member {
@@ -33,7 +33,12 @@ impl Checker {
                     span,
                 } => {
                     let receiver = receiver.deep_resolved();
-                    if matches!(receiver, Type::Var(_)) {
+                    if let Some(id) = receiver.var_id() {
+                        // Context-free callbacks on rejected foreign calls have fresh
+                        // variables unrelated to this function's inferred signature.
+                        if !params.iter().any(|param| contains_variable(param, id)) {
+                            continue;
+                        }
                         self.emit_error_with_help(
                             "cannot infer a parameter type from member access",
                             span,
@@ -72,7 +77,9 @@ impl Checker {
                     span,
                     operation,
                 } => {
-                    if matches!(ty.resolved(), Type::Var(_)) {
+                    if let Some(id) = ty.var_id()
+                        && params.iter().any(|param| contains_variable(param, id))
+                    {
                         self.emit_error_with_help(
                             format!("cannot infer a parameter type from {operation}"),
                             span,
@@ -227,7 +234,7 @@ fn annotation(ty: &Type, span: Span, generic: &mut impl FnMut(u64) -> String) ->
             type_args: Vec::new(),
             bounds: Vec::new(),
         },
-        Type::Array(inner) => TypeExprKind::Array(Box::new(annotation(inner, span, generic)?)),
+        Type::Array(inner) => named(crate::type_layout::TYPE_ARRAY, &[inner])?,
         Type::Promise(inner) => named("Promise", &[inner])?,
         Type::Settable(inner) => named("Settable", &[inner])?,
         Type::Set { element } => named("Set", &[element])?,
@@ -283,4 +290,15 @@ fn annotation(ty: &Type, span: Span, generic: &mut impl FnMut(u64) -> String) ->
         | Type::Function { .. } => return None,
     };
     Some(TypeExpr { kind, span })
+}
+
+fn contains_variable(ty: &Type, id: u64) -> bool {
+    super::type_var::any_nested(ty, &|nested| {
+        let Type::Var(var) = nested else { return false };
+        match super::type_var::snapshot(var) {
+            super::type_var::TypeVar::Link { type_ } => contains_variable(&type_, id),
+            super::type_var::TypeVar::Unbound { id: actual }
+            | super::type_var::TypeVar::Generic { id: actual } => actual == id,
+        }
+    })
 }

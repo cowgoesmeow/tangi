@@ -828,7 +828,7 @@ impl Checker {
                 "recursive type has no finite form",
             );
         }
-        self.validate_inferred_inputs();
+        self.validate_inferred_inputs(&param_types);
         self.inferred_input_requirements = outer_inferred_inputs;
 
         // When no return type annotation, infer from body and update the function type.
