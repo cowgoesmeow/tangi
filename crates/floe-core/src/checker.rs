@@ -1045,6 +1045,13 @@ impl Checker {
                     .as_ref()
                     .map(|t| self.resolve_type(t))
                     .unwrap_or(Type::Unknown);
+                // Explicit async annotations describe the awaited payload. Inferred
+                // interfaces may already carry the full promise type.
+                let return_type = if func.async_fn && !matches!(return_type, Type::Promise(_)) {
+                    Type::Promise(Arc::new(return_type))
+                } else {
+                    return_type
+                };
                 let param_types: Vec<_> = func
                     .params
                     .iter()
