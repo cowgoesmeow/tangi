@@ -13,8 +13,8 @@ fn private_defaults_keep_producer_scope_and_consumer_evaluation_order() {
             "producer",
             r#"
 import { record, limit as importedLimit } from "./effects.ts"
-let timeout = 30
-let next() -> number = { record(timeout) }
+const timeout = 30
+fn next(): number { record(timeout) }
 type Inner = { n: number = 7 }
 type Config = {
     input: number,
@@ -42,21 +42,21 @@ import { record } from "./effects.ts"
 import { Settings as Renamed } from "./producer"
 import { Public as RenamedAgain } from "./barrel"
 import { Settings as OtherName } from "./producer"
-let timeout = 900
-let importedLimit = 999
-let next() -> number = { timeout }
+const timeout = 900
+const importedLimit = 999
+fn next(): number { timeout }
 type Config = { unrelated: string }
 typealias Local = RenamedAgain
 typealias Combined = Renamed & OtherName
-export let combined() = { Combined { input: record(14) } }
-export let omitted() = { Renamed { input: record(8) } }
-export let forwarded() = { Local { input: record(9) } }
-export let explicit() = { RenamedAgain { input: record(10), delay: record(11), retries: record(12), optional: Unchanged } }
-export let spread() = {
-    let seed = Renamed { input: record(20), delay: 21, retries: 22 }
+export fn combined() { Combined { input: record(14) } }
+export fn omitted() { Renamed { input: record(8) } }
+export fn forwarded() { Local { input: record(9) } }
+export fn explicit() { RenamedAgain { input: record(10), delay: record(11), retries: record(12), optional: Unchanged } }
+export fn spread() {
+    const seed = Renamed { input: record(20), delay: 21, retries: 22 }
     RenamedAgain { input: record(23), ..seed }
 }
-export let consumer() -> number = { next() }
+export fn consumer(): number { next() }
 "#,
         ),
     ];

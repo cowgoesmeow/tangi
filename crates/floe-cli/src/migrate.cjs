@@ -305,7 +305,7 @@ function variables(n, declarations = n.declarationList.declarations) {
   if (!(n.declarationList.flags & ts.NodeFlags.Const)) fail(n, 'Mutable bindings are not supported; use const for single assignments or keep mutation in TypeScript');
   return declarations.map(d => {
     if (!d.initializer || d.exclamationToken) fail(d, 'Constant requires an initializer');
-    return `${prefix}let ${id(d.name)}${d.type ? ': ' + typ(d.type) : ''} = ${expr(d.initializer)}`;
+    return `${prefix}const ${id(d.name)}${d.type ? ': ' + typ(d.type) : ''} = ${expr(d.initializer)}`;
   }).join('\n');
 }
 function branch(n) {
@@ -409,7 +409,7 @@ function statement(n) {
     });
     const async = (n.modifiers || []).some(m => m.kind === ts.SyntaxKind.AsyncKeyword);
     if (async && (!n.type || !ts.isTypeReferenceNode(n.type) || n.type.typeName.getText(source) !== 'Promise' || n.type.typeArguments?.length !== 1)) fail(n, 'Async functions require an explicit Promise<T> return');
-    return `${prefix}${async ? 'async ' : ''}let ${id(n.name)}${generics(n)}(${params.join(', ')}) -> ${typ(async ? n.type.typeArguments[0] : n.type, false, n)} = {\n${block(n.body)}\n}`;
+    return `${prefix}${async ? 'async ' : ''}fn ${id(n.name)}${generics(n)}(${params.join(', ')}): ${typ(async ? n.type.typeArguments[0] : n.type, false, n)} {\n${block(n.body)}\n}`;
   }
   fail(n, 'Unsupported declaration; conversion refused');
 }

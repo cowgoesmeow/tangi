@@ -32,10 +32,10 @@ type Todo = {
   done: boolean,
 }
 
-export let App() -> JSX.Element = {
-  let (todos, setTodos) = useState<Array<Todo>>([])
+export fn App(): JSX.Element {
+  const (todos, setTodos) = useState<Array<Todo>>([])
 
-  let completedCount = todos
+  const completedCount = todos
     |> filter(.done)
     |> length
 

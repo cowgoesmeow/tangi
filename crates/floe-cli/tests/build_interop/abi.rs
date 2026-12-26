@@ -38,12 +38,12 @@ exports.patch = value => { if (Object.hasOwn(value, 'value') && value.value === 
             "main.fl",
             r#"import trusted { nullable, undef, optional, nested, patch } from "wire"
 import { later } from "wire"
-export let nullSlot(value: Option<number>) -> Option<number> = { nullable(value) }
-export let undefinedSlot(value: Option<number>) -> Option<number> = { undef(value) }
-export let optionalSlots(first: Option<number>, second: Option<number>) -> number = { optional(first, second) }
-export let nestedSlots(values: Array<Option<number>>) -> Array<Option<number>> = { nested<number>(values) }
-export let patchSlot(value: Settable<number>) = { patch({ value: value }) }
-export async let delayed(value: Option<number>) -> Result<Option<number>, Error> = { later(value) |> await }
+export fn nullSlot(value: Option<number>): Option<number> { nullable(value) }
+export fn undefinedSlot(value: Option<number>): Option<number> { undef(value) }
+export fn optionalSlots(first: Option<number>, second: Option<number>): number { optional(first, second) }
+export fn nestedSlots(values: Array<Option<number>>): Array<Option<number>> { nested<number>(values) }
+export fn patchSlot(value: Settable<number>) { patch({ value: value }) }
+export async fn delayed(value: Option<number>): Result<Option<number>, Error> { later(value) |> await }
 "#,
         ),
     ]);

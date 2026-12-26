@@ -39,7 +39,7 @@ impl Expr {
             Self::Subtract(a, b) => format!("({} - {})", a.source(), b.source()),
             Self::Scale(a, n) => format!("({} * ({n}))", a.source()),
             Self::Identity(a) => format!("identity({})", a.source()),
-            Self::Apply(a, n) => format!("apply({}, (value) -> value + ({n}))", a.source()),
+            Self::Apply(a, n) => format!("apply({}, (value) => value + ({n}))", a.source()),
             Self::Option(present, a, b) => format!(
                 "(match optionInput({}, {}) {{ Some(value) -> value, None -> {} }})",
                 present,
@@ -97,12 +97,12 @@ pub fn seeds() -> Vec<u64> {
 }
 
 pub const PRELUDE: &str = "
-let identity<T>(x: T) -> T = { x }
-let apply<T, U>(x: T, f: (T) -> U) -> U = { f(x) }
-let optionInput(present: boolean, value: number) -> Option<number> = {
+fn identity<T>(x: T): T { x }
+fn apply<T, U>(x: T, f: (T) -> U): U { f(x) }
+fn optionInput(present: boolean, value: number): Option<number> {
     match present { true -> Some(value), false -> None }
 }
-let resultInput(ok: boolean, value: number, error: number) -> Result<number, number> = {
+fn resultInput(ok: boolean, value: number, error: number): Result<number, number> {
     match ok { true -> Ok(value), false -> Err(error) }
 }
 ";

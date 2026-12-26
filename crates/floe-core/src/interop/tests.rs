@@ -1049,7 +1049,7 @@ fn triple_slash_scan_stops_at_first_non_header() {
 #[test]
 fn qualified_imports_preserve_nested_generic_names() {
     let dts = r#"
-        export declare let _r: <T>(setter: import("react").Dispatch<import("react").SetStateAction<T>>) => void;
+        export declare const _r: <T>(setter: import("react").Dispatch<import("react").SetStateAction<T>>) => void;
     "#;
     let exports = parse_dts_exports_from_str(dts).unwrap();
     let r = exports.iter().find(|e| e.name == "_r").unwrap();

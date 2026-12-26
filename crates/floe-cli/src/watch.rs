@@ -563,9 +563,9 @@ mod tests {
             let root = dir.path();
             let importer = root.join("a.fl");
             let leaf = root.join("z.fl");
-            let source = "import { value } from \"./z\"\nexport let result: number = value()\n";
-            let before = "export let value() -> number = { 1 }\n";
-            let after = "export let value() -> string = { \"changed\" }\n";
+            let source = "import { value } from \"./z\"\nexport const result: number = value()\n";
+            let before = "export fn value(): number { 1 }\n";
+            let after = "export fn value(): string { \"changed\" }\n";
             std::fs::write(&importer, source).unwrap();
             std::fs::write(&leaf, before).unwrap();
             let compiler = PackageCompiler::new(root.to_owned());
@@ -638,13 +638,13 @@ mod tests {
         let importer = root.join("a.fl");
         let bridge = root.join("b.fl");
         let leaf = root.join("z.fl");
-        let source = "import { value } from \"./z\"\nimport { other } from \"./b\"\nexport let result: number = value()\nexport let second: number = other()\n";
-        let before = "export let value() -> number = { 1 }\n";
-        let after = "export let value() -> string = { \"changed\" }\n";
+        let source = "import { value } from \"./z\"\nimport { other } from \"./b\"\nexport const result: number = value()\nexport const second: number = other()\n";
+        let before = "export fn value(): number { 1 }\n";
+        let after = "export fn value(): string { \"changed\" }\n";
         std::fs::write(&importer, source).unwrap();
         std::fs::write(
             &bridge,
-            "import { value } from \"./z\"\nexport let other() -> number = { value() }\n",
+            "import { value } from \"./z\"\nexport fn other(): number { value() }\n",
         )
         .unwrap();
         std::fs::write(&leaf, before).unwrap();
@@ -699,30 +699,30 @@ mod tests {
         let leaf = dir.path().join("leaf.fl");
         let importer = dir.path().join("importer.fl");
         let peer = dir.path().join("peer.ts");
-        std::fs::write(&importer, "export let result = 1\n").unwrap();
+        std::fs::write(&importer, "export const result = 1\n").unwrap();
         std::fs::write(&peer, "export const foreign = 1;\n").unwrap();
         for (before, after, foreign, root) in [
             (
-                "export let value = 1\n",
-                "export let value = \"text\"\n",
+                "export const value = 1\n",
+                "export const value = \"text\"\n",
                 false,
                 true,
             ),
             (
-                "export let value() -> number = { 1 }\n",
-                "export let value() -> number = { 2 }\n",
+                "export fn value(): number { 1 }\n",
+                "export fn value(): number { 2 }\n",
                 true,
                 true,
             ),
             (
-                "export let value() -> number = { 1 }\n",
-                "export let value() -> number = { 2 }\n",
+                "export fn value(): number { 1 }\n",
+                "export fn value(): number { 2 }\n",
                 false,
                 false,
             ),
             (
-                "export let value() -> number = { 1 }\n",
-                "export let value(",
+                "export fn value(): number { 1 }\n",
+                "export fn value(",
                 false,
                 true,
             ),
@@ -753,11 +753,11 @@ mod tests {
             let leaf = root.join("leaf.fl");
             let middle = root.join("middle.fl");
             let consumer = root.join("consumer.fl");
-            std::fs::write(&leaf, "export let value() -> number = { 1 }\n").unwrap();
-            std::fs::write(&middle, "import { value } from \"./leaf\"\nexport let forwarded() -> number = { value() }\n").unwrap();
+            std::fs::write(&leaf, "export fn value(): number { 1 }\n").unwrap();
+            std::fs::write(&middle, "import { value } from \"./leaf\"\nexport fn forwarded(): number { value() }\n").unwrap();
             std::fs::write(
                 &consumer,
-                "import { forwarded } from \"./middle\"\nexport let result: number = forwarded()\n",
+                "import { forwarded } from \"./middle\"\nexport const result: number = forwarded()\n",
             )
             .unwrap();
             let project = Project {
@@ -785,7 +785,7 @@ mod tests {
                 }
             };
             run(Some(&mut inputs)).unwrap();
-            std::fs::write(&leaf, "export let value() -> number = { 200 }\n").unwrap();
+            std::fs::write(&leaf, "export fn value(): number { 200 }\n").unwrap();
             inputs
                 .revision
                 .invalidate_compilation(&BTreeSet::from([leaf.clone()]), false);
@@ -804,7 +804,7 @@ mod tests {
                 );
                 assert!(String::from_utf8(incremental).unwrap().contains("200"));
             }
-            std::fs::write(&leaf, "export let value() -> string = { \"changed\" }\n").unwrap();
+            std::fs::write(&leaf, "export fn value(): string { \"changed\" }\n").unwrap();
             inputs
                 .revision
                 .invalidate_compilation(&BTreeSet::from([leaf.clone()]), false);
@@ -842,19 +842,19 @@ mod tests {
         };
         std::fs::write(
             &leaf,
-            "let hidden() -> number = { 1 }\nexport let value() -> number = { hidden() }\n",
+            "fn hidden(): number { 1 }\nexport fn value(): number { hidden() }\n",
         )
         .unwrap();
         std::fs::write(&middle, "export { value } from \"./leaf\"\n").unwrap();
         std::fs::write(
             &consumer,
-            "import { value } from \"./middle\"\nexport let result: number = value()\n",
+            "import { value } from \"./middle\"\nexport const result: number = value()\n",
         )
         .unwrap();
         run(Some(inputs)).unwrap();
         std::fs::write(
             &leaf,
-            "let hidden() -> number = { 2 }\nexport let value() -> number = { hidden() }\n",
+            "fn hidden(): number { 2 }\nexport fn value(): number { hidden() }\n",
         )
         .unwrap();
         inputs
@@ -868,7 +868,7 @@ mod tests {
         // diagnostic through re-exports as a clean compilation.
         std::fs::write(
             &leaf,
-            "let hidden() -> number = { 2 }\nexport let value() = { hidden() }\n",
+            "fn hidden(): number { 2 }\nexport fn value() { hidden() }\n",
         )
         .unwrap();
         inputs
@@ -880,7 +880,7 @@ mod tests {
         assert!(run(None).is_err());
         // Removing an exported signature must not retain a successful
         // re-export or its transitive consumer.
-        std::fs::write(&leaf, "let hidden() -> number = { 2 }\n").unwrap();
+        std::fs::write(&leaf, "fn hidden(): number { 2 }\n").unwrap();
         inputs
             .revision
             .invalidate_compilation(&BTreeSet::from([leaf]), false);
@@ -902,8 +902,8 @@ mod tests {
                 let base = external.join("base.d.ts");
                 std::fs::write(&base, "export const independent: number;\ndeclare global { interface GlobalValue { value: number } }\n").unwrap();
                 std::fs::write(root.join("api.d.ts"), "/// <reference path='../external/base.d.ts' />\nexport const value: GlobalValue;\n").unwrap();
-                std::fs::write(root.join("main.fl"), "import trusted { value } from \"./api\"\nexport let result: number = value.value\n").unwrap();
-                std::fs::write(root.join("other.fl"), "import trusted { independent } from \"../external/base.d.ts\"\nexport let other = independent\n").unwrap();
+                std::fs::write(root.join("main.fl"), "import trusted { value } from \"./api\"\nexport const result: number = value.value\n").unwrap();
+                std::fs::write(root.join("other.fl"), "import trusted { independent } from \"../external/base.d.ts\"\nexport const other = independent\n").unwrap();
                 base
             } else {
                 let config = root.join("tsconfig.json");
@@ -911,12 +911,12 @@ mod tests {
                 std::fs::write(root.join("peer.ts"), "export const value = 1;\n").unwrap();
                 std::fs::write(
                     root.join("main.fl"),
-                    "import trusted { value } from \"./peer\"\nexport let result = value\n",
+                    "import trusted { value } from \"./peer\"\nexport const result = value\n",
                 )
                 .unwrap();
                 std::fs::write(
                     root.join("other.fl"),
-                    "export let title() -> string = { document.title }\n",
+                    "export fn title(): string { document.title }\n",
                 )
                 .unwrap();
                 config
@@ -1025,10 +1025,10 @@ mod tests {
         let peer = root.join("peer.tsx");
         let bridge = root.join("bridge.ts");
         let unrelated = root.join("unrelated.fl");
-        std::fs::write(&leaf, "export let value = 1\n").unwrap();
+        std::fs::write(&leaf, "export const value = 1\n").unwrap();
         std::fs::write(&peer, "export { value } from './leaf.js';\n").unwrap();
         std::fs::write(&bridge, "export { value } from './peer';\n").unwrap();
-        std::fs::write(&unrelated, "export let value = 2\n").unwrap();
+        std::fs::write(&unrelated, "export const value = 2\n").unwrap();
         let left = root.join("left.fl");
         let right = root.join("right.fl");
         let save = |revision: &mut Revision| {
@@ -1073,20 +1073,20 @@ mod tests {
         let left = dir.path().join("left.fl");
         let right = dir.path().join("right.fl");
         let unrelated = dir.path().join("unrelated.fl");
-        std::fs::write(&leaf, "export let value() -> number = { 1 }\n").unwrap();
+        std::fs::write(&leaf, "export fn value(): number { 1 }\n").unwrap();
         std::fs::write(
             &middle,
-            "import { value } from \"./leaf\"\nexport let shared() -> number = { value() }\n",
+            "import { value } from \"./leaf\"\nexport fn shared(): number { value() }\n",
         )
         .unwrap();
         for path in [&left, &right] {
             std::fs::write(
                 path,
-                "import { shared } from \"./middle\"\nexport let run() -> number = { shared() }\n",
+                "import { shared } from \"./middle\"\nexport fn run(): number { shared() }\n",
             )
             .unwrap();
         }
-        std::fs::write(&unrelated, "export let other = 1\n").unwrap();
+        std::fs::write(&unrelated, "export const other = 1\n").unwrap();
         let mut revision = Revision::default();
         let compiler = PackageCompiler::new(dir.path().to_owned()).in_revision();
         for file in [&leaf, &middle, &left, &right, &unrelated] {
@@ -1100,7 +1100,7 @@ mod tests {
         let replacement = dir.path().join("save.tmp");
         std::fs::write(
             &replacement,
-            "export let value() -> string = { \"changed\" }\n",
+            "export fn value(): string { \"changed\" }\n",
         )
         .unwrap();
         std::fs::rename(replacement, &leaf).unwrap();
@@ -1117,7 +1117,7 @@ mod tests {
         );
         std::fs::remove_file(&leaf).unwrap();
         assert!(revision.fresh(&right).is_none());
-        std::fs::write(&leaf, "export let value() -> number = { 1 }\n").unwrap();
+        std::fs::write(&leaf, "export fn value(): number { 1 }\n").unwrap();
         assert!(revision.fresh(&left).is_none());
     }
 
@@ -1125,7 +1125,7 @@ mod tests {
     fn queued_atomic_save_invalidates_even_when_disk_returns_to_previous_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("main.fl");
-        let source = "export let value = 1\n";
+        let source = "export const value = 1\n";
         std::fs::write(&file, source).unwrap();
         let mut revision = Revision::default();
         let output = PackageCompiler::new(dir.path().to_owned()).compile_file(&file, source.into());
@@ -1138,7 +1138,7 @@ mod tests {
         // atomic-save event is drained, although disk now contains old bytes.
         revision.invalidate(&BTreeSet::from([file.clone()]), false);
         assert!(revision.fresh(&file).is_none());
-        std::fs::write(&file, "export let value = 2\n").unwrap();
+        std::fs::write(&file, "export const value = 2\n").unwrap();
         assert!(revision.fresh(&file).is_none());
     }
 
@@ -1156,7 +1156,7 @@ mod tests {
             let source = root.join("src");
             std::fs::create_dir(&source).unwrap();
             let dep = source.join("dep.fl");
-            std::fs::write(&dep, "export let value = 1\n").unwrap();
+            std::fs::write(&dep, "export const value = 1\n").unwrap();
             std::fs::write(
                 source.join("bridge.ts"),
                 "export { value as copy } from './transitive';\n",
@@ -1166,17 +1166,17 @@ mod tests {
             std::fs::write(&transitive, "export { value } from './dep.js';\n").unwrap();
             std::fs::write(
                 source.join("main.fl"),
-                "import trusted { copy } from \"./bridge\"\nexport let own = copy\n",
+                "import trusted { copy } from \"./bridge\"\nexport const own = copy\n",
             )
             .unwrap();
             std::fs::write(
                 source.join("upper.fl"),
-                "import { own } from \"./main\"\nexport let top = own\n",
+                "import { own } from \"./main\"\nexport const top = own\n",
             )
             .unwrap();
             std::fs::write(
                 source.join("independent.fl"),
-                "import trusted { other } from \"./independent-peer\"\nexport let own = other\n",
+                "import trusted { other } from \"./independent-peer\"\nexport const own = other\n",
             )
             .unwrap();
             std::fs::write(
@@ -1214,7 +1214,7 @@ mod tests {
                 std::fs::write(&transitive, "export const value = 'changed';\n").unwrap();
                 transitive
             } else {
-                std::fs::write(&dep, "export let value = \"changed\"\n").unwrap();
+                std::fs::write(&dep, "export const value = \"changed\"\n").unwrap();
                 dep
             };
             inputs
@@ -1325,18 +1325,18 @@ mod tests {
             let dep = source.join("dep.fl");
             let main = source.join("main.fl");
             let unused = source.join("unused.fl");
-            std::fs::write(&dep, "export let value() -> number = { 1 }\n").unwrap();
+            std::fs::write(&dep, "export fn value(): number { 1 }\n").unwrap();
             std::fs::write(
                 &main,
-                "import { value } from \"./dep\"\nexport let run() -> number = { value() }\n",
+                "import { value } from \"./dep\"\nexport fn run(): number { value() }\n",
             )
             .unwrap();
-            std::fs::write(&unused, "export let other = 1\n").unwrap();
+            std::fs::write(&unused, "export const other = 1\n").unwrap();
             let inferred = source.join("inferred.fl");
             for name in ["inferred.fl", "overlap.fl"] {
                 std::fs::write(
                     source.join(name),
-                    "import { value } from \"./dep\"\nexport let result = value()\n",
+                    "import { value } from \"./dep\"\nexport const result = value()\n",
                 )
                 .unwrap();
             }
@@ -1375,7 +1375,7 @@ mod tests {
             project.output = watch_output;
             std::fs::write(
                 &inferred,
-                "import { value } from \"./dep\"\nexport let result = value() + 1\n",
+                "import { value } from \"./dep\"\nexport const result = value() + 1\n",
             )
             .unwrap();
             inputs
@@ -1395,7 +1395,7 @@ mod tests {
                 },
             );
             let metadata = std::fs::metadata(&unused_output).unwrap();
-            std::fs::write(&dep, "export let value() -> number = { 2 }\n").unwrap();
+            std::fs::write(&dep, "export fn value(): number { 2 }\n").unwrap();
             inputs
                 .revision
                 .invalidate(&BTreeSet::from([dep.clone()]), false);
@@ -1444,7 +1444,7 @@ mod tests {
                 },
             ))
             .unwrap();
-            std::fs::write(&dep, "export let value() -> string = { \"bad\" }\n").unwrap();
+            std::fs::write(&dep, "export fn value(): string { \"bad\" }\n").unwrap();
             inputs
                 .revision
                 .invalidate(&BTreeSet::from([dep.clone()]), false);
@@ -1470,7 +1470,7 @@ mod tests {
                 ))
                 .unwrap()
             );
-            std::fs::write(&dep, "export let value() -> number = { 2 }\n").unwrap();
+            std::fs::write(&dep, "export fn value(): number { 2 }\n").unwrap();
             cmd_build(&project, Some(&mut inputs)).unwrap();
             std::fs::remove_file(&unused).unwrap();
             inputs
@@ -1510,7 +1510,7 @@ mod tests {
     fn config_new_resolution_candidates_and_rescans_discard_saved_graph() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("main.fl");
-        std::fs::write(&file, "export let value = 1\n").unwrap();
+        std::fs::write(&file, "export const value = 1\n").unwrap();
         for (path, rescan) in [
             (dir.path().join("tsconfig.json"), false),
             (dir.path().join("package.json"), false),
@@ -1533,11 +1533,11 @@ mod tests {
     fn queued_edit_after_analysis_cannot_certify_stale_output() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("main.fl");
-        let original = "export let value = 1\n";
+        let original = "export const value = 1\n";
         std::fs::write(&file, original).unwrap();
         let output =
             PackageCompiler::new(dir.path().to_owned()).compile_file(&file, original.into());
-        std::fs::write(&file, "export let value = 2\n").unwrap();
+        std::fs::write(&file, "export const value = 2\n").unwrap();
         let mut revision = Revision::default();
         revision.save(&file, [], Some(output));
         revision.invalidate(&BTreeSet::from([file.clone()]), false);
@@ -1549,8 +1549,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let unchanged = dir.path().join("unchanged.fl");
         let changed = dir.path().join("changed.fl");
-        std::fs::write(&unchanged, "export let value = 1\n").unwrap();
-        std::fs::write(&changed, "export let other = 1\n").unwrap();
+        std::fs::write(&unchanged, "export const value = 1\n").unwrap();
+        std::fs::write(&changed, "export const other = 1\n").unwrap();
         let mut revision = Revision::default();
         revision.save(&unchanged, [], None);
         revision.save(&changed, [], None);

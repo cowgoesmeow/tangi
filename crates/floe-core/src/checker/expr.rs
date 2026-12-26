@@ -659,7 +659,18 @@ impl Checker {
             return ok;
         }
         match ty {
-            _ if ty.is_option() => ty.unwrap_option(),
+            _ if ty.is_option() => {
+                if self.ctx.inside_collect {
+                    self.emit_error_with_help(
+                        "`collect` requires a `Result` for `?`",
+                        span,
+                        ErrorCode::InvalidTryOperator,
+                        "an absent option has no error to collect",
+                        "match the option and convert None to an explicit Err before collecting",
+                    );
+                }
+                ty.unwrap_option()
+            }
             _ => {
                 self.emit_error(
                     format!("`?` can only be used on `Result` or `Option`, found `{ty}`"),
@@ -861,7 +872,13 @@ impl Checker {
                 ty
             })
             .collect();
+        let was_inside = std::mem::replace(&mut self.ctx.inside_lambda, true);
+        let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
+        let outer_errors = self.ctx.collect_err_type.take();
         let return_type = self.check_expr(body);
+        self.ctx.inside_collect = outer_collect;
+        self.ctx.collect_err_type = outer_errors;
+        self.ctx.inside_lambda = was_inside;
         self.env.pop_scope();
         let required_params = param_types.len();
         Type::Function {
@@ -1025,6 +1042,7 @@ impl Checker {
         // and E is the error type from ? operations
         self.env.push_scope();
         let prev_inside_collect = self.ctx.inside_collect;
+        let outer_errors = self.ctx.collect_err_type.take();
         self.ctx.inside_collect = true;
         let mut last_type = Type::Unit;
         let mut err_type: Option<Type> = None;
@@ -1050,7 +1068,7 @@ impl Checker {
         }
 
         self.ctx.inside_collect = prev_inside_collect;
-        self.ctx.collect_err_type = None;
+        self.ctx.collect_err_type = outer_errors;
         self.env.pop_scope();
 
         let e = err_type.unwrap_or(Type::Unknown);

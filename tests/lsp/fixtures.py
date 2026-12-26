@@ -1,15 +1,15 @@
 """Floe source fixtures for LSP tests."""
 
 SIMPLE = """\
-let x = 42
-let msg = "hello"
-let flag = true
+const x = 42
+const msg = "hello"
+const flag = true
 
-let add(a: number, b: number) -> number = {
+fn add(a: number, b: number): number {
     a + b
 }
 
-export let greet(name: string) -> string = {
+export fn greet(name: string): string {
     `Hello, ${name}!`
 }
 """
@@ -19,7 +19,7 @@ type Color = Red | Green | Blue { hex: string }
 
 type User = { id: string, name: string, age: number }
 
-let describeColor(c: Color) -> string = {
+fn describeColor(c: Color): string {
     match c {
         Red -> "red",
         Green -> "green",
@@ -29,11 +29,11 @@ let describeColor(c: Color) -> string = {
 """
 
 PIPES = """\
-let nums = [1, 2, 3, 4, 5]
-let doubled = nums |> Array.map((n) -> n * 2)
-let total = nums |> Array.reduce((acc, n) -> acc + n, 0)
+const nums = [1, 2, 3, 4, 5]
+const doubled = nums |> Array.map((n) => n * 2)
+const total = nums |> Array.reduce((acc, n) => acc + n, 0)
 
-let process(input: string) -> string = {
+fn process(input: string): string {
     input
         |> trim
         |> String.toUpperCase
@@ -41,39 +41,39 @@ let process(input: string) -> string = {
 """
 
 TAGGED_TEMPLATE = """\
-let sql(strings: Array<string>, values: Array<string>) -> string = {
+fn sql(strings: Array<string>, values: Array<string>): string {
     ""
 }
 
-let id = "42"
-let q = sql`select * from users where id = ${id}`
+const id = "42"
+const q = sql`select * from users where id = ${id}`
 """
 
 ERRORS_BANNED_KEYWORDS = """\
-let x = 42
+const x = 42
 var y = 10
 class Foo {}
 enum Bar { A, B }
 """
 
 GOTO_DEF = """\
-let add(a: number, b: number) -> number = {
+fn add(a: number, b: number): number {
     a + b
 }
 
-let result = add(1, 2)
+const result = add(1, 2)
 """
 
 RESULT = """\
-let divide(a: number, b: number) -> Result<number, string> = {
+fn divide(a: number, b: number): Result<number, string> {
     match b {
         0 -> Err("division by zero"),
         _ -> Ok(a / b),
     }
 }
 
-let safeDivide(a: number, b: number) -> Result<string, string> = {
-    let result = divide(a, b)?
+fn safeDivide(a: number, b: number): Result<string, string> {
+    const result = divide(a, b)?
     Ok(`result: ${result}`)
 }
 """
@@ -85,18 +85,18 @@ type Todo = {
 }
 
 for Array<Todo> {
-    export let remaining(self) -> number = {
+    export fn remaining(self): number {
         self |> filter(.done == false) |> length
     }
 
-    export let completed(self) -> number = {
+    export fn completed(self): number {
         self |> filter(.done == true) |> length
     }
 }
 """
 
 CODE_ACTION = """\
-export let add(a: number, b: number) = {
+export fn add(a: number, b: number) {
     a + b
 }
 """
@@ -118,14 +118,14 @@ type UserId = number
 """
 
 HOVER_DEFAULT_PARAMS = """\
-let fetchProducts(
+fn fetchProducts(
     category: string = "",
     limit: number = 20,
-) -> string = {
+): string {
     category
 }
 
-let result = fetchProducts()
+const result = fetchProducts()
 """
 
 HOVER_MEMBER_ACCESS = """\
@@ -135,24 +135,24 @@ type User = {
     email: string,
 }
 
-let getInfo(user: User) -> string = {
+fn getInfo(user: User): string {
     user.name
 }
 """
 
 HOVER_DESTRUCTURE = """\
-let getPair() -> (string, number) = {
+fn getPair(): (string, number) {
     ("hello", 42)
 }
 
-let (name, age) = getPair()
+const (name, age) = getPair()
 """
 
 HOVER_MATCH_BINDING = """\
 type Shape = | Circle(number)
     | Rect(number, number)
 
-let area(s: Shape) -> number = {
+fn area(s: Shape): number {
     match s {
         Circle(r) -> r * r,
         Rect(w, h) -> w * h,
@@ -161,9 +161,9 @@ let area(s: Shape) -> number = {
 """
 
 HOVER_STDLIB_MEMBER = """\
-let nums = [1, 2, 3]
-let doubled = nums |> Array.map((n) -> n * 2)
-let joined = "a,b,c" |> String.split(",")
+const nums = [1, 2, 3]
+const doubled = nums |> Array.map((n) => n * 2)
+const joined = "a,b,c" |> String.split(",")
 """
 
 MATCH_EXHAUSTIVE = """\
@@ -172,7 +172,7 @@ type Direction = | North
     | East
     | West
 
-let describe(d: Direction) -> string = {
+fn describe(d: Direction): string {
     match d {
         North -> "up",
         South -> "down",
@@ -180,15 +180,15 @@ let describe(d: Direction) -> string = {
 }
 """
 
-COMPLETION_PIPE = "let nums = [1, 2, 3]\nlet result = nums |> \n"
+COMPLETION_PIPE = "const nums = [1, 2, 3]\nconst result = nums |> \n"
 
 JSX_COMPONENT = """\
 import trusted { useState } from "react"
 
-export let Counter() -> JSX.Element = {
-    let (count, setCount) = useState(0)
+export fn Counter(): JSX.Element {
+    const (count, setCount) = useState(0)
 
-    let handleClick() = {
+    fn handleClick() {
         setCount(count + 1)
     }
 
@@ -208,7 +208,7 @@ type Outer = A { inner: Inner } | B
 
 type Inner = X { val: number } | Y
 
-let describe(o: Outer) -> string = {
+fn describe(o: Outer): string {
     match o {
         A { inner } -> match inner {
             X { val } -> `x: ${val}`,
@@ -220,53 +220,53 @@ let describe(o: Outer) -> string = {
 """
 
 MULTIPLE_FNS = """\
-let first(x: number) -> number = { x + 1 }
-let second(x: number) -> number = { x + 2 }
-let third(x: number) -> number = { x + 3 }
+fn first(x: number): number { x + 1 }
+fn second(x: number): number { x + 2 }
+fn third(x: number): number { x + 3 }
 
-let a = first(1)
-let b = second(a)
-let c = third(b)
-let d = first(second(third(0)))
+const a = first(1)
+const b = second(a)
+const c = third(b)
+const d = first(second(third(0)))
 """
 
 SHADOWING = """\
-let x = 5
-let x = 10
+const x = 5
+const x = 10
 """
 
 UNDEFINED_VAR = """\
-let test() -> number = {
+fn test(): number {
     y + 1
 }
 """
 
 TYPE_MISMATCH = """\
-let add(a: number, b: number) -> number = {
+fn add(a: number, b: number): number {
     a + b
 }
-let result: string = add(1, 2)
+const result: string = add(1, 2)
 """
 
 TUPLE_FILE = """\
-let swap(a: number, b: number) -> (number, number) = {
+fn swap(a: number, b: number): (number, number) {
     (b, a)
 }
 
-let pair = swap(1, 2)
-let (x, y) = swap(3, 4)
+const pair = swap(1, 2)
+const (x, y) = swap(3, 4)
 """
 
 OPTION_FILE = """\
-let findFirst(arr: Array<number>) -> Option<number> = {
+fn findFirst(arr: Array<number>): Option<number> {
     match arr {
         [] -> None,
         [first, ..rest] -> Some(first),
     }
 }
 
-let useOption() -> string = {
-    let val = findFirst([1, 2, 3])
+fn useOption(): string {
+    const val = findFirst([1, 2, 3])
     match val {
         Some(n) -> `found: ${n}`,
         None -> "empty",
@@ -276,7 +276,7 @@ let useOption() -> string = {
 
 TRAIT_FILE = """\
 trait Printable {
-    let print(self) -> string
+    fn print(self): string
 }
 
 type Dog = {
@@ -285,7 +285,7 @@ type Dog = {
 }
 
 impl Printable for Dog {
-    let print(self) -> string = {
+    fn print(self): string {
         `${self.name} (${self.breed})`
     }
 }
@@ -302,7 +302,7 @@ type Extended = {
     extra: number,
 }
 
-let makeExtended() -> Extended = {
+fn makeExtended(): Extended {
     Extended { id: "1", name: "test", extra: 42 }
 }
 """
@@ -314,22 +314,22 @@ type User = {
     age: number,
 }
 
-let updateName(user: User, newName: string) -> User = {
+fn updateName(user: User, newName: string): User {
     User { name: newName, ..user }
 }
 """
 
 CLOSURE_ASSIGN = """\
-let add = (a: number, b: number) -> a + b
-let double = (n: number) -> n * 2
-let result = add(1, 2)
+const add = (a: number, b: number) => a + b
+const double = (n: number) => n * 2
+const result = add(1, 2)
 """
 
 DEEPLY_NESTED_JSX = """\
 import trusted { useState } from "react"
 
-export let App() -> JSX.Element = {
-    let (items, setItems) = useState<Array<string>>([])
+export fn App(): JSX.Element {
+    const (items, setItems) = useState<Array<string>>([])
 
     <div className="container">
         <div className="header">
@@ -337,7 +337,7 @@ export let App() -> JSX.Element = {
         </div>
         <div className="body">
             <ul>
-                {items |> map((item) ->
+                {items |> map((item) =>
                     <li key={item}>
                         <span>{item}</span>
                     </li>
@@ -354,7 +354,7 @@ export let App() -> JSX.Element = {
 STRING_LITERAL_UNION = """\
 type Method = "GET" | "POST" | "PUT" | "DELETE"
 
-let describe(m: Method) -> string = {
+fn describe(m: Method): string {
     match m {
         "GET" -> "get",
         "POST" -> "post",
@@ -370,7 +370,7 @@ type Method = | Get
     | Put
     | Delete
 
-let describe(m: Method) -> string = {
+fn describe(m: Method): string {
     match m {
         Get -> "get",
         Post -> "post",
@@ -381,14 +381,14 @@ let describe(m: Method) -> string = {
 """
 
 COLLECT_FILE = """\
-let validateName(name: string) -> Result<string, string> = {
+fn validateName(name: string): Result<string, string> {
     match name |> String.length {
         0 -> Err("empty"),
         _ -> Ok(name),
     }
 }
 
-let validateAge(age: number) -> Result<number, string> = {
+fn validateAge(age: number): Result<number, string> {
     match age {
         n when n < 0 -> Err("negative"),
         n when n > 150 -> Err("too old"),
@@ -396,42 +396,42 @@ let validateAge(age: number) -> Result<number, string> = {
     }
 }
 
-let validate(name: string, age: number) -> Result<(string, number), Array<string>> = {
+fn validate(name: string, age: number): Result<(string, number), Array<string>> {
     collect {
-        let n = validateName(name)?
-        let a = validateAge(age)?
+        const n = validateName(name)?
+        const a = validateAge(age)?
         (n, a)
     }
 }
 """
 
 FN_PARAMS_HOVER = """\
-let process(name: string, count: number, flag: boolean) -> string = {
+fn process(name: string, count: number, flag: boolean): string {
     `${name}: ${count}`
 }
 """
 
 MULTILINE_PIPE = """\
-let result = [1, 2, 3, 4, 5]
-    |> Array.filter((n) -> n > 2)
-    |> Array.map((n) -> n * 10)
-    |> Array.reduce((acc, n) -> acc + n, 0)
+const result = [1, 2, 3, 4, 5]
+    |> Array.filter((n) => n > 2)
+    |> Array.map((n) => n * 10)
+    |> Array.reduce((acc, n) => acc + n, 0)
 """
 
 INNER_CONST = """\
-let outer() -> number = {
-    let inner = 10
-    let doubled = inner * 2
+fn outer(): number {
+    const inner = 10
+    const doubled = inner * 2
     doubled + 1
 }
 """
 
 TODO_UNREACHABLE = """\
-let incomplete() -> number = {
+fn incomplete(): number {
     todo
 }
 
-let impossible(x: number) -> string = {
+fn impossible(x: number): string {
     match x > 0 {
         true -> "positive",
         false -> "non-positive",
@@ -443,12 +443,12 @@ IMPORT_FOR = """\
 type Msg = { text: string }
 
 for Array<Msg> {
-    export let count(self) -> number = {
+    export fn count(self): number {
         self |> length
     }
 }
 
-export let getMessage() -> Msg = {
+export fn getMessage(): Msg {
     Msg { text: "hello" }
 }
 """
@@ -469,7 +469,7 @@ type Token = | Plus
     | Semicolon
     | Eof
 
-let describe(t: Token) -> string = {
+fn describe(t: Token): string {
     match t {
         Plus -> "+",
         Minus -> "-",
@@ -492,7 +492,7 @@ let describe(t: Token) -> string = {
 PARTIAL_MATCH = """\
 type Color = | Red | Green | Blue
 
-let name(c: Color) -> string = {
+fn name(c: Color): string {
     match c {
         Red -> "red",
     }
@@ -500,7 +500,7 @@ let name(c: Color) -> string = {
 """
 
 MATCH_NUMBER_NO_WILDCARD = """\
-let test(n: number) -> string = {
+fn test(n: number): string {
     match n {
         0 -> "zero",
         1 -> "one",
@@ -509,7 +509,7 @@ let test(n: number) -> string = {
 """
 
 MATCH_STRING_NO_WILDCARD = """\
-let test(s: string) -> string = {
+fn test(s: string): string {
     match s {
         "hello" -> "hi",
         "bye" -> "goodbye",
@@ -518,7 +518,7 @@ let test(s: string) -> string = {
 """
 
 MATCH_NUMBER_GUARDS_NO_WILDCARD = """\
-let test(n: number) -> string = {
+fn test(n: number): string {
     match n {
         n when n < 0 -> "negative",
         0 -> "zero",
@@ -528,7 +528,7 @@ let test(n: number) -> string = {
 """
 
 MATCH_RANGES_NO_WILDCARD = """\
-let test(n: number) -> string = {
+fn test(n: number): string {
     match n {
         0..10 -> "small",
         11..100 -> "medium",
@@ -537,7 +537,7 @@ let test(n: number) -> string = {
 """
 
 MATCH_TUPLE_MISSING = """\
-let test(pair: (boolean, boolean)) -> string = {
+fn test(pair: (boolean, boolean)): string {
     match pair {
         (true, true) -> "both",
         (false, false) -> "neither",
@@ -546,16 +546,16 @@ let test(pair: (boolean, boolean)) -> string = {
 """
 
 DEFAULT_PARAMS = """\
-let greet(name: string, greeting: string = "Hello") -> string = {
+fn greet(name: string, greeting: string = "Hello"): string {
     `${greeting}, ${name}!`
 }
 
-let a = greet("Alice")
-let b = greet("Bob", greeting: "Hi")
+const a = greet("Alice")
+const b = greet("Bob", greeting: "Hi")
 """
 
 WHEN_GUARD = """\
-let classify(n: number) -> string = {
+fn classify(n: number): string {
     match n {
         x when x < 0 -> "negative",
         0 -> "zero",
@@ -566,34 +566,34 @@ let classify(n: number) -> string = {
 """
 
 CLOSURE_FILE = """\
-let add = (a: number, b: number) -> a + b
-let double = (n: number) -> n * 2
-let greet = () -> "hello"
-let result = add(1, 2)
+const add = (a: number, b: number) => a + b
+const double = (n: number) => n * 2
+const greet = () => "hello"
+const result = add(1, 2)
 """
 
 GENERIC_FN = """\
-let identity<T>(x: T) -> T = { x }
-let pair<A, B>(a: A, b: B) -> (A, B) = { (a, b) }
-let _n = identity(42)
-let _p = pair(1, "hello")
+fn identity<T>(x: T): T { x }
+fn pair<A, B>(a: A, b: B): (A, B) { (a, b) }
+const _n = identity(42)
+const _p = pair(1, "hello")
 """
 
 DOT_SHORTHAND = """\
 type User = { name: string, active: boolean, age: number }
 
-let users: Array<User> = []
-let names = users |> Array.filter(.active) |> Array.map(.name)
+const users: Array<User> = []
+const names = users |> Array.filter(.active) |> Array.map(.name)
 """
 
 PLACEHOLDER = """\
-let add(a: number, b: number) -> number = { a + b }
-let addTen = add(10, _)
-let result = 5 |> add(3, _)
+fn add(a: number, b: number): number { a + b }
+const addTen = add(10, _)
+const result = 5 |> add(3, _)
 """
 
 RANGE_MATCH = """\
-let httpStatus(code: number) -> string = {
+fn httpStatus(code: number): string {
     match code {
         200..299 -> "success",
         300..399 -> "redirect",
@@ -605,7 +605,7 @@ let httpStatus(code: number) -> string = {
 """
 
 ARRAY_PATTERN = """\
-let describe(items: Array<string>) -> string = {
+fn describe(items: Array<string>): string {
     match items {
         [] -> "empty",
         [only] -> `just ${only}`,
@@ -615,7 +615,7 @@ let describe(items: Array<string>) -> string = {
 """
 
 STRING_PATTERN = """\
-let route(url: string) -> string = {
+fn route(url: string): string {
     match url {
         "/users/{id}" -> `user ${id}`,
         "/posts/{id}" -> `post ${id}`,
@@ -625,7 +625,7 @@ let route(url: string) -> string = {
 """
 
 PIPE_INTO_MATCH = """\
-let label(temp: number) -> string = {
+fn label(temp: number): string {
     temp |> match {
         0..15 -> "cold",
         16..30 -> "warm",
@@ -638,33 +638,33 @@ NEWTYPE_WRAPPER = """\
 type UserId = UserId(string)
 type OrderId = OrderId(string)
 
-let processUser(id: UserId) -> string = {
+fn processUser(id: UserId): string {
     `user: ${id}`
 }
 """
 
 NEWTYPE = """\
 type ProductId = ProductId(number)
-let id = ProductId(42)
+const id = ProductId(42)
 """
 
 OPAQUE_TYPE = """\
 opaque type HashedPassword = string
 
-let hash(pw: string) -> HashedPassword = {
+fn hash(pw: string): HashedPassword {
     pw
 }
 """
 
 TUPLE_INDEX = """\
-let pair = ("hello", 42)
-let first = pair.0
-let second = pair.1
+const pair = ("hello", 42)
+const first = pair.0
+const second = pair.1
 """
 
 DERIVING = """\
 trait Display {
-    let display(self) -> string
+    fn display(self): string
 }
 
 type Point = {
@@ -673,12 +673,12 @@ type Point = {
 }
 
 impl Display for Point {
-    let display(self) -> string = { "point" }
+    fn display(self): string { "point" }
 }
 """
 
 TEST_BLOCK = """\
-let add(a: number, b: number) -> number = { a + b }
+fn add(a: number, b: number): number { a + b }
 
 test "addition" {
     assert add(1, 2) == 3
@@ -691,7 +691,7 @@ test "edge cases" {
 """
 
 UNREACHABLE = """\
-let never(x: boolean) -> string = {
+fn never(x: boolean): string {
     match x {
         true -> "yes",
         false -> "no",
@@ -702,35 +702,35 @@ let never(x: boolean) -> string = {
 SORT_WITH = """\
 type Product = { title: string, rating: number }
 
-let products: Array<Product> = []
-let byRating = products |> Array.sortWith((a, b) -> b.rating - a.rating)
-let byNumber = [3, 1, 2] |> Array.sort
+const products: Array<Product> = []
+const byRating = products |> Array.sortWith((a, b) => b.rating - a.rating)
+const byNumber = [3, 1, 2] |> Array.sort
 """
 
 # glb #1492. A pipe used to accept any number of arguments, so the
 # comparator here was dropped from the emitted TypeScript with no
 # diagnostic at all. `Array.sort` takes only the array.
 STDLIB_PIPE_EXTRA_ARG = """\
-let sorted = [3, 1, 2] |> Array.sort((a, b) -> a - b)
+const sorted = [3, 1, 2] |> Array.sort((a, b) => a - b)
 """
 
 MAP_SET = """\
-let config = Map.fromArray([("host", "localhost"), ("port", "8080")])
-let updated = config |> Map.set("port", "3000")
-let tags = Set.fromArray(["urgent", "bug"])
-let withNew = tags |> Set.add("frontend")
+const config = Map.fromArray([("host", "localhost"), ("port", "8080")])
+const updated = config |> Map.set("port", "3000")
+const tags = Set.fromArray(["urgent", "bug"])
+const withNew = tags |> Set.add("frontend")
 """
 
 STRUCTURAL_EQ = """\
 type User = { name: string, age: number }
-let a = User { name: "Alice", age: 30 }
-let b = User { name: "Alice", age: 30 }
-let same = a == b
+const a = User { name: "Alice", age: 30 }
+const b = User { name: "Alice", age: 30 }
+const same = a == b
 """
 
 INLINE_FOR = """\
 for string {
-    export let shout(self) -> string = {
+    export fn shout(self): string {
         self |> String.toUpperCase
     }
 }
@@ -752,16 +752,16 @@ IMPORT_FOR_BLOCK_SYNTAX = """\
 type Msg = { text: string }
 
 for Array<Msg> {
-    export let count(self) -> number = {
+    export fn count(self): number {
         self |> length
     }
 }
 """
 
 NUMBER_SEPARATOR = """\
-let million = 1_000_000
-let pi = 3.141_592
-let hex = 0xFF_FF
+const million = 1_000_000
+const pi = 3.141_592
+const hex = 0xFF_FF
 """
 
 MULTI_DEPTH_MATCH = """\
@@ -769,7 +769,7 @@ type NetworkError = Timeout { ms: number } | DnsFailure { host: string }
 
 type ApiError = Network(NetworkError) | NotFound
 
-let describe(e: ApiError) -> string = {
+fn describe(e: ApiError): string {
     match e {
         Network(Timeout { ms }) -> `timeout: ${ms}`,
         Network(DnsFailure { host }) -> `dns: ${host}`,
@@ -782,13 +782,13 @@ QUALIFIED_VARIANT = """\
 type Color = | Red | Green | Blue { hex: string }
 type Filter = | All | Active | Completed
 
-let _a = Color.Red
-let _b = Color.Blue(hex: "#00f")
-let _c = Filter.All
-let _d = ("text", Color.Red)
-let _e = [Color.Red, Color.Blue(hex: "#fff")]
+const _a = Color.Red
+const _b = Color.Blue(hex: "#00f")
+const _c = Filter.All
+const _d = ("text", Color.Red)
+const _e = [Color.Red, Color.Blue(hex: "#fff")]
 
-let describe(c: Color) -> string = {
+fn describe(c: Color): string {
     match c {
         Red -> "red",
         Green -> "green",
@@ -801,10 +801,10 @@ AMBIGUOUS_VARIANT = """\
 type Color = | Red | Green | Blue
 type Light = | Red | Yellow | Green
 
-let _a = Color.Red
-let _b = Light.Red
-let _c = Blue
-let _d = Yellow
+const _a = Color.Red
+const _b = Light.Red
+const _c = Blue
+const _d = Yellow
 """
 
 PIPE_MAP_INFERENCE = """\
@@ -812,13 +812,13 @@ type Accent = { id: number, name: string }
 type Row = { id: number, rawName: string }
 
 for Row {
-    export let toAccent(self) -> Accent = {
+    export fn toAccent(self): Accent {
         Accent { id: self.id, name: self.rawName }
     }
 }
 
-let convert(rows: Array<Row>) -> Array<Accent> = {
-    let accents = rows |> map((r) -> r |> toAccent)
+fn convert(rows: Array<Row>): Array<Accent> {
+    const accents = rows |> map((r) => r |> toAccent)
     accents
 }
 """
@@ -846,8 +846,8 @@ type User = {
     age: number,
 }
 
-let user = User { name: "Ryan", age: 30 }
-let _name = user.name
+const user = User { name: "Ryan", age: 30 }
+const _name = user.name
 """
 
 # ── Match pattern bindings ──────────────────────────────────
@@ -857,7 +857,7 @@ type User = {
     name: string,
 }
 
-let _test(x: Option<User>) -> string = {
+fn _test(x: Option<User>): string {
     match x {
         Some(u) -> u.name,
         None -> "unknown",
@@ -866,8 +866,8 @@ let _test(x: Option<User>) -> string = {
 """
 
 LAMBDA_PARAM = """\
-let items = [1, 2, 3]
-let _result = items |> map((item) -> item + 1)
+const items = [1, 2, 3]
+const _result = items |> map((item) => item + 1)
 """
 
 JSX_RENDER_PROP_PARAM = """\
@@ -879,15 +879,15 @@ type DraggableProps = {
     children: (DragProvided, DragSnapshot) -> JSX.Element,
 }
 
-let Draggable(props: DraggableProps) -> JSX.Element = {
+fn Draggable(props: DraggableProps): JSX.Element {
     <div />
 }
 
 type Props = { id: string }
 
-export let Card(props: Props) -> JSX.Element = {
+export fn Card(props: Props): JSX.Element {
     <Draggable draggableId={props.id} index={0}>
-        {(provided, snapshot) ->
+        {(provided, snapshot) =>
             <div />
         }
     </Draggable>
@@ -895,7 +895,7 @@ export let Card(props: Props) -> JSX.Element = {
 """
 
 MATCH_PATTERN_LITERAL = """\
-let _test(x: boolean) -> string = {
+fn _test(x: boolean): string {
     match x {
         true -> "yes",
         false -> "no",
@@ -904,59 +904,59 @@ let _test(x: boolean) -> string = {
 """
 
 PIPE_HOVER = """\
-let items = [1, 2, 3]
-let _result = items |> map((x) -> x + 1) |> Array.length
+const items = [1, 2, 3]
+const _result = items |> map((x) => x + 1) |> Array.length
 """
 
 USE_BIND = """\
-let provideValues(cb: ({ a: number, b: number }) -> number) -> number = {
+fn provideValues(cb: ({ a: number, b: number }) -> number): number {
     cb({ a: 1, b: 2 })
 }
 
-let withPair(cb: (number, number) -> number) -> number = {
+fn withPair(cb: (number, number) -> number): number {
     cb(1, 2)
 }
 
-let callback(cb: (number) -> number) -> number = {
+fn callback(cb: (number) -> number): number {
     cb(42)
 }
 
-let sumDestructure() -> number = {
+fn sumDestructure(): number {
     use { a, b } <- provideValues
     a + b
 }
 
-let renameDestructure() -> number = {
+fn renameDestructure(): number {
     use { a: x, b: y } <- provideValues
     x + y
 }
 
-let sumPair() -> number = {
+fn sumPair(): number {
     use (first, second) <- withPair
     first + second
 }
 
-let bindOne() -> number = {
+fn bindOne(): number {
     use bound <- callback
     bound + 1
 }
 
-let zeroBind() -> string = {
+fn zeroBind(): string {
     use <- Bool.guard(true, "bail")
     "ok"
 }
 """
 
 USE_AS_IDENT = """\
-let use(p: number) -> number = { p + 1 }
+fn use(p: number): number { p + 1 }
 
-let caller() -> number = {
+fn caller(): number {
     use(42)
 }
 """
 
 USE_BARE = """\
-let test() -> number = {
+fn test(): number {
     use
     42
 }
@@ -970,11 +970,11 @@ type Payload = {
     if: string,
 }
 
-let target(p: Payload) -> string = { p.for }
+fn target(p: Payload): string { p.for }
 
-let style(p: Payload) -> string = { p.class }
+fn style(p: Payload): string { p.class }
 
-let build() -> Payload = {
+fn build(): Payload {
     Payload {
         for: "name",
         class: "row",
@@ -985,7 +985,7 @@ let build() -> Payload = {
 """
 
 RESERVED_WORD_BINDING = """\
-let for = 1
+const for = 1
 """
 
 FLOE_KEYWORD_PROPERTIES = """\
@@ -995,15 +995,15 @@ type Widget = {
     let: string,
 }
 
-let pick(w: Widget) -> string = { w.match }
+fn pick(w: Widget): string { w.match }
 
-let view(w: Widget) -> JSX.Element = { <label match="a" fn="b" /> }
+fn view(w: Widget): JSX.Element { <label match="a" fn="b" /> }
 """
 
 FLOE_KEYWORD_BINDING = """\
-let match = 1
+const match = 1
 """
 
 RESERVED_WORD_PARAMETER = """\
-let label(for: string) -> string = { "submit" }
+fn label(for: string): string { "submit" }
 """

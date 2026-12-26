@@ -87,7 +87,7 @@ impl Checker {
                     decl.name_span,
                     ErrorCode::InvalidDefaultExport,
                     "unknown binding",
-                    "declare it with `let`, `type`, or `import` before referencing it here",
+                    "declare it with `const`, `fn`, `type`, or `import` before referencing it here",
                 );
             }
         }
@@ -118,7 +118,7 @@ impl Checker {
                         }
                     }
                 }
-                ItemKind::Expr(e) => walk::walk_expr(e, &mut |e| self.flag_nested_default(e)),
+                ItemKind::Expr(e) | ItemKind::Assign { value: e, .. } => walk::walk_expr(e, &mut |e| self.flag_nested_default(e)),
                 _ => {}
             }
         }
@@ -153,6 +153,7 @@ impl Checker {
                 // diagnostics fire with full-program context.
             }
             ItemKind::Const(decl) => self.check_const(decl, item.span),
+            ItemKind::Assign { name, target, value } => self.check_assignment(name, *target, value),
             ItemKind::Function(decl) => self.check_function(decl, item.span),
             ItemKind::TypeDecl(decl) => self.validate_type_decl_annotations(decl),
             ItemKind::ForBlock(block) => self.check_for_block(block, item.span),
@@ -174,7 +175,35 @@ impl Checker {
         }
     }
 
+    fn check_assignment(&mut self, name: &str, target: Span, value: &Expr) {
+        let Some((def, written)) = self.env.lookup_def_span(name)
+            .and_then(|def| self.unused.mutable.get_mut(&def).map(|written| (def, written)))
+        else {
+            self.emit_error_with_help(
+                format!("cannot assign to `{name}`"), target, ErrorCode::InvalidAssignment,
+                "not a mutable local binding", "declare a local variable with `let` before assigning to it",
+            );
+            self.check_expr(value);
+            return;
+        };
+        *written = true;
+        self.references.record(def, target);
+        let expected = self.env.lookup(name).cloned().expect("resolved local");
+        let prev = self.ctx.expected_type.replace(expected.clone());
+        let actual = self.check_expr(value);
+        self.ctx.expected_type = prev;
+        self.resolve_const_type(actual, Some(&expected), &None, value, target);
+    }
+
     pub(crate) fn check_const(&mut self, decl: &ConstDecl, span: Span) {
+        if decl.mutable {
+            if decl.exported || (self.ctx.current_return_type.is_none() && !self.ctx.inside_lambda) {
+                self.emit_error_with_help("mutable bindings must be local to a function", span,
+                    ErrorCode::InvalidAssignment, "invalid `let` declaration", "use `const` for a module binding");
+            } else {
+                self.unused.mutable.insert(span, false);
+            }
+        }
         // Resolve the type annotation first so we can use it for bidirectional inference
         let declared_type = decl.type_ann.as_ref().map(|t| self.resolve_type(t));
 
@@ -235,7 +264,7 @@ impl Checker {
 
         match &decl.binding {
             ConstBinding::Name(name) => {
-                self.record_alias(&decl.value, span);
+                if !decl.mutable { self.record_alias(&decl.value, span); }
                 self.define_const_binding(name, final_type, decl.exported, span);
             }
             ConstBinding::Tuple(names) => {
@@ -641,6 +670,8 @@ impl Checker {
 
         // Set up scope for function body
         let prev_return_type = self.ctx.current_return_type.take();
+        let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
+        let outer_errors = self.ctx.collect_err_type.take();
         let prev_expected = self.ctx.expected_type.take();
         let prev_function = self.ctx.current_function.replace(decl.name.clone());
         // For Promise<T> return types, unwrap so ? sees the inner type
@@ -836,6 +867,8 @@ impl Checker {
 
         self.env.pop_scope();
         self.ctx.current_return_type = prev_return_type;
+        self.ctx.inside_collect = outer_collect;
+        self.ctx.collect_err_type = outer_errors;
         self.ctx.expected_type = prev_expected;
         self.ctx.current_function = prev_function;
         self.active_type_params = prev_type_params;

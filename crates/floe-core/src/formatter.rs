@@ -97,6 +97,7 @@ impl<'src> Formatter<'src> {
             SyntaxKind::IMPORT_DECL => self.fmt_import(node),
             SyntaxKind::REEXPORT_DECL => self.fmt_reexport(node),
             SyntaxKind::CONST_DECL => self.fmt_const(node),
+            SyntaxKind::ASSIGNMENT => self.fmt_assignment(node),
             SyntaxKind::FUNCTION_DECL => self.fmt_function(node),
             SyntaxKind::USE_DECL => self.fmt_use_decl(node),
             SyntaxKind::TYPE_DECL => self.fmt_type_decl(node),

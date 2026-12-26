@@ -86,7 +86,7 @@ type Config = {
   retries: number = 3,
 }
 
-let cfg = Config { baseUrl: "https://api.com" }
+const cfg = Config { baseUrl: "https://api.com" }
 // timeout is 5000, retries is 3
 ```
 
@@ -121,7 +121,7 @@ Spreads work with generic types, `typeof`, and npm imports:
 ```floe
 import { tv, VariantProps } from "tailwind-variants"
 
-let cardVariants = tv({ base: "rounded-xl", variants: { padding: { sm: "p-4" } } })
+const cardVariants = tv({ base: "rounded-xl", variants: { padding: { sm: "p-4" } } })
 
 typealias CardProps = {
   ...VariantProps<typeof cardVariants>,
@@ -260,7 +260,7 @@ Inline record types (`{ a: T }`) are allowed inside generics and value positions
 | Code | Trigger | Fix |
 |---|---|---|
 | `E201` | Bare string-literal union (`type M = "a" \| "b"`) | Use `OneOf<"a", "b">` |
-| `E202` | Inline record in a function signature (`let f(x: { a: T })`) | Name the type: `type Arg = { a: T }` then `let f(x: Arg) -> ...` |
+| `E202` | Inline record in a function signature (`fn f(x: { a: T })`) | Name the type: `type Arg = { a: T }` then `fn f(x: Arg): ...` |
 
 ## Differences from TypeScript
 

@@ -13,7 +13,7 @@ export function summarize(values: number[]) {
   const sorted = values.toSorted((a, b) => a - b);
   return { samples: values, median: (sorted[Math.floor((sorted.length - 1) / 2)] + sorted[Math.floor(sorted.length / 2)]) / 2, p95: sorted[Math.ceil(sorted.length * .95) - 1] };
 }
-const step = (n: number) => `export let step(x: number) -> number = { x + ${n} }\n`;
+const step = (n: number) => `export fn step(x: number): number { x + ${n} }\n`;
 const source = (n: number) => `${step(n)}test "step" { assert step(1) == ${n + 1} }\n`;
 export function setup(root: string, binary: string) {
   writeFileSync(join(root, "package.json"), '{"type":"module"}');
@@ -90,7 +90,7 @@ async function main() {
         writeFileSync(join(root, dir, "file-0.fl"), step(0));
         for (let n = 1; n < size; n++) {
           writeFileSync(join(root, dir, `file-${n}.fl`),
-            `import { step } from "./file-0"\nexport let use${n}(x: number) -> number = { step(x) + ${n} }\n`);
+            `import { step } from "./file-0"\nexport fn use${n}(x: number): number { step(x) + ${n} }\n`);
         }
         for (let i = 0; i < rounds; i++) {
           run(`check_${size}`, ["check", dir]);
@@ -140,7 +140,7 @@ async function main() {
       mkdirSync(join(other, "node_modules"), { recursive: true });
       writeFileSync(join(other, "package.json"), "{}");
       const busy = pathToFileURL(join(other, "busy.fl")).href;
-      const declarations = Array.from({ length: 300 }, (_, i) => `export let item${i} = ${i}`).join("\n");
+      const declarations = Array.from({ length: 300 }, (_, i) => `export const item${i} = ${i}`).join("\n");
       type Diagnostics = { severity?: number }[];
       const awaiting = new Map<string, { version: number; resolve: (value: Diagnostics) => void }>();
       rpc.onNotification("textDocument/publishDiagnostics", params => {
@@ -160,11 +160,11 @@ async function main() {
       };
       for (let version = 1; version <= rounds * 8; version++) {
         const invalid = version % 2 === 0;
-        const text = invalid ? 'export let step(x: number) -> number = { "wrong" }\n' : source(version);
+        const text = invalid ? 'export fn step(x: number): number { "wrong" }\n' : source(version);
         const concurrent = version - rounds * 4;
         // Enqueue the larger project first. Drain both publications before
         // the next pair so superseded edits cannot skew the sample.
-        const background = concurrent > 0 ? publish(busy, concurrent, `${declarations}\nexport let edit = ${version}`) : null;
+        const background = concurrent > 0 ? publish(busy, concurrent, `${declarations}\nexport const edit = ${version}`) : null;
         const start = performance.now();
         const diagnostics = await publish(uri, version, text);
         assert.equal(diagnostics.some(d => d.severity === 1), invalid);

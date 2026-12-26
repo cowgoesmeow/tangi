@@ -25,7 +25,7 @@ export function optional(): { ok: true; value?: number } | { ok: false; error: s
     let compiler = PackageCompiler::new(root.to_owned()).in_revision();
     let source = r#"
 import { valid } from "./foreign.ts"
-export let consume(fail: boolean) -> number = {
+export fn consume(fail: boolean): number {
     match valid(fail) {
         Ok(value) -> value,
         Err(_) -> 0,
@@ -50,7 +50,7 @@ export let consume(fail: boolean) -> number = {
         let source = format!(
             r#"
 import {{ {name} }} from "./foreign.ts"
-export let consume() -> number = {{
+export fn consume(): number {{
     match {name}() {{
         Ok(value) -> value,
         Err(_) -> 0,
@@ -90,23 +90,23 @@ export const state: { active: true; a: number } | { active: false; b: string } =
     .unwrap();
     let source = r#"
 import { settings, nullable, singleton, literalRecord, state } from "./flags.ts"
-let retained = state
-export let retainedActive() -> boolean = { !retained.active }
-export let enabled(state: number) -> boolean = {
+const retained = state
+export fn retainedActive(): boolean { !retained.active }
+export fn enabled(state: number): boolean {
     match settings(state).enabled {
         Some(value) -> !value,
         None -> false,
     }
 }
-export let nullableEnabled(state: number) -> boolean = {
+export fn nullableEnabled(state: number): boolean {
     match nullable(state) {
         Some(value) -> !value,
         None -> false,
     }
 }
-export let single() -> boolean = { !singleton() }
-export let record() -> boolean = { !literalRecord().enabled }
-export let optionalLiteral() -> boolean = {
+export fn single(): boolean { !singleton() }
+export fn record(): boolean { !literalRecord().enabled }
+export fn optionalLiteral(): boolean {
     match literalRecord().optional {
         Some(value) -> !value,
         None -> true,

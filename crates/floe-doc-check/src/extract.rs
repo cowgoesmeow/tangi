@@ -153,25 +153,25 @@ mod tests {
 
     #[test]
     fn extracts_single_floe_block() {
-        let src = "intro\n```floe\nlet x = 1\n```\noutro\n";
+        let src = "intro\n```floe\nconst x = 1\n```\noutro\n";
         let blocks = extract(src);
         assert_eq!(blocks.len(), 1);
-        assert_eq!(blocks[0].code, "let x = 1\n");
+        assert_eq!(blocks[0].code, "const x = 1\n");
         assert_eq!(blocks[0].start_line, 3);
         assert_eq!(blocks[0].info, "floe");
     }
 
     #[test]
     fn skips_non_floe_blocks() {
-        let src = "```ts\nconst x = 1\n```\n```floe\nlet x = 1\n```\n";
+        let src = "```ts\nconst x = 1\n```\n```floe\nconst x = 1\n```\n";
         let blocks = extract(src);
         assert_eq!(blocks.len(), 1);
-        assert_eq!(blocks[0].code, "let x = 1\n");
+        assert_eq!(blocks[0].code, "const x = 1\n");
     }
 
     #[test]
     fn accepts_floe_with_trailing_info() {
-        let src = "```floe title=\"demo.fl\"\nlet x = 1\n```\n";
+        let src = "```floe title=\"demo.fl\"\nconst x = 1\n```\n";
         let blocks = extract(src);
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].info, "floe title=\"demo.fl\"");
@@ -179,21 +179,21 @@ mod tests {
 
     #[test]
     fn accepts_floe_comma_tag() {
-        let src = "```floe,ignore\nlet x = 1\n```\n";
+        let src = "```floe,ignore\nconst x = 1\n```\n";
         let blocks = extract(src);
         assert_eq!(blocks.len(), 1);
     }
 
     #[test]
     fn is_ignored_detects_ignore_tag() {
-        let src = "```floe,ignore\nlet x = 1\n```\n";
+        let src = "```floe,ignore\nconst x = 1\n```\n";
         let blocks = extract(src);
         assert!(blocks[0].is_ignored());
     }
 
     #[test]
     fn is_ignored_false_for_plain_floe() {
-        let src = "```floe\nlet x = 1\n```\n";
+        let src = "```floe\nconst x = 1\n```\n";
         let blocks = extract(src);
         assert!(!blocks[0].is_ignored());
     }
@@ -226,37 +226,37 @@ mod tests {
 
     #[test]
     fn strips_indent_for_nested_list_blocks() {
-        let src = "- item\n   ```floe\n   let x = 1\n   ```\n";
+        let src = "- item\n   ```floe\n   const x = 1\n   ```\n";
         let blocks = extract(src);
         assert_eq!(blocks.len(), 1);
-        assert_eq!(blocks[0].code, "let x = 1\n");
+        assert_eq!(blocks[0].code, "const x = 1\n");
     }
 
     #[test]
     fn indent_of_four_or_more_is_not_a_fence() {
-        let src = "    ```floe\n    let x = 1\n    ```\n";
+        let src = "    ```floe\n    const x = 1\n    ```\n";
         let blocks = extract(src);
         assert_eq!(blocks.len(), 0);
     }
 
     #[test]
     fn unterminated_block_runs_to_eof() {
-        let src = "```floe\nlet x = 1\nlet y = 2\n";
+        let src = "```floe\nconst x = 1\nconst y = 2\n";
         let blocks = extract(src);
         assert_eq!(blocks.len(), 1);
-        assert_eq!(blocks[0].code, "let x = 1\nlet y = 2\n");
+        assert_eq!(blocks[0].code, "const x = 1\nconst y = 2\n");
     }
 
     #[test]
     fn closing_fence_can_be_longer_than_opening() {
-        let src = "```floe\nlet x = 1\n`````\n";
+        let src = "```floe\nconst x = 1\n`````\n";
         let blocks = extract(src);
         assert_eq!(blocks.len(), 1);
     }
 
     #[test]
     fn rejects_info_containing_backtick() {
-        let src = "```floe `\nlet x = 1\n```\n";
+        let src = "```floe `\nconst x = 1\n```\n";
         let blocks = extract(src);
         assert_eq!(blocks.len(), 0);
     }

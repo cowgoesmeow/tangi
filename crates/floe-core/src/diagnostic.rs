@@ -201,11 +201,11 @@ mod tests {
 
     #[test]
     fn rendered_location_counts_characters_before_the_label() {
-        let source = r#"let s = ["𝄞", missing]"#;
+        let source = r#"const s = ["𝄞", missing]"#;
         let start = source.find("missing").unwrap();
         let diag = Diagnostic::error("unknown", Span::new(start, start + 7, 1, 1));
         let output = render_diagnostics("unicode.fl", source, &[diag]);
-        assert!(output.contains("unicode.fl:1:15"), "{output}");
+        assert!(output.contains("unicode.fl:1:17"), "{output}");
     }
 
     #[test]
@@ -221,7 +221,7 @@ mod tests {
         let diag = Diagnostic::error("banned keyword 'let'", Span::new(0, 3, 1, 1))
             .with_label("banned in Floe")
             .with_help("Use `const` - all bindings are immutable in Floe");
-        let output = render_diagnostics("test.fl", "let x = 42", &[diag]);
+        let output = render_diagnostics("test.fl", "const x = 42", &[diag]);
         assert!(output.contains("banned"));
         assert!(output.contains("const"));
     }
@@ -232,7 +232,7 @@ mod tests {
             Diagnostic::error("first error", Span::new(0, 3, 1, 1)),
             Diagnostic::error("second error", Span::new(10, 13, 1, 11)),
         ];
-        let output = render_diagnostics("test.fl", "let x = 42\nlet y = 20", &diags);
+        let output = render_diagnostics("test.fl", "const x = 42\nconst y = 20", &diags);
         assert!(output.contains("first error"));
         assert!(output.contains("second error"));
     }

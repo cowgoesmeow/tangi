@@ -18,6 +18,7 @@ pub enum SyntaxKind {
 
     // Identifiers & keywords
     IDENT,
+    KW_CONST,
     KW_LET,
     KW_FN,
     KW_EXPORT,
@@ -113,6 +114,7 @@ pub enum SyntaxKind {
     IMPORT_SPECIFIER,
     IMPORT_FOR_SPECIFIER,
     CONST_DECL,
+    ASSIGNMENT,
     FUNCTION_DECL,
     TYPE_DECL,
     TYPE_DEF_RECORD,
@@ -309,6 +311,7 @@ pub fn token_kind_to_syntax(kind: &TokenKind) -> SyntaxKind {
         TokenKind::NestingLimit | TokenKind::UnterminatedString => SyntaxKind::ERROR,
         TokenKind::Bool(_) => SyntaxKind::BOOL,
         TokenKind::Identifier(_) => SyntaxKind::IDENT,
+        TokenKind::Const => SyntaxKind::KW_CONST,
         TokenKind::Let => SyntaxKind::KW_LET,
         TokenKind::Fn => SyntaxKind::KW_FN,
         TokenKind::Export => SyntaxKind::KW_EXPORT,

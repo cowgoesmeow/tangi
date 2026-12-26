@@ -18,7 +18,7 @@ fn service_rechecks_changed_inputs_and_falls_back_after_shutdown() {
     fs::write(root.join("package.json"), "{}").unwrap();
     fs::write(
         root.join("main.fl"),
-        "import { value } from \"./peer\"\nexport let get() -> number = { value() }\n",
+        "import { value } from \"./peer\"\nexport fn get(): number { value() }\n",
     )
     .unwrap();
     let peer = root.join("peer.ts");
@@ -67,7 +67,7 @@ fn service_rechecks_changed_inputs_and_falls_back_after_shutdown() {
     {
         fs::create_dir(root.join("nested")).unwrap();
         fs::write(root.join("nested/floe.jsonc"), r#"{"runtime":"node"}"#).unwrap();
-        fs::write(root.join("nested/real.fl"), "export let value = 1").unwrap();
+        fs::write(root.join("nested/real.fl"), "export const value = 1").unwrap();
         std::os::unix::fs::symlink("nested/real.fl", root.join("alias.fl")).unwrap();
         let alias = |endpoint| {
             cli()
@@ -115,7 +115,7 @@ fn service_rediscovers_nearer_ambient_tsconfig_on_addition_and_removal() {
     .unwrap();
     fs::write(
         root.join("main.fl"),
-        "export let title() -> string = { document.title }\n",
+        "export fn title(): string { document.title }\n",
     )
     .unwrap();
     let cli = || {
@@ -169,13 +169,13 @@ fn service_preserves_once_per_package_configuration_precedence_warnings() {
     let root = tmp.path();
     fs::write(root.join("package.json"), "{}").unwrap();
     fs::create_dir_all(root.join("src/nested")).unwrap();
-    fs::write(root.join("main.fl"), "export let root = 3\n").unwrap();
-    fs::write(root.join("src/main.fl"), "export let main = 1\n").unwrap();
-    fs::write(root.join("src/nested/peer.fl"), "export let peer = 2\n").unwrap();
+    fs::write(root.join("main.fl"), "export const root = 3\n").unwrap();
+    fs::write(root.join("src/main.fl"), "export const main = 1\n").unwrap();
+    fs::write(root.join("src/nested/peer.fl"), "export const peer = 2\n").unwrap();
     fs::write(root.join("floe.jsonc"), "ignored").unwrap();
     fs::write(
         root.join("floe.config.fl"),
-        "import { defineConfig } from \"floe/config\"\nlet config = defineConfig({ runtime: \"es\" })\nexport default config\n",
+        "import { defineConfig } from \"floe/config\"\nconst config = defineConfig({ runtime: \"es\" })\nexport default config\n",
     )
     .unwrap();
     let cli = || {

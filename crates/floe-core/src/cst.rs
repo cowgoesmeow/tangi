@@ -647,12 +647,13 @@ impl<'src> CstParser<'src> {
     }
 
     /// Heuristic: is the current `(` the start of an arrow closure
-    /// `(params) -> body`?
+    /// `(params) => body`?
     fn is_arrow_expr(&self) -> bool {
         if self.suppress_function_type {
             return false;
         }
-        self.is_paren_followed_by(&TokenKind::ThinArrow)
+        self.is_paren_followed_by(&TokenKind::FatArrow)
+            || self.is_paren_followed_by(&TokenKind::ThinArrow)
     }
 
     /// Check if the `(` at position `start` has a matching `)` followed by `kind`.
@@ -807,7 +808,7 @@ impl<'src> CstParser<'src> {
 }
 
 impl TokenKind {
-    fn is_trivia(&self) -> bool {
+    pub fn is_trivia(&self) -> bool {
         matches!(
             self,
             TokenKind::Whitespace | TokenKind::Comment | TokenKind::BlockComment
@@ -828,8 +829,35 @@ mod tests {
     }
 
     #[test]
+    fn named_functions_mutability_and_function_values() {
+        let source = "export async fn identity<T>(x: T): T {\nlet result = x\nresult = x\nconst callback: (T) -> T = (value) => value\ncallback(result)\n}\ntrait Mapper { fn map<T>(self, x: T): T }\nfor Item { fn map<T>(self, x: T): T { x } }\nimpl Mapper for Item { fn map<T>(self, x: T): T { x } }";
+        let parse = assert_no_errors(source);
+        assert_eq!(parse.syntax().text().to_string(), source);
+        let assignment = parse.syntax().descendants()
+            .find(|node| node.kind() == SyntaxKind::ASSIGNMENT).unwrap();
+        assert_eq!(assignment.parent().unwrap().kind(), SyntaxKind::ITEM);
+        assert_eq!(assignment.first_token().unwrap().text(), "result");
+    }
+
+    #[test]
+    fn legacy_function_forms_have_migration_diagnostics() {
+        for (source, hint) in [
+            ("let f(x) -> number = { x }", "named functions use"),
+            ("fn f(x) -> number { x }", "return annotations use"),
+            ("fn f(x) = { x }", "bodies follow"),
+            ("fn f(x) x", "braced function body"),
+            ("const f = (x) -> x", "anonymous functions use"),
+        ] {
+            let parse = cst_parse(source);
+            assert!(parse.errors.iter().any(|error| error.message.contains(hint)),
+                "{source}: {:?}", parse.errors);
+            assert_eq!(parse.syntax().text().to_string(), source);
+        }
+    }
+
+    #[test]
     fn excessive_nesting_retains_source_without_cascading_errors() {
-        let source = format!("let x = {}1", "(".repeat(4096));
+        let source = format!("const x = {}1", "(".repeat(4096));
         let parse = cst_parse(&source);
         assert_eq!(parse.syntax().text().to_string(), source);
         assert_eq!(parse.errors.len(), 1);
@@ -867,7 +895,7 @@ mod tests {
             ("(<span>(</span>)", SyntaxKind::GROUPED_EXPR),
             ("(<span /> ,)", SyntaxKind::TUPLE_EXPR),
         ] {
-            let source = format!("export let value = {expression}");
+            let source = format!("export const value = {expression}");
             let parse = assert_no_errors(&source);
             assert_eq!(parse.syntax().text().to_string(), source);
             let groups: Vec<_> = parse
@@ -884,49 +912,49 @@ mod tests {
 
     #[test]
     fn const_simple() {
-        assert_no_errors("let x = 42");
+        assert_no_errors("const x = 42");
     }
 
     #[test]
     fn const_typed() {
-        assert_no_errors("let x: number = 42");
+        assert_no_errors("const x: number = 42");
     }
 
     #[test]
     fn const_exported() {
-        assert_no_errors("export let name = \"hello\"");
+        assert_no_errors("export const name = \"hello\"");
     }
 
     #[test]
     fn const_string_value() {
-        assert_no_errors("let greeting = \"world\"");
+        assert_no_errors("const greeting = \"world\"");
     }
 
     #[test]
     fn const_bool_value() {
-        assert_no_errors("let flag = true");
+        assert_no_errors("const flag = true");
     }
 
     // ── Function declarations ─────────────────────────────────────
 
     #[test]
     fn function_no_params() {
-        assert_no_errors("let greet() = { 42 }");
+        assert_no_errors("fn greet() { 42 }");
     }
 
     #[test]
     fn function_with_params() {
-        assert_no_errors("let add(a: number, b: number) -> number = { a + b }");
+        assert_no_errors("fn add(a: number, b: number): number { a + b }");
     }
 
     #[test]
     fn function_with_promise_return() {
-        assert_no_errors("let fetch(url: string) -> Promise<string> = { url }");
+        assert_no_errors("fn fetch(url: string): Promise<string> { url }");
     }
 
     #[test]
     fn function_exported() {
-        assert_no_errors("export let hello() = { 1 }");
+        assert_no_errors("export fn hello() { 1 }");
     }
 
     // ── Imports ───────────────────────────────────────────────────
@@ -972,7 +1000,7 @@ mod tests {
 
     #[test]
     fn export_function() {
-        assert_no_errors("export let myFunc() = { 1 }");
+        assert_no_errors("export fn myFunc() { 1 }");
     }
 
     #[test]
@@ -1093,7 +1121,7 @@ mod tests {
     #[test]
     fn return_is_banned() {
         // `return` should produce a banned keyword error
-        let parse = cst_parse("let f = () => { return 42 }");
+        let parse = cst_parse("const f = () => { return 42 }");
         assert!(
             parse.errors.iter().any(|e| e.message.contains("banned")),
             "expected banned keyword error for return, got: {:?}",
@@ -1191,18 +1219,18 @@ mod tests {
 
     #[test]
     fn lambda_arrow_style() {
-        assert_no_errors("(x) -> x + 1");
+        assert_no_errors("(x) => x + 1");
     }
 
     #[test]
     fn lambda_zero_arg() {
-        assert_no_errors("() -> 42");
+        assert_no_errors("() => 42");
     }
 
     #[test]
     fn let_with_partial_application() {
         assert_no_errors(
-            "let add(a: number, b: number) -> number = { a + b }\nlet inc = add(1, _)",
+            "fn add(a: number, b: number): number { a + b }\nconst inc = add(1, _)",
         );
     }
 
@@ -1210,12 +1238,12 @@ mod tests {
 
     #[test]
     fn for_block_basic() {
-        assert_no_errors("for User { let greet(self) -> string = { self.name } }");
+        assert_no_errors("for User { fn greet(self): string { self.name } }");
     }
 
     #[test]
     fn impl_block() {
-        assert_no_errors("impl Display for User { let show(self) -> string = { self.name } }");
+        assert_no_errors("impl Display for User { fn show(self): string { self.name } }");
     }
 
     #[test]
@@ -1227,7 +1255,7 @@ mod tests {
 
     #[test]
     fn trait_basic() {
-        assert_no_errors("trait Display { let show(self) -> string }");
+        assert_no_errors("trait Display { fn show(self): string }");
     }
 
     // ── Test blocks ───────────────────────────────────────────────
@@ -1246,12 +1274,12 @@ mod tests {
 
     #[test]
     fn trivia_whitespace_preserved() {
-        assert_lossless("let  x  =  1");
+        assert_lossless("const  x  =  1");
     }
 
     #[test]
     fn trivia_block_comment_preserved() {
-        assert_lossless("/* block */ let x = 1");
+        assert_lossless("/* block */ const x = 1");
     }
 
     // ── Error recovery ────────────────────────────────────────────
@@ -1289,12 +1317,12 @@ mod tests {
 
     #[test]
     fn lossless_const() {
-        assert_lossless("let x = 42");
+        assert_lossless("const x = 42");
     }
 
     #[test]
     fn lossless_function() {
-        assert_lossless("let add(a: number, b: number) -> number = { a + b }");
+        assert_lossless("fn add(a: number, b: number): number { a + b }");
     }
 
     #[test]
@@ -1397,82 +1425,82 @@ mod tests {
 
     #[test]
     fn object_literal_key_named_for() {
-        assert_no_errors(r#"let row = { for: "name", class: "row" }"#);
+        assert_no_errors(r#"const row = { for: "name", class: "row" }"#);
     }
 
     #[test]
     fn brace_construction_field_named_for() {
-        assert_no_errors(r#"let row = Form { for: "name", class: "row" }"#);
+        assert_no_errors(r#"const row = Form { for: "name", class: "row" }"#);
     }
 
     #[test]
     fn named_argument_labelled_for() {
-        assert_no_errors(r#"let row = label(for: "name")"#);
+        assert_no_errors(r#"const row = label(for: "name")"#);
     }
 
     #[test]
     fn member_named_for() {
-        assert_no_errors("let name = f.for");
+        assert_no_errors("const name = f.for");
     }
 
     #[test]
     fn member_named_class() {
-        assert_no_errors("let name = f.class");
+        assert_no_errors("const name = f.class");
     }
 
     #[test]
     fn jsx_prop_named_for() {
-        assert_no_errors(r#"let view = <label for="name" />"#);
+        assert_no_errors(r#"const view = <label for="name" />"#);
     }
 
     #[test]
     fn jsx_prop_named_class() {
-        assert_no_errors(r#"let view = <label class="row" />"#);
+        assert_no_errors(r#"const view = <label class="row" />"#);
     }
 
     #[test]
     fn destructure_renames_a_reserved_field() {
-        assert_no_errors("let { for: htmlFor } = props");
+        assert_no_errors("const { for: htmlFor } = props");
     }
 
     #[test]
     fn record_pattern_renames_a_reserved_field() {
-        assert_no_errors("let name = match row {\n    Form { for: target } -> target,\n}");
+        assert_no_errors("const name = match row {\n    Form { for: target } -> target,\n}");
     }
 
     #[test]
     fn let_binding_named_for_is_rejected() {
-        assert_one_reserved_word_error("let for = 1", "for");
+        assert_one_reserved_word_error("const for = 1", "for");
     }
 
     #[test]
     fn let_binding_named_class_is_rejected() {
-        assert_one_reserved_word_error("let class = 1", "class");
+        assert_one_reserved_word_error("const class = 1", "class");
     }
 
     #[test]
     fn parameter_named_for_is_rejected() {
-        assert_one_reserved_word_error(r#"let f(for: string) -> string = { "x" }"#, "for");
+        assert_one_reserved_word_error(r#"fn f(for: string): string { "x" }"#, "for");
     }
 
     #[test]
     fn function_binding_named_for_is_rejected() {
-        assert_one_reserved_word_error(r#"let for(x: string) -> string = { x }"#, "for");
+        assert_one_reserved_word_error(r#"fn for(x: string): string { x }"#, "for");
     }
 
     #[test]
     fn destructured_binding_named_for_is_rejected() {
-        assert_one_reserved_word_error("let { for } = props", "for");
+        assert_one_reserved_word_error("const { for } = props", "for");
     }
 
     #[test]
     fn object_shorthand_named_for_is_rejected() {
-        assert_one_reserved_word_error("let row = { for, name }", "for");
+        assert_one_reserved_word_error("const row = { for, name }", "for");
     }
 
     #[test]
     fn punned_field_named_for_is_rejected() {
-        assert_one_reserved_word_error("let row = Form { for: }", "for");
+        assert_one_reserved_word_error("const row = Form { for: }", "for");
     }
 
     // ── Every word names a property ───────────────────────────────
@@ -1482,7 +1510,7 @@ mod tests {
         // Regression: `is_keyword` used to accept these six, and the first
         // cut of the role table dropped them.
         for prop in ["match", "fn", "let", "import", "export", "trait"] {
-            assert_no_errors(&format!(r#"let v = <label {prop}="x" />"#));
+            assert_no_errors(&format!(r#"const v = <label {prop}="x" />"#));
         }
     }
 
@@ -1493,17 +1521,17 @@ mod tests {
 
     #[test]
     fn member_named_after_a_floe_keyword() {
-        assert_no_errors("let x = row.match");
+        assert_no_errors("const x = row.match");
     }
 
     #[test]
     fn named_argument_labelled_after_a_floe_keyword() {
-        assert_no_errors(r#"let x = render(match: "a")"#);
+        assert_no_errors(r#"const x = render(match: "a")"#);
     }
 
     #[test]
     fn dot_shorthand_named_for() {
-        assert_no_errors("let names = rows |> map(.for)");
+        assert_no_errors("const names = rows |> map(.for)");
     }
 
     #[test]
@@ -1519,20 +1547,20 @@ mod tests {
     #[test]
     fn for_block_parameter_named_for_is_rejected() {
         assert_one_reserved_word_error(
-            "for User {\n    let label(self, for: string) -> string = { self.id }\n}",
+            "for User {\n    fn label(self, for: string): string { self.id }\n}",
             "for",
         );
     }
 
     #[test]
     fn a_floe_keyword_cannot_bind() {
-        assert_one_reserved_word_error_with("let match = 1", "match", "keyword in Floe");
+        assert_one_reserved_word_error_with("const match = 1", "match", "keyword in Floe");
     }
 
     #[test]
     fn a_floe_keyword_parameter_is_rejected() {
         assert_one_reserved_word_error_with(
-            r#"let f(match: string) -> string = { "x" }"#,
+            r#"fn f(match: string): string { "x" }"#,
             "match",
             "keyword in Floe",
         );
@@ -1542,46 +1570,46 @@ mod tests {
 
     #[test]
     fn object_shorthand_named_for_takes_the_pun_advice() {
-        assert_one_reserved_word_error_with("let row = { for, name }", "for", "punning");
+        assert_one_reserved_word_error_with("const row = { for, name }", "for", "punning");
     }
 
     #[test]
     fn brace_construct_shorthand_named_for_takes_the_pun_advice() {
-        assert_one_reserved_word_error_with("let row = Form { for }", "for", "punning");
+        assert_one_reserved_word_error_with("const row = Form { for }", "for", "punning");
     }
 
     #[test]
     fn destructure_shorthand_named_for_takes_the_pun_advice() {
-        assert_one_reserved_word_error_with("let { for } = props", "for", "punning");
+        assert_one_reserved_word_error_with("const { for } = props", "for", "punning");
     }
 
     #[test]
     fn punned_field_with_colon_takes_the_pun_advice() {
-        assert_one_reserved_word_error_with("let row = Form { for: }", "for", "punning");
+        assert_one_reserved_word_error_with("const row = Form { for: }", "for", "punning");
     }
 
     #[test]
     fn a_binding_takes_the_rename_advice() {
-        assert_one_reserved_word_error_with("let for = 1", "for", "Rename the value");
+        assert_one_reserved_word_error_with("const for = 1", "for", "Rename the value");
     }
 
     // ── A shorthand of a Floe keyword stays a block ───────────────
 
     #[test]
     fn lone_self_in_braces_is_a_block() {
-        assert_no_errors("for User {\n    let me(self) -> User = { self }\n}");
+        assert_no_errors("for User {\n    fn me(self): User { self }\n}");
     }
 
     #[test]
     fn match_in_braces_is_a_block() {
-        assert_no_errors(r#"let f(x: number) -> string = { match x { 1 -> "a", _ -> "b" } }"#);
+        assert_no_errors(r#"fn f(x: number): string { match x { 1 -> "a", _ -> "b" } }"#);
     }
 
     // ── `for` stays a keyword in its own three positions ──────────
 
     #[test]
     fn for_block_at_item_start_still_parses() {
-        assert_no_errors("for User {\n    let name(self) -> string = { self.id }\n}");
+        assert_no_errors("for User {\n    fn name(self): string { self.id }\n}");
     }
 
     #[test]
@@ -1591,20 +1619,20 @@ mod tests {
 
     #[test]
     fn impl_trait_for_type_still_parses() {
-        assert_no_errors("impl Show for User {\n    let show(self) -> string = { self.id }\n}");
+        assert_no_errors("impl Show for User {\n    fn show(self): string { self.id }\n}");
     }
 
     // ── CST node kind checks ──────────────────────────────────────
 
     #[test]
     fn root_is_program() {
-        let parse = cst_parse("let x = 1");
+        let parse = cst_parse("const x = 1");
         assert_eq!(parse.syntax().kind(), SyntaxKind::PROGRAM);
     }
 
     #[test]
     fn has_item_children() {
-        let parse = cst_parse("let x = 1\nlet y = 2");
+        let parse = cst_parse("const x = 1\nconst y = 2");
         let items: Vec<_> = parse
             .syntax()
             .children()

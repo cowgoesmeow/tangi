@@ -1,33 +1,32 @@
 ---
-title: Functions & Let
+title: Functions & Bindings
 ---
 
-## Let Declarations
+## Immutable Bindings
 
-All bindings are immutable. Use `let`:
+Use `const` for immutable bindings at module scope or inside functions:
 
 ```floe
-let name = "Floe"
-let count = 42
-let active = true
+const name = "Floe"
+const count = 42
+const active = true
 ```
 
 With type annotations:
 
 ```floe
-let name: string = "Floe"
-let count: number = 42
+const name: string = "Floe"
+const count: number = 42
 ```
 
 ### Destructuring
 
 ```floe
-let (left, right) = getPair()      // `()` — tuple
-let { name, age } = getUser()      // `{}` — record
+const (left, right) = getPair()      // `()` — tuple
+const { name, age } = getUser()      // `{}` — record
 ```
 
-Array destructuring (`let [a, b] = arr`) is a parse error in `let`
-bindings — it would lie about runtime length. Use `Array.get(arr, i) ->
+Array destructuring (`const [a, b] = arr`) is a parse error in bindings — it would lie about runtime length. Use `Array.get(arr, i) ->
 Option<T>` or a match pattern:
 
 ```floe
@@ -37,10 +36,37 @@ match arr {
 }
 ```
 
+### Mutable Locals and Function Values
+
+`let` declares a mutable local inside a function body. Reassign it with a standalone
+`name = expression` statement; assignment is not an expression. Module bindings and
+exports use `const` or `fn`. Parameters and `const` bindings cannot be reassigned;
+record fields and array elements remain immutable.
+
+Functions remain first-class values. This example stores a named function, then
+replaces it with a closure of the same function type:
+
+```floe
+typealias Transform = (number) -> number
+
+fn increment(value: number): number { value + 1 }
+
+export fn selectedResult(): number {
+    const original: Transform = increment
+    let transform: Transform = original
+    transform = (value) => value * 2
+
+    transform(21)
+}
+```
+
+`selectedResult()` returns `42`. Use `const` instead of `let` when the selected
+function will not change.
+
 ## Functions
 
 ```floe
-let add(a: number, b: number) -> number = {
+fn add(a: number, b: number): number {
   a + b
 }
 ```
@@ -50,10 +76,10 @@ The last expression in a function body is the return value. The `return` keyword
 In multi-statement functions, `floe fmt` adds a blank line before the final expression to visually separate the return value:
 
 ```floe
-let loadProfile(id: string) -> Result<Profile, ApiError> = {
-    let user = fetchUser(id)?
-    let posts = fetchPosts(user.id)?
-    let stats = computeStats(posts)
+fn loadProfile(id: string): Result<Profile, ApiError> {
+    const user = fetchUser(id)?
+    const posts = fetchPosts(user.id)?
+    const stats = computeStats(posts)
 
     Profile(user, posts, stats)
 }
@@ -62,9 +88,12 @@ let loadProfile(id: string) -> Result<Profile, ApiError> = {
 Exported functions can infer their return type. Declare it explicitly to keep the public signature stable when the body changes:
 
 ```floe
-export let greet(name: string) -> string = {
+export fn greet(name: string): string {
   `Hello, ${name}!`
 }
+
+// The result annotation is optional, including on exports.
+export fn double(value: number) { value * 2 }
 ```
 
 ### Generic Functions
@@ -72,11 +101,11 @@ export let greet(name: string) -> string = {
 Functions can declare type parameters using angle brackets after the function name:
 
 ```floe
-let identity<T>(x: T) -> T = { x }
+fn identity<T>(x: T): T { x }
 
-let pair<A, B>(a: A, b: B) -> (A, B) = { (a, b) }
+fn pair<A, B>(a: A, b: B): (A, B) { (a, b) }
 
-let mapResult<T, U, E>(r: Result<T, E>, f: (T) -> U) -> Result<U, E> = {
+fn mapResult<T, U, E>(r: Result<T, E>, f: (T) -> U): Result<U, E> {
     match r {
         Ok(value) -> Ok(f(value)),
         Err(e) -> Err(e),
@@ -94,18 +123,18 @@ function pair<A, B>(a: A, b: B): readonly [A, B] { return [a, b] as const; }
 ### Default Parameters
 
 ```floe
-let greet(name: string = "world") -> string = {
+fn greet(name: string = "world"): string {
   `Hello, ${name}!`
 }
 ```
 
 ### Anonymous Functions (Closures)
 
-Use `(x) -> expr` for inline anonymous functions:
+Use `(x) => expr` for inline anonymous functions:
 
 ```floe
-todos |> Array.map((t) -> t.text)
-items |> Array.reduce((acc, x) -> acc + x.price, 0)
+todos |> Array.map((t) => t.text)
+items |> Array.reduce((acc, x) => acc + x.price, 0)
 ```
 
 For simple field access, use dot shorthand:
@@ -116,31 +145,31 @@ todos |> Array.map(.text)
 users |> Array.sortBy(.name)
 ```
 
-### Two Ways to Write a Named Function
+### Function Declarations and Function Values
 
-Floe accepts two forms for binding a function to a name. Both compile to the same TypeScript — pick the one that reads better for the situation.
+Declare named functions with `fn`. Functions are also ordinary values: bind a closure or an existing function with `const`, pass it as an argument, or return it.
 
-**Def-form** — params and return type sit inline on the `let`:
+**Declaration** — parameters and an optional `: ReturnType` follow the name; the body is always braced:
 
 ```floe
-let add(a: number, b: number) -> number = a + b
+fn add(a: number, b: number): number { a + b }
 ```
 
 **Value-binding form** — function expression on the right of `=`:
 
 ```floe
 // Plain value binding
-let handleClick = () -> setCount(count + 1)
+const handleClick = () => setCount(count + 1)
 
-// With a type annotation on the let — useful when the type is named
+// A named function type supplies the callback parameter and result types
 typealias Handler = (Request) -> Promise<Response>
-let placeOrder: Handler = (req) -> req |> validate? |> price |> Ok
+const placeOrder: Handler = (req) => req |> validate? |> price |> Ok
 ```
 
 **When to pick which:**
 
-- **Def-form** for top-level functions with several parameters or a meaningful return type — params and return read together as a signature, no closure noise.
-- **Value-binding form** when the function implements a named type alias (the type lives once on the `let`, not duplicated in the parameters) or when the body is a one-liner that already reads well as an expression.
+- **Declaration** for named functions, including generic functions and methods.
+- **Value binding** when storing or passing a function, especially one implementing a named function type.
 
 In either form, the body must satisfy the declared type. See [inference and generic parameters](/docs/reference/semantics/#inference-and-generic-parameters).
 
@@ -159,29 +188,29 @@ typealias Callback = () -> ()
 A function is async when its body uses `|> await` (or `|> Promise.await`). The return type must be `Promise<T>` -- the compiler enforces this, just like `?` requires `Result<T, E>`:
 
 ```floe
-let fetchUser(id: string) -> Promise<User> = {
-  let response = fetch(`/api/users/${id}`) |> await
+fn fetchUser(id: string): Promise<User> {
+  const response = fetch(`/api/users/${id}`) |> await
   response.json() |> await
 }
 ```
 
 For functions without a return type annotation, the compiler infers `Promise<T>` automatically.
 
-**`async let` sugar.** When the return type is verbose (e.g. `Promise<Result<Option<T>, Error>>`), use `async let f() -> T = { ... }` to write the inner type directly. The compiler wraps it in `Promise<>`:
+**`async fn` sugar.** When the return type is verbose (e.g. `Promise<Result<Option<T>, Error>>`), use `async fn f(): T { ... }` to write the inner type directly. The compiler wraps it in `Promise<>`:
 
 ```floe
 // Verbose
-let findUser(id: string) -> Promise<Result<Option<User>, Error>> = {
+fn findUser(id: string): Promise<Result<Option<User>, Error>> {
   // ...
 }
 
 // Sugar — the Promise<> wrapper is implied
-async let findUser(id: string) -> Result<Option<User>, Error> = {
+async fn findUser(id: string): Result<Option<User>, Error> {
   // ...
 }
 ```
 
-Both forms compile to the same `async function` in TypeScript. Callers still use `|> await` to unwrap. See the [Promise reference](/docs/reference/stdlib/promise/#async-let-sugar) for details.
+Both forms compile to the same `async function` in TypeScript. Callers still use `|> await` to unwrap. See the [Promise reference](/docs/reference/stdlib/promise/#async-fn-sugar) for details.
 
 ## Callback Flattening with `use`
 
@@ -189,8 +218,8 @@ The `use` keyword flattens nested callbacks. The rest of the block becomes the c
 
 ```floe
 // Without use — deeply nested
-File.open(path, (file) ->
-    File.readAll(file, (contents) ->
+File.open(path, (file) =>
+    File.readAll(file, (contents) =>
         contents |> String.toUpper
     )
 )
@@ -214,11 +243,11 @@ Console.log("done")
 
 ## What's Not Here
 
-- **No `const` or `var`** - all bindings use `let` and are always immutable
+- **No `var`** — use `const`, or `let` for mutable locals inside function bodies
 - **No `class`** - use functions and records
 - **No `this`** - functions are pure by default
 - **No `function*` generators** - use arrays and pipes
-- **No `=>` anywhere in Floe source** — `->` covers closures, match arms, return types, and function types. `=>` only appears in emitted TypeScript.
-- **No `function` keyword** — use `let` for named functions
+- **Distinct arrows** — `=>` for closures; `->` for match arms and function types; `:` for named-function return annotations
+- **No `function` keyword** — use `fn` for named functions
 
 These are removed intentionally. See the [introduction](/docs/guide/introduction) for the reasoning.

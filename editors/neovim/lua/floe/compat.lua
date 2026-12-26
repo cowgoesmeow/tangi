@@ -3,15 +3,18 @@ local M = { version = "0.22.0-privfloe.1", compatibility = "floe-0.22" }
 -- Exercise the loaded language, not a sidecar beside a possibly shadowed parser.
 M.samples = {
   { "use", "use resource <- open()" },
-  { "collect", "let xs = collect { 1 }" },
+  { "collect", "const xs = collect { 1 }" },
   { "typealias", "typealias Count = number" },
   { "opaque", "opaque type Id = string" },
   { "assert", "test \"health\" { assert true }" },
+  { "fn", "fn identity<T>(value: T): T { value }" },
+  { "const", "const identity = (value) => value" },
+  { "let", "fn counter() { let count = 0 count = count + 1 count }" },
 }
 
 function M.parser()
   local files = vim.api.nvim_get_runtime_file("parser/floe.*", true)
-  local ok, parser = pcall(vim.treesitter.get_string_parser, "let x = 1", "floe")
+  local ok, parser = pcall(vim.treesitter.get_string_parser, "const x = 1", "floe")
   if not ok then
     return { status = #files == 0 and "absent" or "unknown", version = "unknown", detail = tostring(parser) }
   end

@@ -16,13 +16,13 @@ Floe's compiler already has the type information. It generates validators and te
 
 ```floe
 // Validate JSON from an API
-let user = json |> parse<User>?
+const user = json |> parse<User>?
 
 // Validate with inline types
-let point = data |> parse<{ x: number, y: number }>?
+const point = data |> parse<{ x: number, y: number }>?
 
 // Validate arrays
-let items = raw |> parse<Array<Product>>?
+const items = raw |> parse<Array<Product>>?
 ```
 
 ### Return type
@@ -72,7 +72,7 @@ reports **E058** instead:
 
 ```floe
 // E058: parse cannot validate the type parameter `T` at run time
-let pGen<T>(raw: unknown) -> Result<T, Error> = { parse<T>(raw) }
+fn pGen<T>(raw: unknown): Result<T, Error> { parse<T>(raw) }
 ```
 
 Call `parse` with a concrete type, or take an already validated value as
@@ -82,14 +82,14 @@ a parameter.
 
 ```floe
 // API response validation
-let fetchUsers() -> Promise<Result<Array<User>, Error>> = {
-  let response = Http.get("/api/users") |> Promise.await?
-  let data = Http.json(response) |> Promise.await?
+fn fetchUsers(): Promise<Result<Array<User>, Error>> {
+  const response = Http.get("/api/users") |> Promise.await?
+  const data = Http.json(response) |> Promise.await?
   data |> parse<Array<User>>
 }
 
 // Form input validation
-let validateForm(data: unknown) -> Result<ContactForm, Error> = {
+fn validateForm(data: unknown): Result<ContactForm, Error> {
   data |> parse<ContactForm>
 }
 ```
@@ -107,7 +107,7 @@ type User = {
   age: number,
 }
 
-let testUser = mock<User>
+const testUser = mock<User>
 // { id: "mock-id-1", name: "mock-name-2", age: 3 }
 ```
 
@@ -116,7 +116,7 @@ let testUser = mock<User>
 Override specific fields when you need control over certain values:
 
 ```floe
-let admin = mock<User>(name: "Alice", age: 30)
+const admin = mock<User>(name: "Alice", age: 30)
 // { id: "mock-id-1", name: "Alice", age: 30 }
 ```
 
@@ -147,19 +147,19 @@ type Task = {
   done: boolean,
 }
 
-let toggleDone(task: Task) -> Task = {
+fn toggleDone(task: Task): Task {
   Task(done: !task.done, ..task)
 }
 
 test "toggle flips done status" {
-  let task = mock<Task>(done: false)
-  let toggled = toggleDone(task)
+  const task = mock<Task>(done: false)
+  const toggled = toggleDone(task)
   assert toggled.done == true
 }
 
 test "toggle preserves other fields" {
-  let task = mock<Task>
-  let toggled = toggleDone(task)
+  const task = mock<Task>
+  const toggled = toggleDone(task)
   assert toggled.id == task.id
   assert toggled.text == task.text
 }
@@ -185,7 +185,7 @@ type OrderStatus = | Pending
   | Shipped { trackingId: string }
   | Delivered
 
-let testOrder = mock<Order>
+const testOrder = mock<Order>
 // {
 //   id: "mock-id-1",
 //   items: [{ productId: "mock-productId-2", quantity: 3 }],
@@ -215,7 +215,7 @@ Floe supports inline test blocks that live alongside the code they test. Tests a
 Use the `test` keyword followed by a name and a block of `assert` statements:
 
 ```floe
-let add(a: number, b: number) -> number = { a + b }
+fn add(a: number, b: number): number { a + b }
 
 test "addition" {
   assert add(1, 2) == 3
@@ -236,8 +236,8 @@ type Validation = | Valid(string)
   | TooShort
   | TooLong
 
-let validate(input: string) -> Validation = {
-  let len = input |> String.length
+fn validate(input: string): Validation {
+  const len = input |> String.length
   match len {
     0 -> Empty,
     1 -> TooShort,

@@ -21,7 +21,7 @@ fn explain(root: &Path, path: Option<&str>, success: bool) -> String {
 fn source(root: &Path, name: &str) {
     let path = root.join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, "export let answer = 42\n").unwrap();
+    fs::write(path, "export const answer = 42\n").unwrap();
 }
 
 #[test]

@@ -39,8 +39,8 @@ printf '%s\\n' "$*" >> "$FLOE_LOG"
 tee -a "$FLOE_LOG" | "$FLOE_BIN" "$@"
 `, { mode: 0o755 });
   Object.assign(options.env, { FLOE_LOG: log, FLOE_BIN: cli });
-  write("src/index.fl", 'import { inc } from "./dep"\nexport let answer() -> number = { inc(41) }\n');
-  write("src/dep.fl", 'export let inc(n: number) -> number = { n + 1 }\nexport let unused() -> string = { "TREE_SHAKE_ME" }\n');
+  write("src/index.fl", 'import { inc } from "./dep"\nexport fn answer(): number { inc(41) }\n');
+  write("src/dep.fl", 'export fn inc(n: number): number { n + 1 }\nexport fn unused(): string { "TREE_SHAKE_ME" }\n');
   write("vite.config.ts", `import {defineConfig} from 'vite'
 export default defineConfig({build:{sourcemap:true,outDir:'dist/vite',lib:{entry:'src/index.fl',formats:['es'],fileName:()=> 'index.js'}}})`);
   floe("add", ...tools, "--dry-run");
@@ -77,7 +77,7 @@ export default defineConfig({build:{sourcemap:true,outDir:'dist/vite',lib:{entry
         if (!changed && /Watching for file changes|Rebuilt in/.test(output)) {
           changed = true;
           output = "";
-          write("src/dep.fl", "export let inc(n: number) -> number = { n + 4 }\n");
+          write("src/dep.fl", "export fn inc(n: number): number { n + 4 }\n");
         } else if (changed && /Rebuild completed|Rebuilt in/.test(output)) break;
       }
       assert(changed && /Rebuild completed|Rebuilt in/.test(output), tool + " watch: " + output);
@@ -89,10 +89,10 @@ export default defineConfig({build:{sourcemap:true,outDir:'dist/vite',lib:{entry
       clearTimeout(timer);
       child.kill();
       await child.exited;
-      write("src/dep.fl", "export let inc(n: number) -> number = { n + 1 }\n");
+      write("src/dep.fl", "export fn inc(n: number): number { n + 1 }\n");
     }
   }
-  write("src/dep.fl", "export let inc(n: number) -> number = { n + 2 }\n");
+  write("src/dep.fl", "export fn inc(n: number): number { n + 2 }\n");
   assert.equal(run(...runtime), "43");
   // Publish using Floe's typed ESM graph, not a second compilation inside a bundler.
   floe("build", "src", "--emit", "js", "--out-dir", "release");
@@ -116,7 +116,7 @@ const bad: string = answer();
 console.log(n);`);
   execFileSync(bun,[join(repo,"node_modules/typescript/bin/tsc"),"--strict","--noEmit","--module","nodenext","consumer.ts"],{...options,cwd:root});
   assert.equal(execFileSync(bun,["consumer.ts"],{...options,cwd:root}).trim(),"43");
-  write("src/index.fl", "export let broken() -> number = { \"wrong\" }\n");
+  write("src/index.fl", "export fn broken(): number { \"wrong\" }\n");
   for (const args of [runtime, ...Object.values(commands)]) {
     const result = spawnSync(bun, args, options);
     assert.notEqual(result.status, 0, args.join(" "));

@@ -48,7 +48,7 @@ fn shortest_chain_reaches_transitive_suffix_through_reexports() {
         ("long.fl", "import \"./middle\"\n"),
         ("middle.fl", "import \"./only.node\"\n"),
         ("short.fl", "export { value } from \"./only.node\"\n"),
-        ("only.node.fl", "export let value = 1\n"),
+        ("only.node.fl", "export const value = 1\n"),
     ]);
     let errors = check(dir.path(), "import \"./long\"\nimport \"./short\"\n");
     let error = errors
@@ -78,7 +78,7 @@ fn browser_can_import_a_portable_library_but_not_its_node_dependencies() {
     let dir = fixture(&[
         ("lib/package.json", "{}"),
         ("lib/floe.jsonc", r#"{"runtime":"es"}"#),
-        ("lib/index.fl", "export let value = 1\n"),
+        ("lib/index.fl", "export const value = 1\n"),
     ]);
     assert!(check(dir.path(), "import \"./lib/index\"\n").is_empty());
     fs::write(dir.path().join("lib/index.fl"), "import \"node:fs\"\n").unwrap();
@@ -93,7 +93,7 @@ fn browser_can_import_a_portable_library_but_not_its_node_dependencies() {
 fn unconfigured_producer_is_not_forbidden() {
     let dir = fixture(&[
         ("producer/package.json", "{}"),
-        ("producer/helper.fl", "export let value = 1\n"),
+        ("producer/helper.fl", "export const value = 1\n"),
     ]);
     assert!(check(dir.path(), "import \"./producer/helper\"\n").is_empty());
 }

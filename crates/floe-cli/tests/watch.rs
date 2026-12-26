@@ -140,18 +140,18 @@ fn linked_source_edits_deletion_and_recovery_match_clean_builds() {
     )
     .unwrap();
     let source = lib.join("src/index.fl");
-    let valid = "export let value() -> number = { 42 }";
-    fs::write(&source, r#"export let value() -> string = { "no" }"#).unwrap();
+    let valid = "export fn value(): number { 42 }";
+    fs::write(&source, r#"export fn value(): string { "no" }"#).unwrap();
     fs::write(
         app.join("main.fl"),
-        "import { value } from \"shared\"\nexport let answer() -> number = { value() }\n",
+        "import { value } from \"shared\"\nexport fn answer(): number { value() }\n",
     )
     .unwrap();
     let watch = Watch::start(&app, "main.fl", ".floe");
     assert!(!app.join(".floe/main.ts").exists());
     fs::write(&source, valid).unwrap();
     watch.rebuilt();
-    fs::write(&source, "export let value() -> string = { \"no\" }").unwrap();
+    fs::write(&source, "export fn value(): string { \"no\" }").unwrap();
     watch.until("watch build failed");
     fs::remove_file(&source).unwrap();
     watch.until("watch build failed");
@@ -163,7 +163,7 @@ fn linked_source_edits_deletion_and_recovery_match_clean_builds() {
     fs::write(&source, valid).unwrap();
     watch.rebuilt();
     // Recovery alone might come from the parent directory's creation event.
-    fs::write(&source, r#"export let value() -> string = { "no" }"#).unwrap();
+    fs::write(&source, r#"export fn value(): string { "no" }"#).unwrap();
     watch.until("watch build failed");
     fs::write(&source, valid).unwrap();
     watch.rebuilt();
@@ -246,12 +246,12 @@ fn dependency_outside_single_file_scope_updates_consumer_declarations() {
     std::fs::write(root.join("package.json"), "{}").unwrap();
     std::fs::write(
         root.join("dependency.fl"),
-        "export let value() -> number = { 1 }\n",
+        "export fn value(): number { 1 }\n",
     )
     .unwrap();
     std::fs::write(
         root.join("main.fl"),
-        "import { value } from \"./dependency\"\nexport let run() -> number = { value() }\n",
+        "import { value } from \"./dependency\"\nexport fn run(): number { value() }\n",
     )
     .unwrap();
     let watch = Watch::start(root, "main.fl", ".floe");
@@ -260,7 +260,7 @@ fn dependency_outside_single_file_scope_updates_consumer_declarations() {
     // consumer now requires a string, but its dependency still returns a number.
     std::fs::write(
         root.join("main.fl"),
-        "import { value } from \"./dependency\"\nexport let run() -> string = { value() }\n",
+        "import { value } from \"./dependency\"\nexport fn run(): string { value() }\n",
     )
     .unwrap();
     watch.until("watch build failed");
@@ -279,7 +279,7 @@ fn dependency_outside_single_file_scope_updates_consumer_declarations() {
     // Fix only the dependency. The recovered build must publish the new API.
     std::fs::write(
         root.join("dependency.fl"),
-        "export let value() -> string = { \"changed\" }\n",
+        "export fn value(): string { \"changed\" }\n",
     )
     .unwrap();
     watch.rebuilt();
@@ -299,7 +299,7 @@ fn js_watch_keeps_the_last_graph_then_replaces_maps_and_prunes() {
     fs::write(root.join("package.json"), "{}").unwrap();
     let main = root.join("src/main.fl");
     let other = root.join("src/other.fl");
-    fs::write(&main, "export let run() -> number = { 1 }\n").unwrap();
+    fs::write(&main, "export fn run(): number { 1 }\n").unwrap();
     fs::write(&other, SOURCE).unwrap();
     let watch = Watch::with_args(root, &["watch", "src", "--emit", "js", "--out-dir", "dist"]);
     let names = [
@@ -313,7 +313,7 @@ fn js_watch_keeps_the_last_graph_then_replaces_maps_and_prunes() {
     let snapshot = || names.map(|name| fs::read(root.join("dist").join(name)).ok());
     let before = snapshot();
     assert!(before.iter().all(Option::is_some));
-    fs::write(&main, "export let run() -> number = { \"no\" }\n").unwrap();
+    fs::write(&main, "export fn run(): number { \"no\" }\n").unwrap();
     watch.until("watch build failed");
     watch.same_diagnostics(
         root,
@@ -322,7 +322,7 @@ fn js_watch_keeps_the_last_graph_then_replaces_maps_and_prunes() {
     fs::remove_file(other).unwrap();
     watch.until("watch build failed");
     assert_eq!(snapshot(), before);
-    fs::write(&main, "\nexport let run() -> string = { \"updated\" }\n").unwrap();
+    fs::write(&main, "\nexport fn run(): string { \"updated\" }\n").unwrap();
     watch.rebuilt();
     let after = snapshot();
     for i in 0..3 {
@@ -371,7 +371,7 @@ fn check_watch_tracks_external_inputs_and_recovers_without_writes() {
     fs::write(&declaration, valid).unwrap();
     fs::write(
         app.join("src/main.fl"),
-        "import trusted { value } from \"shared\"\nexport let run() -> number = { value() }\n",
+        "import trusted { value } from \"shared\"\nexport fn run(): number { value() }\n",
     )
     .unwrap();
     let watch = Watch::with_args(&app, &["check", "src", "--watch"]);
@@ -400,7 +400,7 @@ fn check_watch_reloads_inherited_jsonc_profiles() {
     std::fs::write(app.join("floe.jsonc"), r#"{"extends":"../profile.jsonc"}"#).unwrap();
     std::fs::write(
         app.join("src/main.fl"),
-        "export let title() -> string = { document.title }",
+        "export fn title(): string { document.title }",
     )
     .unwrap();
     let watch = Watch::with_args(&app, &["check", "src", "--watch"]);
@@ -432,7 +432,7 @@ fn selected_hidden_sources_receive_edits_in_build_and_check_watch() {
     drop(build);
 
     let check = Watch::with_args(root, &["check", ".internal/src/main.fl", "--watch"]);
-    fs::write(&file, r#"export let value() -> number = { "wrong" }"#).unwrap();
+    fs::write(&file, r#"export fn value(): number { "wrong" }"#).unwrap();
     check.until("watch check failed");
     fs::write(&file, SOURCE).unwrap();
     check.until("watch check complete");
@@ -452,11 +452,11 @@ fn no_path_watch_uses_package_settings_and_recovers_in_its_startup_scope() {
     )
     .unwrap();
     fs::write(root.join("lib/child/package.json"), "{}").unwrap();
-    let invalid = "export let run() -> number = { \"wrong\" }\n";
+    let invalid = "export fn run(): number { \"wrong\" }\n";
     fs::write(root.join("lib/child/bad.fl"), invalid).unwrap();
     fs::write(root.join("alternate/bad.fl"), invalid).unwrap();
     let main = root.join("lib/main.fl");
-    fs::write(&main, "export let run() -> number = { 1 }\n").unwrap();
+    fs::write(&main, "export fn run(): number { 1 }\n").unwrap();
     let watch = Watch::with_args(&root.join("tools/nested"), &["watch"]);
     let names = ["main.js", "main.d.ts", "main.js.map"];
     let snapshot = || names.map(|name| fs::read(root.join("dist").join(name)).ok());
@@ -466,7 +466,7 @@ fn no_path_watch_uses_package_settings_and_recovers_in_its_startup_scope() {
     fs::write(&main, invalid).unwrap();
     watch.until("watch build failed");
     assert_eq!(snapshot(), before);
-    fs::write(&main, "export let run() -> string = { \"recovered\" }\n").unwrap();
+    fs::write(&main, "export fn run(): string { \"recovered\" }\n").unwrap();
     watch.rebuilt();
     let recovered = snapshot();
     assert!(recovered.iter().all(Option::is_some));
@@ -480,7 +480,7 @@ fn no_path_watch_uses_package_settings_and_recovers_in_its_startup_scope() {
     )
     .unwrap();
     watch.rebuilt();
-    fs::write(&main, "export let run() -> boolean = { true }\n").unwrap();
+    fs::write(&main, "export fn run(): boolean { true }\n").unwrap();
     watch.rebuilt();
     assert_ne!(snapshot(), recovered);
     assert!(!root.join("elsewhere").exists());
@@ -498,7 +498,7 @@ fn no_path_check_watch_resolves_package_root_and_recovers_without_emitting() {
     fs::write(root.join("package.json"), "{}").unwrap();
     fs::write(root.join("app/package.json"), "{}").unwrap();
     fs::write(root.join("app/src/child/package.json"), "{}").unwrap();
-    let invalid = "export let run() -> number = { \"wrong\" }\n";
+    let invalid = "export fn run(): number { \"wrong\" }\n";
     fs::write(root.join("sibling/bad.fl"), invalid).unwrap();
     fs::write(root.join("app/src/child/bad.fl"), invalid).unwrap();
     let main = root.join("app/src/main.fl");
@@ -524,11 +524,11 @@ fn js_watch_transitive_root_escape_keeps_last_output_and_recovers() {
     fs::write(root.join("package.json"), "{}").unwrap();
     fs::write(
         root.join("src/main.fl"),
-        "import { value } from \"./api\"\nexport let run() -> number = { value() }\n",
+        "import { value } from \"./api\"\nexport fn run(): number { value() }\n",
     )
     .unwrap();
     let api = root.join("src/api.fl");
-    let valid = "export let value() -> number = { 1 }\n";
+    let valid = "export fn value(): number { 1 }\n";
     fs::write(&api, valid).unwrap();
     fs::write(root.join("shared/value.fl"), valid).unwrap();
     let watch = Watch::with_args(root, &["watch", "src", "--emit", "js"]);
@@ -536,7 +536,7 @@ fn js_watch_transitive_root_escape_keeps_last_output_and_recovers() {
     let before = fs::read(&output).unwrap();
     fs::write(
         &api,
-        "import { value as shared } from \"../shared/value\"\nexport let value() -> number = { shared() }\n",
+        "import { value as shared } from \"../shared/value\"\nexport fn value(): number { shared() }\n",
     )
     .unwrap();
     let clean = Command::new(env!("CARGO_BIN_EXE_floe"))
@@ -552,7 +552,7 @@ fn js_watch_transitive_root_escape_keeps_last_output_and_recovers() {
     watch.until("watch build failed");
     assert_eq!(fs::read(&output).unwrap(), before);
     assert!(!root.join(".floe/shared/value.js").exists());
-    fs::write(&api, "export let value() -> number = { 2 }\n").unwrap();
+    fs::write(&api, "export fn value(): number { 2 }\n").unwrap();
     watch.rebuilt();
     assert!(output.is_file());
     assert!(
@@ -574,13 +574,13 @@ fn js_single_file_watch_respects_explicit_root_for_edits_and_deletion() {
         fs::create_dir(root.join("src")).unwrap();
         fs::write(root.join("package.json"), "{}").unwrap();
         let source = root.join("src/main.fl");
-        fs::write(&source, "export let value() -> number = { 1 }\n").unwrap();
+        fs::write(&source, "export fn value(): number { 1 }\n").unwrap();
         let mut args = vec!["watch", "src/main.fl", "--emit", "js"];
         args.extend(root_args);
         let watch = Watch::with_args(root, &args);
         let output = root.join(path);
         let before = fs::read(&output).unwrap();
-        fs::write(&source, "export let value() -> number = { 2 }\n").unwrap();
+        fs::write(&source, "export fn value(): number { 2 }\n").unwrap();
         watch.rebuilt();
         assert_ne!(fs::read(&output).unwrap(), before);
         fs::remove_file(source).unwrap();
@@ -600,15 +600,15 @@ fn cached_build_and_check_modules_repeat_their_warnings() {
         std::fs::write(root.join("package.json"), "{}").unwrap();
         std::fs::write(
             root.join("src/warnings.fl"),
-            "let unused = 1\nexport let value = 2\n",
+            "const unused = 1\nexport const value = 2\n",
         )
         .unwrap();
         let other = root.join("src/other.fl");
-        std::fs::write(&other, "export let other = 1\n").unwrap();
+        std::fs::write(&other, "export const other = 1\n").unwrap();
         let watch = Watch::with_args(root, &args);
         let initial = std::fs::read_to_string(watch.stderr.path()).unwrap();
         assert!(!initial.is_empty(), "fixture must produce a warning");
-        std::fs::write(&other, "export let other = 2\n").unwrap();
+        std::fs::write(&other, "export const other = 2\n").unwrap();
         watch.until(if args[0] == "watch" {
             "watch build complete"
         } else {

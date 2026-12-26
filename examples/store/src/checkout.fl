@@ -2,8 +2,8 @@ import { CartItem, ShippingInfo, ShippingUpdate, CheckoutError, OrderId, OrderSt
 import from "./product"
 
 // ── Validation helpers ─────────────────────────────────
-let validateEmail(email: string) -> Result<string, CheckoutError> = {
-    let trimmed = email |> trim
+fn validateEmail(email: string): Result<string, CheckoutError> {
+    const trimmed = email |> trim
 
     match trimmed |> contains("@") {
         true -> Ok(trimmed),
@@ -11,8 +11,8 @@ let validateEmail(email: string) -> Result<string, CheckoutError> = {
     }
 }
 
-let validatePhone(phone: string) -> Result<string, CheckoutError> = {
-    let trimmed = phone |> trim
+fn validatePhone(phone: string): Result<string, CheckoutError> {
+    const trimmed = phone |> trim
 
     match trimmed |> length {
         n when n >= 7 -> Ok(trimmed),
@@ -20,8 +20,8 @@ let validatePhone(phone: string) -> Result<string, CheckoutError> = {
     }
 }
 
-let validateStock(cart: Array<CartItem>) -> Result<Array<CartItem>, CheckoutError> = {
-    let outOfStock = cart |> Array.filter((item) -> item.quantity > item.product.stock)
+fn validateStock(cart: Array<CartItem>): Result<Array<CartItem>, CheckoutError> {
+    const outOfStock = cart |> Array.filter((item) => item.quantity > item.product.stock)
 
     match outOfStock {
         [] -> Ok(cart),
@@ -33,16 +33,16 @@ let validateStock(cart: Array<CartItem>) -> Result<Array<CartItem>, CheckoutErro
 // All validations run — user sees every error at once,
 // not one at a time.
 
-export let validateCheckout(
+export fn validateCheckout(
     cart: Array<CartItem>,
     shipping: ShippingInfo,
-) -> Result<ShippingInfo, Array<CheckoutError>> = {
+): Result<ShippingInfo, Array<CheckoutError>> {
     match cart |> Array.isEmpty {
         true -> Err([EmptyCart]),
         false -> collect {
-            let email = shipping.email |> validateEmail?
-            let phone = shipping.phone |> validatePhone?
-            let _stock = cart |> validateStock?
+            const email = shipping.email |> validateEmail?
+            const phone = shipping.phone |> validatePhone?
+            const _stock = cart |> validateStock?
 
             ShippingInfo { email, phone, ..shipping }
         },
@@ -51,12 +51,12 @@ export let validateCheckout(
 
 // ── Mock checkout ──────────────────────────────────────
 
-export let processCheckout(
+export fn processCheckout(
     cart: Array<CartItem>,
     shipping: ShippingInfo,
-) -> Result<OrderStatus, Array<CheckoutError>> = {
-    let _validated = validateCheckout(cart, shipping)?
-    let orderId = OrderId(Math.floor(Math.random() * 10_000))
+): Result<OrderStatus, Array<CheckoutError>> {
+    const _validated = validateCheckout(cart, shipping)?
+    const orderId = OrderId(Math.floor(Math.random() * 10_000))
 
     Ok(Confirmed(orderId))
 }
@@ -64,7 +64,7 @@ export let processCheckout(
 // ── Partial update (Settable) ─────────────────────────
 // Only updates fields that are Value(...). Clear sets to null. Unchanged is omitted.
 
-export let updateShippingExample() -> ShippingUpdate = {
+export fn updateShippingExample(): ShippingUpdate {
     ShippingUpdate { email: Value("new@email.com"), phone: Clear }
 }
 

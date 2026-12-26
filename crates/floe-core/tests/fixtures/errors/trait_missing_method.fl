@@ -1,5 +1,5 @@
 trait Display {
-  let display(self) -> string
+  fn display(self): string
 }
 
 type User = {
@@ -9,7 +9,7 @@ type User = {
 
 // Missing required method `display`
 impl Display for User {
-  let toString(self) -> string = {
+  fn toString(self): string {
     "wrong method name"
   }
 }

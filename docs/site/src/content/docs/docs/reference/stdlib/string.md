@@ -34,16 +34,16 @@ Pipe-friendly, data-first string operations: `String.replace(text, search, repla
 
 ```floe
 // Pipe-friendly
-let cleaned = "  Hello, World!  "
+const cleaned = "  Hello, World!  "
   |> String.trim
   |> String.toLowerCase
   |> String.replace("world", "floe")
 // "hello, floe!"
 
 // Split and process
-let words = "one,two,three"
+const words = "one,two,three"
   |> String.split(",")
-  |> Array.map((w) -> String.toUpperCase(w))
+  |> Array.map((w) => String.toUpperCase(w))
 // ["ONE", "TWO", "THREE"]
 ```
 
@@ -58,12 +58,12 @@ The audit keeps existing names and argument order. `replace` still replaces only
 To migrate string input previously passed to `Array.from(text, mapper)`, use `text |> String.toArray |> Array.from(mapper)`. The mapper still receives a full code point and its zero-based code-point index:
 
 ```floe
-let indexed = "a😀" |> String.toArray |> Array.from((ch, i) -> `${i}:${ch}`)
+const indexed = "a😀" |> String.toArray |> Array.from((ch, i) => `${i}:${ch}`)
 // ["0:a", "1:😀"]
 ```
 
 ```floe
-let first = "a-b-a" |> String.replace("a", "x") // "x-b-a"
-let every = "a-b-a" |> String.replaceAll("a", "x") // "x-b-x"
-let blank = "" |> String.isEmpty // true
+const first = "a-b-a" |> String.replace("a", "x") // "x-b-a"
+const every = "a-b-a" |> String.replaceAll("a", "x") // "x-b-x"
+const blank = "" |> String.isEmpty // true
 ```

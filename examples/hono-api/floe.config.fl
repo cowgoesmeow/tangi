@@ -1,6 +1,6 @@
 import { defineConfig } from "floe/config"
 
 // The request handler uses Web Worker APIs, not the Node test host.
-let config = defineConfig({ runtime: "worker" })
+const config = defineConfig({ runtime: "worker" })
 
 export default config

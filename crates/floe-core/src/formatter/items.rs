@@ -142,7 +142,12 @@ impl Formatter<'_> {
     // ── Const ───────────────────────────────────────────────────
 
     pub(crate) fn fmt_const(&mut self, node: &SyntaxNode) -> Document {
-        let mut parts = vec![pretty::str("let ")];
+        let keyword = if self.has_token(node, SyntaxKind::KW_LET) {
+            "let "
+        } else {
+            "const "
+        };
+        let mut parts = vec![pretty::str(keyword)];
 
         let has_lbracket = self.has_token(node, SyntaxKind::L_BRACKET);
         let has_lbrace_before_eq = self.has_brace_destructuring(node);
@@ -185,17 +190,24 @@ impl Formatter<'_> {
         pretty::concat(parts)
     }
 
+    pub(crate) fn fmt_assignment(&mut self, node: &SyntaxNode) -> Document {
+        pretty::concat(vec![
+            pretty::str(self.first_ident(node).unwrap_or_default()),
+            pretty::str(" = "),
+            self.fmt_expr_after_eq(node),
+        ])
+    }
+
     // ── Function ────────────────────────────────────────────────
 
     pub(crate) fn fmt_function(&mut self, node: &SyntaxNode) -> Document {
         let mut parts = Vec::new();
-        // All function declarations — top-level, for-block, trait — use
-        // `let NAME(params) [-> Ret] = body`.
+        // Named functions use `fn NAME(params): Ret { body }`.
 
         if self.has_token(node, SyntaxKind::KW_ASYNC) {
             parts.push(pretty::str("async "));
         }
-        parts.push(pretty::str("let "));
+        parts.push(pretty::str("fn "));
 
         if let Some(name) = self.first_ident(node) {
             parts.push(pretty::str(name));
@@ -209,38 +221,15 @@ impl Formatter<'_> {
         let mut sig = vec![self.fmt_list_body(node, "(", ")", false)];
 
         if let Some(rt) = &return_type {
-            sig.push(pretty::str(" -> "));
+            sig.push(pretty::str(": "));
             sig.push(self.fmt_type_expr(rt));
         }
 
         parts.push(pretty::group(pretty::concat(sig)));
 
-        // Trait method declarations have no body — `let NAME(params) -> Ret`
-        // with no `= ...`. Emit `=` only when a block follows.
-        let has_block = node.children().any(|c| c.kind() == SyntaxKind::BLOCK_EXPR);
-        if has_block {
-            parts.push(pretty::str(" ="));
-        }
-
         if let Some(block) = &block {
-            // Synthetic single-expression body (`let f(x) = x + 1`) was
-            // wrapped in BLOCK_EXPR at parse time. If the block contains
-            // exactly one EXPR_ITEM, emit the bare expression.
-            let items: Vec<_> = block
-                .children()
-                .filter(|c| !matches!(c.kind(), SyntaxKind::L_BRACE | SyntaxKind::R_BRACE))
-                .collect();
-            let has_braces = block.children_with_tokens().any(|t| {
-                t.as_token()
-                    .is_some_and(|t| t.kind() == SyntaxKind::L_BRACE)
-            });
-            if !has_braces && items.len() == 1 && items[0].kind() == SyntaxKind::EXPR_ITEM {
-                parts.push(pretty::str(" "));
-                parts.push(self.fmt_expr_item(&items[0]));
-            } else {
-                parts.push(pretty::str(" "));
-                parts.push(self.fmt_block(block));
-            }
+            parts.push(pretty::str(" "));
+            parts.push(self.fmt_block(block));
         }
 
         pretty::concat(parts)
@@ -734,7 +723,7 @@ impl Formatter<'_> {
     #[allow(clippy::too_many_lines, clippy::cognitive_complexity)]
     pub(crate) fn fmt_type_expr(&mut self, node: &SyntaxNode) -> Document {
         let idents = self.collect_idents(node);
-        let has_fat_arrow = self.has_token(node, SyntaxKind::THIN_ARROW);
+        let has_function_arrow = self.has_token(node, SyntaxKind::THIN_ARROW);
         let has_lbracket = self.has_token(node, SyntaxKind::L_BRACKET);
         let has_lparen = self.has_token(node, SyntaxKind::L_PAREN);
         let has_record_fields = node
@@ -756,12 +745,12 @@ impl Formatter<'_> {
         }
 
         // Unit type: ()
-        if has_lparen && idents.is_empty() && !has_fat_arrow && child_type_exprs.is_empty() {
+        if has_lparen && idents.is_empty() && !has_function_arrow && child_type_exprs.is_empty() {
             return pretty::str("()");
         }
 
         // Tuple type: (T, U)
-        if has_lparen && !has_fat_arrow && !child_type_exprs.is_empty() && idents.is_empty() {
+        if has_lparen && !has_function_arrow && !child_type_exprs.is_empty() && idents.is_empty() {
             let mut parts = vec![pretty::str("(")];
             for (i, te) in child_type_exprs.iter().enumerate() {
                 if i > 0 {
@@ -774,7 +763,7 @@ impl Formatter<'_> {
         }
 
         // Function type: (params) -> ReturnType
-        if has_fat_arrow {
+        if has_function_arrow {
             let mut parts = vec![self.fmt_list(node, "(", ")", false), pretty::str(" -> ")];
             if let Some(ret) = child_type_exprs.last() {
                 parts.push(self.fmt_type_expr(ret));

@@ -305,6 +305,8 @@ impl Document {
 
 /// Floe keywords and builtins for completion.
 const KEYWORDS: &[(&str, &str)] = &[
+    ("fn", "fn ${1:name}(${2:params}) {\n\t$0\n}"),
+    ("const", "const ${1:name} = ${0:value}"),
     ("let", "let ${1:name} = ${0:value}"),
     ("for", "for ${1:Type} {\n\t$0\n}"),
     ("async", "async "),

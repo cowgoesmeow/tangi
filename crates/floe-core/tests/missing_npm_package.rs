@@ -90,7 +90,7 @@ fn an_absent_package_fails_the_check() {
     let diagnostics = diagnose(
         r#"
 import trusted { shout } from "absent-package"
-export let main() -> string = { shout("hello") }
+export fn main(): string { shout("hello") }
 "#,
         &[],
     );
@@ -114,7 +114,7 @@ fn an_installed_package_without_declarations_passes_the_check() {
     let diagnostics = diagnose(
         r#"
 import trusted { whisper } from "present-package"
-export let main() -> string = { whisper("hello") }
+export fn main(): string { whisper("hello") }
 "#,
         &["present-package"],
     );
@@ -144,7 +144,7 @@ fn a_subpath_import_reads_the_package_directory() {
     let diagnostics = diagnose(
         r#"
 import trusted { format } from "present-package/format"
-export let main() -> string = { format("today") }
+export fn main(): string { format("today") }
 "#,
         &["present-package"],
     );
@@ -161,7 +161,7 @@ fn a_relative_import_is_not_an_npm_package() {
     let diagnostics = diagnose(
         r#"
 import { Todo } from "./types"
-export let main() -> string = { "ok" }
+export fn main(): string { "ok" }
 "#,
         &[],
     );
@@ -191,7 +191,7 @@ fn removing_a_package_invalidates_a_clean_cached_check() {
     )
     .unwrap();
     std::fs::create_dir_all(root.join("src")).expect("src");
-    let source = "import trusted { whisper } from \"present-package\"\nexport let main() -> string = { whisper(\"hello\") }\n";
+    let source = "import trusted { whisper } from \"present-package\"\nexport fn main(): string { whisper(\"hello\") }\n";
     let module = root.join("src/main.fl");
     std::fs::write(&module, source).expect("write module");
 
@@ -239,7 +239,7 @@ fn a_bare_node_builtin_is_not_a_missing_package() {
     let diagnostics = diagnose_in(
         r#"
 import trusted { readFileSync } from "fs"
-export let main() -> string = { readFileSync("a.txt") }
+export fn main(): string { readFileSync("a.txt") }
 "#,
         &["@types/node"],
     );
@@ -258,7 +258,7 @@ fn a_node_subpath_import_is_not_a_missing_package() {
     let diagnostics = diagnose_in(
         r##"
 import trusted { helper } from "#lib/helper"
-export let main() -> string = { helper() }
+export fn main(): string { helper() }
 "##,
         &[],
     );

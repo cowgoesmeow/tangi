@@ -36,41 +36,41 @@ Functions for working with `Result<T, E>` (`Ok(v)` / `Err(e)`) values.
 
 ```floe
 // Transform success value
-let doubled = fetchCount()
-  |> Result.map((n) -> n * 2)
+const doubled = fetchCount()
+  |> Result.map((n) => n * 2)
 
 // Handle errors
-let result = fetchUser(id)
-  |> Result.mapErr((e) -> AppError(e))
+const result = fetchUser(id)
+  |> Result.mapErr((e) => AppError(e))
 
 // Chain operations
-let profile = fetchUser(id)
-  |> Result.flatMap((u) -> fetchProfile(u.profileId))
+const profile = fetchUser(id)
+  |> Result.flatMap((u) => fetchProfile(u.profileId))
 
 // Extract with fallback
-let count = fetchCount()
+const count = fetchCount()
   |> Result.unwrapOr(0)
 
 // Lazy fallback chain
-let data = fetchFromPrimary(id)
-  |> Result.orElse((e) -> fetchFromBackup(id))
+const data = fetchFromPrimary(id)
+  |> Result.orElse((e) => fetchFromBackup(id))
 
 // Filter — keep Ok only if predicate passes
-let validAge = parseAge(input)
-  |> Result.filter((n) -> n >= 18, "must be 18+")
+const validAge = parseAge(input)
+  |> Result.filter((n) => n >= 18, "must be 18+")
 
 // Zip — combine two Results
-let pair = Result.zip(fetchUser(id), fetchProfile(id))
+const pair = Result.zip(fetchUser(id), fetchProfile(id))
 // Ok(("Alice", Profile(...))) or first Err
 
 // Collect all Results
-let users = [fetchUser(1), fetchUser(2), fetchUser(3)]
+const users = [fetchUser(1), fetchUser(2), fetchUser(3)]
   |> Result.all   // Ok([...]) or first Err
 
 // Debug with inspect
-let result = fetchUser(id)
-  |> Result.inspect((u) -> Console.log("got user", u))
-  |> Result.mapErr((e) -> AppError(e))
+const result = fetchUser(id)
+  |> Result.inspect((u) => Console.log("got user", u))
+  |> Result.mapErr((e) => AppError(e))
 ```
 
 ## Guard Pattern
@@ -78,7 +78,7 @@ let result = fetchUser(id)
 `Result.guard` combines with [`use`](/docs/guide/use/) for early returns on errors:
 
 ```floe
-use data <- Result.guard(fetchResult, (e) -> <ErrorPage error={e} />)
+use data <- Result.guard(fetchResult, (e) => <ErrorPage error={e} />)
 <Dashboard data={data} />
 ```
 
@@ -91,5 +91,5 @@ All value operations remain data-first. The audit preserves `flatMap` (not `andT
 `unwrapOr` takes an eagerly evaluated default. `unwrapOrElse` invokes its fallback only for Err, passing the error exactly once; an Ok value, including zero/false/empty string, is returned unchanged. `orElse` is still the lazy operation when the fallback returns another Result. `zip` reports the first Err in argument order; `all([])` is Ok([]), while `any([])` is Err([]).
 
 ```floe
-let count = fetchedCount |> Result.unwrapOrElse((error) -> recoverCount(error))
+const count = fetchedCount |> Result.unwrapOrElse((error) => recoverCount(error))
 ```

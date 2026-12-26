@@ -1103,7 +1103,7 @@ impl Formatter<'_> {
             .children_with_tokens()
             .skip_while(|t| {
                 t.as_token()
-                    .is_none_or(|tok| tok.kind() != SyntaxKind::THIN_ARROW)
+                    .is_none_or(|tok| tok.kind() != SyntaxKind::FAT_ARROW)
             })
             .skip(1)
             .find(|t| match t {
@@ -1113,21 +1113,21 @@ impl Formatter<'_> {
 
         match body {
             Some(rowan::NodeOrToken::Node(body)) if self.is_multiline_jsx(&body) => {
-                parts.push(pretty::str(" ->"));
+                parts.push(pretty::str(" =>"));
                 parts.push(pretty::nest(
                     4,
                     pretty::concat(vec![pretty::line(), self.fmt_node(&body)]),
                 ));
             }
             Some(rowan::NodeOrToken::Node(body)) => {
-                parts.push(pretty::str(" -> "));
+                parts.push(pretty::str(" => "));
                 parts.push(self.fmt_node(&body));
             }
             Some(rowan::NodeOrToken::Token(tok)) => {
-                parts.push(pretty::str(" -> "));
+                parts.push(pretty::str(" => "));
                 parts.push(pretty::str(tok.text().to_string()));
             }
-            None => parts.push(pretty::str(" ->")),
+            None => parts.push(pretty::str(" =>")),
         }
 
         pretty::concat(parts)

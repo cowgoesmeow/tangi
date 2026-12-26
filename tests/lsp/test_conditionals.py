@@ -14,19 +14,19 @@ from .conftest import (
 
 
 SOURCE = """\
-let ready = true
-let laterFlag = false
-let fallback = "waiting"
-let label = if ready {
-    let local = "ready"
+const ready = true
+const laterFlag = false
+const fallback = "waiting"
+const label = if ready {
+    const local = "ready"
     local
 } else if laterFlag {
-    let local = "later"
+    const local = "later"
     local
 } else {
     fallback
 }
-let result = label
+const result = label
 """
 
 
@@ -63,8 +63,8 @@ def test_conditional_types_and_branch_navigation(lsp):
 @pytest.mark.parametrize(
     "source,keyword",
     [
-        ("let result = i", "if"),
-        ('let result = if true { "yes" } el', "else"),
+        ("const result = i", "if"),
+        ('const result = if true { "yes" } el', "else"),
     ],
 )
 def test_conditional_keyword_completion_during_edit(lsp, source, keyword):
@@ -76,10 +76,10 @@ def test_conditional_keyword_completion_during_edit(lsp, source, keyword):
 @pytest.mark.parametrize(
     "source,offending",
     [
-        ('let result = if 42 { "yes" } else { "no" }\n', "42"),
-        ('let result = if true { 1 } else { "no" }\n', '"no"'),
-        ('let result = if true { 1 } else if 42 { 2 } else { 3 }\n', "42"),
-        ('let result = if true { 1 } else if false { 2 } else { "bad" }\n', '"bad"'),
+        ('const result = if 42 { "yes" } else { "no" }\n', "42"),
+        ('const result = if true { 1 } else { "no" }\n', '"no"'),
+        ('const result = if true { 1 } else if 42 { 2 } else { 3 }\n', "42"),
+        ('const result = if true { 1 } else if false { 2 } else { "bad" }\n', '"bad"'),
         ('else { "no" }\n', "else"),
     ],
 )
@@ -96,24 +96,24 @@ def test_conditional_diagnostics_use_source_ranges(lsp, source, offending):
 
 
 def test_conditional_branch_diagnostic_is_not_a_match_error(lsp):
-    source = 'let result = if true { 1 } else if false { 2 } else { "bad" }\n'
+    source = 'const result = if true { 1 } else if false { 2 } else { "bad" }\n'
     result = open_doc(lsp, URI, source)
     assert any("if branches" in error["message"] for error in result.errors), result.errors
     assert all("match arms" not in error["message"] for error in result.errors), result.errors
 
 
 def test_conditional_requires_final_else(lsp):
-    source = 'let result = if true { "yes" } else if false { "no" }\n'
+    source = 'const result = if true { "yes" } else if false { "no" }\n'
     result = open_doc(lsp, URI, source)
     assert result.errors, result.all
     assert any("else" in error["message"] for error in result.errors), result.errors
 
 
 def test_incomplete_conditional_recovers_after_document_change(lsp):
-    incomplete = 'let result = if true { "yes" } else {\n'
+    incomplete = 'const result = if true { "yes" } else {\n'
     result = open_doc(lsp, URI, incomplete)
     assert result.errors, result.all
-    repaired = incomplete + '    "no"\n}\nlet after = result\n'
+    repaired = incomplete + '    "no"\n}\nconst after = result\n'
     lsp.drop_notifications("textDocument/publishDiagnostics")
     lsp.send(
         "textDocument/didChange",

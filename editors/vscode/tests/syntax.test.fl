@@ -1,10 +1,9 @@
 // SYNTAX TEST "source.floe"
 
-let validate(text: string) -> Validation = {
-// <-- storage.type.floe
-//  ^^^^^^^^ entity.name.function.floe
-//                 ^^^^^^ support.type.primitive.floe
-//                         ^^ keyword.operator.arrow.floe
+fn validate(text: string): Validation {
+// <-- storage.type.function.floe
+// ^^^^^^^^ entity.name.function.floe
+//                ^^^^^^ support.type.primitive.floe
 
     match len {
 //  ^^^^^ keyword.control.floe
@@ -13,9 +12,9 @@ let validate(text: string) -> Validation = {
     }
 }
 
-let handleDelete(id: string) = {
-// <-- storage.type.floe
-//  ^^^^^^^^^^^^ entity.name.function.floe
+fn handleDelete(id: string) {
+// <-- storage.type.function.floe
+// ^^^^^^^^^^^^ entity.name.function.floe
 
     <div>
 //   ^^^ entity.name.tag.floe
@@ -28,27 +27,27 @@ let handleDelete(id: string) = {
 //    ^^^ entity.name.tag.floe
 }
 
-let x = true
-//      ^^^^ constant.language.boolean.floe
+const x = true
+//        ^^^^ constant.language.boolean.floe
 
 function bad() {}
 // <-- invalid.illegal.keyword.floe
 
-fn alsoBad() {}
-// <-- invalid.illegal.keyword.floe
+fn valid() {}
+// <-- storage.type.function.floe
 
 // `use` is a contextual keyword — colored only at the head of a bind statement.
 
-let x = use(promise)
-//      ^^^ -keyword.control.use.floe
+const x = use(promise)
+//        ^^^ -keyword.control.use.floe
 
-let y = foo.use
-//          ^^^ -keyword.control.use.floe
+const y = foo.use
+//            ^^^ -keyword.control.use.floe
 
 import trusted { use, get } from "@floeorg/hono"
 //               ^^^ -keyword.control.use.floe
 
-let f() = {
+fn f() {
     use db <- Option.guard(maybeDb, fallback)
 //  ^^^ keyword.control.use.floe
 
@@ -64,14 +63,35 @@ let f() = {
     db
 }
 
-let mask = 0xff
-//         ^^^^ constant.numeric.floe
+const mask = 0xff
+//           ^^^^ constant.numeric.floe
 
-let enabled = true || false
-//                 ^^ keyword.operator.logical.floe
+const enabled = true || false
+//                   ^^ keyword.operator.logical.floe
 
 type Combined = { ...Base }
 //                ^^^ keyword.operator.spread.floe
 
-let button = <button data-state="ready" />
-//                   ^^^^^^^^^^ entity.other.attribute-name.floe
+const button = <button data-state="ready" />
+//                     ^^^^^^^^^^ entity.other.attribute-name.floe
+
+export async fn load<T>(value: T): T { value }
+//     ^^^^^ storage.modifier.async.floe
+//           ^^ storage.type.function.floe
+//              ^^^^ entity.name.function.floe
+
+const increment = (value: number) => value + 1
+// <-- storage.type.floe
+//                                ^^ keyword.operator.arrow.floe
+
+typealias Callback = (number) -> number
+//                            ^^ keyword.operator.arrow.floe
+
+fn counter() {
+    let count = 0
+//  ^^^ storage.type.floe
+    count = count + 1
+//        ^ keyword.operator.assignment.floe
+    const callback = increment
+    callback(count)
+}

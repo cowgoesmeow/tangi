@@ -20,7 +20,7 @@ describe("@floeorg/esbuild-plugin", () => {
     );
     writeFileSync(
       join(projectDir, "src", "nested", "helper.fl"),
-      `export let hello(name: string) -> string = {\n    \`Hello, \${name}!\`\n}\n`,
+      `export fn hello(name: string): string {\n    \`Hello, \${name}!\`\n}\n`,
     );
   });
 
@@ -54,7 +54,7 @@ describe("@floeorg/esbuild-plugin", () => {
     );
     writeFileSync(
       join(projectDir, "src", "ts-wins", "shared.fl"),
-      `export let _kind: string = "fl"\n`,
+      `export const _kind: string = "fl"\n`,
     );
     writeFileSync(
       join(projectDir, "src", "entry.ts"),
@@ -87,10 +87,10 @@ describe("@floeorg/esbuild-plugin", () => {
       exports: { ".": { floe: "./index.fl", import: "./index.js" } },
     }));
     const dependency = join(library, "index.fl");
-    writeFileSync(dependency, "export let value() -> number = { 41 }\n");
+    writeFileSync(dependency, "export fn value(): number { 41 }\n");
     writeFileSync(join(library, "index.js"), "export const value = () => 999;\n");
     const source = join(projectDir, "src", "mapped.fl");
-    writeFileSync(source, 'import { value } from "@fixture/library"\nexport let answer() -> number = { value() + 1 }\n');
+    writeFileSync(source, 'import { value } from "@fixture/library"\nexport fn answer(): number { value() + 1 }\n');
     const entry = join(projectDir, "src", "mapped.ts");
     writeFileSync(entry, 'export { answer } from "./mapped.fl"; export { answer as again } from "./mapped";\n');
     const compiler = floe();
@@ -112,11 +112,11 @@ describe("@floeorg/esbuild-plugin", () => {
         assert.ok(map.sourcesContent.includes(readFileSync(source, "utf8")));
       }
       await evaluate(42);
-      writeFileSync(dependency, "export let value() -> number = { 43 }\n");
+      writeFileSync(dependency, "export fn value(): number { 43 }\n");
       await evaluate(44);
-      writeFileSync(source, "export let answer( -> = {\n");
+      writeFileSync(source, "export fn answer( -> = {\n");
       await assert.rejects(session.rebuild(), /mapped\.fl/);
-      writeFileSync(source, "export let answer() -> number = { 45 }\n");
+      writeFileSync(source, "export fn answer(): number { 45 }\n");
       await evaluate(45);
     } finally {
       await session.dispose();

@@ -493,7 +493,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 ItemKind::Function(decl) => decl.exported,
                 ItemKind::TypeDecl(decl) => decl.exported,
                 ItemKind::ForBlock(block) => block.functions.iter().any(|decl| decl.exported),
-                ItemKind::TraitDecl(_) | ItemKind::TestBlock(_) | ItemKind::Expr(_) => false,
+                ItemKind::TraitDecl(_) | ItemKind::TestBlock(_) | ItemKind::Expr(_) | ItemKind::Assign { .. } => false,
             })
         {
             // Hoisted helpers must not enter TypeScript's shared script scope.

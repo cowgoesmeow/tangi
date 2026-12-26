@@ -735,8 +735,9 @@ mod tests {
     #[test]
     fn keywords() {
         assert_eq!(
-            lex("let fn export import match type typealias opaque"),
+            lex("const let fn export import match type typealias opaque"),
             vec![
+                TokenKind::Const,
                 TokenKind::Let,
                 TokenKind::Fn,
                 TokenKind::Export,
@@ -776,11 +777,10 @@ mod tests {
 
     #[test]
     fn banned_keywords() {
-        let tokens = lex("const class throw null undefined any as enum function return");
+        let tokens = lex("class throw null undefined any as enum function return");
         assert_eq!(
             tokens,
             vec![
-                TokenKind::Banned(BannedKeyword::Const),
                 TokenKind::Banned(BannedKeyword::Class),
                 TokenKind::Banned(BannedKeyword::Throw),
                 TokenKind::Banned(BannedKeyword::Null),

@@ -45,7 +45,7 @@ fn measure(import: &str, expression: impl Fn(usize) -> String, config: Option<&s
     let file = root.join("main.fl");
     let source = |n| {
         format!(
-            "import trusted {{ {import} }} from \"./sdk\"\nexport let run() -> number = {{ {} }}",
+            "import trusted {{ {import} }} from \"./sdk\"\nexport fn run(): number {{ {} }}",
             expression(n)
         )
     };

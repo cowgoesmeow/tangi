@@ -159,6 +159,14 @@ impl Builder<'_> {
                     }
                     body_steps.push(Step::Item(item));
                 }
+                ItemKind::Assign { name, target, value } => {
+                    let plan = self.lower(value);
+                    body_steps.extend(plan.steps);
+                    body_steps.push(Step::Item(TypedItem {
+                        kind: ItemKind::Assign { name: name.clone(), target: *target, value: plan.value },
+                        span: item.span,
+                    }));
+                }
                 ItemKind::Expr(inner) => {
                     let plan = self.lower(inner);
                     body_steps.extend(plan.steps);
@@ -310,7 +318,7 @@ pub(crate) fn has_unwrap(expr: &TypedExpr) -> bool {
         ExprKind::Unwrap(_) => true,
         ExprKind::Block(items) => items.iter().any(|item| match &item.kind {
             ItemKind::Const(decl) => has_unwrap(&decl.value),
-            ItemKind::Expr(value) => has_unwrap(value),
+            ItemKind::Expr(value) | ItemKind::Assign { value, .. } => has_unwrap(value),
             _ => false,
         }),
         ExprKind::Binary { left, right, .. } | ExprKind::Pipe { left, right } => {

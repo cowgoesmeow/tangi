@@ -26,6 +26,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 pretty::str(format!("export {{ {} as default }};", decl.name))
             }
             ItemKind::Const(decl) => self.emit_const(decl),
+            ItemKind::Assign { name, value, .. } => pretty::concat([pretty::str(name), pretty::str(" = "), self.emit_expr(value), pretty::str(";")]),
             ItemKind::Function(decl) => self.emit_function(decl),
             ItemKind::TypeDecl(decl) => {
                 let emitted = self.emit_type_decl(decl);
@@ -335,7 +336,7 @@ impl<'a> TypeScriptGenerator<'a> {
         if decl.exported {
             docs.push(pretty::str("export "));
         }
-        docs.push(pretty::str("const "));
+        docs.push(pretty::str(if decl.mutable { "let " } else { "const " }));
         docs.push(self.emit_binding(&decl.binding));
         // TS narrows even explicitly annotated consts to their initializer arm.
         // Floe keeps the declared union, including absent generic payloads.

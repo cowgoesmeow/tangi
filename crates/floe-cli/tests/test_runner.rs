@@ -82,11 +82,11 @@ fn coverage_separates_packages_and_does_not_capture_function_parameters() {
         ("b/package.json", "{}"),
         (
             "a/src/math.fl",
-            "let value(globalThis: number) -> number = { globalThis }\ntest \"called\" { assert value(3) == 3 }",
+            "fn value(globalThis: number): number { globalThis }\ntest \"called\" { assert value(3) == 3 }",
         ),
         (
             "b/src/math.fl",
-            "let value(globalThis: number) -> number = { globalThis }\ntest \"uncalled\" { assert true }",
+            "fn value(globalThis: number): number { globalThis }\ntest \"uncalled\" { assert true }",
         ),
     ]);
     let output = command(root.path())
@@ -127,7 +127,7 @@ fn warmed_suite_loads_changed_javascript_reexports() {
 fn warmed_native_artifacts_never_hide_or_leak_coverage() {
     let root = fixture(&[(
         "local.fl",
-        "let helper() -> number = { 7 }\ntest \"isolated\" { assert helper() == 7 }",
+        "fn helper(): number { 7 }\ntest \"isolated\" { assert helper() == 7 }",
     )]);
     for instrument in [false, true, false] {
         let mut cli = command(root.path());
@@ -191,7 +191,7 @@ fn coverage_counts_calls_in_imports_and_uncalled_functions() {
     let root = fixture(&[
         (
             "math.fl",
-            "export let twice(x: number) -> number = { x * 2 }\nexport let unused() -> number = { 0 }",
+            "export fn twice(x: number): number { x * 2 }\nexport fn unused(): number { 0 }",
         ),
         (
             "suite.fl",
@@ -260,7 +260,7 @@ fn discovers_whitespace_and_propagates_parse_failures_in_mixed_suites() {
             "good.fl",
             "test\t\"tab\" { assert true }\ntest\n\"newline\" { assert true }",
         ),
-        ("broken.fl", "let broken ="),
+        ("broken.fl", "const broken ="),
     ]);
     let output = command(root.path()).output().unwrap();
     assert!(!output.status.success(), "{}", text(&output));
@@ -285,7 +285,7 @@ fn preserves_import_graph_packages_and_same_named_suites_concurrently() {
             "a/same.fl",
             "import { value } from \"./helper\"\nimport trusted { double } from \"./foreign\"\nimport trusted { increment } from \"fixture-package\"\ntest \"first\" { assert double(value()) == 42 assert increment(value()) == 22 }",
         ),
-        ("a/helper.fl", "export let value() -> number = { 21 }"),
+        ("a/helper.fl", "export fn value(): number { 21 }"),
         (
             "a/foreign.ts",
             "export function double(value: number): number { return value * 2; }",
@@ -351,7 +351,7 @@ fn compile_failures_do_not_prevent_other_suites_running() {
     let root = fixture(&[
         (
             "bad.fl",
-            "test \"bad\" { let value: number = \"wrong\" assert value == 2 }",
+            "test \"bad\" { const value: number = \"wrong\" assert value == 2 }",
         ),
         ("good.fl", "test \"good\" { assert true }"),
     ]);
@@ -405,7 +405,7 @@ fn type_only_imports_do_not_enter_the_runtime_graph() {
     let root = fixture(&[
         (
             "suite.fl",
-            "import trusted { Shape } from \"./types\"\nlet identity(value: Shape) -> Shape = { value }\ntest \"type-only\" { assert true }",
+            "import trusted { Shape } from \"./types\"\nfn identity(value: Shape): Shape { value }\ntest \"type-only\" { assert true }",
         ),
         ("types.d.ts", "export interface Shape { value: number }"),
     ]);
@@ -422,7 +422,7 @@ fn type_only_imports_do_not_enter_the_runtime_graph() {
 #[test]
 fn suites_outside_the_invocation_directory_keep_package_relative_imports() {
     let root = fixture(&[
-        ("src/helper.fl", "export let value() -> number = { 42 }"),
+        ("src/helper.fl", "export fn value(): number { 42 }"),
         (
             "tests/suite.fl",
             "import { value } from \"../src/helper\"\ntest \"outside\" { assert value() == 42 }",
@@ -532,7 +532,7 @@ fn watch_reruns_dependency_users_but_not_unrelated_suites() {
         }
     }
     let root = fixture(&[
-        ("value.fl", "export let value = 1"),
+        ("value.fl", "export const value = 1"),
         (
             "a.fl",
             "import { value } from \"./value\"\ntest \"dependent\" { assert value == 1 }",
@@ -570,7 +570,7 @@ fn watch_reruns_dependency_users_but_not_unrelated_suites() {
     let initial = receive_until("watching ");
     assert!(initial.contains("PASS dependent"), "{initial}");
     assert!(initial.contains("PASS unrelated"), "{initial}");
-    fs::write(root.path().join("value.fl"), "export let value = 2").unwrap();
+    fs::write(root.path().join("value.fl"), "export const value = 2").unwrap();
     let rerun = receive_until("watch test failed");
     assert!(
         rerun.contains(&format!(
@@ -612,7 +612,7 @@ fn watch_recovers_when_an_external_typed_dependency_is_fixed() {
         ),
         (
             "project/suite.fl",
-            "import trusted { value } from \"shared\"\ntest \"external recovery\" { let result: number = value() assert result == 1 }",
+            "import trusted { value } from \"shared\"\ntest \"external recovery\" { const result: number = value() assert result == 1 }",
         ),
         (
             "shared/value.ts",
@@ -684,7 +684,7 @@ fn shared_suites_use_native_node_and_bun_and_external_tests_are_discovered_once(
         ),
         (
             "src/math.fl",
-            "let hidden() -> number = { 42 }\nexport let value = 42\ntest \"private\" { assert hidden() == 42 }",
+            "fn hidden(): number { 42 }\nexport const value = 42\ntest \"private\" { assert hidden() == 42 }",
         ),
         (
             "src/math.test.fl",
@@ -781,7 +781,7 @@ fn emit_only_is_inspectable_filtered_and_preserves_owned_output_on_failure() {
     assert!(entry.is_file());
     fs::write(
         root.path().join("src/shared.test.fl"),
-        "export let noCases = 42",
+        "export const noCases = 42",
     )
     .unwrap();
     let regenerated = command(root.path()).arg("--emit-only").output().unwrap();
@@ -871,7 +871,7 @@ fn production_excludes_test_modules_and_rejects_production_imports() {
     let root = fixture(&[
         (
             "src/math.fl",
-            "export let value = 42\ntest \"inline private\" { assert value == 42 }",
+            "export const value = 42\ntest \"inline private\" { assert value == 42 }",
         ),
         ("src/math.test.fl", "test \"external only\" { assert true }"),
         (
@@ -894,12 +894,12 @@ fn production_excludes_test_modules_and_rejects_production_imports() {
     assert!(!js.contains("__floe_register"));
     fs::write(
         root.path().join("src/math.fl"),
-        "import { testValue } from \"./math.test\"\nexport let value = testValue",
+        "import { testValue } from \"./math.test\"\nexport const value = testValue",
     )
     .unwrap();
     fs::write(
         root.path().join("src/math.test.fl"),
-        "export let testValue = 42\ntest \"external only\" { assert true }",
+        "export const testValue = 42\ntest \"external only\" { assert true }",
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_floe"))
@@ -948,7 +948,7 @@ fn portable_suite_executes_on_all_four_real_hosts() {
         ),
         (
             "portable.test.fl",
-            "let hidden() -> number = { 21 }\ntest \"portable shared\" { assert hidden() * 2 == 42 }",
+            "fn hidden(): number { 21 }\ntest \"portable shared\" { assert hidden() * 2 == 42 }",
         ),
         (
             "realm.js",
@@ -1052,7 +1052,7 @@ fn configured_node_executes_without_bun_on_path() {
 #[test]
 fn external_suites_do_not_gain_private_visibility() {
     let root = fixture(&[
-        ("src/math.fl", "let hidden = 42"),
+        ("src/math.fl", "const hidden = 42"),
         (
             "tests/math.test.fl",
             "import { hidden } from \"../src/math\"\ntest \"not public\" { assert hidden == 42 }",
@@ -1517,7 +1517,7 @@ fn filtered_watch_accepts_cached_matches_but_rejects_a_truly_empty_selection() {
     }
     let root = fixture(&[
         ("suite.fl", "test \"selected\" { assert true }"),
-        ("unrelated.fl", "export let value = 1"),
+        ("unrelated.fl", "export const value = 1"),
     ]);
     let mut child = Child(
         command(root.path())
@@ -1548,7 +1548,7 @@ fn filtered_watch_accepts_cached_matches_but_rejects_a_truly_empty_selection() {
         }
     };
     assert!(receive_until("watching ").contains("PASS selected"));
-    fs::write(root.path().join("unrelated.fl"), "export let value = 2").unwrap();
+    fs::write(root.path().join("unrelated.fl"), "export const value = 2").unwrap();
     let unchanged = receive_until("watch test complete");
     assert!(!unchanged.contains("watch test failed"), "{unchanged}");
     assert!(!unchanged.contains("PASS selected"), "{unchanged}");
@@ -1602,7 +1602,7 @@ fn serial_suites_observe_earlier_host_changes_to_typed_inputs() {
         ),
         (
             "b.fl",
-            "import trusted { value } from \"./value\"\nlet actual: number = value()\ntest \"later\" { assert actual == 1 }",
+            "import trusted { value } from \"./value\"\nconst actual: number = value()\ntest \"later\" { assert actual == 1 }",
         ),
         ("value.ts", "export function value(): number { return 1; }"),
         (
@@ -1639,15 +1639,15 @@ fn stack_fixture() -> tempfile::TempDir {
     fixture(&[
         (
             "nested/(helpers)/crash.fl",
-            "export let crash() -> number = {\n    unreachable\n}\n",
+            "export fn crash(): number {\n    unreachable\n}\n",
         ),
         (
             "nested/caller.fl",
-            "import { crash } from \"./(helpers)/crash\"\nexport let call() -> number = { crash() + 1 }\n",
+            "import { crash } from \"./(helpers)/crash\"\nexport fn call(): number { crash() + 1 }\n",
         ),
         (
             "nested/unicode name.fl",
-            "export let crashUnicode() -> number = { /* 𐐀 */ unreachable }\n",
+            "export fn crashUnicode(): number { /* 𐐀 */ unreachable }\n",
         ),
         (
             "suite.test.fl",
@@ -1664,7 +1664,7 @@ fn assert_mapped_failure(output: &Output) {
         .unwrap_or_else(|| panic!("missing failure: {}", text(output)));
     assert!(error.contains("nested/(helpers)/crash.fl:2:5"), "{error}");
     assert!(!error.contains("crash.js:"), "{error}");
-    let unicode = "export let crashUnicode() -> number = { /* 𐐀 */ ";
+    let unicode = "export fn crashUnicode(): number { /* 𐐀 */ ";
     let column = unicode.encode_utf16().count() + 1;
     let unicode_error = report["cases"][1]["error"]
         .as_str()

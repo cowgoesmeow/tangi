@@ -12,16 +12,16 @@ from .conftest import at, def_locations, diag_errors, hover_text, open_doc
 def _project(lsp, tmp_path, declaration, expression='identity<string>("a", "b")'):
     target = tmp_path / "foreign.ts"
     target.write_text(declaration)
-    source = 'import { identity as local } from "./foreign"\nlet value = ' + expression.replace("identity", "local") + '\n'
+    source = 'import { identity as local } from "./foreign"\nconst value = ' + expression.replace("identity", "local") + '\n'
     uri = (tmp_path / "main.fl").as_uri()
     open_doc(lsp, uri, source)
     return uri, source, target
 
 
 def test_production_import_cannot_reach_a_suite_through_typescript(lsp, tmp_path):
-    (tmp_path / "secret.test.fl").write_text("export let secret = 42\n")
+    (tmp_path / "secret.test.fl").write_text("export const secret = 42\n")
     (tmp_path / "bridge.ts").write_text("import './secret.test'; export const value = 42;\n")
-    source = 'import trusted { value } from "./bridge"\nexport let answer = value\n'
+    source = 'import trusted { value } from "./bridge"\nexport const answer = value\n'
     errors = open_doc(lsp, (tmp_path / "main.fl").as_uri(), source).errors
     assert any("test-only module" in error["message"] for error in errors), errors
 
@@ -83,7 +83,7 @@ def test_definition_follows_named_reexport(lsp, tmp_path):
 def test_declaration_file_multiline_identifier_range(lsp, tmp_path):
     target = tmp_path / 'foreign.d.ts'
     target.write_text('/** Generic declaration. */\nexport declare function\n  identity<T>(value: T): T;\n')
-    source = 'import { identity } from "./foreign"\nlet value = identity(1)\n'
+    source = 'import { identity } from "./foreign"\nconst value = identity(1)\n'
     uri = (tmp_path / 'main.fl').as_uri()
     open_doc(lsp, uri, source)
     locations = def_locations(lsp.goto_definition(uri, *at(source, 'identity', nth=1)))
@@ -121,7 +121,7 @@ def test_generic_default_export_through_named_reexport(lsp, tmp_path):
 def test_constant_hover_preserves_initializer_and_inferred_type(lsp, tmp_path, literal, inferred):
     target = tmp_path / "foreign.ts"
     target.write_text(f"/** Current count. */\nexport const count = {literal};\n")
-    source = 'import { count as total } from "./foreign"\nlet value = total\n'
+    source = 'import { count as total } from "./foreign"\nconst value = total\n'
     uri = (tmp_path / "main.fl").as_uri()
     open_doc(lsp, uri, source)
     for occurrence in (0, 1):
@@ -134,7 +134,7 @@ def test_constant_hover_preserves_initializer_and_inferred_type(lsp, tmp_path, l
 def test_annotated_constant_hover_preserves_type_and_value(lsp, tmp_path):
     target = tmp_path / "foreign.ts"
     target.write_text('export const label: string = "ready";\n')
-    source = 'import { label } from "./foreign"\nlet value = label\n'
+    source = 'import { label } from "./foreign"\nconst value = label\n'
     uri = (tmp_path / "main.fl").as_uri()
     open_doc(lsp, uri, source)
     text = hover_text(lsp.hover(uri, *at(source, "label", nth=1)))
@@ -177,7 +177,7 @@ def _foreign_editor_answer(lsp, uri, source, argument):
 
 def test_export_star_and_alias_preserve_foreign_editor_information(lsp, tmp_path):
     target = _barrel(tmp_path)
-    source = 'import trusted { increment as local } from "./barrel"\nlet result = local(41)\n'
+    source = 'import trusted { increment as local } from "./barrel"\nconst result = local(41)\n'
     uri = (tmp_path / "main.fl").as_uri()
     assert not open_doc(lsp, uri, source).errors
     locations, hover, signature = _foreign_editor_answer(lsp, uri, source, "41")
@@ -193,8 +193,8 @@ def test_export_star_and_alias_preserve_foreign_editor_information(lsp, tmp_path
 
 
 @pytest.mark.parametrize("body", [
-    "let run(local: number) -> number = { local(1) }\n",
-    "let run() -> number = {\n    let local = 2\n    local(1)\n}\n",
+    "fn run(local: number): number { local(1) }\n",
+    "fn run(): number {\n    const local = 2\n    local(1)\n}\n",
 ])
 def test_shadowed_foreign_alias_never_uses_foreign_definition_or_signature(
     lsp, tmp_path, body
@@ -218,12 +218,12 @@ def test_foreign_editor_recovers_after_broken_edit_and_matches_clean_diagnostics
     _barrel(tmp_path)
     path = tmp_path / "main.fl"
     uri = path.as_uri()
-    valid = 'import trusted { increment as local } from "./barrel"\nlet result = local(41)\n'
+    valid = 'import trusted { increment as local } from "./barrel"\nconst result = local(41)\n'
     path.write_text(valid)
     assert not open_doc(lsp, uri, valid).errors
     initial = _foreign_editor_answer(lsp, uri, valid, "41")
     invalid = valid.replace("41", '"wrong"')
-    for version, source in [(2, valid + "let unfinished =\n"), (3, invalid)]:
+    for version, source in [(2, valid + "const unfinished =\n"), (3, invalid)]:
         lsp.send("textDocument/didChange", {
             "textDocument": {"uri": uri, "version": version},
             "contentChanges": [{"text": source}],
@@ -242,7 +242,7 @@ def test_foreign_editor_recovers_after_broken_edit_and_matches_clean_diagnostics
     assert errors == clean_errors
     assert _foreign_editor_answer(lsp, clean_uri, invalid, '"wrong"') == initial
     [argument_error] = [error for error in errors if error["code"] == "TS2345"]
-    assert argument_error["range"]["start"] == {"line": 1, "character": 19}
+    assert argument_error["range"]["start"] == {"line": 1, "character": invalid.splitlines()[1].index('"wrong"')}
     assert "string" in argument_error["message"] and "number" in argument_error["message"]
 
     path.write_text(invalid)

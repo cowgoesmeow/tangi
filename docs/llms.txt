@@ -81,58 +81,81 @@ Preview is not a consumer-test substitute: run the same consumer tests before re
 ## Core Syntax
 
 ```floe
-// Named functions use let. The -> return type is optional, even on exports.
-// Match arms use ->. Every other type-position arrow uses ->.
-let add(a: number, b: number) -> number = {
+// Named functions use fn. The : return type is optional, even on exports.
+// Closures use =>; match arms and function types use ->.
+fn add(a: number, b: number): number {
     a + b
 }
 
 // Generic functions — type parameters after the function name
-let identity<T>(x: T) -> T = { x }
-let pair<A, B>(a: A, b: B) -> (A, B) = { (a, b) }
+fn identity<T>(x: T): T { x }
+fn pair<A, B>(a: A, b: B): (A, B) { (a, b) }
 
 // Exported function
-export let greet(name: string) -> string = {
+export fn greet(name: string): string {
     `Hello, ${name}!`
 }
 
 // Each ${...} takes exactly one Floe expression. Use \${name} for literal ${name}.
 // Tagged template literals — pass through to TS unchanged so npm libraries
 // like Drizzle, styled-components, and graphql-tag work out of the box
-let query = sql`select * from users where id = ${id}`
-let Button = styled.button`color: ${primary}; padding: 8px`
+const query = sql`select * from users where id = ${id}`
+const Button = styled.button`color: ${primary}; padding: 8px`
 
-// Anonymous functions use (params) -> body (arrow closures)
-items |> map((x) -> x + 1)
+// Anonymous functions use (params) => body (arrow closures)
+items |> map((x) => x + 1)
 
 // Zero-arg closure — natural inside JSX attributes
-<button onClick={() -> doSomething()}>Click</button>
+<button onClick={() => doSomething()}>Click</button>
 
 // Dot shorthand for field access in callbacks
-users |> filter(.active)        // same as (u) -> u.active
-users |> map(.name)             // same as (u) -> u.name
-users |> filter(.id != id)      // same as (u) -> u.id != id
+users |> filter(.active)        // same as (u) => u.active
+users |> map(.name)             // same as (u) => u.name
+users |> filter(.id != id)      // same as (u) => u.id != id
 
 // No semicolons
-let x = 5
-let y = x + 1
+const x = 5
+const y = x + 1
 ```
 
 ## Variables
 
 ```floe
-// Only let — no const, no var
-let name = "Ryan"
-let count = 42
+// const is immutable; let is reserved for mutable locals inside function bodies
+const name = "Ryan"
+const count = 42
 
 // Number literal separators (underscores for readability)
-let million = 1_000_000
-let pi = 3.141_592
-let hex = 0xFF_FF
+const million = 1_000_000
+const pi = 3.141_592
+const hex = 0xFF_FF
 
 // Type annotations
-let names: Array<string> = ["a", "b", "c"]
+const names: Array<string> = ["a", "b", "c"]
 ```
+
+Mutable bindings are function-local only; assignment is a statement, not an expression.
+Parameters, `const` bindings, fields and array elements cannot be reassigned.
+Functions remain ordinary first-class values:
+
+```floe
+typealias Transform = (number) -> number
+fn increment(value: number): number { value + 1 }
+fn selectedResult(): number {
+    const original: Transform = increment
+    let transform: Transform = original
+    transform = (value) => value * 2
+
+    transform(21) // 42
+}
+```
+
+Older Floe migration: `let f(x: T) -> U = { ... }` becomes
+`fn f(x: T): U { ... }`; immutable value bindings become `const`; closures change
+from `(x) -> expr` to `(x) => expr`. Apply this to async/exported/generic functions
+and for/trait/impl methods. Result annotations remain optional. Match-arm and
+function-type `->` arrows stay unchanged. See the migration guide:
+`docs/site/src/content/docs/docs/guide/from-typescript.md#migrating-older-floe-syntax`.
 
 ## Types
 
@@ -154,7 +177,7 @@ The RHS picks what is legal under each keyword:
 
 `opaque type Name = RHS` is a special form: nominal on the outside, wrapping an arbitrary structural shape inside — so `opaque type HashedPw = string` is valid even though bare `type HashedPw = string` is not.
 
-An inline record in a function signature (e.g. `let f(x: { a: T })`) is **E202** — name the type.
+An inline record in a function signature (e.g. `fn f(x: { a: T })`) is **E202** — name the type.
 
 ```floe
 // Record type
@@ -262,7 +285,7 @@ typealias DivProps = ComponentProps<"div">
 
 // Spread with generic types and typeof (npm interop)
 import { tv, VariantProps } from "tailwind-variants"
-let variants = tv({ base: "rounded", variants: { size: { sm: "p-2" } } })
+const variants = tv({ base: "rounded", variants: { size: { sm: "p-2" } } })
 type Props = {
     ...VariantProps<typeof variants>,
     className: string,
@@ -274,7 +297,7 @@ type Props = {
 // Partial, Required, Readonly, Pick, Omit, NonNullable,
 // Record, Extract, Exclude, InstanceType,
 // Uppercase, Lowercase, Capitalize, Uncapitalize
-let createDb(id: string) -> string = { id }
+fn createDb(id: string): string { id }
 typealias Database = ReturnType<typeof createDb>
 typealias DbArgs = Parameters<typeof createDb>
 
@@ -282,8 +305,8 @@ typealias PartialUser = Partial<User>
 typealias ReadOnlyUser = Readonly<User>
 
 // Tuples
-let point: (number, number) = (10, 20)
-let (x, y) = point
+const point: (number, number) = (10, 20)
+const (x, y) = point
 ```
 
 ## Type Constructors and Record Spread
@@ -293,32 +316,32 @@ let (x, y) = point
 // Paren form is reserved for the value namespace (functions, variant
 // constructors, opaque-module helpers) so a TS-imported `function User`
 // and `interface User` never collide.
-let user = User { id: "1", name: "Ryan", email: "r@test.com" }
+const user = User { id: "1", name: "Ryan", email: "r@test.com" }
 
 // Field punning: `{ name }` and `{ name: }` both desugar to `{ name: name }`
-let user = User { id, name, email }
+const user = User { id, name, email }
 
 // Record spread with `..` — explicit fields first, spread last
-let updated = User { name: "New Name", ..user }
+const updated = User { name: "New Name", ..user }
 
 // Empty record
-let nothing = Empty {}
+const nothing = Empty {}
 
 // Union variant construction (paren form — variants live in the value namespace)
-let err = ApiError.Network(NetworkError.Timeout(ms: 3000))
+const err = ApiError.Network(NetworkError.Timeout(ms: 3000))
 
 // Qualified variants required when ambiguous:
 // type Color = | Red | Green and type Light = | Red | Yellow
-// let c = Red          // Error: ambiguous
-let c = Color.Red     // OK — qualified
+// const c = Red          // Error: ambiguous
+const c = Color.Red     // OK — qualified
 // Bare variants work when unambiguous or in match arms
 
 // Non-unit variants as functions (constructor-as-function):
 // A non-unit variant name used without args becomes an arrow function
-let toValidation = Validation  // (errors) -> ({ __tag: "Validation", errors })
-let toApi = SaveError.Api      // (message) -> ({ __tag: "Api", message })
+const toValidation = Validation  // (errors) => ({ __tag: "Validation", errors })
+const toApi = SaveError.Api      // (message) => ({ __tag: "Api", message })
 // Useful with mapErr:
-result |> Result.mapErr(Validation)  // instead of Result.mapErr((e) -> Validation(e))
+result |> Result.mapErr(Validation)  // instead of Result.mapErr((e) => Validation(e))
 ```
 
 ## Pipe Operator
@@ -328,7 +351,7 @@ result |> Result.mapErr(Validation)  // instead of Result.mapErr((e) -> Validati
 users |> filter(.active) |> map(.name) |> sortWith(compareName)
 // filter(users, .active) -> map(result, .name) -> sortWith(result, compareName)
 
-let result = value
+const result = value
     |> multiply(2)       // multiply(value, 2)
     |> add(1)            // add(result, 1)
     |> toString          // toString(result)
@@ -346,8 +369,8 @@ user |> _.profile.name                 // user.profile.name
 
 // _ outside pipes creates partial application. Multiple _ placeholders
 // become parameters in left-to-right order.
-let addTen = add(10, _)       // (x) -> add(10, x)
-let sandwich = wrap(_, "-", _) // (a, c) -> wrap(a, "-", c)
+const addTen = add(10, _)       // (x) => add(10, x)
+const sandwich = wrap(_, "-", _) // (a, c) => wrap(a, "-", c)
 
 // tap for side effects mid-pipeline
 users
@@ -356,7 +379,7 @@ users
     |> map(.name)
 
 // Pipe into match — pipe a value directly into pattern matching
-let label = price |> match {
+const label = price |> match {
     _ when _ < 10 -> "cheap",
     _ when _ < 100 -> "moderate",
     _ -> "expensive",
@@ -364,7 +387,7 @@ let label = price |> match {
 // Equivalent to: match price { ... }
 
 // Chain into match
-let message = response.status
+const message = response.status
     |> match {
         200..299 -> "success",
         404 -> "not found",
@@ -373,15 +396,15 @@ let message = response.status
 
 // Pipe-unwrap operator |>? — pipe then unwrap the result
 // Equivalent to (x |> f)? — unwraps Result/Option or returns early
-let row = chain() |>? await                    // pipe to await, then unwrap
-let first = list |>? Array.first               // pipe lookup, unwrap Option
-let data = input |>? JSON.parse                // pipe parse, unwrap Result
+const row = chain() |>? await                    // pipe to await, then unwrap
+const first = list |>? Array.first               // pipe lookup, unwrap Option
+const data = input |>? JSON.parse                // pipe parse, unwrap Result
 ```
 
 ## If / Else Expressions
 
 ```floe
-let label = if age < 13 {
+const label = if age < 13 {
     "child"
 } else if age < 18 {
     "teen"
@@ -483,7 +506,7 @@ match items {
 
 ```floe
 // Result<T, E> replaces exceptions
-let divide(a: number, b: number) -> Result<number, string> = {
+fn divide(a: number, b: number): Result<number, string> {
     match b {
         0 -> Err("division by zero"),
         _ -> Ok(a / b),
@@ -497,9 +520,9 @@ match divide(10, 3) {
 }
 
 // ? operator for early return
-let loadProfile(id: string) -> Result<Profile, Error> = {
-    let user = fetchUser(id)?        // returns Err early if it fails
-    let posts = fetchPosts(user.id)?
+fn loadProfile(id: string): Result<Profile, Error> {
+    const user = fetchUser(id)?        // returns Err early if it fails
+    const posts = fetchPosts(user.id)?
     Ok(Profile(user, posts))
 }
 
@@ -519,34 +542,34 @@ match user.nickname {
 
 // Option helpers
 user.nickname |> Option.unwrapOr(user.name)
-user.nickname |> Option.unwrapOrElse(() -> computeName())  // None only
-user.nickname |> Option.toResultElse(() -> "missing nickname")  // compute Err only for None
-count |> Result.unwrapOrElse((e) -> recover(e))             // Err only
-user.nickname |> Option.map((n) -> toUpperCase(n))
-user.nickname |> Option.filter((n) -> String.length(n) > 3)
-user.nickname |> Option.inspect((n) -> Console.log(n))
+user.nickname |> Option.unwrapOrElse(() => computeName())  // None only
+user.nickname |> Option.toResultElse(() => "missing nickname")  // compute Err only for None
+count |> Result.unwrapOrElse((e) => recover(e))             // Err only
+user.nickname |> Option.map((n) => toUpperCase(n))
+user.nickname |> Option.filter((n) => String.length(n) > 3)
+user.nickname |> Option.inspect((n) => Console.log(n))
 Option.zip(firstName, lastName)        // Option<(string, string)>
 Option.all([Some(1), Some(2), None])   // None
 Option.any([None, Some(1), None])      // Some(1)
-maybeUser |> Option.orElse(() -> fetchDefaultUser())  // lazy fallback
+maybeUser |> Option.orElse(() => fetchDefaultUser())  // lazy fallback
 // Annotate collections with Map<K, V> and Set<T>.
-scores |> Map.mapValues((value, key) -> value + 1) // Map.filter also receives value, key
-ids |> Set.filter((n) -> n > 0) |> Set.map((n) -> n + 1)
-text |> String.toArray |> Array.from((ch, index) -> ch) // code points; Array.from requires arrays
+scores |> Map.mapValues((value, key) => value + 1) // Map.filter also receives value, key
+ids |> Set.filter((n) => n > 0) |> Set.map((n) => n + 1)
+text |> String.toArray |> Array.from((ch, index) => ch) // code points; Array.from requires arrays
 text |> String.replaceAll("-", "") |> String.isEmpty
 // Array.zip stops at the shorter input. Array.chunk returns [] for invalid sizes.
 
 // Option.toErr — for { data, error } patterns (Supabase, TanStack Query, etc.)
-let { data, error } = supabase.rpc("get_entries", { query }) |> Promise.await
+const { data, error } = supabase.rpc("get_entries", { query }) |> Promise.await
 error |> Option.toErr?              // bail if error exists
-let rows = data |> Option.unwrapOr([])
+const rows = data |> Option.unwrapOr([])
 
 // collect block — accumulate all errors instead of short-circuiting
-let validateForm(input: FormInput) -> Result<ValidForm, Array<ValidationError>> = {
+fn validateForm(input: FormInput): Result<ValidForm, Array<ValidationError>> {
     collect {
-        let name = input.name |> validateName?
-        let email = input.email |> validateEmail?
-        let age = input.age |> validateAge?
+        const name = input.name |> validateName?
+        const email = input.email |> validateEmail?
+        const age = input.age |> validateAge?
 
         ValidForm(name, email, age)
     }
@@ -554,41 +577,41 @@ let validateForm(input: FormInput) -> Result<ValidForm, Array<ValidationError>> 
 // Inside collect, ? records errors and continues. Returns Err(Array<E>) if any failed.
 
 // Result helpers
-result |> Result.filter((n) -> n > 0, "must be positive")
-result |> Result.inspect((v) -> Console.log(v))
-result |> Result.inspectErr((e) -> Console.error(e))
+result |> Result.filter((n) => n > 0, "must be positive")
+result |> Result.inspect((v) => Console.log(v))
+result |> Result.inspectErr((e) => Console.error(e))
 Result.zip(fetchUser(id), fetchProfile(id))   // Result<(User, Profile), Error>
 Result.all([Ok(1), Ok(2), Err("fail")])        // Err("fail")
 Result.any([Err("a"), Ok(1), Err("b")])        // Ok(1)
 users |> Array.mapResult(validateUser)          // Result<Array<ValidUser>, Error>
-result |> Result.orElse((e) -> tryFallback(e))   // lazy fallback chain
+result |> Result.orElse((e) => tryFallback(e))   // lazy fallback chain
 
 // Array helpers
 nums |> Array.sort                                // Array<number> only — sorts numerically
 products |> Array.sortBy(.price)                  // sort by a numeric key
-products |> Array.sortWith((a, b) -> compare(a, b))  // sort with a comparator: negative, zero, positive
-items |> Array.filterMap((x) -> if_valid(x))     // map + filter in one pass (callback returns Option)
+products |> Array.sortWith((a, b) => compare(a, b))  // sort with a comparator: negative, zero, positive
+items |> Array.filterMap((x) => if_valid(x))     // map + filter in one pass (callback returns Option)
 items |> Array.partition(.active)                 // (active, inactive) — split by predicate
 nested |> Array.flatten                           // Array<Array<T>> -> Array<T>
 users |> Array.uniqueBy(.email)                   // deduplicate by key function (keeps first)
-let idx = ["a", "b", "c"] |> Array.indexOf("b")  // Some(1) — Option<number>, None if not found
+const idx = ["a", "b", "c"] |> Array.indexOf("b")  // Some(1) — Option<number>, None if not found
 items |> Array.findLast(.done)                    // find from end
-let firstParsed = ["bad", "0", "2"] |> Array.findMap((s) -> Number.parse(s) |> Result.toOption)
+const firstParsed = ["bad", "0", "2"] |> Array.findMap((s) => Number.parse(s) |> Result.toOption)
 // Array.findMap(items, f): (Array<T>, (T) -> Option<U>) -> Option<U>
 // First Some (including 0, false, ""); left-to-right, short-circuits; None if empty/all None.
 items |> Array.takeWhile(.active)                 // take while predicate holds
 items |> Array.dropWhile(.done)                   // drop while predicate holds
-let joined = ["a", "b", "c"] |> Array.intersperse(", ")  // ["a", ", ", "b", ", ", "c"]
+const joined = ["a", "b", "c"] |> Array.intersperse(", ")  // ["a", ", ", "b", ", ", "c"]
 
 // Promise helpers
 // Promise.await (or bare `await`): Promise<T> -> T (compiles to await, infers async on enclosing function)
 // Functions using await must return Promise<T> (like ? requires Result<T, E>)
-// `async let f() -> T = { ... }` is sugar for `let f() -> Promise<T> = { ... }` — write the inner type
-//   async let fetchUser(id: number) -> Result<User, Error> = { Http.get(url) |> await? |> parse<User> }
+// `async fn f(): T { ... }` is sugar for `fn f(): Promise<T> { ... }` — write the inner type
+//   async fn fetchUser(id: number): Result<User, Error> { Http.get(url) |> await? |> parse<User> }
 // Emits TS `async function ...: Promise<T>`. Callers still use `|> await` to unwrap.
-let users = Promise.all([fetchUser(1), fetchUser(2)]) |> await
-let fastest = Promise.race([fetchFromCDN(url), fetchFromOrigin(url)]) |> await
-let results = Promise.allSettled([fetchA(), fetchB()]) |> await  // Array<Result<T, Error>>
+const users = Promise.all([fetchUser(1), fetchUser(2)]) |> await
+const fastest = Promise.race([fetchFromCDN(url), fetchFromOrigin(url)]) |> await
+const results = Promise.allSettled([fetchA(), fetchB()]) |> await  // Array<Result<T, Error>>
 Promise.delay(1000) |> await   // wait 1 second
 
 // ── Globals (browser/runtime) ──
@@ -600,15 +623,15 @@ Promise.delay(1000) |> await   // wait 1 second
 
 // npm imports are untrusted by default: wrapped in try/catch, return Result<T, Error>
 import { npmSyncFn } from "sync-lib"
-let result = npmSyncFn()            // Result<T, Error> — sync, no await needed
+const result = npmSyncFn()            // Result<T, Error> — sync, no await needed
 import { npmAsyncFn } from "async-lib"
-let result = npmAsyncFn() |> await  // Promise<Result<T, Error>> |> await → Result<T, Error>
+const result = npmAsyncFn() |> await  // Promise<Result<T, Error>> |> await → Result<T, Error>
 
 // parse<T> — compiler built-in for runtime type validation
 // No runtime library needed — the compiler inlines the checks
-let user = json |> parse<User>?
-let items = data |> parse<Array<Product>>?
-let point = raw |> parse<{ x: number, y: number }>?
+const user = json |> parse<User>?
+const items = data |> parse<Array<Product>>?
+const point = raw |> parse<{ x: number, y: number }>?
 // parse<T> returns Result<T, Error> — validates unknown data matches the type
 // parse<T> resolves a `typealias` and an `opaque type` before it checks, so
 // `typealias Id = string` validates as a string, not as an object
@@ -616,73 +639,73 @@ let point = raw |> parse<{ x: number, y: number }>?
 // An absent Option field is None. OneOf checks exact membership. No coercion.
 // E001: recursive aliases. E058: no finite validator (recursive schemas,
 // function signatures, promises, tagged sums or unresolved type parameters):
-//   let pGen<T>(raw: unknown) -> Result<T, Error> = { parse<T>(raw) }  // E058
+//   fn pGen<T>(raw: unknown): Result<T, Error> { parse<T>(raw) }  // E058
 
 // mock<T> — compiler built-in for test data generation
 // No faker.js needed — the compiler generates object literals from the type
-let testUser = mock<User>              // { id: "mock-id-1", name: "mock-name-2", age: 3 }
-let admin = mock<User>(role: Admin)    // override specific fields
-let point = mock<{ x: number, y: number }>  // { x: 1, y: 2 }
+const testUser = mock<User>              // { id: "mock-id-1", name: "mock-name-2", age: 3 }
+const admin = mock<User>(role: Admin)    // override specific fields
+const point = mock<{ x: number, y: number }>  // { x: 1, y: 2 }
 // mock<T> returns T — always in sync with the type definition
 
 // Map<K, V> — immutable key-value maps
-let config = Map.fromArray([("host", "localhost"), ("port", "8080")])
-let updated = config |> Map.set("port", "3000")
-let port = Map.get(config, "port")     // Option<string>
-let keys = config |> Map.keys          // Array<string>
-let merged = Map.merge(defaults, config)
+const config = Map.fromArray([("host", "localhost"), ("port", "8080")])
+const updated = config |> Map.set("port", "3000")
+const port = Map.get(config, "port")     // Option<string>
+const keys = config |> Map.keys          // Array<string>
+const merged = Map.merge(defaults, config)
 
 // Record<K, V> — plain-object maps (from TS Record<string, T> interop)
 // Use Record.* instead of Map.* for imported TS lookup tables and dictionaries
-let icon = Record.get(ICONS, key)       // Option<string>  → compiles to ICONS[key]
-let keys = ICONS |> Record.keys         // Array<string>   → Object.keys(ICONS)
-let vals = ICONS |> Record.values       // Array<string>   → Object.values(ICONS)
-let has = Record.has(ICONS, key)        // boolean         → (key in ICONS)
-let n = ICONS |> Record.size            // number          → Object.keys(ICONS).length
+const icon = Record.get(ICONS, key)       // Option<string>  → compiles to ICONS[key]
+const keys = ICONS |> Record.keys         // Array<string>   → Object.keys(ICONS)
+const vals = ICONS |> Record.values       // Array<string>   → Object.values(ICONS)
+const has = Record.has(ICONS, key)        // boolean         → (key in ICONS)
+const n = ICONS |> Record.size            // number          → Object.keys(ICONS).length
 
 // Http — pipe-friendly fetch with Result (already returns Result natively)
-let data = Http.get("https://api.example.com/users") |> Promise.await? |> Http.json |> Promise.await?
-let result = Http.post(url, { name: "Alice" }) |> Promise.await?
-let body = Http.get(url) |> Promise.await? |> Http.text |> Promise.await?
+const data = Http.get("https://api.example.com/users") |> Promise.await? |> Http.json |> Promise.await?
+const result = Http.post(url, { name: "Alice" }) |> Promise.await?
+const body = Http.get(url) |> Promise.await? |> Http.text |> Promise.await?
 
 // Set<T> — immutable unique collections
-let tags = Set.fromArray(["urgent", "bug", "frontend"])
-let updated = tags |> Set.add("backend")
-let isUrgent = tags |> Set.has("urgent")    // boolean
-let teamAll = Set.union(teamA, teamB)
-let overlap = Set.intersect(teamA, teamB)
-let diff = Set.diff(teamA, teamB)
+const tags = Set.fromArray(["urgent", "bug", "frontend"])
+const updated = tags |> Set.add("backend")
+const isUrgent = tags |> Set.has("urgent")    // boolean
+const teamAll = Set.union(teamA, teamB)
+const overlap = Set.intersect(teamA, teamB)
+const diff = Set.diff(teamA, teamB)
 
 // Date — construction and accessors (no `new` keyword in Floe)
-let now = Date.now()                        // new Date()
-let d = Date.from("2024-01-15")             // new Date("2024-01-15")
-let d2 = Date.fromMillis(1705276800000)     // new Date(1705276800000)
-let year = d |> Date.year                   // d.getFullYear()
-let month = d |> Date.month                 // d.getMonth() + 1 (1-indexed!)
-let day = d |> Date.day                     // d.getDate()
-let ms = d |> Date.millis                   // d.getTime()
-let iso = d |> Date.toIso                   // d.toISOString()
+const now = Date.now()                        // new Date()
+const d = Date.from("2024-01-15")             // new Date("2024-01-15")
+const d2 = Date.fromMillis(1705276800000)     // new Date(1705276800000)
+const year = d |> Date.year                   // d.getFullYear()
+const month = d |> Date.month                 // d.getMonth() + 1 (1-indexed!)
+const day = d |> Date.day                     // d.getDate()
+const ms = d |> Date.millis                   // d.getTime()
+const iso = d |> Date.toIso                   // d.toISOString()
 
 // URL — parse + field access (Result on parse so bad input is `Err`)
 match URL.parse("https://example.com/p?q=1") {
     Ok(u) -> {
-        let host = u |> URL.host                // "example.com"
-        let path = u |> URL.pathname            // "/p"
-        let q = u |> URL.searchParams |> URLSearchParams.get("q")  // Some("1")
+        const host = u |> URL.host                // "example.com"
+        const path = u |> URL.pathname            // "/p"
+        const q = u |> URL.searchParams |> URLSearchParams.get("q")  // Some("1")
     },
     Err(e) -> Console.error(e.message),
 }
 
 // URLSearchParams — read-only query string access
-let p = URLSearchParams.parse("a=1&b=2")
-let a = p |> URLSearchParams.get("a")           // Some("1")
-let pairs = URLSearchParams.fromArray([("q", "floe")])
+const p = URLSearchParams.parse("a=1&b=2")
+const a = p |> URLSearchParams.get("a")           // Some("1")
+const pairs = URLSearchParams.fromArray([("q", "floe")])
 
 // RegExp — compile + match (compile is `Result` so bad patterns are `Err`)
 match RegExp.compile("^[a-z]+", "i") {
     Ok(r) -> {
-        let isWord = r |> RegExp.test("Hello")        // true
-        let captures = r |> RegExp.exec("Hello")      // Some(["Hello"])
+        const isWord = r |> RegExp.test("Hello")        // true
+        const captures = r |> RegExp.exec("Hello")      // Some(["Hello"])
     },
     Err(e) -> Console.error(e.message),
 }
@@ -696,8 +719,8 @@ import { Todo, Filter } from "./types"
 
 // Relative TypeScript imports are also trusted by default: direct values, no catch.
 import { getPerson } from "./person"
-let person = getPerson()       // Person, NOT Result<Person, Error>
-let name = person.name         // declared field types are preserved
+const person = getPerson()       // Person, NOT Result<Person, Error>
+const name = person.name         // declared field types are preserved
 // Do not match Ok/Err or use ? on a plain Person.
 // Validate local data explicitly; parse returns Result and supports match or ?.
 // parse<Person>(getPerson()) validates the value but does NOT catch getPerson throws.
@@ -705,16 +728,16 @@ let name = person.name         // declared field types are preserved
 
 // npm imports — untrusted by default, auto-wrapped in Result<T, Error>
 import { fetchUser } from "some-lib"
-let user = fetchUser("id")     // Result<User, Error> — auto-wrapped
+const user = fetchUser("id")     // Result<User, Error> — auto-wrapped
 
 // trusted imports — safe to call directly, no wrapping
 import trusted { useState, useEffect } from "react"
 import { clsx } from "clsx"      // untrusted by default
-let (count, setCount) = useState(0)  // useState returns a tuple — use `()` not `[]`
+const (count, setCount) = useState(0)  // useState returns a tuple — use `()` not `[]`
 
 // Export names may be reserved words; aliases must be legal Floe bindings.
 import trusted { type } from "arktype"
-let User = type({ name: "string" })
+const User = type({ name: "string" })
 import trusted { type as arkType } from "arktype"
 import trusted { default as factory } from "some-lib"
 // `type` is a contextual binding, not a type-only import modifier.
@@ -723,10 +746,10 @@ import trusted { default as factory } from "some-lib"
 // Per-function trusted
 import { trusted capitalize, fetchData } from "some-lib"
 capitalize("hello")              // direct call, no wrapping (trusted)
-let data = fetchData()         // Result<T, Error> — auto-wrapped (untrusted)
+const data = fetchData()         // Result<T, Error> — auto-wrapped (untrusted)
 
 // Use ? to unwrap untrusted results
-let parsed = fetchData()?      // unwraps or returns Err early
+const parsed = fetchData()?      // unwraps or returns Err early
 
 // Importing types + their for-blocks
 import { User } from "./types"                  // User + any for User { ... } in types.fl
@@ -748,21 +771,21 @@ Rule of thumb:
 - `import { Name }` — type / trait / function / value (traits auto-activate impls)
 - `import { for Type }` — bring in `for Type { ... }` inherent extensions from the named source module
 
-With `bun add zod`, use `import trusted { z } from "zod"` and `let schema = z.object({ label: z.string().min(2) })`. The checker and LSP infer `schema.parse({ label: "Ada" }).label` as `string`. Trusted `parse` throws on invalid input. For nonthrowing validation use `schema.safeParse(input).success`.
+With `bun add zod`, use `import trusted { z } from "zod"` and `const schema = z.object({ label: z.string().min(2) })`. The checker and LSP infer `schema.parse({ label: "Ada" }).label` as `string`. Trusted `parse` throws on invalid input. For nonthrowing validation use `schema.safeParse(input).success`.
 
 ## Exports
 
 ```floe
 // Named exports — prefix any top-level declaration with `export`.
-export let greet(name: string) -> string = { "hi ${name}" }
+export fn greet(name: string): string { "hi ${name}" }
 export type User = { id: string, name: string }
-export let PI = 3.14
+export const PI = 3.14
 
 // Default export — promote a named binding to the module's `default` slot.
 // Required for Cloudflare Workers entry points, Vite/Astro/Tailwind configs,
 // Next.js / Astro / Remix page files, and anything that loads
 // `export default ...` by shape.
-let app = router() |> get("/", handleRoot)
+const app = router() |> get("/", handleRoot)
 export default app
 // → compiles to: export { app as default };
 
@@ -781,7 +804,7 @@ export { Todo as TodoItem } from "./types"
 
 Rules:
 - Exactly one `export default <name>` per module.
-- The referenced name must be declared in the same module (via `let`, `type`, or `import`).
+- The referenced name must be declared in the same module (via `const`, `fn`, `type`, or `import`).
 - Re-exporting a non-exported local is fine — the default export itself counts as an export.
 
 ## Callback Flattening (use)
@@ -791,12 +814,12 @@ Rules:
 use file <- File.open(path)
 use contents <- File.readAll(file)
 contents |> String.toUpper
-// Compiles to: File.open(path, (file) -> { File.readAll(file, (contents) -> { ... }) })
+// Compiles to: File.open(path, (file) => { File.readAll(file, (contents) => { ... }) })
 
 // Zero-binding form (callback takes no args)
 use <- Timer.delay(1000)
 Console.log("done")
-// Compiles to: Timer.delay(1000, () -> { console.log("done"); })
+// Compiles to: Timer.delay(1000, () => { console.log("done"); })
 ```
 
 `use` works with ANY function whose last parameter is a callback. Complementary to `?` (which only works on Result/Option).
@@ -804,8 +827,8 @@ Console.log("done")
 `use` is a **contextual keyword**. Bind shapes:
 - `use <- expr`                    — zero-binding callback
 - `use x <- expr`                  — single ident
-- `use (a, b) <- expr`             — multi-parameter callback → `(a, b) -> { ... }`
-- `use { a, b } <- expr`           — object-destructured single param → `({ a, b }) -> { ... }`
+- `use (a, b) <- expr`             — multi-parameter callback → `(a, b) => { ... }`
+- `use { a, b } <- expr`           — object-destructured single param → `({ a, b }) => { ... }`
 - `use { a: x, b: y } <- expr`     — object destructure with renames
 
 `use(promise)`, `import { use } from "react"`, and `foo.use` are plain identifier uses — so React 19's `use()` hook works unchanged.
@@ -823,7 +846,7 @@ use user <- Option.guard(maybeUser, <LoginPage />)
 <ProfilePage user={user} />
 
 // Result.guard — bail if Err, continue with Ok value
-use data <- Result.guard(fetchResult, (e) -> <ErrorPage error={e} />)
+use data <- Result.guard(fetchResult, (e) => <ErrorPage error={e} />)
 <Dashboard data={data} />
 ```
 
@@ -834,7 +857,7 @@ use data <- Result.guard(fetchResult, (e) -> <ErrorPage error={e} />)
 ```floe
 // Block form — group multiple functions under a type
 for Array<Todo> {
-    export let filterBy(self, f: Filter) -> Array<Todo> = {
+    export fn filterBy(self, f: Filter): Array<Todo> {
         match f {
             All -> self,
             Active -> self |> filter(.done == false),
@@ -842,15 +865,15 @@ for Array<Todo> {
         }
     }
 
-    export let remaining(self) -> number = {
+    export fn remaining(self): number {
         self |> filter(.done == false) |> length
     }
 }
 
 for string {
-    export let validate(self) -> Validation = {
-        let trimmed = self |> trim
-        let len = trimmed |> String.length
+    export fn validate(self): Validation {
+        const trimmed = self |> trim
+        const len = trimmed |> String.length
         match len {
             0 -> Empty,
             1 -> TooShort,
@@ -866,8 +889,8 @@ todos |> filterBy(Filter.Active)
 
 // Block-level export — exports every method in the block
 export for User {
-    let display(self) -> string = { self.name }
-    let shout(self) -> string = { self.name |> String.toUpperCase }
+    fn display(self): string { self.name }
+    fn shout(self): string { self.name |> String.toUpperCase }
 }
 ```
 
@@ -876,20 +899,20 @@ export for User {
 ```floe
 // Define a trait
 trait Display {
-    let display(self) -> string
+    fn display(self): string
 }
 
 // Traits can have default implementations
 trait Eq {
-    let eq(self, other: Self) -> boolean
-    let neq(self, other: Self) -> boolean = {
+    fn eq(self, other: Self): boolean
+    fn neq(self, other: Self): boolean {
         !(self |> eq(other))
     }
 }
 
 // Implement a trait — Rust-style `impl Trait for Type`
 impl Display for User {
-    let display(self) -> string = {
+    fn display(self): string {
         `${self.name} (${self.age})`
     }
 }
@@ -897,7 +920,7 @@ impl Display for User {
 // `export impl` exports every method in the block at once — the natural
 // shape for trait impls where all methods are part of the contract
 export impl Display for User {
-    let display(self) -> string = {
+    fn display(self): string {
         `${self.name} (${self.age})`
     }
 }
@@ -927,11 +950,11 @@ type Todo = {
     done: boolean,
 }
 
-export let App() -> JSX.Element = {
-    let (todos, setTodos) = useState<Array<Todo>>([])
-    let (input, setInput) = useState("")
+export fn App(): JSX.Element {
+    const (todos, setTodos) = useState<Array<Todo>>([])
+    const (input, setInput) = useState("")
 
-    let handleAdd() = {
+    fn handleAdd() {
         setTodos(todos |> append(Todo(id: "1", text: input, done: false)))
         setInput("")
     }
@@ -940,15 +963,15 @@ export let App() -> JSX.Element = {
         <h1>Todos</h1>
         <input
             value={input}
-            onChange={(e) -> setInput(e.target.value)}
-            onKeyDown={(e) -> match e.key {
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => match e.key {
                 "Enter" -> handleAdd(),
                 _ -> (),
             }}
         />
         <button onClick={handleAdd}>Add</button>
         <ul>
-            {todos |> map((item) ->
+            {todos |> map((item) =>
                 <li key={item.id}>
                     <span className={match item.done {
                         true -> "line-through",
@@ -956,7 +979,7 @@ export let App() -> JSX.Element = {
                     }}>
                         {item.text}
                     </span>
-                    <button onClick={() -> setTodos(todos |> map((t) ->
+                    <button onClick={() => setTodos(todos |> map((t) =>
                         match t.id == item.id {
                             true -> Todo(done: !t.done, ..t),
                             false -> t,
@@ -972,11 +995,11 @@ export let App() -> JSX.Element = {
 
 // Optional rendering — Option.map renders if present, nothing if absent
 // (None compiles to undefined, which React ignores)
-{user.nickname |> Option.map((nick) -> <span className="badge">{nick}</span>)}
+{user.nickname |> Option.map((nick) => <span className="badge">{nick}</span>)}
 // Replaces the TS pattern {x && <Comp />} without truthiness pitfalls
 
 // JSX spread attributes — forward all props
-export let Card(props: CardProps) -> JSX.Element = {
+export fn Card(props: CardProps): JSX.Element {
     <div {...props} className="card" />
 }
 
@@ -993,7 +1016,7 @@ compiler puts `import type { JSX } from "react";` at the top of every emitted
 file that names the type. The import is type-only and erases at build time.
 
 ```floe
-export let Badge() -> JSX.Element = { <span>New</span> }
+export fn Badge(): JSX.Element { <span>New</span> }
 ```
 
 ```typescript
@@ -1007,7 +1030,7 @@ export function Badge(): JSX.Element {
 ## Tests
 
 ```floe
-let add(a: number, b: number) -> number = { a + b }
+fn add(a: number, b: number): number { a + b }
 
 test "addition" {
     assert add(1, 2) == 3
@@ -1019,7 +1042,7 @@ test "addition" {
 
 ```floe
 // todo — placeholder, type never, warns at compile time
-let processPayment(order: Order) -> Result<Receipt, Error> = {
+fn processPayment(order: Order): Result<Receipt, Error> {
     todo    // panics with "not implemented" at runtime
 }
 
@@ -1042,7 +1065,7 @@ word may also name a **value**.
 |---|---|---|
 | Binding | `type`, `opaque`, `trusted`, `collect`, `parse`, `mock`, `todo`, `unreachable`, `clear`, `unchanged` | Yes |
 | Property only | `for`, `const`, `class`, `throw`, `null`, `undefined`, `any`, `as`, `enum`, `void`, `function`, `return` | No: JavaScript reserves it |
-| Keyword | `let`, `fn`, `if`, `else`, `match`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Floe reserves it |
+| Keyword | `const`, `let`, `fn`, `if`, `else`, `match`, `impl`, `when`, `self`, `import`, `export`, `trait`, and the rest | No: Floe reserves it |
 
 One exception to "any word": `true` and `false` are literals, not words, so
 `{ true: 1 }` is legal JavaScript and is not legal Floe.
@@ -1055,17 +1078,17 @@ else they parse as ordinary identifiers so names don't collide with user code
 
 | Keyword | Keyword only when… | Identifier elsewhere (examples) |
 |---|---|---|
-| `type` | At item start (`type X = ...`) | `{ type: "click" }`, `<input type="text" />`, `let f(type: string)` |
-| `opaque` | Before `type` (`opaque type X = ...`) | `let opaque = 1` |
-| `trusted` | In imports (`import trusted { ... }`) | `let trusted = true` |
-| `deriving` | After a record type (`... deriving (Display)`) | `let deriving = []` |
-| `mock` | Followed by `<` (`mock<User>(...)`) | `let mock = fakeUser()` |
-| `parse` | Followed by `<` (`parse<T>(value)`) | `let parse = decoder` |
-| `collect` | Followed by `{` (`collect { ... }`) | `let collect = reducer` |
-| `todo`, `unreachable`, `clear`, `unchanged` | No local binding of the same name in scope | `let todo = "wip"; let note = todo` — reads the local |
+| `type` | At item start (`type X = ...`) | `{ type: "click" }`, `<input type="text" />`, `fn f(type: string)` |
+| `opaque` | Before `type` (`opaque type X = ...`) | `const opaque = 1` |
+| `trusted` | In imports (`import trusted { ... }`) | `const trusted = true` |
+| `deriving` | After a record type (`... deriving (Display)`) | `const deriving = []` |
+| `mock` | Followed by `<` (`mock<User>(...)`) | `const mock = fakeUser()` |
+| `parse` | Followed by `<` (`parse<T>(value)`) | `const parse = decoder` |
+| `collect` | Followed by `{` (`collect { ... }`) | `const collect = reducer` |
+| `todo`, `unreachable`, `clear`, `unchanged` | No local binding of the same name in scope | `const todo = "wip"; const note = todo` — reads the local |
 
 Shadowing rule for the last row: a local binding with the same name wins. Once
-you write `let todo = ...`, every later mention of `todo` in that scope reads
+you write `const todo = ...`, every later mention of `todo` in that scope reads
 the local — the panic-placeholder meaning returns only after the binding goes
 out of scope.
 
@@ -1074,18 +1097,18 @@ out of scope.
 ```floe
 type Payload = { for: string, class: string, function: string, if: string }
 
-let target(p: Payload) -> string = { p.for }
-let view(p: Payload) -> JSX.Element = { <label for="name" class="row" /> }
-let call() -> string = { render(for: "name", match: "exact") }
-let names(rows: Array<Payload>) -> Array<string> = { rows |> map(.for) }
+fn target(p: Payload): string { p.for }
+fn view(p: Payload): JSX.Element { <label for="name" class="row" /> }
+fn call(): string { render(for: "name", match: "exact") }
+fn names(rows: Array<Payload>): Array<string> { rows |> map(.for) }
 ```
 
 A word JavaScript reserves cannot name a value, because the emitted
 TypeScript would not compile. A word Floe reserves cannot either, because
 Floe needs it in its own position. Both report one error that names the word:
 
-- `let for = 1` and `let f(for: string) = ...` say JavaScript reserves `for`.
-- `let match = 1` says `match` is a keyword in Floe.
+- `const for = 1` and `fn f(for: string) { ... }` say JavaScript reserves `for`.
+- `const match = 1` says `match` is a keyword in Floe.
 
 A shorthand is the one property position that also reads a value, so it is
 narrower. `{ for }` and `Form { for }` both read back as `for: for`, and the
@@ -1101,7 +1124,7 @@ blocks, not object literals.
 |------------|----------------|
 | `any` | `unknown` + narrowing |
 | `null`, `undefined` | `Option<T>` with `Some`/`None` |
-| `let`, `var` | `let` (always immutable) |
+| `let`, `const` | `const` for immutable bindings; `let` for mutable function-local bindings |
 | `class` | Functions + types |
 | `enum` | `type Name = { \| A \| B }` variants |
 | `throw` | Return `Result<T, E>` |
@@ -1109,24 +1132,24 @@ blocks, not object literals.
 | `? :` (ternary) | `if` / `else` expression |
 | `?.` (optional chain) | `match` on `Option` or `?` |
 | `??` (nullish coalesce) | `Option.unwrapOr` |
-| `->` (arrow function) | `(x) -> expr` closure; function types also use `->`: `(T) -> U` |
-| `function` keyword | `let` (named) or `(params) -> body` (anonymous) |
+| `=>` (arrow function) | `(x) => expr` closure; function types use `->`: `(T) -> U` |
+| `function` keyword | `fn` (named) or `(params) => body` (anonymous) |
 | `void` | Unit type `()` |
 | `as` (type assertion) | Type guards or `match` |
 | `return` | Implicit returns — last expression is the return value |
-| `async`/`await` | `\|> await` (or `\|> Promise.await`); return type `Promise<T>` or `async let f() -> T` (sugar) |
+| `async`/`await` | `\|> await` (or `\|> Promise.await`); return type `Promise<T>` or `async fn f(): T` (sugar) |
 
 ## Compilation Examples
 
 | Floe | TypeScript Output |
 |------|-------------------|
-| `let f(x: number) -> number = { x }` | `function f(x: number): number { return x; }` |
-| `let f<T>(x: T) -> T = { x }` | `function f<T>(x: T): T { return x; }` |
+| `fn f(x: number): number { x }` | `function f(x: number): number { return x; }` |
+| `fn f<T>(x: T): T { x }` | `function f<T>(x: T): T { return x; }` |
 | `a \|> f(b)` | `f(a, b)` |
 | `a \|> f(b, _, c)` | `f(b, a, c)` |
 | `a \|> match { 1 -> "one", _ -> "other" }` | `match a { ... }` (desugared) |
-| `(x) -> x + 1` | `(x) -> x + 1` |
-| `.name` (in callback) | `(x) -> x.name` |
+| `(x) => x + 1` | `(x) => x + 1` |
+| `.name` (in callback) | `(x) => x.name` |
 | `Ok(value)` | `{ ok: true, value }` |
 | `Err(error)` | `{ ok: false, error }` |
 | `Some(value)` | `value` |
@@ -1139,7 +1162,7 @@ blocks, not object literals.
 | `(1, 2)` | `[1, 2] as const` |
 | `()` (unit) | `undefined` |
 | `expr \|> await` | `await expr` (enclosing function inferred `async`) |
-| `async let f() -> T = { body }` | `async function f(): Promise<T> { return body; }` |
+| `async fn f(): T { body }` | `async function f(): Promise<T> { return body; }` |
 | `` tag`a ${x} b` `` | `` tag`a ${x} b` `` (byte-identical tagged template — passes a `TemplateStringsArray` to `tag`) |
 
 ## Runtime Configuration
@@ -1154,13 +1177,13 @@ config in the current directory (default: native `es`). Neither format overwrite
 
 ```floe
 import { defineConfig } from "floe/config"
-let target = "browser"
-let config = defineConfig({ runtime: target })
+const target = "browser"
+const config = defineConfig({ runtime: target })
 export default config
 ```
 
 Only in `floe.config.fl`: built-in `floe/config`, static strings, arrays,
-records and earlier `let` bindings. No execution or application output.
+records and earlier `const` bindings. No execution or application output.
 `extends` still refers to a relative JSONC file.
 
 ```jsonc
@@ -1407,9 +1430,9 @@ Mappings do not bypass runtime checks. Shared declarations must agree across tar
 ## Key Rules
 
 1. **No semicolons** in Floe source
-2. **Return types can be inferred**, including on exports. Use `->` to fix a public result type. Each generic call infers its own type arguments; repeated occurrences of a type parameter must agree. Imported signatures retain the producer's type bindings.
+2. **Return types can be inferred**, including on exports. Use `: T` to fix a public result type. Each generic call infers its own type arguments; repeated occurrences of a type parameter must agree. Imported signatures retain the producer's type bindings.
 3. **match is exhaustive** — all variants must be handled
-4. **`?` only works** inside functions returning `Result` or `Option`; **`|> await` requires** return type `Promise<T>` (or `async let`)
+4. **`?` only works** inside functions returning `Result` or `Option`; **`|> await` requires** return type `Promise<T>` (or `async fn`)
 5. **`==` is structural equality** — only between same types. `null` and `undefined` both mean `None` for Option, not for Settable.
 6. **No bracket indexing** — use `Map.get(map, key)` for maps, `Record.get(obj, key)` for plain-object records, `Array.at(arr, i)` for arrays (all return `Option<T>`). `obj[key]` is not valid Floe syntax
 7. **npm imports are untrusted by default** — calls auto-wrap in `Result<T, Error>`. `import trusted` changes error handling, not type checking. Missing package: **E013**. Native direct calls require declarations (including `@types/node` for Node); overloads and generic results are resolved per call. Validate `any` or `unknown` in a typed wrapper (**E059**). Compatibility-only calls may still warn **W004**. A destructured `error` field is not necessarily an `Error`; validate unknown values with `parse<{ message: string }>` before reading `.message`.
@@ -1421,7 +1444,7 @@ Mappings do not bypass runtime checks. Shared declarations must agree across tar
 13. **Implicit returns** — last expression in a block is the return value; no `return` keyword
 14. **Blank line before final expression** — `floe fmt` inserts a blank line before the last expression in multi-statement blocks (2+ statements) to visually separate the return value
 15. **Call argument rules** — positional must precede named; named may be in any order (reordered at compile time); every required param must be covered; no slot can be covered twice; defaulted params must be passed by name, not positionally
-16. **No array destructure in `let`** — `[a, b]` is a parse error in a `let` binding because it would lie about runtime length on arrays and hide the shape on tuples. Tuples: `let (a, b) = pair`. Arrays: `Array.at(arr, i)` (returns `Option<T>`) or `match arr { [a, b, ..] -> ..., _ -> ... }`. `useState(0)` returns a tuple, so `let (count, setCount) = useState(0)`
+16. **No array destructure in bindings** — `[a, b]` is a parse error in a `const` or `let` binding because it would lie about runtime length on arrays and hide the shape on tuples. Tuples: `const (a, b) = pair`. Arrays: `Array.at(arr, i)` (returns `Option<T>`) or `match arr { [a, b, ..] -> ..., _ -> ... }`. `useState(0)` returns a tuple, so `const (count, setCount) = useState(0)`
 17. **`__` is Floe's fingerprint in emitted TypeScript** — tagged-union discriminators compile to `__tag`, for-block methods mangle to `Type__method`. User records are free to use a plain `tag` field without colliding
 
 Neovim synchronization: run `:checkhealth floe` in the live session to compare CLI, plugin and initialized LSP versions and exercise actual loaded parser keyword captures. Statuses distinguish absent, stale and unknown. Parser release versions are unknown; ABI and syntax compatibility are checked separately. `floe doctor --editors` uses a clean runtime, so config-managed plugins and another process's LSP may be unknown. Run `:FloeUpdateParser` explicitly to compile/install the sibling grammar using cc, then restart Neovim and the LSP. Opening files never installs parsers or edits user config.

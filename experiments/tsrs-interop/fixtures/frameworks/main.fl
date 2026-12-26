@@ -11,62 +11,62 @@ import trusted {
 import trusted { stringWidth } from "bun"
 import trusted { z } from "zod"
 
-let userSchema = z.object({ label: z.string().trim().min(2), age: z.number() })
+const userSchema = z.object({ label: z.string().trim().min(2), age: z.number() })
 
-export let userLabel(label: string, age: number) -> string = {
-    let user = userSchema.parse({ label: label, age: age })
+export fn userLabel(label: string, age: number): string {
+    const user = userSchema.parse({ label: label, age: age })
 
     user.label
 }
 
-export let email(input: string) -> string = {
-    let schema = z.string().min(3).email()
+export fn email(input: string): string {
+    const schema = z.string().min(3).email()
 
     schema.parse(input)
 }
 
-export let validLabel(input: string) -> boolean = {
-    let schema = z.string().min(2)
+export fn validLabel(input: string): boolean {
+    const schema = z.string().min(2)
 
     schema.safeParse(input).success
 }
 
-export async let router(id: string) -> string = {
+export async fn router(id: string): string {
     routerPath(id) |> Promise.await
 }
 
-export async let query(id: number) -> string = {
-    let item = queryValue(id) |> Promise.await
+export async fn query(id: number): string {
+    const item = queryValue(id) |> Promise.await
 
     `${item.id}:${item.label}`
 }
 
-export let form(name: string) -> string = {
+export fn form(name: string): string {
     formValue(name)
 }
 
-export let start(value: string) -> string = {
+export fn start(value: string): string {
     startValue(value)
 }
 
-export let valibot(value: string) -> string = {
+export fn valibot(value: string): string {
     valibotValue(value)
 }
 
-export let zod(value: number) -> number = {
+export fn zod(value: number): number {
     zodValue(value)
 }
 
-export async let elysia(id: number) -> string = {
-    let response = elysiaValue(id) |> Promise.await
+export async fn elysia(id: number): string {
+    const response = elysiaValue(id) |> Promise.await
 
     `${response.status}:${response.text}`
 }
 
-export async let hono(name: string) -> string = {
+export async fn hono(name: string): string {
     honoValue(name) |> Promise.await
 }
 
-export let bun(value: string) -> number = {
+export fn bun(value: string): number {
     stringWidth(value)
 }

@@ -8,14 +8,14 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { buildSync } from 'esbuild';
 
-const source = `export let run(xs: Array<number>) -> Array<number> = {
-    Array.filterMap(xs, (n: number) -> if n % 2 == 0 { Some(n * 3) } else { None })
+const source = `export fn run(xs: Array<number>): Array<number> {
+    Array.filterMap(xs, (n: number) => if n % 2 == 0 { Some(n * 3) } else { None })
 }
 typealias Mapper = (number) -> Option<number>
-export let fromSource(left: () -> Array<number>, right: () -> Mapper) = {
+export fn fromSource(left: () -> Array<number>, right: () -> Mapper) {
     Array.filterMap(left(), right())
 }
-export let unused() -> string = { "TREE_SHAKE_ME" }
+export fn unused(): string { "TREE_SHAKE_ME" }
 `;
 
 async function compile(binary, root) {

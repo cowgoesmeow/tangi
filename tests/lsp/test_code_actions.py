@@ -71,7 +71,7 @@ def apply_action(source, uri, action):
 
 
 def test_type_correction_rechecks(lsp):
-    source = 'let value: number = "hello"\n'
+    source = 'const value: number = "hello"\n'
     diagnostics = open_doc(lsp, URI, source).all
     diagnostic = next(d for d in diagnostics if "binding annotation" in d["message"])
     actions = actions_for(lsp, URI, diagnostic)
@@ -84,15 +84,15 @@ def test_type_correction_rechecks(lsp):
 
 def test_missing_import_rechecks_and_unused_removal_preserves_sibling(lsp, tmp_path):
     module = tmp_path / "helpers.fl"
-    module.write_text("export let useful() -> number = { 1 }\nexport let spare() -> number = { 2 }\n")
+    module.write_text("export fn useful(): number { 1 }\nexport fn spare(): number { 2 }\n")
     open_doc(lsp, module.as_uri(), module.read_text())
     uri = (tmp_path / "main.fl").as_uri()
-    source = "let answer = useful()\n"
+    source = "const answer = useful()\n"
     diagnostic = next(d for d in open_doc(lsp, uri, source).all if "is not defined" in d["message"])
     action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"].startswith("Import `useful`"))
     fixed = apply_action(source, uri, action)
     assert not open_doc(lsp, uri, fixed).errors
-    source = 'import { spare, useful } from "./helpers.fl"\nlet answer = useful()\n'
+    source = 'import { spare, useful } from "./helpers.fl"\nconst answer = useful()\n'
     diagnostic = next(d for d in open_doc(lsp, uri, source).all if "unused import `spare`" in d["message"])
     fixed = apply_action(source, uri, actions_for(lsp, uri, diagnostic)[0])
     assert 'import { useful }' in fixed
@@ -100,7 +100,7 @@ def test_missing_import_rechecks_and_unused_removal_preserves_sibling(lsp, tmp_p
 
 
 def test_generate_boolean_match_branch(lsp):
-    source = "let choose(value: boolean) -> number = { match value { true -> 1 } }\n"
+    source = "fn choose(value: boolean): number { match value { true -> 1 } }\n"
     diagnostic = next(d for d in open_doc(lsp, URI, source).all if "non-exhaustive" in d["message"])
     action = actions_for(lsp, URI, diagnostic)[0]
     fixed = apply_action(source, URI, action)
@@ -111,14 +111,14 @@ def test_generate_boolean_match_branch(lsp):
 
 
 def test_rename_rejects_discard(lsp):
-    open_doc(lsp, URI, "let value = 1\nlet result = value + 1\n")
+    open_doc(lsp, URI, "const value = 1\nconst result = value + 1\n")
     response = lsp.rename(URI, 0, 5, "_")
     assert response["error"]["code"] == -32602
 
 
 def test_generate_constructor_match_branches(lsp):
     source = """type Choice = A | B(number) | C { name: string }
-let choose(value: Choice) -> number = {
+fn choose(value: Choice): number {
     match value { A -> 1 }
 }
 """
@@ -142,7 +142,7 @@ let choose(value: Choice) -> number = {
     ("", "boolean", "true when false -> 1, false -> 0", "true -> todo", "false -> todo"),
 ])
 def test_missing_match_branches_cover_restrictive_payloads(lsp, declaration, subject, arms, generated, covered):
-    source = f"{declaration}let choose(value: {subject}) -> number = {{ match value {{ {arms} }} }}\n"
+    source = f"{declaration}fn choose(value: {subject}): number {{ match value {{ {arms} }} }}\n"
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "non-exhaustive" in d["message"])
     action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Generate missing match branches")
     fixed = apply_action(source, URI, action)
@@ -153,28 +153,28 @@ def test_missing_match_branches_cover_restrictive_payloads(lsp, declaration, sub
 
 def test_unused_import_keeps_separator_comment(lsp, tmp_path):
     module = tmp_path / "comment_helpers.fl"
-    module.write_text("export let spare = 1\nexport let useful = 2\n")
+    module.write_text("export const spare = 1\nexport const useful = 2\n")
     open_doc(lsp, module.as_uri(), module.read_text())
     uri = (tmp_path / "comment_main.fl").as_uri()
-    source = 'import { spare, // keep\n useful } from "./comment_helpers.fl"\nlet answer = useful\n'
+    source = 'import { spare, // keep\n useful } from "./comment_helpers.fl"\nconst answer = useful\n'
     diagnostics = open_doc(lsp, uri, source).all
     unused = next(d for d in diagnostics if "unused import `spare`" in d["message"])
     assert actions_for(lsp, uri, unused) == []
 
 
 def test_return_type_correction_rechecks(lsp):
-    source = 'let greet() -> number = { "hello" }\n'
+    source = 'fn greet(): number { "hello" }\n'
     diagnostic = next(d for d in open_doc(lsp, URI, source).all if "expected return type" in d["message"])
     action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Change type to `string`")
     fixed = apply_action(source, URI, action)
-    assert "greet() -> string" in fixed
+    assert "greet(): string {" in fixed
     assert not open_doc(lsp, URI, fixed).errors
 
 
 @pytest.mark.parametrize("comment", ["/* keep */ ", "// keep\n "])
 def test_unused_only_import_preserves_comments(lsp, tmp_path, comment):
     module = tmp_path / "only_helpers.fl"
-    module.write_text("export let spare = 1\n")
+    module.write_text("export const spare = 1\n")
     open_doc(lsp, module.as_uri(), module.read_text())
     uri = (tmp_path / "only_main.fl").as_uri()
     source = f'import {{ {comment}spare }} from "./only_helpers.fl"\n'
@@ -189,10 +189,10 @@ def test_import_paths_recheck(lsp, tmp_path, relative):
     base.mkdir()
     module = base / relative
     module.parent.mkdir(parents=True, exist_ok=True)
-    module.write_text("export let imported_value = 1\n")
+    module.write_text("export const imported_value = 1\n")
     open_doc(lsp, module.resolve().as_uri(), module.read_text())
     uri = (base / "main.fl").as_uri()
-    source = "let answer = imported_value\n"
+    source = "const answer = imported_value\n"
     diagnostic = next(d for d in open_doc(lsp, uri, source).all if "is not defined" in d["message"])
     expected = relative if relative.startswith("../") else f"./{relative}"
     action = next(a for a in actions_for(lsp, uri, diagnostic) if f"`{expected}`" in a["title"])
@@ -208,10 +208,10 @@ def test_import_paths_recheck(lsp, tmp_path, relative):
 ])
 def test_unused_specifier_preserves_its_comments(lsp, tmp_path, specifiers):
     module = tmp_path / "specifier_helpers.fl"
-    module.write_text("export let spare = 1\nexport let useful = 2\n")
+    module.write_text("export const spare = 1\nexport const useful = 2\n")
     open_doc(lsp, module.as_uri(), module.read_text())
     uri = (tmp_path / "specifier_main.fl").as_uri()
-    source = f'import {{ {specifiers} }} from "./specifier_helpers.fl"\nlet answer = useful\n'
+    source = f'import {{ {specifiers} }} from "./specifier_helpers.fl"\nconst answer = useful\n'
     diagnostics = open_doc(lsp, uri, source).all
     unused = next(d for d in diagnostics if "unused import `spare`" in d["message"])
     assert actions_for(lsp, uri, unused) == []
@@ -219,7 +219,7 @@ def test_unused_specifier_preserves_its_comments(lsp, tmp_path, specifiers):
 
 @pytest.mark.parametrize("tail", [", /* keep */ ", " /* keep */ ", ", // keep\n ", " // keep\n "])
 def test_match_fix_preserves_trailing_comments(lsp, tail):
-    source = f"let choose(value: boolean) -> number = {{ match value {{ true -> 1{tail}}} }}\n"
+    source = f"fn choose(value: boolean): number {{ match value {{ true -> 1{tail}}} }}\n"
     diagnostic = next(d for d in open_doc(lsp, URI, source).all if "non-exhaustive" in d["message"])
     fixed = apply_action(source, URI, actions_for(lsp, URI, diagnostic)[0])
     assert "keep" in fixed
@@ -232,7 +232,7 @@ def test_match_fix_preserves_trailing_comments(lsp, tail):
     r'"\u{8}"', r'"\u{c}"', r'"\\b"', r'"\\f"',
 ])
 def test_match_fix_escapes_string_union_values(lsp, literal):
-    source = f'opaque type Choice = "covered" | {literal}\nlet choose(value: Choice) -> number = {{ match value {{ "covered" -> 1 }} }}\n'
+    source = f'opaque type Choice = "covered" | {literal}\nfn choose(value: Choice): number {{ match value {{ "covered" -> 1 }} }}\n'
     diagnostic = next(d for d in open_doc(lsp, URI, source).all if "non-exhaustive" in d["message"])
     fixed = apply_action(source, URI, actions_for(lsp, URI, diagnostic)[0])
     assert f"{literal} -> todo" in fixed
@@ -240,7 +240,7 @@ def test_match_fix_escapes_string_union_values(lsp, literal):
 
 
 def test_stale_mismatch_does_not_replace_valid_alias(lsp):
-    source = "typealias Amount = number\nlet value: string = 1\n"
+    source = "typealias Amount = number\nconst value: string = 1\n"
     diagnostic = next(d for d in open_doc(lsp, URI, source).all if "binding annotation" in d["message"])
     assert actions_for(lsp, URI, diagnostic)
     fixed = source.replace("value: string", "value: Amount")
@@ -249,17 +249,17 @@ def test_stale_mismatch_does_not_replace_valid_alias(lsp):
 
 
 def test_stale_return_mismatch_does_not_replace_valid_alias(lsp):
-    source = "typealias Amount = number\nlet value() -> string = { 1 }\n"
+    source = "typealias Amount = number\nfn value(): string { 1 }\n"
     diagnostic = next(d for d in open_doc(lsp, URI, source).all if "expected return type" in d["message"])
     assert actions_for(lsp, URI, diagnostic)
-    fixed = source.replace("-> string", "-> Amount")
+    fixed = source.replace(": string", ": Amount")
     assert not open_doc(lsp, URI, fixed).errors
     assert actions_for(lsp, URI, diagnostic) == []
 
 
 @pytest.mark.parametrize("typo", ["coun", "coutn"])
 def test_spelling_correction_is_versioned_and_rechecks(lsp, typo):
-    source = f'// keep λ😀\nlet count = 1\nlet answer = {typo} + 1\n'
+    source = f'// keep λ😀\nconst count = 1\nconst answer = {typo} + 1\n'
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "is not defined" in d["message"])
     action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Replace with `count`")
     fixed = apply_action(source, URI, action)
@@ -269,8 +269,8 @@ def test_spelling_correction_is_versioned_and_rechecks(lsp, typo):
 
 
 @pytest.mark.parametrize("source", [
-    'let count = 1\nlet coin = 2\nlet answer = coun\n',
-    'let count = 1\nlet couth = 2\nlet answer = coutn\n',
+    'const count = 1\nconst coin = 2\nconst answer = coun\n',
+    'const count = 1\nconst couth = 2\nconst answer = coutn\n',
 ])
 def test_ambiguous_spelling_is_not_automated(lsp, source):
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "is not defined" in d["message"])
@@ -279,14 +279,14 @@ def test_ambiguous_spelling_is_not_automated(lsp, source):
 
 @pytest.mark.parametrize("typo", ["coun", "coutn"])
 def test_invalid_spelling_correction_is_withheld(lsp, typo):
-    source = f'let count = 1\nlet answer = {typo}("wrong")\n'
+    source = f'const count = 1\nconst answer = {typo}("wrong")\n'
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "is not defined" in d["message"])
     assert actions_for(lsp, URI, diagnostic) == []
 
 
 @pytest.mark.parametrize("typo", ["coun", "coutn"])
 def test_record_field_correction_applies_and_rechecks(lsp, typo):
-    source = f'// λ😀 keep\ntype Stats = {{ count: number }}\nlet stats = Stats {{ count: 1 }}\nlet answer = stats.{typo} + 1\n'
+    source = f'// λ😀 keep\ntype Stats = {{ count: number }}\nconst stats = Stats {{ count: 1 }}\nconst answer = stats.{typo} + 1\n'
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "has no field" in d["message"])
     assert "did you mean field `count`?" in diagnostic["message"]
     action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Replace field with `count`")
@@ -297,9 +297,9 @@ def test_record_field_correction_applies_and_rechecks(lsp, typo):
 
 
 @pytest.mark.parametrize("source", [
-    "type Stats = { count: number, couth: number }\nlet stats = Stats { count: 1, couth: 2 }\nlet answer = stats.coutn\n",
-    "type Stats = { total: number }\ntype Other = { count: number }\nlet stats = Stats { total: 1 }\nlet answer = stats.coutn\n",
-    "type Stats = { count: number }\nlet stats = Stats { count: 1 }\nlet answer = stats.coutn(1)\n",
+    "type Stats = { count: number, couth: number }\nconst stats = Stats { count: 1, couth: 2 }\nconst answer = stats.coutn\n",
+    "type Stats = { total: number }\ntype Other = { count: number }\nconst stats = Stats { total: 1 }\nconst answer = stats.coutn\n",
+    "type Stats = { count: number }\nconst stats = Stats { count: 1 }\nconst answer = stats.coutn(1)\n",
 ])
 def test_record_field_correction_refuses_ambiguous_wrong_receiver_or_invalid_use(lsp, source):
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "has no field" in d["message"])
@@ -310,7 +310,7 @@ def test_stale_record_field_correction_rechecks_receiver(lsp, tmp_path):
     dependency = tmp_path / "stats.fl"
     dependency.write_text("export type Stats = { count: number }\n")
     uri = (tmp_path / "main.fl").as_uri()
-    source = 'import { Stats } from "./stats.fl"\nlet read(stats: Stats) -> number = { stats.coutn }\n'
+    source = 'import { Stats } from "./stats.fl"\nfn read(stats: Stats): number { stats.coutn }\n'
     diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "has no field" in d["message"])
     dependency.write_text("export type Stats = { couth: number }\n")
     assert actions_for(lsp, uri, diagnostic) == []
@@ -323,7 +323,7 @@ def test_stale_record_field_correction_rechecks_receiver(lsp, tmp_path):
 def test_foreign_record_keys_and_partial_projections_are_not_fixed(lsp, tmp_path, definition, expression):
     (tmp_path / "stats.ts").write_text(definition)
     uri = (tmp_path / "main.fl").as_uri()
-    source = f'import {{ stats }} from "./stats.ts"\nlet run() -> number = {{ let value = stats()\n{expression} }}\n'
+    source = f'import {{ stats }} from "./stats.ts"\nfn run(): number {{ const value = stats()\n{expression} }}\n'
     diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "has no field" in d["message"])
     assert "did you mean field" not in diagnostic["message"]
     assert not any(a["title"].startswith("Replace field") for a in actions_for(lsp, uri, diagnostic))
@@ -331,7 +331,7 @@ def test_foreign_record_keys_and_partial_projections_are_not_fixed(lsp, tmp_path
 
 @pytest.mark.parametrize("literal", ["true", "false"])
 def test_quoted_boolean_condition_fix(lsp, literal):
-    source = f'let label = if false {{ "é" }} else if "{literal}" {{ "yes" }} else {{ "no" }}\n'
+    source = f'const label = if false {{ "é" }} else if "{literal}" {{ "yes" }} else {{ "no" }}\n'
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "if condition" in d["message"])
     action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == f"Use boolean `{literal}`")
     fixed = apply_action(source, URI, action)
@@ -340,14 +340,14 @@ def test_quoted_boolean_condition_fix(lsp, literal):
 
 
 def test_ordinary_string_condition_needs_a_decision(lsp):
-    source = 'let result = if "yes" { 1 } else { 0 }\n'
+    source = 'const result = if "yes" { 1 } else { 0 }\n'
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "if condition" in d["message"])
     assert "compare the string" in diagnostic["message"]
     assert not any("edit" in a for a in actions_for(lsp, URI, diagnostic))
 
 
 def test_redundant_try_operator_rechecks(lsp):
-    source = 'let count() -> Option<number> = { Some(1?) }\n'
+    source = 'fn count(): Option<number> { Some(1?) }\n'
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "can only be used on" in d["message"])
     action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Remove `?` from a plain value")
     fixed = apply_action(source, URI, action)
@@ -356,7 +356,7 @@ def test_redundant_try_operator_rechecks(lsp):
 
 
 def test_unresolved_operand_is_not_a_plain_value(lsp):
-    source = "let f() -> Option<number> = { missing? }\n"
+    source = "fn f(): Option<number> { missing? }\n"
     diagnostics = open_doc(lsp, URI, source).errors
     assert any("`missing` is not defined" in d["message"] for d in diagnostics)
     diagnostic = next(d for d in diagnostics if "can only be used on" in d["message"])
@@ -364,7 +364,7 @@ def test_unresolved_operand_is_not_a_plain_value(lsp):
 
 
 def test_missing_branches_explain_concrete_cases_without_guessing_results(lsp):
-    source = "let choose(value: boolean) -> number = { match value { true -> 1 } }\n"
+    source = "fn choose(value: boolean): number { match value { true -> 1 } }\n"
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "non-exhaustive" in d["message"])
     guidance = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Handle missing match branches")
     assert "false" in guidance["disabled"]["reason"]
@@ -372,7 +372,7 @@ def test_missing_branches_explain_concrete_cases_without_guessing_results(lsp):
 
 
 def test_option_result_guidance_preserves_error_handling_choice(lsp):
-    source = 'let value() -> Result<number, string> = { Some(1)? }\n'
+    source = 'fn value(): Result<number, string> { Some(1)? }\n'
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "cannot propagate" in d["message"])
     guidance = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Handle Option/Result explicitly")
     assert "Option" in guidance["disabled"]["reason"]
@@ -383,10 +383,10 @@ def test_option_result_guidance_preserves_error_handling_choice(lsp):
 
 def test_explicit_import_and_spelling_choices_are_both_preserved(lsp, tmp_path):
     module = tmp_path / "counters.fl"
-    module.write_text("export let coun = 2\n")
+    module.write_text("export const coun = 2\n")
     open_doc(lsp, module.as_uri(), module.read_text())
     uri = (tmp_path / "main.fl").as_uri()
-    source = "let count = 1\nlet answer = coun\n"
+    source = "const count = 1\nconst answer = coun\n"
     diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "is not defined" in d["message"])
     actions = actions_for(lsp, uri, diagnostic)
     for prefix in ["Replace with `count`", "Import `coun`"]:
@@ -395,7 +395,7 @@ def test_explicit_import_and_spelling_choices_are_both_preserved(lsp, tmp_path):
 
 
 def test_spelling_fix_survives_unrelated_error_and_shifts_its_range(lsp):
-    source = '// λ😀\nlet count = 1\nlet a = (coun, missing)\n'
+    source = '// λ😀\nconst count = 1\nconst a = (coun, missing)\n'
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "`coun`" in d["message"])
     action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Replace with `count`")
     fixed = apply_action(source, URI, action)
@@ -406,7 +406,7 @@ def test_spelling_fix_survives_unrelated_error_and_shifts_its_range(lsp):
 
 
 def test_match_fix_survives_unrelated_error(lsp):
-    source = "let choose(value: boolean) -> number = { match value { true -> 1 } }\nlet b = missing\n"
+    source = "fn choose(value: boolean): number { match value { true -> 1 } }\nconst b = missing\n"
     diagnostic = next(d for d in open_doc(lsp, URI, source).errors if "non-exhaustive" in d["message"])
     action = next(a for a in actions_for(lsp, URI, diagnostic) if a["title"] == "Generate missing match branches")
     remaining = open_doc(lsp, URI, apply_action(source, URI, action)).errors
@@ -416,10 +416,10 @@ def test_match_fix_survives_unrelated_error(lsp):
 
 def test_unused_import_fix_survives_unrelated_error(lsp, tmp_path):
     module = tmp_path / "helpers.fl"
-    module.write_text("export let spare = 1\n")
+    module.write_text("export const spare = 1\n")
     open_doc(lsp, module.as_uri(), module.read_text())
     uri = (tmp_path / "main.fl").as_uri()
-    source = 'import { spare } from "./helpers.fl"\nlet b = missing\n'
+    source = 'import { spare } from "./helpers.fl"\nconst b = missing\n'
     diagnostic = next(d for d in open_doc(lsp, uri, source).all if "unused import `spare`" in d["message"])
     action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"] == "Remove unused import")
     remaining = open_doc(lsp, uri, apply_action(source, uri, action)).errors
@@ -429,13 +429,13 @@ def test_unused_import_fix_survives_unrelated_error(lsp, tmp_path):
 
 def test_callable_reexport_import_action_is_preserved(lsp, tmp_path):
     leaf = tmp_path / "leaf.fl"
-    leaf.write_text("export let shared() -> number = { 1 }\n")
+    leaf.write_text("export fn shared(): number { 1 }\n")
     facade = tmp_path / "facade.fl"
     facade.write_text('export { shared as renamed } from "./leaf"\n')
     open_doc(lsp, leaf.as_uri(), leaf.read_text())
     open_doc(lsp, facade.as_uri(), facade.read_text())
     uri = (tmp_path / "main.fl").as_uri()
-    source = "let answer = renamed()\n"
+    source = "const answer = renamed()\n"
     diagnostic = next(d for d in open_doc(lsp, uri, source).errors if "is not defined" in d["message"])
     action = next(a for a in actions_for(lsp, uri, diagnostic) if a["title"] == "Import `renamed` from `./facade.fl`")
     assert not open_doc(lsp, uri, apply_action(source, uri, action)).errors
@@ -452,7 +452,7 @@ def test_client_code_action_capabilities(request, capabilities, versioned, disab
     client = LspClient(request.config.getoption("--floe-bin"))
     try:
         client.initialize(capabilities)
-        source = "let count = 1\nlet a = coun\n"
+        source = "const count = 1\nconst a = coun\n"
         diagnostic = next(d for d in open_doc(client, URI, source).errors if "is not defined" in d["message"])
         action = next(a for a in actions_for(client, URI, diagnostic) if a["title"] == "Replace with `count`")
         if versioned:
@@ -462,7 +462,7 @@ def test_client_code_action_capabilities(request, capabilities, versioned, disab
             assert action["edit"]["changes"][URI][0]["newText"] == "count"
         fixed = apply_action(source, URI, action)
         assert not open_doc(client, URI, fixed).errors
-        source = "let choose(value: boolean) -> number = { match value { true -> 1 } }\n"
+        source = "fn choose(value: boolean): number { match value { true -> 1 } }\n"
         diagnostic = next(d for d in open_doc(client, URI, source).errors if "non-exhaustive" in d["message"])
         actions = actions_for(client, URI, diagnostic)
         assert any("disabled" in action for action in actions) == disabled
@@ -476,10 +476,10 @@ def test_client_code_action_capabilities(request, capabilities, versioned, disab
 @pytest.mark.parametrize("call", ["", "()"])
 def test_import_cannot_choose_for_another_occurrence(lsp, tmp_path, params, reverse, call):
     helper = tmp_path / "helper.fl"
-    helper.write_text("export let coun() -> number = { 2 }\n" if call else "export let coun = 2\n")
+    helper.write_text("export fn coun(): number { 2 }\n" if call else "export const coun = 2\n")
     open_doc(lsp, helper.as_uri(), helper.read_text())
-    first = f"let first({params}) -> number = {{ coun{call} }}\n"
-    second = f"let second() -> number = {{ coun{call} }}\n"
+    first = f"fn first({params}): number {{ coun{call} }}\n"
+    second = f"fn second(): number {{ coun{call} }}\n"
     source = second + first if reverse else first + second
     uri = (tmp_path / "main.fl").as_uri()
     diagnostics = open_doc(lsp, uri, source).errors
@@ -499,28 +499,28 @@ def test_import_cannot_choose_for_another_occurrence(lsp, tmp_path, params, reve
 
 def test_stale_plain_try_action_does_not_remove_new_valid_propagation(lsp, tmp_path):
     dependency = tmp_path / "dependency.fl"
-    dependency.write_text("export let value() -> number = { 1 }\n")
+    dependency.write_text("export fn value(): number { 1 }\n")
     uri = (tmp_path / "main.fl").as_uri()
-    source = 'import { value } from "./dependency.fl"\nlet run() -> Option<number> = { let x = value()?\nSome(1) }\n'
+    source = 'import { value } from "./dependency.fl"\nfn run(): Option<number> { const x = value()?\nSome(1) }\n'
     diagnostic = next(d for d in open_doc(lsp, uri, source).errors
                       if "can only be used on" in d["message"])
     assert any(a["title"] == "Remove `?` from a plain value"
                for a in actions_for(lsp, uri, diagnostic))
     # No watcher notification and no dependency overlay: only fresh reanalysis sees this.
-    dependency.write_text("export let value() -> Option<number> = { None }\n")
+    dependency.write_text("export fn value(): Option<number> { None }\n")
     assert actions_for(lsp, uri, diagnostic) == []
     assert not open_doc(lsp, uri, source).errors
 
 
 @pytest.mark.parametrize("source,needle,title", [
-    ("let count = 1\nlet answer = coun\n", "is not defined", "Replace with `count`"),
-    ("let answer = useful()\n", "is not defined", "Import `useful` from `./helper.fl`"),
-    ("let wrapped() -> Option<number> = { Some(1?) }\n", "can only be used on", "Remove `?` from a plain value"),
+    ("const count = 1\nconst answer = coun\n", "is not defined", "Replace with `count`"),
+    ("const answer = useful()\n", "is not defined", "Import `useful` from `./helper.fl`"),
+    ("fn wrapped(): Option<number> { Some(1?) }\n", "can only be used on", "Remove `?` from a plain value"),
 ])
 def test_environment_prefixed_correction_actions(lsp, tmp_path, source, needle, title):
     (tmp_path / "floe.jsonc").write_text('{"environments":{"server":"es","client":"es"}}')
     helper = tmp_path / "helper.fl"
-    helper.write_text("export let useful() -> number = { 2 }\n")
+    helper.write_text("export fn useful(): number { 2 }\n")
     open_doc(lsp, helper.as_uri(), helper.read_text())
     uri = (tmp_path / "main.server.fl").as_uri()
     diagnostic = next(d for d in open_doc(lsp, uri, source).errors if needle in d["message"])
@@ -531,11 +531,11 @@ def test_environment_prefixed_correction_actions(lsp, tmp_path, source, needle, 
 
 
 @pytest.mark.parametrize("source,needle,guidance", [
-    ("let scale(count: number) = { count }\nlet answer = scale(coutn: 2)\n",
+    ("fn scale(count: number) { count }\nconst answer = scale(coutn: 2)\n",
      "unknown argument `coutn`", "did you mean argument `count`?"),
-    ("let scale(count: number) = { count }\nlet answer = scale()\n",
+    ("fn scale(count: number) { count }\nconst answer = scale()\n",
      "missing required argument `count`", "provide `count: value`"),
-    ("let scale(count: number) = { count }\nlet answer = scale(1, 2)\n",
+    ("fn scale(count: number) { count }\nconst answer = scale(1, 2)\n",
      "expects at most 1 argument, found 2", "preserve any intended side effects"),
 ])
 def test_call_guidance_has_cli_editor_parity_without_guessing_values(lsp, request, tmp_path, source, needle, guidance):
@@ -563,15 +563,15 @@ def test_call_guidance_has_cli_editor_parity_without_guessing_values(lsp, reques
 
 
 @pytest.mark.parametrize("source,title,needle", [
-    ("// keep λ😀\nlet answer = useful()\n", "Import `useful` from `./helpers.fl`", "is not defined"),
-    ("// keep λ😀\ntype Stats = { count: number }\nlet stats = Stats { count: 1 }\nlet answer = stats.coutn + 1\n",
+    ("// keep λ😀\nconst answer = useful()\n", "Import `useful` from `./helpers.fl`", "is not defined"),
+    ("// keep λ😀\ntype Stats = { count: number }\nconst stats = Stats { count: 1 }\nconst answer = stats.coutn + 1\n",
      "Replace field with `count`", "did you mean field `count`?"),
 ])
 def test_safe_import_and_field_fixes_have_cli_editor_parity(lsp, request, tmp_path, source, title, needle):
     import subprocess
 
     helper = tmp_path / "helpers.fl"
-    helper.write_text("export let useful() -> number = { 1 }\n")
+    helper.write_text("export fn useful(): number { 1 }\n")
     open_doc(lsp, helper.as_uri(), helper.read_text())
     path = tmp_path / "main.fl"
     path.write_text(source)
@@ -603,7 +603,7 @@ def test_safe_import_and_field_fixes_have_cli_editor_parity(lsp, request, tmp_pa
 def test_occupied_argument_is_not_suggested_and_unrelated_omission_remains(lsp, request, tmp_path, call):
     import subprocess
 
-    source = f"let scale(count: number, size: number) = {{ count + size }}\nlet answer = {call}\n"
+    source = f"fn scale(count: number, size: number) {{ count + size }}\nconst answer = {call}\n"
     path = tmp_path / "main.fl"
     path.write_text(source)
     errors = open_doc(lsp, path.as_uri(), source).errors
@@ -623,7 +623,7 @@ def test_occupied_argument_is_not_suggested_and_unrelated_omission_remains(lsp, 
 
 
 def test_argument_spelling_ignores_occupied_tie_but_preserves_unrelated_missing_slot(lsp):
-    source = "let scale(count: number, coin: number, size: number) = { count + coin + size }\nlet answer = scale(coun: 2, count: 1)\n"
+    source = "fn scale(count: number, coin: number, size: number) { count + coin + size }\nconst answer = scale(coun: 2, count: 1)\n"
     errors = open_doc(lsp, URI, source).errors
     unknown = next(d for d in errors if "unknown argument `coun`" in d["message"])
     assert "did you mean argument `coin`?" in unknown["message"]
@@ -632,7 +632,7 @@ def test_argument_spelling_ignores_occupied_tie_but_preserves_unrelated_missing_
 
 
 def test_unrelated_unknown_label_does_not_hide_required_arguments(lsp):
-    source = "let scale(count: number, size: number) = { count + size }\nlet answer = scale(unrelated: 2)\n"
+    source = "fn scale(count: number, size: number) { count + size }\nconst answer = scale(unrelated: 2)\n"
     errors = open_doc(lsp, URI, source).errors
     assert any("unknown argument `unrelated`" in d["message"] for d in errors)
     assert any("missing required argument `count`" in d["message"] for d in errors)

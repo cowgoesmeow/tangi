@@ -10,6 +10,7 @@
     { "include": "#named-imports" },
     { "include": "#braces" },
     { "include": "#reserved-properties" },
+    { "include": "#function-declarations" },
     { "include": "#keywords" },
     { "include": "#storage" },
     { "include": "#pipe-projections" },
@@ -164,7 +165,7 @@
         },
         {
           "name": "invalid.illegal.keyword.floe",
-          "match": "\\b(const|var|class|enum|throw|null|undefined|any|function|fn)\\b"
+          "match": "\\b(var|class|enum|throw|null|undefined|any|function)\\b"
         }
       ]
     },
@@ -172,7 +173,7 @@
       "patterns": [
         {
           "name": "storage.type.floe",
-          "match": "\\b(let|type|typealias)\\b"
+          "match": "\\b(const|let|fn|type|typealias)\\b"
         }
       ]
     },
@@ -227,7 +228,7 @@
         },
         {
           "name": "keyword.operator.arrow.floe",
-          "match": "->"
+          "match": "->|=>"
         },
         {
           "name": "keyword.operator.unwrap.floe",
@@ -256,22 +257,26 @@
         },
         {
           "name": "keyword.operator.assignment.floe",
-          "match": "(?<!=|!)="
+          "match": "(?<!=|!|<|>)=(?!=|>)"
         }
       ]
     },
-    "functions": {
+    "function-declarations": {
       "patterns": [
         {
-          "comment": "let-def function declarations (with optional async modifier and generic type parameters) — matches `let NAME(` shape",
-          "match": "\\b(?:(async)\\s+)?(let)\\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:<([A-Z][a-zA-Z0-9]*(?:\\s*,\\s*[A-Z][a-zA-Z0-9]*)*)>)?(?=\\s*\\()",
+          "comment": "Named function declarations and methods, with optional async and type parameters",
+          "match": "\\b(?:(async)\\s+)?(fn)\\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:<([A-Z][a-zA-Z0-9]*(?:\\s*,\\s*[A-Z][a-zA-Z0-9]*)*)>)?(?=\\s*\\()",
           "captures": {
             "1": { "name": "storage.modifier.async.floe" },
             "2": { "name": "storage.type.function.floe" },
             "3": { "name": "entity.name.function.floe" },
             "4": { "name": "entity.name.type.parameter.floe" }
           }
-        },
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
         {
           "comment": "Function calls (including generic calls like name<Type>(...))",
           "match": "\\b([a-z_][a-zA-Z0-9_]*)\\s*(?=<[A-Z]|\\()",
@@ -284,8 +289,8 @@
     "lambda": {
       "patterns": [
         {
-          "comment": "Arrow closure: (params) -> expr",
-          "match": "(\\()([^)]*)(\\))\\s*(->)",
+          "comment": "Arrow closure: (params) => expr; function types retain ->",
+          "match": "(\\()([^)]*)(\\))\\s*(=>)",
           "captures": {
             "1": { "name": "punctuation.definition.parameters.begin.floe" },
             "2": {

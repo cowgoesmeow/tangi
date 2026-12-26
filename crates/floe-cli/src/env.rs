@@ -81,7 +81,7 @@ fn init(jsonc: bool, runtime: &str) -> Result<()> {
             file,
             r#"import {{ defineConfig }} from "floe/config"
 
-let config = defineConfig({{ runtime: "{runtime}" }})
+const config = defineConfig({{ runtime: "{runtime}" }})
 
 export default config"#
         )

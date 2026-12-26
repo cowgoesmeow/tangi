@@ -6,15 +6,15 @@ type Shape = | Circle(number)
 
 // Construction
 
-let c = Circle(5)
+const c = Circle(5)
 
-let r = Rect(10, 20)
+const r = Rect(10, 20)
 
-let p = Point
+const p = Point
 
 // Pattern matching
 
-let describe(s: Shape) -> string = {
+fn describe(s: Shape): string {
     match s {
         Circle(radius) -> `circle r=${radius}`,
         Rect(w, h) -> `rect ${w}x${h}`,
@@ -22,25 +22,25 @@ let describe(s: Shape) -> string = {
     }
 }
 
-let _d = describe(c)
+const _d = describe(c)
 
 // Mixed: positional and named in same union
 
 type Result2 = | Ok2(string)
     | Err2 { code: number, message: string }
 
-let _ok = Ok2("hello")
+const _ok = Ok2("hello")
 
-let _err = Err2(code: 404, message: "not found")
+const _err = Err2(code: 404, message: "not found")
 
-let _msg = match _ok {
+const _msg = match _ok {
     Ok2(val) -> val,
     Err2 { code, message } -> `${code}: ${message}`,
 }
 
 // Named-variant patterns also support renaming: `field: newName`.
 
-let _msg2 = match _err {
+const _msg2 = match _err {
     Ok2(val) -> val,
     Err2 { code: c, message: m } -> `${c}: ${m}`,
 }

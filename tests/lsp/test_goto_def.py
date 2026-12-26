@@ -20,7 +20,7 @@ class TestGotoDefBasic:
         assert target_line == 0, f"Expected line 0, got {target_line}"
 
     def test_type_usage_to_definition(self, lsp):
-        open_doc(lsp, URI,F.TYPES + "\nfn pick(c: Color) -> string { \"ok\" }\n")
+        open_doc(lsp, URI,F.TYPES + "\nfn pick(c: Color): string { \"ok\" }\n")
         locs = def_locations(lsp.goto_definition(URI, 12, 11))
         assert len(locs) > 0
 
@@ -79,10 +79,10 @@ class TestGotoDefQualifiedVariant:
 
 class TestGotoDefDefaultExport:
     """#1297: clicking the identifier in `export default foo` should jump to
-    the `let foo = ...` declaration."""
+    the `const foo = ...` declaration."""
 
     SRC = (
-        'let app = 42\n'
+        'const app = 42\n'
         'export default app\n'
     )
 
@@ -100,11 +100,11 @@ class TestLiveImportedDefinitions:
         from .conftest import hover_text
 
         target = tmp_path / "live.fl"
-        target.write_text("export let original() -> number = { 1 }\n")
+        target.write_text("export fn original(): number { 1 }\n")
         target_uri = target.as_uri()
         source_uri = (tmp_path / "main.fl").as_uri()
-        open_doc(lsp, target_uri, '\n\nexport let original() -> string = { "unsaved" }\n')
-        source = 'import { original as renamed } from "./live"\nlet result = renamed()\n'
+        open_doc(lsp, target_uri, '\n\nexport fn original(): string { "unsaved" }\n')
+        source = 'import { original as renamed } from "./live"\nconst result = renamed()\n'
         open_doc(lsp, source_uri, source)
         locations = def_locations(lsp.goto_definition(source_uri, 1, 15))
         assert locations and locations[0]["uri"] == target_uri
@@ -113,7 +113,7 @@ class TestLiveImportedDefinitions:
         assert text and "string" in text
 
     def test_definition_after_astral_character(self, lsp):
-        source = 'let answer() -> number = { 42 }\nlet result = ["😀", answer()]\n'
+        source = 'fn answer(): number { 42 }\nconst result = ["😀", answer()]\n'
         open_doc(lsp, URI, source)
         line = source.splitlines()[1]
         column = len(line[:line.index("answer")].encode("utf-16-le")) // 2 + 1
@@ -121,16 +121,16 @@ class TestLiveImportedDefinitions:
         assert locations and locations[0]["range"]["start"]["line"] == 0
 
     def test_unimported_name_does_not_jump_to_unrelated_buffer(self, lsp, tmp_path):
-        open_doc(lsp, (tmp_path / "unrelated.fl").as_uri(), "let absent() -> number = { 1 }\n")
+        open_doc(lsp, (tmp_path / "unrelated.fl").as_uri(), "fn absent(): number { 1 }\n")
         source_uri = (tmp_path / "isolated.fl").as_uri()
-        open_doc(lsp, source_uri, "let result = absent()\n")
+        open_doc(lsp, source_uri, "const result = absent()\n")
         assert not def_locations(lsp.goto_definition(source_uri, 0, 15))
 
     def test_new_unsaved_import_target(self, lsp, tmp_path):
         target_uri = (tmp_path / "new.fl").as_uri()
         source_uri = (tmp_path / "consumer.fl").as_uri()
-        open_doc(lsp, target_uri, "\nexport let fresh() -> number = { 42 }\n")
-        open_doc(lsp, source_uri, 'import { fresh } from "./new"\nlet result = fresh()\n')
+        open_doc(lsp, target_uri, "\nexport fn fresh(): number { 42 }\n")
+        open_doc(lsp, source_uri, 'import { fresh } from "./new"\nconst result = fresh()\n')
         locations = def_locations(lsp.goto_definition(source_uri, 1, 15))
         assert locations and locations[0]["uri"] == target_uri
         assert locations[0]["range"]["start"]["line"] == 1

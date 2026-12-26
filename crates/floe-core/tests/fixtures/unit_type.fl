@@ -1,10 +1,10 @@
 // Unit type as return type
-let log(msg: string) -> () = {
+fn log(msg: string): () {
   console.log(msg)
 }
 
 // Unit type in Result generic
-let deleteUser(id: string) -> Result<(), string> = {
+fn deleteUser(id: string): Result<(), string> {
   Ok(())
 }
 

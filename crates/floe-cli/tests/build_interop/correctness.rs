@@ -17,7 +17,7 @@ fn correctness_generated_runtime_matches_independent_rust_semantics() {
         let mut expected = Vec::new();
         for (case, (expression, value)) in cases.iter().enumerate() {
             source.push_str(&format!(
-                "\nexport let generated{case}() -> number = {{ {expression} }}\n"
+                "\nexport fn generated{case}(): number {{ {expression} }}\n"
             ));
             calls.push(format!("actual.generated{case}()"));
             expected.push(value.to_string());
@@ -75,10 +75,10 @@ fn correctness_seeded_inference_matches_strict_typescript_and_runtime() {
         let mut floe = String::from(
             r#"
 type Box<T> = { value: T, extra: number = 3 }
-let identity<T>(x: T) -> T = { x }
-let pair<A, B>(a: A, b: B) -> (A, B) = { (a, b) }
-let apply<T, U>(x: T, f: (T) -> U) -> U = { f(x) }
-let mapResult<T, U, E>(r: Result<T, E>, f: (T) -> U) -> Result<U, E> = {
+fn identity<T>(x: T): T { x }
+fn pair<A, B>(a: A, b: B): (A, B) { (a, b) }
+fn apply<T, U>(x: T, f: (T) -> U): U { f(x) }
+fn mapResult<T, U, E>(r: Result<T, E>, f: (T) -> U): Result<U, E> {
     match r { Ok(x) -> Ok(f(x)), Err(e) -> Err(e) }
 }
 "#,
@@ -104,13 +104,13 @@ let mapResult<T, U, E>(r: Result<T, E>, f: (T) -> U) -> Result<U, E> = {
             let result = if case & 2 == 0 { "Ok(value)" } else { "Err(7)" };
             floe.push_str(&format!(
                 r#"
-export let case{case}() -> number = {{
-    let input: Option<number> = {option}
-    let value = match input {{ Some(n) -> apply(n, (n) -> {expression}), None -> {offset} }}
-    let wrapped = Box {{ value: identity(value) }}
-    let (left, right) = pair(wrapped.value, wrapped.extra)
-    let result: Result<number, number> = {result}
-    match mapResult(result, (n) -> n + left + right) {{ Ok(n) -> n, Err(e) -> 0 - e }}
+export fn case{case}(): number {{
+    const input: Option<number> = {option}
+    const value = match input {{ Some(n) -> apply(n, (n) => {expression}), None -> {offset} }}
+    const wrapped = Box {{ value: identity(value) }}
+    const (left, right) = pair(wrapped.value, wrapped.extra)
+    const result: Result<number, number> = {result}
+    match mapResult(result, (n) => n + left + right) {{ Ok(n) -> n, Err(e) -> 0 - e }}
 }}
 "#
             ));
@@ -151,31 +151,31 @@ fn correctness_invalid_inference_is_rejected_before_publication() {
     // relationship. Strict TS independently rejects the equivalent relationship.
     let cases = [
         (
-            "let id<T>(x: T) -> T = { x }\nexport let bad() -> number = { id(\"wrong\") }",
+            "fn id<T>(x: T): T { x }\nexport fn bad(): number { id(\"wrong\") }",
             "function id<T>(x:T):T{return x;} const bad:number=id('wrong');",
         ),
         (
-            "let apply<T, U>(x: T, f: (T) -> U) -> U = { f(x) }\nexport let bad() -> number = { apply(1, (n) -> \"wrong\") }",
+            "fn apply<T, U>(x: T, f: (T) -> U): U { f(x) }\nexport fn bad(): number { apply(1, (n) => \"wrong\") }",
             "function apply<T,U>(x:T,f:(x:T)=>U):U{return f(x);} const bad:number=apply(1,n=>'wrong');",
         ),
         (
-            "export let bad(x: Option<number>) -> number = { match x { Some(n) -> n, None -> \"wrong\" } }",
+            "export fn bad(x: Option<number>): number { match x { Some(n) -> n, None -> \"wrong\" } }",
             "function bad(x:number|undefined):number{return x===undefined?'wrong':x;}",
         ),
         (
-            "type Box<T> = { value: T }\nexport let bad() -> Box<number> = { Box { value: \"wrong\" } }",
+            "type Box<T> = { value: T }\nexport fn bad(): Box<number> { Box { value: \"wrong\" } }",
             "type Box<T>={value:T}; const bad:Box<number>={value:'wrong'};",
         ),
         (
-            "let pair<A, B>(a: A, b: B) -> (A, B) = { (a, b) }\nexport let bad() -> (number, string) = { pair(\"wrong\", 1) }",
+            "fn pair<A, B>(a: A, b: B): (A, B) { (a, b) }\nexport fn bad(): (number, string) { pair(\"wrong\", 1) }",
             "function pair<A,B>(a:A,b:B):readonly[A,B]{return [a,b];} const bad:readonly[number,string]=pair('wrong',1);",
         ),
         (
-            "export let bad(x: Result<number, string>) -> number = { match x { Ok(n) -> n, Err(e) -> e } }",
+            "export fn bad(x: Result<number, string>): number { match x { Ok(n) -> n, Err(e) -> e } }",
             "type R={ok:true,value:number}|{ok:false,error:string}; function bad(x:R):number{return x.ok?x.value:x.error;}",
         ),
         (
-            "type Pair<T> = { first: T, second: T }\nexport let bad() -> number = { let p = Pair { first: 1, second: \"wrong\" }\np.first }",
+            "type Pair<T> = { first: T, second: T }\nexport fn bad(): number { const p = Pair { first: 1, second: \"wrong\" }\np.first }",
             "type Pair<T>={first:T,second:T}; const bad:Pair<number>={first:1,second:'wrong'};",
         ),
     ];
@@ -212,7 +212,7 @@ fn correctness_invalid_inference_is_rejected_before_publication() {
 fn correctness_seeded_invalid_generic_results_fail_in_both_checkers() {
     for seed in seeds() {
         let mut rng = Rng(seed);
-        let mut floe = String::from("let identity<T>(x: T) -> T = { x }\n");
+        let mut floe = String::from("fn identity<T>(x: T): T { x }\n");
         let mut ts = String::from("function identity<T>(x:T):T{return x;}\n");
         for case in 0..8 {
             let operand = (rng.next() % 101) as i64 - 50;
@@ -224,7 +224,7 @@ fn correctness_seeded_invalid_generic_results_fail_in_both_checkers() {
             // Mutate only the promised result, never syntax: both languages
             // must reject this regardless of the generated operand/nesting.
             floe.push_str(&format!(
-                "export let bad{case}() -> string = {{ {expression} }}\n"
+                "export fn bad{case}(): string {{ {expression} }}\n"
             ));
             ts.push_str(&format!(
                 "export function bad{case}():string{{return {expression};}}\n"

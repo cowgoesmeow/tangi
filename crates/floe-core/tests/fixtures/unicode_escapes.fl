@@ -1,15 +1,15 @@
-let nbsp() -> string = {
+fn nbsp(): string {
     "\u00A0"
 }
 
-let smiley() -> string = {
+fn smiley(): string {
     "\u{1F600}"
 }
 
-let mixed() -> string = {
+fn mixed(): string {
     "hello\u0020world"
 }
 
-let in_template() -> string = {
+fn in_template(): string {
     `before\u00A0after`
 }

@@ -15,15 +15,15 @@ export type Reading = Missing | Measured(number)
 
 type Box<T> = { value: T }
 
-let unpack<T>(box: Box<T>) -> T = { box.value }
+fn unpack<T>(box: Box<T>): T { box.value }
 
-export let measure(value: number) -> Reading = {
+export fn measure(value: number): Reading {
     Measured(unpack(Box { value }))
 }
 
-export let absent: Reading = Missing
+export const absent: Reading = Missing
 
-export let positive(reading: Reading) -> Result<number, string> = {
+export fn positive(reading: Reading): Result<number, string> {
     match reading {
         Measured(n) when n > 0 -> Ok(n),
         Measured(_) -> Err("nonpositive"),
@@ -49,16 +49,16 @@ import { absent, measure, positive } from "./reading"
 
 type Sample = { value: number, offset: number }
 
-let adjust(value: number, offset: number) -> number = { value + offset }
+fn adjust(value: number, offset: number): number { value + offset }
 
-export let report(value: number, offset: number) -> Result<number, string> = {
-    let sample = Sample { value, offset }
-    let valid = sample |> adjust(_.value, _.offset) |> measure |> positive?
+export fn report(value: number, offset: number): Result<number, string> {
+    const sample = Sample { value, offset }
+    const valid = sample |> adjust(_.value, _.offset) |> measure |> positive?
 
     Ok(valid * 2)
 }
 
-export let missing() = { positive(absent) }
+export fn missing() { positive(absent) }
 ```
 
 1. Evaluate the pipe input once. With no explicit slot, insert it as the first argument: `x |> f(y)` means `f(x, y)`. In a stage with slots, substitute the input for `_` and project its fields for `_.field`; do not insert an extra argument. `.field` instead denotes an accessor callback. Nested pipes and closures have their own placeholder scope.

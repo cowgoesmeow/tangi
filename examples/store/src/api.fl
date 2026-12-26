@@ -35,15 +35,15 @@ export type CategoryResponse = {
     name: string,
 }
 
-let requestError(error: Error) -> ApiError = {
+fn requestError(error: Error): ApiError {
     ApiError.Network(NetworkError.RequestFailed(message: error.message))
 }
 
-let parseError(error: Error) -> ApiError = {
+fn parseError(error: Error): ApiError {
     ApiError.ParseError(message: error.message)
 }
 
-async let getJson(url: string) -> Result<unknown, ApiError> = {
+async fn getJson(url: string): Result<unknown, ApiError> {
     Http.get(url)
         |> Promise.await
         |> Result.mapErr(requestError)?
@@ -52,7 +52,7 @@ async let getJson(url: string) -> Result<unknown, ApiError> = {
         |> Result.mapErr(parseError)
 }
 
-let toProduct(data: ProductResponse) -> Product = {
+fn toProduct(data: ProductResponse): Product {
     Product {
         id: ProductId(data.id),
         title: data.title,
@@ -71,29 +71,29 @@ let toProduct(data: ProductResponse) -> Product = {
 
 // ── Single product fetch ───────────────────────────────
 
-export async let fetchProduct(id: ProductId) -> Result<(Product, Array<Review>), ApiError> = {
-    let raw = getJson(`https://dummyjson.com/products/${productIdValue(id)}`) |> Promise.await?
-    let product = raw |> parse<ProductResponse> |> Result.mapErr(parseError)?
-    let detail = raw |> parse<ProductReviews> |> Result.mapErr(parseError)?
+export async fn fetchProduct(id: ProductId): Result<(Product, Array<Review>), ApiError> {
+    const raw = getJson(`https://dummyjson.com/products/${productIdValue(id)}`) |> Promise.await?
+    const product = raw |> parse<ProductResponse> |> Result.mapErr(parseError)?
+    const detail = raw |> parse<ProductReviews> |> Result.mapErr(parseError)?
 
     Ok((toProduct(product), detail.reviews))
 }
 
 // ── Product list with filters ──────────────────────────
 
-export async let fetchProducts(
+export async fn fetchProducts(
     category: string = "",
     search: string = "",
     limit: number = 20,
     skip: number = 0,
-) -> Result<(Array<Product>, number), ApiError> = {
-    let url = (category, search) |> match {
+): Result<(Array<Product>, number), ApiError> {
+    const url = (category, search) |> match {
         ("", "") -> `https://dummyjson.com/products?limit=${limit}&skip=${skip}`,
         (cat, "") when cat != "" -> `https://dummyjson.com/products/category/${cat}?limit=${limit}&skip=${skip}`,
         (_, q) -> `https://dummyjson.com/products/search?q=${q}&limit=${limit}&skip=${skip}`,
     }
 
-    let data = getJson(url)
+    const data = getJson(url)
         |> Promise.await?
         |> parse<ProductListResponse>
         |> Result.mapErr(parseError)?
@@ -103,8 +103,8 @@ export async let fetchProducts(
 
 // ── Categories ─────────────────────────────────────────
 
-export async let fetchCategories() -> Result<Array<CategoryResponse>, ApiError> = {
-    let data = getJson("https://dummyjson.com/products/categories")
+export async fn fetchCategories(): Result<Array<CategoryResponse>, ApiError> {
+    const data = getJson("https://dummyjson.com/products/categories")
         |> Promise.await?
         |> parse<Array<CategoryResponse>>
         |> Result.mapErr(parseError)?
@@ -114,12 +114,12 @@ export async let fetchCategories() -> Result<Array<CategoryResponse>, ApiError> 
 
 // ── Parallel dashboard fetch ───────────────────────────
 
-export async let fetchStoreDashboard(
+export async fn fetchStoreDashboard(
     category: string = "",
-) -> Result<(Array<Product>, Array<CategoryResponse>), Array<ApiError>> = {
+): Result<(Array<Product>, Array<CategoryResponse>), Array<ApiError>> {
     collect {
-        let (products, _total) = fetchProducts(category:) |> Promise.await?
-        let categories = fetchCategories() |> Promise.await?
+        const (products, _total) = fetchProducts(category:) |> Promise.await?
+        const categories = fetchCategories() |> Promise.await?
 
         (products, categories)
     }

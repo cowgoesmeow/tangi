@@ -37,7 +37,7 @@ try {
   const editor = page.locator('#editor-input .cm-content');
   await editor.click();
   await page.keyboard.press('ControlOrMeta+a');
-  await page.keyboard.insertText('let n = if true { Some(1) } else { None } |> Option.unwrapOr(_, 0)');
+  await page.keyboard.insertText('const n = if true { Some(1) } else { None } |> Option.unwrapOr(_, 0)');
   await check('#editor-input .cm-line span', 'dark', { if: 'keyword', else: 'keyword', '|>': 'pipe', _: 'placeholder', Some: 'constructor', Option: 'type' });
 } finally {
   await browser.close();

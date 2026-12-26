@@ -9,7 +9,7 @@ Floe is designed to be familiar to TypeScript developers.
 - Import/export syntax
 - Template literals
 - JSX
-- Async (via `|> await` instead of keywords; return type is `Promise<T>`, or use `async let f() -> T = { ... }` sugar)
+- Async (via `|> await` instead of keywords; return type is `Promise<T>`, or use `async fn f(): T { ... }` sugar)
 - Type annotations
 - Generics
 
@@ -17,23 +17,23 @@ Floe is designed to be familiar to TypeScript developers.
 
 | TypeScript | Floe | Example |
 |---|---|---|
-| `function` | `let` | `let greet(name: string) -> string = { ... }` |
-| `: ReturnType` | `-> ReturnType` | `let add(a: number, b: number) -> number = ...` |
+| `function` | `fn` | `fn greet(name: string): string { ... }` |
+| `: ReturnType` | `: ReturnType` | `fn add(a: number, b: number): number { ... }` |
 | `.filter().map()` | `\|> filter \|> map` | `items \|> filter(.active) \|> map(.name)` |
-| `let` / `const` | `let` only | No mutation |
+| `let` / `const` | `let` / `const` | `let` is mutable and allowed only inside function bodies |
 | `===` | `==` | `==` compiles to `===` |
 | `switch` | `match` | Exhaustive, no fall-through |
 | `try/catch` | Untrusted imports (default) | `import { parseYaml } from "yaml-lib"` (auto-wrapped in Result) |
-| `{x && <Comp />}` | `Option.map` | `{x \|> Option.map((v) -> <Comp v={v} />)}` |
+| `{x && <Comp />}` | `Option.map` | `{x \|> Option.map((v) => <Comp v={v} />)}` |
 | `T \| null` | `Option<T>` | `Some(value)` / `None` |
 | `throw` | `Result<T, E>` | `Ok(value)` / `Err(error)` |
-| `async`/`await` | `\|> await` + `async let` | `async let f() -> T = { ... }` or `let f() -> Promise<T> = { ... }`; call with `expr \|> await` |
+| `async`/`await` | `\|> await` + `async fn` | `async fn f(): T { ... }` or `fn f(): Promise<T> { ... }`; call with `expr \|> await` |
 
 ## What's Removed
 
 | Feature | Why | Alternative |
 |---------|-----|-------------|
-| `const` / `var` | Two binding keywords + mutability footguns | `let` only (always immutable) |
+| `var` | Function-scoped bindings | `const`, or function-local `let` |
 | `class` | Complex inheritance hierarchies | Functions + records |
 | `this` | Implicit context bugs | Explicit parameters |
 | `any` | Type safety escape | `unknown` + narrowing |
@@ -44,6 +44,31 @@ Floe is designed to be familiar to TypeScript developers.
 | `for` / `while` | Mutation-heavy | Pipes + map/filter/reduce |
 | `throw` | Invisible error paths | `Result<T, E>` |
 | `return` | Implicit returns | Last expression is the return value |
+
+## Migrating Older Floe Syntax
+
+This is a clean syntax cutover; old declarations and closure arrows are not aliases.
+
+| Before | Now |
+|---|---|
+| `let add(x: number) -> number = { x + 1 }` | `fn add(x: number): number { x + 1 }` |
+| `let answer = 42` | `const answer = 42` |
+| `(x) -> x + 1` | `(x) => x + 1` |
+| `async let load() -> T = { ... }` | `async fn load(): T { ... }` |
+
+Apply the same `fn` signature to exported functions, generic functions, and methods
+in `for`, `trait` and `impl` blocks. Omit `: T` when the result should be inferred;
+keep braces around named-function bodies. Trait signatures without a default body
+use `fn method(self): T`.
+
+Keep `->` in match arms and function types: `Some(x) -> x` and
+`typealias Transform = (number) -> number` do not change. Ordinary function values
+still work: `const transform: Transform = (x) => x + 1`.
+
+Use `let` only for mutable locals inside function bodies, with standalone
+`name = expression` statements. A `const` binding, parameter, field or array element
+is not an assignment target. See [mutable locals and function values](/docs/guide/functions/#mutable-locals-and-function-values)
+for a complete function-value reassignment example.
 
 ## Incremental Adoption
 

@@ -83,7 +83,7 @@ fn exports_without_a_types_condition_type_checks_its_calls() {
         root,
         r#"
 import trusted { toZonedTime } from "zoned"
-let _shifted = toZonedTime("2024-01-01", "Asia/Tokyo")
+const _shifted = toZonedTime("2024-01-01", "Asia/Tokyo")
 "#,
     );
 
@@ -114,7 +114,7 @@ fn a_subpath_import_type_checks_its_calls() {
         root,
         r#"
 import trusted { toZonedTime } from "zoned/toZonedTime"
-let _shifted = toZonedTime("2024-01-01", "Asia/Tokyo")
+const _shifted = toZonedTime("2024-01-01", "Asia/Tokyo")
 "#,
     );
 
@@ -144,7 +144,7 @@ fn a_target_that_names_a_directory_stays_unresolved() {
     assert!(find_package_dts(root, "dirpkg").is_none());
     #[cfg(feature = "native")]
     for expr in ["shout", "shout(\"hey\")"] {
-        let source = format!("import trusted {{ shout }} from \"dirpkg\"\nlet _loud = {expr}");
+        let source = format!("import trusted {{ shout }} from \"dirpkg\"\nconst _loud = {expr}");
         let diagnostics = floe_core::build::PackageCompiler::new(root.into())
             .check_file(&root.join("main.fl"), &source);
         assert!(
@@ -223,7 +223,7 @@ fn explicit_types_conditions_still_type_check_their_calls() {
         root,
         r#"
 import trusted { addDays } from "dates"
-let _later = addDays("2024-01-01", 1)
+const _later = addDays("2024-01-01", 1)
 "#,
     );
 

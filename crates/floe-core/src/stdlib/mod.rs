@@ -351,8 +351,8 @@ mod tests {
             assert_eq!(format!("{:?}", *variable.lock().unwrap()), original);
         }
         let analysed = crate::analyse::analyse_module(
-            "export let numeric = Option.unwrapOr(Some(1), 0)\n\
-             export let textual = Option.unwrapOr(Some(\"a\"), \"b\")",
+            "export const numeric = Option.unwrapOr(Some(1), 0)\n\
+             export const textual = Option.unwrapOr(Some(\"a\"), \"b\")",
             Default::default(),
         );
         assert!(
@@ -371,10 +371,10 @@ mod tests {
                 .map(|index| {
                     scope.spawn(move || {
                         let (source, expected) = if index % 2 == 0 {
-                            ("export let first = Array.head([1, 2])", "Option<number>")
+                            ("export const first = Array.head([1, 2])", "Option<number>")
                         } else {
                             (
-                                "export let first = Array.head([\"a\", \"b\"])",
+                                "export const first = Array.head([\"a\", \"b\"])",
                                 "Option<string>",
                             )
                         };

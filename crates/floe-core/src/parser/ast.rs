@@ -164,6 +164,8 @@ pub enum ItemKind<T = ()> {
     DefaultExport(DefaultExportDecl),
     /// `const x = expr` or `export const x = expr`
     Const(ConstDecl<T>),
+    /// A statement, never an expression or a new binding.
+    Assign { name: String, target: Span, value: Expr<T> },
     /// `function f(...) { ... }` or `export function f(...) { ... }`
     Function(FunctionDecl<T>),
     /// `type T = ...` or `export type T = ...`
@@ -244,6 +246,7 @@ pub struct DefaultExportDecl {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ConstDecl<T = ()> {
     pub exported: bool,
+    pub mutable: bool,
     pub binding: ConstBinding,
     pub type_ann: Option<TypeExpr<T>>,
     pub value: Expr<T>,
