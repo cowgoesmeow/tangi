@@ -57,6 +57,13 @@ not need to be representable in Floe; parameters you declare still do. Argument
 and callback mismatches point at the offending expression and retain TypeScript's
 expected-type details.
 
+Explicitly annotated intermediate bindings participate in the same native
+checks as direct calls. Generic results, conditional return types and mapped
+records are evaluated from the installed TypeScript declarations, not approximated
+by Floe. String-literal discriminants remain precise when those records cross the
+boundary, so subsequent overloads can select by their declared tag. An annotation
+does not cast a foreign value: incompatible annotations and later calls still fail.
+
 Standard libraries follow the effective tsconfig, including when `target` and
 `lib` are omitted under `NodeNext`. Floe uses installed TypeScript libraries when
 they contain the native compiler's required default library; otherwise it uses

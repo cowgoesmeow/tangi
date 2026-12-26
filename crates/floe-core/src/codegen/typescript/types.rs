@@ -109,7 +109,9 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             TypeExprKind::TypeOf(name) => pretty::str(format!("typeof {name}")),
             TypeExprKind::Intersection(types) => self.emit_type_joined(types, " & "),
-            TypeExprKind::StringLiteral(value) => pretty::str(format!("\"{value}\"")),
+            TypeExprKind::StringLiteral(value) => {
+                pretty::str(serde_json::Value::from(value.as_str()).to_string())
+            }
         }
     }
 
