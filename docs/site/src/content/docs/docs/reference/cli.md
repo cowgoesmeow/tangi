@@ -273,7 +273,11 @@ types or environment configurations use fresh emission instead.
 `.floe/cache` is disposable; do not delete the output
 ownership manifest to clear the cache.
 
-Output publication is serialized on Unix. If a process stops during publication,
+Output publication is serialized. Windows retains a reserved
+`.floe-output.lock.swp` file in the output directory; do not remove it while builds
+or watchers are running. Its editor-swap suffix excludes it from Bun/npm package
+archives. Unix locks the output directory without a sidecar.
+If a process stops during publication,
 the next publisher restores the previous owned files before retrying, or finishes
 cleanup if the ownership manifest was already committed. Keep `.floe-publish-*`
 directories until recovery completes: they contain last-good backups, not cache.
