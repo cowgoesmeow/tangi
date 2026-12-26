@@ -36,9 +36,15 @@ The packaged CLI built fresh and existing React and TanStack apps. In Chromium, 
 3. Each platform's mise installs its checksummed, unpublished archive in a clean home. Linux ARM64 runs under QEMU and Windows x64 under Wine in offline Kiri containers. Each installed compiler checks the project and builds ESM, source maps and declarations. The Linux host checks the same strict NodeNext consumer against each output and runs it with Node and Bun. This does not test GitHub asset selection, native Windows shell activation or ARM hardware. Wine can reject unversioned symlinks; the exact version must resolve through mise.
 4. On each native target after publication, run `node scripts/verify-native.mjs PREVIOUS CURRENT` with exact published versions without `v`. This exercises GitHub asset selection through mise, separate builds in a Unicode path, execution and rollback. Record native host evidence independently of the archive tests.
 
+### 0.23 consumer rehearsal
+
+The isolated Wavelength consumer now uses Floe for job selection, position projection and image URL selection. Raw JSON parsing, the array check, title casing and construction of sparse date fields stay in TypeScript. Passing JavaScript’s Boolean as the presence predicate preserves the behavior of malformed payloads; a fallback callback avoids reading a stored token when the caller supplied one.
+
+Against published 0.22 the original and migrated implementations agreed on 114 cases (84 job combinations, six malformed or absent job lists, 24 image inputs). The core typecheck and eight focused tests passed. The deployment workspace has not switched compilers.
+
 ### 0.22 consumer rehearsal
 
-Wavelength's customer module moved seven business helpers to Floe. The live workspace uses published 0.21; the 0.22 conversion ran in a disposable copy. Both passed the core typecheck and 79 focused tests. Across the original, migrated and converted implementations, all 72 parity comparisons passed. Restoring the original customer implementation passed six customer tests.
+Wavelength's customer module moved seven business helpers to Floe. The initial rehearsal compared published 0.21 with a disposable 0.22 conversion before the dedicated workspace moved to 0.22. Both passed the core typecheck and 79 focused tests. Across the original, migrated and converted implementations, all 72 parity comparisons passed. Restoring the original customer implementation passed six customer tests.
 
 Keep the TypeScript class boundary, local calendar extraction and image mutation there for now. Floe widens literal return values, so the exact image-field union still comes from TypeScript. Generic payloads preserve nullable values without collapsing distinct absence states. Use explicit exported return types for isolated declarations.
 
