@@ -3,6 +3,72 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn literal_union_function_returns() {
+    let diagnostics = check(r#"
+typealias Field = OneOf<"img_url", "background_img_url">
+typealias Key = OneOf<"imgUrl", "backgroundImgUrl">
+export fn imageKey(field: Field): Key {
+    match field {
+        "img_url" -> "imgUrl",
+        "background_img_url" -> "backgroundImgUrl",
+    }
+}
+export fn inferred(flag: boolean) {
+    if flag { "imgUrl" } else { "backgroundImgUrl" }
+}
+export fn consume(field: Field): Key { imageKey(field) }
+export fn inferredCall(flag: boolean): Key { inferred(flag) }
+export fn literalCall(): Key { imageKey("img_url") }
+export fn widened(flag: boolean, value: string): string {
+    if flag { "imgUrl" } else { value }
+}
+export fn plain(): string { "ordinary" }
+"#);
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
+fn literal_union_function_returns_reject_wrong_and_wide_strings() {
+    for body in [r#""wrong""#, "value", r#"if flag { "imgUrl" } else { "wrong" }"#] {
+        let source = format!(r#"
+typealias Key = OneOf<"imgUrl", "backgroundImgUrl">
+export fn invalid(value: string, flag: boolean): Key {{ {body} }}
+"#);
+        let diagnostics = check(&source);
+        assert!(has_error(&diagnostics, ErrorCode::TypeMismatch), "{diagnostics:?}");
+    }
+}
+
+#[test]
+fn literal_union_function_returns_reject_invalid_partial_and_piped_literals() {
+    for expression in [
+        r#"select("wrong", _)"#,
+        r#""wrong" |> select(true)"#,
+        r#""wrong" |> select(_, true)"#,
+        r#""wrong" |> single"#,
+    ] {
+        let source = format!(r#"
+typealias Key = OneOf<"a", "b">
+fn single(key: Key): Key {{ key }}
+fn select(key: Key, flag: boolean): Key {{ if flag {{ key }} else {{ "b" }} }}
+export fn invalid() {{ {expression} }}
+"#);
+        assert!(has_error(&check(&source), ErrorCode::TypeMismatch), "{expression}");
+    }
+}
+
+#[test]
+fn literal_union_function_returns_are_visible_to_editor() {
+    let program = Parser::new(r#"export fn key(flag: boolean) {
+        if flag { "imgUrl" } else { "backgroundImgUrl" }
+    }"#).parse_program().unwrap();
+    let (diagnostics, names, _, _) = Checker::new().check_with_types(&program);
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    let signature = &names["key"];
+    assert!(signature.contains("\"imgUrl\"") && signature.contains("\"backgroundImgUrl\""), "{signature}");
+}
+
+#[test]
 fn inference_conflict_reports_call_constraint_location() {
     let contextual = check(r#"fn f<T>(cb: (T) -> T, x: T, y: T): T { cb(x) }
 const bad = f((v) => v, 1, "wrong")"#);

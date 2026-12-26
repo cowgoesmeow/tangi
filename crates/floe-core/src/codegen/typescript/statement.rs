@@ -352,6 +352,11 @@ impl<'a> TypeScriptGenerator<'a> {
         {
             docs.push(pretty::str(": "));
             docs.push(self.emit_type_expr(type_ann));
+        } else if decl.mutable && decl.type_ann.is_none()
+            && (decl.value.ty.is_string_literal_union() || matches!(decl.value.ty.as_ref(), Type::StringLiteral(_)))
+        {
+            // TS retains a called selector's union even for a writable binding.
+            docs.push(pretty::str(": string"));
         }
         docs.push(pretty::str(" = "));
         if widen_union {
@@ -442,6 +447,23 @@ impl<'a> TypeScriptGenerator<'a> {
                 docs.push(pretty::str(">"));
             } else {
                 docs.push(self.emit_type_expr(ret));
+            }
+        } else if decl.body.ty.is_string_literal_union()
+            || matches!(decl.body.ty.as_ref(), Type::StringLiteral(_))
+        {
+            docs.push(pretty::str(": "));
+            if decl.async_fn {
+                docs.push(pretty::str("Promise<"));
+            }
+            let values = match decl.body.ty.as_ref() {
+                Type::StringLiteral(value) => vec![value.as_str()],
+                ty => ty.as_string_literal_variants().expect("literal union"),
+            };
+            docs.push(pretty::str(values.into_iter().map(|value| {
+                serde_json::to_string(value).expect("string literal serialization")
+            }).collect::<Vec<_>>().join(" | ")));
+            if decl.async_fn {
+                docs.push(pretty::str(">"));
             }
         }
 

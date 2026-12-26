@@ -201,7 +201,14 @@ impl Checker {
                     }
                     return awaited_ty;
                 }
-                self.check_pipe_right(&left_ty, right)
+                let literal = match &left.kind {
+                    ExprKind::String(value) => Some(value.clone()),
+                    _ => None,
+                };
+                self.with_context(
+                    |ctx| ctx.pipe_input_literal = literal,
+                    |this| this.check_pipe_right(&left_ty, right),
+                )
             }
             ExprKind::Unwrap(inner) => self.check_unwrap(inner, expr.span),
             ExprKind::Call {
@@ -926,6 +933,29 @@ impl Checker {
         );
     }
 
+    /// Preserve literal evidence only at branch/annotated return boundaries.
+    /// Ordinary bindings, arrays and unannotated single-string functions widen.
+    pub(super) fn check_literal_result(&mut self, expr: &Expr) -> Type {
+        let ty = self.check_expr(expr);
+        self.refine_literal_result(expr, ty)
+    }
+
+    fn refine_literal_result(&mut self, expr: &Expr, ty: Type) -> Type {
+        let refined = match &expr.kind {
+            ExprKind::String(value) => Type::StringLiteral(value.clone()),
+            ExprKind::Block(items) => {
+                if let Some(ItemKind::Expr(tail)) = items.last().map(|item| &item.kind) {
+                    self.refine_literal_result(tail, ty)
+                } else {
+                    ty
+                }
+            }
+            _ => ty,
+        };
+        self.expr_types.insert(expr.id, Arc::new(refined.clone()));
+        refined
+    }
+
     fn check_match(&mut self, subject: &Expr, arms: &[MatchArm], span: Span) -> Type {
         let subject_ty = self.check_expr(subject);
         self.check_match_exhaustiveness(&subject_ty, arms, span);
@@ -937,7 +967,7 @@ impl Checker {
             if let Some(guard) = &arm.guard {
                 self.check_expr(guard);
             }
-            let arm_type = self.check_expr(&arm.body);
+            let arm_type = self.check_literal_result(&arm.body);
             self.env.pop_scope();
 
             self.merge_branch_result(
@@ -1011,11 +1041,11 @@ impl Checker {
                 );
             }
             self.env.push_scope();
-            types.push(self.check_expr(&branch.body));
+            types.push(self.check_literal_result(&branch.body));
             self.env.pop_scope();
         }
         self.env.push_scope();
-        let mut tail = self.check_expr(otherwise);
+        let mut tail = self.check_literal_result(otherwise);
         self.env.pop_scope();
         let result_span = |body: &Expr| {
             if let ExprKind::Block(items) = &body.kind
@@ -1274,6 +1304,7 @@ impl Checker {
 
         // Save pipe context before checking callee (which would consume it)
         let piped_ty = self.ctx.pipe_input_type.take();
+        let piped_literal = self.ctx.pipe_input_literal.take();
         let piped_ty_was_none = piped_ty.is_none();
 
         // Infer lambda param type from piped array element type
@@ -1516,6 +1547,22 @@ impl Checker {
                 };
                 let param_at =
                     |i: usize| params.get(source_slots.as_ref().map_or(i, |slots| slots[i]));
+                // Refine all supplied arguments before ordinary/partial checking
+                // and generic inference. Pipe holes carry the input's evidence.
+                for (index, actual) in arg_types.iter_mut().enumerate() {
+                    let Some(expected) = param_at(index) else { continue };
+                    if !self.resolve_type_to_concrete(expected).is_string_literal_union() {
+                        continue;
+                    }
+                    let source = index.checked_sub(param_offset).and_then(|i| args.get(i));
+                    if (index < param_offset || source.is_some_and(is_hole))
+                        && let Some(value) = &piped_literal
+                    {
+                        *actual = Type::StringLiteral(value.clone());
+                    } else if let Some(Arg::Positional(expr) | Arg::Named { value: expr, .. }) = source {
+                        *actual = self.refine_literal_result(expr, actual.clone());
+                    }
+                }
                 // Resolve generics
                 let generic_params = Self::collect_generic_params(&params, &return_type);
                 let return_type = if !generic_params.is_empty() {
@@ -2013,8 +2060,14 @@ impl Checker {
                 Type::Bool
             }
             BinOp::Add => {
+                let mut is_string = |ty: &Type| {
+                    let concrete = self.resolve_type_to_concrete(ty);
+                    matches!(concrete, Type::String | Type::StringLiteral(_))
+                        || concrete.is_string_literal_union()
+                };
+                let string_concat = is_string(&left_ty) || is_string(&right_ty);
                 // Rule 12: String concat with + warning
-                if matches!(left_ty, Type::String) || matches!(right_ty, Type::String) {
+                if string_concat {
                     self.emit_warning_with_help(
                         "use template literal instead of `+` for string concatenation",
                         span,
@@ -2025,7 +2078,7 @@ impl Checker {
                 }
                 if matches!(left_ty, Type::Number) && matches!(right_ty, Type::Number) {
                     Type::Number
-                } else if matches!(left_ty, Type::String) || matches!(right_ty, Type::String) {
+                } else if string_concat {
                     Type::String
                 } else {
                     left_ty
@@ -3328,6 +3381,12 @@ impl Checker {
                     let (inst_params, inst_ret) =
                         hydrator::instantiate_signature(&params, &return_type, &mut self.next_var);
                     if let Some(first_param) = inst_params.first() {
+                        let expects_literal = self.resolve_type_to_concrete(first_param)
+                            .is_string_literal_union();
+                        let literal = self.ctx.pipe_input_literal.as_ref()
+                            .filter(|_| expects_literal)
+                            .map(|value| Type::StringLiteral(value.clone()));
+                        let left_ty = literal.as_ref().unwrap_or(left_ty);
                         let unified = unify::unify(first_param, left_ty).is_ok();
                         let resolved_first = first_param.resolved();
                         if !unified && !self.types_compatible(&resolved_first, left_ty) {
@@ -4650,6 +4709,9 @@ pub fn simple_resolve_type_expr<T>(type_expr: &crate::parser::ast::TypeExpr<T>) 
                     .map(simple_resolve_type_expr)
                     .unwrap_or(Type::Unknown)
             };
+            if name == "OneOf" {
+                return Type::TsUnion(type_args.iter().map(simple_resolve_type_expr).collect());
+            }
             if let Some(builtin) = super::types::BuiltinGeneric::named(name) {
                 return builtin.resolve(arg);
             }
@@ -4693,7 +4755,7 @@ pub fn simple_resolve_type_expr<T>(type_expr: &crate::parser::ast::TypeExpr<T>) 
             // Without environment context, typeof can't be resolved
             Type::Unknown
         }
-        TypeExprKind::StringLiteral(value) => Type::foreign(format!("\"{value}\"")),
+        TypeExprKind::StringLiteral(value) => Type::StringLiteral(value.clone()),
         TypeExprKind::Intersection(types) => {
             let resolved: Vec<Type> = types.iter().map(simple_resolve_type_expr).collect();
             let mut fields = Vec::new();
