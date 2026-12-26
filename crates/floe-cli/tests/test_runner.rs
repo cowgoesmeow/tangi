@@ -29,10 +29,21 @@ fn text(output: &Output) -> String {
 
 #[test]
 fn typescript_helper_failures_keep_source_locations_in_native_and_generated_runs() {
+    let helper = "import './dep'; import 'column-dep'; /* 𐐀 */ export function check(value: number): void { if (value !== 42) { throw new Error('helper rejected value'); } }\n";
+    let column = helper[..helper.find("new Error").unwrap()]
+        .encode_utf16()
+        .count()
+        + 1;
     let root = fixture(&[
+        ("helpers/check.ts", helper),
+        ("helpers/dep.ts", "export const marker = true;"),
         (
-            "helpers/check.ts",
-            "export function check(value: number): void {\n  if (value !== 42) {\n    throw new Error('helper rejected value');\n  }\n}\n",
+            "node_modules/column-dep/package.json",
+            "{\"type\":\"module\",\"exports\":\"./index.js\"}",
+        ),
+        (
+            "node_modules/column-dep/index.js",
+            "export const marker = true;",
         ),
         (
             "suite.fl",
@@ -40,6 +51,11 @@ fn typescript_helper_failures_keep_source_locations_in_native_and_generated_runs
         ),
     ]);
     for host in ["bun", "node"] {
+        // Bun reports the Error identifier; V8 reports the start of `new Error`.
+        let expected = format!(
+            "helpers/check.ts:1:{}",
+            column + if host == "bun" { 4 } else { 0 }
+        );
         let output = command(root.path())
             .args(["--host", host, "--reporter", "json"])
             .output()
@@ -47,7 +63,10 @@ fn typescript_helper_failures_keep_source_locations_in_native_and_generated_runs
         assert!(!output.status.success(), "{}", text(&output));
         let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         let error = report["cases"][0]["error"].as_str().unwrap();
-        assert!(error.contains("helpers/check.ts:3:"), "{host}: {error}");
+        assert!(
+            error.contains(&expected),
+            "{host}: expected {expected}: {error}"
+        );
         assert!(error.contains("helper rejected value"), "{error}");
         let emitted = command(root.path())
             .args(["--host", host, "--emit-only"])
@@ -70,12 +89,29 @@ fn typescript_helper_failures_keep_source_locations_in_native_and_generated_runs
             .output()
             .unwrap();
         assert!(!output.status.success(), "{}", text(&output));
-        assert!(
-            text(&output).contains("helpers/check.ts:3:"),
-            "{}",
-            text(&output)
-        );
+        assert!(text(&output).contains(&expected), "{}", text(&output));
     }
+}
+
+#[test]
+fn malformed_typescript_inline_map_does_not_prevent_bun_execution() {
+    let root = fixture(&[
+        (
+            "helper.ts",
+            "export function value(): number { return 42; }\n//# sourceMappingURL=data:application/json;base64,not-a-map\n",
+        ),
+        (
+            "suite.fl",
+            "import { value } from \"./helper.ts\"\ntest \"helper\" { assert value() == 42 }",
+        ),
+    ]);
+    let output = command(root.path())
+        .args(["--host", "bun", "--reporter", "json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["passed"], 1);
 }
 
 #[test]

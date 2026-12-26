@@ -24,12 +24,17 @@ pub(super) fn mapper(
         ) {
             continue;
         }
-        let (generated, map) = if let Some(code) = artifacts.get(&path.with_extension("js.map")) {
+        let direct_map = artifacts.get(&path.with_added_extension("map"));
+        let interpolate = direct_map.is_some();
+        let (generated, map) = if let Some(code) = direct_map {
+            (path.clone(), SourceMap::from_json_string(code)?)
+        } else if let Some(code) = artifacts.get(&path.with_extension("js.map")) {
             (
                 path.with_extension("js"),
                 SourceMap::from_json_string(code)?,
             )
-        } else if let Some(code) = artifacts.get(path)
+        } else if original.extension().is_some_and(|ext| ext == "fl")
+            && let Some(code) = artifacts.get(path)
             && let Some(map) = crate::emit::inline_map(code)?
         {
             (path.clone(), map)
@@ -54,7 +59,7 @@ pub(super) fn mapper(
                 ]
             })
             .collect();
-        maps.push(json!({"generated": format!("{prefix}{}", super::slash(&generated)), "source": super::slash(&original), "original": format!("{prefix}{}", super::slash(&original)), "absolute": super::slash(&root.join(original)), "tokens": tokens}));
+        maps.push(json!({"generated": format!("{prefix}{}", super::slash(&generated)), "source": super::slash(&original), "original": format!("{prefix}{}", super::slash(&original)), "absolute": super::slash(&root.join(original)), "tokens": tokens, "interpolate": interpolate}));
     }
     Ok(format!(
         r#"function floeFrames(error) {{
@@ -72,7 +77,7 @@ pub(super) fn mapper(
   const relativeURL = path => new URL(path.split('/').map(encodeURIComponent).join('/'), import.meta.url).href;
   for (const map of {maps}) {{
     floeLocations.set(stackKey(relativeURL(map.generated)), map);
-    floeOriginals.set(stackKey(relativeURL(map.original)), map.source);
+    if (!map.interpolate) floeOriginals.set(stackKey(relativeURL(map.original)), map.source);
     floeOriginals.set(map.absolute, map.source);
   }}
   for (const line of error.stack.split('\n').slice(1)) {{
@@ -96,7 +101,7 @@ pub(super) fn mapper(
       }}
       const token = map.tokens[low - 1];
       if (!token || token[0] !== row || !token[4]) continue;
-      location = `${{map.source}}:${{token[2] + 1}}:${{token[3] + 1}}`;
+      location = `${{map.source}}:${{token[2] + 1}}:${{token[3] + 1 + (map.interpolate ? column - token[1] : 0)}}`;
     }}
     if (frames.at(-1) !== location) frames.push(location);
   }}
