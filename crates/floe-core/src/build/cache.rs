@@ -116,14 +116,13 @@ impl CacheStore {
             let first = Self::partition_fingerprint(&file, len, 0);
             // A process limit can prevent spawning. Read those partitions here;
             // still join all workers and fail closed on any read error or panic.
-            let [second, third, fourth, fifth, sixth, seventh, eighth] = workers.map(|worker| {
-                match worker {
+            let [second, third, fourth, fifth, sixth, seventh, eighth] =
+                workers.map(|worker| match worker {
                     Ok(handle) => handle.join().map_err(|_| {
                         std::io::Error::other("executable fingerprint worker panicked")
                     })?,
                     Err(part) => Self::partition_fingerprint(&file, len, part),
-                }
-            });
+                });
             Ok([
                 first?, second?, third?, fourth?, fifth?, sixth?, seventh?, eighth?,
             ])
@@ -182,8 +181,9 @@ impl CacheStore {
         let end = if part == 7 { len } else { start + len / 8 };
         let mut offset = start;
         let mut hash = xxhash_rust::xxh3::Xxh3Default::new();
-        // Worker and caller stacks may be smaller than one read buffer.
-        let mut buf = vec![0; 256 * 1024];
+        // Eight workers read and hash concurrently. Keep their combined scratch
+        // space at 512 KiB without depending on caller or worker stack sizes.
+        let mut buf = vec![0; 64 * 1024];
         while offset < end {
             let size = (end - offset).min(buf.len() as u64) as usize;
             #[cfg(unix)]
