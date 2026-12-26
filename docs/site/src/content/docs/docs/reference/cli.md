@@ -338,7 +338,9 @@ and `--root-dir`. If `native/` is a sibling of `src/`, use
 `floe build src/ --root-dir . --emit js --out-dir dist`; the output keeps both
 `dist/src/` and `dist/native/`. Watch observes the loader, nested modules and typed
 companions. Missing relative `.cjs` fallbacks executed inside a caught `try` remain
-optional; deferred function bodies and default parameters need their own catch.
+optional; deferred function bodies, default parameters and instance field/accessor
+initializers need their own catch. Static initializers and computed class keys
+retain the class definition's enclosing catch.
 Watch also notices when optional files appear or disappear. Symlinked loader
 or declaration aliases are rejected; import the actual module path instead.
 Bare package imports remain external.

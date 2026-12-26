@@ -25,6 +25,8 @@ fn commonjs_deferred_requires_are_not_protected_by_the_exporting_try() {
         "try { exports.load = function () { return require('./missing.cjs'); }; } catch {}",
         "try { exports.load = function (value = require('./missing.cjs')) { return value; }; } catch {}",
         "try { exports.load = (value = require('./missing.cjs')) => value; } catch {}",
+        "try { exports.Loader = class { dependency = require('./missing.cjs'); }; } catch {}",
+        "try { exports.Loader = class { accessor dependency = require('./missing.cjs'); }; } catch {}",
     ] {
         let dir = fixture(&[
             ("package.json", r#"{"type":"module"}"#),
@@ -45,6 +47,30 @@ fn commonjs_deferred_requires_are_not_protected_by_the_exporting_try() {
                 .contains("unresolved relative module ./missing.cjs"),
             "{loader}: {result:?}"
         );
+    }
+}
+
+#[test]
+fn commonjs_class_definition_loads_keep_their_enclosing_catch() {
+    for loader in [
+        "try { exports.Loader = class { static dependency = require('./missing.cjs'); }; } catch {}",
+        "try { exports.Loader = class { [require('./missing.cjs')] = 1; }; } catch {}",
+        "try { exports.Loader = class { static accessor dependency = require('./missing.cjs'); }; } catch {}",
+        "try { exports.Loader = class { accessor [require('./missing.cjs')] = 1; }; } catch {}",
+    ] {
+        let dir = fixture(&[
+            ("package.json", r#"{"type":"module"}"#),
+            (
+                "src/main.fl",
+                "import trusted { load } from \"./loader.cjs\"\nexport fn answer(): number { load() }\n",
+            ),
+            ("src/loader.cjs", loader),
+            (
+                "src/loader.d.cts",
+                "export declare function load(): number;\n",
+            ),
+        ]);
+        success(build_js(dir.path()));
     }
 }
 

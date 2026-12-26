@@ -7,7 +7,8 @@ use floe_core::environment::{Environment, Runtime};
 use floe_core::interop::native::Project;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Argument, CallExpression, Expression, FormalParameters, FunctionBody, TryStatement,
+    AccessorProperty, Argument, CallExpression, Expression, FormalParameters, FunctionBody,
+    PropertyDefinition, TryStatement,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
@@ -194,9 +195,37 @@ fn copied_module(path: &Path) -> bool {
 struct CommonJsRequests {
     requests: Vec<(String, bool)>,
     caught: bool,
+    deferred_initializer: Option<oxc_span::Span>,
 }
 
 impl<'a> Visit<'a> for CommonJsRequests {
+    fn visit_property_definition(&mut self, node: &PropertyDefinition<'a>) {
+        let deferred = self.deferred_initializer;
+        if !node.r#static {
+            self.deferred_initializer = node.value.as_ref().map(oxc_span::GetSpan::span);
+        }
+        walk::walk_property_definition(self, node);
+        self.deferred_initializer = deferred;
+    }
+
+    fn visit_accessor_property(&mut self, node: &AccessorProperty<'a>) {
+        let deferred = self.deferred_initializer;
+        if !node.r#static {
+            self.deferred_initializer = node.value.as_ref().map(oxc_span::GetSpan::span);
+        }
+        walk::walk_accessor_property(self, node);
+        self.deferred_initializer = deferred;
+    }
+
+    fn visit_expression(&mut self, node: &Expression<'a>) {
+        let caught = self.caught;
+        if self.deferred_initializer == Some(oxc_span::GetSpan::span(node)) {
+            self.caught = false;
+        }
+        walk::walk_expression(self, node);
+        self.caught = caught;
+    }
+
     fn visit_function_body(&mut self, node: &FunctionBody<'a>) {
         let caught = std::mem::replace(&mut self.caught, false);
         walk::walk_function_body(self, node);
@@ -280,22 +309,24 @@ fn commonjs_dependencies(
 
 fn canonical_module(path: &Path) -> Result<PathBuf> {
     let canonical = path.canonicalize()?;
-    if copied_module(path) {
-        let mut lexical = PathBuf::new();
+    if copied_module(path) && path != canonical {
+        // Inspect lexical components rather than comparing absolute spellings:
+        // Windows canonical paths can add a verbatim prefix to an ordinary path.
+        // Checking each component also rejects aliases in parent directories.
+        let mut ancestor = PathBuf::new();
         for component in path.components() {
-            match component {
-                std::path::Component::CurDir => {}
-                std::path::Component::ParentDir => {
-                    lexical.pop();
-                }
-                component => lexical.push(component),
+            ancestor.push(component);
+            if matches!(component, std::path::Component::Prefix(_)) {
+                continue;
             }
+            ensure!(
+                !std::fs::symlink_metadata(&ancestor)?
+                    .file_type()
+                    .is_symlink(),
+                "symlinked CommonJS module aliases are unsupported: {}",
+                path.display()
+            );
         }
-        ensure!(
-            lexical == canonical,
-            "symlinked CommonJS module aliases are unsupported: {}",
-            path.display()
-        );
     }
     Ok(canonical)
 }
@@ -1469,6 +1500,16 @@ fn compose_maps(js: &Path, inner: &SourceMap, outer: &str, interpolate: bool) ->
 #[cfg(test)]
 mod commonjs_dependency_tests {
     use super::*;
+
+    #[test]
+    fn ordinary_and_canonical_absolute_loader_paths_resolve_identically() {
+        let directory = tempfile::tempdir().unwrap();
+        let ordinary = directory.path().join("loader.cjs");
+        std::fs::write(&ordinary, "exports.value = 42;").unwrap();
+        let canonical = ordinary.canonicalize().unwrap();
+        assert_eq!(canonical_module(&ordinary).unwrap(), canonical);
+        assert_eq!(canonical_module(&canonical).unwrap(), canonical);
+    }
 
     #[test]
     fn only_caught_missing_requires_are_optional() {
