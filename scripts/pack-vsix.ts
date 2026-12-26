@@ -13,6 +13,13 @@ export function editorVersion(version: string): string {
   assert(Number(patch) < 1000 && Number(rebuild) < 1000, "VSIX version component overflow");
   return `${Number(major)}.${Number(minor)}.${Number(patch) * 1000 + Number(rebuild)}`;
 }
+export function assertEditorUpgrade(previous: string, candidate: string) {
+  const before = editorVersion(previous).split(".").map(Number);
+  const after = editorVersion(candidate).split(".").map(Number);
+  const differing = before.findIndex((part, index) => part !== after[index]);
+  assert(differing !== -1 && before[differing] < after[differing],
+    "Previous extension version must be strictly lower than the candidate");
+}
 export const asset = `floe-vscode-${release}.vsix`;
 export const files = ["extension.vsixmanifest", "[Content_Types].xml", ...["package.json", "out/extension.js", "LICENSE", "THIRD-PARTY-NOTICES", "language-configuration.json", "syntaxes/floe.tmLanguage.json", "snippets/floe.json", "icons/floe-icon.png", "icons/logo.svg"].map(p => `extension/${p}`)].sort();
 const run = (command: string, args: string[], cwd = repo) => execFileSync(command, args, { cwd, encoding: "utf8" });

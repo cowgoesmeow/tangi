@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
-import { repo, release, asset, editorVersion, packVsix, verifyVsix } from "./pack-vsix";
+import { repo, release, asset, editorVersion, assertEditorUpgrade, packVsix, verifyVsix } from "./pack-vsix";
 
 const work = mkdtempSync(join(tmpdir(), "floe-editor-"));
 const code = resolve(process.env.VSCODE ?? join(repo, "dist/vscode-runtime/VSCode-linux-x64/bin/code"));
@@ -30,8 +30,11 @@ try {
   // Exercise an actual lower installed version before upgrading the same profile.
   const old = `${match[1]}.${Number(match[2]) - 1}.${match[3]}-privfloe.${match[4]}`;
   const previous = process.env.PREVIOUS_VSIX ?? join(work, "previous.vsix");
+  const previousRelease = process.env.PREVIOUS_RELEASE ?? old;
+  assertEditorUpgrade(previousRelease, release);
   if (!process.env.PREVIOUS_VSIX) await packVsix(previous, old);
-  for (const [file, version] of [[previous, process.env.PREVIOUS_RELEASE ?? old], [artifact, release]]) {
+  verifyVsix(previous, previousRelease);
+  for (const [file, version] of [[previous, previousRelease], [artifact, release]]) {
     writeFileSync(join(work, "profile/User/settings.json"), JSON.stringify({ ...(version === release ? { "floe.serverPath": floe } : {}), "extensions.autoUpdate": false, "extensions.autoCheckUpdates": false, "update.mode": "none", "telemetry.telemetryLevel": "off", "security.workspace.trust.enabled": false }));
     run(["--install-extension", file, "--force"]);
     writeFileSync(join(work, "project/main.fl"), 'fn greeting( name:string):string{ name }\nconst broken: number = "wrong"\ngre\n');
