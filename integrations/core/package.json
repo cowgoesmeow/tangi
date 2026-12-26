@@ -1,6 +1,6 @@
 {
   "name": "@floeorg/core",
-  "version": "0.22.0-privfloe.1",
+  "version": "0.23.0-privfloe.1",
   "description": "Shared compilation logic for Floe integration plugins",
   "type": "module",
   "main": "dist/index.js",

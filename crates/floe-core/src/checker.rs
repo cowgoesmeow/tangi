@@ -151,7 +151,10 @@ pub(crate) fn body_has_promise_await<T>(expr: &Expr<T>) -> bool {
                 otherwise,
             } => branches.iter().any(|b| walk(&b.condition) || walk(&b.body)) || walk(otherwise),
             ExprKind::Match { subject, arms } => {
-                walk(subject) || arms.iter().any(|a| walk(&a.body))
+                walk(subject)
+                    || arms.iter().any(|arm| {
+                        arm.guard.as_ref().is_some_and(walk) || walk(&arm.body)
+                    })
             }
             ExprKind::Array(items) | ExprKind::Tuple(items) => items.iter().any(walk),
             // Don't recurse into nested arrows — they're separate async contexts
@@ -186,6 +189,7 @@ pub(crate) struct CheckContext {
     pub inside_lambda: bool,
     /// The return type of the current function (for ? validation).
     pub current_return_type: Option<Type>,
+    pub pipe_input_literal: Option<String>,
     /// Whether we are currently inside a `collect` block.
     pub inside_collect: bool,
     /// The error type collected from `?` operations inside a `collect` block.
@@ -667,12 +671,12 @@ impl Checker {
     /// and ambient types. Replaces the need to branch between `new()`,
     /// `with_imports()`, `with_all_imports()` at call sites.
     pub fn from_context(
-        fl_imports: HashMap<String, ResolvedImports>,
+        fl_imports: Arc<HashMap<String, ResolvedImports>>,
         dts_imports: HashMap<String, Vec<DtsExport>>,
         ambient: Option<crate::interop::ambient::AmbientDeclarations>,
     ) -> Self {
         let mut checker = Self::with_runtime_defaults(ambient.is_none());
-        checker.resolved_imports = Arc::new(fl_imports);
+        checker.resolved_imports = fl_imports;
         checker.dts_imports = dts_imports;
         if let Some(ambient) = ambient {
             checker.register_ambient_types(ambient);

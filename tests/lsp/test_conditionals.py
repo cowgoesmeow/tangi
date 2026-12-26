@@ -129,6 +129,6 @@ def test_incomplete_conditional_recovers_after_document_change(lsp):
     assert notifications, "No diagnostics published after repairing conditional"
     assert diag_errors(notifications) == [], notifications
     text = hover_text(lsp.hover(URI, *at(repaired, "after")))
-    assert text is not None and "string" in text, text
+    assert text is not None and '"yes" | "no"' in text, text
     locations = def_locations(lsp.goto_definition(URI, *at(repaired, "result", nth=1)))
     assert any(location["range"]["start"]["line"] == 0 for location in locations), locations

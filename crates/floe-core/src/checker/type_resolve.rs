@@ -117,6 +117,9 @@ impl Checker {
                 type_args,
                 bounds,
             } => {
+                if name == "OneOf" {
+                    return Type::TsUnion(type_args.iter().map(|arg| self.resolve_type(arg)).collect());
+                }
                 // Store bounds information for later trait bound checking
                 if !bounds.is_empty() {
                     self.env.define_type_param_bounds(name, bounds.clone());
@@ -176,7 +179,7 @@ impl Checker {
                     first.unwrap_or(Type::Unknown)
                 }
             }
-            TypeExprKind::StringLiteral(value) => Type::foreign(format!("\"{value}\"")),
+            TypeExprKind::StringLiteral(value) => Type::StringLiteral(value.clone()),
             TypeExprKind::TypeOf(name) => {
                 let root = name.split('.').next().unwrap_or(name);
                 self.unused.used_names.insert(root.to_string());

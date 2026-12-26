@@ -57,7 +57,7 @@ function checkStandalone(compiler, legacy) {
     .map(entry => [join(entry.parentPath, entry.name), readFileSync(join(entry.parentPath, entry.name))]));
   // Keep the package, output tree and caches in place across compiler changes.
   for (const [step, compiler] of (previous ? [previous, cli, previous] : [cli]).entries()) {
-    const legacy = compiler === previous;
+    const legacy = /^floe 0\.21\./.test(execFileSync(compiler, ['--version'], { encoding: 'utf8' }));
     cpSync('tests/compatibility/0.12/src', join(root, 'lib'), { recursive: true });
     if (!legacy) run(compiler, 'check', 'lib', '--fix');
     const sample = read('lib/sample.fl');
