@@ -16,7 +16,7 @@ use crate::resolve::{ImportSource, ResolvedImports, TsconfigPaths, classify_impo
 use crate::walk::walk_item;
 
 use super::TsrsResult;
-use super::probe_gen::{type_decl_to_ts, type_expr_to_ts};
+use super::probe_gen::{type_decl_with_variants_to_ts, type_expr_to_ts, unambiguous_variants};
 use super::render::{render, render_type_args};
 
 #[derive(Clone, Copy)]
@@ -395,9 +395,15 @@ impl<'a> Plan<'a> {
         self.source.push_str("type $Result<T> = { ok: true; value: T } | { ok: false; error: Error };\ndeclare function $caught<T>(value: T): [T] extends [Promise<infer U>] ? Promise<$Result<U>> : $Result<T>;\n");
         let mut bindings: Vec<_> = imports.keys().copied().collect();
         self.declare_locals(program, &mut bindings)?;
+        let bare_variants = unambiguous_variants(program.items.iter().filter_map(|item| {
+            match &item.kind {
+                ItemKind::TypeDecl(decl) => Some(decl),
+                _ => None,
+            }
+        }));
         for item in &program.items {
             if let ItemKind::TypeDecl(decl) = &item.kind {
-                self.source.push_str(&type_decl_to_ts(decl));
+                self.source.push_str(&type_decl_with_variants_to_ts(decl, &bare_variants));
                 self.source.push('\n');
                 if let crate::parser::ast::TypeDef::Union(variants) = &decl.def {
                     self.unit_variants.extend(
@@ -407,7 +413,9 @@ impl<'a> Plan<'a> {
                     if variants.iter().any(|variant| variant.fields.is_empty()) {
                         bindings.push(decl.name.as_str());
                     }
-                    bindings.extend(variants.iter().map(|variant| variant.name.as_str()));
+                    bindings.extend(variants.iter().filter_map(|variant| {
+                        bare_variants.contains(variant.name.as_str()).then_some(variant.name.as_str())
+                    }));
                 }
             }
         }

@@ -28,6 +28,50 @@ fn check(root: &std::path::Path, source: &str) -> floe_core::analyse::AnalysedMo
 }
 
 #[test]
+fn shared_unit_variants_keep_both_qualified_owners() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"target":"ES2022","types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("sdk.ts"),
+        r#"export function first(value: { __tag: "All" } | { __tag: "One" }): boolean { return true; }
+export function second(value: { __tag: "All" } | { __tag: "Two" }): boolean { return true; }"#,
+    )
+    .unwrap();
+    let source = r#"import trusted { first, second } from "./sdk"
+type First = All | One
+type Second = All | Two
+export fn both(): boolean { first(First.All) && second(Second.All) }
+export fn unique(): boolean { first(One) && second(Two) }
+"#;
+    let analysed = check(dir.path(), source);
+    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
+    let path = dir.path().join("forward.fl");
+    fs::write(&path, source).unwrap();
+    let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&path, source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(dir.path().join("forward.ts"), compiled.code).unwrap();
+    fs::write(
+        dir.path().join("consumer.ts"),
+        r#"import { both, unique } from "./forward"; both(); unique();"#,
+    )
+    .unwrap();
+    check_strict_result_consumer(dir.path());
+    for bad in [
+        source.replace("first(First.All)", "first(Two)"),
+        source.replace("second(Second.All)", "second(One)"),
+        source.replace("first(First.All)", "first(All)"),
+    ] {
+        assert!(!check(dir.path(), &bad).diagnostics.is_empty(), "accepted {bad}");
+    }
+}
+
+#[test]
 fn generic_union_foreign_probes_preserve_tagged_payloads() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

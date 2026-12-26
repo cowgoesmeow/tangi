@@ -50,7 +50,8 @@ pub(super) fn render_variants(
         ExprKind::Construct { type_name, args, spread: None, .. }
             if args.is_empty() && unit_variants.contains(&type_name.as_str()) =>
         {
-            out.push_str(type_name);
+            write!(out, "{{ {}: {} }}", crate::type_layout::TAG_FIELD,
+                serde_json::to_string(type_name).ok()?).ok()?;
         }
         ExprKind::Call { args, .. }
         | ExprKind::Construct {
