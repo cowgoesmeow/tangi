@@ -68,7 +68,7 @@ pub(super) fn watch_dependencies(dependencies: &mut BTreeSet<PathBuf>) -> Result
             continue;
         };
         let mut targets = BTreeSet::new();
-        if commonjs_dependencies(&file, &code, &mut targets, true).is_err() {
+        if commonjs_dependencies(&file, &code, &mut targets, true, None).is_err() {
             complete = false;
         }
         // References can introduce ambient types without a module edge. Fall
@@ -252,11 +252,34 @@ impl<'a> Visit<'a> for CommonJsRequests {
     }
 
     fn visit_call_expression(&mut self, node: &CallExpression<'a>) {
-        if matches!(&node.callee, Expression::Identifier(name) if name.name == "require")
-            && let Some(Argument::StringLiteral(name)) = node.arguments.first()
-            && name.value.ends_with(".cjs")
+        let require = match &node.callee {
+            Expression::Identifier(name) => name.name == "require",
+            Expression::StaticMemberExpression(member) => {
+                matches!(&member.object, Expression::Identifier(name) if name.name == "module")
+                    && member.property.name == "require"
+            }
+            Expression::ComputedMemberExpression(member) => {
+                matches!(&member.object, Expression::Identifier(name) if name.name == "module")
+                    && matches!(&member.expression, Expression::StringLiteral(name) if name.value == "require")
+            }
+            _ => false,
+        };
+        let name = match node.arguments.first() {
+            Some(Argument::StringLiteral(name)) => Some(name.value.as_str()),
+            Some(Argument::TemplateLiteral(template)) if template.expressions.is_empty() => {
+                template
+                    .quasis
+                    .first()
+                    .and_then(|quasi| quasi.value.cooked.as_ref())
+                    .map(|name| name.as_str())
+            }
+            _ => None,
+        };
+        if require
+            && let Some(name) = name
+            && name.ends_with(".cjs")
         {
-            self.requests.push((name.value.to_string(), self.caught));
+            self.requests.push((name.to_owned(), self.caught));
         }
         walk::walk_call_expression(self, node);
     }
@@ -267,6 +290,7 @@ fn commonjs_dependencies(
     code: &str,
     targets: &mut BTreeSet<PathBuf>,
     observe_missing: bool,
+    root: Option<&Path>,
 ) -> Result<()> {
     if !file.extension().is_some_and(|ext| ext == "cjs") {
         return Ok(());
@@ -284,6 +308,9 @@ fn commonjs_dependencies(
     requires.visit_program(&parsed.program);
     for (name, optional) in requires.requests {
         ensure!(!Path::new(&name).is_absolute(), "absolute import: {name}");
+        if let Some(root) = root {
+            validate_deployment_request(file, &name, root)?;
+        }
         if name.starts_with("./") || name.starts_with("../") {
             ensure!(
                 !name.contains(['\\', '?', '#', '\0']),
@@ -303,6 +330,36 @@ fn commonjs_dependencies(
             }
         }
         deployment_target(file, &name, targets)?;
+    }
+    Ok(())
+}
+
+// A preserved request must stay inside the emitted tree at every step. Merely
+// canonicalizing its final target permits escapes such as ../src/dep.cjs.
+fn validate_deployment_request(file: &Path, name: &str, root: &Path) -> Result<()> {
+    if !name.starts_with("./") && !name.starts_with("../") {
+        return Ok(());
+    }
+    let parent = file.parent().context("missing module directory")?;
+    let mut depth = parent
+        .strip_prefix(root)
+        .context("module is outside deployment root")?
+        .components()
+        .count();
+    for component in Path::new(name).components() {
+        match component {
+            std::path::Component::ParentDir => {
+                ensure!(
+                    depth > 0,
+                    "{}: relative module {name} escapes --root-dir {}",
+                    file.display(),
+                    root.display()
+                );
+                depth -= 1;
+            }
+            std::path::Component::Normal(_) => depth += 1,
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -410,6 +467,7 @@ fn source_graph(
     }
     if let Some(requests) = traverse {
         let mut outputs = BTreeSet::new();
+        let root = cwd.join(prefix);
         while let Some(file) = pending.pop_first() {
             if !visited.insert(file.clone()) {
                 continue;
@@ -446,12 +504,16 @@ fn source_graph(
             };
             let code = sources.get_mut(&path).context("missing module body")?;
             let mut targets = BTreeSet::new();
-            commonjs_dependencies(&file, code, &mut targets, false)?;
+            commonjs_dependencies(&file, code, &mut targets, false, Some(&root))?;
             let map = rewrite_inner(
                 &file,
                 code,
                 requests,
-                |name| deployment_target(&file, name, &mut targets),
+                |name| {
+                    let target = deployment_target(&file, name, &mut targets)?;
+                    validate_deployment_request(&file, target.as_deref().unwrap_or(name), &root)?;
+                    Ok(target)
+                },
                 matches!(requests, Requests::Runtime)
                     && matches!(
                         file.extension().and_then(|ext| ext.to_str()),
@@ -1347,6 +1409,13 @@ pub(super) fn deployment_target(
         "unsupported relative module specifier: {name}"
     );
     let base = file.parent().context("missing module directory")?;
+    if file.to_string_lossy().ends_with(".d.cts") && name.ends_with(".cjs") {
+        let declaration = base.join(name).with_extension("d.cts");
+        if declaration.is_file() {
+            pending.insert(canonical_module(&declaration)?);
+            return Ok(None);
+        }
+    }
     let explicit = [".fl", ".ts", ".tsx"]
         .iter()
         .find_map(|ext| name.strip_suffix(ext));
@@ -1520,13 +1589,13 @@ mod commonjs_dependency_tests {
             "try { require('./missing.cjs'); } finally {}",
             "try {} catch { require('./missing.cjs'); }",
         ] {
-            assert!(commonjs_dependencies(&file, code, &mut BTreeSet::new(), false).is_err());
+            assert!(commonjs_dependencies(&file, code, &mut BTreeSet::new(), false, None).is_err());
         }
         let code = "try { require('./missing.cjs'); } catch {}";
         let mut targets = BTreeSet::new();
-        commonjs_dependencies(&file, code, &mut targets, false).unwrap();
+        commonjs_dependencies(&file, code, &mut targets, false, None).unwrap();
         assert!(targets.is_empty());
-        commonjs_dependencies(&file, code, &mut targets, true).unwrap();
+        commonjs_dependencies(&file, code, &mut targets, true, None).unwrap();
         assert!(targets.contains(&directory.path().join("./missing.cjs")));
     }
 

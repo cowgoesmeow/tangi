@@ -1347,7 +1347,9 @@ floe build src/              # compilation errors exit nonzero without replacing
 floe build src/ --out-dir dist/  # specify output directory
 floe build src/ --emit js --out-dir dist/  # ESM .js, .js.map, .d.ts under dist/; include reachable local TS
 # build/watch --root-dir overrides the stripped directory (JS: input directory or file parent; TS: project root). Use --root-dir . for the old JS layout or sibling imports.
-# Relative .cjs imports preserve runtime paths; build/watch copy reachable .cjs loaders and paired .d.cts types, including literal relative .cjs require edges.
+# Relative .cjs imports preserve runtime paths; build/watch copy reachable loaders/paired .d.cts types. Static require/module.require requests accept quoted strings and substitution-free template literals.
+# .d.cts imports of ./options.cjs prefer options.d.cts and recursively copy declarations without requiring a runtime options.cjs.
+# Preserved relative module requests may not escape --root-dir even if they re-enter it; use root-contained paths or widen --root-dir.
 # For sibling src/ and native/ directories use: floe build src/ --root-dir . --emit js --out-dir dist (outputs dist/src/ and dist/native/).
 # Missing .cjs require fallbacks executed inside caught try blocks are optional; deferred functions/default parameters/instance field and accessor initializers need their own catch. Static class initializers and computed keys keep the enclosing catch. Watch tracks optional files appearing/disappearing.
 # Symlinked .cjs/.d.cts module aliases are unsupported; import actual module paths.
