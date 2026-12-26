@@ -1,6 +1,6 @@
 use crate::checker::Type;
 use crate::lowering::{Input, Invocation, Target, value};
-use crate::parser::ast::{ExprKind, TypedArg, TypedExpr, TypedTypeExpr};
+use crate::parser::ast::{ExprKind, TypedArg, TypedExpr, TypedParam, TypedTypeExpr};
 use crate::pretty::{self, Document};
 
 use super::generator::TypeScriptGenerator;
@@ -359,6 +359,15 @@ impl TypeScriptGenerator<'_> {
         expr: &TypedExpr,
         return_type: &TypedTypeExpr,
     ) -> Option<Document> {
+        let (array, param, body) = self.filter_map_statement_parts(expr, return_type)?;
+        Some(self.emit_filter_map_statement(array, param, body, return_type))
+    }
+
+    fn filter_map_statement_parts<'a>(
+        &self,
+        expr: &'a TypedExpr,
+        return_type: &TypedTypeExpr,
+    ) -> Option<(&'a TypedExpr, &'a TypedParam, &'a TypedExpr)> {
         let array_return = match &return_type.kind {
             crate::parser::ast::TypeExprKind::Array(_) => true,
             crate::parser::ast::TypeExprKind::Named { name, .. } => name == "Array",
@@ -429,6 +438,16 @@ impl TypeScriptGenerator<'_> {
         {
             return None;
         }
+        Some((array, param, body))
+    }
+
+    fn emit_filter_map_statement(
+        &mut self,
+        array: &TypedExpr,
+        param: &TypedParam,
+        body: &TypedExpr,
+        return_type: &TypedTypeExpr,
+    ) -> Document {
         let result_type = self.emit_type_expr(return_type);
         let input_annotation = param.type_ann.as_ref().map(|ty| self.emit_type_expr(ty));
         let (declarations, contents) = self.in_projection_scope(|this| {
@@ -462,7 +481,7 @@ impl TypeScriptGenerator<'_> {
                 pretty::str("; if ($mapped !== undefined) $result.push($mapped); } return $result;"),
             ])
         });
-        Some(Self::function_block(declarations, contents))
+        Self::function_block(declarations, contents)
     }
 
     fn captures_receiver(plan: &Invocation, callee: &TypedExpr) -> bool {
