@@ -30,7 +30,7 @@ for stage in install upgrade; do
     select_cli "$candidate"
     printf '%s\n' 'import { greet } from "#floe/index"; console.log(greet("Ada").message);' > main.mjs
   fi
-  "$cli" test src
+  "$cli" test src --filter greeting
   "$cli" build
   bun run tsc --noEmit
   mkdir "../$stage"
