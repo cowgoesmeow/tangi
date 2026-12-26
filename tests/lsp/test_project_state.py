@@ -67,7 +67,7 @@ def test_open_change_close_and_disk_changes_recheck_the_importer(lsp, tmp_path):
 def test_react_19_jsx_signature_keeps_hook_types(lsp, tmp_path):
     root = Path(__file__).resolve().parents[2]
     (tmp_path / "node_modules").symlink_to(root / "node_modules", target_is_directory=True)
-    source = (root / "crates/floe-cli/src/scaffold/FloeCounter.fl").read_text()
+    source = (root / "tests/lsp/fixtures/FloeCounter.fl").read_text()
     diagnostics = open_and_diagnose(lsp, (tmp_path / "FloeCounter.fl").as_uri(), source)
     assert not diagnostics.all, diagnostics.all
 
