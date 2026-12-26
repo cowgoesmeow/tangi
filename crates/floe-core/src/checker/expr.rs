@@ -177,7 +177,11 @@ impl Checker {
             ExprKind::Binary { left, op, right } => self.check_binary(left, *op, right, expr.span),
             ExprKind::Unary { op, operand } => self.check_unary(*op, operand, expr.span),
             ExprKind::Pipe { left, right } => {
-                let expected = self.pipe_input_context(right);
+                let checked_callee = self.prepare_pipe_callee(right);
+                let expected = self.pipe_input_context(
+                    right,
+                    checked_callee.as_ref().map(|(_, ty)| ty),
+                );
                 let left_ty = self.check_expr_with_expected(left, expected);
                 // Special case: `chain_call() |> await` — look up the awaited chain probe
                 // which captures `Awaited<ReturnType<typeof chain>>`. This handles drizzle-style
@@ -207,7 +211,10 @@ impl Checker {
                     _ => None,
                 };
                 self.with_context(
-                    |ctx| ctx.pipe_input_literal = literal,
+                    |ctx| {
+                        ctx.pipe_input_literal = literal;
+                        ctx.checked_pipe_callee = checked_callee;
+                    },
                     |this| this.check_pipe_right(&left_ty, right),
                 )
             }
@@ -1393,7 +1400,12 @@ impl Checker {
         // `add3(_, 5, _)` lowers to `(a, c) => add3(a, 5, c)`.
         let has_placeholder = args.iter().any(is_hole);
 
-        let callee_ty = self.check_expr_with_expected(callee, None);
+        let callee_ty = self.ctx.checked_pipe_callee
+            .take_if(|(id, _)| *id == callee.id)
+            .map_or_else(
+                || self.check_expr_with_expected(callee, None),
+                |(_, ty)| ty,
+            );
         let argument_context = hydrator::instantiate(&callee_ty, &mut self.next_var);
         let context_offset = usize::from(!piped_ty_was_none && !has_placeholder);
         // Pass 1: check non-arrow args now. Arrow args are deferred (marked
@@ -3475,37 +3487,52 @@ impl Checker {
             .insert(expr.id, constructor);
     }
 
-    fn pipe_callee_context(&self, callee: &Expr) -> Option<Type> {
-        match &callee.kind {
-            ExprKind::Identifier(name) => self.env.lookup(name).cloned(),
-            ExprKind::Grouped(inner) => self.pipe_callee_context(inner),
-            ExprKind::Call { callee, .. } => match self.pipe_callee_context(callee)?.resolved() {
-                Type::Function { return_type, .. } => Some((*return_type).clone()),
-                _ => None,
-            },
-            ExprKind::Member { object, field } => {
-                if let ExprKind::Identifier(module) = &object.kind
-                    && let Some(signature) = self.stdlib.lookup(module, field)
-                {
-                    return Some(Type::Function {
-                        params: signature.params.clone(),
-                        required_params: signature.params.len(),
-                        return_type: Arc::new(signature.return_type.clone()),
-                    });
-                }
-                let receiver = self.pipe_callee_context(object)?;
-                Some(self.resolve_member_type_silent(&receiver, field))
-            }
-            _ => None,
+    fn prepare_pipe_callee(&mut self, right: &Expr) -> Option<(ExprId, Type)> {
+        let ExprKind::Call { callee, .. } = &right.kind else {
+            return None;
+        };
+        let mut target = callee.as_ref();
+        while let ExprKind::Grouped(inner) = &target.kind {
+            target = inner;
         }
+        let ExprKind::Member { object, field } = &target.kind else {
+            return None;
+        };
+        if let ExprKind::Identifier(module) = &object.kind {
+            if self.stdlib.lookup(module, field).is_some() {
+                return None;
+            }
+            if let Some(overloads) = self.for_block_overloads.get(field) {
+                let receiver = self.env.lookup(module)
+                    .map(super::dispatch::receiver_name)
+                    .unwrap_or_else(|| module.as_str().into());
+                if overloads.iter().any(|(name, _)| name == receiver.as_ref()) {
+                    return None;
+                }
+            }
+        }
+        Some((callee.id, self.check_expr_with_expected(callee, None)))
     }
 
-    fn pipe_input_context(&mut self, right: &Expr) -> Option<Type> {
+    fn pipe_input_context(&mut self, right: &Expr, checked_callee: Option<&Type>) -> Option<Type> {
         let (callee, args) = match &right.kind {
             ExprKind::Call { callee, args, .. } => (callee.as_ref(), args.as_slice()),
             _ => (right, &[][..]),
         };
-        let signature = self.pipe_callee_context(callee)?;
+        let signature = checked_callee.cloned().or_else(|| match &callee.kind {
+            ExprKind::Identifier(name) => self.env.lookup(name).cloned(),
+            ExprKind::Member { object, field } => {
+                let ExprKind::Identifier(module) = &object.kind else {
+                    return None;
+                };
+                self.stdlib.lookup(module, field).map(|signature| Type::Function {
+                    params: signature.params.clone(),
+                    required_params: signature.params.len(),
+                    return_type: Arc::new(signature.return_type.clone()),
+                })
+            }
+            _ => None,
+        })?;
         let signature = self.resolve_type_to_concrete(&signature);
         let Type::Function { params, return_type, .. } = signature else {
             return None;

@@ -567,6 +567,9 @@ export fn local(): Result<number, string> {
     const localOps = { accept: accept }
     Ok(7) |> localOps.accept("local")
 }
+export const inline: Result<number, string> = Ok(9) |> ({ accept: accept }).accept("note")
+export const selected: Result<number, string> = Ok(10) |> (if true { ops } else { ops }).accept("note")
+export const indexed: Result<number, string> = Ok(11) |> (ops, nested)[0].accept("note")
 export fn computed(): Result<number, string> {
     let calls = 0
     const factory = () => { calls = calls + 1
@@ -585,6 +588,7 @@ for (const [result, expected] of [
     [members.result, 1], [members.nestedResult, 2], [members.placeholder, 3],
     [members.grouped, 4], [members.declared(), 6], [members.local(), 7],
     [members.computed(), 8],
+    [members.inline, 9], [members.selected, 10], [members.indexed, 11],
 ] as const) {
     if (!result.ok || result.value !== expected) throw Error('member pipe input');
 }
@@ -598,9 +602,32 @@ if (changed.__tag !== 'Ready' || changed.value !== 'rendered') throw Error('memb
         ("member", "Ok(\"wrong\") |> ops.accept(\"note\")"),
         ("nested", "Ok(\"wrong\") |> nested.service.ops.accept(_, \"note\")"),
         ("different_result", "Ok(\"wrong\") |> ops.render(\"note\")"),
+        ("inline", "Ok(\"wrong\") |> ({ accept: accept }).accept(\"note\")"),
     ] {
         let bad = format!("{source}\nfn bad() {{ {expression} }}");
         let output = compiler.compile_file(&root.path().join(format!("bad_{name}.fl")), bad);
         assert!(output.has_errors(), "{name} accepted an incompatible member input");
     }
+}
+
+#[test]
+fn computed_pipe_callee_diagnostics_are_reported_once() {
+    let root = tempfile::tempdir().unwrap();
+    let source = r#"
+fn accept(value: Result<number, string>, note: string): Result<number, string> { value }
+fn broken(): Result<number, string> {
+    Ok(1) |> ({ accept: accept, other: absentReceiverName }).accept("note")
+}
+"#;
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let output = compiler.compile_file(&root.path().join("broken.fl"), source.into());
+    assert_eq!(
+        output.diagnostics.iter().filter(|diagnostic| {
+            diagnostic.severity == floe_core::diagnostic::Severity::Error
+                && diagnostic.message.contains("absentReceiverName")
+        }).count(),
+        1,
+        "{:?}",
+        output.diagnostics,
+    );
 }
