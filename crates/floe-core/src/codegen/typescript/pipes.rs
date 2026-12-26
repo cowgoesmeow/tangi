@@ -116,13 +116,13 @@ impl TypeScriptGenerator<'_> {
             }
             _ => (stage, &[], &[]),
         };
-        let template = (plan.target == Target::Intrinsic).then(|| {
+        let intrinsic = (plan.target == Target::Intrinsic).then(|| {
             let dispatch = &ctx.resolution.dispatch[&callee.id];
             ctx.stdlib
                 .lookup(&dispatch.receiver, &dispatch.method)
                 .expect("checked intrinsic")
-                .codegen
         });
+        let template = intrinsic.map(|function| function.codegen);
         let partial = plan.slots.iter().any(|slot| matches!(slot, Input::Hole(_)));
         let bindings = if !partial
             && !plan.bindings.is_empty()
@@ -159,7 +159,13 @@ impl TypeScriptGenerator<'_> {
             docs.push(pretty::str(") => ("));
         }
         if partial {
-            docs.push(pretty::str("("));
+            let array_predicate = intrinsic.is_some_and(|function| {
+                matches!(function.params.as_slice(), [Type::Array(element), Type::Function { params, return_type, .. }]
+                    if matches!(params.as_slice(), [item] if item == element.as_ref())
+                        && matches!(return_type.as_ref(), Type::Bool))
+            });
+            let generic_pair = array_predicate && matches!(plan.slots.as_slice(), [Input::Hole(_), Input::Hole(_)]);
+            docs.push(pretty::str(if generic_pair { "<$Item,>(" } else { "(" }));
             let mut holes: Vec<_> = plan
                 .slots
                 .iter()
@@ -174,6 +180,13 @@ impl TypeScriptGenerator<'_> {
                 |(index, (i, slot))| {
                     let ty = if bindings.contains(&Input::Callee) {
                         format!("Parameters<typeof $fn>[{slot}]")
+                    } else if generic_pair {
+                        if *slot == 0 { "Array<$Item>".into() } else { "(item: $Item) => boolean".into() }
+                    } else if array_predicate && *slot == 1 {
+                        // Preserve the actual element type, including imported aliases and tagged unions.
+                        format!("(item: (typeof {})[number]) => boolean", name(plan.slots[0]))
+                    } else if array_predicate && bindings.contains(&plan.slots[1]) {
+                        format!("Array<typeof {} extends (item: infer $Item) => boolean ? $Item : never>", name(plan.slots[1]))
                     } else if let Type::Function { params, .. } = stage.ty.as_ref() {
                         params
                             .get(index)
