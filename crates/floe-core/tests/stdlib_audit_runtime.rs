@@ -23,6 +23,10 @@ fn strict_run(source: &str, driver: &str) {
 }
 
 fn strict_run_many(sources: &[&str], driver: &str) {
+    run_many_with_options(sources, driver, &["--strict"]);
+}
+
+fn run_many_with_options(sources: &[&str], driver: &str, compiler_options: &[&str]) {
     let dir = tempfile::tempdir().expect("temporary directory");
     let assertions = r#"
 function equal(actual: unknown, expected: unknown): void {
@@ -55,8 +59,8 @@ function assert(value: boolean): void { if (!value) throw Error("assertion faile
         .join("../../node_modules/typescript/bin/tsc");
     let checked = Command::new("bun")
         .arg(tsc)
+        .args(compiler_options)
         .args([
-            "--strict",
             "--declaration",
             "--skipLibCheck",
             "--target",
@@ -95,6 +99,57 @@ fn stdlib_filter_map_calls_are_isolated_between_script_files() {
         ],
         "equal(first, [2, 4]);",
     );
+}
+
+#[test]
+fn stdlib_filter_map_preserves_composed_nullable_types_and_null_checking_modes() {
+    let source = r#"
+typealias Mapper = (number) -> Option<number>
+export fn composed(xs: Array<number>, mapper: Mapper) {
+    Array.filterMap(Array.filterMap(xs, mapper), (n) => Some(n))
+}
+export fn local(xs: Array<number>, mapper: Mapper) {
+    const mapped = xs |> Array.filterMap(mapper)
+    mapped |> Array.filterMap((n) => Some(n))
+}
+export fn typed(xs: Array<number>, mapper: Mapper) {
+    Array.filterMap(xs, (n: number) => mapper(n))
+}
+export fn double(xs: Array<number>): Array<number> {
+    Array.filterMap(xs, (n: number) => Some(n * 2))
+}
+export fn empty(xs: Array<number>): Array<number> {
+    Array.filterMap(xs, (n: number) => if n > 0 { Some(n * 2) } else { None })
+}
+export async fn awaited(source: () -> Promise<Array<number>>): Array<number> {
+    Array.filterMap(source() |> await, (n: number) => Some(n * 2))
+}
+"#;
+    let driver = r#"
+for (const filter of [composed, local, typed]) {
+    const result: (number | null)[] = filter([1, 2, 3], n => n === 1 ? null : n === 2 ? undefined : n);
+    equal(result, [null, 3]);
+    const declared: ReturnType<typeof filter> = [null, 3];
+    equal(declared, [null, 3]);
+}
+equal(double([1, 2, 3]), [2, 4, 6]);
+equal(double([]), []);
+equal(empty([-1, 0, 2]), [4]);
+equal(empty([]), []);
+const events: string[] = [];
+const waiting = awaited(async () => { events.push("source"); return [1, 2]; });
+events.push("after-call");
+waiting.then(result => {
+    equal(result, [2, 4]);
+    equal(events, ["source", "after-call"]);
+});
+"#;
+    for options in [
+        &["--strict"][..],
+        &["--strictNullChecks", "--noImplicitAny", "false"][..],
+    ] {
+        run_many_with_options(&[source], driver, options);
+    }
 }
 
 #[test]

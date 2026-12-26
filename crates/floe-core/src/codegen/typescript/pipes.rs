@@ -390,23 +390,34 @@ impl TypeScriptGenerator<'_> {
             || param.destructure.is_some()
             || matches!(body.kind, ExprKind::Block(_))
             || crate::lowering::returns::needs_plan(body)
+            || super::expression::expr_contains_await(array)
         {
             return None;
         }
-        let input = self.callback_input(&array.ty)?;
+        // Infer unannotated inputs from their emitted TS expression, which can
+        // retain null even when Floe's Option payload type does not.
+        let input_annotation = param.type_ann.as_ref().map(|ty| self.emit_type_expr(ty));
         let array = self.emit_expr(array);
         let (declarations, body) = self.in_projection_scope(|this| this.emit_expr(body));
         Some(pretty::concat([
+            pretty::str("(() => { const $array"),
+            input_annotation.map_or_else(
+                || pretty::str(""),
+                |ty| pretty::concat([pretty::str(": Array<"), ty, pretty::str(">")]),
+            ),
+            pretty::str(" = "),
+            array,
+            // `var` makes this type query visible before the loop without
+            // evaluating the mapper on empty input. An explicit element type
+            // also works when strictNullChecks is on but noImplicitAny is off.
             pretty::str(format!(
-                "(($array: {input}) => {{ const $result = []; for (const {} of $array) {{ ",
+                "; const $result: Exclude<typeof $mapped, undefined>[] = []; for (const {} of $array) {{ ",
                 param.name
             )),
             declarations.unwrap_or_else(|| pretty::str("")),
-            pretty::str("const $mapped = "),
+            pretty::str("var $mapped = "),
             body,
-            pretty::str("; if ($mapped !== undefined) $result.push($mapped); } return $result; })("),
-            array,
-            pretty::str(")"),
+            pretty::str("; if ($mapped !== undefined) $result.push($mapped); } return $result; })()"),
         ]))
     }
 
