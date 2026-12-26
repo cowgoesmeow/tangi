@@ -1,0 +1,9 @@
+import trusted { tagged, settled, Reply } from "./adapter.js"
+
+export fn adapted(input: string): Reply {
+    tagged(input)
+}
+
+export fn handled(input: string): Promise<Reply> {
+    settled(input)
+}
