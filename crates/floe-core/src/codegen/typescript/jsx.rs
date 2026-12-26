@@ -1,4 +1,4 @@
-use crate::parser::ast::{ExprKind, JsxChild, JsxElementKind, JsxProp, TypedExpr, TypedJsxChild, TypedJsxElement};
+use crate::parser::ast::{JsxChild, JsxElementKind, JsxProp, TypedJsxChild, TypedJsxElement};
 use crate::pretty::{self, Document};
 
 use super::generator::TypeScriptGenerator;
@@ -48,23 +48,6 @@ impl<'a> TypeScriptGenerator<'a> {
                 pretty::str("</>"),
             ]),
         }
-    }
-
-    fn emit_jsx_expr(&mut self, expr: &TypedExpr) -> Document {
-        // Only a match (including a lowered projection) can emit a top-level
-        // sequence. Preserve contextual typing for arrays, props and callbacks
-        // whose nested expressions happen to capture a value.
-        if !matches!(expr.kind, ExprKind::Match { .. }) {
-            return self.emit_expr(expr);
-        }
-        let before = self.projection_bindings.len();
-        let body = self.emit_expr(expr);
-        if self.projection_bindings.len() == before {
-            return body;
-        }
-        // TS18007 rejects a comma expression directly inside JSX, even in
-        // parentheses. A type-only wrapper keeps awaits and evaluation in place.
-        pretty::concat([pretty::str("("), body, pretty::str(") satisfies unknown")])
     }
 
     fn emit_jsx_children(&mut self, children: &[TypedJsxChild]) -> Document {

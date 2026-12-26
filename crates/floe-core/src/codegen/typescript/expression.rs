@@ -36,9 +36,17 @@ impl<'a> TypeScriptGenerator<'a> {
         }
     }
 
+    pub(super) fn emit_expr(&mut self, expr: &TypedExpr) -> Document {
+        self.emit_expr_at(expr, false)
+    }
+
+    pub(super) fn emit_jsx_expr(&mut self, expr: &TypedExpr) -> Document {
+        self.emit_expr_at(expr, true)
+    }
+
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::cognitive_complexity)]
-    pub(super) fn emit_expr(&mut self, expr: &TypedExpr) -> Document {
+    fn emit_expr_at(&mut self, expr: &TypedExpr, jsx_root: bool) -> Document {
         let body = match &expr.kind {
             ExprKind::Number(n) => pretty::str(n),
             ExprKind::String(s) => pretty::str(format!("\"{}\"", escape_string(s))),
@@ -174,7 +182,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 docs.push(pretty::str(")"));
                 pretty::concat(docs)
             }
-            ExprKind::Match { subject, arms } => self.emit_match(subject, arms),
+            ExprKind::Match { subject, arms } => self.emit_match(subject, arms, jsx_root),
 
             ExprKind::Parse { type_arg, value } => self.emit_parse(type_arg, value, expr.id),
 
