@@ -30,6 +30,17 @@ impl Checks {
             self.weight -= checked.weight();
         }
     }
+
+    pub(super) fn retain(&mut self, mut live: impl FnMut(&Path) -> bool) {
+        self.entries.retain(|path, checked| {
+            if live(path) {
+                true
+            } else {
+                self.weight -= checked.weight();
+                false
+            }
+        });
+    }
 }
 
 impl PackageCompiler {
@@ -60,30 +71,24 @@ impl PackageCompiler {
         };
         // Re-run discovery, including negative candidates and symlinks. Hashing
         // only yesterday's positive paths would hide a newly selected module.
-        let (_, paths, diagnostics, resolution_edges) = resolve::resolve_imports_inner_with_cache(
+        let (paths, diagnostics, resolution_edges) = resolve::discover_imports(
             path,
             &program,
             &self.tsconfig_paths,
-            Some(&mut self.syntax.borrow_mut()),
-            |_| None,
-            None,
-            true,
+            &mut self.syntax.borrow_mut(),
         );
         let syntax = self.syntax.borrow();
         diagnostics.is_empty()
             && resolution_edges == checked.resolution_edges
             && paths.len() == checked.dependencies.len()
             && paths.iter().all(|path| {
-                syntax.get(path).is_some_and(|(hash, _)| checked.dependencies.get(path) == Some(hash))
+                syntax
+                    .get(path)
+                    .is_some_and(|(hash, _)| checked.dependencies.get(path) == Some(hash))
             })
     }
 
-    pub(super) fn remember_check(
-        &self,
-        path: &Path,
-        source: &str,
-        pass: &mut super::AnalysePass,
-    ) {
+    pub(super) fn remember_check(&self, path: &Path, source: &str, pass: &mut super::AnalysePass) {
         // Native/package discovery is deliberately excluded. Its consumed input
         // set belongs to TSRS, and cannot be proven fresh by Floe source hashes.
         if !self.closed_checks() || !pass.analysed.diagnostics.is_empty() {
@@ -99,8 +104,7 @@ impl PackageCompiler {
         {
             return;
         }
-        let Some(dependencies) =
-            resolve::dependency_hashes(&self.syntax.borrow(), &pass.dep_paths)
+        let Some(dependencies) = resolve::dependency_hashes(&self.syntax.borrow(), &pass.dep_paths)
         else {
             return;
         };
@@ -122,5 +126,151 @@ impl PackageCompiler {
         }
         checks.weight += weight;
         checks.entries.insert(path.to_owned(), checked);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editor_retention_releases_closed_receipts_and_their_weight() {
+        let tmp = tempfile::tempdir().unwrap();
+        let compiler = PackageCompiler::new(tmp.path().into()).in_revision();
+        let closed = tmp.path().join("closed.fl");
+        let open = tmp.path().join("open.fl");
+        for path in [&closed, &open] {
+            assert!(
+                compiler
+                    .check_file(path, "export const value = 1")
+                    .is_empty()
+            );
+        }
+        compiler.retain_editor_syntax(|path| path == open);
+        let checks = compiler.checks.borrow();
+        assert!(!checks.entries.contains_key(&closed));
+        assert!(checks.entries.contains_key(&open));
+        assert_eq!(checks.weight, checks.entries[&open].weight());
+    }
+
+    #[test]
+    fn multi_level_diamond_reuses_clean_check_and_preserves_edge_evidence() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::write(root.join("leaf.fl"), "export const value: number = 1\n").unwrap();
+        std::fs::write(root.join("shared.fl"), "export { value } from \"./leaf\"\n").unwrap();
+        for branch in ["left", "right"] {
+            std::fs::write(
+                root.join(format!("{branch}.fl")),
+                "export { value } from \"./shared\"\n",
+            )
+            .unwrap();
+        }
+        let source = "import { value as a } from \"./left\"\n\
+                      import { value as b } from \"./right\"\n\
+                      export const total: number = a + b\n";
+        let path = root.join("main.fl");
+        let compiler = PackageCompiler::new(root.into()).in_revision();
+        assert!(compiler.check_file(&path, source).is_empty());
+        // A diagnostics-only comparison would pass even if every warm query
+        // missed the receipt and silently repeated full analysis.
+        assert!(compiler.checked(&path, source));
+        let program = Parser::new(source).parse_program().unwrap();
+        let (_, dependencies, errors, expected_edges) = resolve::resolve_imports_inner_with_cache(
+            &path,
+            &program,
+            compiler.paths(),
+            Some(&mut compiler.syntax.borrow_mut()),
+            |_| None,
+            None,
+            true,
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let (actual_dependencies, errors, actual_edges) = resolve::discover_imports(
+            &path,
+            &program,
+            compiler.paths(),
+            &mut compiler.syntax.borrow_mut(),
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(actual_dependencies, dependencies);
+        assert!(
+            actual_edges == expected_edges,
+            "cold and warm resolution evidence differs"
+        );
+        std::fs::write(root.join("leaf.fl"), "export const value: string = \"x\"\n").unwrap();
+        assert!(!compiler.checked(&path, source));
+        assert_eq!(
+            compiler.check_file(&path, source),
+            PackageCompiler::new(root.into()).check_file(&path, source),
+        );
+    }
+
+    #[test]
+    #[ignore = "small cached discovery comparison"]
+    fn profile_cached_diamond_discovery() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let declarations: String = (0..24)
+            .map(|i| format!("export const value{i}: number = {i}\n"))
+            .collect();
+        std::fs::write(root.join("leaf.fl"), declarations).unwrap();
+        std::fs::write(
+            root.join("shared.fl"),
+            "export { value0 } from \"./leaf\"\n",
+        )
+        .unwrap();
+        for i in 0..6 {
+            std::fs::write(
+                root.join(format!("branch{i}.fl")),
+                "export { value0 } from \"./shared\"\n",
+            )
+            .unwrap();
+        }
+        let source: String = (0..6)
+            .map(|i| format!("import {{ value0 as value{i} }} from \"./branch{i}\"\n"))
+            .collect();
+        let program = Parser::new(&source).parse_program().unwrap();
+        let path = root.join("main.fl");
+        let paths = resolve::TsconfigPaths::default();
+        let mut cache = resolve::ResolveCache::default();
+        let (_, expected_paths, errors, expected_edges) = resolve::resolve_imports_inner_with_cache(
+            &path,
+            &program,
+            &paths,
+            Some(&mut cache),
+            |_| None,
+            None,
+            true,
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let start = std::time::Instant::now();
+        for _ in 0..50 {
+            std::hint::black_box(resolve::resolve_imports_inner_with_cache(
+                &path,
+                &program,
+                &paths,
+                Some(&mut cache),
+                |_| None,
+                None,
+                true,
+            ));
+        }
+        let full = start.elapsed();
+        let start = std::time::Instant::now();
+        for _ in 0..50 {
+            let (actual_paths, errors, actual_edges) =
+                resolve::discover_imports(&path, &program, &paths, &mut cache);
+            assert!(errors.is_empty(), "{errors:?}");
+            assert_eq!(actual_paths, expected_paths);
+            assert!(
+                actual_edges == expected_edges,
+                "discovery must retain every resolution edge"
+            );
+        }
+        eprintln!(
+            "50 cached 8-dependency multi-level diamond discoveries: full={full:?}; discovery-only={:?}",
+            start.elapsed()
+        );
     }
 }

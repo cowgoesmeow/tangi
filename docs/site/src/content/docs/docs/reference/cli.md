@@ -58,6 +58,11 @@ Start `floe serve` in your project and leave it running. In another terminal in 
 
 The service listens on loopback and keeps one package warm. Each invocation rediscovers configuration and checks disk inputs before reusing parsed imports and TypeScript sessions. The CLI still publishes build output. Timings, watch, standard input and bundler sessions stay local. Stop with Ctrl-C or unset `FLOE_SERVICE` to use standalone compilation. A missing, busy or incompatible service falls back to local compilation.
 
+Warm checks of unchanged Floe-only graphs revisit dependency contents and import
+selection without repeating declaration analysis. Shared dependencies are visited
+once per graph; new preferred files, changed symlink targets and dependency cycles
+still invalidate reuse.
+
 ### Phase timings
 
 Use `floe build --timings`, `floe check --timings` or `floe test --timings` for a single run. `--timings=json` writes a JSON line on stderr alongside any diagnostics, leaving stdout and the exit status unchanged. It includes `command`, `success`, `total_ms` (wall time) and `phases_ms`.
