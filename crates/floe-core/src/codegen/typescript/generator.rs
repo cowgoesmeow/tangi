@@ -443,6 +443,7 @@ pub(crate) struct TypeScriptGenerator<'a> {
     pub(super) projection_bindings: Vec<String>,
     pub(super) projection_aliases: HashMap<String, String>,
     pub(super) next_projection_binding: usize,
+    pub(super) reserved_capture_names: HashSet<String>,
     /// Control-flow captures need to retain their checked contextual shape.
     pub(super) capture_context: CaptureContext,
 }
@@ -463,6 +464,7 @@ impl<'a> TypeScriptGenerator<'a> {
             projection_bindings: Vec::new(),
             projection_aliases: HashMap::new(),
             next_projection_binding: 0,
+            reserved_capture_names: HashSet::new(),
             capture_context: CaptureContext::Expression,
         }
     }
@@ -485,6 +487,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 diagnostics: std::mem::take(&mut self.diagnostics),
             };
         }
+        self.reserved_capture_names = super::capture_names::reserved_names(program);
         // Emit TypeScript interfaces for all traits used as generic bounds
         let interface_doc = self.emit_trait_interfaces();
         let has_interfaces = !matches!(&interface_doc, Document::Vec(v) if v.is_empty());
@@ -496,7 +499,7 @@ impl<'a> TypeScriptGenerator<'a> {
             .map(|item| self.emit_item(item))
             .collect();
         let mut prefix = Vec::new();
-        if self.filter_map_helpers != 0
+        if (self.filter_map_helpers != 0 || !self.projection_bindings.is_empty())
             && !program.items.iter().any(|item| match &item.kind {
                 ItemKind::Import(_) | ItemKind::ReExport(_) | ItemKind::DefaultExport(_) => true,
                 ItemKind::Const(decl) => decl.exported,
@@ -509,7 +512,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 | ItemKind::Assign { .. } => false,
             })
         {
-            // Hoisted helpers must not enter TypeScript's shared script scope.
+            // Hoisted helpers and captures must not enter TS's shared script scope.
             prefix.push(pretty::str("export {};\n\n"));
         }
         if let Some(declarations) = self.take_projection_declarations() {
@@ -556,6 +559,16 @@ impl<'a> TypeScriptGenerator<'a> {
             code,
             has_jsx: self.has_jsx,
             diagnostics: std::mem::take(&mut self.diagnostics),
+        }
+    }
+
+    pub(super) fn fresh_capture_name(&mut self) -> String {
+        loop {
+            let name = format!("$projection{}", self.next_projection_binding);
+            self.next_projection_binding += 1;
+            if !self.reserved_capture_names.contains(&name) {
+                return name;
+            }
         }
     }
 

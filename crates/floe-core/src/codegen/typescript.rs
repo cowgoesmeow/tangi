@@ -1,5 +1,6 @@
 mod abi;
 mod boundary;
+mod capture_names;
 mod equality;
 mod expression;
 mod jsx;
