@@ -1125,15 +1125,16 @@ type User = { profile: Profile }
 export const direct = compose(second: (user) => user.profile.name, value: "Ada", first: (name) => User { profile: Profile { name } })
 export const piped = "Lin" |> compose(second: (user) => user.profile.name, first: (name) => User { profile: Profile { name } })
 export const reverse = "Sam" |> reversed(first: (name) => User { profile: Profile { name } }, second: (user) => user.profile.name)
+export const identity = (pair: (string, string)) => pair
 export const tuple = reversed("Ada", (pair) => pair[0], (name) => (name, name))
 "#),
     ]);
     compile(dir.path(), "compose.fl");
     compile(dir.path(), "main.fl");
     let result = run_checked(dir.path(), r#"
-import { direct, piped, reverse, tuple } from './main';
-const names: string[] = [direct, piped, reverse, tuple];
+import { direct, piped, reverse, tuple, identity } from './main';
+const names: string[] = [direct, piped, reverse, tuple, identity(["Id", "B"] as const)[0]];
 console.log(names.join(','));
 "#);
-    assert_eq!(result.trim(), "Ada,Lin,Sam,Ada");
+    assert_eq!(result.trim(), "Ada,Lin,Sam,Ada,Id");
 }

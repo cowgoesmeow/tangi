@@ -72,7 +72,7 @@ impl TypeScriptGenerator<'_> {
             Type::Array(inner) => Some(format!("Array<{}>", self.callback_input(inner)?)),
             Type::Tuple(items) => {
                 let parts = items.iter().map(|item| self.callback_input(item)).collect::<Option<Vec<_>>>()?;
-                Some(format!("[{}]", parts.join(", ")))
+                Some(format!("readonly [{}]", parts.join(", ")))
             }
             _ => None,
         }
