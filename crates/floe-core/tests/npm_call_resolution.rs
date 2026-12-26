@@ -110,6 +110,10 @@ export fn count(): Result<number, Error> {
     const result: Result<number, Error> = fetchCount()
     result
 }
+export fn propagated(): Result<number, Error> {
+    const value: number = fetchCount()?
+    Ok(value + 1)
+}
 export fn forwarded(): boolean {
     const result: Result<number, Error> = fetchCount()
     consume(result)
@@ -633,7 +637,7 @@ export fn count(): number { z.string().transform((value) => value.length).parse(
         analysed
             .diagnostics
             .iter()
-            .any(|d| d.message.contains("number") && d.message.contains("string")),
+            .any(|d| d.message.contains("number") && d.message.contains("ready") && d.message.contains("failed")),
         "{:?}",
         analysed.diagnostics
     );

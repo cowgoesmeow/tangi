@@ -19,7 +19,12 @@ use super::TsrsResult;
 use super::probe_gen::{type_decl_to_ts, type_expr_to_ts};
 use super::render::{render, render_type_args};
 
-type NamedBinding<'a> = (&'a str, Option<&'a crate::parser::ast::TypeExpr>);
+#[derive(Clone, Copy)]
+struct NamedBinding<'a> {
+    name: &'a str,
+    annotation: Option<&'a crate::parser::ast::TypeExpr>,
+    propagated: bool,
+}
 
 struct Call<'a> {
     id: ExprId,
@@ -40,6 +45,7 @@ struct Plan<'a> {
     nested: HashMap<ExprId, usize>,
     bound_arguments: Vec<(usize, usize, usize)>,
     reads: FieldReads<'a>,
+    caught_imports: HashSet<&'a str>,
 }
 
 #[derive(Default)]
@@ -74,12 +80,7 @@ impl<'a> FieldReads<'a> {
         expr.id
     }
 
-    fn observe(
-        &mut self,
-        expr: &'a Expr,
-        names: &HashMap<ExprId, NamedBinding<'a>>,
-        module: bool,
-    ) {
+    fn observe(&mut self, expr: &'a Expr, names: &HashMap<ExprId, NamedBinding<'a>>, module: bool) {
         // The walker is preorder. Leave each callback before resolving the
         // next expression outside its body, including a sibling callback.
         while self
@@ -95,7 +96,7 @@ impl<'a> FieldReads<'a> {
         // A public binding or a use as a value needs its complete contract.
         // Never narrow a record just because another occurrence reads a field.
         let binding = names.get(&expr.id);
-        if binding.is_some_and(|(_, annotation)| module || annotation.is_some()) {
+        if binding.is_some_and(|binding| module || binding.annotation.is_some()) {
             self.whole.insert(self.source(expr));
         } else if matches!(expr.kind, ExprKind::Identifier(_))
             && binding.is_none()
@@ -125,7 +126,7 @@ impl<'a> FieldReads<'a> {
             self.receiver = Some(object.id);
             self.by_source.entry(source).or_default().push(expr);
         }
-        if let Some((name, _)) = binding {
+        if let Some(NamedBinding { name, .. }) = binding {
             self.bindings.push((name, Some(self.source(expr))));
         }
     }
@@ -238,6 +239,13 @@ impl<'a> Plan<'a> {
                     .is_some()
                 {
                     return None;
+                }
+                let trusted = decl.trusted
+                    || decl.specifiers.iter().any(|spec| {
+                        spec.alias.as_ref().unwrap_or(&spec.name) == local && spec.trusted
+                    });
+                if !trusted && !decl.source.starts_with("./") && !decl.source.starts_with("../") {
+                    self.caught_imports.insert(local);
                 }
                 let start = self.source.len();
                 writeln!(
@@ -401,7 +409,18 @@ impl<'a> Plan<'a> {
             let ConstBinding::Name(name) = &decl.binding else {
                 return None;
             };
-            Some((decl.value.id, (name.as_str(), decl.type_ann.as_ref())))
+            let (value, propagated) = match &decl.value.kind {
+                ExprKind::Unwrap(inner) => (inner.as_ref(), true),
+                _ => (&decl.value, false),
+            };
+            Some((
+                value.id,
+                NamedBinding {
+                    name,
+                    annotation: decl.type_ann.as_ref(),
+                    propagated,
+                },
+            ))
         }
         if let ItemKind::Function(function) = item
             && let ExprKind::Block(items) = &function.body.kind
@@ -440,7 +459,10 @@ impl<'a> Plan<'a> {
             return Some(end);
         }
         let start = self.source.len();
-        if let Some((name, annotation)) = binding {
+        if let Some(NamedBinding {
+            name, annotation, ..
+        }) = binding
+        {
             if scope.contains(&name) {
                 return None;
             }
@@ -518,12 +540,14 @@ impl<'a> Plan<'a> {
         let mut unused: HashSet<_> = imports.keys().copied().collect();
         let mut bindings = self.declare_module(program, imports)?;
         let declared = bindings.len();
+        let mut caught: Vec<_> = self.caught_imports.iter().copied().collect();
         let mut valid = true;
         for (index, item) in program.items.iter().enumerate() {
             let names = Self::binding_names(&item.kind);
             let module_scope = matches!(item.kind, ItemKind::Const(_));
             let inherited = bindings.len();
             let inherited_reads = self.reads.bindings.len();
+            let inherited_caught = caught.len();
             self.reads.enter_scope(&item.kind);
             let generic = matches!(&item.kind, ItemKind::Function(f) if !f.type_params.is_empty());
             let mut scope = None;
@@ -536,9 +560,15 @@ impl<'a> Plan<'a> {
                     }
                     return;
                 }
-                // Early-return effects need the declaration projection of the whole pipeline.
-                if matches!(expr.kind, ExprKind::Unwrap(_)) {
-                    valid = false;
+                // Native calls describe the successful foreign return, before
+                // Floe adds Result. `?` therefore preserves that same query.
+                // Local Result/Option operations still need full projection.
+                if let ExprKind::Unwrap(inner) = &expr.kind {
+                    if !matches!(inner.kind, ExprKind::Call { .. })
+                        || !call_root(inner).is_some_and(|root| caught.contains(&root))
+                    {
+                        valid = false;
+                    }
                     return;
                 }
                 if let ExprKind::Identifier(name) = &expr.kind
@@ -582,20 +612,9 @@ impl<'a> Plan<'a> {
                 // npm calls are projected before Floe's automatic Result wrapping.
                 // Their binding annotation describes that wrapped value, not the
                 // raw TypeScript return. The Floe checker validates it afterwards.
-                let untrusted = name.is_some_and(|(_, annotation)| annotation.is_some())
-                    && program.items.iter().any(|item| {
-                        let ItemKind::Import(decl) = &item.kind else {
-                            return false;
-                        };
-                        !decl.trusted
-                            && !decl.source.starts_with("./")
-                            && !decl.source.starts_with("../")
-                            && (decl.default_import.as_deref() == Some(root)
-                                || decl.specifiers.iter().any(|spec| {
-                                    !spec.trusted
-                                        && spec.alias.as_deref().unwrap_or(&spec.name) == root
-                                }))
-                    });
+                let untrusted = name.is_some_and(|binding| {
+                    !binding.propagated && binding.annotation.is_some() && caught.contains(&root)
+                });
                 // Query the raw initializer separately; subsequent calls see
                 // the same guarded binding contract as generated Floe code.
                 let projected_binding = if untrusted { None } else { name };
@@ -606,7 +625,11 @@ impl<'a> Plan<'a> {
                     return;
                 };
                 if untrusted
-                    && let Some((name, Some(annotation))) = name
+                    && let Some(NamedBinding {
+                        name,
+                        annotation: Some(annotation),
+                        ..
+                    }) = name
                 {
                     let start = self.source.len();
                     writeln!(
@@ -618,9 +641,12 @@ impl<'a> Plan<'a> {
                     .expect("writing to a string cannot fail");
                     self.regions.push((start..self.source.len(), expr.span));
                 }
-                if let Some((name, _)) = name {
+                if let Some(NamedBinding { name, .. }) = name {
                     scope.push(name);
                     bindings.push(name);
+                    if caught.contains(&root) {
+                        caught.push(name);
+                    }
                 }
                 self.calls.push(Call {
                     id: expr.id,
@@ -635,6 +661,7 @@ impl<'a> Plan<'a> {
             if !module_scope {
                 bindings.truncate(inherited);
                 self.reads.bindings.truncate(inherited_reads);
+                caught.truncate(inherited_caught);
             }
             if scope.is_some() && !module_scope {
                 self.source.push_str("}\n");
@@ -919,7 +946,7 @@ impl<'a> Plan<'a> {
 fn call_root(expr: &Expr) -> Option<&str> {
     match &expr.kind {
         ExprKind::Identifier(name) => Some(name),
-        ExprKind::Call { callee, .. } => call_root(callee),
+        ExprKind::Call { callee, .. } | ExprKind::Unwrap(callee) => call_root(callee),
         ExprKind::Member { object, .. } => call_root(object),
         _ => None,
     }
