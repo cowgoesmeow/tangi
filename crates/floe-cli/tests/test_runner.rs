@@ -28,6 +28,93 @@ fn text(output: &Output) -> String {
 }
 
 #[test]
+fn typescript_helper_failures_keep_source_locations_in_native_and_generated_runs() {
+    let root = fixture(&[
+        (
+            "helpers/check.ts",
+            "export function check(value: number): void {\n  if (value !== 42) {\n    throw new Error('helper rejected value');\n  }\n}\n",
+        ),
+        (
+            "suite.fl",
+            "import { check } from \"./helpers/check.ts\"\ntest \"helper\" { check(1) }",
+        ),
+    ]);
+    for host in ["bun", "node"] {
+        let output = command(root.path())
+            .args(["--host", host, "--reporter", "json"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{}", text(&output));
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let error = report["cases"][0]["error"].as_str().unwrap();
+        assert!(error.contains("helpers/check.ts:3:"), "{host}: {error}");
+        assert!(error.contains("helper rejected value"), "{error}");
+        let emitted = command(root.path())
+            .args(["--host", host, "--emit-only"])
+            .output()
+            .unwrap();
+        assert!(emitted.status.success(), "{}", text(&emitted));
+        let directory = root.path().join(".floe/tests/es");
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(directory.join("manifest.json")).unwrap()).unwrap();
+        let runner = directory.join(manifest["suites"][0]["runner"].as_str().unwrap());
+        let mut generated = Command::new(host);
+        if host == "node" {
+            generated.args(["--enable-source-maps", "--test"]);
+        } else {
+            generated.arg("test");
+        }
+        let output = generated
+            .arg(runner)
+            .current_dir(root.path())
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{}", text(&output));
+        assert!(
+            text(&output).contains("helpers/check.ts:3:"),
+            "{}",
+            text(&output)
+        );
+    }
+}
+
+#[test]
+fn migration_ambiguity_in_typescript_helpers_explains_how_to_pin_source() {
+    let root = fixture(&[
+        ("value.fl", "export fn value(): number { 42 }"),
+        ("value.ts", "export function value(): number { return 1; }"),
+        (
+            "helper.ts",
+            "import { value } from './value';\nexport function read(): number { return value(); }",
+        ),
+        (
+            "suite.fl",
+            "import { read } from \"./helper.ts\"\ntest \"candidate\" { assert read() == 42 }",
+        ),
+    ]);
+    let output = command(root.path()).output().unwrap();
+    assert!(!output.status.success(), "{}", text(&output));
+    let message = text(&output);
+    assert!(
+        message.contains("helper.ts: ambiguous relative module ./value"),
+        "{message}"
+    );
+    assert!(
+        message.contains("explicit .ts, .tsx or .fl extension"),
+        "{message}"
+    );
+    fs::write(
+        root.path().join("helper.ts"),
+        "import { value } from './value.fl';\nexport function read(): number { return value(); }",
+    )
+    .unwrap();
+    for args in [vec![], vec!["--host", "node"], vec!["--emit-only"]] {
+        let output = command(root.path()).args(args).output().unwrap();
+        assert!(output.status.success(), "{}", text(&output));
+    }
+}
+
+#[test]
 fn list_and_failed_preserve_duplicate_identity_and_unrelated_failures() {
     let root = fixture(&[(
         "suite.fl",

@@ -270,6 +270,7 @@ fn source_graph(
                 }
                 path
             } else {
+                originals.insert(rel.to_owned(), file.clone());
                 sources.insert(rel.to_owned(), std::fs::read_to_string(&file)?);
                 rel.to_owned()
             };
@@ -812,7 +813,11 @@ pub(super) fn deployment_target(
         for ext in ["fl", "ts", "tsx"] {
             let path = base.join(format!("{stem}{suffix}.{ext}"));
             if path.is_file() {
-                ensure!(found.is_none(), "ambiguous relative module {name}");
+                ensure!(
+                    found.is_none(),
+                    "{}: ambiguous relative module {name}; both TypeScript and Floe candidates may exist after migration. Pin the intended source with an explicit .ts, .tsx or .fl extension (including /index for directory imports)",
+                    file.display()
+                );
                 found = Some((path.canonicalize()?, format!("{stem}{suffix}.js")));
             }
         }

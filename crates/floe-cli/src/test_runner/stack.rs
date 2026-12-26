@@ -4,7 +4,7 @@ use anyhow::Result;
 use oxc_sourcemap::SourceMap;
 use serde_json::json;
 
-/// Embed only the emitted graph's Floe maps. Runtime stack paths are never read.
+/// Embed source locations for the emitted Floe/TypeScript graph; never read runtime paths.
 pub(super) fn mapper(
     artifacts: &std::collections::BTreeMap<std::path::PathBuf, String>,
     originals: &std::collections::BTreeMap<std::path::PathBuf, std::path::PathBuf>,
@@ -18,7 +18,10 @@ pub(super) fn mapper(
             .map_or(0, |parent| parent.components().count()),
     );
     for (path, original) in originals {
-        if original.extension().is_none_or(|ext| ext != "fl") {
+        if !matches!(
+            original.extension().and_then(|ext| ext.to_str()),
+            Some("fl" | "ts" | "tsx" | "mts" | "cts")
+        ) {
             continue;
         }
         let (generated, map) = if let Some(code) = artifacts.get(&path.with_extension("js.map")) {
@@ -31,15 +34,14 @@ pub(super) fn mapper(
         {
             (path.clone(), map)
         } else {
+            // Bun executes TypeScript directly, so its stack already uses source coordinates.
+            if original.extension().is_some_and(|ext| ext != "fl") {
+                let source = original.strip_prefix(root)?;
+                maps.push(json!({"generated": format!("{prefix}{}", super::slash(path)), "source": super::slash(source), "original": format!("{prefix}{}", super::slash(source)), "absolute": super::slash(original), "tokens": []}));
+            }
             continue;
         };
-        let Some((source, _)) = map.get_source_and_content(0) else {
-            continue;
-        };
-        if !source.ends_with(".fl") {
-            continue;
-        }
-        let original = generated.with_extension("fl");
+        let original = original.strip_prefix(root)?;
         let tokens: Vec<_> = map
             .get_tokens()
             .map(|token| {
