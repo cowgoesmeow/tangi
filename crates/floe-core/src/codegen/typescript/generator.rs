@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::checker::Type;
 use crate::parser::ast::{
     ExprId, ForBlock, ItemKind, TypeDef, TypeExprKind, TypedForBlock, TypedProgram, TypedTraitDecl,
     TypedTypeDecl, TypedTypeDef, TypedTypeExpr, file_scope_names,
@@ -79,7 +80,7 @@ pub(crate) struct TypeContext {
     /// names). An empty field list marks a unit variant.
     pub variant_info: HashMap<String, (String, Vec<String>)>,
     pub type_defs: HashMap<String, TypedTypeDef>,
-    pub union_params: HashMap<String, Vec<String>>,
+    pub decl_params: HashMap<String, Vec<String>>,
     pub record_default_helpers: HashMap<String, Vec<crate::parser::ast::TypedRecordField>>,
     pub local_names: HashSet<String>,
     /// True when the file's own imports bind the name `JSX`. Codegen
@@ -119,7 +120,7 @@ impl TypeContext {
             stdlib: StdlibRegistry::new(),
             variant_info: HashMap::new(),
             type_defs: HashMap::new(),
-            union_params: HashMap::new(),
+            decl_params: HashMap::new(),
             record_default_helpers: HashMap::new(),
             local_names: HashSet::new(),
             imports_jsx: source_imports_jsx(program),
@@ -182,7 +183,7 @@ impl TypeContext {
                                 );
                                 let typed = crate::checker::attach_type_decl_shallow(&declaration);
                                 let binding = spec.alias.as_ref().unwrap_or(&spec.name);
-                                ctx.register_union_params(binding, &typed);
+                                ctx.register_decl_params(binding, &typed);
                                 ctx.type_defs.insert(binding.clone(), typed.def);
                             }
                         }
@@ -304,16 +305,16 @@ impl TypeContext {
         }
     }
 
-    fn register_union_params(&mut self, name: &str, decl: &TypedTypeDecl) {
-        if !decl.type_params.is_empty() && matches!(decl.def, TypeDef::Union(_)) {
-            self.union_params.insert(name.to_owned(), decl.type_params.clone());
+    fn register_decl_params(&mut self, name: &str, decl: &TypedTypeDecl) {
+        if !decl.type_params.is_empty() {
+            self.decl_params.insert(name.to_owned(), decl.type_params.clone());
         } else {
-            self.union_params.remove(name);
+            self.decl_params.remove(name);
         }
     }
 
     fn register_union_variants(&mut self, decl: &TypedTypeDecl) {
-        self.register_union_params(&decl.name, decl);
+        self.register_decl_params(&decl.name, decl);
         if let TypeDef::Union(variants) = &decl.def {
             for variant in variants {
                 let field_names: Vec<String> = variant
@@ -381,6 +382,32 @@ impl TypeContext {
                 .iter()
                 .any(|declared| declared.name == field && declared.default.is_some())
         })
+    }
+
+    pub(super) fn pattern_field_type(&self, owner: &Type, field: &TypedTypeExpr) -> Type {
+        let specialize = |owner: &Type, field: &TypedTypeExpr| {
+            let ty = crate::parse_validation::expression_type(field);
+            if let Type::Applied { name, args } = owner
+                && let Some(params) = self.decl_params.get(name)
+            {
+                crate::checker::substitute_params(&ty, params, args)
+            } else {
+                ty
+            }
+        };
+        let mut ty = specialize(owner, field);
+        // Resolve one alias at a time: each link can reorder its type arguments.
+        let mut seen = HashSet::new();
+        while let Type::Named(name) | Type::Applied { name, .. } = &ty {
+            let Some((key, TypeDef::Alias(target))) = self.type_defs.get_key_value(name) else {
+                break;
+            };
+            if !seen.insert(key) {
+                return Type::Unknown;
+            }
+            ty = specialize(&ty, target);
+        }
+        ty
     }
 
     /// The annotation a type name stands for, when the name is an alias.

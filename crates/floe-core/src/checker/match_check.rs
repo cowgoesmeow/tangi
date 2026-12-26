@@ -59,9 +59,7 @@ impl Checker {
         let resolved_ty;
         let binding_ty = subject_ty; // original type, used for env binding
         let subject_ty = if matches!(subject_ty, Type::Named(_) | Type::Applied { .. }) {
-            let concrete = self
-                .env
-                .resolve_to_concrete(subject_ty, &expr::simple_resolve_type_expr);
+            let concrete = self.resolve_type_to_concrete(subject_ty);
             if matches!(concrete, Type::Unknown) {
                 subject_ty
             } else {

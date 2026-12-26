@@ -88,6 +88,62 @@ impl Checker {
         resolved
     }
 
+    pub(super) fn specialize_type_definition(
+        &mut self,
+        name: &str,
+        info: super::TypeInfo,
+        args: Vec<Type>,
+    ) -> Type {
+        // Resolve arguments in caller scope before entering the declaration.
+        // Box<Box<T>> is finite; Node<T> in Node's own fields is a back-edge.
+        self.expanding_types.push(name.to_owned());
+        let previous = std::mem::replace(
+            &mut self.active_type_params,
+            info.type_params.into_iter().zip(args).collect(),
+        );
+        let resolved = match &info.def {
+            super::TypeDef::Record(entries)
+                if entries
+                    .iter()
+                    .all(|entry| matches!(entry, super::RecordEntry::Field(_))) =>
+            {
+                Type::Record(
+                    entries
+                        .iter()
+                        .filter_map(|entry| {
+                            if let super::RecordEntry::Field(field) = entry {
+                                Some((field.name.clone(), self.resolve_type(&field.type_ann)))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect(),
+                )
+            }
+            super::TypeDef::Union(variants) => Type::Union {
+                name: name.to_string(),
+                variants: variants
+                    .iter()
+                    .map(|variant| {
+                        (
+                            variant.name.clone(),
+                            variant
+                                .fields
+                                .iter()
+                                .map(|field| self.resolve_type(&field.type_ann))
+                                .collect(),
+                        )
+                    })
+                    .collect(),
+            },
+            super::TypeDef::Alias(alias) => self.resolve_type(alias),
+            _ => Type::Named(name.to_string()),
+        };
+        self.active_type_params = previous;
+        self.expanding_types.pop();
+        resolved
+    }
+
     fn type_expansion_error(&mut self, span: Span) -> Type {
         if self.type_resolution_budget.take().is_some() {
             let span = if self.type_resolution_depth == 0 {
@@ -597,57 +653,7 @@ impl Checker {
                     let info = info.clone();
                     self.check_type_arg_arity(name, info.type_params.len(), type_args.len(), span);
                     let args: Vec<_> = type_args.iter().map(|arg| self.resolve_type(arg)).collect();
-                    // Resolve arguments in caller scope before entering the declaration.
-                    // Box<Box<T>> is finite; Node<T> in Node's own fields is a back-edge.
-                    self.expanding_types.push(name.to_owned());
-                    let previous = std::mem::replace(
-                        &mut self.active_type_params,
-                        info.type_params.into_iter().zip(args).collect(),
-                    );
-                    let resolved = match &info.def {
-                        super::TypeDef::Record(entries)
-                            if entries
-                                .iter()
-                                .all(|entry| matches!(entry, super::RecordEntry::Field(_))) =>
-                        {
-                            Type::Record(
-                                entries
-                                    .iter()
-                                    .filter_map(|entry| {
-                                        if let super::RecordEntry::Field(field) = entry {
-                                            Some((
-                                                field.name.clone(),
-                                                self.resolve_type(&field.type_ann),
-                                            ))
-                                        } else {
-                                            None
-                                        }
-                                    })
-                                    .collect(),
-                            )
-                        }
-                        super::TypeDef::Union(variants) => Type::Union {
-                            name: name.to_string(),
-                            variants: variants
-                                .iter()
-                                .map(|variant| {
-                                    (
-                                        variant.name.clone(),
-                                        variant
-                                            .fields
-                                            .iter()
-                                            .map(|field| self.resolve_type(&field.type_ann))
-                                            .collect(),
-                                    )
-                                })
-                                .collect(),
-                        },
-                        super::TypeDef::Alias(alias) => self.resolve_type(alias),
-                        _ => Type::Named(name.to_string()),
-                    };
-                    self.active_type_params = previous;
-                    self.expanding_types.pop();
-                    resolved
+                    self.specialize_type_definition(name, info, args)
                 } else if self.registering_types || self.env.lookup_type(name).is_some() {
                     Type::Named(name.to_string())
                 } else if name.contains('.') {

@@ -4173,66 +4173,10 @@ impl Checker {
 
     /// Substitute generic type params (e.g. Named("S") → Array<Todo>) in a type.
     fn substitute_generics(ty: &Type, subs: &HashMap<String, Type>) -> Type {
-        match ty {
-            Type::Named(n) if subs.contains_key(n) => subs[n].clone(),
-            Type::Applied { name, args } => Type::Applied {
-                name: name.clone(),
-                args: args.iter().map(|arg| Self::substitute_generics(arg, subs)).collect(),
-            },
-            Type::Array(inner) => Type::Array(Arc::new(Self::substitute_generics(inner, subs))),
-            Type::Map { key, value } => Type::Map {
-                key: Arc::new(Self::substitute_generics(key, subs)),
-                value: Arc::new(Self::substitute_generics(value, subs)),
-            },
-            Type::RecordMap { key, value } => Type::RecordMap {
-                key: Arc::new(Self::substitute_generics(key, subs)),
-                value: Arc::new(Self::substitute_generics(value, subs)),
-            },
-            Type::Set { element } => Type::Set {
-                element: Arc::new(Self::substitute_generics(element, subs)),
-            },
-            _ if ty.is_option() => {
-                if let Some(inner) = ty.option_inner() {
-                    Type::option_of(Self::substitute_generics(inner, subs))
-                } else {
-                    ty.clone()
-                }
-            }
-            Type::Tuple(types) => Type::Tuple(
-                types
-                    .iter()
-                    .map(|t| Self::substitute_generics(t, subs))
-                    .collect(),
-            ),
-            Type::Function {
-                params,
-                return_type,
-                required_params,
-            } => Type::Function {
-                params: params
-                    .iter()
-                    .map(|t| Self::substitute_generics(t, subs))
-                    .collect(),
-                return_type: Arc::new(Self::substitute_generics(return_type, subs)),
-                required_params: *required_params,
-            },
-            Type::Union { name, variants } => Type::Union {
-                name: name.clone(),
-                variants: variants
-                    .iter()
-                    .map(|(vname, fields)| {
-                        (
-                            vname.clone(),
-                            fields
-                                .iter()
-                                .map(|f| Self::substitute_generics(f, subs))
-                                .collect(),
-                        )
-                    })
-                    .collect(),
-            },
-            other => other.clone(),
-        }
+        super::type_var::map_children(ty, &mut |ty| match ty {
+            Type::Named(name) => subs.get(name).cloned(),
+            _ => None,
+        })
     }
 
     /// Resolve the correct for-block overload for a function name based on the
@@ -4809,6 +4753,11 @@ impl Checker {
 
     /// Resolve a type to its concrete definition, following Named type lookups.
     pub(crate) fn resolve_type_to_concrete(&mut self, ty: &Type) -> Type {
+        if let Type::Applied { name, args } = ty
+            && let Some(info) = self.env.lookup_type(name).cloned()
+        {
+            return self.specialize_type_definition(name, info, args.to_vec());
+        }
         if let Type::Named(name) = ty
             && self
                 .env

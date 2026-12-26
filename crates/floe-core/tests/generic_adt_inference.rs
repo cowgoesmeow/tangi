@@ -264,3 +264,90 @@ export fn secret(): Secret<string> { SecretValue("secret") }
             "{name} exposed an opaque union: {diagnostics:?}");
     }
 }
+
+#[test]
+fn generic_adt_substitution_covers_payload_containers() {
+    let root = tempfile::tempdir().unwrap();
+    let containers = [
+        ("Promise", "Promise<T>", "Promise<string>", "Promise.resolve('promise')"),
+        ("Array", "Array<T>", "Array<string>", "['array']"),
+        ("Option", "Option<T>", "string | null | undefined", "'option'"),
+        ("Result", "Result<T, string>", "{ ok: true; value: string }", "{ ok: true, value: 'result' }"),
+        ("Settable", "Settable<T>", "string | null | undefined", "'settable'"),
+        ("Map", "Map<string, T>", "Map<string, string>", "new Map([['key', 'map']])"),
+        ("Set", "Set<T>", "Set<string>", "new Set(['set'])"),
+        ("Tuple", "(T, T)", "[string, string]", "['first', 'second']"),
+        ("Callback", "(T) -> T", "(value: string) => string", "(value: string) => value"),
+        ("Record", "Box<T>", "payload.Box<string>", "{ value: 'record' }"),
+        ("Alias", "BoxAlias<T>", "payload.Box<string>", "{ value: 'alias' }"),
+        ("Nested", "Promise<Option<Box<T>>>", "Promise<payload.Box<string> | null | undefined>", "Promise.resolve({ value: 'nested' })"),
+    ];
+    let declarations = "export type Box<T> = { value: T }\nexport typealias BoxAlias<T> = Box<T>\n";
+    let mut source = declarations.to_string();
+    let mut driver = "import * as payload from './containers.ts';\n".to_string();
+    for (name, container, typescript, value) in containers {
+        let concrete = container.replace('T', "string");
+        source.push_str(&format!(
+            "export type Container{name}<T> = Payload{name}({container}) | Empty{name}\n\
+             export fn make{name}(value: {concrete}): Container{name}<string> {{ Payload{name}(value) }}\n\
+             export fn read{name}(value: {concrete}): Container{name}<string> {{ match make{name}(value) {{ Payload{name}(item) -> make{name}(item), Empty{name} -> make{name}(value) }} }}\n"
+        ));
+        driver.push_str(&format!(
+            "{{ const value: {typescript} = {value}; const result = payload.make{name}(value); \
+             const projected = payload.read{name}(value); \
+             if (result.__tag !== 'Payload{name}' || result.value !== value || projected.__tag !== 'Payload{name}' || projected.value !== value) throw Error('{name} payload identity'); }}\n"
+        ));
+        let bad = format!("{declarations}type Container<T> = Payload({container}) | Empty\nfn bad(value: {concrete}): Container<number> {{ Payload(value) }}");
+        let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+        let output = compiler.compile_file(&root.path().join(format!("bad_{name}.fl")), bad);
+        assert!(output.has_errors(), "{name} accepted an incompatible substitution");
+    }
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let output = compiler.compile_file(&root.path().join("containers.fl"), source);
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    std::fs::write(root.path().join("containers.ts"), output.code).unwrap();
+    std::fs::write(root.path().join("driver.ts"), driver).unwrap();
+    check_strict_consumer(root.path());
+    let run = std::process::Command::new("bun").arg(root.path().join("driver.ts")).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+}
+
+#[test]
+fn projected_generic_record_and_alias_payloads_keep_structural_types() {
+    let root = tempfile::tempdir().unwrap();
+    let source = r#"
+export type Box<T> = { value: T }
+typealias BoxAlias<T> = Box<T>
+typealias OptionalBox<T> = Option<BoxAlias<T>>
+export type Envelope<T> = Packed(Box<T>) | Empty
+export type AliasedEnvelope<T> = AliasPacked(OptionalBox<T>) | AliasEmpty
+fn consume(value: Box<string>): string { value.value }
+export fn read(value: Envelope<string>): string {
+    match value { Packed(box) -> consume(box), Empty -> "empty" }
+}
+export fn aliasRead(value: AliasedEnvelope<string>): string {
+    match value { AliasPacked(Some(box)) -> consume(box), _ -> "empty" }
+}
+export fn envelope(): Envelope<string> { Packed(Box { value: "record" }) }
+export fn aliasEnvelope(): AliasedEnvelope<string> { AliasPacked(Some(Box { value: "alias" })) }
+"#;
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    let output = compiler.compile_file(&root.path().join("structural.fl"), source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    std::fs::write(root.path().join("structural.ts"), output.code).unwrap();
+    std::fs::write(root.path().join("driver.ts"), r#"
+import { read, aliasRead, envelope, aliasEnvelope } from './structural.ts';
+if (read(envelope()) !== 'record' || aliasRead(aliasEnvelope()) !== 'alias') throw Error('projected structural payload');
+"#).unwrap();
+    check_strict_consumer(root.path());
+    let run = std::process::Command::new("bun").arg(root.path().join("driver.ts")).output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    for (name, signature) in [
+        ("record", "fn read(value: Envelope<string>)"),
+        ("alias", "fn aliasRead(value: AliasedEnvelope<string>)"),
+    ] {
+        let bad = source.replace(signature, &signature.replace("string", "number"));
+        let output = compiler.compile_file(&root.path().join(format!("bad_{name}.fl")), bad);
+        assert!(output.has_errors(), "{name} projection erased its type argument");
+    }
+}
