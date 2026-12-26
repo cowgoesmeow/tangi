@@ -37,6 +37,14 @@ rebuilding. Unchanged generated files retain their timestamps, missing owned
 outputs are restored, and failed builds preserve the last successful output.
 Delete `.floe/cache` to discard incremental state.
 
+## Package imports and deployment
+
+Standalone and library starters map `#floe/*` in their own `package.json`. For an existing ESM package with `"type": "module"`, preview `floe add imports --dry-run`, review the selected output directory, then run `floe add imports` and `floe build`. With the defaults, `src/ice.fl` is available as `#floe/ice`. Use NodeNext, Node16 or bundler resolution in TypeScript. No `paths` entry or loader is needed.
+
+In a monorepo, configure each consuming package separately. Use public package exports for calls across packages. Ship the application's `package.json`, entry point, JavaScript output and runtime dependencies together. Test that copy outside the workspace: a workspace link can mask a missing dependency. Don't ship `.floe/`. For Vite, React and TanStack starters keep TypeScript output and import `.fl` directly instead.
+
+If Node reports `ERR_PACKAGE_IMPORT_NOT_DEFINED`, inspect the nearest package manifest to the caller. For a missing file, compare `floe doctor` with the import target and rebuild without one-off output flags. If the add command reports a conflict, keep the existing mapping until its callers have migrated. Never redirect a CommonJS package by changing its module type without reviewing its existing JavaScript.
+
 ## Generated interop helpers
 
 Helpers are opt-in compiler output, not an installed runtime package. Set

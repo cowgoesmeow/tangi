@@ -17,7 +17,18 @@ Before accepting a change, build the same consumer with both compilers. A source
 
 The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 0.12 library through its package exports. Run `node scripts/verify-contracts.mjs /absolute/candidate/floe /absolute/previous/floe` on Linux. It keeps the same project and caches through install, upgrade and rollback, checks the public API in both directions and compiles the strict client each time. Each stage changes and restores an implementation without changing the source length or public API, checks successful and failed timing reports, compares every published file after a broken edit, runs the client with Bun, repairs the source and reruns it with Node. The single-binary form checks one stage during `bun run verify`. CLI helper tests also cover opt-out, collisions and variant exhaustiveness.
 
+## 0.25 support matrix
+
+| Project | Supported path | Boundary |
+|---|---|---|
+| ESM app on Node or Bun | Standalone starter or `floe add imports` in a module package, then `floe build` | Ship the manifest and JS tree together. No CommonJS output or runtime compiler. |
+| Mixed Floe and TypeScript workspace | Local `#floe/*` imports inside each package, public exports across packages, strict NodeNext callers | Check linked sources during development; build producers and install packed artifacts for deployment. |
+| React 19 and TanStack | Vite adapters and source imports with TS declarations | Framework owns JSX, routing and refresh; don't switch the starter to JS aliases. |
+| Compiler distribution | Pinned mise archives for Linux x64 and ARM64 glibc, Windows x64 | ARM64 and Windows guest checks are not native host validation. No current macOS archive. |
+
 ## Upgrade and rollback
+
+From 0.24, keep existing build scripts until the new compiler and real callers pass. Package aliases are opt-in for existing projects. Preview the [package changes](../docs/site/src/content/docs/docs/reference/configuration.md#package-imports-and-deployment) from the member directory. If rolling back, restore its manifest and scripts with the pin: 0.24 has no `add imports` command. A rollback drill should exercise the restored artifact before any rebuild.
 
 For the 0.22 syntax change, preview with `floe check src --fix --dry-run`, then apply `floe check src --fix` on a clean branch. Review local bindings for intentional reassignment. Roll back the source changes with the compiler pin: 0.21 cannot parse `fn` or `=>` closures.
 
