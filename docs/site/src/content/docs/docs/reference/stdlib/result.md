@@ -100,15 +100,15 @@ Use `mapErr` before `?` instead of repeating an `Ok`/`Err` match at
 every call. A positional variant constructor is already an adapter:
 
 ```floe
-type SaveError = Invalid(string) | Storage(Error)
+export type SaveError = Invalid(string) | Storage(Error)
 
-fn saveName(input: Result<string, string>, store: (string) -> Result<number, Error>): Result<number, SaveError> {
+export fn saveName(input: Result<string, string>, store: (string) -> Result<number, Error>): Result<number, SaveError> {
   const name = input |> Result.mapErr(Invalid)?
   const id = store(name) |> Result.mapErr(Storage)?
   Ok(id)
 }
 
-async fn saveNameAsync(input: Result<string, string>, store: (string) -> Promise<Result<number, Error>>): Result<number, SaveError> {
+export async fn saveNameAsync(input: Result<string, string>, store: (string) -> Promise<Result<number, Error>>): Result<number, SaveError> {
   const name = input |> Result.mapErr(Invalid)?
   const id = (store(name) |> await) |> Result.mapErr(Storage)?
   Ok(id)

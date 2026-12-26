@@ -795,3 +795,48 @@ exercise().catch(error => { console.error(error); throw error; });
 "#,
     );
 }
+
+#[test]
+fn published_error_adapter_recipe_typechecks_as_a_typescript_consumer() {
+    let docs = include_str!("../../../docs/site/src/content/docs/docs/reference/stdlib/result.md");
+    let recipe = docs.split("## Adapt errors once, at the boundary").nth(1).unwrap();
+    let block = |marker: &str| {
+        recipe.split(marker).nth(1).unwrap().split("```").next().unwrap()
+    };
+    let floe = block("```floe\n");
+    let typescript: Vec<_> = recipe
+        .split("```typescript\n")
+        .skip(1)
+        .map(|part| part.split("```").next().unwrap())
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("save-name.ts"), emit(floe)).unwrap();
+    let consumer = format!(
+        "{}\ndeclare const database: {{ insert(name: string): number; insertAsync(name: string): Promise<number> }};\n{}",
+        typescript[0], typescript[1]
+    );
+    std::fs::write(dir.path().join("consumer.ts"), consumer).unwrap();
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    let checked = Command::new("bun")
+        .arg(tsc)
+        .args([
+            "--strict",
+            "--noEmit",
+            "--target",
+            "ES2023",
+            "--module",
+            "esnext",
+            "--moduleResolution",
+            "bundler",
+        ])
+        .arg(dir.path().join("consumer.ts"))
+        .output()
+        .expect("TypeScript is required");
+    assert!(
+        checked.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
+}
