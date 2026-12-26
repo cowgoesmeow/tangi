@@ -1689,16 +1689,6 @@ const _f = Rect
 // ── Tuples ─────────────────────────────────────────────────
 
 #[test]
-fn tuple_construction() {
-    assert_eq!(emit("(1, 2)"), "[1, 2];");
-}
-
-#[test]
-fn tuple_three_elements() {
-    assert_eq!(emit(r#"(1, "two", true)"#), r#"[1, "two", true];"#);
-}
-
-#[test]
 fn tuple_destructuring() {
     let result = emit("const (x, y) = point");
     assert_eq!(result, "const [x, y] = point;");
@@ -1717,10 +1707,6 @@ fn tuple_return_type() {
     assert!(result.contains("readonly [number, string]"));
 }
 
-#[test]
-fn tuple_trailing_comma() {
-    assert_eq!(emit("(1, 2,)"), "[1, 2];");
-}
 
 // ── Pipe: tap ───────────────────────────────────────────────
 

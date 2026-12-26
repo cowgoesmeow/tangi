@@ -151,7 +151,10 @@ pub(crate) fn body_has_promise_await<T>(expr: &Expr<T>) -> bool {
                 otherwise,
             } => branches.iter().any(|b| walk(&b.condition) || walk(&b.body)) || walk(otherwise),
             ExprKind::Match { subject, arms } => {
-                walk(subject) || arms.iter().any(|a| walk(&a.body))
+                walk(subject)
+                    || arms.iter().any(|arm| {
+                        arm.guard.as_ref().is_some_and(walk) || walk(&arm.body)
+                    })
             }
             ExprKind::Array(items) | ExprKind::Tuple(items) => items.iter().any(walk),
             // Don't recurse into nested arrows — they're separate async contexts

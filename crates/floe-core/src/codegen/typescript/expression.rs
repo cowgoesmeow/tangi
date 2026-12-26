@@ -198,7 +198,11 @@ impl<'a> TypeScriptGenerator<'a> {
             }
 
             ExprKind::Array(elements) | ExprKind::Tuple(elements) => {
-                let mut docs = vec![pretty::str("[")];
+                let mut docs = vec![pretty::str(if matches!(expr.kind, ExprKind::Tuple(_)) {
+                    "(["
+                } else {
+                    "["
+                })];
                 for (i, elem) in elements.iter().enumerate() {
                     if i > 0 {
                         docs.push(pretty::str(", "));
@@ -206,6 +210,11 @@ impl<'a> TypeScriptGenerator<'a> {
                     docs.push(self.emit_expr(elem));
                 }
                 docs.push(pretty::str("]"));
+                // Tuples are immutable fixed-length values, even when control
+                // flow lowers them through an unannotated temporary.
+                if matches!(expr.kind, ExprKind::Tuple(_)) {
+                    docs.push(pretty::str(" as const)"));
+                }
                 pretty::concat(docs)
             }
 
@@ -809,7 +818,32 @@ impl<'a> TypeScriptGenerator<'a> {
                 inner.push(pretty::line());
             }
             let Some(collected) = self.emit_collected_result(expr) else {
-                if tail {
+                if let Some(plan) = self.ctx.lowering.returns.plan(expr) {
+                    // Each item owns a plan namespace. Keep its temporary
+                    // bindings scoped while exposing only the resulting value.
+                    let temp = format!("$collected{i}");
+                    inner.push(pretty::str(format!("let {temp}; {{")));
+                    inner.push(self.emit_return_plan(&plan));
+                    inner.push(pretty::str(format!("{temp} = ")));
+                    inner.push(self.emit_expr(&plan.value));
+                    inner.push(pretty::str("; }"));
+                    if tail {
+                        result = pretty::str(temp);
+                    } else {
+                        let mut item = item.clone();
+                        let value = TypedExpr::synthetic_with_type(
+                            ExprKind::Identifier(temp), expr.ty.clone(), expr.span,
+                        );
+                        match &mut item.kind {
+                            ItemKind::Const(decl) => decl.value = value,
+                            ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => {
+                                *expr = value;
+                            }
+                            _ => unreachable!("expression-bearing collect item"),
+                        }
+                        inner.push(self.emit_item(&item));
+                    }
+                } else if tail {
                     result = self.emit_expr(expr);
                 } else {
                     inner.push(self.emit_item(item));
@@ -867,6 +901,9 @@ impl<'a> TypeScriptGenerator<'a> {
     // Each collected binding short-circuits independently. Its first error
     // joins the collection rather than exiting the enclosing function.
     fn emit_collected_result(&mut self, expr: &TypedExpr) -> Option<Document> {
+        if !crate::lowering::returns::has_unwrap(expr) {
+            return None;
+        }
         if let ExprKind::Unwrap(inner) = &expr.kind
             && !crate::lowering::returns::has_unwrap(inner)
         {
