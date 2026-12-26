@@ -191,6 +191,11 @@ impl TypeScriptGenerator<'_> {
                 .expect("checked intrinsic")
         });
         let template = intrinsic.map(|function| function.codegen);
+        if template == Some("$floeFilterMap($0, $1)")
+            && let Some(inline) = self.emit_inline_filter_map(plan, args, pipe)
+        {
+            return inline;
+        }
         let partial = plan.slots.iter().any(|slot| matches!(slot, Input::Hole(_)));
         let bindings = if !partial
             && !plan.bindings.is_empty()
@@ -350,6 +355,59 @@ impl TypeScriptGenerator<'_> {
             docs.push(pretty::str("))"));
         }
         pretty::concat(docs)
+    }
+
+    /// Inline a literal expression callback, not adjacent collection stages.
+    /// Keeping for-of preserves custom iterators, holes, growth and IteratorClose.
+    fn emit_inline_filter_map(
+        &mut self,
+        plan: &Invocation,
+        args: &[TypedArg],
+        pipe: Option<&TypedExpr>,
+    ) -> Option<Document> {
+        let operand = |input| match input {
+            Input::Pipe => pipe,
+            Input::Argument(i) => Some(value(&args[i])),
+            _ => None,
+        };
+        let [array, mapper] = plan.slots.as_slice() else {
+            return None;
+        };
+        let array = operand(*array)?;
+        let mapper = operand(*mapper)?;
+        let ExprKind::Arrow {
+            async_fn: false,
+            params,
+            body,
+        } = &mapper.kind
+        else {
+            return None;
+        };
+        let [param] = params.as_slice() else {
+            return None;
+        };
+        if param.default.is_some()
+            || param.destructure.is_some()
+            || matches!(body.kind, ExprKind::Block(_))
+            || crate::lowering::returns::needs_plan(body)
+        {
+            return None;
+        }
+        let input = self.callback_input(&array.ty)?;
+        let array = self.emit_expr(array);
+        let (declarations, body) = self.in_projection_scope(|this| this.emit_expr(body));
+        Some(pretty::concat([
+            pretty::str(format!(
+                "(($array: {input}) => {{ const $result = []; for (const {} of $array) {{ ",
+                param.name
+            )),
+            declarations.unwrap_or_else(|| pretty::str("")),
+            pretty::str("const $mapped = "),
+            body,
+            pretty::str("; if ($mapped !== undefined) $result.push($mapped); } return $result; })("),
+            array,
+            pretty::str(")"),
+        ]))
     }
 
     fn captures_receiver(plan: &Invocation, callee: &TypedExpr) -> bool {

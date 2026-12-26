@@ -87,7 +87,7 @@ function assert(value: boolean): void { if (!value) throw Error("assertion faile
 }
 
 #[test]
-fn stdlib_filter_map_helpers_are_isolated_between_script_files() {
+fn stdlib_filter_map_calls_are_isolated_between_script_files() {
     strict_run_many(
         &[
             "const first = Array.filterMap([1, 2], (n) => Some(n * 2))",
@@ -242,12 +242,17 @@ fn stdlib_filter_map_preserves_iterator_and_callback_effects() {
 typealias Mapper = (number) -> Option<number>
 export fn direct(xs: Array<number>, mapper: Mapper) { Array.filterMap(xs, mapper) }
 export fn piped(xs: Array<number>, mapper: Mapper) { xs |> Array.filterMap(mapper) }
+export fn inline(xs: Array<number>, mapper: Mapper) { Array.filterMap(xs, (n) => mapper(n)) }
 export fn ordered(left: () -> Array<number>, right: () -> Mapper) { Array.filterMap(left(), right()) }
 export fn orderedPipe(left: () -> Array<number>, right: () -> Mapper) { left() |> Array.filterMap(right()) }
 export const falsity = Array.filterMap([1, 2], (n) => if n == 1 { Some(false) } else { None })
 export const emptyString = [1] |> Array.filterMap((n) => Some(""))
 export fn captured(_a: Array<number>, _f: number) { Array.filterMap(_a, (n) => Some(n + _f)) }
 export fn partial(right: () -> Mapper) { Array.filterMap(_, right()) }
+export fn stages(xs: Array<number>, mapper: (number) -> number, visit: (number) -> number) {
+    xs |> Array.filterMap((n) => Some(mapper(n))) |> Array.map(visit)
+}
+export fn indexed(xs: Array<number>) { xs |> Array.from((n, i) => n + i) }
 "#,
         r#"
 equal(captured([1, 2], 10), [11, 12]);
@@ -263,7 +268,28 @@ assert(factories === 1);
 equal(selected([1, 2]), [1, 2]);
 equal(selected([3]), [3]);
 assert(factories === 1);
-for (const filter of [direct, piped]) {
+const stageEvents: string[] = [];
+equal(stages([1, 2, 3], n => {
+    stageEvents.push(`filter:${n}`);
+    return n * 2;
+}, n => { stageEvents.push(`map:${n}`); return n + 1; }), [3, 5, 7]);
+equal(stageEvents, ["filter:1", "filter:2", "filter:3", "map:2", "map:4", "map:6"]);
+const stageFailure = Error("first stage");
+stageEvents.length = 0;
+try {
+    stages([1, 2, 3], n => {
+        stageEvents.push(`filter:${n}`);
+        if (n === 2) throw stageFailure;
+        return n;
+    }, n => { stageEvents.push(`map:${n}`); return n; });
+    throw Error("did not throw");
+} catch (error) { assert(error === stageFailure); }
+equal(stageEvents, ["filter:1", "filter:2"]);
+equal(indexed([10, 10, 10]), [10, 11, 12]);
+const large = Array.from({length: 16384}, (_, i) => i);
+equal(direct(large, n => n % 2 === 0 ? n * 3 : undefined),
+    large.filter(n => n % 2 === 0).map(n => n * 3));
+for (const filter of [direct, piped, inline]) {
     equal(filter([0, 1, 2], n => n === 1 ? undefined : n), [0, 2]);
     // The existing operation removes undefined, not null.
     const nullable = filter([1], () => null);
