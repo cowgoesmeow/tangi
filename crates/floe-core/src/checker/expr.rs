@@ -2763,6 +2763,7 @@ impl Checker {
         // Rule 3: Opaque enforcement
         if let Some(ref info) = type_info
             && info.opaque
+            && !self.local_type_names.contains(type_name)
         {
             self.emit_error_with_help(
                 format!("cannot construct opaque type `{type_name}` outside its defining module"),
