@@ -1,6 +1,6 @@
 {
   "name": "privfloe-docs",
-  "version": "0.26.0-privfloe.1",
+  "version": "0.27.0-privfloe.1",
   "private": true,
   "type": "module",
   "scripts": {

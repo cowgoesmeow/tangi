@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(bun -p 'require("./integrations/core/package.json").version')
-previous=0.25.0-privfloe.1
+previous=0.26.0-privfloe.1
 root=$PWD
 archives=$PWD/dist/release
 (cd "$archives" && sha256sum -c SHA256SUMS)
