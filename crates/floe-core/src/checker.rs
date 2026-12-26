@@ -31,6 +31,7 @@ pub use prelude::UNKNOWN;
 pub use printer::TypeDisplay;
 pub use problems::Problems;
 pub use type_var::any_nested as type_any_nested;
+pub use type_var::map_children as map_type_children;
 pub use type_var::substitute_params;
 pub use types::Type;
 
@@ -1045,6 +1046,13 @@ impl Checker {
                     .as_ref()
                     .map(|t| self.resolve_type(t))
                     .unwrap_or(Type::Unknown);
+                // Explicit async annotations describe the awaited payload. Inferred
+                // interfaces may already carry the full promise type.
+                let return_type = if func.async_fn && !matches!(return_type, Type::Promise(_)) {
+                    Type::Promise(Arc::new(return_type))
+                } else {
+                    return_type
+                };
                 let param_types: Vec<_> = func
                     .params
                     .iter()

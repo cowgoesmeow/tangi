@@ -1406,6 +1406,7 @@ impl Checker {
                 || self.check_expr_with_expected(callee, None),
                 |(_, ty)| ty,
             );
+        let target = Self::call_target(callee);
         let argument_context = hydrator::instantiate(&callee_ty, &mut self.next_var);
         let context_offset = usize::from(!piped_ty_was_none && !has_placeholder);
         // Pass 1: check non-arrow args now. Arrow args are deferred (marked
@@ -1423,7 +1424,7 @@ impl Checker {
                     } else {
                         let slot = match arg {
                             Arg::Positional(_) => Some(index + context_offset),
-                            Arg::Named { label, .. } => match &callee.kind {
+                            Arg::Named { label, .. } => match &target.kind {
                                 ExprKind::Identifier(name) => self.fn_param_names.get(name)
                                     .and_then(|names| names.iter().position(|name| name == label)),
                                 _ => None,
@@ -1519,7 +1520,7 @@ impl Checker {
         // `Generic` vars so multiple calls to a polymorphic function can use
         // different types without the first call fixing the second.
         let callee_ty = if matches!(callee_ty, Type::Function { .. }) {
-            if let ExprKind::Identifier(name) = &callee.kind
+            if let ExprKind::Identifier(name) = &target.kind
                 && let Some(params) = self.imported_fn_type_params.get(name)
                 && !resolved_type_args.is_empty()
             {
@@ -1545,7 +1546,7 @@ impl Checker {
                 return_type,
                 required_params: type_required_params,
             } => {
-                let callee_name = match &callee.kind {
+                let callee_name = match &target.kind {
                     ExprKind::Identifier(name) => name.as_str(),
                     _ => "<anonymous>",
                 };
@@ -1830,11 +1831,23 @@ impl Checker {
                     }
                     for (i, arg_ty, param_ty) in pairs.clone() {
                         let resolved_param = param_ty.deep_resolved();
-                        if !self.types_compatible(&resolved_param, arg_ty) {
+                        if !self.types_compatible(&resolved_param, arg_ty)
+                            && !((self.foreign_calls.contains_key(&callee.id)
+                                || matches!(&callee.kind, ExprKind::Member { object, .. }
+                                    if self.foreign_calls.contains_key(&object.id)))
+                                && self.native_tagged_argument(
+                                    &resolved_param,
+                                    arg_ty,
+                                    i.checked_sub(param_offset).and_then(|index| args.get(index))
+                                        .map(|arg| match arg {
+                                            Arg::Positional(expr) | Arg::Named { value: expr, .. } => expr,
+                                        }),
+                                ))
+                        {
                             let (msg, label) = self.type_mismatch_detail(&resolved_param, arg_ty);
                             let conflicting = self.conflicting_inference_variable(param_ty, arg_ty);
                             let origin = pairs.clone().find_map(|(previous, actual, expected)| {
-                                if previous >= i
+                                if previous == i
                                     || !conflicting.as_ref().is_some_and(|variable| Self::shares_inference_variable(variable, expected))
                                     || super::type_var::any_nested(actual, &|ty| {
                                         matches!(ty, Type::Unknown | Type::Error | Type::Var(_))
@@ -1846,9 +1859,10 @@ impl Checker {
                                 let argument = previous.checked_sub(param_offset)
                                     .and_then(|index| args.get(index))?;
                                 let (Arg::Positional(expr) | Arg::Named { value: expr, .. }) = argument;
-                                // Arrow bodies receive contextual hints after ordinary arguments
-                                // unify. Their inferred inputs cannot establish an earlier origin.
-                                if matches!(expr.kind, ExprKind::Arrow { .. }) {
+                                // Ordinary arguments establish callback context even when
+                                // they appear later in source order. Contextual callbacks
+                                // themselves cannot establish an independent origin.
+                                if matches!(expr.kind, ExprKind::Arrow { .. } | ExprKind::DotShorthand { .. }) {
                                     return None;
                                 }
                                 let location = expr.span;
@@ -2761,6 +2775,7 @@ impl Checker {
         // Rule 3: Opaque enforcement
         if let Some(ref info) = type_info
             && info.opaque
+            && !self.local_type_names.contains(type_name)
         {
             self.emit_error_with_help(
                 format!("cannot construct opaque type `{type_name}` outside its defining module"),
@@ -3487,14 +3502,18 @@ impl Checker {
             .insert(expr.id, constructor);
     }
 
+    fn call_target(mut expr: &Expr) -> &Expr {
+        while let ExprKind::Grouped(inner) = &expr.kind {
+            expr = inner;
+        }
+        expr
+    }
+
     fn prepare_pipe_callee(&mut self, right: &Expr) -> Option<(ExprId, Type)> {
         let ExprKind::Call { callee, .. } = &right.kind else {
             return None;
         };
-        let mut target = callee.as_ref();
-        while let ExprKind::Grouped(inner) = &target.kind {
-            target = inner;
-        }
+        let target = Self::call_target(callee);
         // A bare identifier may dispatch on the input. All other ordinary
         // callees, including grouped functions, can be checked before it.
         if matches!(callee.kind, ExprKind::Identifier(_)) {
@@ -3523,6 +3542,7 @@ impl Checker {
             ExprKind::Call { callee, args, .. } => (callee.as_ref(), args.as_slice()),
             _ => (right, &[][..]),
         };
+        let callee = Self::call_target(callee);
         let signature = checked_callee.cloned().or_else(|| match &callee.kind {
             ExprKind::Identifier(name) => self.env.lookup(name).cloned(),
             ExprKind::Member { object, field } => {

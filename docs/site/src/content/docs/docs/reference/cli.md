@@ -9,11 +9,11 @@ The Floe compiler is a single binary called `floe`.
 On Linux x64 (glibc), run `bun install --frozen-lockfile` and `bun run dist:verify` from the repository. This builds the locked release binary and tests the tarballs without publishing. Copy `dist/linux-x64/` to the consuming machine, check `sha256sum -c SHA256SUMS` inside that directory, then install the exact CLI tarball with Bun:
 
 ```bash
-bun add -d ./linux-x64/cli-0.25.0-privfloe.1.tgz
+bun add -d ./linux-x64/cli-0.26.0-privfloe.1.tgz
 bunx --no-install floe --version
 ```
 
-The fork version in this checkout is `0.25.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
+The fork version in this checkout is `0.26.0-privfloe.1`. Keep `@floeorg/*` import names, but do not mix these private tarballs with public alpha packages. Keep the previous verified archive set and lockfile together for rollback; switch back to the previous built application before rebuilding.
 
 The CLI tarball contains a standalone executable, Floe's license and third-party notices. No Rust toolchain is required to run it. For local plugins install the matching core and plugin tarballs together; use a Bun `overrides` entry for `@floeorg/core` pointing at the local core tarball to avoid registry resolution. Commit the consumer lockfile. These are local artifacts, not a public release.
 
@@ -25,7 +25,7 @@ zip and unzip. Start Kiri, run `bun install --frozen-lockfile`, then
 run downloads the builder image and Rust targets. Kiri caches them and the
 cross-build output under `target/kiri` and in its image store.
 
-`dist/release/` contains `SHA256SUMS` and these standalone CLI archives:
+`dist/release/` contains `SHA256SUMS`, `floe-vscode-<release>.vsix` and these standalone CLI archives:
 
 | Platform | Archive | Local verification |
 |---|---|---|
@@ -36,6 +36,12 @@ cross-build output under `target/kiri` and in its image store.
 Verify the archive against `SHA256SUMS`, extract it, and put `floe`
 (`floe.exe` on Windows) on `PATH`. Test filesystem watching and editor
 integration on the target machine before relying on them.
+
+The VSIX is platform-independent and contains no compiler. Install and upgrade it
+using the [editor guide](./vscode/). The local release gate requires exactly the three
+CLI archives, the versioned VSIX and `SHA256SUMS`; unexpected or stale files fail
+before upload. mise continues to install only the platform-specific CLI archive,
+not the VSIX.
 
 ## Commands
 

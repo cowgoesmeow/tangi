@@ -93,3 +93,103 @@ All value operations remain data-first. The audit preserves `flatMap` (not `andT
 ```floe
 const count = fetchedCount |> Result.unwrapOrElse((error) => recoverCount(error))
 ```
+
+## Adapt errors once, at the boundary
+
+Use `mapErr` before `?` instead of repeating an `Ok`/`Err` match at
+every call. A positional variant constructor is already an adapter:
+
+```floe
+export type SaveError = Invalid(string) | Storage(Error)
+
+export fn saveName(input: Result<string, string>, store: (string) -> Result<number, Error>): Result<number, SaveError> {
+  const name = input |> Result.mapErr(Invalid)?
+  const id = store(name) |> Result.mapErr(Storage)?
+  Ok(id)
+}
+
+export async fn saveNameAsync(input: Result<string, string>, store: (string) -> Promise<Result<number, Error>>): Result<number, SaveError> {
+  const name = input |> Result.mapErr(Invalid)?
+  const id = (store(name) |> await) |> Result.mapErr(Storage)?
+  Ok(id)
+}
+```
+
+Invalid input never invokes `store`. The async version awaits the Result
+before transforming its error; it does not need an async `mapErr` API.
+`Storage` keeps the original Error object, including its `cause`. Prefer
+this to rebuilding an error from its message and losing identity or context.
+`mapErr` calls its mapper once for Err and never for Ok.
+
+For independent form checks, put `validator(value) |> Result.mapErr(Invalid)?`
+bindings inside `collect`. Errors are reported in check order. Keep dependent
+steps such as persistence outside that block, after validation succeeds.
+`Result.all` consumes an already evaluated array: it cannot prevent earlier
+array element expressions from running. Use ordinary `?` for sequential
+short-circuiting.
+
+### Foreign throws and rejections
+
+Untrusted npm imports are the exception boundary: Floe converts foreign
+throws/rejections to Results. Apply `mapErr` to that Result, after `await` for
+an asynchronous call. Relative TypeScript imports are trusted by default and
+need an explicit adapter if they can throw. Mark an npm import `trusted` only
+when intentionally opting out of this protection.
+
+Result operations do not catch exceptions from arbitrary callbacks.
+A throwing mapper or store callback still throws; a rejecting async callback
+still rejects. Neither `mapErr`, `?`, nor `collect` silently converts those
+exceptions to validation errors. If a foreign API needs custom normalization,
+write one adapter at its boundary, then reuse the same domain constructor
+in synchronous and asynchronous workflows.
+
+The following is a **TypeScript-side adapter**, used by a TypeScript caller
+passing callbacks into the generated Floe functions above. It preserves Error
+identity and retains non-Error rejection values as causes:
+
+```typescript
+type Result<T> = { ok: true; value: T } | { ok: false; error: Error };
+const normalize = (cause: unknown): Error =>
+  cause instanceof Error ? cause : new Error("foreign operation failed", { cause });
+
+export function attempt<T>(operation: () => T): Result<T> {
+  try { return { ok: true, value: operation() }; }
+  catch (cause) { return { ok: false, error: normalize(cause) }; }
+}
+
+export async function attemptAsync<T>(operation: () => Promise<T>): Promise<Result<T>> {
+  try { return { ok: true, value: await operation() }; }
+  catch (cause) { return { ok: false, error: normalize(cause) }; }
+}
+```
+
+The supported direction for this example is TypeScript → generated Floe:
+
+```typescript
+import { saveName, saveNameAsync } from "./save-name";
+
+const input = { ok: true as const, value: "Ada" };
+const saved = saveName(input, name => attempt(() => database.insert(name)));
+const savedAsync = await saveNameAsync(
+  input,
+  name => attemptAsync(() => database.insertAsync(name)),
+);
+```
+
+Here `database` is the application's foreign client; `insert` returns a number
+and `insertAsync` returns `Promise<number>`. Floe receives already-normalized
+Results through the typed callbacks, not imported TypeScript adapter signatures.
+The strict-TypeScript/runtime regression exercises this callback direction.
+
+Do **not** directly import these Error-returning adapters into Floe as an
+equivalent recipe. The native TypeScript interop projector cannot currently
+materialize ES2022 `Error.cause?: unknown` in the complete imported Result and
+reports E059. If Floe must import a local adapter, expose a projectable domain
+payload (for example a string error message) instead; that is a different,
+lossy contract and does not preserve the original Error identity or cause.
+
+Keep these adapters local to a boundary that actually needs them, rather than
+wrapping every Result operation. `attempt` is synchronous: use `attemptAsync`
+for promises so that rejections are caught too. Its `await` also catches a
+synchronous throw while starting the operation. Error causes require an
+ES2022-or-newer TypeScript library target.

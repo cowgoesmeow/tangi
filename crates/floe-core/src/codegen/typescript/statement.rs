@@ -487,6 +487,10 @@ impl<'a> TypeScriptGenerator<'a> {
         docs.push(pretty::str(" "));
         if is_unit_return {
             docs.push(self.emit_block_expr(&decl.body));
+        } else if let Some(ret) = &decl.return_type
+            && let Some(body) = self.emit_filter_map_function_body(&decl.body, ret)
+        {
+            docs.push(body);
         } else {
             docs.push(self.emit_block_expr_with_return(&decl.body));
         }

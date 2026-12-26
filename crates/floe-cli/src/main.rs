@@ -1099,7 +1099,7 @@ fn collect_fl_files(
         if kind.is_symlink() && path.is_dir() {
             bail!("cannot traverse symlinked directory {}", path.display());
         }
-        if path.is_dir() {
+        if kind.is_dir() {
             if implicit && path.join("package.json").is_file() {
                 skip_package(&path)?;
                 continue;

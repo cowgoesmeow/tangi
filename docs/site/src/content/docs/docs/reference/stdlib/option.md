@@ -101,3 +101,26 @@ All value operations remain data-first. The audit preserves `flatMap` (not `andT
 ```floe
 const display = nickname |> Option.unwrapOrElse(() => computeDisplayName())
 ```
+
+## Required input without eager error construction
+
+Choose a domain error when absence becomes a failure:
+
+```floe
+type InputError = Missing(string)
+
+fn requireName(value: Option<string>): Result<string, InputError> {
+  value |> Option.toResultElse(() => Missing("name"))
+}
+```
+
+`toResultElse` avoids a manual Some/None match and constructs the error only
+when missing. Use `toResult` when the error is already available. Both null
+and undefined at a JavaScript boundary mean absence; `""`, `0` and `false`
+remain present. Presence is not validation: apply an explicit predicate or
+validator if an empty name or a zero quantity is invalid.
+
+After conversion, use ordinary `?` for dependent steps or `collect` for
+independent required fields. Do not convert a Result to Option just to
+transform its error: `Result.toOption` intentionally discards the error;
+`Result.mapErr` preserves the failure information.

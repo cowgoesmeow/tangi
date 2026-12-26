@@ -38,6 +38,75 @@ fn emit_typed(input: &str) -> String {
 }
 
 #[test]
+fn filter_map_generic_element_type_checks_and_runs() {
+    // Codegen fixtures can exercise generic lowering independently of the
+    // checker's separate rejection of potentially unrepresentable Option<T>.
+    let output = emit_typed(
+        r#"
+export fn keep<T>(xs: Array<T>) { Array.filterMap(xs, (x) => Some(x)) }
+export fn keepTyped<T>(xs: Array<T>): Array<T> {
+    Array.filterMap(xs, (x: T) => Some(x))
+}
+"#,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("generic.ts");
+    std::fs::write(
+        &file,
+        format!(
+            r#"{output}
+for (const filter of [keep, keepTyped]) {{
+    const result = filter([undefined, null, 0, false, ""]);
+    if (JSON.stringify(result) !== JSON.stringify([null, 0, false, ""])) throw Error("generic values changed");
+    if (filter([]).length !== 0) throw Error("empty input changed");
+    const records = [{{ value: 1 }}, {{ value: 2 }}];
+    const kept = filter(records);
+    if (kept[0] !== records[0] || kept[1] !== records[1]) throw Error("generic identity changed");
+}}
+"#
+        ),
+    )
+    .unwrap();
+    let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../node_modules/typescript/bin/tsc");
+    for options in [
+        &["--strict"][..],
+        &["--strictNullChecks", "--noImplicitAny", "false"][..],
+    ] {
+        let checked = std::process::Command::new("bun")
+            .arg(&tsc)
+            .args(options)
+            .args([
+                "--skipLibCheck",
+                "--target",
+                "ES2023",
+                "--module",
+                "commonjs",
+                "--outDir",
+            ])
+            .arg(dir.path().join("js"))
+            .arg(&file)
+            .output()
+            .expect("TypeScript must be available");
+        assert!(
+            checked.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&checked.stdout),
+            String::from_utf8_lossy(&checked.stderr)
+        );
+        let execution = std::process::Command::new("node")
+            .arg(dir.path().join("js/generic.js"))
+            .output()
+            .expect("Node must be available");
+        assert!(
+            execution.status.success(),
+            "{}",
+            String::from_utf8_lossy(&execution.stderr)
+        );
+    }
+}
+
+#[test]
 fn captured_match_preserves_effects_reentrancy_and_errors() {
     let output = emit_typed(
         r#"

@@ -352,6 +352,119 @@ impl TypeScriptGenerator<'_> {
         pretty::concat(docs)
     }
 
+    /// Lower a whole, explicitly array-returning function to a loop. Other
+    /// expression positions retain the generic helper and its TS inference.
+    pub(super) fn emit_filter_map_function_body(
+        &mut self,
+        expr: &TypedExpr,
+        return_type: &TypedTypeExpr,
+    ) -> Option<Document> {
+        let array_return = match &return_type.kind {
+            crate::parser::ast::TypeExprKind::Array(_) => true,
+            crate::parser::ast::TypeExprKind::Named { name, .. } => name == "Array",
+            _ => false,
+        };
+        if !array_return || crate::lowering::returns::needs_plan(expr) {
+            return None;
+        }
+        let expr = match &expr.kind {
+            ExprKind::Block(items) => {
+                let [item] = items.as_slice() else {
+                    return None;
+                };
+                let crate::parser::ast::ItemKind::Expr(expr) = &item.kind else {
+                    return None;
+                };
+                expr
+            }
+            _ => expr,
+        };
+        let (stage, pipe) = match &expr.kind {
+            ExprKind::Pipe { left, right } => (right.as_ref(), Some(left.as_ref())),
+            ExprKind::Call { .. } => (expr, None),
+            _ => return None,
+        };
+        let plan = self.ctx.lowering.calls.get(&stage.id)?;
+        if plan.target != Target::Intrinsic {
+            return None;
+        }
+        let ExprKind::Call { callee, args, .. } = &stage.kind else {
+            return None;
+        };
+        let dispatch = self.ctx.resolution.dispatch.get(&callee.id)?;
+        if self
+            .ctx
+            .stdlib
+            .lookup(&dispatch.receiver, &dispatch.method)?
+            .codegen
+            != crate::stdlib::ARRAY_FILTER_MAP_CODEGEN
+        {
+            return None;
+        }
+        let operand = |input| match input {
+            Input::Pipe => pipe,
+            Input::Argument(i) => Some(value(&args[i])),
+            _ => None,
+        };
+        let [array, mapper] = plan.slots.as_slice() else {
+            return None;
+        };
+        let array = operand(*array)?;
+        let mapper = operand(*mapper)?;
+        let ExprKind::Arrow {
+            async_fn: false,
+            params,
+            body,
+        } = &mapper.kind
+        else {
+            return None;
+        };
+        let [param] = params.as_slice() else {
+            return None;
+        };
+        if param.default.is_some()
+            || param.destructure.is_some()
+            || matches!(body.kind, ExprKind::Block(_))
+            || crate::lowering::returns::needs_plan(body)
+        {
+            return None;
+        }
+        let result_type = self.emit_type_expr(return_type);
+        let input_annotation = param.type_ann.as_ref().map(|ty| self.emit_type_expr(ty));
+        let (declarations, contents) = self.in_projection_scope(|this| {
+            let array = this.emit_expr(array);
+            // `satisfies` gives [] a context without widening nullable or
+            // generic elements inferred from the emitted source expression.
+            let (annotation, context) = input_annotation.map_or_else(
+                || (pretty::str(""), pretty::str(" satisfies unknown[]")),
+                |ty| {
+                    (
+                        pretty::concat([pretty::str(": Array<"), ty, pretty::str(">")]),
+                        pretty::str(""),
+                    )
+                },
+            );
+            pretty::concat([
+                pretty::line(),
+                pretty::str("const $array"),
+                annotation,
+                pretty::str(" = ("),
+                array,
+                pretty::str(")"),
+                context,
+                pretty::str("; const $result: "),
+                result_type,
+                pretty::str(format!(
+                    " = []; for (const {} of $array) {{ const $mapped: (typeof $result)[number] | undefined = ",
+                    param.name
+                )),
+                this.emit_expr(body),
+                pretty::str("; if ($mapped !== undefined) $result.push($mapped); } return $result;"),
+            ])
+        });
+        Some(Self::function_block(declarations, contents))
+    }
+
     fn captures_receiver(plan: &Invocation, callee: &TypedExpr) -> bool {
         plan.target == Target::Direct
             && matches!(callee.kind, ExprKind::Member { .. } | ExprKind::Index { .. })

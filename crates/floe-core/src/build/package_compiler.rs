@@ -181,6 +181,17 @@ impl PackageCompiler {
     pub fn compile_file(&self, path: &Path, source: String) -> CompiledFile {
         match self.analyse_path(path, &source) {
             Ok(pass) => {
+                // Invalid typed trees cannot provide meaningful target diagnostics.
+                if pass.analysed.diagnostics.iter().any(|d| d.severity == Severity::Error) {
+                    return CompiledFile {
+                        source_path: path.to_path_buf(),
+                        dependencies: pass.dep_paths,
+                        code: String::new(),
+                        has_jsx: false,
+                        diagnostics: pass.analysed.diagnostics,
+                        source,
+                    };
+                }
                 let output = crate::backend::generate(
                     &pass.analysed.program,
                     &pass.analysed.resolved_imports,

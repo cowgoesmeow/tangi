@@ -494,6 +494,13 @@ impl<'a> ForeignType<'a> {
         let mut result = Vec::with_capacity(fields.len());
         for field in fields {
             let name = field["name"].as_str().ok_or("TSRS: missing field name")?;
+            // TypeScript symbol names escape leading double underscores by
+            // adding one underscore. The protocol exposes that internal name.
+            let name = if name.starts_with("___") {
+                &name[1..]
+            } else {
+                name
+            };
             let ty = self
                 .snapshot
                 .symbol_type(&field["reference"])?
