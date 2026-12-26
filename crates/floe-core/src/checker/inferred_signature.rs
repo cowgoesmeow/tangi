@@ -25,7 +25,7 @@ pub(super) enum InputRequirement {
 }
 
 impl Checker {
-    pub(super) fn validate_inferred_inputs(&mut self, params: &[Type]) {
+    pub(super) fn validate_inferred_inputs(&mut self) {
         for requirement in std::mem::take(&mut self.inferred_input_requirements) {
             match requirement {
                 InputRequirement::Member {
@@ -35,12 +35,7 @@ impl Checker {
                     span,
                 } => {
                     let receiver = receiver.deep_resolved();
-                    if let Some(id) = receiver.var_id() {
-                        // Context-free callbacks on rejected foreign calls have fresh
-                        // variables unrelated to this function's inferred signature.
-                        if !params.iter().any(|param| contains_variable(param, id)) {
-                            continue;
-                        }
+                    if matches!(receiver, Type::Var(_)) {
                         self.emit_error_with_help(
                             "cannot infer a parameter type from member access",
                             span,
@@ -83,11 +78,7 @@ impl Checker {
                 } => {
                     if !string_concat
                         && !matches!(op, BinOp::Eq | BinOp::NotEq)
-                        && [&left, &right].into_iter().any(|ty| {
-                            ty.is_unbound() && ty.var_id().is_some_and(|id| {
-                                params.iter().any(|param| contains_variable(param, id))
-                            })
-                        })
+                        && [&left, &right].into_iter().any(Type::is_unbound)
                     {
                         let operation = match op {
                             BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq => {
@@ -311,15 +302,4 @@ fn annotation(ty: &Type, span: Span, generic: &mut impl FnMut(u64) -> String) ->
         | Type::Function { .. } => return None,
     };
     Some(TypeExpr { kind, span })
-}
-
-fn contains_variable(ty: &Type, id: u64) -> bool {
-    super::type_var::any_nested(ty, &|nested| {
-        let Type::Var(var) = nested else { return false };
-        match super::type_var::snapshot(var) {
-            super::type_var::TypeVar::Link { type_ } => contains_variable(&type_, id),
-            super::type_var::TypeVar::Unbound { id: actual }
-            | super::type_var::TypeVar::Generic { id: actual } => actual == id,
-        }
-    })
 }

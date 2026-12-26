@@ -684,3 +684,72 @@ callbacks([(value: number) => String(value)]);
         "consumer.ts",
     );
 }
+
+#[test]
+fn returned_lambdas_do_not_escape_unresolved_input_diagnostics() {
+    let root = tempfile::tempdir().unwrap();
+    let compiler = PackageCompiler::new(root.path().to_owned()).in_revision();
+    for (index, (source, message, blame)) in [
+        (
+            "export fn make() { (value) => value.name }",
+            "member access",
+            "name",
+        ),
+        ("export fn make() { (a, b) => a + b }", "arithmetic", "+"),
+        (
+            "export fn make() { const selected = (value) => value.name\nselected }",
+            "member access",
+            "name",
+        ),
+        (
+            "export fn make() { () => (value) => value.name }",
+            "member access",
+            "name",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let output = compiler.compile_file(
+            &root.path().join(format!("unresolved{index}.fl")),
+            source.into(),
+        );
+        assert!(
+            output.has_errors(),
+            "unresolved returned lambda was accepted: {source}"
+        );
+        let diagnostic = output
+            .diagnostics
+            .iter()
+            .find(|d| {
+                d.message.starts_with("cannot infer a parameter type from ")
+                    && d.message.ends_with(message)
+            })
+            .unwrap();
+        assert!(
+            source[diagnostic.span.start..diagnostic.span.end].contains(blame),
+            "{diagnostic:?}"
+        );
+    }
+    let valid = compiler.compile_file(
+        &root.path().join("typed.fl"),
+        r#"
+export fn make(): (number, number) -> number { (a, b) => a + b }
+"#
+        .into(),
+    );
+    assert!(!valid.has_errors(), "{:?}", valid.diagnostics);
+    std::fs::write(root.path().join("typed.ts"), valid.code).unwrap();
+    std::fs::write(
+        root.path().join("consumer.ts"),
+        r#"
+import { make } from "./typed";
+const add = make();
+const sum: number = add(1, 2);
+// @ts-expect-error contextual numeric inputs must remain checked
+add("one", 2);
+"#,
+    )
+    .unwrap();
+    tsc(root.path(), &["--noEmit"], "consumer.ts");
+}

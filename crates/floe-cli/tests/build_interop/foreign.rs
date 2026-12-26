@@ -56,20 +56,29 @@ export function transform<T,U>(x:T, fn:(v:T)=>U):U { return fn(x); }";
 #[test]
 fn indexed_utility_overloads_preserve_the_selected_result() {
     let dir = fixture(&[
-        ("sdk.ts", r#"
+        (
+            "sdk.ts",
+            r#"
 type Row = Readonly<Pick<{ id: number; name: string; hidden: boolean }, 'id' | 'name'>>;
 export function read(key: 'id'): Row['id'];
 export function read(key: 'name'): Row['name'];
 export function read(key: keyof Row) { return ({id: 42, name: 'Ada'})[key]; }
-"#),
-        ("main.fl", r#"
+"#,
+        ),
+        (
+            "main.fl",
+            r#"
 import trusted { read } from "./sdk"
 export fn id(): number { read("id") }
 export fn name(): string { read("name") }
-"#),
+"#,
+        ),
     ]);
     compile(dir.path(), "main.fl");
-    let output = run_checked(dir.path(), "import { id, name } from './main'; console.log(id(), name());");
+    let output = run_checked(
+        dir.path(),
+        "import { id, name } from './main'; console.log(id(), name());",
+    );
     assert_eq!(output.trim(), "42 Ada");
 }
 
@@ -218,6 +227,13 @@ export fn label(): string {
     let invalid = source.replace("row.label", "row.age");
     let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &invalid)]);
     rejected(dir.path(), "main.fl", &["E059"]);
+    let unrelated = format!("{invalid}\nexport fn make() {{ (value) => value.name }}");
+    let dir = fixture(&[("sdk.ts", sdk), ("main.fl", &unrelated)]);
+    let diagnostics = rejected(dir.path(), "main.fl", &["E001", "E059"]);
+    assert!(
+        diagnostics.contains("main.fl:7:37"),
+        "{diagnostics}"
+    );
 }
 
 #[test]
