@@ -741,7 +741,9 @@ impl Checker {
         }
 
         // Check body
-        let body_type = if decl.return_type.is_some() {
+        let body_type = if self.ctx.current_return_type.as_ref().is_some_and(|ty| {
+            ty.is_string_literal_union() || matches!(ty, Type::StringLiteral(_))
+        }) {
             self.check_literal_result(&decl.body)
         } else {
             self.check_expr(&decl.body)

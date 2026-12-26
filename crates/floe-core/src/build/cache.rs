@@ -111,14 +111,18 @@ impl CacheStore {
                 let file = &file;
                 std::thread::Builder::new()
                     .spawn_scoped(scope, move || Self::partition_fingerprint(file, len, part))
+                    .map_err(|_| part)
             });
             let first = Self::partition_fingerprint(&file, len, 0);
-            // Join every successfully started worker even if another read or
-            // spawn failed. No partial fingerprint may escape on any error.
+            // A process limit can prevent spawning. Read those partitions here;
+            // still join all workers and fail closed on any read error or panic.
             let [second, third, fourth, fifth, sixth, seventh, eighth] = workers.map(|worker| {
-                worker?
-                    .join()
-                    .map_err(|_| std::io::Error::other("executable fingerprint worker panicked"))?
+                match worker {
+                    Ok(handle) => handle.join().map_err(|_| {
+                        std::io::Error::other("executable fingerprint worker panicked")
+                    })?,
+                    Err(part) => Self::partition_fingerprint(&file, len, part),
+                }
             });
             Ok([
                 first?, second?, third?, fourth?, fifth?, sixth?, seventh?, eighth?,

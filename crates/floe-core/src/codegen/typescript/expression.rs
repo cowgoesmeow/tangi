@@ -8,7 +8,7 @@ use crate::type_layout::{ERROR_FIELD, OK_FIELD, TAG_FIELD, VALUE_FIELD};
 use super::super::{
     DEEP_EQUAL_FN, GlobalName, binop_str, checker_agrees, escape_string, unaryop_str,
 };
-use super::generator::{THROW_NOT_IMPLEMENTED, THROW_UNREACHABLE, TypeScriptGenerator};
+use super::generator::{CaptureContext, THROW_NOT_IMPLEMENTED, THROW_UNREACHABLE, TypeScriptGenerator};
 
 impl<'a> TypeScriptGenerator<'a> {
     // ── Expressions ──────────────────────────────────────────────
@@ -199,7 +199,8 @@ impl<'a> TypeScriptGenerator<'a> {
 
             ExprKind::Array(elements) | ExprKind::Tuple(elements) => {
                 let tuple_context =
-                    self.contextualize_tuples && matches!(expr.kind, ExprKind::Tuple(_));
+                    self.capture_context == CaptureContext::ControlFlow
+                        && matches!(expr.kind, ExprKind::Tuple(_));
                 let mut docs = vec![pretty::str(if tuple_context { "([" } else { "[" })];
                 for (i, elem) in elements.iter().enumerate() {
                     if i > 0 {

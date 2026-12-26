@@ -5171,6 +5171,8 @@ fn unresolved_destructuring_does_not_infer_error_by_name() {
 
 #[test]
 fn partial_application_checks_captured_callback_bodies() {
+    let diagnostics = check("export const positive = Array.count(_, (n) => n > 0)");
+    assert!(has_error(&diagnostics, ErrorCode::TypeMismatch), "{diagnostics:?}");
     let diags = check(r#"
 fn apply(n: number, f: (number) -> string): string { f(n) }
 const wrong = apply(_, (n) => n + 1)

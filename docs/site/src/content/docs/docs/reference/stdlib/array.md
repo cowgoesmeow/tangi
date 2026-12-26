@@ -106,6 +106,10 @@ const ages = inputs |> Array.filterMap((s) => Number.parse(s) |> Result.toOption
 // Count matching items without building a temporary array.
 const positives = [-1, 0, 3] |> Array.count((x) => x > 0)
 
+// With the array missing, name the element type on the predicate.
+const countPositive = Array.count(_, (x: number) => x > 0)
+const matches = countPositive([-1, 0, 3])  // 1
+
 // findMap — stop at the first successful conversion (including 0, false or "")
 const firstAge = inputs |> Array.findMap((s) => Number.parse(s) |> Result.toOption)
 const directAge = Array.findMap(inputs, (s) => Number.parse(s) |> Result.toOption)

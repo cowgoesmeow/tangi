@@ -149,6 +149,7 @@ typealias Predicate = (number) -> boolean
 export fn ordered(xs: () -> Array<number>, test: () -> Predicate) { xs() |> Array.count(test()) }
 export const countBoth = Array.count(_, _)
 export const countAll = Array.count(_, () => true)
+export const positiveOnly = Array.count(_, (n: number) => n > 0)
 export fn countMatching(test: (number) -> boolean) { Array.count(_, test) }
 export fn forResults(xs: Array<Result<number, string>>) { Array.count(xs, _) }
 export fn forPairs(xs: Array<(number, string)>) { Array.count(xs, _) }
@@ -159,6 +160,7 @@ export const positive = [-1, 0, 3] |> Array.count((value) => value > 0)
 const oddCount: number = countWith(n => n % 2 !== 0);
 equal(oddCount, 2);
 equal(countAll([0, 1, 2]), 3);
+equal(positiveOnly([-1, 0, 1]), 1);
 equal(countBoth([1, 0], n => n > 0), 1);
 equal(countBoth(["", "yes"], s => s.length > 0), 1);
 equal(countMatching(n => n > 1)([0, 1, 2]), 1);

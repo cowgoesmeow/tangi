@@ -199,7 +199,7 @@ impl TypeScriptGenerator<'_> {
                         && matches!(return_type.as_ref(), Type::Bool))
             });
             let generic_pair = array_predicate && matches!(plan.slots.as_slice(), [Input::Hole(_), Input::Hole(_)]);
-            docs.push(pretty::str(if generic_pair { "<$Item,>(" } else { "(" }));
+            docs.push(pretty::str(if generic_pair { "<$Item extends unknown>(" } else { "(" }));
             let mut holes: Vec<_> = plan
                 .slots
                 .iter()
