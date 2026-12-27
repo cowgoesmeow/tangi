@@ -61,6 +61,7 @@ type StartMode = "discover" | "install" | "update" | "project";
 interface ProjectClient {
   restart(mode?: StartMode): Promise<void>;
   readonly compiler: Compiler | undefined;
+  readonly client: LanguageClient | undefined;
   readonly state: string;
   readonly busy: Promise<void>;
   refresh(): void;
@@ -217,7 +218,7 @@ export async function activate(context: vscode.ExtensionContext) {
     watcher = workspace.createFileSystemWatcher(
       folder ? new vscode.RelativePattern(folder, "**/*.fl") : "**/*.fl",
     );
-    const server = new LanguageClient(
+    const server: LanguageClient = new LanguageClient(
       `floe:${folder?.uri.toString() ?? "standalone"}`,
       `Floe Language Server${folder ? ` (${folder.name})` : ""}`,
       {
@@ -237,8 +238,16 @@ export async function activate(context: vscode.ExtensionContext) {
           },
         ],
         workspaceFolder: folder,
-        middleware: projectMiddleware(uri => !closing && !disposed &&
-          workspace.getWorkspaceFolder(uri)?.uri.toString() === folder?.uri.toString()),
+        middleware: projectMiddleware(
+          uri => !closing && !disposed &&
+            workspace.getWorkspaceFolder(uri)?.uri.toString() === folder?.uri.toString(),
+          document => {
+            const owner = workspace.getWorkspaceFolder(document.uri);
+            const selected = projects.get(owner?.uri.toString() ?? "")?.client;
+            if (!closing && selected && selected !== server)
+              return selected.getFeature("textDocument/formatting").getProvider(document);
+          },
+        ),
         synchronize: { fileEvents: watcher },
       },
     );
@@ -267,6 +276,7 @@ export async function activate(context: vscode.ExtensionContext) {
   return {
     restart,
     get compiler() { return compiler; },
+    get client() { return disposed ? undefined : client; },
     get state() { return state; },
     get busy() { return busy; },
     refresh() { update(state); },

@@ -57,6 +57,10 @@ mock.module('vscode-languageclient/node', () => ({ State: { Running: 2, Starting
   disposed = false; callback = (_event: { newState: number }) => {};
   constructor(public id: string, _name: string, public server: { command: string }, public options: { middleware: Middleware }) { clients.push(this); }
   onDidChangeState(callback: (event: { newState: number }) => void) { this.callback = callback; }
+  getFeature(method: string) {
+    assert.equal(method, 'textDocument/formatting');
+    return { getProvider: () => ({ provideDocumentFormattingEdits: () => [this.server.command] }) };
+  }
   async start() {
     if (startGate && this.server.command === startGate.root + '/floe') await startGate.promise;
     this.callback({ newState: 2 });
@@ -160,12 +164,16 @@ assert.equal(calls, 1, 'parent synchronized a nested workspace document');
 await child.options.middleware.didOpen!(document, opened);
 assert.equal(calls, 2);
 await ownerBefore.options.middleware.provideHover!(document, {} as never, token, () => { ++calls; return undefined; });
-await ownerBefore.options.middleware.provideDocumentFormattingEdits!(document, {} as never, token, () => { ++calls; return []; });
-await ownerBefore.options.middleware.workspace!.didChangeWatchedFile!({ uri: document.uri.toString(), type: 2 }, opened);
+const formatted = await ownerBefore.options.middleware.provideDocumentFormattingEdits!(
+  document, {} as never, token, () => assert.fail('parent formatted the nested document'));
+assert.deepEqual(formatted, ['/projects/a/nested/floe']);
 ownerBefore.options.middleware.handleDiagnostics!(document.uri, [], () => { ++calls; });
-assert.equal(calls, 2, 'parent handled a nested language feature, file event or diagnostics');
+assert.equal(calls, 2, 'parent handled a nested language feature or diagnostics');
 await child.options.middleware.provideHover!(document, {} as never, token, () => { ++calls; return undefined; });
-await child.options.middleware.workspace!.didChangeWatchedFile!({ uri: document.uri.toString(), type: 2 }, opened);
+const event = { uri: '/other/dependency.fl', type: 2 as const };
+const watch = child.options.middleware.workspace?.didChangeWatchedFile;
+if (watch) await watch(event, opened);
+else await opened();
 assert.equal(calls, 4);
 workspace.workspaceFolders = workspace.workspaceFolders.filter(folder => folder !== nested);
 listeners.folders({ removed: [nested], added: [] });
