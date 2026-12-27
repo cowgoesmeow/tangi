@@ -1,22 +1,45 @@
-use std::{fs, path::{Path, PathBuf}, process::{Command, Output}};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
 
 pub fn ok(output: Output) {
-    assert!(output.status.success(), "{}\n{}\n{}", output.status,
-        String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}\n{}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 pub fn floe(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_floe")).current_dir(root).args(args).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_floe"))
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap()
 }
 
 pub fn tsc(root: &Path, entry: &str, declarations: bool) {
-    let compiler = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/bin/tsc");
+    let compiler =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/bin/tsc");
     let mut command = Command::new("node");
     command.current_dir(root).arg(compiler).args([
-        "--strict", "--exactOptionalPropertyTypes", "--noUncheckedIndexedAccess",
-        "--target", "es2022", "--module", "nodenext", "--outDir", "dist",
+        "--strict",
+        "--exactOptionalPropertyTypes",
+        "--noUncheckedIndexedAccess",
+        "--target",
+        "es2022",
+        "--module",
+        "nodenext",
+        "--outDir",
+        "dist",
     ]);
-    if declarations { command.arg("--declaration"); }
+    if declarations {
+        command.arg("--declaration");
+    }
     ok(command.arg(entry).output().unwrap());
 }
 
@@ -34,18 +57,31 @@ pub fn package(root: &Path, name: &str, floe_package: bool) {
 }
 
 pub fn pack(root: &Path) -> PathBuf {
-    let output = Command::new("npm").current_dir(root)
-        .args(["pack", "--ignore-scripts", "--json", "--offline"]).output().unwrap();
+    let output = Command::new("npm")
+        .current_dir(root)
+        .args(["pack", "--ignore-scripts", "--json", "--offline"])
+        .output()
+        .unwrap();
     assert!(output.status.success(), "{output:?}");
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let files = result[0]["files"].as_array().unwrap();
     for file in files {
         let path = file["path"].as_str().unwrap();
-        assert!(path == "package.json" || path.starts_with("dist/"), "unexpected packed source: {path}");
-        assert!(!path.ends_with(".fl") && (!path.ends_with(".ts") || path.ends_with(".d.ts")), "packed source: {path}");
+        assert!(
+            path == "package.json" || path.starts_with("dist/"),
+            "unexpected packed source: {path}"
+        );
+        assert!(
+            !path.ends_with(".fl") && (!path.ends_with(".ts") || path.ends_with(".d.ts")),
+            "packed source: {path}"
+        );
     }
     for extension in ["js", "d.ts"] {
-        assert!(files.iter().any(|file| file["path"] == format!("dist/index.{extension}")));
+        assert!(
+            files
+                .iter()
+                .any(|file| file["path"] == format!("dist/index.{extension}"))
+        );
     }
     root.join(result[0]["filename"].as_str().unwrap())
 }
@@ -53,10 +89,19 @@ pub fn pack(root: &Path) -> PathBuf {
 pub fn install(tarball: &Path, root: &Path, name: &str) {
     let target = root.join("node_modules").join(name);
     fs::create_dir_all(&target).unwrap();
-    ok(Command::new("tar").args(["-xzf"]).arg(tarball)
-        .args(["--strip-components=1", "-C"]).arg(target).output().unwrap());
+    ok(Command::new("tar")
+        .args(["-xzf"])
+        .arg(tarball)
+        .args(["--strip-components=1", "-C"])
+        .arg(target)
+        .output()
+        .unwrap());
 }
 
 pub fn run(root: &Path) {
-    ok(Command::new("node").current_dir(root).arg("dist/consumer.js").output().unwrap());
+    ok(Command::new("node")
+        .current_dir(root)
+        .arg("dist/consumer.js")
+        .output()
+        .unwrap());
 }
