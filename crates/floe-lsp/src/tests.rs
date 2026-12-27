@@ -29,6 +29,35 @@ fn build_index(source: &str) -> SymbolIndex {
 }
 
 #[test]
+fn required_undefined_editor_diagnostic_targets_the_real_field() {
+    use floe_core::interop::{DtsExport, FunctionParam, ObjectField, TsType};
+    let source = "import trusted { mixed } from \"sdk\"\nconst result = mixed({ label: None, required: None })";
+    let mut inputs = ModuleInputs::default();
+    inputs.externs.dts_imports.insert("sdk".into(), vec![DtsExport {
+        name: "mixed".into(),
+        ts_type: TsType::Function {
+            params: vec![FunctionParam {
+                ty: TsType::Object(vec![
+                    ObjectField { name: "label".into(), ty: TsType::Primitive("string".into()), optional: true },
+                    ObjectField { name: "required".into(), ty: TsType::Undefined, optional: false },
+                ]),
+                optional: false,
+            }],
+            return_type: Box::new(TsType::Primitive("boolean".into())),
+        },
+    }]);
+    let analysed = analyse::analyse_module(source, inputs);
+    let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
+    let mismatch = diagnostics.iter().find(|d| d.message.contains("field mismatch")).expect("field diagnostic");
+    assert_eq!(mismatch.range.start.line, 1);
+    assert!(mismatch.message.contains("`required`: expected `undefined`"), "{mismatch:?}");
+    assert!(mismatch.message.contains("typed TypeScript wrapper"), "{mismatch:?}");
+    for name in ["toString", "toLocaleString", "valueOf"] {
+        assert!(!mismatch.message.contains(name), "{mismatch:?}");
+    }
+}
+
+#[test]
 fn shorthand_callback_editor_diagnostics() {
     for (body, valid) in [
         (
@@ -2677,6 +2706,135 @@ async fn scheduling_shared_dependency_cache_lifetime_is_project_local() {
 }
 
 #[tokio::test]
+async fn scheduling_dependency_churn_releases_graph_bucket_storage() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, uri) = scheduling_project();
+    let mut source = String::new();
+    for index in 0..96 {
+        std::fs::write(
+            dir.path().join(format!("dep{index}.fl")),
+            format!("export fn value{index}(): number {{ {index} }}"),
+        )
+        .unwrap();
+        source.push_str(&format!("import {{ value{index} }} from \"./dep{index}\"\n"));
+    }
+    server.edit_document(uri.clone(), source, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    let project = server.inputs.lock().await.open[&uri].project.clone();
+    let before = project.syntax.lock().unwrap().dependencies.capacity();
+    let reverse_before = server.reverse_deps.read().await.capacity();
+    assert!(before > 64);
+    assert!(reverse_before > 64);
+    server
+        .edit_document(
+            uri.clone(),
+            "import { value0 } from \"./dep0\"\nconst answer: number = value0()",
+            2,
+            false,
+        )
+        .await;
+    let diagnostic = scheduling_diagnostic(&mut wire).await;
+    assert_eq!(diagnostic["version"], 2);
+    assert!(
+        diagnostic["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|diagnostic| diagnostic["severity"] != 1),
+        "{diagnostic}"
+    );
+    let live = dir.path().join("dep0.fl").canonicalize().unwrap();
+    {
+        let syntax = project.syntax.lock().unwrap();
+        assert_eq!(syntax.dependencies.len(), 1);
+        assert_eq!(syntax.dependencies[&live], 1);
+        assert!(syntax.dependencies.capacity() < before);
+        eprintln!(
+            "96 -> 1 dependencies: liveness buckets {} -> {}",
+            before,
+            syntax.dependencies.capacity()
+        );
+    }
+    {
+        let reverse = server.reverse_deps.read().await;
+        assert_eq!(reverse.len(), 1);
+        assert!(reverse[&live].contains(&uri));
+        assert!(reverse.capacity() < reverse_before);
+    }
+    assert_eq!(
+        scheduling_syntax_paths(&*project.analysis.lock().await),
+        HashSet::from([live])
+    );
+    // Exercise gradual removals too: a high-water allocation must not survive
+    // indefinitely merely because each individual edit removes only one edge.
+    let mut version = 2;
+    for cycle in 1..=2 {
+        for count in (1..=96).rev() {
+            let mut source = String::new();
+            let expected: HashSet<_> = (0..count)
+                .map(|index| {
+                    source.push_str(&format!(
+                        "import {{ value{index} }} from \"./dep{index}\"\n"
+                    ));
+                    dir.path()
+                        .join(format!("dep{index}.fl"))
+                        .canonicalize()
+                        .unwrap()
+                })
+                .collect();
+            for index in 0..count {
+                source.push_str(&format!(
+                    "export const answer{index}: number = value{index}()\n"
+                ));
+            }
+            version += 1;
+            server
+                .edit_document(uri.clone(), source, version, false)
+                .await;
+            let diagnostic = scheduling_diagnostic(&mut wire).await;
+            assert_eq!(diagnostic["version"], version);
+            assert!(
+                diagnostic["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|diagnostic| diagnostic["severity"] != 1),
+                "{diagnostic}"
+            );
+            let syntax_capacity = {
+                let syntax = project.syntax.lock().unwrap();
+                assert_eq!(
+                    syntax.dependencies.keys().cloned().collect::<HashSet<_>>(),
+                    expected
+                );
+                assert!(syntax.dependencies.values().all(|count| *count == 1));
+                assert!(syntax.dependencies.capacity() <= (count * 4).max(64));
+                syntax.dependencies.capacity()
+            };
+            let reverse_capacity = {
+                let reverse = server.reverse_deps.read().await;
+                assert_eq!(reverse.keys().cloned().collect::<HashSet<_>>(), expected);
+                assert!(reverse.values().all(|uris| uris.len() == 1 && uris.contains(&uri)));
+                assert!(reverse.capacity() <= (count * 4).max(64));
+                reverse.capacity()
+            };
+            assert_eq!(
+                scheduling_syntax_paths(&*project.analysis.lock().await),
+                expected
+            );
+            if matches!(count, 96 | 24 | 1) {
+                eprintln!(
+                    "cycle {cycle}, {count} dependencies: liveness={syntax_capacity}, reverse={reverse_capacity}"
+                );
+            }
+        }
+    }
+    server.forget_document(&uri).await;
+    scheduling_diagnostic(&mut wire).await;
+    transport.abort();
+}
+
+#[tokio::test]
 async fn scheduling_syntax_lifetime_tracks_live_imports_and_revalidates_reopened_graphs() {
     use tower_lsp::LanguageServer;
     let (server, mut wire, transport) = scheduling_server().await;
@@ -5059,5 +5217,93 @@ async fn rename_preserves_record_keys_inside_template_interpolations() {
             .any(|d| d["severity"] == 1),
         "{publication}"
     );
+    transport.abort();
+}
+
+#[tokio::test]
+async fn code_actions_reject_unpublished_dependency_inputs_and_pending_rechecks() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, _) = scheduling_project();
+    let dependency_path = dir.path().join("dep.fl");
+    let dependency_source = "export fn value(): number { 42 }";
+    std::fs::write(&dependency_path, dependency_source).unwrap();
+    let dependency = Url::from_file_path(&dependency_path).unwrap();
+    let uri = Url::from_file_path(dir.path().join("main.fl")).unwrap();
+    server.edit_document(dependency.clone(), dependency_source, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    server.edit_document(
+        uri.clone(), "import { value } from \"./dep\"\nconst answer = value()\n", 1, true,
+    ).await;
+    scheduling_diagnostic(&mut wire).await;
+    let params: tower_lsp::lsp_types::CodeActionParams = serde_json::from_value(serde_json::json!({
+        "textDocument": { "uri": uri },
+        "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 0 } },
+        "context": { "diagnostics": [], "only": ["refactor.rewrite"] }
+    })).unwrap();
+    assert!(server.handle_code_action(params.clone()).await.unwrap().is_some());
+    // Model the accepted-input/publication gap without timing or sleeps.
+    // The consumer and both published documents remain unchanged throughout.
+    for changed_source in [false, true] {
+        let original = {
+            let mut inputs = server.inputs.lock().await;
+            let original = inputs.open[&dependency].clone();
+            if changed_source {
+                let accepted = inputs.open.get_mut(&dependency).unwrap();
+                accepted.source = "export fn value(): string { \"new\" }".into();
+                accepted.version = 2;
+            } else {
+                inputs.pending.entry(dependency.clone()).or_default();
+            }
+            original
+        };
+        assert!(server.handle_code_action(params.clone()).await.unwrap().is_none());
+        let mut inputs = server.inputs.lock().await;
+        inputs.open.insert(dependency.clone(), original);
+        inputs.pending.remove(&dependency);
+    }
+    assert!(server.handle_code_action(params).await.unwrap().is_some());
+    transport.abort();
+}
+
+#[tokio::test]
+async fn code_actions_allow_unrelated_project_pending_inputs() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, _) = scheduling_project();
+    let (other_dir, _) = scheduling_project();
+    let uri = Url::from_file_path(dir.path().join("main.fl")).unwrap();
+    let unrelated = Url::from_file_path(other_dir.path().join("other.fl")).unwrap();
+    server.edit_document(unrelated.clone(), "const other = 1", 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    for (version, source, kind) in [
+        (1, "const answer = 42", "refactor.rewrite"),
+        (2, "const answer: number = \"hello\"", "quickfix"),
+    ] {
+        server.edit_document(uri.clone(), source, version, version == 1).await;
+        let publication = scheduling_diagnostic(&mut wire).await;
+        let params: tower_lsp::lsp_types::CodeActionParams =
+            serde_json::from_value(serde_json::json!({
+                "textDocument": { "uri": uri },
+                "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 32 } },
+                "context": { "diagnostics": publication["diagnostics"], "only": [kind] }
+            })).unwrap();
+        {
+            let mut inputs = server.inputs.lock().await;
+            inputs.pending.entry(unrelated.clone()).or_default();
+            let accepted = inputs.open.get_mut(&unrelated).unwrap();
+            accepted.source = format!("const other = {}", version + 1).into();
+            accepted.version = version + 1;
+        }
+        let actions = server.handle_code_action(params).await.unwrap().unwrap();
+        let expected = if kind == "quickfix" {
+            "Change type to `string`"
+        } else {
+            "Add inferred type annotation"
+        };
+        assert!(actions.iter().any(|action| matches!(
+            action, tower_lsp::lsp_types::CodeActionOrCommand::CodeAction(action)
+                if action.title == expected && action.edit.is_some()
+        )));
+        server.inputs.lock().await.pending.remove(&unrelated);
+    }
     transport.abort();
 }

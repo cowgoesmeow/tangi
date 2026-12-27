@@ -2,47 +2,30 @@
 title: Neovim
 ---
 
-Floe ships as a Neovim plugin, `floe.nvim`, that configures filetype detection, LSP, and tree-sitter highlighting in one step.
-
 ## Install
 
-Using [lazy.nvim](https://github.com/folke/lazy.nvim):
+With Floe on your path and Neovim 0.11 or newer, close Neovim and run:
 
-```lua
-{
-  "floeorg/floe",
-  dir = vim.fn.stdpath("data") .. "/lazy/floe/editors/neovim",
-  opts = {},
-  main = "floe",
-  ft = "floe",
-  dependencies = { "nvim-treesitter/nvim-treesitter" },
-}
+```sh
+floe install-neovim
+floe install-neovim --check
 ```
 
-Using [packer.nvim](https://github.com/wbthomason/packer.nvim):
+The CLI bundles the plugin, native parser and queries for Linux x64/ARM64 and Windows x64. Installation works offline, honors `NVIM_APPNAME` and leaves your configuration alone. Disable other Floe plugins and remove any shadowing parser first. Open a `.fl` file, run `:checkhealth floe`, type `Array.` and press `Ctrl-X Ctrl-O` for completion.
 
-```lua
-use({
-  "floeorg/floe",
-  rtp = "editors/neovim",
-  config = function()
-    require("floe").setup({})
-  end,
-  requires = { "nvim-treesitter/nvim-treesitter" },
-})
-```
+| Task | Commands |
+|---|---|
+| Format, import a missing name or annotate a binding | `:FloeFormat`, `:FloeImport`, `:FloeAnnotate` |
+| List functions or inspect the running server | `:FloeFunctions`, `:FloeInfo`, `:FloeRestart` |
+| Check, build or run saved tests | `:FloeCheck`, `:FloeBuild`, `:FloeTest`, `:FloeTestNearest` |
+| Jump from a TypeScript import to Floe | `:FloeDefinition` |
+| Find TypeScript callers or view generated code at a Floe export | `:FloeReferences`, `:FloeGenerated` |
 
-Using [vim-plug](https://github.com/junegunn/vim-plug):
+For cross-language navigation, use a trusted project with Node and a local `typescript` dependency. Save the workspace and run `floe build` first. The plugin leaves your key mappings and TypeScript language server alone.
 
-```vim
-Plug 'floeorg/floe', { 'rtp': 'editors/neovim' }
+In `init.lua`, set `vim.g.floe_format_on_save = true` to opt in to formatting. Set `vim.g.floe_lsp = false` if you manage the server yourself, `vim.g.floe_navigation = false` to disable navigation or `vim.g.floe_executable` to an absolute CLI path.
 
-lua require('floe').setup({})
-```
-
-The plugin lives under `editors/neovim/` inside the main Floe repository, so the plugin-manager specs above pin `rtp` / `dir` to that subdirectory.
-
-`setup({})` registers filetypes, LSP and parser configuration. Parser installation and upgrades are explicit.
+After switching compiler versions, rerun `floe install-neovim` and restart the editor. To roll back to 0.28, run `floe uninstall-neovim` **before** switching binaries and restore your old plugin. If the CLI reports local edits, move the package aside before retrying.
 
 ## Configuration
 
@@ -87,50 +70,20 @@ require("floe").setup({
 })
 ```
 
-## Tree-sitter parser
+## Source checkout alternative
 
-### nvim-treesitter master branch (legacy)
-
-`:TSInstall floe` builds the registered parser. Installation is never automatic.
-
-### nvim-treesitter main branch (v1.x — current LazyVim default)
-
-`nvim-treesitter` v1.x only installs parsers from its upstream registry. Until floe is accepted upstream, build the parser yourself and drop it on your runtime path:
-
-```bash
-cd <floe-repo>/editors/tree-sitter-floe
-cc -shared -fPIC -I src -o ~/.local/share/nvim/site/parser/floe.so src/parser.c
-```
-
-floe.nvim detects the parser on the runtime path and attaches tree-sitter highlighting via `vim.treesitter.start` — no further configuration required.
-
-Run `:FloeUpdateParser` to compile the grammar shipped beside the plugin with `cc` and atomically install it under Neovim's data directory (`site/parser/floe.so`). This requires the source checkout and a C compiler; Windows users should build a shared parser DLL manually. Restart Neovim afterward: replacing a file cannot replace an already loaded grammar. No user configuration is edited.
-
-The update validates the compiled grammar and keyword captures in a fresh Neovim subprocess before replacing an existing parser. Unsupported ABI or validation failures leave the installed file unchanged. A parser earlier on `runtimepath` blocks the update with its path: remove that shadowing file or reorder the runtime path before retrying.
+Instead of installing a managed copy, add `editors/neovim` from the matching checkout to your runtime path and call `require("floe").setup({})`. On Linux, run `:FloeUpdateParser` to compile the sibling grammar with `cc`, then restart the editor. Do not mix the two installation methods.
 
 ## Health check
 
 Run `:checkhealth floe` in the actual editor session. It compares exact CLI, plugin and running LSP versions and exercises the loaded parser and highlight queries on `use`, `collect`, `typealias`, `opaque` and `assert`. A stale parser or query fails the keyword-capture check. Parser release version is reported as **unknown** (tree-sitter does not expose it); ABI and verified syntax compatibility are reported separately. Missing components are **absent**, missing version metadata is **unknown**, and mismatches are **stale**.
 
-`floe doctor --editors` works without a project and probes a clean Neovim runtime without loading user configuration. Config-managed plugins may not be visible there, and another editor process's LSP version is unknown; use the in-session health check for authoritative loaded state. Neither command installs anything. After updating the CLI/plugin, explicitly rebuild the parser and restart both Neovim and the LSP.
+`floe doctor --editors` probes a clean Neovim runtime without loading user configuration. Use the in-session health check for the active parser and server.
 
 If the clean probe can load a parser but cannot see the plugin's highlight queries, syntax compatibility is **unknown**, not stale. Configure the plugin in your editor and use its in-session health check.
 ## Format on save
 
-
-Add this callback to `require("floe").setup({ ... })`. It waits for the Floe formatter before writing the buffer. Incomplete code stays untouched, and formatting preserves comments.
-
-```lua
-on_attach = function(client, buf)
-  vim.api.nvim_create_autocmd("BufWritePre", {
-    buffer = buf,
-    callback = function()
-      vim.lsp.buf.format({ bufnr = buf, id = client.id, async = false })
-    end,
-  })
-end,
-```
-
+Set `vim.g.floe_format_on_save = true` before loading the plugin.
 
 ## Features
 
@@ -149,5 +102,4 @@ All LSP features work out of the box:
 ## Requirements
 
 - `floe` on your `$PATH`
-- Neovim 0.9+
-- [nvim-treesitter](https://github.com/nvim-treesitter/nvim-treesitter)
+- Neovim 0.11+

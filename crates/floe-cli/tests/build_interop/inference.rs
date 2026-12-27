@@ -33,13 +33,20 @@ export fn run(): number {
 "#;
     let dir = fixture(&[("main.fl", source)]);
     compile(dir.path(), "main.fl");
-    let result = run_checked(dir.path(), "import { run } from './main'; console.log(run());");
+    let result = run_checked(
+        dir.path(),
+        "import { run } from './main'; console.log(run());",
+    );
     assert_eq!(result.trim(), "8");
-    let structural = source.replace("type Row =", "typealias Row =")
+    let structural = source
+        .replace("type Row =", "typealias Row =")
         .replace("Row { name:", "{ name:");
     let dir = fixture(&[("main.fl", &structural)]);
     compile(dir.path(), "main.fl");
-    let result = run_checked(dir.path(), "import { run } from './main'; console.log(run());");
+    let result = run_checked(
+        dir.path(),
+        "import { run } from './main'; console.log(run());",
+    );
     assert_eq!(result.trim(), "8");
     assert_record_rejected(
         &source.replace("({ points }) => points + 2", "({ missing }) => 0"),
@@ -1165,7 +1172,9 @@ export const direct: Result<number, string> = (select)(other: Ok(3), value: Ok(2
     let dir = fixture(&[("worker.fl", worker), ("main.fl", main)]);
     compile(dir.path(), "worker.fl");
     compile(dir.path(), "main.fl");
-    let result = run_checked(dir.path(), r#"
+    let result = run_checked(
+        dir.path(),
+        r#"
 import { load, repeated, direct, type Reply } from './main';
 async function verify() {
     const rows: Array<readonly [Reply<number>, Reply<string>]> = (await load()).rows;
@@ -1177,7 +1186,8 @@ async function verify() {
     console.log(n.value, name.value);
 }
 verify();
-"#);
+"#,
+    );
     assert_eq!(result.trim(), "7 Ada");
     for invalid in [
         "export fn wrong(): number { later(1) }",
@@ -1190,22 +1200,82 @@ verify();
         let output = build_file(dir.path(), "main.fl");
         assert!(!output.status.success(), "{invalid}");
         let diagnostics = String::from_utf8_lossy(&output.stderr);
-        assert!(diagnostics.contains("main.fl") && diagnostics.contains("E001"), "{diagnostics}");
+        assert!(
+            diagnostics.contains("main.fl") && diagnostics.contains("E001"),
+            "{diagnostics}"
+        );
     }
+}
+
+#[test]
+fn foreign_pipe_callbacks_infer_each_stage_and_reject_invalid_reads() {
+    let dir = fixture(&[
+        (
+            "sdk.ts",
+            r#"
+export function transform<T,U>(xs:T[], cb:(entry:T)=>U):U[] { return xs.map(cb) }
+export function apply<T,U>(cb:(entry:T)=>U, x:T):U { return cb(x) }
+"#,
+        ),
+        (
+            "main.fl",
+            r#"
+import trusted { transform, apply } from "./sdk"
+export fn sizes(xs: Array<string>) {
+    xs |> transform((word) => word.length) |> transform((n) => n + 1)
+}
+export fn size(s: string) { s |> apply((word) => word.length, _) }
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import { sizes, size } from "./main";
+const values: number[] = sizes(["", "Floe"]);
+const single: number = size("abc");
+// @ts-expect-error a generic pipe must not erase the callback's output
+const wrong: string = sizes(["Floe"])[0];
+console.log(values.join(",") + ":" + single);
+"#,
+    );
+    assert_eq!(result.trim(), "1,5:3");
+    std::fs::write(
+        dir.path().join("bad.fl"),
+        r#"
+import trusted { transform } from "./sdk"
+export fn bad(xs: Array<string>) {
+    xs |> transform((word) => word.length) |> transform((n) => n.missing)
+}
+"#,
+    )
+    .unwrap();
+    let output = build_file(dir.path(), "bad.fl");
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && errors.contains("missing") && errors.contains("number"),
+        "{errors}"
+    );
 }
 
 #[test]
 fn imported_callbacks_follow_parameter_dependencies_in_named_pipes() {
     let dir = fixture(&[
-        ("compose.fl", r#"
+        (
+            "compose.fl",
+            r#"
 export fn compose<T, U, V>(value: T, first: (T) -> U, second: (U) -> V): V {
     second(first(value))
 }
 export fn reversed<T, U, V>(value: T, second: (U) -> V, first: (T) -> U): V {
     second(first(value))
 }
-"#),
-        ("main.fl", r#"
+"#,
+        ),
+        (
+            "main.fl",
+            r#"
 import { compose, reversed } from "./compose"
 type Profile = { name: string }
 type User = { profile: Profile }
@@ -1214,35 +1284,50 @@ export const piped = "Lin" |> compose(second: (user) => user.profile.name, first
 export const reverse = "Sam" |> reversed(first: (name) => User { profile: Profile { name } }, second: (user) => user.profile.name)
 export const identity = (pair: (string, string)) => pair
 export const tuple = reversed("Ada", (pair) => pair[0], (name) => (name, name))
-"#),
+"#,
+        ),
     ]);
     compile(dir.path(), "compose.fl");
     compile(dir.path(), "main.fl");
-    let result = run_checked(dir.path(), r#"
+    let result = run_checked(
+        dir.path(),
+        r#"
 import { direct, piped, reverse, tuple, identity } from './main';
 const names: string[] = [direct, piped, reverse, tuple, identity(["Id", "B"] as const)[0]];
 console.log(names.join(','));
-"#);
+"#,
+    );
     assert_eq!(result.trim(), "Ada,Lin,Sam,Ada,Id");
 }
 
 #[test]
 fn foreign_callbacks_preserve_contextual_mutable_tuple_returns() {
     let dir = fixture(&[
-        ("sdk.ts", "export function consume(make: () => [number, number]): number { return make()[0]; }\nexport function combine(make: () => [number, number], finish: () => number): number { return make()[0] + finish(); }"),
-        ("main.fl", r#"import { consume, combine } from "./sdk"
+        (
+            "sdk.ts",
+            "export function consume(make: () => [number, number]): number { return make()[0]; }\nexport function combine(make: () => [number, number], finish: () => number): number { return make()[0] + finish(); }",
+        ),
+        (
+            "main.fl",
+            r#"import { consume, combine } from "./sdk"
 export const first = consume(() => (1, 2))
 export const second = combine(() => (3, 4), () => 1)
-"#),
+"#,
+        ),
     ]);
     compile(dir.path(), "main.fl");
-    let output = run_checked(dir.path(), "import { first, second } from './main'; console.log(first, second);");
+    let output = run_checked(
+        dir.path(),
+        "import { first, second } from './main'; console.log(first, second);",
+    );
     assert_eq!(output.trim(), "1 4");
 }
 
 #[test]
 fn async_nullable_matches_preserve_laziness_suspensions_and_errors() {
-    let dir = fixture(&[("main.fl", r#"
+    let dir = fixture(&[(
+        "main.fl",
+        r#"
 export async fn choose(value: Option<number>, work: (number) -> Promise<number>, mark: (string) -> ()): number {
     const result = match value {
         Some(n) -> {
@@ -1360,9 +1445,12 @@ export async fn failedBeforeTail(input: Result<number, string>, work: (number) -
         }
     }
 }
-"#)]);
+"#,
+    )]);
     compile(dir.path(), "main.fl");
-    let result = run_checked(dir.path(), r#"
+    let result = run_checked(
+        dir.path(),
+        r#"
 import { choose, fallible, subject, guarded, retain, tuple, collected, collectedTail, collectedMany, reassignTuple, reassignAsyncTuple, failedBeforeTail } from './main';
 async function check() {
     const events: string[] = [];
@@ -1459,13 +1547,16 @@ async function check() {
     console.log('ok');
 }
 check().catch(error => { throw error; });
-"#);
+"#,
+    );
     assert_eq!(result.trim(), "ok");
 }
 
 #[test]
 fn async_match_temporaries_preserve_literal_results_and_callback_context() {
-    let dir = fixture(&[("main.fl", r#"
+    let dir = fixture(&[(
+        "main.fl",
+        r#"
 export type Row = { points: number }
 export async fn choose(p: Promise<boolean>, a: Partial<Row>, b: Partial<Row>) {
     match (p |> await) { true -> a, false -> b }
@@ -1501,9 +1592,12 @@ export async fn mapped(p: Promise<boolean>) {
         (n) => n + 1,
     )
 }
-"#)]);
+"#,
+    )]);
     compile(dir.path(), "main.fl");
-    let output = run_checked(dir.path(), r#"
+    let output = run_checked(
+        dir.path(),
+        r#"
 import { choose, label, blockLabel, count, mapped } from './main';
 async function check() {
     const omitted: { points?: number } = await choose(Promise.resolve(true), {}, {points: 1});
@@ -1533,6 +1627,160 @@ async function check() {
     console.log('ok');
 }
 check().catch(error => { throw error; });
-"#);
+"#,
+    );
     assert_eq!(output.trim(), "ok");
+}
+
+#[test]
+fn foreign_pipe_probes_reuse_results_and_keep_boundary_context() {
+    let chain = " |> add(_, _)".repeat(25);
+    let source = format!(
+        r#"
+import trusted {{ add, read, inc, fetchRow, consume }} from "./sdk"
+export fn twice(x: number): number {{ x{chain} }}
+export fn next(x: Option<number>): number {{ x |> read(_) |> inc(_) }}
+export fn name(x: number): string {{
+    const row = x |> fetchRow(_)
+    row.name
+}}
+async fn load(): number {{ 1 }}
+export fn consumeLater(): number {{ load() |> consume(_) }}
+"#
+    );
+    let dir = fixture(&[
+        (
+            "sdk.ts",
+            r#"
+export function add(x:number,y:number) { return x+y }
+export function read(x:number|undefined) { return x ?? 0 }
+export function inc(x:number) { return x+1 }
+export function fetchRow(x:number):{name:string,metadata:unknown} { return {name:String(x),metadata:x} }
+export function consume(p:Promise<number>) { return 7 }
+"#,
+        ),
+        ("main.fl", &source),
+    ]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import { twice, next, name, consumeLater } from "./main";
+console.log([twice(1), next(undefined), next(3), name(42), consumeLater()].join(","));
+"#,
+    );
+    assert_eq!(result.trim(), "33554432,1,4,42,7");
+}
+
+#[test]
+fn foreign_pipe_intermediates_adapt_null_and_undefined_for_each_consumer() {
+    let dir = fixture(&[
+        (
+            "sdk.ts",
+            r#"
+export function lookupNull(x:number):number|null { return x < 0 ? null : x }
+export function lookupUndefined(x:number):number|undefined { return x < 0 ? undefined : x }
+export function readUndefined(x:number|undefined):number {
+    if (x === null) throw new Error("expected undefined, not null");
+    return x === undefined ? 10 : x + 1;
+}
+export function readNull(x:number|null):number {
+    if (x === undefined) throw new Error("expected null, not undefined");
+    return x === null ? 20 : x + 2;
+}
+"#,
+        ),
+        (
+            "main.fl",
+            r#"
+import trusted { lookupNull, lookupUndefined, readUndefined, readNull } from "./sdk"
+export fn toUndefined(x: number): number {
+    x |> lookupNull(_) |> readUndefined(_)
+}
+export fn toNull(x: number): number {
+    x |> lookupUndefined(_) |> readNull(_)
+}
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import { toUndefined, toNull } from "./main";
+console.log([toUndefined(-1), toUndefined(3), toNull(-1), toNull(3)].join(","));
+"#,
+    );
+    assert_eq!(result.trim(), "10,4,20,5");
+}
+
+#[test]
+fn foreign_pipe_intermediates_preserve_applicable_nullable_overloads() {
+    let dir = fixture(&[
+        (
+            "sdk.ts",
+            r#"
+export function read(x:number):string|null { return x < 0 ? null : String(x) }
+export function pick(x:string):number;
+export function pick(x:string|null):boolean;
+export function pick(x:string|null):number|boolean { return x === null }
+"#,
+        ),
+        (
+            "main.fl",
+            r#"
+import trusted { read, pick } from "./sdk"
+export fn selected(x: number): boolean { x |> read() |> pick() }
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import { selected } from "./main";
+const absent: boolean = selected(-1);
+const present: boolean = selected(3);
+console.log([absent, present].join(","));
+"#,
+    );
+    assert_eq!(result.trim(), "true,false");
+}
+
+#[test]
+fn foreign_pipe_and_bound_arguments_adapt_successive_rejections() {
+    let dir = fixture(&[
+        (
+            "sdk.ts",
+            r#"
+export function lookup(x:number):number|null { return x < 0 ? null : x }
+export function consume(a:number|undefined,b:number|undefined):number {
+    if (a === null || b === null) throw new Error("expected undefined");
+    return (a ?? 10) + (b ?? 20);
+}
+"#,
+        ),
+        (
+            "main.fl",
+            r#"
+import trusted { lookup, consume } from "./sdk"
+export fn bound(n: number): number {
+    const x = lookup(n)
+    consume(x, x)
+}
+export fn piped(n: number): number {
+    n |> lookup(_) |> consume(_, _)
+}
+"#,
+        ),
+    ]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import { bound, piped } from "./main";
+console.log([bound(-1), bound(3), piped(-1), piped(3)].join(","));
+"#,
+    );
+    assert_eq!(result.trim(), "30,6,30,6");
 }

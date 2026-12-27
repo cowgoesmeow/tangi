@@ -119,6 +119,26 @@ fn loadConfig(env: Env): Result<ApiConfig, Array<ConfigError>> {
 // Err([Missing("API_KEY"), ParseError("TIMEOUT: not a number")])
 ```
 
+### Fallible arrays
+
+For a variable number of independent checks, use ordinary collection functions:
+
+```floe
+// Require every item to parse, accumulating every error.
+const checked = inputs |> Array.map((s) => Number.parse(s) |> Result.mapErr((_error) => s)) |> Result.collect
+// Result<Array<number>, Array<string>>; empty input is Ok([]).
+
+// Keep useful successes alongside errors instead of failing the whole batch.
+const (numbers, errors) = inputs |> Array.partitionMap((s) => Number.parse(s) |> Result.mapErr((_error) => s))
+// (Array<number>, Array<string>); empty input is ([], []).
+```
+
+`partitionMap` calls the mapper exactly once for each item, left to right.
+Both helpers preserve ordering and payloads, including `0`, `false`, and `""`.
+Neither stops at an error or catches callback exceptions. Choose `Array.mapResult`
+to stop invoking a mapper at the first Err, or `Result.all` to return only the
+first error from an already evaluated array. No new syntax is needed.
+
 ## Mapping Error Types
 
 When composing functions with different error types, use `Result.mapErr` to convert errors into a domain type. Variant constructors can be passed directly as functions:

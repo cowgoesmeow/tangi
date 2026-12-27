@@ -29,6 +29,10 @@ Each project comes with a Floe implementation, a handwritten TypeScript equivale
 
 **Replace one boundary at a time.** Compare an untrusted npm call and an async filesystem adapter with TypeScript, preserve rejection behavior, and use the same strict consumer tests before replacing a module.
 
+## 05 · [Migrate one TypeScript boundary](/tutorials/migration/)
+
+**Keep the existing application running.** Exercise parallel implementations with a strict TypeScript caller, distinguish optional fields from required undefined properties, preserve fixed tuples and retain an explicit rollback.
+
 ## Before you begin
 
 Follow [Get started](/start/) to install the compiler and Bun. Activate mise so `floe --version` works from your project directory, or create each tutorial directory under the folder with your `mise.toml` and prefix compiler commands with `mise exec --`. No project requires a framework; the cookbook explicitly installs a pinned npm dependency.

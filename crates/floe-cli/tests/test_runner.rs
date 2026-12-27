@@ -1758,6 +1758,21 @@ fn filtered_watch_accepts_cached_matches_but_rejects_a_truly_empty_selection() {
 }
 
 #[test]
+fn exact_test_selection_excludes_longer_names_and_requires_a_filter() {
+    let root = fixture(&[(
+        "suite.fl",
+        "test \"save\" { assert true }\ntest \"save as\" { assert false }",
+    )]);
+    let run = |args: &[&str]| command(root.path()).args(args).output().unwrap();
+    let exact = run(&["--filter", "save", "--exact"]);
+    assert!(exact.status.success(), "{}", text(&exact));
+    assert!(text(&exact).contains("PASS save"));
+    let partial = run(&["--filter", "save"]);
+    assert!(text(&partial).contains("FAIL save as"), "{}", text(&partial));
+    assert_eq!(run(&["--exact"]).status.code(), Some(2));
+}
+
+#[test]
 fn repeated_closed_suites_invalidate_source_and_selected_cases() {
     let root = fixture(&[(
         "suite.fl",

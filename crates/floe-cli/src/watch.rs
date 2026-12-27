@@ -122,9 +122,6 @@ impl Dependencies {
 impl Revision {
     fn affected(&self, paths: impl IntoIterator<Item = PathBuf>) -> BTreeSet<PathBuf> {
         let mut affected: BTreeSet<_> = paths.into_iter().collect();
-        if affected.is_empty() {
-            return affected;
-        }
         let mut importers: HashMap<&Path, Vec<&PathBuf>> = HashMap::new();
         for (file, module) in &self.modules {
             for dependency in &module.dependencies {
@@ -134,6 +131,14 @@ impl Revision {
                     .push(file);
             }
         }
+        // An incomplete discovery can hide edges from this root, not from
+        // every other package. Recheck it and its dependents conservatively.
+        affected.extend(
+            self.modules
+                .iter()
+                .filter(|(_, module)| !module.complete)
+                .map(|(file, _)| file.clone()),
+        );
         let mut pending: Vec<_> = affected.iter().cloned().collect();
         while let Some(path) = pending.pop() {
             if let Some(parents) = importers.get(path.as_path()) {
@@ -174,7 +179,6 @@ impl Revision {
             .collect();
         if rescan
             || paths.is_empty()
-            || self.modules.values().any(|module| !module.complete)
             || paths.iter().any(|path| {
                 global_input(path)
                     || !self
@@ -205,7 +209,6 @@ impl Revision {
         // Known paths include external transitive dependencies as well as roots.
         if rescan
             || paths.is_empty()
-            || self.modules.values().any(|module| !module.complete)
             || paths.iter().any(|path| {
                 global_input(path)
                     || !self
@@ -389,8 +392,8 @@ impl Inputs {
     }
 
     pub(super) fn observe_dependencies(&mut self, dependencies: &Dependencies) -> Result<()> {
-        // Partial discovery still observes resolved inputs; incomplete graphs
-        // force conservative invalidation when the next event arrives.
+        // Partial discovery still observes resolved inputs; incomplete roots
+        // and their dependents are rechecked when the next event arrives.
         for path in &dependencies.paths {
             if !path.starts_with(&self.project) {
                 self.watch_parent(path)?;
@@ -716,6 +719,83 @@ mod tests {
         );
         revision.invalidate(&leaf, false);
         assert!(revision.modules.is_empty());
+    }
+
+    #[test]
+    fn incomplete_package_does_not_evict_unrelated_monorepo_roots() {
+        for compilation in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let mut revision = Revision::default();
+            let leaf = root.join("packages/edited/leaf.ts");
+            let cycle = root.join("packages/edited/cycle.ts");
+            let consumer = root.join("packages/app/main.fl");
+            let uncertain = root.join("packages/incomplete/main.fl");
+            let uncertain_consumer = root.join("packages/incomplete-app/main.fl");
+            let unrelated = root.join("packages/unrelated/main.fl");
+            std::fs::create_dir_all(leaf.parent().unwrap()).unwrap();
+            std::fs::write(&leaf, "export const value = 1;").unwrap();
+            let save = |revision: &mut Revision, file: &PathBuf, paths, complete| {
+                revision.save_dependencies(
+                    file.clone(),
+                    Dependencies { paths, complete },
+                    None,
+                );
+            };
+            // Scale independent packages without wall-clock assertions:
+            // all of these cached roots used to be discarded on every save.
+            let independent: Vec<_> = (0..128)
+                .map(|index| root.join(format!("packages/independent-{index}/main.fl")))
+                .collect();
+            for file in &independent {
+                save(&mut revision, file, BTreeSet::new(), true);
+            }
+            for (file, dependencies, complete) in [
+                (&leaf, BTreeSet::from([cycle.clone()]), true),
+                (&cycle, BTreeSet::from([leaf.clone()]), true),
+                (&consumer, BTreeSet::from([cycle.clone()]), true),
+                (&uncertain, BTreeSet::new(), false),
+                (&uncertain_consumer, BTreeSet::from([uncertain.clone()]), true),
+                (&unrelated, BTreeSet::new(), true),
+            ] {
+                save(&mut revision, file, dependencies, complete);
+            }
+            let changed = BTreeSet::from([leaf.clone()]);
+            if compilation {
+                revision.invalidate_compilation(&changed, false);
+            } else {
+                revision.invalidate(&changed, false);
+            }
+            assert!(revision.fresh(&unrelated).is_some());
+            for file in [&leaf, &cycle, &consumer, &uncertain, &uncertain_consumer] {
+                assert!(revision.fresh(file).is_none(), "{file:?}");
+            }
+            // Recovered discovery replaces uncertainty with a complete graph.
+            save(&mut revision, &uncertain, BTreeSet::new(), true);
+            save(&mut revision, &leaf, BTreeSet::from([cycle.clone()]), true);
+            save(&mut revision, &cycle, BTreeSet::from([leaf.clone()]), true);
+            save(&mut revision, &consumer, BTreeSet::from([cycle.clone()]), true);
+            // A deleted dependency must still invalidate the whole cycle and
+            // its consumer; independent packages remain reusable.
+            std::fs::remove_file(&leaf).unwrap();
+            if compilation {
+                revision.invalidate_compilation(&changed, false);
+            } else {
+                revision.invalidate(&changed, false);
+            }
+            assert!(revision.fresh(&unrelated).is_some());
+            assert!(revision.fresh(&uncertain).is_some());
+            assert!(revision.fresh(&leaf).is_none());
+            assert!(revision.fresh(&cycle).is_none());
+            assert!(revision.fresh(&consumer).is_none());
+            std::fs::write(&leaf, "export const value = 2;").unwrap();
+            save(&mut revision, &leaf, BTreeSet::from([cycle.clone()]), true);
+            save(&mut revision, &cycle, BTreeSet::from([leaf.clone()]), true);
+            save(&mut revision, &consumer, BTreeSet::from([cycle.clone()]), true);
+            assert!(revision.fresh(&consumer).is_some());
+            assert!(revision.fresh(&unrelated).is_some());
+            assert!(independent.iter().all(|file| revision.fresh(file).is_some()));
+        }
     }
 
     use super::*;

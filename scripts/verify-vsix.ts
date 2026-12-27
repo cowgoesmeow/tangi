@@ -28,7 +28,7 @@ try {
   copyFileSync(join(repo, "scripts/vsix-smoke.cjs"), join(work, "driver/smoke.cjs"));
   // The previous published candidate cannot be inferred from the current version.
   const previous = process.env.PREVIOUS_VSIX ?? join(work, "previous.vsix");
-  const previousRelease = process.env.PREVIOUS_RELEASE ?? "0.27.0-privfloe.2";
+  const previousRelease = process.env.PREVIOUS_RELEASE ?? "0.28.0-privfloe.1";
   assertEditorUpgrade(previousRelease, release);
   if (!process.env.PREVIOUS_VSIX) await packVsix(previous, previousRelease);
   verifyVsix(previous, previousRelease);

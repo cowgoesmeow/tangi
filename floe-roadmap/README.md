@@ -1,14 +1,14 @@
 # Floe roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [RC1 roadmap](https://github.com/cowgoesmeow/privfloe/tree/v1.0.0-privfloe.1/floe-roadmap)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [0.28 roadmap](https://github.com/cowgoesmeow/privfloe/tree/v0.28.0-privfloe.1/floe-roadmap)
 
 Prioritize readable application code, predictable inference, TypeScript adoption and fast feedback. There is no 1.0 deadline. Keep framework work with the framework and native packaging with napi-rs. Use problems found in real projects to choose changes.
 
-## 0.28 — Correctness and everyday feedback
+## 0.29 — Editor setup, mixed projects and everyday performance
 
-0.28 supersedes both 1.0 previews. Keep the audit results as historical evidence and compare future changes with the published 0.x line.
+Install Neovim support from the compiler alone. Make the same project navigable from Floe and TypeScript without taking over the TypeScript editor.
 
-Prioritize silent changes to runtime values, unsafe foreign types and edits that change record keys. Then exercise the editor and generated starters, and measure cold and repeated builds in configured projects as well as pure Floe projects.
+Use strict TypeScript callers and real packages to test inference, optional fields and fallible pipelines. Measure the cost of edits, rebuilds and long editor sessions against 0.28.
 
 ### Future 1.0 release decision
 
@@ -23,7 +23,8 @@ Prioritize silent changes to runtime values, unsafe foreign types and edits that
 | Median workload | Stretch target |
 |---|---:|
 | First 1,000-file build | < 250 ms |
-| Repeat 1,000-file build | < 30 ms |
+| Repeat 1,000-file build | < 22 ms |
+| Shared dependency watch edit | < 100 ms |
 | Warm 50-file check | < 4 ms |
 | Editor burst peak RSS | < 50 MiB |
 | Dependency churn peak RSS | < 90 MiB |
