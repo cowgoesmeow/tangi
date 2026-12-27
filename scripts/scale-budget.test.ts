@@ -1,11 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { calibrate, decide, type Observations } from "./scale-budget";
+import { calibrate, decide, parseCalibration, type Observations } from "./scale-budget";
 const observations = (value: number): Observations => Object.fromEntries([
-  "directory_first_ms", "directory_repeat_ms", "incremental_watch_ms", "open_documents_peak_kib",
-  "dependency_churn_rss_kib", "dependency_churn_ms", "generated_bundle_bytes",
+  "directory_first_ms", "directory_repeat_ms", "incremental_watch_ms", "open_documents_peak_kib", "open_documents_edit_ms",
+  "dependency_churn_peak_kib", "dependency_churn_ms", "generated_bundle_bytes",
   ...["matching", "nested", "pipes", "partials", "collections", "records", "propagation", "strings"].map(name => `generated_${name}_ms`),
 ].map(key => [key, Array(6).fill(value)]));
 describe("paired scale qualification", () => {
+  test("rejects falsy, malformed and stale calibration reports before measurement", () => {
+    for (const invalid of [null, false, 0, "", [], {}, { schema: 1, control: "released", pairs: 6, ratios: null }]) {
+      expect(() => parseCalibration(invalid)).toThrow();
+    }
+    const valid = calibrate("released", observations(10), observations(11), 6);
+    expect(parseCalibration(JSON.parse(JSON.stringify(valid)))).toEqual(valid);
+    const stale = { ...valid, ratios: { ...valid.ratios } };
+    delete stale.ratios.open_documents_edit_ms;
+    expect(() => parseCalibration(stale)).toThrow();
+    expect(() => parseCalibration({ ...valid, pairs: 6.5 })).toThrow();
+  });
   test("rejects missing workloads and missing, nonfinite or nonpositive samples", () => {
     for (const bad of [[], [10], [10, 10, 10, 10, 10, NaN], [10, 10, 10, 10, 10, Infinity], [10, 10, 10, 10, 10, 0]]) {
       expect(() => calibrate("released", observations(10), { ...observations(10), directory_repeat_ms: bad }, 6)).toThrow();
