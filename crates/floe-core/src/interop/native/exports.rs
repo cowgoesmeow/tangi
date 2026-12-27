@@ -270,6 +270,20 @@ impl<'a> View<'a> {
         if flags.intersects(F::Object) && t.object_flags().intersects(ObjectFlags::Reference) {
             let args = self.checker.get_type_arguments_exported(t);
             if t.is_tuple_type() {
+                let length = self
+                    .checker
+                    .get_properties_of_type_exported(t)
+                    .iter()
+                    .find(|s| s.name() == "length")
+                    .copied()
+                    .map(|symbol| self.checker.get_type_of_symbol_exported(symbol));
+                if super::projection::require_fixed_tuple_length(
+                    length.is_some_and(|ty| ty.flags().intersects(F::NumberLiteral)),
+                )
+                .is_err()
+                {
+                    return TsType::Unknown;
+                }
                 return TsType::Tuple(self.list(args, depth));
             }
             if self.checker.is_array_type_exported(t)
@@ -431,6 +445,46 @@ mod tests {
     use super::*;
     use crate::interop::native::Project;
 
+
+    #[test]
+    fn exports_reject_open_tuples_including_nested_map_arguments() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = Project::open(dir.path()).unwrap();
+        let file = dir.path().join("query.ts");
+        let exports = project
+            .snapshot(
+                &file,
+                "export declare const rest: [string, ...number[]];\n\
+                 export declare const optional: [string, number?];\n\
+                 export declare const fixed: readonly [string, number];\n\
+                 export declare const empty: [];\n\
+                 export declare const restMap: Map<string, [string, ...number[]]>;\n\
+                 export declare const optionalMap: Map<string, [string, number?]>;\n\
+                 export declare const fixedMap: Map<string, readonly [string, number]>;",
+            )
+            .unwrap()
+            .exports(&mut HashMap::new(), |name| panic!("unresolved {name}"))
+            .unwrap();
+        let ty = |name| &exports.iter().find(|e| e.name == name).unwrap().ts_type;
+        assert_eq!(ty("rest"), &TsType::Unknown);
+        assert_eq!(ty("optional"), &TsType::Unknown);
+        let fixed = TsType::Tuple(vec![
+            TsType::Primitive("string".into()),
+            TsType::Primitive("number".into()),
+        ]);
+        assert_eq!(ty("fixed"), &fixed);
+        assert_eq!(ty("empty"), &TsType::Tuple(vec![]));
+        for name in ["restMap", "optionalMap"] {
+            assert!(!matches!(ty(name), TsType::StandardMap { .. }), "{name}");
+        }
+        assert_eq!(
+            ty("fixedMap"),
+            &TsType::StandardMap {
+                key: Box::new(TsType::Primitive("string".into())),
+                value: Box::new(fixed),
+            }
+        );
+    }
     #[test]
     fn reexports_resolve_type_defaults_and_instantiated_callback_intersections() {
         let dir = tempfile::tempdir().unwrap();
