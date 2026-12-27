@@ -199,18 +199,6 @@ impl Coverage<'_> {
                 }).max().unwrap_or(0);
                 let mut values = Vec::new();
                 for length in 0..=longest.saturating_add(1) {
-                    // An unguarded, unconstrained pattern covers this whole length
-                    // class. Do not enumerate unrelated literal-pattern products.
-                    if patterns.iter().any(|pattern| match &pattern.kind {
-                        PatternKind::Array { elements, rest } =>
-                            (elements.len() == length
-                                || (rest.is_some() && elements.len() <= length))
-                                && elements.iter().all(irrefutable),
-                        _ => false,
-                    }) {
-                        values.push(TupleSlotValue::Array(vec![TupleSlotValue::Unknown; length]));
-                        continue;
-                    }
                     let inputs = (0..length).map(|index| {
                         let constraints = patterns.iter().filter_map(|pattern| match &pattern.kind {
                             PatternKind::Array { elements, rest }
@@ -276,6 +264,27 @@ impl Coverage<'_> {
             patterns.iter().any(|pattern| pattern_covers_value(pattern, value, self.budget))
         })
     }
+}
+
+// Prove top-level length coverage without expanding element products. This
+// proof must not replace nested values: siblings may constrain which arm covers
+// a given array value.
+fn array_lengths_are_unconditionally_covered<T>(arms: &[MatchArm<T>]) -> bool {
+    let unconditional = || arms.iter().filter(|arm| arm.guard.is_none())
+        .filter_map(|arm| match &arm.pattern.kind {
+            PatternKind::Array { elements, rest } if elements.iter().all(irrefutable) =>
+                Some((elements.len(), rest.is_some())),
+            _ => None,
+        });
+    let Some(prefix) = unconditional().filter_map(|(length, rest)| rest.then_some(length)).min() else {
+        return false;
+    };
+    if prefix == 0 {
+        return true;
+    }
+    let shorter = unconditional().filter_map(|(length, _)| (length < prefix).then_some(length))
+        .collect::<HashSet<_>>();
+    shorter.len() == prefix
 }
 
 /// Check that all `required` variant names are covered, returning a diagnostic if not.
@@ -429,6 +438,7 @@ pub fn check_match_exhaustiveness<T>(
     }
 
     if matches!(subject_ty, Type::Array(_))
+        && !array_lengths_are_unconditionally_covered(arms)
         && !coverage.product_is_covered(subject_ty, arms)
     {
         diagnostics.push(
