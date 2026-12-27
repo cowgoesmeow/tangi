@@ -110,12 +110,20 @@ export fn evaluatedOr(rhs: () -> boolean): Array<boolean> {
 export fn arithmetic(): Array<number> {
     [User { id: 3, active: true }] |> Array.map(.id + 2)
 }
+export fn captures(_x: User): Array<boolean> {
+    [User { id: 1, active: false }] |> Array.map(.active || (_x.id == 1))
+}
+export fn capturesEquality(_x: User): Array<boolean> {
+    [User { id: 1, active: false }] |> Array.map(.id == _x.id)
+}
 "#,
         r#"
 const rhs = () => { throw Error("RHS evaluated"); };
 equal(skippedAnd(rhs), [false]);
 equal(skippedOr(rhs), [true]);
 equal(arithmetic(), [5]);
+equal(captures({ id: 2, active: true }), [false]);
+equal(capturesEquality({ id: 2, active: true }), [false]);
 for (const evaluate of [evaluatedAnd, evaluatedOr]) {
     let caught = false;
     try { evaluate(rhs); } catch { caught = true; }

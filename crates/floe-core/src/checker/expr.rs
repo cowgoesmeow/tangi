@@ -943,6 +943,7 @@ impl Checker {
             })
             .collect();
         let was_inside = std::mem::replace(&mut self.ctx.inside_lambda, true);
+        let outer_synchronous_callback = std::mem::take(&mut self.ctx.synchronous_callback);
         let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
         let outer_errors = self.ctx.collect_err_type.take();
         let expected = self
@@ -957,6 +958,7 @@ impl Checker {
         self.ctx.inside_collect = outer_collect;
         self.ctx.collect_err_type = outer_errors;
         self.ctx.inside_lambda = was_inside;
+        self.ctx.synchronous_callback = outer_synchronous_callback;
         self.env.pop_scope();
         let required_params = param_types.len();
         Type::Function {
@@ -4136,11 +4138,14 @@ impl Checker {
         // function or collect block. Propagation cannot escape that callback.
         let outer_return = self.ctx.current_return_type.replace(Type::Unknown);
         let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
+        let outer_synchronous_callback =
+            std::mem::replace(&mut self.ctx.synchronous_callback, true);
         let outer_errors = self.ctx.collect_err_type.take();
         let rhs_ty = self.check_expr_with_expected(rhs, None);
         self.ctx.current_return_type = outer_return;
         self.ctx.inside_collect = outer_collect;
         self.ctx.collect_err_type = outer_errors;
+        self.ctx.synchronous_callback = outer_synchronous_callback;
         rhs_ty
     }
 

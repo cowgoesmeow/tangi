@@ -7948,6 +7948,32 @@ const _r = users |> Array.find(.name == getName())
 }
 
 #[test]
+fn dot_shorthand_rejects_await_only_in_its_own_callback() {
+    for awaited in [
+        "pending |> await",
+        "pending |> Promise.await",
+        "Promise.await(pending)",
+    ] {
+        let source = format!(r#"
+type User = {{ active: boolean }}
+fn _lookup(users: Array<User>, pending: Promise<boolean>): Option<User> {{
+    users |> Array.find(.active && ({awaited}))
+}}
+"#);
+        let diags = check(&source);
+        assert!(has_error_containing(&diags, "synchronous shorthand callback"), "{awaited}: {diags:?}");
+    }
+    let diags = check(r#"
+type User = { active: boolean }
+fn _nested(_f: () -> boolean): boolean { true }
+fn _lookup(users: Array<User>, pending: Promise<boolean>): Option<User> {
+    users |> Array.find(.active && _nested(() => pending |> await))
+}
+"#);
+    assert!(diags.is_empty(), "nested async callback owns its await: {diags:?}");
+}
+
+#[test]
 fn dot_shorthand_operator_types_and_callback_boundaries() {
     let prefix = r#"
 type User = { id: number, active: boolean }

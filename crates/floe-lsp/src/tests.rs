@@ -36,6 +36,7 @@ fn shorthand_callback_editor_diagnostics() {
         ("const _r = users |> Array.find(.active || false)", true),
         ("const _r = users |> Array.find(.active && 42)", false),
         ("fn lookup(id: Option<number>): Option<User> { users |> Array.find(.id == id?) }", false),
+        ("fn lookup(pending: Promise<boolean>): Option<User> { users |> Array.find(.active && (pending |> await)) }", false),
     ] {
         let source = format!(
             "type User = {{ id: number, active: boolean }}\nconst users = [User {{ id: 1, active: true }}]\n{body}"
