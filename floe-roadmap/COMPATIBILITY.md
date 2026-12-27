@@ -29,6 +29,8 @@ Run `scripts/verify-wavelength.sh "$HOME/hobby/wavelength-floe" /absolute/previo
 
 Restore `--root-dir` on older compilers that do not read `floe.rootDir`. Existing layouts without this option are unchanged. Numeric ranges on incompatible subjects are an intentional rejection. Rebuild helpers to pick up `isNone` narrowing for unknown values.
 
+`floe api check` reports the corrected `isNone` predicate as incompatible with the 0.31 declaration. The upgrade rehearsal checks the precise change from `Extract<T, null | undefined>` to `T & (null | undefined)` and compares the remaining API in both directions. Review callers that assumed the true branch was unreachable, regenerate helpers, then refresh your API snapshot. Rollback restores the original declaration and snapshot.
+
 ## 0.31 upgrade and rollback
 
 - Keep the 0.30 compiler, VSIX, project pin and lockfile. Run `floe check` before rebuilding. Replace non-boolean guards with explicit comparisons, match a tuple of the correct arity, and map incompatible collected errors to one shared type.
