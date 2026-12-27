@@ -285,7 +285,7 @@ impl LanguageServer for FloeLsp {
         let docs = if local {
             &**open_docs.as_ref().expect("local documents retained")
         } else {
-            snapshot = self.refactor_snapshot().await?;
+            snapshot = self.reference_snapshot().await?;
             &snapshot.docs
         };
         let mut locations = Vec::new();
@@ -482,13 +482,14 @@ mod navigation_tests {
     use tower_lsp::lsp_types::Url;
 
     #[tokio::test]
-    async fn references_find_closed_importers_and_preserve_aliases() {
+    async fn references_find_closed_importers_despite_unrelated_syntax_errors() {
         let directory = tempfile::tempdir().unwrap();
         let definition = directory.path().join("definition.fl");
         let importer = directory.path().join("consumer.fl");
         let source = "export fn identity(value: number): number { value }\n";
         std::fs::write(&definition, source).unwrap();
         std::fs::write(&importer, "import { identity as local } from \"./definition\"\nconst result = local(1)\n").unwrap();
+        std::fs::write(directory.path().join("broken.fl"), "const broken = (1 +)").unwrap();
         let uri = Url::from_file_path(&definition).unwrap();
         let mut client = None;
         let (_service, _socket) = tower_lsp::LspService::new(|value| {
@@ -507,5 +508,6 @@ mod navigation_tests {
         let consumer = Url::from_file_path(importer).unwrap();
         assert!(references.iter().any(|site| site.uri == consumer && site.range.start.line == 1));
         assert!(!references.iter().any(|site| site.uri == uri));
+        assert!(server.refactor_snapshot().await.is_err(), "write refactors must still reject broken syntax");
     }
 }
