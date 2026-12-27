@@ -22,7 +22,12 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/source"
-gh api "repos/$source_repo/tarball/refs/tags/$tag" | tar -xz --strip-components=1 -C "$work/source"
+# GitHub tarballs carry group-write bits absent from a checkout. Archive
+# checksums include the mode of copied files such as LICENSE.
+gh api "repos/$source_repo/tarball/refs/tags/$tag" | (
+  umask 022
+  tar -xz --strip-components=1 -C "$work/source"
+)
 (
   cd "$work/source"
   export RUSTFLAGS="--remap-path-prefix=$HOME=/build/home --remap-path-prefix=$work=/build/floe"
