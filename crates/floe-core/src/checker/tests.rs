@@ -7947,6 +7947,46 @@ const _r = users |> Array.find(.name == getName())
     );
 }
 
+#[test]
+fn dot_shorthand_operator_types_and_callback_boundaries() {
+    let prefix = r#"
+type User = { id: number, active: boolean }
+const users = [User { id: 2, active: true }]
+fn _numeric(users: Array<User>, f: (User) -> number): Array<number> { users |> Array.map(f) }
+"#;
+    for expression in [
+        "const _r: Array<number> = users |> Array.map(.id + 1)",
+        "const _r: Array<number> = _numeric(users, .id * 2)",
+        "const _r: Array<number> = users |> Array.map(.id + (1 * 2))",
+        "const _r: Array<number> = users |> Array.map(.id - 1)",
+        "const _r: Array<number> = users |> Array.map(.id / 2)",
+        "const _r: Array<number> = users |> Array.map(.id % 2)",
+        "const _r = users |> Array.find(.active && true)",
+        "const _r = users |> Array.find(.active || false)",
+        "const _r = users |> Array.find(.id == 2)",
+    ] {
+        let diags = check(&format!("{prefix}\n{expression}"));
+        assert!(diags.is_empty(), "{expression}: {diags:?}");
+    }
+    for expression in [
+        "const _r = users |> Array.find(.id + 1)",
+        "const _r = users |> Array.map(.active * 2)",
+        "const _r = users |> Array.find(.active && 2)",
+        "const _r = users |> Array.find(.id == true)",
+        "const _r = _numeric(users, .active || false)",
+        "const _r = users |> Array.map(.id + 1 * 2)",
+        "const _r = users |> Array.find(.active || missing)",
+        "fn lookup(id: Option<number>): Option<User> { users |> Array.find(.id == id?) }",
+        "fn lookup(id: Option<number>): Option<Array<number>> { Some(_numeric(users, .id + id?)) }",
+    ] {
+        let diags = check(&format!("{prefix}\n{expression}"));
+        assert!(diags.iter().any(|d| d.severity == Severity::Error), "{expression} must be rejected: {diags:?}");
+        if expression.contains("id?") {
+            assert!(has_error_containing(&diags, "`?` operator requires"), "{diags:?}");
+        }
+    }
+}
+
 // ── Bug #805: Settable/Option fields default when omitted ───
 
 #[test]

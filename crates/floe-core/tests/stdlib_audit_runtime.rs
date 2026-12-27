@@ -91,6 +91,41 @@ function assert(value: boolean): void { if (!value) throw Error("assertion faile
 }
 
 #[test]
+fn shorthand_callbacks_preserve_rhs_and_arithmetic() {
+    strict_run(
+        r#"
+type User = { id: number, active: boolean }
+export fn skippedAnd(rhs: () -> boolean): Array<boolean> {
+    [User { id: 1, active: false }] |> Array.map(.active && rhs())
+}
+export fn skippedOr(rhs: () -> boolean): Array<boolean> {
+    [User { id: 1, active: true }] |> Array.map(.active || rhs())
+}
+export fn evaluatedAnd(rhs: () -> boolean): Array<boolean> {
+    [User { id: 1, active: true }] |> Array.map(.active && rhs())
+}
+export fn evaluatedOr(rhs: () -> boolean): Array<boolean> {
+    [User { id: 1, active: false }] |> Array.map(.active || rhs())
+}
+export fn arithmetic(): Array<number> {
+    [User { id: 3, active: true }] |> Array.map(.id + 2)
+}
+"#,
+        r#"
+const rhs = () => { throw Error("RHS evaluated"); };
+equal(skippedAnd(rhs), [false]);
+equal(skippedOr(rhs), [true]);
+equal(arithmetic(), [5]);
+for (const evaluate of [evaluatedAnd, evaluatedOr]) {
+    let caught = false;
+    try { evaluate(rhs); } catch { caught = true; }
+    assert(caught);
+}
+"#,
+    );
+}
+
+#[test]
 fn cart_reducers_infer_accumulators_from_the_seed_in_every_call_form() {
     strict_run(
         r#"

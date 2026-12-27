@@ -29,6 +29,31 @@ fn build_index(source: &str) -> SymbolIndex {
 }
 
 #[test]
+fn shorthand_callback_editor_diagnostics() {
+    for (body, valid) in [
+        ("const _r: Array<number> = users |> Array.map(.id + 1)", true),
+        ("const _r = users |> Array.find(.active && true)", true),
+        ("const _r = users |> Array.find(.active || false)", true),
+        ("const _r = users |> Array.find(.active && 42)", false),
+        ("fn lookup(id: Option<number>): Option<User> { users |> Array.find(.id == id?) }", false),
+    ] {
+        let source = format!(
+            "type User = {{ id: number, active: boolean }}\nconst users = [User {{ id: 1, active: true }}]\n{body}"
+        );
+        let program = Parser::new(&source).parse_program().unwrap();
+        let analysed = analyse::analyse_parsed(program, ModuleInputs::default());
+        let diagnostics = FloeLsp::convert_diagnostics(&source, &analysed.diagnostics);
+        let errors: Vec<_> = diagnostics.iter()
+            .filter(|d| d.severity == Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR))
+            .collect();
+        assert_eq!(errors.is_empty(), valid, "{body}: {diagnostics:?}");
+        if !valid {
+            assert!(errors.iter().any(|d| d.range.start.line == 2), "{diagnostics:?}");
+        }
+    }
+}
+
+#[test]
 fn imported_generic_private_fields_use_producer_scope_in_editor_diagnostics() {
     use floe_core::resolve::{ResolveCache, TsconfigPaths, resolve_imports_cached};
 

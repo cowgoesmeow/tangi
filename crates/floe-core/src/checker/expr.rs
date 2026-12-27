@@ -410,8 +410,8 @@ impl Checker {
                 Type::Record(field_types)
             }
             ExprKind::DotShorthand { predicate, .. } => {
-                if let Some((_op, rhs)) = predicate {
-                    self.check_expr_with_expected(rhs, None);
+                if let Some((_, rhs)) = predicate {
+                    self.check_shorthand_rhs(rhs);
                 }
                 Type::Unknown
             }
@@ -1809,11 +1809,8 @@ impl Checker {
                             }
                             let field_ty =
                                 self.resolve_member_type(&self_ty.deep_resolved(), field, e.span);
-                            let resolved_ret = if predicate.is_some() {
-                                Type::Bool
-                            } else {
-                                field_ty
-                            };
+                            let resolved_ret =
+                                self.check_shorthand_body(field_ty, predicate, e.span);
                             let resolved = Type::Function {
                                 params: fn_params.iter().map(Type::deep_resolved).collect(),
                                 return_type: Arc::new(resolved_ret),
@@ -2256,6 +2253,18 @@ impl Checker {
     fn check_binary(&mut self, left: &Expr, op: BinOp, right: &Expr, span: Span) -> Type {
         let left_ty = self.check_expr_with_expected(left, None);
         let right_ty = self.check_expr_with_expected(right, None);
+        self.check_binary_types(left_ty, op, right_ty, left.span, right.span, span)
+    }
+
+    fn check_binary_types(
+        &mut self,
+        left_ty: Type,
+        op: BinOp,
+        right_ty: Type,
+        left_span: Span,
+        right_span: Span,
+        span: Span,
+    ) -> Type {
         if matches!(op, BinOp::And | BinOp::Or) {
             for ty in [&left_ty, &right_ty] {
                 if ty.is_unbound() {
@@ -2327,8 +2336,8 @@ impl Checker {
                 let op_str = if op == BinOp::And { "&&" } else { "||" };
                 let left_concrete = self.resolve_type_to_concrete(&left_ty);
                 let right_concrete = self.resolve_type_to_concrete(&right_ty);
-                self.check_boolean_operand(&left_ty, &left_concrete, left.span, op_str);
-                self.check_boolean_operand(&right_ty, &right_concrete, right.span, op_str);
+                self.check_boolean_operand(&left_ty, &left_concrete, left_span, op_str);
+                self.check_boolean_operand(&right_ty, &right_concrete, right_span, op_str);
                 Type::Bool
             }
             BinOp::Add => {
@@ -4107,6 +4116,34 @@ impl Checker {
         right_ty
     }
 
+    fn check_shorthand_body(
+        &mut self,
+        field_ty: Type,
+        predicate: &Option<(BinOp, Box<Expr>)>,
+        span: Span,
+    ) -> Type {
+        let Some((op, rhs)) = predicate else {
+            return field_ty;
+        };
+        let rhs_ty = self.expr_types.get(&rhs.id)
+            .map(|ty| ty.as_ref().clone())
+            .unwrap_or_else(|| self.check_shorthand_rhs(rhs));
+        self.check_binary_types(field_ty, *op, rhs_ty, span, rhs.span, span)
+    }
+
+    fn check_shorthand_rhs(&mut self, rhs: &Expr) -> Type {
+        // This expression executes in a generated callback, not its enclosing
+        // function or collect block. Propagation cannot escape that callback.
+        let outer_return = self.ctx.current_return_type.replace(Type::Unknown);
+        let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
+        let outer_errors = self.ctx.collect_err_type.take();
+        let rhs_ty = self.check_expr_with_expected(rhs, None);
+        self.ctx.current_return_type = outer_return;
+        self.ctx.inside_collect = outer_collect;
+        self.ctx.collect_err_type = outer_errors;
+        rhs_ty
+    }
+
     // A shorthand needs the callback's input type. A stdlib member passed as
     // a value denotes the function, not the result of invoking it.
     fn check_stdlib_value(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {
@@ -4143,11 +4180,7 @@ impl Checker {
                 Type::Function {
                     params: vec![input],
                     required_params: 1,
-                    return_type: Arc::new(if predicate.is_some() {
-                        Type::Bool
-                    } else {
-                        field_ty
-                    }),
+                    return_type: Arc::new(self.check_shorthand_body(field_ty, predicate, expr.span)),
                 }
             }
             ExprKind::Member { object, field }
