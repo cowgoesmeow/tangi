@@ -163,6 +163,8 @@ error[E013]: cannot find module `"date-fns"`
 
 Install the matching `@types` package when declarations are missing. If the result is `any`, `unknown` or too complex to represent, validate it in a typed TypeScript wrapper. Floe reports **E059** rather than accepting an unchecked result.
 
+A TypeScript return type like `[string, ...number[]]` permits `["Bay"]`. A fixed pair would promise a second value that may be missing. Destructure the tuple in TypeScript with `const [name, ...values] = row()` and return `{ name, values }` instead. Floe then checks `values[0]` as an `Option<number>`. A rest parameter on a function is different: callers can supply zero or more arguments after any required parameters.
+
 Boundary checks honor `exactOptionalPropertyTypes` and
 `noUncheckedIndexedAccess` from your tsconfig: an omitted optional field is
 not the same as a present `undefined`, and unchecked array/dictionary reads

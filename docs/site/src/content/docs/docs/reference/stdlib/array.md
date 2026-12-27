@@ -132,6 +132,12 @@ const idx = ["a", "b", "c"] |> Array.indexOf("b")  // Some(1)
 const grouped = users |> Array.groupBy(.role)        // { admin: [...], user: [...] }
 ```
 
+## Array and tuple indexing
+
+`xs[i]` and `Array.at(xs, i)` both return `Option<T>` for `Array<T>`. Match `Some(value)` or `None` even for a literal index: the array may be empty. For a fixed tuple such as `("Bay", 0)`, `pair[1]` returns a `number` directly. A dynamic or out-of-range tuple index is a compile error.
+
+An array of optional values needs an extra distinction when indexing: a missing element and a present `None` would both become `undefined`. Store a record such as `{ reading: Option<number> }` per element instead. `Some(row)` then means the row exists, even if `row.reading` is `None`.
+
 ## Naming, argument order and compatibility
 
 The 0.12 audit keeps established names and argument order rather than adding aliases:

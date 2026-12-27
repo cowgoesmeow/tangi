@@ -58,6 +58,32 @@ function checkStandalone(compiler, legacy) {
   cpSync('tests/compatibility/0.12/src', join(root, 'lib'), { recursive: true });
   mkdirSync(join(cached, 'src'));
   writeFileSync(join(cached, 'package.json'), '{"type":"module"}');
+  // Check the emitted behavior from a real JS caller, independently of the
+  // frozen upgrade fixture that also has to build on older compilers.
+  const readings = join(root, 'readings');
+  mkdirSync(readings);
+  write('readings/reading.fl', `
+export fn reading(xs: Array<number>, index: number): number {
+    match xs[index] {
+        Some(value) -> value,
+        None -> -1,
+    }
+}
+export fn count(pair: (string, number)): number { pair[1] }
+`);
+  execFileSync(cli, ['build', 'reading.fl', '--emit', 'js', '--out-dir', 'out'], { cwd: readings });
+  write('readings/check.mjs', `
+    import assert from 'node:assert/strict';
+    import { reading, count } from './out/reading.js';
+    assert.equal(reading([0], 0), 0);
+    assert.equal(reading([], 0), -1);
+    assert.equal(reading([12], -1), -1);
+    assert.equal(reading([12], 0.5), -1);
+    assert.equal(count(['Bay', 3]), 3);
+  `);
+  for (const runtime of [process.execPath, 'bun']) {
+    execFileSync(runtime, ['check.mjs'], { cwd: readings, stdio: 'inherit' });
+  }
   cpSync('tests/compatibility/0.13/consumer.mts', join(root, 'legacy.mts'));
   cpSync('tests/compatibility/0.27/consumer.mts', join(root, 'consumer.mts'));
   write('package.json', JSON.stringify({
