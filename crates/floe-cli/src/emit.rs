@@ -955,7 +955,8 @@ pub(super) fn artifacts(
         None,
         &BTreeSet::new(),
         None,
-    ).map(Cow::into_owned)
+    )
+    .map(Cow::into_owned)
 }
 
 pub(super) fn artifacts_reusing(
@@ -978,7 +979,8 @@ pub(super) fn artifacts_reusing(
         Some(&mut cache),
         &BTreeSet::new(),
         Some(selected),
-    ).map(Cow::into_owned)
+    )
+    .map(Cow::into_owned)
 }
 
 #[derive(Default)]
@@ -1166,8 +1168,45 @@ fn artifacts_with_selection<'cache>(
         };
         match mode {
             Emit::Ts => {
+                let mut body = relocate_inline_map(code, &location)?;
+                let mut declaration = declaration;
+                if !prefix.as_os_str().is_empty() {
+                    // A stripped source tree no longer overlays handwritten modules
+                    // via rootDirs. Keep Floe siblings together, but point both
+                    // generated files at the original adapter, not an output namesake.
+                    let rebase = |name: &str| {
+                        let mut targets = BTreeSet::new();
+                        deployment_target(original, name, &mut targets)?;
+                        let Some(target) = targets.first() else {
+                            return Ok(None);
+                        };
+                        if target.extension().is_some_and(|ext| ext == "fl") {
+                            validate_deployment_request(original, name, &cwd.join(prefix))?;
+                            return Ok(None);
+                        }
+                        let request = match target.extension().and_then(|ext| ext.to_str()) {
+                            Some("ts" | "tsx") if name.ends_with(".js") => {
+                                target.with_extension("js")
+                            }
+                            Some("ts" | "tsx")
+                                if !name.ends_with(".ts") && !name.ends_with(".tsx") =>
+                            {
+                                target.with_extension("")
+                            }
+                            _ => target.clone(),
+                        };
+                        relative_request(location.parent, &request).map(Some)
+                    };
+                    rewrite(path, &mut body, Requests::All, rebase)?;
+                    rewrite(
+                        &path.with_extension("d.ts"),
+                        &mut declaration,
+                        Requests::All,
+                        rebase,
+                    )?;
+                }
                 outputs.insert(path.with_extension("d.fl.ts"), declaration);
-                outputs.insert(path.to_owned(), relocate_inline_map(code, &location)?);
+                outputs.insert(path.to_owned(), body);
             }
             Emit::Js => {
                 let js = path.with_extension("js");
@@ -1512,7 +1551,8 @@ impl DeploymentRequests {
             return deployment_target(file, name, pending);
         }
         let directory = file.parent().context("missing module directory")?;
-        if let Some((request, targets)) = self.directories.get(directory).and_then(|r| r.get(name)) {
+        if let Some((request, targets)) = self.directories.get(directory).and_then(|r| r.get(name))
+        {
             pending.extend(targets.iter().cloned());
             return Ok(request.clone());
         }
@@ -1799,15 +1839,18 @@ mod selection_tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         std::fs::write(root.join("shared.cjs"), "exports.value = 1").unwrap();
-        std::fs::write(root.join("shared.d.cts"), "export declare const value: number").unwrap();
+        std::fs::write(
+            root.join("shared.d.cts"),
+            "export declare const value: number",
+        )
+        .unwrap();
         let mut requests = DeploymentRequests::default();
-        for (file, target) in [
-            ("first.ts", "shared.cjs"),
-            ("second.d.cts", "shared.d.cts"),
-        ] {
+        for (file, target) in [("first.ts", "shared.cjs"), ("second.d.cts", "shared.d.cts")] {
             let mut pending = BTreeSet::new();
             assert_eq!(
-                requests.resolve(&root.join(file), "./shared.cjs", &mut pending).unwrap(),
+                requests
+                    .resolve(&root.join(file), "./shared.cjs", &mut pending)
+                    .unwrap(),
                 None
             );
             assert_eq!(pending, BTreeSet::from([root.join(target)]));
@@ -1819,10 +1862,16 @@ mod selection_tests {
     fn profile_shared_deployment_requests() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        std::fs::write(root.join("file-0.fl"), "export fn step(x: number): number { x }").unwrap();
+        std::fs::write(
+            root.join("file-0.fl"),
+            "export fn step(x: number): number { x }",
+        )
+        .unwrap();
         // Same directory and shared-import shape as performance-scale.ts, but
         // bounded to 64 consumers for a focused resolver measurement.
-        let files: Vec<_> = (1..=64).map(|n| root.join(format!("file-{n}.fl"))).collect();
+        let files: Vec<_> = (1..=64)
+            .map(|n| root.join(format!("file-{n}.fl")))
+            .collect();
         let expected = BTreeSet::from([root.join("file-0.fl").canonicalize().unwrap()]);
         let baseline = std::time::Instant::now();
         for _ in 0..20 {
@@ -1844,7 +1893,10 @@ mod selection_tests {
                 assert_eq!(result.as_deref(), Some("./file-0.js"));
             }
         }
-        eprintln!("64 shared imports x20: uncached {baseline:?}; graph-local {:?}", optimized.elapsed());
+        eprintln!(
+            "64 shared imports x20: uncached {baseline:?}; graph-local {:?}",
+            optimized.elapsed()
+        );
     }
 
     #[test]
@@ -1875,7 +1927,8 @@ mod selection_tests {
                 &mut cache,
                 &BTreeSet::new(),
             )
-            .unwrap().into_owned();
+            .unwrap()
+            .into_owned();
             let body = cache.sources[Path::new("value.ts")].as_ptr();
             let second = artifacts_borrowed(
                 root,

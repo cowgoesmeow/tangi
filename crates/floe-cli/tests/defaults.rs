@@ -51,6 +51,24 @@ fn mixed_project_generates_sibling_modules_and_prunes_only_owned_outputs() {
     assert_eq!(result.stdout, b"3\n");
     let generated = root.join("src/generated");
     assert!(generated.join("value.d.fl.ts").is_file());
+    put(
+        root,
+        "src/floe/custom.ts",
+        "export const offset: number = 40;",
+    );
+    put(
+        root,
+        "src/floe/value.fl",
+        "import trusted { offset } from \"./custom\"\nexport fn value(): number { offset }\n",
+    );
+    success(root, &["build"]);
+    let result = Command::new("bun")
+        .current_dir(root)
+        .arg("src/index.ts")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(result.stdout, b"42\n");
     fs::rename(
         root.join("src/floe/value.fl"),
         root.join("src/floe/next.fl"),
