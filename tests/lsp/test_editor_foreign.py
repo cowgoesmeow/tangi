@@ -18,6 +18,19 @@ def _project(lsp, tmp_path, declaration, expression='identity<string>("a", "b")'
     return uri, source, target
 
 
+@pytest.mark.parametrize("calls", [
+    "export const zero: number = sum()\nexport const two: number = sum(1, 2)\n",
+    "export const two: number = sum(1, 2)\nexport const zero: number = sum()\n",
+])
+def test_rest_calls_are_independent_of_first_import_signature(lsp, tmp_path, calls):
+    (tmp_path / "foreign.ts").write_text(
+        "export function sum(...values: number[]): number { return values.length; }\n"
+    )
+    source = 'import trusted { sum } from "./foreign"\n' + calls
+    errors = open_doc(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    assert errors == [], errors
+
+
 def test_production_import_cannot_reach_a_suite_through_typescript(lsp, tmp_path):
     (tmp_path / "secret.test.fl").write_text("export const secret = 42\n")
     (tmp_path / "bridge.ts").write_text("import './secret.test'; export const value = 42;\n")
@@ -262,3 +275,26 @@ def test_foreign_editor_recovers_after_broken_edit_and_matches_clean_diagnostics
     repaired = lsp.collect_notifications("textDocument/publishDiagnostics", uri=uri, timeout=10)
     assert repaired and not diag_errors(repaired[-1:])
     assert _foreign_editor_answer(lsp, uri, valid, "41") == initial
+
+
+@pytest.mark.parametrize("expression, expected_errors", [
+    ("sdk.fixed", 0),
+    ("sdk.rest", 1),
+    ("sdk", 1),
+])
+def test_plain_object_tuple_diagnostics_follow_member_demand(
+    lsp, tmp_path, expression, expected_errors
+):
+    (tmp_path / "foreign.ts").write_text(
+        "export declare const sdk: { fixed: readonly [string, number]; "
+        "rest: [string, ...number[]] };\n"
+    )
+    source = (
+        'import trusted { sdk } from "./foreign"\n'
+        f"export const value = {expression}\n"
+    )
+    errors = open_doc(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    assert len(errors) == expected_errors, errors
+    if expected_errors:
+        assert errors[0]["code"] == "E059", errors
+        assert "typed TypeScript wrapper" in errors[0]["message"], errors

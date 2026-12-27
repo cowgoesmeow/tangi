@@ -76,6 +76,18 @@ pub(super) struct SymbolIndex {
 }
 
 impl SymbolIndex {
+    /// Binding identity, not display text or spelling, determines whether a
+    /// function may be auto-imported from another module.
+    pub(super) fn is_exported_function(symbol: &Symbol, program: Option<&TypedProgram>) -> bool {
+        program.is_some_and(|program| {
+            program.items.iter().any(|item| {
+                matches!(&item.kind, ItemKind::Function(function)
+                if function.exported && function.name == symbol.name
+                    && item.span.start == symbol.start && item.span.end == symbol.end)
+            })
+        })
+    }
+
     /// Walk the typed program, then fold in the checker's resolved
     /// names so each `Symbol` carries its final hover string and
     /// pipe-compat `Type` without a second pass at query time.

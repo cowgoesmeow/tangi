@@ -152,7 +152,7 @@ struct Run {
     errors: usize,
     selected: usize,
     failed: BTreeSet<PathBuf>,
-    dependencies: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+    dependencies: BTreeMap<PathBuf, crate::watch::Dependencies>,
     // Revision-local only: disk/config changes start a new Run, including watch.
     compilers: BTreeMap<PathBuf, PackageCompiler>,
 }
@@ -428,9 +428,9 @@ fn prepare_suite(
     }
     // Warm artifact hits need no compiler, ambient setup or native sessions.
     let compiler = state.compiler(&root, environment);
-    let compiled = compile(file, parsed.0, parsed.1, &compiler, inputs.as_deref_mut());
+    let compiled = compile(file, parsed.0, parsed.1, &compiler, inputs);
     state.compilers.insert(root.clone(), compiler);
-    let Some(compiled) = compiled? else {
+    let Some((compiled, dependencies)) = compiled? else {
         return Ok(None);
     };
     let cacheable = compiled.diagnostics.is_empty()
@@ -438,11 +438,6 @@ fn prepare_suite(
             .dependencies
             .iter()
             .all(|dependency| dependency == file);
-    let mut dependencies: BTreeSet<_> = compiled.dependencies.iter().cloned().collect();
-    if let Some(inputs) = inputs {
-        let _ = emit::watch_dependencies(&mut dependencies);
-        inputs.observe(&dependencies)?;
-    }
     let direct_typescript = host == "bun" && runtime == Runtime::Es && !options.emit_only;
     let directory = if options.emit_only {
         root.join(".floe/tests")
@@ -505,7 +500,7 @@ fn prepare_suite(
         host: host.into(),
         conditions,
         runner,
-        dependencies: dependencies.into_iter().collect(),
+        dependencies,
         artifacts,
     }))
 }
@@ -620,7 +615,7 @@ struct Suite {
     host: String,
     conditions: Vec<String>,
     runner: PathBuf,
-    dependencies: Vec<PathBuf>,
+    dependencies: Option<crate::watch::Dependencies>,
     artifacts: BTreeMap<PathBuf, String>,
 }
 
@@ -638,7 +633,7 @@ impl Suite {
             host: "bun".into(),
             conditions: vec!["import".into(), "default".into()],
             runner: relative.with_extension("test.mjs"),
-            dependencies: Vec::new(),
+            dependencies: Some(crate::watch::Dependencies::discover([])),
             artifacts,
         }
     }
@@ -784,11 +779,16 @@ fn flush_one(state: &mut Run, options: &Options) -> Result<()> {
                             .as_array()
                             .is_some_and(|rows| rows.iter().all(|row| row["status"] == "passed"));
                         if output.status.success() && passed {
-                            state
-                                .dependencies
-                                .entry(suite.file)
-                                .or_default()
-                                .extend(suite.dependencies);
+                            if let Some(dependencies) = suite.dependencies {
+                                match state.dependencies.entry(suite.file) {
+                                    std::collections::btree_map::Entry::Vacant(entry) => {
+                                        entry.insert(dependencies);
+                                    }
+                                    std::collections::btree_map::Entry::Occupied(mut entry) => {
+                                        entry.get_mut().merge(dependencies);
+                                    }
+                                }
+                            }
                             return Ok(());
                         }
                         if passed {
@@ -817,11 +817,15 @@ fn compile(
     program: Program,
     compiler: &PackageCompiler,
     inputs: Option<&mut crate::watch::Inputs>,
-) -> Result<Option<CompiledFile>> {
+) -> Result<Option<(CompiledFile, Option<crate::watch::Dependencies>)>> {
     let pass = compiler.analyse_parsed(file, &source, program, |_| None);
-    if let Some(inputs) = inputs {
-        inputs.observe(&pass.dep_paths)?;
-    }
+    let dependencies = if let Some(inputs) = inputs {
+        let dependencies = crate::watch::Dependencies::discover(pass.dep_paths.iter().cloned());
+        inputs.observe_dependencies(&dependencies)?;
+        Some(dependencies)
+    } else {
+        None
+    };
     let analysed = pass.analysed;
     if report_diagnostics(&file.to_string_lossy(), &source, &analysed.diagnostics) {
         return Ok(None);
@@ -832,18 +836,21 @@ fn compile(
     if report_diagnostics(&file.to_string_lossy(), &source, &output.diagnostics) {
         return Ok(None);
     }
-    Ok(Some(CompiledFile {
-        source_path: file.to_owned(),
-        dependencies: pass.dep_paths,
-        code: output.code,
-        has_jsx: output.has_jsx,
-        diagnostics: analysed
-            .diagnostics
-            .into_iter()
-            .chain(output.diagnostics)
-            .collect(),
-        source,
-    }))
+    Ok(Some((
+        CompiledFile {
+            source_path: file.to_owned(),
+            dependencies: pass.dep_paths,
+            code: output.code,
+            has_jsx: output.has_jsx,
+            diagnostics: analysed
+                .diagnostics
+                .into_iter()
+                .chain(output.diagnostics)
+                .collect(),
+            source,
+        },
+        dependencies,
+    )))
 }
 
 fn execute(suite: &Suite, browser_harness: Option<&Path>) -> Execution {

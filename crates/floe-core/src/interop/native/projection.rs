@@ -4,6 +4,17 @@ use crate::interop::{FunctionParam, ObjectField, TsType};
 
 use super::ForeignType;
 
+pub(super) fn require_fixed_tuple_length(is_literal: bool) -> Result<(), String> {
+    if is_literal {
+        Ok(())
+    } else {
+        Err(
+            "optional or variadic TypeScript tuple; expose a fixed tuple or array from a typed TypeScript wrapper"
+                .into(),
+        )
+    }
+}
+
 // The protocol flags are from the pinned TSRS TypeFlags, not JS compiler enums.
 // A query that only selects a property never walks the owner's other members.
 impl<'a> ForeignType<'a> {
@@ -407,6 +418,11 @@ impl<'a> ForeignType<'a> {
         let snapshot = self.snapshot;
         let params = json!({"type":self.id});
         if self.tuple || snapshot.query("isArrayType", params.clone())? == true {
+            // Only a single literal length guarantees that every projected
+            // element exists. Rest and optional tuples have open/union lengths.
+            if self.tuple {
+                require_fixed_tuple_length(self.property("length")?.flags == 2048)?;
+            }
             let args = snapshot.query("getTypeArguments", params)?;
             let mut types = args
                 .as_array()

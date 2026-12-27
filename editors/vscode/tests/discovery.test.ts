@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { discover } from "../src/discovery";
+import { bundledVersion } from "../src/install";
 
 const originalPath = process.env.PATH;
 const installedMise = (originalPath ?? "")
@@ -54,7 +55,7 @@ describe("compiler discovery", () => {
       const compiler = await discover({ ...options(), serverPath: releaseCompiler });
       expect(compiler).toEqual({
         path: releaseCompiler,
-        version: "0.26.0-privfloe.1",
+        version: bundledVersion,
         source: "Configured",
       });
     },

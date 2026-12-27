@@ -91,6 +91,75 @@ function assert(value: boolean): void { if (!value) throw Error("assertion faile
 }
 
 #[test]
+fn shorthand_callbacks_preserve_rhs_and_arithmetic() {
+    strict_run(
+        r#"
+type User = { id: number, active: boolean }
+export fn skippedAnd(rhs: () -> boolean): Array<boolean> {
+    [User { id: 1, active: false }] |> Array.map(.active && rhs())
+}
+export fn skippedOr(rhs: () -> boolean): Array<boolean> {
+    [User { id: 1, active: true }] |> Array.map(.active || rhs())
+}
+export fn evaluatedAnd(rhs: () -> boolean): Array<boolean> {
+    [User { id: 1, active: true }] |> Array.map(.active && rhs())
+}
+export fn evaluatedOr(rhs: () -> boolean): Array<boolean> {
+    [User { id: 1, active: false }] |> Array.map(.active || rhs())
+}
+export fn arithmetic(): Array<number> {
+    [User { id: 3, active: true }] |> Array.map(.id + 2)
+}
+export fn captures(_x: User): Array<boolean> {
+    [User { id: 1, active: false }] |> Array.map(.active || (_x.id == 1))
+}
+export fn capturesEquality(_x: User): Array<boolean> {
+    [User { id: 1, active: false }] |> Array.map(.id == _x.id)
+}
+fn _nested(_f: () -> Promise<boolean>): boolean { true }
+export fn nestedAwait(pending: Promise<boolean>): Array<boolean> {
+    [User { id: 1, active: true }]
+        |> Array.map(.active && _nested(() => Promise.resolve(pending |> await)))
+}
+"#,
+        r#"
+const rhs = () => { throw Error("RHS evaluated"); };
+equal(skippedAnd(rhs), [false]);
+equal(skippedOr(rhs), [true]);
+equal(arithmetic(), [5]);
+equal(captures({ id: 2, active: true }), [false]);
+equal(capturesEquality({ id: 2, active: true }), [false]);
+equal(nestedAwait(Promise.resolve(true)), [true]);
+for (const evaluate of [evaluatedAnd, evaluatedOr]) {
+    let caught = false;
+    try { evaluate(rhs); } catch { caught = true; }
+    assert(caught);
+}
+"#,
+    );
+}
+
+#[test]
+fn bracket_index_preserves_safe_payloads_absence_and_tuple_options() {
+    strict_run(
+        r#"
+typealias Count = number
+export fn get(xs: Array<Count>, index: number): Option<number> { xs[index] }
+export fn tuple(xs: (Option<number>, number)): Option<number> { xs[0] }
+"#,
+        r#"
+equal(get([0, 7], 0), 0);
+equal(get([0, 7], 1), 7);
+assert(get([], 0) == null);
+assert(get([7], -1) == null);
+assert(get([7], 5) == null);
+equal(tuple([0, 1]), 0);
+assert(tuple([undefined, 1]) == null);
+"#,
+    );
+}
+
+#[test]
 fn cart_reducers_infer_accumulators_from_the_seed_in_every_call_form() {
     strict_run(
         r#"

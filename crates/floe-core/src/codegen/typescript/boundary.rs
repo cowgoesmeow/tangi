@@ -1,7 +1,21 @@
+use crate::interop::TsType;
 use crate::parser::ast::{ExprKind, TypedExpr, TypedTypeExpr};
 use crate::pretty::{self, Document};
 
 use super::generator::TypeScriptGenerator;
+
+fn abi_return(return_type: &TsType) -> String {
+    use super::abi::convert;
+    if let TsType::Generic { name, args } = return_type
+        && name == "Promise"
+        && args.len() == 1
+    {
+        let value = convert(&args[0], "$value", false);
+        return format!("return fn(...wire).then($value => {value});");
+    }
+    let result = convert(return_type, "result", false);
+    format!("const result = fn(...wire); return {result};")
+}
 
 impl TypeScriptGenerator<'_> {
     pub(super) fn emit_inference_input(&mut self, expr: &TypedExpr) -> Document {
@@ -40,7 +54,6 @@ impl TypeScriptGenerator<'_> {
         arity: Option<usize>,
     ) -> Option<Document> {
         use super::abi::{convert, parameter_ty, ty};
-        use crate::interop::TsType;
         let signature = match &callee.kind {
             ExprKind::Member { object, field } => {
                 let TsType::Object(fields) = self.ctx.resolution.foreign_types.get(&object.id)?
@@ -62,7 +75,9 @@ impl TypeScriptGenerator<'_> {
         // Do not materialize trailing, unsupplied formals. Their types may
         // include names private to the dependency, and omission needs no work.
         let params = &params[..arity.unwrap_or(params.len()).min(params.len())];
-        let changed = params.iter().any(|p| p.optional || needs_conversion(&p.ty))
+        let changed = params
+            .iter()
+            .any(|p| (p.optional && !matches!(p.ty, TsType::Rest(_))) || needs_conversion(&p.ty))
             || needs_conversion(return_type)
             || matches!(return_type.as_ref(), TsType::Generic { name, args } if name == "Promise" && args.first().is_some_and(needs_conversion));
         if !changed {
@@ -86,12 +101,22 @@ impl TypeScriptGenerator<'_> {
                     .join(", ")
             )
         };
+        // Tuple slicing widens the suffix to include every prefix element.
+        // Destructuring preserves the declared rest element type instead.
+        let rest_binding = params
+            .iter()
+            .position(|p| matches!(p.ty, TsType::Rest(_)))
+            .filter(|&i| i > 0)
+            .map_or_else(String::new, |i| {
+                format!("const [{}...$rest] = args; ", ", ".repeat(i))
+            });
         let wire = params
             .iter()
             .enumerate()
             .map(|(i, p)| {
                 if matches!(p.ty, TsType::Rest(_)) {
-                    return format!("...{}", convert(&p.ty, &format!("args.slice({i})"), true));
+                    let value = if i == 0 { "args" } else { "$rest" };
+                    return format!("...{}", convert(&p.ty, value, true));
                 }
                 let value = format!("args[{i}]");
                 if p.optional {
@@ -109,21 +134,7 @@ impl TypeScriptGenerator<'_> {
             .iter()
             .rposition(|p| !p.optional && !matches!(p.ty, TsType::Rest(_)))
             .map_or(0, |i| i + 1);
-        let result = if let TsType::Generic { name, args } = return_type.as_ref()
-            && name == "Promise"
-            && args.len() == 1
-        {
-            let value = convert(&args[0], "$value", false);
-            format!("fn(...wire).then($value => {value})")
-        } else {
-            convert(return_type, "result", false)
-        };
-        let body = if matches!(return_type.as_ref(), TsType::Generic { name, .. } if name == "Promise")
-        {
-            format!("return {result};")
-        } else {
-            format!("const result = fn(...wire); return {result};")
-        };
+        let body = abi_return(return_type);
         let trim = if params.iter().any(|p| matches!(p.ty, TsType::Rest(_))) {
             String::new()
         } else {
@@ -133,7 +144,7 @@ impl TypeScriptGenerator<'_> {
         };
         let wire_type = tuple(false);
         let prefix = format!(
-            "((fn: (...args: {wire_type}) => {}) => (...args: {}) => {{ const wire: {wire_type} = [{wire}]; {trim} {body} }})(",
+            "((fn: (...args: {wire_type}) => {}) => (...args: {}) => {{ {rest_binding}const wire: {wire_type} = [{wire}]; {trim} {body} }})(",
             ty(return_type, false),
             tuple(true),
         );

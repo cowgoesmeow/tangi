@@ -1,0 +1,17 @@
+[package]
+name = "floe_napi_probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "3", features = ["tokio_rt"] }
+napi-derive = "3"
+
+[build-dependencies]
+napi-build = "2"

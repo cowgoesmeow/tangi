@@ -247,25 +247,14 @@ impl FloeLsp {
             .as_ref()
             .map(|project| project.linked_exports.clone())
             .unwrap_or_default();
-        let directory = uri
-            .to_file_path()
-            .ok()
-            .and_then(|path| path.parent().map(std::path::Path::to_path_buf));
         let mut relative_imports = Vec::new();
         for (other_uri, other_doc) in docs.iter() {
             if other_uri == &uri || other_uri.path().ends_with("/floe.config.fl") {
                 continue;
             }
-            let Ok(path) = other_uri.to_file_path() else {
+            let Some(specifier) = workspace::relative_import_specifier(&uri, other_uri) else {
                 continue;
             };
-            let Some(directory) = &directory else {
-                continue;
-            };
-            let Ok(relative) = path.strip_prefix(directory) else {
-                continue;
-            };
-            let specifier = format!("./{}", relative.with_extension("").to_string_lossy());
             let Some(program) = &other_doc.typed_program else {
                 continue;
             };

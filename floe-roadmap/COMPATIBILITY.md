@@ -1,6 +1,6 @@
 # What a 1.0 freeze would cover
 
-RC1 compares against `0.27.0-privfloe.2`. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
+RC2 compares against `1.0.0-privfloe.1`. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
 
 | Surface | Keep compatible | Outside the promise |
 |---|---|---|
@@ -51,6 +51,17 @@ For the 0.22 syntax change, preview with `floe check src --fix --dry-run`, then 
 Keep the previous binary pin, package lock, API snapshot and deployable output together. Before changing the pin, run `floe api snapshot --output public-api.json` for each public package. Check the same sources with the candidate, rebuild into a fresh output directory and run `floe api check public-api.json`. Typecheck actual callers and exercise runtime behavior separately: declarations cannot tell whether a key was omitted or whether a function ran twice. If a contract fails, restore the previous application and toolchain together. Do not mix generated trees or reuse caches from another compiler version.
 
 ## Release evidence
+
+### RC2 rehearsal
+
+Candidate `1.0.0-privfloe.2` ([#474](https://github.com/cowgoesmeow/privfloe/pull/474)), compiler `37c10187c303`, packaging `48753477c3d0`. Control: published RC1. See [measurements and remaining stretch targets](BASELINE.md#rc2-qualification).
+
+- Production Clippy and `bun run verify` passed, including 524 selected Rust cases, emitted TypeScript, Neovim parser and browser checks. The complementary run passed 2,563 compiler/editor/doc/WASM cases and seven installed-package checks. All 597 LSP integration tests passed. Repository-wide formatting and test-target lint still have pre-existing failures; production lint is the narrower check.
+- TypeScript 5.9, 6 and 7 consumer checks, migration fixtures, plugin integrations, the three example builds and new/existing React and TanStack projects passed. The site built 18 pages; 20 guide and four homepage cases passed. Review caught nullable rest, optional omission, tuple demand, JSX diagnostic location and missing sibling completion cases before promotion.
+- Staged install → upgrade → rollback passed on Linux x64, Linux ARM64 via QEMU and Windows x64 via Wine. Declaration consumers, package APIs, helpers, failed-build recovery and source-free Node/Bun deployments passed. Restoring the pin and lockfile reproduced the original deployment. The disposable Wavelength copy passed 291 unit tests at each step plus its typed consumer.
+- The packaged `cowgoesmoo.floe` extension passed clean-profile and same-profile `1.0.1` → `1.0.101` smoke checks: diagnostics, completion, formatting and restart. All three archive and executable pairs matched the installer pins. The extension ships the language client's shutdown helper rather than referring to the build machine.
+
+Still open: [fixed tuples of objects with optional fields](https://github.com/cowgoesmeow/privfloe/issues/496) and [required undefined alongside optional fields](https://github.com/cowgoesmeow/privfloe/issues/497) also reproduce on RC1. Keep [native platform evidence](https://github.com/cowgoesmeow/privfloe/issues/439) and [authorized production rollback](https://github.com/cowgoesmeow/privfloe/issues/440) separate. These checks cover staged assets, not published RC2 downloads or live production.
 
 ### RC1 rehearsal
 
@@ -213,7 +224,7 @@ On an authorized Windows x64 machine with Node and mise on `PATH`, copy only `sc
 ```powershell
 node --version
 mise --version
-node .\verify-native.mjs 0.26.0-privfloe.1 0.27.0-privfloe.2
+node .\verify-native.mjs 1.0.0-privfloe.1 1.0.0-privfloe.2
 if ($LASTEXITCODE -ne 0) { throw 'Floe qualification failed' }
 ```
 
