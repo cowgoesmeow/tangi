@@ -26,6 +26,8 @@ pub(super) struct Probe {
     pub source: String,
     pub regions: Vec<(std::ops::Range<usize>, Span)>,
     pub diagnostics: Vec<Diagnostic>,
+    /// Generated export name to its exact originating import specifier.
+    pub export_origins: HashMap<String, Span>,
 }
 
 #[cfg(test)]
@@ -169,6 +171,8 @@ pub(super) fn plan_probe(
     // Collect external import specifiers (npm + relative TS) and their imported names
     let mut external_imports: Vec<(&ImportDecl, &Item)> = Vec::new();
     let mut imported_names: HashMap<String, String> = HashMap::new(); // name -> specifier
+    let mut import_origins = HashMap::new();
+    let mut export_origins = HashMap::new();
 
     for item in &program.items {
         if let ItemKind::Import(decl) = &item.kind
@@ -177,10 +181,12 @@ pub(super) fn plan_probe(
             external_imports.push((decl, item));
             if let Some(name) = &decl.default_import {
                 imported_names.insert(name.clone(), decl.source.clone());
+                import_origins.insert(name.clone(), item.span);
             }
             for spec in &decl.specifiers {
                 let effective_name = spec.alias.as_deref().unwrap_or(&spec.name);
                 imported_names.insert(effective_name.to_string(), decl.source.clone());
+                import_origins.insert(effective_name.to_string(), spec.span);
             }
         }
     }
@@ -360,6 +366,7 @@ pub(super) fn plan_probe(
                 type_name,
                 ts_args.join(", "),
             ));
+            export_origins.insert(format!("_r{probe_index}"), import_origins[type_name]);
             probe_index += 1;
             continue;
         }
@@ -479,6 +486,7 @@ pub(super) fn plan_probe(
     sorted_import_names.sort();
     for name in sorted_import_names {
         lines.push(format!("export {{ {name} as _r{probe_index} }};"));
+        export_origins.insert(format!("_r{probe_index}"), import_origins[&name]);
         probe_index += 1;
     }
 
@@ -641,6 +649,9 @@ pub(super) fn plan_probe(
             ));
             for i in 0..names.len() {
                 lines.push(format!("export const _r{}_{i} = {tmp}[{i}];", call.index));
+                if let Some(span) = import_origins.get(call.callee.split('.').next().unwrap()) {
+                    export_origins.insert(format!("_r{}_{i}", call.index), *span);
+                }
             }
         } else if let ConstBinding::Object(fields) = &call.binding {
             // For object destructuring: const { data } = useSuspenseQuery(...)
@@ -658,12 +669,21 @@ pub(super) fn plan_probe(
                     "export const __probe_{}_r{}_{i} = {tmp}.{};",
                     f.field, call.index, f.field,
                 ));
+                if let Some(span) = import_origins.get(call.callee.split('.').next().unwrap()) {
+                    export_origins.insert(
+                        format!("__probe_{}_r{}_{i}", f.field, call.index),
+                        *span,
+                    );
+                }
             }
         } else {
             lines.push(format!(
                 "export const _r{} = {}{type_args_str}({args_str});",
                 call.index, call.callee,
             ));
+            if let Some(span) = import_origins.get(call.callee.split('.').next().unwrap()) {
+                export_origins.insert(format!("_r{}", call.index), *span);
+            }
         }
     }
 
@@ -1064,7 +1084,10 @@ pub(super) fn plan_probe(
 
     let has_jsx_probes = !collector.probes.is_empty() || !collector.children_probes.is_empty();
 
-    let mut probe = Probe::default();
+    let mut probe = Probe {
+        export_origins,
+        ..Probe::default()
+    };
     emit_per_handler_chain_probes(program, &imported_names, &mut lines, &mut probe);
 
     if probe_index == 0

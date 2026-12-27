@@ -39,9 +39,20 @@ fn symbol_imports_report_open_tuple_guidance_only_for_affected_exports() {
          export declare const safe: number;",
     )
     .unwrap();
+    fs::write(
+        dir.path().join("other.ts"),
+        "export declare function pair(): [string, number];\n\
+         export declare function record(): { label: string };",
+    )
+    .unwrap();
     for name in ["rest", "optional", "nested"] {
         let source = format!(
-            "import trusted {{ safe, {name} as value }} from \"./sdk\"\nexport const good = safe\nexport const bad = value\n"
+            "import trusted {{ safe }} from \"./sdk\"\n\
+             import trusted {{ {name} as value }} from \"./sdk\"\n\
+             import trusted {{ pair, record }} from \"./other\"\n\
+             const (left, right) = pair()\n\
+             const {{ label }} = record()\n\
+             export const good = safe\nexport const bad = value\n"
         );
         let result = resolve(dir.path(), &source);
         assert_eq!(

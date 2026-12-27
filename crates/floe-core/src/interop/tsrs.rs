@@ -319,36 +319,14 @@ impl TsrsResolver {
             },
             |name, message| unsupported.push((name.to_owned(), message.to_owned())),
         )?;
+        let mut reported = std::collections::HashSet::new();
         for (name, message) in unsupported {
-            let affected = build_specifier_map(
-                program,
-                &[DtsExport {
-                    name,
-                    ts_type: TsType::Unknown,
-                }],
-                ts_imports,
-                resolved_imports,
-            );
-            for (module, exports) in affected {
-                for item in &program.items {
-                    let ItemKind::Import(decl) = &item.kind else {
-                        continue;
-                    };
-                    if decl.source != module {
-                        continue;
-                    }
-                    for export in &exports {
-                        let span = decl
-                            .specifiers
-                            .iter()
-                            .find(|spec| spec.name == export.name)
-                            .map_or(item.span, |spec| spec.span);
-                        result.diagnostics.push(
-                            crate::diagnostic::Diagnostic::error(message.clone(), span)
-                                .with_code("E059"),
-                        );
-                    }
-                }
+            if let Some(&span) = probe.export_origins.get(&name)
+                && reported.insert(span)
+            {
+                result.diagnostics.push(
+                    crate::diagnostic::Diagnostic::error(message, span).with_code("E059"),
+                );
             }
         }
         result.dependencies = project.take_dependencies();
