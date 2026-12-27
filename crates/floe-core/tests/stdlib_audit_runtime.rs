@@ -1367,6 +1367,27 @@ equal(gatherPrices(prices), {ok: false, error: ['invalid', '']});
 }
 
 #[test]
+fn primitive_comparisons_keep_strict_semantics_in_collection_callbacks() {
+    strict_run(
+        r#"
+export fn filtered(xs: Array<number>): Array<number> {
+    Array.filterMap(xs, (n: number) => if n % 2 == 0 { Some(n * 3) } else { None })
+}
+export fn same(x: number, y: number): boolean { x == y }
+export fn different(x: string, y: string): boolean { x != y }
+export fn distinct(): boolean { (true != false) == ("a" != "b") }
+"#,
+        r#"
+equal(filtered([0, 1, 2, 3]), [0, 6]);
+equal(same(NaN, NaN), false);
+equal(same(-0, 0), true);
+equal(different("a", "a"), false);
+equal(distinct(), true);
+"#,
+    );
+}
+
+#[test]
 fn fallible_collection_ergonomics_partial_and_sparse_traversal() {
     strict_run(
         r#"
