@@ -95,25 +95,6 @@ pub(super) fn render_variants(
             )
             .ok()?;
         }
-        ExprKind::Pipe { left, right } => {
-            let ExprKind::Call {
-                callee,
-                type_args,
-                args,
-            } = &right.kind
-            else {
-                return None;
-            };
-            render_variants(out, callee, scope, nested, regions, unit_variants)?;
-            render_type_args(out, type_args);
-            out.push('(');
-            for arg in Arguments::new(args, Some(left))?.iter() {
-                render_variants(out, arg, scope, nested, regions, unit_variants)?;
-                out.push(',');
-            }
-            out.push(')');
-            nested.insert(right.id, out.len());
-        }
         ExprKind::Call { args, .. }
         | ExprKind::Construct {
             args,

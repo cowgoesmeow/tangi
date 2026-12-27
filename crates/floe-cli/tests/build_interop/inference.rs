@@ -1631,3 +1631,43 @@ check().catch(error => { throw error; });
     );
     assert_eq!(output.trim(), "ok");
 }
+
+#[test]
+fn foreign_pipe_probes_reuse_results_and_keep_boundary_context() {
+    let chain = " |> add(_, _)".repeat(25);
+    let source = format!(
+        r#"
+import trusted {{ add, read, inc, fetchRow, consume }} from "./sdk"
+export fn twice(x: number): number {{ x{chain} }}
+export fn next(x: Option<number>): number {{ x |> read(_) |> inc(_) }}
+export fn name(x: number): string {{
+    const row = x |> fetchRow(_)
+    row.name
+}}
+async fn load(): number {{ 1 }}
+export fn consumeLater(): number {{ load() |> consume(_) }}
+"#
+    );
+    let dir = fixture(&[
+        (
+            "sdk.ts",
+            r#"
+export function add(x:number,y:number) { return x+y }
+export function read(x:number|undefined) { return x ?? 0 }
+export function inc(x:number) { return x+1 }
+export function fetchRow(x:number):{name:string,metadata:unknown} { return {name:String(x),metadata:x} }
+export function consume(p:Promise<number>) { return 7 }
+"#,
+        ),
+        ("main.fl", &source),
+    ]);
+    compile(dir.path(), "main.fl");
+    let result = run_checked(
+        dir.path(),
+        r#"
+import { twice, next, name, consumeLater } from "./main";
+console.log([twice(1), next(undefined), next(3), name(42), consumeLater()].join(","));
+"#,
+    );
+    assert_eq!(result.trim(), "33554432,1,4,42,7");
+}

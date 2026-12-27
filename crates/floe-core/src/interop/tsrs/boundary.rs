@@ -43,6 +43,7 @@ struct Plan<'a> {
     jsx: Vec<(Range<usize>, Span)>,
     calls: Vec<Call<'a>>,
     nested: HashMap<ExprId, usize>,
+    pipe_results: HashSet<ExprId>,
     bound_arguments: Vec<(usize, usize, usize)>,
     none_arguments: Vec<(usize, usize)>,
     reads: FieldReads<'a>,
@@ -311,6 +312,12 @@ impl<'a> Plan<'a> {
     ) -> Option<()> {
         self.source.push('(');
         for (index, arg) in args.iter().enumerate() {
+            if self.pipe_results.contains(&arg.id) {
+                let start = self.source.len();
+                write!(self.source, "$result{},", arg.id.0).ok()?;
+                self.regions.push((start..self.source.len(), arg.span));
+                continue;
+            }
             // Mapping an unconstrained T through $Present leaves a conditional type,
             // not the scoped type parameter selected by the original call.
             // Deep mapped types erase private members and widen literals in schema factories.
@@ -396,7 +403,12 @@ impl<'a> Plan<'a> {
                 )
                 .ok()?;
             }
-            writeln!(self.source, "):{};", type_expr_to_ts(ret)).ok()?;
+            let result = type_expr_to_ts(ret);
+            if f.async_fn && !result.starts_with("Promise<") {
+                writeln!(self.source, "):Promise<{result}>;").ok()?;
+            } else {
+                writeln!(self.source, "):{result};").ok()?;
+            }
         }
         Some(())
     }
@@ -650,7 +662,7 @@ impl<'a> Plan<'a> {
         let mut valid = true;
         for (index, item) in program.items.iter().enumerate() {
             let names = Self::binding_names(&item.kind);
-            let mut pipe_stages = HashSet::new();
+            let mut pipe_stages = HashMap::new();
             let module_scope = matches!(item.kind, ItemKind::Const(_));
             let inherited = bindings.len();
             let inherited_reads = self.reads.bindings.len();
@@ -677,15 +689,23 @@ impl<'a> Plan<'a> {
                     references.insert(expr.id);
                 }
                 self.reads.observe(expr, &names, module_scope);
-                // Visit the complete pipe before its children, so contextual
-                // callback types flow through every preceding stage.
-                let (stage, input) = match &expr.kind {
-                    ExprKind::Pipe { left, right } => {
-                        pipe_stages.insert(right.id);
-                        (right.as_ref(), Some(left.as_ref()))
+                // walk_item visits the left operand before the stage. Emit
+                // each stage once, even when the next stage repeats `_`.
+                if let ExprKind::Pipe { right, .. } = &expr.kind {
+                    if matches!(right.kind, ExprKind::Call { .. }) {
+                        pipe_stages.insert(right.id, expr);
                     }
-                    ExprKind::Call { .. } if pipe_stages.contains(&expr.id) => return,
-                    _ => (expr, None),
+                    return;
+                }
+                let stage = expr;
+                let (expr, input) = match pipe_stages.remove(&stage.id) {
+                    Some(pipe) => {
+                        let ExprKind::Pipe { left, .. } = &pipe.kind else {
+                            unreachable!()
+                        };
+                        (pipe, Some(left.as_ref()))
+                    }
+                    None => (stage, None),
                 };
                 let Some((binding, member, args)) = Self::call_parts(stage, imports) else {
                     return;
@@ -732,8 +752,11 @@ impl<'a> Plan<'a> {
                         caught.push(name);
                     }
                 }
+                if input.is_some() && name.is_none() && !guarded {
+                    self.pipe_results.insert(expr.id);
+                }
                 self.calls.push(Call {
-                    id: stage.id,
+                    id: expr.id,
                     import: if direct { import } else { None },
                     args,
                     callee: binding.id,
