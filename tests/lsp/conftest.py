@@ -76,8 +76,10 @@ class LspClient:
             except Exception:
                 break
 
-    def send(self, method: str, params: dict, *, notification: bool = False) -> int | None:
-        msg: dict = {"jsonrpc": "2.0", "method": method, "params": params}
+    def send(self, method: str, params: dict | None = None, *, notification: bool = False) -> int | None:
+        msg: dict = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            msg["params"] = params
         msg_id = None
         if not notification:
             msg_id = self.next_id
@@ -270,13 +272,18 @@ class LspClient:
         return self.wait_response(msg_id)
 
     def shutdown(self):
-        msg_id = self.send("shutdown", {})
-        self.wait_response(msg_id, timeout=2)
-        self.send("exit", {}, notification=True)
+        msg_id = self.send("shutdown")
+        response = self.wait_response(msg_id, timeout=2)
+        self.send("exit", notification=True)
         try:
-            self.proc.wait(timeout=3)
+            # Keep stdin open: editor restarts wait for the old PID to exit.
+            status = self.proc.wait(timeout=3)
         except subprocess.TimeoutExpired:
             self.proc.kill()
+            self.proc.wait()
+            pytest.fail("floe lsp waited for stdin EOF after exit")
+        assert response is not None and "result" in response, response
+        assert status == 0
 
 
 # ── Response extractors ───────────────────────────────────

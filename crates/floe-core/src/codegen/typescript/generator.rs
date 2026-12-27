@@ -461,8 +461,8 @@ pub(crate) struct TypeScriptGenerator<'a> {
     pub(super) import_aliases: HashMap<String, String>,
     pub(super) current_type_param_bounds: HashMap<String, Vec<String>>,
     pub(super) needs_deep_equal: bool,
-    /// Keep callback feedback local to each emitted collection call site.
-    pub(super) filter_map_helpers: usize,
+    /// One module-local helper, named against bindings in every nested scope.
+    pub(super) filter_map_helper: Option<String>,
     pub(super) has_jsx: bool,
     /// Set when a type annotation emitted the name `JSX.Element`. It
     /// decides whether the file gets `type_layout::JSX_TYPE_IMPORT`.
@@ -492,7 +492,7 @@ impl<'a> TypeScriptGenerator<'a> {
             import_aliases: HashMap::new(),
             current_type_param_bounds: HashMap::new(),
             needs_deep_equal: false,
-            filter_map_helpers: 0,
+            filter_map_helper: None,
             has_jsx: false,
             wrote_jsx_element: false,
             emitted_factories: HashSet::new(),
@@ -536,7 +536,7 @@ impl<'a> TypeScriptGenerator<'a> {
             .map(|item| self.emit_item(item))
             .collect();
         let mut prefix = Vec::new();
-        if (self.filter_map_helpers != 0 || !self.projection_bindings.is_empty())
+        if (self.filter_map_helper.is_some() || !self.projection_bindings.is_empty())
             && !program.items.iter().any(|item| match &item.kind {
                 ItemKind::Import(_) | ItemKind::ReExport(_) | ItemKind::DefaultExport(_) => true,
                 ItemKind::Const(decl) => decl.exported,
@@ -559,10 +559,8 @@ impl<'a> TypeScriptGenerator<'a> {
         if self.needs_deep_equal {
             prefix.push(deep_equal_doc());
         }
-        for index in 0..self.filter_map_helpers {
-            prefix.push(pretty::str(
-                FILTER_MAP_HELPER.replace("$floeFilterMap", &format!("$floeFilterMap{index}")),
-            ));
+        if let Some(name) = &self.filter_map_helper {
+            prefix.push(pretty::str(FILTER_MAP_HELPER.replace("$floeFilterMap", name)));
         }
         if has_interfaces {
             prefix.push(interface_doc);

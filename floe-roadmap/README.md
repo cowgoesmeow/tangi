@@ -1,19 +1,22 @@
 # Floe roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [Previous roadmap](https://github.com/cowgoesmeow/privfloe/tree/v0.26.0-privfloe.1/floe-roadmap)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [Previous roadmap](https://github.com/cowgoesmeow/privfloe/tree/v0.27.0-privfloe.2/floe-roadmap)
 
 Prioritize readable application code, predictable inference, TypeScript adoption and fast feedback. There is no 1.0 deadline. Keep framework work with the framework and native packaging with napi-rs. Use problems found in real projects to choose changes.
 
-## 0.27 — TypeScript boundaries and generated code
+## 1.0 RC1 — Stabilization and compatibility
 
-The native add-on experiment exposed a difference between installed modules and relative CommonJS loaders. The Wavelength state lookup exposed a map conversion, extra generated expressions and a strict null-only contract. Remove that friction without changing existing optional values or adding a native backend.
+Bring all ten workstreams into one candidate based on `dev`, including the publisher fix from [#430](https://github.com/cowgoesmeow/privfloe/pull/430). Compare against `0.27.0-privfloe.2`. No interim 0.28 or 0.29 release. The [napi-rs experiment](https://github.com/cowgoesmeow/privfloe/issues/408) remains separate.
+
+Arrange native hosts and consumer approval early. Establish compiler correctness and real TypeScript boundaries before changing inference or generated code. Exercise the resulting behavior in both editors and the mixed playground, then measure the combined candidate before freezing contracts.
 
 ### Release decision
 
-- Exercise relative and installed dependencies, declaration checks, generated JavaScript and strict TypeScript callers. Verify actual values, failures and evaluation order on Node and Bun.
-- Qualify editor feedback and test both accepted and rejected source. Compare against 0.26 on the same host; report regressions even when all nine budgets pass.
-- Run a real application and add-on rehearsal. Check the site, examples, VSIX, checksummed Linux x64 and ARM64 and Windows x64 downloads, and offline 0.26 → 0.27 → 0.26 rollback. Separate native evidence from QEMU and Wine.
-- Require independent review of each task and the combined tree. Report remaining risks and wait for owner approval before publication. Verify fresh downloads, mise, the editor and website after publication.
+- Resolve the three known test failures and every reproducible wrong-code finding. Explain changes to accepted source, emitted behavior and public types. Rehearse the [1.x contract](COMPATIBILITY.md) with old and new consumers in both directions.
+- Pass all mandatory gates on the reviewed tree, including nine performance budgets. Report regressions and missed stretch targets separately.
+- Require native Linux x64, Linux ARM64 and Windows x64 evidence for published controls and staged candidate archives. Record install, upgrade and rollback separately from Kiri guest runs. Verify candidate downloads again after publication.
+- Require an explicitly authorized production consumer upgrade and rollback. A local Wavelength rehearsal is useful but insufficient. Keep the candidate in draft if host access, deployment approval or evidence is missing.
+- Independently review each task and the combined tree. Report the exact revision, measurements, remaining risks and upgrade notes. Wait for explicit release approval before publishing artifacts, the extension or the website.
 
 ## Performance targets
 

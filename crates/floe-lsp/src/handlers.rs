@@ -162,6 +162,7 @@ impl LanguageServer for FloeLsp {
     }
 
     async fn shutdown(&self) -> Result<()> {
+        self.shutdown.get_or_init(|| ());
         Ok(())
     }
 

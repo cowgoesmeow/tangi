@@ -1324,7 +1324,7 @@ impl Checker {
                 if !is_hole(arg) && !matches!(e.kind, ExprKind::Arrow { .. }) {
                     let actual_ty = self.check_stdlib_value(e, inst_params.get(i));
                     if let Some(param_ty) = inst_params.get(i) {
-                        let _ = unify::unify(param_ty, &actual_ty);
+                        Self::unify_stdlib_argument(param_ty, &actual_ty);
                     }
                     non_arrow_args.push((i, actual_ty, e.span));
                 }
@@ -1357,7 +1357,7 @@ impl Checker {
                     {
                         self.ctx.lambda_param_hints = params.iter().map(|p| p.resolved()).collect();
                     }
-                    let actual_ty = self.check_expr_with_expected(e, inst_params.get(i).cloned());
+                    let actual_ty = self.check_stdlib_value(e, inst_params.get(i));
                     if partial {
                         self.expr_types.resolution_mut().callback_hints.insert(e.id);
                         if let Type::Function { params, .. } = &actual_ty
@@ -1371,7 +1371,7 @@ impl Checker {
                         }
                     }
                     if let Some(param_ty) = inst_params.get(i) {
-                        let _ = unify::unify(param_ty, &actual_ty);
+                        Self::unify_stdlib_argument(param_ty, &actual_ty);
                         if !self.stdlib_compatible(&param_ty.deep_resolved(), &actual_ty) {
                             let (msg, label) =
                                 self.type_mismatch_detail(&param_ty.deep_resolved(), &actual_ty);
@@ -4119,6 +4119,20 @@ impl Checker {
         } else {
             actual
         };
+        // Give tuple-producing literals output context without imposing a
+        // tuple annotation on arbitrary existing values returned by callbacks.
+        if let ExprKind::Arrow { body, .. } = &expr.kind {
+            let mut result = body.as_ref();
+            while let ExprKind::Grouped(inner) = &result.kind {
+                result = inner;
+            }
+            if matches!(result.kind, ExprKind::Tuple(_)) {
+                self.expr_types
+                    .resolution_mut()
+                    .tuple_callback_returns
+                    .insert(expr.id);
+            }
+        }
         let Some(Type::Function { params, .. }) = expected else {
             return actual;
         };
@@ -4153,6 +4167,33 @@ impl Checker {
         };
         self.expr_types.insert(expr.id, Arc::new(callback.clone()));
         callback
+    }
+
+    fn unify_stdlib_argument(expected: &Type, actual: &Type) {
+        if let (
+            Type::Function {
+                params,
+                return_type,
+                ..
+            },
+            Type::Function {
+                params: taken,
+                return_type: ret,
+                ..
+            },
+        ) = (expected, actual)
+            && taken.len() <= params.len()
+        {
+            // Ignoring supplied callback arguments is valid. Full-function
+            // unification requires equal arity and would leave the result
+            // generic unconstrained even when the callback returns a known type.
+            for (param, input) in params.iter().zip(taken) {
+                let _ = unify::unify(param, input);
+            }
+            let _ = unify::unify(return_type, ret);
+        } else {
+            let _ = unify::unify(expected, actual);
+        }
     }
 
     fn stdlib_compatible(&self, expected: &Type, actual: &Type) -> bool {
@@ -4242,57 +4283,38 @@ impl Checker {
             self.check_pipe_input(first_param, left_ty, display_name, 1, right.span);
         }
 
-        // Lambda param hints: pull from resolved first param when the piped value
-        // is an array/option so `|> map(x -> ...)` knows x's type.
-        if let Type::Array(elem) = left_ty {
-            self.ctx.lambda_param_hints = vec![(**elem).clone()];
-        } else if let Some(inner) = left_ty.option_inner() {
-            self.ctx.lambda_param_hints = vec![inner.clone()];
-        }
-
-        // Check each right-side arg. The piped-in counts as arg 0, so the
-        // first right-side arg unifies with inst_params[1], etc. Capture the
-        // lambda return (first right-side arg's fn return) and unify it with
-        // the matching instantiated param's return type.
-        let mut lambda_return: Option<Type> = None;
+        // As with qualified calls, constrain generics from values before
+        // checking callbacks. In `items |> reduce((acc, item) => ..., seed)`,
+        // the seed determines acc's shape even though it follows the callback.
+        // This is checker order only; codegen preserves evaluation order.
         let mut checked_args = Vec::with_capacity(call_args.len());
-        for (i, arg) in call_args.iter().enumerate() {
-            let (Arg::Positional(e) | Arg::Named { value: e, .. }) = arg;
-            // Hints for lambda args: if the matching inst param is a
-            // Function, pre-populate lambda_param_hints so the inner
-            // params know their types.
-            let inst_param = inst_params.get(i + prefix);
-            if is_hole(arg) {
-                if let Some(param) = inst_param {
-                    self.check_pipe_input(param, left_ty, display_name, i + 1, e.span);
+        for callbacks in [false, true] {
+            for (i, arg) in call_args.iter().enumerate() {
+                let (Arg::Positional(e) | Arg::Named { value: e, .. }) = arg;
+                let inst_param = inst_params.get(i + prefix);
+                if is_hole(arg) {
+                    if !callbacks
+                        && let Some(param) = inst_param
+                    {
+                        self.check_pipe_input(param, left_ty, display_name, i + 1, e.span);
+                    }
+                    continue;
                 }
-                continue;
+                if matches!(e.kind, ExprKind::Arrow { .. }) != callbacks {
+                    continue;
+                }
+                if let Some(p) = inst_param
+                    && let Type::Function { params, .. } = p.resolved()
+                {
+                    self.ctx.lambda_param_hints = params.iter().map(|p| p.resolved()).collect();
+                }
+                let actual_ty = self.check_stdlib_value(e, inst_param);
+                self.ctx.lambda_param_hints.clear();
+                if let Some(p) = inst_param {
+                    Self::unify_stdlib_argument(p, &actual_ty);
+                    checked_args.push((i + prefix, actual_ty, e.span));
+                }
             }
-            if matches!(e.kind, ExprKind::Arrow { .. })
-                && let Some(p) = inst_param
-                && let Type::Function { params, .. } = p.resolved()
-            {
-                self.ctx.lambda_param_hints = params.iter().map(|p| p.resolved()).collect();
-            }
-            let actual_ty = self.check_stdlib_value(e, inst_param);
-            self.ctx.lambda_param_hints.clear();
-
-            if i == 0
-                && let Type::Function { return_type, .. } = &actual_ty
-            {
-                lambda_return = Some(return_type.as_ref().clone());
-            }
-            if let Some(p) = inst_param {
-                let _ = unify::unify(p, &actual_ty);
-                checked_args.push((i + prefix, actual_ty, e.span));
-            }
-        }
-
-        if let (Some(actual_ret), Some(Type::Function { return_type, .. })) = (
-            lambda_return.as_ref(),
-            inst_params.get(1).map(|p| p.resolved()),
-        ) {
-            let _ = unify::unify(&return_type, actual_ret);
         }
 
         // Validate after inference so later arguments can constrain shared
@@ -5255,11 +5277,8 @@ impl Checker {
         expected: &Type,
         found: &Type,
     ) -> Option<(String, String)> {
-        // `Promise<T>` supplied where `T` expected — the call was not
-        // awaited. Without this branch the fn-return mismatch renders as
-        // `expected Promise<()>, found Promise<()>` (the fn-return check
-        // auto-unwraps `Promise<T>` on the declared side before comparing,
-        // so the printed sides match even though the types don't).
+        // `Promise<T>` supplied where the payload `T` is expected needs await.
+        // Promise-to-promise forwarding is valid and must not suggest awaiting.
         if let Type::Promise(inner) = found
             && !matches!(expected, Type::Promise(_))
             && self.types_compatible(expected, inner)

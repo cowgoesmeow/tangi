@@ -138,6 +138,7 @@ The 0.12 audit keeps established names and argument order rather than adding ali
 
 - Arrays and strings use `length`; maps and sets use `size`. Membership is `Array.contains` / `String.contains`, but `Map.has` / `Set.has`, matching their existing APIs.
 - `Array.reduce(xs, reducer, initial)` keeps the reducer before the initial value; the reducer receives `(accumulator, element)`. Use `xs |> Array.reduce(reducer, initial)`.
+  Floe infers the accumulator from the initial value, including tuples. For example, `xs |> Array.reduce((acc, x) => (acc[0] + x, acc[1] + 1), (0, 0))` computes the sum and count of an `Array<number>` without callback annotations. The reducer must return the same accumulator type.
 - Value callbacks follow the data argument. Indexed mapping is `xs |> Array.from((element, index) => ...)`. Map callbacks receive `(value, key)`; set callbacks receive the element.
 - `Array.contains` uses structural equality. `indexOf` retains JavaScript strict equality (objects by identity; NaN is not found). `unique` and `uniqueBy` retain JavaScript Set equality (objects/keys by identity; NaN deduplicates). Use a primitive key with `uniqueBy` when deduplicating records by a field.
 - `Array.at` retains zero-based bracket indexing: negative and fractional indices return None, not end-relative access. `take` and `drop` retain JavaScript slice count conversion, including negative counts relative to the end.

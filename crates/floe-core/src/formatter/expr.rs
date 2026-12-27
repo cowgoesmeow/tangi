@@ -1022,34 +1022,19 @@ impl Formatter<'_> {
     }
 
     pub(crate) fn fmt_index(&mut self, node: &SyntaxNode) -> Document {
-        let children: Vec<_> = node.children().collect();
+        // A primary receiver or index can be a bare token, while compound
+        // expressions are nodes. Walk both in source order rather than
+        // treating the first child node as the receiver.
         let mut parts = Vec::new();
-        if let Some(obj) = children.first() {
-            parts.push(self.fmt_node(obj));
-        }
-        parts.push(pretty::str("["));
-        if children.len() >= 2 {
-            parts.push(self.fmt_node(&children[1]));
-        } else {
-            // Token-only index
-            let mut inside = false;
-            for t in node.children_with_tokens() {
-                if let Some(tok) = t.as_token() {
-                    if tok.kind() == SyntaxKind::L_BRACKET {
-                        inside = true;
-                        continue;
-                    }
-                    if tok.kind() == SyntaxKind::R_BRACKET {
-                        break;
-                    }
-                    if inside && !tok.kind().is_trivia() {
-                        parts.push(pretty::str(tok.text()));
-                        break;
-                    }
+        for element in node.children_with_tokens() {
+            match element {
+                rowan::NodeOrToken::Node(child) => parts.push(self.fmt_node(&child)),
+                rowan::NodeOrToken::Token(token) if !token.kind().is_trivia() => {
+                    parts.push(pretty::str(token.text()));
                 }
+                rowan::NodeOrToken::Token(_) => {}
             }
         }
-        parts.push(pretty::str("]"));
         pretty::concat(parts)
     }
 

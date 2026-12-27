@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `1.0.0-privfloe.1` (RC1)
+
+This is a release candidate, not the stable 1.0 release. Keep the 0.27 compiler, manifest, lockfile and previous application artifact together for rollback.
+
+- Piped reducers infer the accumulator from the initial value, including tuples. Tuple bindings keep their shape in TypeScript. Short callbacks can omit unused arguments without losing return-type checks.
+- Bare `Map` values work with `Map.size` without promising concrete key or value types. Capturing callbacks in generated TypeScript retains the inferred parameter type.
+- Incomplete expressions and malformed mock calls recover without hanging or hiding independent interpolation errors. Neovim can restart the server without closing the project.
+- Formatting an index expression such as `acc[0]` preserves the receiver. Check older formatted changes for accidental array literals; the formatter cannot recover lost names.
+- Repeated `Array.filterMap` calls share generated code. Partial updates avoid intermediate objects and closures while retaining evaluation order.
+- The editor extension `cowgoesmoo.floe` version `1.0.1` targets this candidate. Pin the compiler explicitly and restart the language server when switching versions.
+
 ### Private fork release `0.27.0-privfloe.2`
 
 Qualified pipe completions now respect Floe modules in TypeScript projects. Rebuild 2 pins the final compiler archives in the VSIX; rebuild 1 did not ship public assets.

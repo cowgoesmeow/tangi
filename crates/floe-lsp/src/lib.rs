@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use tokio::sync::{Mutex, RwLock};
+use tower::ServiceExt;
 use tower_lsp::lsp_types::{
     CompletionItem, CompletionItemKind, Diagnostic, DiagnosticSeverity, InsertTextFormat, Location,
     MessageType, NumberOrString, Position, Range, SymbolKind, TextEdit, Url,
@@ -547,6 +548,7 @@ impl Project {
 /// The Floe Language Server.
 pub struct FloeLsp {
     client: Client,
+    shutdown: Arc<std::sync::OnceLock<()>>,
     documents: Arc<RwLock<HashMap<Url, Document>>>,
     // Metadata only: never held while analysing a project.
     projects: Mutex<Projects>,
@@ -643,6 +645,7 @@ impl FloeLsp {
     fn new(client: Client) -> Self {
         Self {
             client,
+            shutdown: Arc::default(),
             code_action_support: std::sync::OnceLock::new(),
             refactor_roots: std::sync::OnceLock::new(),
             documents: Arc::new(RwLock::new(HashMap::new())),
@@ -1702,11 +1705,26 @@ impl FloeLsp {
     }
 }
 
-/// Start the LSP server on stdin/stdout.
-pub async fn run_lsp() {
+/// Serve stdin/stdout, reporting an exit notification without a prior shutdown.
+pub async fn run_lsp() -> std::io::Result<()> {
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
 
     let (service, socket) = LspService::new(FloeLsp::new);
-    Server::new(stdin, stdout, socket).serve(service).await;
+    let shutdown = Arc::clone(&service.inner().shutdown);
+    // tower-lsp stops accepting requests on exit, but its transport still
+    // waits for stdin EOF. Neovim keeps that pipe open until we exit.
+    let exit = Arc::new(tokio::sync::Notify::new());
+    let signal = Arc::clone(&exit);
+    let service = service.map_request(move |request: tower_lsp::jsonrpc::Request| {
+        if request.method() == "exit" && request.id().is_none() {
+            signal.notify_one();
+        }
+        request
+    });
+    tokio::select! {
+        () = Server::new(stdin, stdout, socket).serve(service) => Ok(()),
+        () = exit.notified() => shutdown.get().copied()
+            .ok_or_else(|| std::io::Error::other("LSP exit before shutdown")),
+    }
 }

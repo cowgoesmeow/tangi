@@ -384,6 +384,55 @@ export fn piped(): number { record(3) |> join(record(4), _) }
 }
 
 #[test]
+fn evaluation_audit_keeps_inference_separate_from_runtime_order() {
+    let dir = fixture(&[
+        ("counter.ts", RECORDER),
+        ("main.fl", r#"import trusted { record } from "./counter"
+type Event = Received(number) | Empty
+fn compose<A, B>(consume: (B) -> number, produce: (A) -> B, input: A): number {
+    consume(produce(input))
+}
+fn join(a: number, b: number): number { a * 10 + b }
+export fn run(): Array<number> {
+    const positive = Array.count(_, (n) => n > 0)
+    const captured = join(b: record(1), a: _)
+    const inferred = compose(
+        (text) => {
+            record(3)
+            String.length(text)
+        },
+        (n) => {
+            record(2)
+            Number.toString(n)
+        },
+        record(4),
+    )
+    const matched = match Received(record(5)) {
+        Received(n) when record(6) == 0 -> record(99),
+        Received(n) when n == 5 -> record(n + 2),
+        _ -> record(98),
+    }
+    const narrowed = match Some(record(8)) {
+        Some(n) -> n + 1,
+        None -> record(97),
+    }
+    const result = [positive([-1, 0, 2]), captured(record(9)), captured(record(10)),
+                    inferred, matched, narrowed]
+    result
+}
+"#),
+    ]);
+    compile(dir.path(), "main.fl");
+    let expected = "[[1,91,101,1,7,9],[1,4,2,3,5,6,7,8,9,10]]";
+    let driver = r#"import { run } from './main'; import { calls } from './counter';
+console.log(JSON.stringify([run(), calls]));"#;
+    assert_eq!(run_checked(dir.path(), driver).trim(), expected);
+    let bun = super::success(std::process::Command::new("bun").current_dir(dir.path())
+        .arg("dist/driver.js").output().expect("Bun runtime"));
+    assert_eq!(bun.trim(), expected);
+}
+
+#[test]
 fn structural_validation_checks_every_element_and_optional_field() {
     let dir = fixture(&[(
         "main.fl",

@@ -4103,3 +4103,134 @@ async fn record_literal_completion_preserves_existing_colon_and_value_context() 
     }
     transport.abort();
 }
+
+/// Each server has an isolated project/cache, like a fresh editor profile. The
+/// package links deliberately live above the consumer, as in a hoisted workspace.
+#[cfg(unix)]
+#[tokio::test]
+async fn mixed_monorepo_editor_survives_dependency_repair_and_restart() {
+    use tower_lsp::LanguageServer;
+    use tower_lsp::lsp_types::{CompletionResponse, GotoDefinitionResponse};
+
+    let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let app = dir.path().join("apps/web");
+    let library = dir.path().join("packages/math");
+    let foreign = dir.path().join("packages/foreign");
+    for path in [&app, &library, &foreign, &dir.path().join("node_modules/@demo")] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    for (path, manifest) in [
+        (dir.path(), r#"{"private":true,"workspaces":["apps/*","packages/*"]}"#),
+        (app.as_path(), r#"{"dependencies":{"@demo/math":"workspace:*","@demo/foreign":"workspace:*"}}"#),
+        (library.as_path(), r#"{"name":"@demo/math","exports":{".":{"floe":"./index.fl"}}}"#),
+        (foreign.as_path(), r#"{"name":"@demo/foreign","exports":{".":{"source":"./index.ts"}}}"#),
+    ] {
+        std::fs::write(path.join("package.json"), manifest).unwrap();
+    }
+    for (name, path) in [("math", &library), ("foreign", &foreign)] {
+        std::os::unix::fs::symlink(path, dir.path().join("node_modules/@demo").join(name))
+            .unwrap();
+    }
+    let dependency = library.join("index.fl");
+    let original = "export fn read(): number { 42 }\n";
+    std::fs::write(&dependency, original).unwrap();
+    std::fs::write(
+        foreign.join("index.ts"),
+        "export function echo(value: number): number { return value; }\n",
+    )
+    .unwrap();
+    let uri = Url::from_file_path(app.join("main.fl")).unwrap();
+    let dependency_uri = Url::from_file_path(&dependency).unwrap();
+    let source = concat!(
+        "import { read } from \"@demo/math\"\n",
+        "import { echo } from \"@demo/foreign\"\n",
+        "const answer: number = read()\n",
+        "export const echoed = echo(answer)\n",
+        "export const mapped = [1, 2] |> Array.map((x) => x + 1)\n",
+    );
+    std::fs::write(app.join("main.fl"), source).unwrap();
+
+    for restart in 0..2 {
+        let (server, mut wire, transport) = scheduling_server().await;
+        server.edit_document(uri.clone(), source, 1, true).await;
+        let publication = scheduling_diagnostic(&mut wire).await;
+        assert!(publication["diagnostics"].as_array().unwrap().is_empty(), "{publication}");
+
+        for (path, replacement, broken) in [
+            (dependency.clone(), "export fn read(): string { \"changed\" }\n", true),
+            (dependency.clone(), original, false),
+            (foreign.join("index.ts"), "export function echo(value: string): string { return value; }\n", true),
+            (foreign.join("index.ts"), "export function echo(value: number): number { return value; }\n", false),
+        ] {
+            std::fs::write(&path, replacement).unwrap();
+            server.did_change_watched_files(
+                serde_json::from_value(serde_json::json!({
+                    "changes": [{"uri": Url::from_file_path(&path).unwrap(), "type": 2}]
+                })).unwrap(),
+            ).await;
+            let publication = scheduling_diagnostic(&mut wire).await;
+            assert_eq!(publication["uri"], uri.as_str());
+            assert_eq!(publication["version"], 1);
+            assert_eq!(
+                publication["diagnostics"].as_array().unwrap().iter().any(|d| d["severity"] == 1),
+                broken,
+                "restart {restart}: {publication}"
+            );
+            let definition = server.goto_definition(
+                serde_json::from_value(serde_json::json!({
+                    "textDocument": {"uri": uri},
+                    "position": offset_to_position(source, source.find("read()").unwrap())
+                })).unwrap(),
+            ).await.unwrap().unwrap();
+            let GotoDefinitionResponse::Scalar(location) = definition else {
+                panic!("expected package definition");
+            };
+            assert_eq!(location.uri, dependency_uri);
+        }
+
+        let rename = server.rename(
+            serde_json::from_value(serde_json::json!({
+                "textDocument": {"uri": uri},
+                "position": offset_to_position(source, source.find("read()").unwrap()),
+                "newName": "load"
+            })).unwrap(),
+        ).await.unwrap().unwrap();
+        let changes = rename.changes.unwrap();
+        assert_eq!(changes[&dependency_uri].len(), 1);
+        assert_eq!(changes[&uri].len(), 2);
+        assert!(changes.values().flatten().all(|edit| edit.new_text == "load"));
+
+        for (version, (suffix, label, import)) in [
+            ("\nconst qualified = Array.ma", "map", None),
+            ("\nconst piped = [1, 2] |> ma", "map", None),
+            ("\nconst imported = rea", "read", Some("@demo/math")),
+            ("\nconst foreign = ech", "echo", Some("@demo/foreign")),
+        ].into_iter().enumerate() {
+            let content = if import.is_some() {
+                suffix.to_owned()
+            } else {
+                format!("{source}{suffix}")
+            };
+            server.edit_document(uri.clone(), content.as_str(), version as i32 + 2, false).await;
+            scheduling_diagnostic(&mut wire).await;
+            let result = server.completion(
+                serde_json::from_value(serde_json::json!({
+                    "textDocument": {"uri": uri},
+                    "position": offset_to_position(&content, content.len())
+                })).unwrap(),
+            ).await.unwrap().unwrap();
+            let CompletionResponse::Array(items) = result else {
+                panic!("expected completions");
+            };
+            let item = items.iter().find(|item| item.label == label)
+                .unwrap_or_else(|| panic!("missing {label}: {items:?}"));
+            if let Some(package) = import {
+                let edits = item.additional_text_edits.as_ref().expect("auto-import edit");
+                assert!(edits.iter().any(|edit| {
+                    edit.new_text == format!("import {{ {label} }} from \"{package}\"\n")
+                }), "{item:?}");
+            }
+        }
+        transport.abort();
+    }
+}
