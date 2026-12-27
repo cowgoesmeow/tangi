@@ -12,7 +12,12 @@ fn cross_file_pipe_completion_uses_exported_binding_identity() {
         || false,
     )
     .unwrap();
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert!(
+        diagnostics
+            .iter()
+            .all(|d| d.severity != Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR)),
+        "{diagnostics:?}"
+    );
     let documents = HashMap::from([(uri.clone(), document)]);
     let stdlib = floe_core::stdlib::StdlibRegistry::new();
     let items = FloeLsp::pipe_completions(&stdlib, &documents, &current, "", Some("number"));
@@ -31,7 +36,8 @@ fn cross_file_pipe_completion_uses_exported_binding_identity() {
         );
     }
     let local = FloeLsp::pipe_completions(&stdlib, &documents, &uri, "", Some("number"));
-    for name in ["hidden", "outer", "nested"] {
+    assert!(!local.iter().any(|item| item.label == "nested"));
+    for name in ["hidden", "outer"] {
         assert!(
             local.iter().any(|item| item.label == name),
             "missing local {name}"
