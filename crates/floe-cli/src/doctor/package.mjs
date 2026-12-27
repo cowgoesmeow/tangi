@@ -68,7 +68,19 @@ function installDependencies(manifest, sourceRoot, installedRoot, ancestors) {
   }
 }
 
-function publicEntries(library) {
+function publicEntries(ts, library) {
+  // Unlike Node, TypeScript can try a later `types` condition when the
+  // selected runtime branch has no adjacent declarations.
+  function* typeFallbacks(value) {
+    if (!value || typeof value !== 'object') return;
+    for (const [condition, child] of Object.entries(value)) {
+      if (condition === 'types') {
+        yield targetFor(child, new Set(['node', 'import', 'types']));
+      } else if (Array.isArray(value) || ['default', 'node', 'import'].includes(condition)) {
+        yield* typeFallbacks(child);
+      }
+    }
+  }
   function targetFor(value, conditions) {
     if (typeof value === 'string' || value === null) return value;
     if (Array.isArray(value)) {
@@ -124,6 +136,20 @@ function publicEntries(library) {
         if (file.startsWith(prefix) && file.endsWith(suffix)) {
           candidates.add(file.slice(prefix.length, file.length - suffix.length));
         }
+      }
+    }
+    for (const target of typeFallbacks(map[key])) {
+      if (typeof target !== 'string' || target.split('*').length !== 2) continue;
+      const [prefix, suffix] = target.split('*');
+      for (const file of files) {
+        if (!file.startsWith(prefix) || !file.endsWith(suffix)) continue;
+        const part = file.slice(prefix.length, file.length - suffix.length);
+        if (candidates.has(part)) continue;
+        const name = pkg.name + key.slice(1).replace('*', () => part);
+        const { resolvedModule } = ts.resolveModuleName(name, resolve('consumer.mts'),
+          { moduleResolution: ts.ModuleResolutionKind.NodeNext }, ts.sys,
+          undefined, undefined, ts.ModuleKind.ESNext);
+        if (resolvedModule?.resolvedFileName === resolve(library, file)) candidates.add(part);
       }
     }
     let matched = false;
@@ -227,9 +253,27 @@ function checkValues(ts, entries) {
     const sources = new Set(module.declarations?.filter(ts.isSourceFile));
     const explicit = new Set();
     const stars = new Set();
+    const builtins = new Set();
     for (const source of sources) {
       for (const statement of source.statements) {
         if (!ts.isExportDeclaration(statement) || statement.isTypeOnly) continue;
+        const specifier = statement.moduleSpecifier?.text;
+        if (checker === runtimeChecker && specifier && isBuiltin(specifier)) {
+          // The JS program has no declarations for Node internals. Read only
+          // the builtin's own export names, never import an application module.
+          const names = new Set(Object.keys(producer(specifier)));
+          if (!statement.exportClause) {
+            for (const name of names) builtins.add(name);
+          } else if (ts.isNamedExports(statement.exportClause)) {
+            for (const element of statement.exportClause.elements) {
+              const name = (element.propertyName ?? element.name).text;
+              if (name === 'default' || names.has(name)) builtins.add(element.name.text);
+            }
+          } else {
+            builtins.add(statement.exportClause.name.text);
+          }
+          continue;
+        }
         if (statement.exportClause) {
           if (ts.isNamedExports(statement.exportClause)) {
             for (const element of statement.exportClause.elements) {
@@ -248,7 +292,7 @@ function checkValues(ts, entries) {
         }
       }
     }
-    return checker.getExportsOfModule(module).filter(symbol => {
+    const exports = checker.getExportsOfModule(module).filter(symbol => {
       const name = symbol.name;
       if (symbol.declarations?.some(declaration => declaration.isTypeOnly
           || declaration.parent?.isTypeOnly || declaration.parent?.parent?.isTypeOnly)) return false;
@@ -259,6 +303,7 @@ function checkValues(ts, entries) {
       // value declaration. Counting that name would accept a broken ESM module.
       return !!(symbol.flags & ts.SymbolFlags.Value) && !!symbol.declarations?.length;
     }).map(symbol => symbol.name);
+    return exports.concat([...builtins]);
   }
   for (let i = 0; i < entries.length; i++) {
     // CJS named exports depend on Node's heuristic lexer and dynamic assignments;
@@ -287,7 +332,7 @@ try {
   } else if (helpers && import.meta.resolve(`${pkg.name}/helpers`).endsWith('/floe-helpers.js')) {
     throw new Error('Stale ./helpers export: floe.emitHelpers is disabled');
   }
-  const entries = publicEntries(library);
+  const entries = publicEntries(ts, library);
   checkRuntime(ts, library, entries);
   checkTypes(ts, entries);
   checkValues(ts, entries);
