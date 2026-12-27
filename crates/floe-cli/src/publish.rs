@@ -339,7 +339,7 @@ fn prepare_manifest<'a>(
     root: &Path,
     scope: &Path,
     old: &'a BTreeMap<PathBuf, Entry>,
-    artifacts: &mut BTreeMap<PathBuf, String>,
+    artifacts: &BTreeMap<PathBuf, String>,
     skipped: &[PathBuf],
     prefix: &Path,
 ) -> Result<std::borrow::Cow<'a, BTreeMap<PathBuf, Entry>>> {
@@ -347,7 +347,6 @@ fn prepare_manifest<'a>(
     if matches_scope(old, artifacts, scope, prefix)
         && artifacts.keys().all(|path| root.join(path).exists())
     {
-        artifacts.clear();
         return Ok(std::borrow::Cow::Borrowed(old));
     }
     let helpers = emits_helpers(artifacts);
@@ -417,9 +416,6 @@ fn prepare_manifest<'a>(
             },
         );
     }
-    // read_manifest validated existing bytes. Do not wake downstream watchers
-    // for unchanged files, but restore owned outputs removed since publish.
-    artifacts.retain(|path, _| old.get(path) != next.get(path) || !root.join(path).exists());
     Ok(std::borrow::Cow::Owned(next))
 }
 
@@ -447,7 +443,7 @@ pub(super) fn publish(
     scope: &Path,
     artifacts: BTreeMap<PathBuf, String>,
 ) -> Result<()> {
-    publish_excluding(root, scope, artifacts, &[], Path::new(""))
+    publish_excluding(root, scope, &artifacts, &[], Path::new(""))
 }
 
 fn validate_output_root(root: &Path) -> Result<()> {
@@ -475,7 +471,7 @@ impl Recovery {
         old: &BTreeMap<PathBuf, Entry>,
         committed: String,
         affected: &[PathBuf],
-        artifacts: &BTreeMap<PathBuf, String>,
+        next: &BTreeMap<PathBuf, Entry>,
     ) -> Result<Self> {
         Ok(Self {
             previous: match fs::read_to_string(root.join(MANIFEST)) {
@@ -492,7 +488,7 @@ impl Recovery {
                         old.get(path)
                             .filter(|_| root.join(path).exists())
                             .map(|entry| entry.fingerprint.clone()),
-                        artifacts.get(path).map(|code| fingerprint(code.as_bytes())),
+                        next.get(path).map(|entry| entry.fingerprint.clone()),
                     )
                 })
                 .collect(),
@@ -780,7 +776,7 @@ fn recover(root: &Path) -> Result<()> {
 pub(super) fn publish_excluding(
     root: &Path,
     scope: &Path,
-    artifacts: BTreeMap<PathBuf, String>,
+    artifacts: &BTreeMap<PathBuf, String>,
     skipped: &[PathBuf],
     prefix: &Path,
 ) -> Result<()> {
@@ -790,7 +786,7 @@ pub(super) fn publish_excluding(
 pub(super) fn publish_excluding_tracked(
     root: &Path,
     scope: &Path,
-    artifacts: BTreeMap<PathBuf, String>,
+    artifacts: &BTreeMap<PathBuf, String>,
     skipped: &[PathBuf],
     prefix: &Path,
     generated: &mut std::collections::BTreeSet<PathBuf>,
@@ -803,7 +799,7 @@ pub(super) fn publish_excluding_tracked(
 fn publish_excluding_with<T>(
     root: &Path,
     scope: &Path,
-    mut artifacts: BTreeMap<PathBuf, String>,
+    artifacts: &BTreeMap<PathBuf, String>,
     skipped: &[PathBuf],
     prefix: &Path,
     committed: impl FnOnce(&BTreeMap<PathBuf, Entry>) -> T,
@@ -815,8 +811,8 @@ fn publish_excluding_with<T>(
     let _lock = publication_lock(root)?;
     recover(root)?;
     let old = read_manifest(root)?;
-    let next = prepare_manifest(root, scope, &old, &mut artifacts, skipped, prefix)?;
-    if !artifacts.is_empty() || old != *next {
+    let next = prepare_manifest(root, scope, &old, artifacts, skipped, prefix)?;
+    if matches!(next, std::borrow::Cow::Owned(_)) {
         publish_prepared(root, &old, &next, artifacts)?;
     }
     Ok(committed(&next))
@@ -844,7 +840,7 @@ fn publish_prepared(
     root: &Path,
     old: &BTreeMap<PathBuf, Entry>,
     next: &BTreeMap<PathBuf, Entry>,
-    artifacts: BTreeMap<PathBuf, String>,
+    artifacts: &BTreeMap<PathBuf, String>,
 ) -> Result<()> {
     // Read-only inspection may share parent checks, but no such cached result
     // authorizes a mutation. Recheck full paths at every mutation boundary.
@@ -856,7 +852,12 @@ fn publish_prepared(
     let backup = staging.path().join("backup");
     fs::create_dir(&fresh)?;
     fs::create_dir(&backup)?;
-    for (index, content) in artifacts.values().enumerate() {
+    // Stage only changed or missing bodies. Borrow the watch cache throughout
+    // publication so its complete output set survives both success and failure.
+    let changed: Vec<_> = artifacts.iter()
+        .filter(|(path, _)| old.get(*path) != next.get(*path) || !root.join(path).exists())
+        .collect();
+    for (index, (_, content)) in changed.iter().enumerate() {
         fs::write(fresh.join(index.to_string()), content)?;
     }
     let manifest = String::from_utf8(encode_manifest(next)?)?;
@@ -864,7 +865,7 @@ fn publish_prepared(
     let affected: Vec<_> = old
         .keys()
         .filter(|path| !next.contains_key(*path))
-        .chain(artifacts.keys())
+        .chain(changed.iter().map(|(path, _)| *path))
         .cloned()
         .collect();
     // Validate the entire affected set before taking backups: a stale manifest
@@ -873,7 +874,7 @@ fn publish_prepared(
     for path in &affected {
         validate_destination(&root.join(path), old.get(path))?;
     }
-    let recovery = Recovery::prepare(root, old, manifest, &affected, &artifacts)?;
+    let recovery = Recovery::prepare(root, old, manifest, &affected, next)?;
     recovery.stage(staging.path())?;
     // Disable automatic deletion only once the recovery record is complete.
     let staging = staging.keep();
@@ -896,8 +897,8 @@ fn publish_prepared(
                 backups.push((target, saved));
             }
         }
-        for (index, path) in artifacts.into_keys().enumerate() {
-            let target = root.join(&path);
+        for (index, (path, _)) in changed.into_iter().enumerate() {
+            let target = root.join(path);
             let mut missing = Vec::new();
             let mut parent = target.parent().context("output has no parent")?;
             while !parent.exists() {
@@ -909,7 +910,7 @@ fn publish_prepared(
                 fs::create_dir(&directory)?;
                 directories.push(directory);
             }
-            validate_destination(&target, old.get(&path))?;
+            validate_destination(&target, old.get(path))?;
             inspect(&fresh.join(index.to_string()))?;
             fs::rename(fresh.join(index.to_string()), &target)?;
             installed.push(target);
@@ -1334,7 +1335,7 @@ mod tests {
         super::publish_excluding(
             root,
             src,
-            outputs(&[("main.js", "new"), ("nested/lib.js", "peer")]),
+            &outputs(&[("main.js", "new"), ("nested/lib.js", "peer")]),
             &[],
             src,
         )?;
@@ -1342,7 +1343,7 @@ mod tests {
         super::publish_excluding(
             root,
             src,
-            BTreeMap::new(),
+            &BTreeMap::new(),
             &[PathBuf::from("src/nested")],
             src,
         )?;
@@ -1489,12 +1490,12 @@ mod tests {
         publish(root, Path::new(""), original)?;
         let old = read_manifest(root)?;
         let manifest = fs::read(root.join(MANIFEST))?;
-        let mut artifacts = BTreeMap::new();
+        let artifacts = BTreeMap::new();
         let next = prepare_manifest(
             root,
             Path::new(""),
             &old,
-            &mut artifacts,
+            &artifacts,
             &[],
             Path::new(""),
         )?;
@@ -1504,7 +1505,7 @@ mod tests {
         fs::write(outside.path().join("b.js"), "b")?;
         fs::rename(root.join("nested"), root.join("original"))?;
         symlink(outside.path(), root.join("nested"))?;
-        assert!(publish_prepared(root, &old, &next, artifacts).is_err());
+        assert!(publish_prepared(root, &old, &next, &artifacts).is_err());
         assert_eq!(fs::read_to_string(outside.path().join("a.js"))?, "a");
         assert_eq!(fs::read_to_string(outside.path().join("b.js"))?, "b");
         assert_eq!(fs::read_to_string(root.join("original/a.js"))?, "a");
@@ -1530,7 +1531,7 @@ mod tests {
             fs::write(root.join("nested/a.js"), "before")?;
             fs::write(root.join("nested/b.js"), "before")?;
             let old = read_manifest(root)?;
-            let mut artifacts = if replace {
+            let artifacts = if replace {
                 outputs(&[("nested/a.js", "after!"), ("nested/b.js", "after!")])
             } else {
                 BTreeMap::new()
@@ -1539,13 +1540,13 @@ mod tests {
                 root,
                 Path::new(""),
                 &old,
-                &mut artifacts,
+                &artifacts,
                 &[],
                 Path::new(""),
             )?;
             fs::remove_dir_all(root.join("nested"))?;
             fs::rename(root.join("original"), root.join("nested"))?;
-            let error = publish_prepared(root, &old, &next, artifacts).unwrap_err();
+            let error = publish_prepared(root, &old, &next, &artifacts).unwrap_err();
             assert!(
                 error.to_string().contains("owned output was modified"),
                 "{error:#}"

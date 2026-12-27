@@ -790,20 +790,20 @@ fn build_project(
             // a rejected partial build with the same cached inputs.
             return build_project(project, None, false, generated);
         }
-        emit::artifacts_reusing(
+        std::borrow::Cow::Owned(emit::artifacts_reusing(
             cwd,
             pending,
             project.emit,
             emit::OutputLayout { prefix: &project.prefix, directory: &project.output },
             cache.changed(),
             cache.take_artifacts(),
-        )?
+        )?)
     } else {
         let receipt = build_cache::Receipt::new(project, &pending);
         if let Some(cache) = &mut standalone {
             cache.finish(&pending, receipt.is_some());
         }
-        if let Some(files) = receipt.as_ref().and_then(|r| r.reuse(&project.output)) {
+        std::borrow::Cow::Owned(if let Some(files) = receipt.as_ref().and_then(|r| r.reuse(&project.output)) {
             files
         } else {
             let files = emit::artifacts(
@@ -816,18 +816,18 @@ fn build_project(
                 .filter(|_| !standalone.as_ref().is_some_and(|cache| cache.complete()))
                 .map(|r| (r.digest(&files), r));
             files
-        }
+        })
     };
     if let Some(cache) = &mut standalone {
         cache.fingerprint_outputs(&artifacts);
     }
     if let Some(generated) = generated {
         publish::publish_excluding_tracked(
-            &project.output, scope, artifacts, &skipped, &project.prefix, generated,
+            &project.output, scope, &artifacts, &skipped, &project.prefix, generated,
         )?;
     } else {
         publish::publish_excluding(
-            &project.output, scope, artifacts, &skipped, &project.prefix,
+            &project.output, scope, &artifacts, &skipped, &project.prefix,
         )?;
     }
     if let Some((digest, receipt)) = stamp {
