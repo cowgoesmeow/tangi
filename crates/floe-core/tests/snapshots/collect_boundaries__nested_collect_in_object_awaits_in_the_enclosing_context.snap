@@ -1,0 +1,33 @@
+---
+source: crates/floe-core/tests/collect_boundaries.rs
+expression: emitted.code
+---
+export function synchronous(next: () => { ok: true; value: number } | { ok: false; error: string }) {
+  return (() => {
+    const $errors: Array<any> = [];
+    const row = { value: (() => {
+      const $errors: Array<any> = [];
+      const $collected0 = next(); if (!$collected0.ok) $errors.push($collected0.error);
+      if ($errors.length) return { ok: false as const, error: $errors };
+      return { ok: true as const, value: $collected0.ok ? $collected0.value : undefined as never };
+    })() };
+    
+    if ($errors.length) return { ok: false as const, error: $errors };
+    return { ok: true as const, value: row };
+  })();
+}
+
+export async function asynchronous(next: () => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
+  return (await (async () => {
+    const $errors: Array<any> = [];
+    const row = { value: (await (async () => {
+      const $errors: Array<any> = [];
+      const $collected0 = ((await next())); if (!$collected0.ok) $errors.push($collected0.error);
+      if ($errors.length) return { ok: false as const, error: $errors };
+      return { ok: true as const, value: $collected0.ok ? $collected0.value : undefined as never };
+    })()) };
+    
+    if ($errors.length) return { ok: false as const, error: $errors };
+    return { ok: true as const, value: row };
+  })());
+}

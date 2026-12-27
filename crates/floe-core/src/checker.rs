@@ -160,6 +160,7 @@ pub(crate) fn body_has_promise_await<T>(expr: &Expr<T>) -> bool {
                         .any(|arm| arm.guard.as_ref().is_some_and(walk) || walk(&arm.body))
             }
             ExprKind::Array(items) | ExprKind::Tuple(items) => items.iter().any(walk),
+            ExprKind::Object(fields) => fields.iter().any(|(_, value)| walk(value)),
             // Don't recurse into nested arrows — they're separate async contexts
             _ => false,
         }

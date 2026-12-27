@@ -87,3 +87,29 @@ const passed = successOnly(() => ({ok:true,value:'yes'}), x => { effects++; retu
 if (failed.ok || failed.error.join() !== 'bad' || !passed.ok || passed.value !== 3 || effects !== 1) throw Error('success-only work');
 "#);
 }
+
+#[test]
+fn nested_collect_in_object_awaits_in_the_enclosing_context() {
+    run(r#"
+export fn synchronous(next: () -> Result<number, string>) {
+    collect {
+        const row = { value: collect { next()? } }
+        row
+    }
+}
+export async fn asynchronous(next: () -> Promise<Result<number, string>>) {
+    collect {
+        const row = { value: collect { (next() |> Promise.await)? } }
+        row
+    }
+}
+"#, r#"
+for (const fn of [synchronous, asynchronous]) for (const ok of [true, false]) {
+  let calls = 0;
+  const outer = await fn(() => { calls++; return ok ? {ok:true,value:7} : {ok:false,error:'bad'}; });
+  if (!outer.ok || calls !== 1) throw Error('outer collect');
+  const inner = outer.value.value;
+  if (inner.ok !== ok || (ok ? inner.value !== 7 : inner.error.join() !== 'bad')) throw Error('nested collect');
+}
+"#);
+}
