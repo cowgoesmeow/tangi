@@ -75,6 +75,7 @@ pub(super) struct SymbolIndex {
     pub(super) symbols: Vec<Symbol>,
     /// Top-level exported function bindings, keyed by their declaration span.
     exported_functions: HashSet<(usize, usize)>,
+    completion_scopes: Vec<(usize, usize)>,
 }
 
 impl SymbolIndex {
@@ -107,9 +108,43 @@ impl SymbolIndex {
                 _ => None,
             })
             .collect();
+        let mut completion_scopes = Vec::new();
+        let mut function_scopes = |items: &[TypedItem]| {
+            for item in items {
+                if let ItemKind::Function(function) = &item.kind
+                    && let Some(param) = function.params.first()
+                {
+                    completion_scopes.push((param.span.start, function.body.span.end));
+                }
+            }
+        };
+        function_scopes(&program.items);
+        floe_core::walk::walk_program(program, &mut |expr| match &expr.kind {
+            ExprKind::Block(items) | ExprKind::Collect(items) => {
+                function_scopes(items);
+            }
+            _ => {}
+        });
+        floe_core::walk::walk_program(program, &mut |expr| match &expr.kind {
+            ExprKind::Block(_) | ExprKind::Collect(_) => {
+                completion_scopes.push((expr.span.start, expr.span.end));
+            }
+            ExprKind::Arrow { params, body, .. } => {
+                if let Some(param) = params.first() {
+                    completion_scopes.push((param.span.start, body.span.end));
+                }
+            }
+            ExprKind::Match { arms, .. } => {
+                for arm in arms {
+                    completion_scopes.push((arm.pattern.span.start, arm.body.span.end));
+                }
+            }
+            _ => {}
+        });
         Self {
             symbols,
             exported_functions,
+            completion_scopes,
         }
     }
 
@@ -148,9 +183,35 @@ impl SymbolIndex {
             .any(|s| s.import_source.is_some() && s.start <= start && s.end >= end)
     }
 
-    pub(super) fn all_completions(&self) -> Vec<&Symbol> {
-        self.symbols.iter().collect()
+    pub(super) fn completions_at(&self, offset: usize) -> Vec<&Symbol> {
+        let mut visible: HashMap<&str, (&Symbol, usize)> = HashMap::new();
+        for symbol in &self.symbols {
+            if symbol.owner_type.is_some() || symbol.detail.starts_with("(pattern)") {
+                continue;
+            }
+            let scope = self.completion_scopes.iter()
+                .filter(|(start, end)| *start <= symbol.start && symbol.end <= *end)
+                .min_by_key(|(start, end)| end - start);
+            if scope.is_some_and(|(start, end)| offset < *start || offset > *end) {
+                continue;
+            }
+            if matches!(symbol.kind, SymbolKind::VARIABLE | SymbolKind::CONSTANT)
+                && symbol.import_source.is_none()
+                && symbol.end > offset
+            {
+                continue;
+            }
+            let depth = scope.map_or(0, |(start, _)| start + 1);
+            let entry = visible.entry(&symbol.name).or_insert((symbol, depth));
+            if (depth, symbol.start) > (entry.1, entry.0.start) {
+                *entry = (symbol, depth);
+            }
+        }
+        let mut symbols: Vec<_> = visible.into_values().map(|(symbol, _)| symbol).collect();
+        symbols.sort_by_key(|symbol| symbol.start);
+        symbols
     }
+
 }
 
 #[allow(clippy::too_many_lines)]

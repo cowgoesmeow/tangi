@@ -219,7 +219,7 @@ impl FloeLsp {
         let mut items = Vec::new();
 
         // Symbols from the current document
-        for sym in doc.index.all_completions() {
+        for sym in doc.index.completions_at(offset) {
             if !prefix.is_empty() && !sym.name.starts_with(&prefix) {
                 continue;
             }
@@ -857,4 +857,49 @@ mod match_subject_tests {
         let index = SymbolIndex::build(&analysed.program, &analysed.name_types, &analysed.name_type_map);
         assert!(detect_match_context("match missing { ", 16, &index).is_none());
     }
+}
+
+#[cfg(test)]
+mod lexical_completion_tests {
+    use super::*;
+
+    #[test]
+    fn normal_completions_respect_bindings_and_shadowing() {
+        let source = "const value = 1\nfn first(parameter: string): string {\nconst value = \"local\"\nvalue\n}\nfn second(other: number): number { other }\n";
+        let uri = tower_lsp::lsp_types::Url::from_file_path("/tmp/floe-scope-completion.fl").unwrap();
+        let (doc, _) = FloeLsp::analyse_document(
+            &mut None, &std::collections::HashMap::new(), &uri,
+            &std::sync::Arc::from(source), 1, || false,
+        ).unwrap();
+        let offset = source.find("\nvalue\n").unwrap() + 2;
+        let symbols = doc.index.completions_at(offset);
+        assert!(symbols.iter().any(|s| s.name == "parameter"));
+        assert!(!symbols.iter().any(|s| s.name == "other"));
+        let values: Vec<_> = symbols.iter().filter(|s| s.name == "value").collect();
+        assert_eq!(values.len(), 1);
+        assert!(values[0].start > source.find("fn first").unwrap());
+        let outside = doc.index.completions_at(source.len());
+        assert!(!outside.iter().any(|s| s.name == "parameter"));
+        assert_eq!(outside.iter().find(|s| s.name == "value").unwrap().start, 0);
+    }
+
+    #[test]
+    fn match_bindings_do_not_escape_their_arm() {
+        let source = "fn choose(input: Option<number>): number {\nmatch input {\nSome(bound) -> { const local = bound\nlocal },\nNone -> 0,\n}\n}\n";
+        let uri = tower_lsp::lsp_types::Url::from_file_path("/tmp/floe-match-completion.fl").unwrap();
+        let (doc, _) = FloeLsp::analyse_document(
+            &mut None, &std::collections::HashMap::new(), &uri,
+            &std::sync::Arc::from(source), 1, || false,
+        ).unwrap();
+        let inside = source.find("\nlocal }").unwrap() + 2;
+        let names = doc.index.completions_at(inside);
+        assert!(names.iter().any(|s| s.name == "bound"));
+        assert!(names.iter().any(|s| s.name == "local"));
+        let before = source.find("const local").unwrap();
+        assert!(!doc.index.completions_at(before).iter().any(|s| s.name == "local"));
+        let other_arm = source.find("None ->").unwrap() + 8;
+        let names = doc.index.completions_at(other_arm);
+        assert!(!names.iter().any(|s| s.name == "bound" || s.name == "local"));
+    }
+
 }
