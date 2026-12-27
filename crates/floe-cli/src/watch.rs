@@ -648,8 +648,7 @@ fn rebuild(
     };
     if let Err(error) = result {
         // Failed resolution can omit missing inputs; recovery needs a new graph.
-        inputs.revision.modules.clear();
-        inputs.revision.emission = Default::default();
+        inputs.revision.clear();
         eprintln!("  error: {error}");
         println!("watch {action} failed");
     } else {
@@ -1164,6 +1163,7 @@ mod tests {
             )
             .unwrap();
             assert!(inputs.revision.modules.is_empty());
+            assert!(inputs.revision.importers.is_empty());
 
             check_private_and_reexport_revisions(&project, &mut inputs, build);
         }
@@ -1795,6 +1795,7 @@ mod tests {
             )
             .unwrap();
             assert!(inputs.revision.modules.is_empty());
+            assert!(inputs.revision.importers.is_empty());
             assert_eq!(
                 before,
                 std::fs::read(project.output.join("src/main").with_extension(
