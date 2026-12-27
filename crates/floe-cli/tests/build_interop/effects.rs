@@ -30,11 +30,11 @@ async function run() {
                     return n === 7 ? undefined : '';
                 },
             );
-            events.push(result.ok ? `ok:${result.value}` : result.error);
+            events.push(result.ok ? `ok:${result.value}` : `err:${result.error}`);
         } catch (error) {
             if (id === unavailable && error !== unavailable) throw error;
             if (!(error instanceof Error)) throw error;
-            events.push(error.message);
+            events.push(`rejected:${error.message}`);
         }
     }
     console.log(events.join(','));
@@ -43,7 +43,7 @@ run();"#,
     );
     assert_eq!(
         stdout.trim(),
-        "lookup,missing account,lookup,save:0,ok:,lookup,save:7,expired,lookup,save:9,offline,lookup,lookup rejected"
+        "lookup,err:missing account,lookup,save:0,ok:,lookup,save:7,err:expired,lookup,save:9,rejected:offline,lookup,rejected:lookup rejected"
     );
 }
 
@@ -82,7 +82,7 @@ async function run() {
                 return { ok: true, value: n };
             }, total => { trace.push(`save:${total}`); return total; });
             const answer: number | string[] = result.ok ? result.value : result.error;
-            trace.push(JSON.stringify(answer));
+            trace.push(`${result.ok ? 'ok' : 'err'}:${JSON.stringify(answer)}`);
         } catch (error) {
             if (error !== outage) throw error;
             trace.push('rejected');
@@ -95,9 +95,9 @@ run();"#,
     assert_eq!(
         stdout.lines().collect::<Vec<_>>(),
         [
-            "start:1 finish:1 start:2 finish:2 save:3 3",
-            r#"start:1 finish:1 start:2 finish:2 ["bad:1"]"#,
-            r#"start:1 finish:1 start:2 finish:2 ["bad:1","bad:2"]"#,
+            "start:1 finish:1 start:2 finish:2 save:3 ok:3",
+            r#"start:1 finish:1 start:2 finish:2 err:["bad:1"]"#,
+            r#"start:1 finish:1 start:2 finish:2 err:["bad:1","bad:2"]"#,
             "start:1 finish:1 rejected",
         ]
     );
