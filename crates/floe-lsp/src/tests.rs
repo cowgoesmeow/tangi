@@ -29,6 +29,19 @@ fn build_index(source: &str) -> SymbolIndex {
 }
 
 #[test]
+fn tuple_pattern_editor_diagnostic_targets_nested_pattern() {
+    let source = "fn invalid(value: (number, string)) {\nmatch value { ((a, b), c) -> 0 }\n}";
+    let analysed = analyse::analyse_module(source, ModuleInputs::default());
+    let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
+    let diagnostic = diagnostics.iter()
+        .find(|d| d.message.contains("tuple pattern used on non-tuple"))
+        .expect("nested tuple diagnostic");
+    assert_eq!(diagnostic.range.start.line, 1);
+    assert_eq!(diagnostic.range.start.character, 15);
+    assert_eq!(diagnostic.severity, Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR));
+}
+
+#[test]
 fn required_undefined_editor_diagnostic_targets_the_real_field() {
     use floe_core::interop::{DtsExport, FunctionParam, ObjectField, TsType};
     let source = "import trusted { mixed } from \"sdk\"\nconst result = mixed({ label: None, required: None })";

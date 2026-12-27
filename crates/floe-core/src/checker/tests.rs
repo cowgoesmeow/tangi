@@ -3,6 +3,28 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn tuple_patterns_reject_concrete_non_tuples_recursively() {
+    for (parameter, pattern) in [
+        ("number", "(a, b)"),
+        ("string", "(a, b)"),
+        ("Array<number>", "(a, b)"),
+        ("(number, string)", "((a, b), c)"),
+        ("Option<number>", "Some((a, b))"),
+    ] {
+        let diagnostics = check(&format!(
+            "fn invalid(value: {parameter}) {{ match value {{ {pattern} -> 0, _ -> 0 }} }}"
+        ));
+        assert!(has_error_containing(&diagnostics, "tuple pattern used on non-tuple"), "{parameter}: {diagnostics:?}");
+    }
+    let diagnostics = check(
+        "typealias Pair = (number, string)
+         fn valid(value: Pair): number { match value { (a, b) -> a } }
+         fn recover(value) { match value { (a, b) -> a } }",
+    );
+    assert!(!has_error_containing(&diagnostics, "tuple pattern used on non-tuple"), "{diagnostics:?}");
+}
+
+#[test]
 fn match_guards_require_boolean_and_infer_parameters() {
     for guard in ["1", r#""yes""#, "[1]", "Some(1)", "Ok(1)"] {
         let diagnostics = check(&format!(
