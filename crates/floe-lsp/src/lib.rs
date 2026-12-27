@@ -17,6 +17,7 @@ mod tests {
     include!("overlay_close_tests.rs");
     include!("pipe_lookup_tests.rs");
     include!("memory_tests.rs");
+    include!("churn_memory_tests.rs");
 }
 
 use std::collections::{HashMap, HashSet};
@@ -501,6 +502,9 @@ impl Inputs {
         let overlays = Arc::make_mut(&mut self.overlays);
         overlays.remove(uri);
         compact_dependency_map(overlays);
+        compact_dependency_map(&mut self.open);
+        compact_dependency_map(&mut self.pending);
+        compact_dependency_map(&mut self.dependency_rechecks);
         Some(input)
     }
 
@@ -537,6 +541,12 @@ impl Inputs {
 fn compact_dependency_map<K: Eq + std::hash::Hash, V>(map: &mut HashMap<K, V>) {
     if map.capacity() > 64 && map.len() <= map.capacity() / 4 {
         map.shrink_to(map.len().saturating_mul(2));
+    }
+}
+
+fn compact_dependency_set<T: Eq + std::hash::Hash>(set: &mut HashSet<T>) {
+    if set.capacity() > 64 && set.len() <= set.capacity() / 4 {
+        set.shrink_to(set.len().saturating_mul(2));
     }
 }
 
@@ -971,6 +981,7 @@ impl FloeLsp {
         for path in old_deps.difference(new_deps) {
             if let Some(set) = reverse.get_mut(path) {
                 set.remove(uri);
+                compact_dependency_set(set);
                 if set.is_empty() {
                     reverse.remove(path);
                 }
@@ -1082,6 +1093,7 @@ impl FloeLsp {
         if let Some(ready) = inputs.pending.remove(uri) {
             ready.notify_waiters();
         }
+        compact_dependency_map(&mut inputs.pending);
         self.client
             .publish_diagnostics(uri.clone(), diagnostics, Some(version))
             .await;
@@ -1196,6 +1208,7 @@ impl FloeLsp {
                 .in_flight
                 .remove(&analysis)
                 .expect("registered analysis");
+            compact_dependency_map(&mut inputs.in_flight);
             // Obsolete workers may have populated trees without publishing edges.
             let Some((document, diagnostics)) = result.filter(|_| inputs.current(&uri, &input))
             else {
@@ -1396,6 +1409,7 @@ impl FloeLsp {
                 projects
                     .roots
                     .retain(|root, _| inputs.open.values().any(|input| &input.root == root));
+                compact_dependency_map(&mut projects.roots);
             }
             overlapping.then(|| inputs.open[&uri].cancelled.subscribe())
         };
@@ -1415,6 +1429,7 @@ impl FloeLsp {
                 return;
             }
             let mut dependents = inputs.dependency_rechecks.remove(&uri).unwrap_or_default();
+            compact_dependency_map(&mut inputs.dependency_rechecks);
             dependents.extend(self.dependents_of(&uri).await);
             dependents
         };
@@ -1440,7 +1455,12 @@ impl FloeLsp {
         if let Some(input) = inputs.remove(uri) {
             input.cancelled.send_replace(true);
         }
-        let removed = self.documents.write().await.remove(uri);
+        let removed = {
+            let mut documents = self.documents.write().await;
+            let removed = documents.remove(uri);
+            compact_dependency_map(&mut documents);
+            removed
+        };
         let mut owner = None;
         if let Some(mut doc) = removed {
             owner = doc.owner.take();
@@ -1454,6 +1474,7 @@ impl FloeLsp {
             for path in &doc.dep_paths {
                 if let Some(set) = reverse.get_mut(path) {
                     set.remove(uri);
+                    compact_dependency_set(set);
                     if set.is_empty() {
                         reverse.remove(path);
                     }
@@ -1474,6 +1495,7 @@ impl FloeLsp {
             projects
                 .roots
                 .retain(|root, _| inputs.open.values().any(|input| &input.root == root));
+            compact_dependency_map(&mut projects.roots);
         }
         self.recheck(dependents).await;
     }
