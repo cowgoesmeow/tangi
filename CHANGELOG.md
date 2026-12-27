@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-### Private fork release `0.27.0-privfloe.1`
+### Private fork release `0.27.0-privfloe.2`
+
+Qualified pipe completions now respect Floe modules in TypeScript projects. Rebuild 2 pins the final compiler archives in the VSIX; rebuild 1 did not ship public assets.
 
 - Deploy relative `.cjs` loaders and `.d.cts` declarations alongside ESM. Package native binaries separately. Use standard TypeScript maps directly, with checked keys and values.
 - `Option.unwrapOr` emits `??` for safe literal fallbacks. Effectful defaults still run eagerly.
