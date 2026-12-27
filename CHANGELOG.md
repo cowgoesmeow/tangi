@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `1.0.0-privfloe.2` (RC2)
+
+Rebuild generated output and check downstream callers, even without source changes. Keep the previous application, lockfile, compiler and editor together for rollback.
+
+- Nested `match` expressions keep their precedence. Shorthand callbacks preserve logical operators and infer arithmetic results. Propagation cannot escape through a shorthand callback.
+- Array indexing rejects ambiguous nested options. Use a record to distinguish a stored `None` from an out-of-bounds index.
+- TypeScript imports no longer treat variadic tuples as fixed length. Rest calls resolve independently of argument order. Native probes distinguish caught results and nullable arguments.
+- Rename preserves record keys, including inside template interpolations. Requests see unsaved dependency edits. Navigation finds exported constants in closed files, and pipe completions respect import visibility.
+- Watch mode follows changing dependencies, reuses unchanged generated bodies and bounds batching during continuous filesystem activity. Configured builds avoid duplicate source reads.
+- Library starters include separately exported helpers in packed output. React integrations honor custom output paths. The napi-rs example demonstrates a native boundary without requiring a new runtime dependency.
+
 ### Private fork release `1.0.0-privfloe.1` (RC1)
 
 This is a release candidate, not the stable 1.0 release. Keep the 0.27 compiler, manifest, lockfile and previous application artifact together for rollback.

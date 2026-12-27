@@ -68,9 +68,15 @@ Next: [build a readings CLI](/tutorials/readings/), take the [language tour](/la
 
 ## Upgrade
 
-### Try RC2 from 0.27
+### Try RC2 from RC1 or 0.27
 
-This is a release candidate. Keep your 0.27 application artifact, lockfile, compiler and editor together. Change only the Floe pin to `1.0.0-privfloe.2`, run `mise install`, and refresh the pin in your lockfile with `mise lock github:cowgoesmeow/floe-releases@1.0.0-privfloe.2`. Rebuild the producer, typecheck downstream callers and restart the language server. On rollback, restore the previous application before rebuilding with the old pin.
+Keep your previous application artifact, lockfile, compiler and editor together. Change only the Floe pin to `1.0.0-privfloe.2`, run `mise install`, and refresh the pin in your lockfile with `mise lock github:cowgoesmeow/floe-releases@1.0.0-privfloe.2`. Rebuild the producer, typecheck downstream callers and restart the language server. On rollback, restore the previous application before rebuilding with the old pin.
+
+No syntax migration is required. Rebuild even if the source hasn’t changed: RC1 could misgroup a `match` inside a larger expression or drop part of a shorthand predicate. Check these cases if the new compiler reports an error:
+
+- Indexing an array of optional values cannot distinguish a missing element from a stored `None`. Wrap each value in a record before indexing.
+- For a TypeScript tuple with a rest element, expose a fixed tuple or a homogeneous array through a typed wrapper.
+- Propagate errors with `?` in the enclosing function before entering a shorthand callback.
 
 ### Upgrade from 0.26 or 0.25
 
