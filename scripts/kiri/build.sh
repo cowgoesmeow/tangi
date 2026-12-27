@@ -26,6 +26,10 @@ install -m755 "$binary" /out/
 cd /tmp
 cli=("${runner[@]}" "/out/${binary##*/}")
 [[ $("${cli[@]}" --version | tr -d '\r') == "floe $version" ]]
+export NVIM_APPNAME=floe-guest
+"${cli[@]}" install-neovim
+"${cli[@]}" install-neovim --check
+"${cli[@]}" uninstall-neovim
 "${cli[@]}" config init --runtime browser
 echo 'export const flag: boolean = true' > flag.ts
 printf '%s\n' 'import { flag } from "./flag"' \

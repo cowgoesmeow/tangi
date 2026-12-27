@@ -6,6 +6,7 @@ mod env;
 mod fixes;
 mod helpers;
 mod migrate;
+mod neovim;
 mod project;
 mod publish;
 mod scaffold;
@@ -211,6 +212,14 @@ enum Command {
         #[arg(long, requires = "analyze", conflicts_with_all = ["dry_run", "interactive"])]
         json: bool,
     },
+    /// Install the bundled Neovim plugin, parser and queries offline
+    InstallNeovim {
+        /// Check the installed files without writing
+        #[arg(long)]
+        check: bool,
+    },
+    /// Remove the unmodified Neovim package installed by Floe
+    UninstallNeovim,
     /// Explain package settings and check integrations and imports without writing
     Doctor {
         /// Verify the built package as an isolated Node and TypeScript consumer
@@ -336,6 +345,8 @@ fn run(command: Command) -> Result<()> {
                 migrate::run(&path, dry_run, analyze, interactive)
             }
         }
+        Command::InstallNeovim { check } => neovim::install(check),
+        Command::UninstallNeovim => neovim::uninstall(),
         Command::Doctor { package: true, .. } => doctor::package(),
         Command::Doctor { editors: true, .. } => doctor::editors(),
         Command::Doctor { .. } => doctor::run(),

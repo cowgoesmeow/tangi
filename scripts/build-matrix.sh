@@ -41,7 +41,8 @@ targets=(x86_64-pc-windows-gnu aarch64-unknown-linux-gnu)
 "${container[@]}" "$image" rustup toolchain install "$toolchain" --no-self-update --profile minimal \
   --target "$(IFS=,; echo "${targets[*]}")"
 cp -a Cargo.toml Cargo.lock crates "$work/src/"
-cp -a --parents integrations/*/src/index.ts editors/neovim/lua/floe/compat.lua "$work/src/"
+cp -a --parents integrations/*/src/index.ts editors/neovim/{lua,plugin,ftdetect,queries} \
+  editors/tree-sitter-floe/src "$work/src/"
 mkdir "$work/src/.cargo"
 if ! (cd "$work/src" && cargo vendor --locked vendor >.cargo/config.toml 2>"$work/vendor.log"); then
   cat "$work/vendor.log" >&2
