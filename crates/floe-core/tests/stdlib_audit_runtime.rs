@@ -1326,6 +1326,25 @@ assert(!sameArray([], new Array<number>(1)));
 }
 
 #[test]
+fn array_position_agrees_with_structural_membership() {
+    strict_run(
+        r#"
+export fn index(xs: Array<Array<number>>, needle: Array<number>): Option<number> { xs |> Array.indexOf(needle) }
+export fn member(xs: Array<Array<number>>, needle: Array<number>): boolean { Array.contains(xs, needle) }
+export fn absent(xs: Array<Option<number>>): Option<number> { Array.indexOf(xs, None) }
+"#,
+        r#"
+const xs = [[1], [2], [1]];
+assert(member(xs, [1]) && index(xs, [1]) === 0);
+assert(!member(xs, [3]) && index(xs, [3]) === undefined);
+const holes = new Array<number | null | undefined>(2);
+holes[1] = null;
+assert(absent(holes) === 1);
+"#,
+    );
+}
+
+#[test]
 fn fallible_collection_ergonomics_partial_and_sparse_traversal() {
     strict_run(
         r#"
