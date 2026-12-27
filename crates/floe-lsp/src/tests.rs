@@ -29,6 +29,19 @@ fn build_index(source: &str) -> SymbolIndex {
 }
 
 #[test]
+fn match_guard_editor_diagnostic_targets_non_boolean_guard() {
+    let source = "fn invalid() {\nmatch 1 { value when \"yes\" -> value, _ -> 0 }\n}";
+    let analysed = analyse::analyse_module(source, ModuleInputs::default());
+    let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
+    let diagnostic = diagnostics.iter()
+        .find(|d| d.message.contains("match guard must be boolean"))
+        .expect("guard diagnostic");
+    assert_eq!(diagnostic.range.start.line, 1);
+    assert_eq!(diagnostic.range.start.character, 21);
+    assert_eq!(diagnostic.severity, Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR));
+}
+
+#[test]
 fn collect_error_editor_diagnostic_targets_incompatible_unwrap() {
     let source = "fn invalid(a: Result<number, string>, b: Result<number, number>) {\ncollect { const first = a? b? }\n}";
     let analysed = analyse::analyse_module(source, ModuleInputs::default());
