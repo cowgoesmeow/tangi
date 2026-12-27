@@ -148,6 +148,24 @@ def test_comparison_does_not_enter_jsx_context(lsp, tmp_path):
     assert "className" not in labels
 
 
+def test_pipe_modules_take_precedence_over_ambient_globals(lsp, tmp_path):
+    (tmp_path / "tsconfig.json").write_text('{"compilerOptions":{"lib":["ES2022","DOM"]}}')
+    for suffix, expected in [("Arr", "Array"), ("Array.", "map"), ("Array.red", "reduce"), ("Option.", "unwrapOr")]:
+        uri = (tmp_path / f"{expected}.fl").as_uri()
+        line = f"    const result = items |> {suffix}"
+        open_doc(lsp, uri, f"fn quote(items: Array<number>) {{\n{line}\n    items\n}}\n")
+        labels = completion_labels(lsp.completion(uri, 1, len(line)))
+        assert expected in labels
+        assert "toString" not in labels
+
+
+def test_bound_module_name_keeps_its_own_fields(lsp, tmp_path):
+    uri = (tmp_path / "bound.fl").as_uri()
+    line = "    Array.ca"
+    open_doc(lsp, uri, f"type Profile = {{ caption: string }}\nfn read(Array: Profile) {{\n{line}\n}}\n")
+    assert completion_labels(lsp.completion(uri, 2, len(line))) == ["caption"]
+
+
 def test_unknown_module_member_prefix_does_not_leak_keywords(lsp, tmp_path):
     uri = (tmp_path / "module.fl").as_uri()
     source = "const result = Array.zzz"

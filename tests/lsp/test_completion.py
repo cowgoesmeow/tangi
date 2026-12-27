@@ -30,16 +30,18 @@ class TestCompletionPipe:
     def test_after_pipe_has_items(self, lsp):
         open_doc(lsp, URI, F.COMPLETION_PIPE)
         labels = completion_labels(lsp.completion(URI, 1, len("const result = nums |> ")))
-        assert len(labels) > 0
+        assert {"map", "Array"} <= set(labels)
 
     def test_array_module_methods(self, lsp):
-        open_doc(lsp, URI, "nums = [1, 2, 3]\nconst r = nums |> Array.\n")
-        labels = completion_labels(lsp.completion(URI, 1, len("r = nums |> Array.")))
-        assert any(m in labels for m in ["map", "filter", "reduce", "sort", "length"]), f"Labels: {labels[:15]}"
+        line = "const r = nums |> Array."
+        open_doc(lsp, URI, f"const nums = [1, 2, 3]\n{line}\n")
+        labels = completion_labels(lsp.completion(URI, 1, len(line)))
+        assert {"map", "filter", "reduce"} <= set(labels)
 
     def test_array_module_offers_comparator_sort(self, lsp):
-        open_doc(lsp, URI, "nums = [1, 2, 3]\nconst r = nums |> Array.\n")
-        labels = completion_labels(lsp.completion(URI, 1, len("r = nums |> Array.")))
+        line = "const r = nums |> Array.so"
+        open_doc(lsp, URI, f"const nums = [1, 2, 3]\n{line}\n")
+        labels = completion_labels(lsp.completion(URI, 1, len(line)))
         assert "sortWith" in labels, f"Labels: {labels[:30]}"
 
     def test_string_module_methods(self, lsp):

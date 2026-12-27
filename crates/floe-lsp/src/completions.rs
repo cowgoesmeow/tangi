@@ -96,41 +96,20 @@ impl FloeLsp {
         }
 
         let registry = StdlibRegistry::new();
+        let receiver = identifier_before_dot(&doc.content, offset);
+        let member = doc.member_at_offset(offset);
+        // TypeScript ambient globals (e.g. ArrayConstructor) can supply a typed
+        // receiver even for Floe modules. Keep real bindings and chained fields.
+        let module = receiver.filter(|name| {
+            registry.is_module(name)
+                && member.is_none_or(|m| {
+                    m.receiver_span.len() == name.len()
+                        && doc.references.definition_at(m.receiver_span).is_none()
+                })
+        });
 
-        // ── Dot-access field completions ────────────────────────
-        let members = if let Some(member) = doc.member_at_offset(offset) {
-            Some(super::completion::type_field_completions(
-                &member.receiver_type.to_string(),
-                &prefix,
-                &doc.type_map,
-                &doc.index,
-                |name| doc.foreign.get(name).map(|s| &s.ts_type),
-            ))
-        } else if let Some(obj_name) = identifier_before_dot(&doc.content, offset)
-            && !registry.is_module(obj_name)
-        {
-            Some(dot_access_completions(
-                obj_name,
-                &prefix,
-                &doc.type_map,
-                &doc.index,
-                |name| doc.foreign.get(name).map(|s| &s.ts_type),
-            ))
-        } else {
-            None
-        };
-        if let Some(mut items) = members {
-            if items.is_empty() {
-                items = lambda_event_completions(&doc.content, offset, &prefix).unwrap_or_default();
-            }
-            // Always return here — never fall through to global completions in dot context.
-            // If we can't resolve fields, returning empty is better than dumping every symbol.
-            return Ok(Some(CompletionResponse::Array(items)));
-        }
-
-        // ── Stdlib module method completions (Array., String., etc.) ──
-        if let Some(module_name) = stdlib_module_prefix(&doc.content, offset, &registry) {
-            let functions = registry.module_functions(&module_name);
+        if let Some(module_name) = module {
+            let functions = registry.module_functions(module_name);
             if !functions.is_empty() {
                 let items: Vec<CompletionItem> = functions
                     .into_iter()
@@ -158,10 +137,45 @@ impl FloeLsp {
             }
         }
 
+        // ── Dot-access field completions ────────────────────────
+        let members = if let Some(member) = member {
+            Some(super::completion::type_field_completions(
+                &member.receiver_type.to_string(),
+                &prefix,
+                &doc.type_map,
+                &doc.index,
+                |name| doc.foreign.get(name).map(|s| &s.ts_type),
+            ))
+        } else {
+            receiver.map(|obj_name| {
+                dot_access_completions(obj_name, &prefix, &doc.type_map, &doc.index, |name| {
+                    doc.foreign.get(name).map(|s| &s.ts_type)
+                })
+            })
+        };
+        if let Some(mut items) = members {
+            if items.is_empty() {
+                items = lambda_event_completions(&doc.content, offset, &prefix).unwrap_or_default();
+            }
+            // Always return here — never fall through to global completions in dot context.
+            // If we can't resolve fields, returning empty is better than dumping every symbol.
+            return Ok(Some(CompletionResponse::Array(items)));
+        }
+
         // ── Pipe-aware completions ──────────────────────────────
         if is_pipe_context(&doc.content, offset) {
             let piped_type = resolve_piped_type(&doc.content, offset - prefix.len(), &doc.type_map);
-            let items = self.pipe_completions(&docs, &uri, &prefix, piped_type.as_deref());
+            let mut items =
+                Self::pipe_completions(&registry, &docs, &uri, &prefix, piped_type.as_deref());
+            // Clients filter the initial list locally as the user types `Arr`.
+            if prefix.is_empty() || prefix.starts_with(char::is_uppercase) {
+                let mut seen = items
+                    .iter()
+                    .filter(|item| item.label.starts_with(char::is_uppercase))
+                    .map(|item| item.label.clone())
+                    .collect();
+                add_modules(&registry, &prefix, &mut seen, &mut items);
+            }
             return Ok(Some(CompletionResponse::Array(items)));
         }
 
@@ -276,20 +290,7 @@ impl FloeLsp {
             }
         }
 
-        for module in registry
-            .all_functions()
-            .iter()
-            .map(|function| function.module)
-        {
-            if module.starts_with(&prefix) && !seen.contains(module) {
-                seen.insert(module.to_owned());
-                items.push(CompletionItem {
-                    label: module.to_string(),
-                    kind: Some(CompletionItemKind::MODULE),
-                    ..Default::default()
-                });
-            }
-        }
+        add_modules(&registry, &prefix, &mut seen, &mut items);
 
         // Keywords
         for (kw, snippet) in KEYWORDS {
@@ -326,17 +327,25 @@ impl FloeLsp {
 
 // ── Completion heuristic helpers ─────────────────────────────────
 
-/// Detect if the cursor is right after `ModuleName.` where ModuleName is a known
-/// stdlib module. Returns the module name if found.
-///
-/// For example, in `Array.m|` (where `|` is cursor), this returns `Some("Array")`.
-/// In `nums |> Array.f|`, this also returns `Some("Array")`.
-fn stdlib_module_prefix(source: &str, offset: usize, registry: &StdlibRegistry) -> Option<String> {
-    let candidate = super::completion::identifier_before_dot(source, offset)?;
-    if registry.is_module(candidate) {
-        Some(candidate.to_string())
-    } else {
-        None
+fn add_modules(
+    registry: &StdlibRegistry,
+    prefix: &str,
+    seen: &mut std::collections::HashSet<String>,
+    items: &mut Vec<CompletionItem>,
+) {
+    for module in registry
+        .all_functions()
+        .iter()
+        .map(|function| function.module)
+    {
+        if module.starts_with(prefix) && !seen.contains(module) {
+            seen.insert(module.to_owned());
+            items.push(CompletionItem {
+                label: module.to_string(),
+                kind: Some(CompletionItemKind::MODULE),
+                ..Default::default()
+            });
+        }
     }
 }
 
