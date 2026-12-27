@@ -53,6 +53,12 @@ export function reading(xs: number[], index: number): number {
 
 Both preserve a reading of `0` and return `-1` for an absent index. Floe gives `xs[index]` the type `Option<number>` even without a TypeScript configuration. For a fixed tuple such as `("Bay", 0)`, `pair[1]` gives the number directly and `pair[2]` fails to compile. If the readings themselves can be absent, store each in a record so a missing row stays distinct from a missing reading.
 
+## Search by value
+
+[Try the bundle example](/playground/?example=bundles) with two lists of the same SKUs. `Array.indexOf` and `Array.contains` compare contents, so a newly constructed list can match one already in the catalog. The first matching position is `Some(index)`; a miss is `None`. Both searches skip holes in sparse JavaScript arrays, as does `Result.collect` when gathering successes or errors.
+
+Arrays compare by length and entries. Two maps need the same keys and structurally equal values. Sets need the same members. Map keys and set members follow JavaScript membership rules, so object identity matters there; insertion order does not.
+
 ## Converting strings and iterables
 
 Convert a string to Unicode code points before using an indexed mapper.
@@ -177,6 +183,10 @@ export function describe(reading: Reading): string {
 For `{ station: { name: "Bay" }, value: -2 }`, the exports return `"Bay"` and `"Bay: -2°C"`. Explicit placeholders replace normal first-argument insertion. Floe evaluates the pipe input once even when several placeholders use it. Direct property access is simpler for this small TypeScript example; placeholders become useful when a record arrives at the end of a longer pipeline.
 
 ## Exhaustive matching
+
+An array match must cover every length and every possible element. Pair `[]` with `[head, ..tail]` for the common empty/nonempty split. Starting the second pattern with two elements misses singletons. A literal head restricts the values it covers, and a guarded arm can fall through.
+
+In a named variant pattern, use each declared label at most once. In `Packed { bags: count }`, `bags` is the public field and `count` is your local binding.
 
 Instead of a boolean flag plus a potentially stale measurement, make only the online state carry a reading.
 

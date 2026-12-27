@@ -205,6 +205,8 @@ type Config = {
 // Config { baseUrl: "https://api.com" }           → uses all defaults
 // Config { baseUrl: "https://api.com", timeout: 10000 } → overrides timeout
 
+// For trusted TS f(x?: T | null), pass Unchanged (omit), Clear (null), or Value(x).
+// A missing nonfinal argument is undefined. A plain payload or legacy Option still works.
 // Settable<T> — three-state type for partial updates (PATCH-style)
 type UpdateUser = {
     name: Settable<string> = Unchanged,
@@ -489,7 +491,8 @@ match appError {
     _ -> showGenericError(appError),
 }
 
-// Array pattern matching
+// Named variant labels must be unique declared fields; aliases rename bindings only.
+// Array patterns must cover every length and element; guarded arms do not prove coverage.
 match items {
     [] -> "empty",
     [only] -> `just ${only}`,
@@ -598,7 +601,7 @@ result |> Result.inspect((v) => Console.log(v))
 result |> Result.inspectErr((e) => Console.error(e))
 Result.zip(fetchUser(id), fetchProfile(id))   // Result<(User, Profile), Error>
 Result.all([Ok(1), Ok(2), Err("fail")])        // Err("fail")
-Result.collect([Ok(0), Err("a"), Err("b")])  // Err(["a", "b"]); collect([]) is Ok([])
+Result.collect([Ok(0), Err("a"), Err("b")])  // Err(["a", "b"]); skips holes; collect([]) is Ok([])
 // collect visits every Result, preserves order and payloads, and accumulates every error.
 Result.any([Err("a"), Ok(1), Err("b")])        // Ok(1)
 users |> Array.mapResult(validateUser)          // Result<Array<ValidUser>, Error>
@@ -615,7 +618,7 @@ items |> Array.partitionMap(validateItem)          // (Array<ValidItem>, Array<E
 // Calls the Result-returning mapper once per item, left to right, keeping both successes and errors.
 nested |> Array.flatten                           // Array<Array<T>> -> Array<T>
 users |> Array.uniqueBy(.email)                   // deduplicate by key function (keeps first)
-const idx = ["a", "b", "c"] |> Array.indexOf("b")  // Some(1) — Option<number>, None if not found
+const idx = ["a", "b", "c"] |> Array.indexOf("b")  // Some(1) — Option<number>, structural like contains; skips holes
 items |> Array.findLast(.done)                    // find from end
 const firstParsed = ["bad", "0", "2"] |> Array.findMap((s) => Number.parse(s) |> Result.toOption)
 // Array.findMap(items, f): (Array<T>, (T) -> Option<U>) -> Option<U>
@@ -693,10 +696,10 @@ const merged = Map.merge(defaults, config)
 
 // Record<K, V> — plain-object maps (from TS Record<string, T> interop)
 // Use Record.* instead of Map.* for imported TS lookup tables and dictionaries
-const icon = Record.get(ICONS, key)       // Option<string>  → compiles to ICONS[key]
+const icon = Record.get(ICONS, key)       // Option<string>  → own entry only, never an inherited value
 const keys = ICONS |> Record.keys         // Array<string>   → Object.keys(ICONS)
 const vals = ICONS |> Record.values       // Array<string>   → Object.values(ICONS)
-const has = Record.has(ICONS, key)        // boolean         → (key in ICONS)
+const has = Record.has(ICONS, key)        // boolean         → own property only
 const n = ICONS |> Record.size            // number          → Object.keys(ICONS).length
 
 // Http — pipe-friendly fetch with Result (already returns Result natively)
@@ -1489,7 +1492,7 @@ Mappings do not bypass runtime checks. Shared declarations must agree across tar
 2. **Return types can be inferred**, including on exports. Use `: T` to fix a public result type. Each generic call infers its own type arguments; repeated occurrences of a type parameter must agree. Imported signatures retain the producer's type bindings.
 3. **match is exhaustive** — all variants must be handled
 4. **`?` only works** inside functions returning `Result` or `Option`; **`|> await` requires** return type `Promise<T>` (or `async fn`)
-5. **`==` is structural equality** — only between same types. `null` and `undefined` both mean `None` for Option, not for Settable.
+5. **`==` is structural equality** — only between same types. `null` and `undefined` both mean `None` for Option, not for Settable. Arrays compare lengths and entries. Maps use native keys and structural values; sets use native membership. Insertion order is irrelevant.
 6. **Bracket indexing** — `xs[i]` on `Array<T>` returns `Option<T>` like `Array.at(xs, i)`. Use a record around optional elements to distinguish a missing index from a present `None`. Fixed tuples require an in-range integer literal and return the element itself. Use `Map.get(map, key)` or `Record.get(obj, key)` for dynamic keys.
 7. **npm imports are untrusted by default** — calls auto-wrap in `Result<T, Error>`. `import trusted` changes error handling, not type checking. Missing package: **E013**. Native direct calls require declarations (including `@types/node` for Node); overloads and generic results are resolved per call. Validate `any` or `unknown` in a typed wrapper (**E059**). Compatibility-only calls may still warn **W004**. A destructured `error` field is not necessarily an `Error`; validate unknown values with `parse<{ message: string }>` before reading `.message`.
    For a TypeScript result like `[string, ...number[]]`, expose `{ name: string, values: number[] }` in an adapter. The rest can be empty, so never claim a second element is required.

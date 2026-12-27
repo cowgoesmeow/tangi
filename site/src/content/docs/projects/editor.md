@@ -61,6 +61,8 @@ After a dependency changes on disk, hover and completion can briefly wait for th
 
 After upgrading the compiler, restart the language server so the editor uses the new version. In 0.17, conflicting `if` branch diagnostics highlight the result expression. Quick fixes can unquote `"true"` or `"false"` used directly as conditions, but do not convert arbitrary strings or numbers. Preview the same corrections with [the CLI](/reference/cli/#condition-diagnostics).
 
+Match-arm snippets follow the subject’s type, including variants imported from another module. Renaming a local binding expands constructor and pattern shorthand when necessary to preserve the original field name.
+
 ## Highlighting and formatting
 
 The VSIX includes its own syntax grammar. Neovim uses the parser and queries bundled with the matching CLI.
