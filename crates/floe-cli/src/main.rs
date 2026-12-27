@@ -650,7 +650,7 @@ fn cmd_build_stdin() -> Result<()> {
 // ── Build ────────────────────────────────────────────────────────
 
 fn cmd_build(project: &Project, inputs: Option<&mut watch::Inputs>) -> Result<()> {
-    build_project(project, inputs, true)
+    build_project(project, inputs, true).map(|_| ())
 }
 
 fn compile_project_inputs(
@@ -746,7 +746,7 @@ fn build_project(
     project: &Project,
     mut inputs: Option<&mut watch::Inputs>,
     allow_standalone: bool,
-) -> Result<()> {
+) -> Result<std::collections::BTreeSet<PathBuf>> {
     let path = &project.source;
     let mut skipped = Vec::new();
     let files = discover_fl_files(path, project.implicit, &mut |dir| {
@@ -776,7 +776,7 @@ fn build_project(
             &project.prefix,
         )?;
         println!("\n{} file(s) compiled successfully", files.len());
-        return Ok(());
+        return Ok(Default::default());
     }
     let cwd = &project.root;
     let pending = compile_project_inputs(cwd, &files, inputs.as_deref_mut(), standalone.as_mut())?;
@@ -827,7 +827,16 @@ fn build_project(
     if let Some(cache) = &mut standalone {
         cache.fingerprint_outputs(&artifacts);
     }
-    publish::publish_excluding(&project.output, scope, artifacts, &skipped, &project.prefix)?;
+    let generated = if inputs.is_some() {
+        publish::publish_excluding_tracked(
+            &project.output, scope, artifacts, &skipped, &project.prefix,
+        )?
+    } else {
+        publish::publish_excluding(
+            &project.output, scope, artifacts, &skipped, &project.prefix,
+        )?;
+        Default::default()
+    };
     if let Some((digest, receipt)) = stamp {
         let _ = receipt.save(digest);
     }
@@ -835,7 +844,7 @@ fn build_project(
         cache.save(project);
     }
     println!("\n{compiled} file(s) compiled successfully");
-    Ok(())
+    Ok(generated)
 }
 
 // ── Check ────────────────────────────────────────────────────────

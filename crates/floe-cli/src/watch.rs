@@ -584,14 +584,14 @@ fn rebuild(
     let (action, result) = if let Some(scope) = build {
         let output = &settings.output;
         let result = if source.try_exists()? {
-            cmd_build(settings, Some(inputs))
+            crate::build_project(settings, Some(inputs), true)
         } else {
             // Only a scope observed at startup may be pruned.
-            publish::publish(output, scope, Default::default())
+            publish::publish_excluding_tracked(output, scope, Default::default(), &[], &settings.prefix)
         };
-        if result.is_ok() {
-            generated.extend(publish::generated_paths(output)?);
-        }
+        let result = result.map(|paths| {
+            generated.extend(paths);
+        });
         ("build", result)
     } else if let Mode::Test {
         filter,
