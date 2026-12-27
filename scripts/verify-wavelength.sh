@@ -2,7 +2,7 @@
 # Opt-in disposable rehearsal. Omit the candidate CLI for a previous-only baseline.
 set -euo pipefail
 source_root=$(realpath -e "${1:?pass the wavelength-floe workspace}")
-[[ $source_root == /home/arslan/hobby/wavelength-floe ]]
+[[ $source_root == "$(realpath -e "$HOME/hobby/wavelength-floe")" ]]
 previous=$(realpath -e "${2:?pass the previous compiler}")
 stages=(install)
 candidate=
@@ -49,7 +49,7 @@ ln -s "$work/node_modules-probe" consumer/node_modules
 cat > consumer/contracts.ts <<'TS'
 import { getStateNameFromCode, getStateCodeFromName, toTitleCase } from '@wavelength/core';
 import { greet, type Greeting } from '@wavelength/testcore';
-import { compareExperience } from '../packages/core/src/generated/experience.js';
+import { compareExperience } from '../internal/experience.js';
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
 type Contracts = [
@@ -110,7 +110,7 @@ for stage in "${stages[@]}"; do
   ln -sfn "$cli" bin/floe
   echo "$stage: $(floe --version)"
   # Never let a successful prior stage's outputs satisfy the next compiler.
-  rm -rf packages/core/dist packages/core/.floe packages/testcore/dist packages/testcore/.floe
+  rm -rf internal packages/core/dist packages/core/.floe packages/testcore/dist packages/testcore/.floe
   (
     cd packages/core
     floe check src/floe
@@ -126,6 +126,12 @@ for stage in "${stages[@]}"; do
             getStateCodeFromName("California") !== "CA" || getStateCodeFromName("") !== null) process.exit(1);'
     done
   )
+  # tsdown publishes the public entry declarations, not the private month helper.
+  # Emit its contract separately so consumer probes never resolve the source .ts.
+  "$source_root/packages/testcore/node_modules/.bin/tsc" --strict --skipLibCheck \
+    --module NodeNext --target ES2022 --declaration --emitDeclarationOnly \
+    --outDir internal packages/core/src/generated/experience.ts
+  sha256sum internal/experience.d.ts >> "$work/$stage.types"
   (cd packages/testcore && bun run test)
   "$source_root/packages/testcore/node_modules/.bin/tsc" -p consumer/tsconfig.json
   for runtime in node bun; do
