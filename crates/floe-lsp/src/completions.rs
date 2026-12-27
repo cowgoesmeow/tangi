@@ -25,7 +25,7 @@ const EVENT_HANDLERS: &[&str] = &[
 
 use super::completion::{
     dot_access_completions, identifier_before_dot, is_in_comment, is_in_string_literal,
-    is_pipe_context, paths, resolve_piped_type,
+    is_pipe_context, paths,
 };
 use super::index::{SymbolIndex, VariantShapeHint, symbol_kind_to_completion};
 use super::stdlib_hover;
@@ -165,9 +165,17 @@ impl FloeLsp {
 
         // ── Pipe-aware completions ──────────────────────────────
         if is_pipe_context(&doc.content, offset) {
-            let piped_type = resolve_piped_type(&doc.content, offset - prefix.len(), &doc.type_map);
+            let piped_type = super::completion::pipe_receiver_type(doc, offset);
             let mut items =
                 Self::pipe_completions(&registry, &docs, &uri, &prefix, piped_type.as_deref());
+            let imports = workspace::local_imports(&uri, &prefix, &docs, Some(piped_type.as_deref()));
+            let visible: std::collections::HashSet<_> = doc.index.completions_at(offset)
+                .into_iter().map(|symbol| symbol.name.clone())
+                .chain(doc.environment_globals.iter().cloned()).collect();
+            drop(docs);
+            items.extend(tokio::task::spawn_blocking(move || imports.finish()).await
+                .expect("local pipe import worker panicked").into_iter()
+                .filter(|item| !visible.contains(&item.label)));
             // Clients filter the initial list locally as the user types `Arr`.
             if prefix.is_empty() || prefix.starts_with(char::is_uppercase) {
                 let mut seen = items
@@ -219,7 +227,7 @@ impl FloeLsp {
         let mut items = Vec::new();
 
         // Symbols from the current document
-        for sym in doc.index.all_completions() {
+        for sym in doc.index.completions_at(offset) {
             if !prefix.is_empty() && !sym.name.starts_with(&prefix) {
                 continue;
             }
@@ -250,34 +258,20 @@ impl FloeLsp {
             .as_ref()
             .map(|project| project.linked_exports.clone())
             .unwrap_or_default();
-        let mut relative_imports = Vec::new();
-        for (other_uri, other_doc) in docs.iter() {
-            if other_uri == &uri || other_uri.path().ends_with("/floe.config.fl") {
-                continue;
-            }
-            let Some(specifier) = workspace::relative_import_specifier(&uri, other_uri) else {
-                continue;
-            };
-            let Some(program) = &other_doc.typed_program else {
-                continue;
-            };
-            for (name, kind) in workspace::exported_names(program) {
-                if name.starts_with(&prefix) && !seen.contains(&name) {
-                    relative_imports.push(workspace::import_item(name, kind, &specifier));
-                }
-            }
-        }
+        let relative_imports = workspace::local_imports(&uri, &prefix, &docs, None);
 
         // TypeScript graph collection and checker acquisition can be slow.
         // Keep neither the document read lock nor any typed AST in that worker.
         drop(docs);
+        let relative_imports = tokio::task::spawn_blocking(move || relative_imports.finish()).await
+            .expect("local import worker panicked");
         for item in auto_imports.finish(prefix.clone(), linked_exports).await {
-            if seen.insert(item.label.clone()) {
+            if !seen.contains(&item.label) {
                 items.push(item);
             }
         }
         for item in relative_imports {
-            if seen.insert(item.label.clone()) {
+            if !seen.contains(&item.label) {
                 items.push(item);
             }
         }
@@ -857,4 +851,244 @@ mod match_subject_tests {
         let index = SymbolIndex::build(&analysed.program, &analysed.name_types, &analysed.name_type_map);
         assert!(detect_match_context("match missing { ", 16, &index).is_none());
     }
+}
+
+#[cfg(test)]
+mod lexical_completion_tests {
+    use super::*;
+
+    async fn lookup(source: &str, offset: usize) -> Vec<CompletionItem> {
+        lookup_uri(source, offset, tower_lsp::lsp_types::Url::parse("untitled:lexical-completion").unwrap()).await
+    }
+
+    async fn lookup_uri(source: &str, offset: usize, uri: tower_lsp::lsp_types::Url) -> Vec<CompletionItem> {
+        lookup_uri_overlays(source, offset, uri, &[]).await
+    }
+
+    async fn lookup_uri_overlays(
+        source: &str,
+        offset: usize,
+        uri: tower_lsp::lsp_types::Url,
+        overlays: &[(tower_lsp::lsp_types::Url, &str)],
+    ) -> Vec<CompletionItem> {
+        let mut client = None;
+        let (_service, _socket) = tower_lsp::LspService::new(|value| {
+            client = Some(value.clone());
+            FloeLsp::new(value)
+        });
+        let server = FloeLsp::new(client.unwrap());
+        let (doc, _) = FloeLsp::analyse_document(
+            &mut None, &std::collections::HashMap::new(), &uri,
+            &std::sync::Arc::from(source), 1, || false,
+        ).unwrap();
+        server.documents.write().await.insert(uri.clone(), doc);
+        for (uri, source) in overlays {
+            let (doc, _) = FloeLsp::analyse_document(
+                &mut None, &std::collections::HashMap::new(), uri,
+                &std::sync::Arc::from(*source), 1, || false,
+            ).unwrap();
+            server.documents.write().await.insert(uri.clone(), doc);
+        }
+        let response = server.handle_completion(CompletionParams {
+            text_document_position: tower_lsp::lsp_types::TextDocumentPositionParams::new(
+                tower_lsp::lsp_types::TextDocumentIdentifier::new(uri),
+                crate::offset_to_position(source, offset),
+            ),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        }).await.unwrap().unwrap();
+        let CompletionResponse::Array(items) = response else { panic!("expected completion array") };
+        items
+    }
+
+    #[tokio::test]
+    async fn local_import_lookup_uses_nearest_app_package_and_unsaved_overlay() {
+        let workspace = tempfile::tempdir().unwrap();
+        std::fs::write(workspace.path().join("package.json"), "{}").unwrap();
+        std::fs::create_dir(workspace.path().join("node_modules")).unwrap();
+        let app = workspace.path().join("packages/app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("package.json"), "{}").unwrap();
+        let sibling = app.join("sibling.fl");
+        std::fs::write(&sibling, "export const siblingExport = 1").unwrap();
+        let uri = tower_lsp::lsp_types::Url::from_file_path(app.join("main.fl")).unwrap();
+        let source = "const visible = 1\n";
+        let items = lookup_uri(source, source.len(), uri.clone()).await;
+        assert!(items.iter().any(|item| item.label == "siblingExport"));
+        let target = tower_lsp::lsp_types::Url::from_file_path(sibling).unwrap();
+        let items = lookup_uri_overlays(source, source.len(), uri,
+            &[(target, "export const unsavedSibling = 2")]).await;
+        assert!(items.iter().any(|item| item.label == "unsavedSibling"));
+        assert!(!items.iter().any(|item| item.label == "siblingExport"));
+    }
+
+    #[tokio::test]
+    async fn pipe_import_lookup_avoids_bound_names_but_preserves_unbound_choices() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("package.json"), "{}").unwrap();
+        for module in ["a", "b"] {
+            std::fs::write(project.path().join(format!("{module}.fl")),
+                "export fn transform(value: number): number { value }").unwrap();
+        }
+        let uri = tower_lsp::lsp_types::Url::from_file_path(project.path().join("main.fl")).unwrap();
+        let source = "import { transform } from \"./a\"\nconst xs = 1\nconst result = xs |> trans";
+        let items = lookup_uri(source, source.len(), uri.clone()).await;
+        let transforms: Vec<_> = items.iter().filter(|item| item.label == "transform").collect();
+        assert_eq!(transforms.len(), 1, "{transforms:?}");
+        assert!(transforms[0].additional_text_edits.is_none());
+        let shadowed = "fn use(xs: number, transform: string): number { xs |> trans }";
+        let cursor = shadowed.find("|> trans").unwrap() + "|> trans".len();
+        let items = lookup_uri(shadowed, cursor, uri.clone()).await;
+        assert!(!items.iter().any(|item| item.label == "transform"
+            && item.additional_text_edits.is_some()), "{items:?}");
+        let source = "const xs = 1\nconst result = xs |> trans";
+        let items = lookup_uri(source, source.len(), uri).await;
+        let transforms: Vec<_> = items.iter().filter(|item| item.label == "transform").collect();
+        assert_eq!(transforms.len(), 2, "{transforms:?}");
+        assert_ne!(transforms[0].additional_text_edits, transforms[1].additional_text_edits);
+    }
+
+    #[tokio::test]
+    async fn normal_lookup_hides_for_method_parameters_outside_method() {
+        let source = "type Counter = { count: number }\nfor Counter {\nfn add(self, qty: number): number { self.count + qty }\n}\nfn compareBy(value: number): number {\nvalue\n}\n";
+        let items = lookup(source, source.rfind("\nvalue\n").unwrap() + 1).await;
+        assert!(items.iter().any(|item| item.label == "value"));
+        assert!(!items.iter().any(|item| item.label == "qty" || item.label == "self"));
+        let method = lookup(source, source.find("self.count").unwrap()).await;
+        assert!(method.iter().any(|item| item.label == "qty"));
+        assert!(method.iter().any(|item| item.label == "self"));
+    }
+
+    #[tokio::test]
+    async fn pipe_lookup_uses_the_lexical_receiver_not_last_parameter_name() {
+        let source = "fn first(xs: Option<number>): Option<number> { xs |> map(fn(x) { x }) }\nfn second(xs: Array<number>): Array<number> { xs |> map(fn(x) { x }) }\n";
+        for (start, module) in [(0, "Option"), (source.find("fn second").unwrap(), "Array")] {
+            let cursor = start + source[start..].find("|> ma").unwrap() + "|> ma".len();
+            let items = lookup(source, cursor).await;
+            let map = items.iter().find(|item| item.label == "map").unwrap();
+            assert!(map.detail.as_ref().unwrap().starts_with(&format!("(for {module})")),
+                "{module}: {map:?}");
+            assert!(map.sort_text.as_ref().unwrap().starts_with('0'));
+        }
+    }
+
+    #[tokio::test]
+    async fn unopened_incompatible_map_does_not_hide_stdlib_pipe() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("package.json"), "{}").unwrap();
+        std::fs::write(project.path().join("other.fl"),
+            "export fn map(value: string): string { value }").unwrap();
+        let uri = tower_lsp::lsp_types::Url::from_file_path(project.path().join("main.fl")).unwrap();
+        let source = "fn first(xs: Array<number>): Array<number> { xs |> map(fn(x) { x }) }";
+        let cursor = source.find("|> ma").unwrap() + "|> ma".len();
+        let items = lookup_uri(source, cursor, uri).await;
+        let maps: Vec<_> = items.iter().filter(|item| item.label == "map").collect();
+        let stdlib = maps.iter().find(|item| item.additional_text_edits.is_none()).unwrap();
+        assert!(stdlib.detail.as_ref().unwrap().starts_with("(for Array)"), "{maps:?}");
+        assert!(stdlib.sort_text.as_ref().unwrap().starts_with('0'));
+        let imported = maps.iter().find(|item| item.additional_text_edits.is_some()).unwrap();
+        assert!(imported.sort_text.as_ref().unwrap().starts_with('1'));
+    }
+
+    #[tokio::test]
+    async fn loose_buffer_lookup_does_not_discover_unopened_neighbors() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("unrelated.fl"),
+            "export const unrelatedNeighbor = 1").unwrap();
+        let uri = tower_lsp::lsp_types::Url::from_file_path(directory.path().join("main.fl")).unwrap();
+        let source = "const visible = 1\n";
+        let items = lookup_uri(source, source.len(), uri).await;
+        assert!(items.iter().any(|item| item.label == "visible"));
+        assert!(!items.iter().any(|item| item.label == "unrelatedNeighbor"));
+    }
+
+    #[tokio::test]
+    async fn normal_lookup_at_parameter_reference_start_keeps_visible_parameter() {
+        let source = "fn first(hidden: number) { hidden }\nfn second(visible: number) { visible }";
+        let items = lookup(source, source.rfind("visible").unwrap()).await;
+        assert!(items.iter().any(|item| item.label == "visible"), "{items:?}");
+        assert!(!items.iter().any(|item| item.label == "hidden"));
+    }
+
+    #[tokio::test]
+    async fn normal_lookup_after_closing_brace_excludes_function_parameters() {
+        let source = "fn first(hidden: number) { hidden }";
+        let items = lookup(source, source.len()).await;
+        assert!(items.iter().any(|item| item.label == "first"));
+        assert!(!items.iter().any(|item| item.label == "hidden"));
+    }
+
+    #[tokio::test]
+    async fn normal_lookup_on_blank_line_after_local_keeps_local() {
+        let source = "fn outer(): number {\n    const local = 42\n    \n}";
+        let offset = source.rfind("\n    \n").unwrap() + "\n    ".len();
+        let items = lookup(source, offset).await;
+        assert!(items.iter().any(|item| item.label == "local"), "{items:?}");
+    }
+
+    #[tokio::test]
+    async fn pipe_lookup_resolves_literals_calls_members_and_unwraps() {
+        for (setup, expression, receiver) in [
+            ("", "\"hello\"", "string"),
+            ("", "42", "number"),
+            ("", "true", "boolean"),
+            ("", "[1, 2]", "Array<number>"),
+            ("const users = [1, 2]\n", "users", "Array<number>"),
+            ("fn getUsers(): Array<number> { [1] }\n", "getUsers()", "Array<number>"),
+            ("const a = { b: { c: [1] } }\n", "a.b.c", "Array<number>"),
+        ] {
+            let source = format!("fn accept(value: {receiver}): {receiver} {{ value }}\n{setup}const output = {expression} |> accept");
+            let items = lookup(&source, source.len()).await;
+            let accept = items.iter().find(|item| item.label == "accept").unwrap();
+            assert!(accept.sort_text.as_ref().unwrap().starts_with('0'), "{expression}: {accept:?}");
+        }
+        for (wrapper, constructor) in [("Option<number>", "Some"), ("Result<number, string>", "Ok")] {
+            let source = format!("fn accept(value: number): number {{ value }}\nfn use(input: {wrapper}): {wrapper} {{ {constructor}(input? |> accept) }}");
+            let cursor = source.find("|> accept").unwrap() + "|> accept".len();
+            let items = lookup(&source, cursor).await;
+            let accept = items.iter().find(|item| item.label == "accept").unwrap();
+            assert!(accept.sort_text.as_ref().unwrap().starts_with('0'), "{wrapper}: {accept:?}");
+        }
+    }
+
+    #[test]
+    fn normal_completions_respect_bindings_and_shadowing() {
+        let source = "const value = 1\nfn first(parameter: string): string {\nconst value = \"local\"\nvalue\n}\nfn second(other: number): number { other }\n";
+        let uri = tower_lsp::lsp_types::Url::from_file_path("/tmp/floe-scope-completion.fl").unwrap();
+        let (doc, _) = FloeLsp::analyse_document(
+            &mut None, &std::collections::HashMap::new(), &uri,
+            &std::sync::Arc::from(source), 1, || false,
+        ).unwrap();
+        let offset = source.find("\nvalue\n").unwrap() + 2;
+        let symbols = doc.index.completions_at(offset);
+        assert!(symbols.iter().any(|s| s.name == "parameter"));
+        assert!(!symbols.iter().any(|s| s.name == "other"));
+        let values: Vec<_> = symbols.iter().filter(|s| s.name == "value").collect();
+        assert_eq!(values.len(), 1);
+        assert!(values[0].start > source.find("fn first").unwrap());
+        let outside = doc.index.completions_at(source.len());
+        assert!(!outside.iter().any(|s| s.name == "parameter"));
+        assert_eq!(outside.iter().find(|s| s.name == "value").unwrap().start, 0);
+    }
+
+    #[test]
+    fn match_bindings_do_not_escape_their_arm() {
+        let source = "fn choose(input: Option<number>): number {\nmatch input {\nSome(bound) -> { const local = bound\nlocal },\nNone -> 0,\n}\n}\n";
+        let uri = tower_lsp::lsp_types::Url::from_file_path("/tmp/floe-match-completion.fl").unwrap();
+        let (doc, _) = FloeLsp::analyse_document(
+            &mut None, &std::collections::HashMap::new(), &uri,
+            &std::sync::Arc::from(source), 1, || false,
+        ).unwrap();
+        let inside = source.find("\nlocal }").unwrap() + 2;
+        let names = doc.index.completions_at(inside);
+        assert!(names.iter().any(|s| s.name == "bound"));
+        assert!(names.iter().any(|s| s.name == "local"));
+        let before = source.find("const local").unwrap();
+        assert!(!doc.index.completions_at(before).iter().any(|s| s.name == "local"));
+        let other_arm = source.find("None ->").unwrap() + 8;
+        let names = doc.index.completions_at(other_arm);
+        assert!(!names.iter().any(|s| s.name == "bound" || s.name == "local"));
+    }
+
 }

@@ -455,6 +455,15 @@ pub(super) enum CaptureContext {
     ConstArgument,
 }
 
+pub(super) type CollectReadRestore = (crate::lexer::span::Span, Option<Vec<(String, String)>>);
+
+pub(super) struct CollectScope {
+    pub reader: String,
+    pub skip: String,
+    pub used: bool,
+    pub restored: Vec<CollectReadRestore>,
+}
+
 /// Mutable emission state for the TypeScript generator.
 pub(crate) struct TypeScriptGenerator<'a> {
     pub(super) ctx: &'a TypeContext,
@@ -483,6 +492,10 @@ pub(crate) struct TypeScriptGenerator<'a> {
     pub(super) reserved_capture_names: HashSet<String>,
     /// Control-flow captures need to retain their checked contextual shape.
     pub(super) capture_context: CaptureContext,
+    /// Checked reads of collect-local bindings, keyed by lexical definition.
+    pub(super) collect_reads: HashMap<crate::lexer::span::Span, Vec<(String, String)>>,
+    /// Lexical collection scopes own metadata introduced by nested declarations.
+    pub(super) collect_scopes: Vec<CollectScope>,
 }
 
 impl<'a> TypeScriptGenerator<'a> {
@@ -503,6 +516,8 @@ impl<'a> TypeScriptGenerator<'a> {
             next_projection_binding: 0,
             reserved_capture_names: HashSet::new(),
             capture_context: CaptureContext::Expression,
+            collect_reads: HashMap::new(),
+            collect_scopes: Vec::new(),
         }
     }
 

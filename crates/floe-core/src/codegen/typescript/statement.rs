@@ -32,6 +32,9 @@ impl<'a> TypeScriptGenerator<'a> {
                 self.emit_expr(value),
                 pretty::str(";"),
             ]),
+            ItemKind::Function(decl) if !self.collect_scopes.is_empty() => {
+                self.emit_collect_function(item, decl)
+            }
             ItemKind::Function(decl) => self.emit_function(decl),
             ItemKind::TypeDecl(decl) => {
                 let emitted = self.emit_type_decl(decl);
@@ -444,6 +447,15 @@ impl<'a> TypeScriptGenerator<'a> {
     // ── Function ─────────────────────────────────────────────────
 
     fn emit_function(&mut self, decl: &TypedFunctionDecl) -> Document {
+        self.emit_function_named(decl, &decl.name, false)
+    }
+
+    pub(super) fn emit_function_named(
+        &mut self,
+        decl: &TypedFunctionDecl,
+        name: &str,
+        guarded_defaults: bool,
+    ) -> Document {
         // Derived function binding: fn name = expr → const name = expr;
         if decl.params.is_empty()
             && decl.return_type.is_none()
@@ -454,7 +466,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 docs.push(pretty::str("export "));
             }
             docs.push(pretty::str("const "));
-            docs.push(pretty::str(&decl.name));
+            docs.push(pretty::str(name));
             docs.push(pretty::str(" = "));
             docs.push(self.emit_expr(&decl.body));
             docs.push(pretty::str(";"));
@@ -468,17 +480,17 @@ impl<'a> TypeScriptGenerator<'a> {
             .contains(&decl.body.id);
         let mut docs = Vec::new();
         if async_overload {
-            docs.push(self.emit_async_adoption_overload(decl));
+            docs.push(self.emit_async_adoption_overload(decl, name));
             docs.push(pretty::str("\n"));
         }
         if decl.exported {
             docs.push(pretty::str("export "));
         }
-        if decl.async_fn {
+        if decl.async_fn && !guarded_defaults {
             docs.push(pretty::str("async "));
         }
         docs.push(pretty::str("function "));
-        docs.push(pretty::str(&decl.name));
+        docs.push(pretty::str(name));
         if !decl.type_params.is_empty() {
             docs.push(self.emit_type_params(&decl.type_params));
         }
@@ -535,27 +547,47 @@ impl<'a> TypeScriptGenerator<'a> {
         }
 
         docs.push(pretty::str(" "));
-        if is_unit_return {
-            docs.push(self.emit_block_expr(&decl.body));
-        } else if let Some(ret) = &decl.return_type
-            && let Some(body) = self.emit_filter_map_function_body(&decl.body, ret)
-        {
-            docs.push(body);
-        } else {
-            docs.push(self.emit_block_expr_with_return(&decl.body));
-        }
+        docs.push(self.emit_function_contents(decl, is_unit_return, guarded_defaults));
 
         self.current_type_param_bounds.clear();
         pretty::concat(docs)
     }
 
-    fn emit_async_adoption_overload(&mut self, decl: &TypedFunctionDecl) -> Document {
+    fn emit_function_contents(
+        &mut self,
+        decl: &TypedFunctionDecl,
+        is_unit_return: bool,
+        guarded_defaults: bool,
+    ) -> Document {
+        let context = std::mem::take(&mut self.collect_reads);
+        let body = if is_unit_return {
+            self.emit_block_expr(&decl.body)
+        } else if let Some(ret) = &decl.return_type
+            && let Some(body) = self.emit_filter_map_function_body(&decl.body, ret)
+        {
+            body
+        } else {
+            self.emit_block_expr_with_return(&decl.body)
+        };
+        self.collect_reads = context;
+        if guarded_defaults && decl.async_fn {
+            pretty::concat([
+                pretty::str("{ return (async () => "),
+                body,
+                pretty::str(")(); }"),
+            ])
+        } else {
+            body
+        }
+    }
+
+    fn emit_async_adoption_overload(&mut self, decl: &TypedFunctionDecl, name: &str) -> Document {
         let mut docs = Vec::new();
         if decl.exported {
             docs.push(pretty::str("export "));
         }
         docs.push(pretty::str("function "));
-        docs.push(pretty::str(&decl.name));
+        docs.push(pretty::str(name));
         if !decl.type_params.is_empty() {
             docs.push(self.emit_type_params(&decl.type_params));
         }
@@ -598,7 +630,7 @@ impl<'a> TypeScriptGenerator<'a> {
     }
 
     #[allow(clippy::unused_self)]
-    fn emit_type_params(&self, type_params: &[TypeParam]) -> Document {
+    pub(super) fn emit_type_params(&self, type_params: &[TypeParam]) -> Document {
         let mut s = String::from("<");
         for (i, tp) in type_params.iter().enumerate() {
             if i > 0 {
@@ -1320,10 +1352,10 @@ impl TypeScriptGenerator<'_> {
                 Step::Bind { name, value } => {
                     docs.push(self.emit_control_flow_capture(name, value));
                 }
-                Step::Callable { name, value, arity, option_slots } => {
+                Step::Callable { name, value, inputs } => {
                     docs.push(pretty::concat([
                         pretty::str(format!("const {name} = ")),
-                        self.emit_callable_inputs(None, value, &[], true, Some(*arity), &|slot| option_slots.contains(&slot)),
+                        self.emit_callable_inputs(None, value, &[], true, inputs.len(), &|slot| inputs[slot].as_deref()),
                         pretty::str(";"),
                     ]));
                 }
@@ -1419,17 +1451,8 @@ impl TypeScriptGenerator<'_> {
         docs: &mut Vec<Document>,
     ) {
         let result = format!("{name}$result");
-        let mut inner = value;
-        while let ExprKind::Grouped(grouped) = &inner.kind {
-            inner = grouped;
-        }
-        let collect_await = matches!(&inner.kind, ExprKind::Collect(items)
-                        if super::expression::collect_block_is_async(items));
         docs.push(pretty::concat([
-            pretty::str(format!(
-                "const {result} = {}",
-                if collect_await { "await " } else { "" }
-            )),
+            pretty::str(format!("const {result} = ")),
             self.emit_expr(value),
             pretty::str(";"),
             pretty::line(),
@@ -1456,15 +1479,8 @@ impl TypeScriptGenerator<'_> {
     ) {
         let label = format!("{name}$match");
         let mut arm_docs = Vec::new();
-        let subject_str = self.emit_expr_string(subject);
         for arm in arms {
-            let condition = self.emit_pattern_condition(subject, &arm.original.pattern);
-            let bindings = super::match_emit::collect_bindings(
-                &subject_str,
-                &subject.ty,
-                &arm.original.pattern,
-                self.ctx,
-            );
+            let (condition, bindings) = self.emit_pattern(subject, &arm.original.pattern);
             let mut body = Vec::new();
             for (binding, access) in bindings {
                 body.push(pretty::str(format!("const {binding} = {access};")));

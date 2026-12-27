@@ -107,13 +107,8 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
             let mut wrapped: Vec<(String, Type)> = fields
                 .iter()
                 .map(|f| {
-                    let ty = if f.optional
-                        && matches!(&f.ty, TsType::Union(parts) if parts.contains(&TsType::Null))
-                    {
-                        // x?: T | null → Settable<T>
-                        // Wrap the non-null inner type directly, skipping the Option wrapper
-                        let inner = wrap_non_null_inner(&f.ty);
-                        Type::Settable(Arc::new(inner))
+                    let ty = if f.preserves_clear() {
+                        Type::Settable(Arc::new(wrap_boundary_type(&f.ty).unwrap_option()))
                     } else if f.optional {
                         // x?: T → Option<T>
                         Type::option_of(wrap_non_null_inner(&f.ty))

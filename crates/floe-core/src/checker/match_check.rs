@@ -58,6 +58,8 @@ impl Checker {
         // Keep Named if the resolved type is Unknown (foreign npm types with no definition).
         let resolved_ty;
         let binding_ty = subject_ty; // original type, used for env binding
+        let resolved_subject = subject_ty.resolved();
+        let subject_ty = &resolved_subject;
         let subject_ty = if matches!(subject_ty, Type::Named(_) | Type::Applied { .. }) {
             let concrete = self.resolve_type_to_concrete(subject_ty);
             if matches!(concrete, Type::Unknown) {
@@ -258,6 +260,18 @@ impl Checker {
                         self.check_pattern(pat, ty);
                     }
                 } else {
+                    if !matches!(
+                        subject_ty,
+                        Type::Unknown | Type::Error | Type::Var(_) | Type::Foreign { .. }
+                    ) {
+                        self.emit_error_with_help(
+                            format!("tuple pattern used on non-tuple type `{subject_ty}`"),
+                            pattern.span,
+                            ErrorCode::TypeMismatch,
+                            "expected a tuple",
+                            "match the value with a pattern for its type instead",
+                        );
+                    }
                     for pat in patterns {
                         self.check_pattern(pat, &Type::Unknown);
                     }

@@ -42,6 +42,9 @@ export async fn propagation(source: () -> Promise<Result<number, string>>): Resu
     const n = (source() |> await)?
     Ok(n + 7)
 }
+export fn strings(path: string): string {
+    match path { "/users/{id}/posts/{post}" -> id, "/users/{id}" -> id, _ -> "missing" }
+}
 export fn unused(): string { "WORKLOAD_TREE_SHAKE_ME" }
 `;
 
@@ -72,9 +75,15 @@ export async function propagation(source: () => Promise<Result<number, string>>)
     if (!result.ok) return result;
     return { ok: true, value: result.value + 7 };
 }
+export function strings(path: string): string {
+  const pieces = path.split("/");
+  if (pieces[0] === "" && pieces[1] === "users" && pieces[2] &&
+      (pieces.length === 3 || pieces.length === 5 && pieces[3] === "posts" && pieces[4])) return pieces[2];
+  return "missing";
+}
 export function unused(): string { return "WORKLOAD_TREE_SHAKE_ME"; }
 `;
-const names = ['matching', 'nested', 'pipes', 'partials', 'collections', 'records', 'propagation'];
+const names = ['matching', 'nested', 'pipes', 'partials', 'collections', 'records', 'propagation', 'strings'];
 
 function bundle(root, filename, label) {
   const source = readFileSync(join(root, filename), 'utf8');
@@ -100,6 +109,9 @@ function bundle(root, filename, label) {
 }
 
 async function parity(api) {
+  for (const [path, expected] of [['/users/alice', 'alice'], ['/users/bob/posts/42', 'bob'], ['/unknown', 'missing']]) {
+    assert.equal(api.strings(path), expected);
+  }
   for (const n of [-10, -4, -1, 0, 1, 4, 9]) {
     const log = [];
     const source = () => { log.push(n); return n; };
@@ -184,6 +196,7 @@ export async function workloads(binary, root) {
       case 'partials': return api.partials(i);
       case 'collections': return api.collections(xs).length;
       case 'records': return api.records(row, source).value;
+      case 'strings': return api.strings(i % 2 ? '/users/alice/posts/42' : '/missing').length;
       case 'propagation': return api.propagation(resultSource);
       default: throw new Error(name);
     }

@@ -27,7 +27,7 @@ use tokio::sync::{Mutex, RwLock};
 use tower::ServiceExt;
 use tower_lsp::lsp_types::{
     CompletionItem, CompletionItemKind, Diagnostic, DiagnosticSeverity, InsertTextFormat, Location,
-    MessageType, NumberOrString, Position, Range, SymbolKind, TextEdit, Url,
+    MessageType, NumberOrString, Position, Range, SymbolKind, Url,
 };
 use tower_lsp::{Client, LspService, Server};
 
@@ -322,7 +322,6 @@ const KEYWORDS: &[(&str, &str)] = &[
     ("typealias", "typealias ${1:Name} = ${0:Type}"),
     ("trait", "trait ${1:Name} {\n\t$0\n}"),
     ("impl", "impl ${1:Trait} for ${2:Type} {\n\t$0\n}"),
-    ("self", "self"),
     ("assert", "assert ${0:condition}"),
     ("when", "when "),
     ("collect", "collect "),
@@ -377,6 +376,7 @@ struct Projects {
 struct Project {
     analysis: Arc<Mutex<Option<(AmbientFingerprint, PackageCompiler)>>>,
     linked_exports: Arc<Mutex<floe_core::interop::native::LinkedExports>>,
+    local_exports: Arc<std::sync::Mutex<completion::workspace::LocalExports>>,
     syntax: std::sync::Mutex<SyntaxLiveness>,
     epoch: std::sync::atomic::AtomicU64,
     invalidate: std::sync::atomic::AtomicBool,
@@ -442,6 +442,8 @@ impl Input {
 #[derive(Default)]
 struct Inputs {
     open: HashMap<Url, Input>,
+    // Readers share an immutable revision. Only overlapping writes copy the map.
+    overlays: Arc<HashMap<Url, Arc<str>>>,
     pending: HashMap<Url, Arc<tokio::sync::Notify>>,
     // Keep ownership of installed barriers even if canonical paths change or
     // an edit is superseded before its dependency cascade starts.
@@ -453,11 +455,17 @@ struct Inputs {
 }
 
 impl Inputs {
-    fn overlays(&self) -> HashMap<Url, Arc<str>> {
-        self.open
-            .iter()
-            .map(|(uri, input)| (uri.clone(), input.source.clone()))
-            .collect()
+    fn insert(&mut self, uri: Url, input: Input) -> Option<Input> {
+        Arc::make_mut(&mut self.overlays).insert(uri.clone(), input.source.clone());
+        self.open.insert(uri, input)
+    }
+
+    fn remove(&mut self, uri: &Url) -> Option<Input> {
+        let input = self.open.remove(uri)?;
+        let overlays = Arc::make_mut(&mut self.overlays);
+        overlays.remove(uri);
+        compact_dependency_map(overlays);
+        Some(input)
     }
 
     fn current(&self, uri: &Url, input: &Input) -> bool {
@@ -954,7 +962,7 @@ impl FloeLsp {
     }
 
     fn dependency_overlays(
-        mut overlays: HashMap<Url, Arc<str>>,
+        overlays: &HashMap<Url, Arc<str>>,
         dependencies: &HashSet<PathBuf>,
     ) -> HashMap<Url, Arc<str>> {
         // Use the resolver/validation direction. On Windows canonical paths
@@ -962,7 +970,7 @@ impl FloeLsp {
         dependencies
             .iter()
             .filter_map(|path| Url::from_file_path(path).ok())
-            .filter_map(|uri| overlays.remove_entry(&uri))
+            .filter_map(|uri| overlays.get(&uri).map(|source| (uri, source.clone())))
             .collect()
     }
 
@@ -1047,7 +1055,7 @@ impl FloeLsp {
         uri: &Url,
         input: &Input,
         cache: AnalysisGuard,
-        overlays: HashMap<Url, Arc<str>>,
+        overlays: Arc<HashMap<Url, Arc<str>>>,
     ) -> (
         AnalysisGuard,
         Option<(Document, Vec<Diagnostic>)>,
@@ -1060,7 +1068,6 @@ impl FloeLsp {
         let cancellation = input.cancelled.clone();
         let (cache, result, overlays) = tokio::task::spawn_blocking(move || {
             let mut cache = cache;
-            let mut overlays = overlays;
             #[cfg(test)]
             input_project
                 .analyses
@@ -1081,12 +1088,10 @@ impl FloeLsp {
             );
             // Only imported overlays can affect publication validation.
             // Release unrelated buffers before waiting for the input gate.
-            if let Some((document, _)) = &result {
-                overlays = Self::dependency_overlays(overlays, &document.dep_paths);
-            } else {
-                overlays.clear();
-            }
-            (cache, result, overlays)
+            let retained = result.as_ref()
+                .map(|(document, _)| Self::dependency_overlays(&overlays, &document.dep_paths))
+                .unwrap_or_default();
+            (cache, result, retained)
         })
         .await
         .expect("LSP analysis worker panicked");
@@ -1145,7 +1150,7 @@ impl FloeLsp {
                     input.project.epoch(),
                     analysis,
                     requests.requested.load(Relaxed),
-                    inputs.overlays(),
+                    inputs.overlays.clone(),
                 )
             };
             let (cache, result, overlays) = Self::run_analysis(&uri, &input, cache, overlays).await;
@@ -1335,7 +1340,7 @@ impl FloeLsp {
             if let Some(previous) = inputs.open.get(&uri) {
                 previous.cancelled.send_replace(true);
             }
-            let previous = inputs.open.insert(
+            let previous = inputs.insert(
                 uri.clone(),
                 Input {
                     source: source.into(),
@@ -1395,7 +1400,7 @@ impl FloeLsp {
         if let Some(ready) = inputs.pending.remove(uri) {
             ready.notify_waiters();
         }
-        if let Some(input) = inputs.open.remove(uri) {
+        if let Some(input) = inputs.remove(uri) {
             input.cancelled.send_replace(true);
         }
         let removed = self.documents.write().await.remove(uri);
@@ -1510,10 +1515,8 @@ impl FloeLsp {
         let mut matched: Vec<CompletionItem> = Vec::new();
         let mut unmatched: Vec<CompletionItem> = Vec::new();
 
-        // Collect functions from all open documents
-        for (doc_uri, doc) in docs {
-            let is_current = doc_uri == current_uri;
-
+        // Local bindings never need import edits.
+        if let Some(doc) = docs.get(current_uri) {
             for sym in &doc.index.symbols {
                 // Only suggest functions in pipe context
                 if sym.kind != SymbolKind::FUNCTION {
@@ -1527,20 +1530,12 @@ impl FloeLsp {
                 if !prefix.is_empty() && !sym.name.starts_with(prefix) {
                     continue;
                 }
-                // Other modules expose only their top-level exported functions.
-                if !is_current
-                    && (sym.import_source.is_some()
-                        || !doc.index.is_exported_function(sym))
-                {
-                    continue;
-                }
-
                 let compatible =
                     piped_type.is_some_and(|pt| is_pipe_compatible_typed(first_param, pt));
 
                 let sort_prefix = if compatible { "0" } else { "1" };
 
-                let mut item = CompletionItem {
+                let item = CompletionItem {
                     label: sym.name.clone(),
                     kind: Some(CompletionItemKind::FUNCTION),
                     detail: Some(sym.detail.clone()),
@@ -1550,28 +1545,6 @@ impl FloeLsp {
                     ..Default::default()
                 };
 
-                // Add auto-import for cross-file functions
-                if !is_current {
-                    let Some(relative_path) =
-                        completion::workspace::relative_import_specifier(current_uri, doc_uri)
-                    else {
-                        continue;
-                    };
-
-                    item.detail = Some(format!(
-                        "{} (auto-import from {})",
-                        sym.detail, relative_path
-                    ));
-                    item.additional_text_edits = Some(vec![TextEdit {
-                        range: Range {
-                            start: Position::new(0, 0),
-                            end: Position::new(0, 0),
-                        },
-                        new_text: format!("import {{ {} }} from \"{}\"\n", sym.name, relative_path),
-                    }]);
-                    // Cross-file sorts after same-file
-                    item.sort_text = Some(format!("{sort_prefix}1{}", sym.name));
-                }
 
                 if compatible {
                     matched.push(item);
@@ -1581,9 +1554,19 @@ impl FloeLsp {
             }
         }
 
+
         // Add stdlib functions to pipe completions using bare names
         // (pipes use type-directed resolution: `|> map(...)` not `|> Array.map(...)`)
-        for f in stdlib.all_functions() {
+        let functions = stdlib.all_functions();
+        // Receiver-compatible overloads must win before bare-name deduplication.
+        let compatible_receiver = |f: &&floe_core::stdlib::StdlibFn| {
+            piped_type.zip(f.params.first()).is_some_and(|(pt, first)| {
+                completion::is_pipe_compatible(&stdlib_hover::format_type(first), pt)
+            })
+        };
+        for f in functions.iter().filter(compatible_receiver).chain(
+            functions.iter().filter(|f| !compatible_receiver(f)),
+        ) {
             if !prefix.is_empty() && !f.name.starts_with(prefix) {
                 continue;
             }

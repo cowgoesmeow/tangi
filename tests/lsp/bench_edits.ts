@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 interface Message {
   id?: number;
   method?: string;
-  params?: { version?: number; diagnostics?: { severity: number; message: string }[] };
+  params?: { uri?: string; version?: number; diagnostics?: { severity: number; message: string }[] };
 }
 function parseMessage(text: string): Message {
   const value: unknown = JSON.parse(text);
@@ -17,6 +17,7 @@ function parseMessage(text: string): Message {
   if ("method" in value && typeof value.method === "string") result.method = value.method;
   if ("params" in value && value.params && typeof value.params === "object") {
     result.params = {};
+    if ("uri" in value.params && typeof value.params.uri === "string") result.params.uri = value.params.uri;
     if ("version" in value.params && typeof value.params.version === "number") result.params.version = value.params.version;
     if ("diagnostics" in value.params && Array.isArray(value.params.diagnostics)) {
       result.params.diagnostics = value.params.diagnostics.map((diagnostic: unknown) => {
@@ -27,6 +28,12 @@ function parseMessage(text: string): Message {
     }
   }
   return result;
+}
+function validateDiagnostics(diagnostic: Message, incompatible = false) {
+  const errors = diagnostic.params?.diagnostics?.filter(d => d.severity === 1) ?? [];
+  if (incompatible ? errors.length !== 1 || !/expected `number`.*found `string`|Type 'string' is not assignable to type 'number'/s.test(errors[0].message) : errors.length !== 0) {
+    throw new Error(`Dependency diagnostics did not reflect the current TypeScript signature: ${JSON.stringify(errors)}`);
+  }
 }
 const binary = process.argv[2];
 if (!binary) throw new Error("Pass the release floe binary path");
@@ -72,7 +79,7 @@ function send(method: string, params: unknown, id?: number) {
   child.stdin.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
 }
 async function flush() { await child.stdin.flush(); }
-const timeout = setTimeout(() => { child.kill(); throw new Error("LSP benchmark timed out"); }, 30_000);
+const timeout = setTimeout(() => { child.kill(); throw new Error("LSP benchmark timed out"); }, Number(process.env.FLOE_LSP_TIMEOUT_MS ?? 30000));
 try {
   send("initialize", { capabilities: {} }, 1);
   await flush();
@@ -89,7 +96,19 @@ try {
   send("textDocument/didOpen", { textDocument: { uri, languageId: "floe", version: 1, text: source } });
   await flush();
   const initial = await receive(message => message.method === "textDocument/publishDiagnostics" && message.params?.version === 1);
-  if (initial.params?.diagnostics?.some(d => d.severity === 1)) throw new Error("Unexpected initial diagnostics");
+  validateDiagnostics(initial);
+  const documents = Number(process.env.FLOE_LSP_DOCUMENTS ?? 1);
+  if (!Number.isSafeInteger(documents) || documents < 1) throw new Error("Expected positive document count");
+  const documentUris = [uri];
+  for (let document = 1; document < documents; document++) {
+    const documentUri = pathToFileURL(join(root, `open-${document}.fl`)).href;
+    documentUris.push(documentUri);
+    send("textDocument/didOpen", { textDocument: { uri: documentUri, languageId: "floe", version: 1, text: source } });
+    await flush();
+    // Drain each publication, retaining every document in the server.
+    const diagnostic = await receive(message => message.method === "textDocument/publishDiagnostics" && message.params?.uri === documentUri && message.params?.version === 1);
+    validateDiagnostics(diagnostic);
+  }
   const tails: number[] = [];
   const rssSamplesKiB: number[] = [];
   const dependencyEditMs: number[] = [];
@@ -105,6 +124,13 @@ try {
         : `export function identity(x: number): number { return x + ${trial}; }\n`);
       send("workspace/didChangeWatchedFiles", { changes: [{ uri: pathToFileURL(join(root, "identity.ts")).href, type: 2 }] });
       await flush();
+      // Complete the watched dependency cascade before editing main or changing
+      // the signature again. Each retained buffer must publish the new contract.
+      for (const documentUri of documentUris) {
+        const diagnostic = await receive(message => message.method === "textDocument/publishDiagnostics" &&
+          message.params?.uri === documentUri && message.params?.version === (documentUri === uri ? version : 1));
+        validateDiagnostics(diagnostic, incompatible);
+      }
     }
     let start = performance.now();
     for (let edit = 0; edit < burst; edit++) {
@@ -114,13 +140,10 @@ try {
       await flush();
       if (edit + 1 < burst) await Bun.sleep(1);
     }
-    const diagnostic = await receive(message => message.method === "textDocument/publishDiagnostics" && message.params?.version === version);
+    const diagnostic = await receive(message => message.method === "textDocument/publishDiagnostics" && message.params?.uri === uri && message.params?.version === version);
     tails.push(performance.now() - start);
     if (dependencyChanges) dependencyEditMs.push(performance.now() - dependencyStart);
-    const errors = diagnostic.params?.diagnostics?.filter(d => d.severity === 1) ?? [];
-    if (incompatible ? errors.length !== 1 || !/expected `number`.*found `string`|Type 'string' is not assignable to type 'number'/s.test(errors[0].message) : errors.length !== 0) {
-      throw new Error(`Dependency diagnostics did not reflect the current TypeScript signature: ${JSON.stringify(errors)}`);
-    }
+    validateDiagnostics(diagnostic, incompatible);
     const sample = await readFile(`/proc/${child.pid}/status`, "utf8");
     rssSamplesKiB.push(Number(/VmRSS:\s+(\d+)/.exec(sample)![1]));
   }

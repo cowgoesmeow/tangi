@@ -167,14 +167,9 @@ impl<'a> TypeScriptGenerator<'a> {
             ));
         }
         for arm in arms {
-            let condition = self.emit_pattern_condition(subject, &arm.pattern);
+            let (condition, bindings) = self.emit_pattern(subject, &arm.pattern);
             out.push_str(&format!("if ({}) {{ ", Self::doc_to_string(&condition)));
-            for (name, access) in collect_bindings(
-                &subject_str,
-                &subject.ty,
-                &arm.pattern,
-                self.ctx,
-            ) {
+            for (name, access) in bindings {
                 out.push_str(&format!("const {name} = {access}; "));
             }
             if let Some(guard) = &arm.guard {
@@ -204,6 +199,8 @@ impl<'a> TypeScriptGenerator<'a> {
 
         let arm = &arms[index];
         let is_last = index == arms.len() - 1;
+        let (condition, bindings) = self.emit_pattern(subject, &arm.pattern);
+        let body = self.emit_match_body(subject, &bindings, &arm.body);
 
         if is_last
             && arm.guard.is_none()
@@ -212,14 +209,14 @@ impl<'a> TypeScriptGenerator<'a> {
                 PatternKind::Wildcard | PatternKind::Binding(_)
             )
         {
-            return self.emit_match_body(subject, &arm.pattern, &arm.body);
+            return body;
         }
 
         let mut docs = vec![
             pretty::str("("),
-            self.emit_pattern_condition(subject, &arm.pattern),
+            condition,
             pretty::str(" ? "),
-            self.emit_match_body(subject, &arm.pattern, &arm.body),
+            body,
             pretty::str(" : "),
         ];
         if is_last {
@@ -231,11 +228,25 @@ impl<'a> TypeScriptGenerator<'a> {
         pretty::concat(docs)
     }
 
-    #[allow(clippy::too_many_lines)]
-    pub(super) fn emit_pattern_condition(
+    pub(super) fn emit_pattern(
         &mut self,
         subject: &TypedExpr,
         pattern: &Pattern,
+    ) -> (Document, Vec<(String, String)>) {
+        let mut bindings = Vec::new();
+        let condition = self.emit_pattern_condition(subject, pattern, &mut bindings);
+        collect_bindings_inner(
+            &self.emit_expr_string(subject), &subject.ty, pattern, self.ctx, &mut bindings,
+        );
+        (condition, bindings)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn emit_pattern_condition(
+        &mut self,
+        subject: &TypedExpr,
+        pattern: &Pattern,
+        bindings: &mut Vec<(String, String)>,
     ) -> Document {
         match &pattern.kind {
             PatternKind::Literal(lit) => {
@@ -304,7 +315,7 @@ impl<'a> TypeScriptGenerator<'a> {
                         subject.span,
                     );
                     field_expr.ty = project_pattern_type(self.ctx, &subject.ty, Some(name), field_name, i).into();
-                    docs.push(self.emit_pattern_condition(&field_expr, field_pat));
+                    docs.push(self.emit_pattern_condition(&field_expr, field_pat, bindings));
                 }
                 pretty::concat(docs)
             }
@@ -315,7 +326,7 @@ impl<'a> TypeScriptGenerator<'a> {
                     .iter()
                     .map(|(name, pat)| (format!("{subj_str}.{name}"), pat,
                         project_pattern_type(ctx, &subject.ty, None, Some(name), 0)));
-                self.emit_field_pattern_conditions(subject.span, items)
+                self.emit_field_pattern_conditions(subject.span, items, bindings)
             }
             PatternKind::Tuple(patterns) => {
                 let subj_str = self.emit_expr_string(subject);
@@ -325,15 +336,22 @@ impl<'a> TypeScriptGenerator<'a> {
                     .enumerate()
                     .map(|(i, pat)| (format!("{subj_str}[{i}]"), pat,
                         project_pattern_type(ctx, &subject.ty, None, None, i)));
-                self.emit_field_pattern_conditions(subject.span, items)
+                self.emit_field_pattern_conditions(subject.span, items, bindings)
             }
             PatternKind::StringPattern { segments } => {
-                let mut s = String::new();
-                let subj_str = self.emit_expr_string(subject);
-                s.push_str(&subj_str);
-                s.push_str(".match(/^");
+                // Capture on the short-circuited condition path, before any guard.
+                let name = self.fresh_capture_name();
+                self.projection_bindings.push(format!("{name}: string[] | null"));
+                let mut s = format!("({name} = {}.match(/^", self.emit_expr_string(subject));
                 append_string_pattern_regex_body(&mut s, segments);
-                s.push_str("$/)");
+                s.push_str("$/))");
+                let mut index = 0;
+                for segment in segments {
+                    if let StringPatternSegment::Capture(binding) = segment {
+                        index += 1;
+                        bindings.push((binding.clone(), format!("{name}![{index}]")));
+                    }
+                }
                 pretty::str(s)
             }
             PatternKind::Array { elements, rest } => {
@@ -353,6 +371,7 @@ impl<'a> TypeScriptGenerator<'a> {
                         &subj_str,
                         subject.span,
                         &subject.ty,
+                        bindings,
                         &mut docs,
                     );
                 }
@@ -365,48 +384,9 @@ impl<'a> TypeScriptGenerator<'a> {
     fn emit_match_body(
         &mut self,
         subject: &TypedExpr,
-        pattern: &Pattern,
+        bindings: &[(String, String)],
         body: &TypedExpr,
     ) -> Document {
-        // String patterns need special handling
-        if let PatternKind::StringPattern { segments } = &pattern.kind {
-            let captures: Vec<&str> = segments
-                .iter()
-                .filter_map(|seg| match seg {
-                    StringPatternSegment::Capture(name) => Some(name.as_str()),
-                    StringPatternSegment::Literal(_) => None,
-                })
-                .collect();
-
-            if captures.is_empty() && !matches!(body.kind, ExprKind::Block(_)) {
-                return self.emit_expr(body);
-            }
-
-            let subj_str = self.emit_expr_string(subject);
-            // Same rule as the non-string arm below: the arrow holds the
-            // subject and the arm body, so an `await` in either one has to
-            // make the arrow `async` (glb #1499).
-            let has_await = expr_contains_await(subject) || expr_contains_await(body);
-            let prefix = if has_await {
-                "await (async () => {"
-            } else {
-                "(() => {"
-            };
-            let mut s = format!("{prefix} const $captures = {subj_str}.match(/^");
-            append_string_pattern_regex_body(&mut s, segments);
-            s.push_str("$/); ");
-
-            for (i, name) in captures.iter().enumerate() {
-                s.push_str(&format!("const {} = $captures![{}]; ", name, i + 1));
-            }
-
-            self.append_match_body(body, &mut s);
-            s.push_str(" })()");
-            return pretty::str(s);
-        }
-
-        let subject_str = self.emit_expr_string(subject);
-        let bindings = collect_bindings(&subject_str, &subject.ty, pattern, self.ctx);
         let needs_iife = !bindings.is_empty() || matches!(body.kind, ExprKind::Block(_));
         if needs_iife {
             let has_await = expr_contains_await(subject) || expr_contains_await(body);
@@ -416,7 +396,7 @@ impl<'a> TypeScriptGenerator<'a> {
             } else {
                 s.push_str("(() => { ");
             }
-            for (name, access) in &bindings {
+            for (name, access) in bindings {
                 s.push_str(&format!("const {name} = {access}; "));
             }
             self.append_match_body(body, &mut s);
@@ -440,6 +420,7 @@ impl<'a> TypeScriptGenerator<'a> {
         &mut self,
         span: Span,
         items: impl IntoIterator<Item = (String, &'p Pattern, Type)>,
+        bindings: &mut Vec<(String, String)>,
     ) -> Document {
         let mut docs = Vec::new();
         let mut first = true;
@@ -453,7 +434,7 @@ impl<'a> TypeScriptGenerator<'a> {
             first = false;
             let mut field_expr = TypedExpr::synthetic_typed(ExprKind::Identifier(accessor), span);
             field_expr.ty = ty.into();
-            docs.push(self.emit_pattern_condition(&field_expr, pat));
+            docs.push(self.emit_pattern_condition(&field_expr, pat, bindings));
         }
         if first {
             pretty::str("true")
@@ -468,6 +449,7 @@ impl<'a> TypeScriptGenerator<'a> {
         subj_str: &str,
         span: Span,
         subject_ty: &Type,
+        bindings: &mut Vec<(String, String)>,
         docs: &mut Vec<Document>,
     ) {
         for (i, pat) in elements.iter().enumerate() {
@@ -478,7 +460,7 @@ impl<'a> TypeScriptGenerator<'a> {
             let mut elem_expr =
                 TypedExpr::synthetic_typed(ExprKind::Identifier(format!("{subj_str}[{i}]")), span);
             elem_expr.ty = project_pattern_type(self.ctx, subject_ty, None, None, i).into();
-            docs.push(self.emit_pattern_condition(&elem_expr, pat));
+            docs.push(self.emit_pattern_condition(&elem_expr, pat, bindings));
         }
     }
 
@@ -532,23 +514,6 @@ fn append_string_pattern_regex_body(s: &mut String, segments: &[StringPatternSeg
 /// `subject_ty` is the type the checker resolved for it. The type picks the
 /// runtime layout, so a user union with a variant named `Ok`, `Err`, `Some`
 /// or `None` reads its own fields instead of the builtin ones.
-pub(super) fn collect_bindings(
-    subject_str: &str,
-    subject_ty: &Type,
-    pattern: &Pattern,
-    ctx: &TypeContext,
-) -> Vec<(String, String)> {
-    let mut bindings = Vec::new();
-    collect_bindings_inner(
-        subject_str,
-        subject_ty,
-        pattern,
-        ctx,
-        &mut bindings,
-    );
-    bindings
-}
-
 fn collect_bindings_inner(
     subject_str: &str,
     subject_ty: &Type,
@@ -608,27 +573,15 @@ fn collect_bindings_inner(
                 bindings.push((name.clone(), rest_access));
             }
         }
-        PatternKind::StringPattern { segments } => {
-            let mut regex = String::new();
-            append_string_pattern_regex_body(&mut regex, segments);
-            let mut index = 0;
-            for segment in segments {
-                if let StringPatternSegment::Capture(name) = segment {
-                    index += 1;
-                    bindings.push((
-                        name.clone(),
-                        format!("{subject_str}.match(/^{regex}$/)![{index}]"),
-                    ));
-                }
-            }
-        }
-        PatternKind::Wildcard | PatternKind::Literal(_) | PatternKind::Range { .. } => {}
+        // String captures were bound while rendering the condition.
+        PatternKind::StringPattern { .. } | PatternKind::Wildcard
+        | PatternKind::Literal(_) | PatternKind::Range { .. } => {}
     }
 }
 
 /// Project the checked subject shape along the same path used by JS accessors.
 /// A nested pattern must not fall back to variant-name-based builtin layouts.
-fn project_pattern_type(
+pub(super) fn project_pattern_type(
     ctx: &TypeContext,
     subject: &Type,
     variant: Option<&str>,

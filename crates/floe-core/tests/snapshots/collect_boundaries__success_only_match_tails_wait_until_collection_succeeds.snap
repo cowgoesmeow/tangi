@@ -1,0 +1,40 @@
+---
+source: crates/floe-core/tests/collect_boundaries.rs
+expression: emitted.code
+---
+export function synchronous(next: () => { ok: true; value: string } | { ok: false; error: string }, load: () => boolean, effect: () => number) {
+  let $projection3;
+  return (() => {
+    const $errors: Array<any> = [];
+    const $projection2 = next(); if (!$projection2.ok) $errors.push($projection2.error);
+    const x = $projection2.ok ? $projection2.value : undefined as never;
+    
+    if ($errors.length) return { ok: false as const, error: $errors };
+    return { ok: true as const, value: ($projection3 = load(), ($projection3 === true ? effect() : ($projection3 === false ? 0 : (() => { throw new Error("non-exhaustive match"); })()))) };
+  })();
+}
+
+export async function asynchronous(next: () => Promise<{ ok: true; value: string } | { ok: false; error: string }>, load: () => Promise<boolean>, effect: () => number) {
+  return (await (async () => {
+    const $errors: Array<any> = [];
+    const $projection6 = ((await next())); if (!$projection6.ok) $errors.push($projection6.error);
+    const x = $projection6.ok ? $projection6.value : undefined as never;
+    if ($errors.length) return { ok: false as const, error: $errors };
+    let $projection7; {const $return0 = ((await load()));
+    let $return1;
+    $return1$match: {
+      if ($return0 === true) {
+        
+        $return1 = effect(); break $return1$match;
+      }
+      if ($return0 === false) {
+        
+        $return1 = 0; break $return1$match;
+      }
+      throw new Error('Non-exhaustive match');
+    }
+    $projection7 = $return1; }
+    if ($errors.length) return { ok: false as const, error: $errors };
+    return { ok: true as const, value: $projection7 };
+  })());
+}

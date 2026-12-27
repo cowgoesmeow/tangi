@@ -66,12 +66,78 @@ async function checkWorkspace(root) {
   }
   await doc.save();
 }
+async function checkTasks(root) {
+  const project = fs.mkdtempSync(path.join(root, 'tasks-'));
+  fs.writeFileSync(path.join(project, 'package.json'), '{}');
+  fs.mkdirSync(path.join(project, 'nested'));
+  fs.writeFileSync(path.join(project, 'nested/tsconfig.json'), '{}');
+  const uri = vscode.Uri.file(path.join(project, 'nested/main.fl'));
+  fs.writeFileSync(uri.fsPath, 'const broken: number = "wrong"\ntest "checked" { assert broken == 1 }\n');
+  const document = await vscode.workspace.openTextDocument(uri);
+  const editor = await vscode.window.showTextDocument(document);
+  for (const command of ['check', 'build', 'test']) {
+    await vscode.commands.executeCommand(`floe.${command}`);
+    const failures = vscode.languages.getDiagnostics(uri).filter(d => d.source === 'Floe tasks');
+    assert(failures.length > 0, `${command}: missing structured task diagnostics`);
+    assert.equal(failures[0].range.start.line, 0);
+    assert(failures[0].range.start.character > 0, `${command}: missing column`);
+  }
+  const replace = async text => {
+    const edit = new vscode.WorkspaceEdit();
+    edit.replace(uri, new vscode.Range(new vscode.Position(0, 0), document.positionAt(document.getText().length)), text);
+    assert(await vscode.workspace.applyEdit(edit));
+  };
+  await replace('/* outer /* inner */ { */\ntest "selected \\u{1F680}" {\n  assert false\n}\ntest "selected \\u{1F680} sibling" { assert false }\n');
+  await document.save();
+  await vscode.window.showTextDocument(document);
+  editor.selection = new vscode.Selection(2, 3, 2, 3);
+  await vscode.commands.executeCommand('floe.testNearest');
+  const nearestFailures = vscode.languages.getDiagnostics(uri).filter(d =>
+    d.source === 'Floe tasks' && d.severity === vscode.DiagnosticSeverity.Error);
+  assert.equal(nearestFailures.length, 1, 'nearest did not execute exactly the selected failing test');
+  assert.equal(nearestFailures[0].range.start.line, 2, 'nearest reported the sibling or no matching test');
+  assert.equal(nearestFailures[0].range.start.character, 2, 'nearest lost the assertion column');
+  assert(nearestFailures[0].message.includes('assertion failed'), 'nearest failed before executing the assertion');
+  await vscode.commands.executeCommand('floe.test');
+  const failures = vscode.languages.getDiagnostics(uri).filter(d =>
+    d.source === 'Floe tasks' && d.severity === vscode.DiagnosticSeverity.Error);
+  assert.deepEqual(failures.map(d => d.range.start.line).sort(), [2, 4],
+    'full test run did not execute both failing tests');
+  await replace('export const saved: number = 42\n');
+  // A dirty buffer must not clear the previous task result or run the stale file.
+  await vscode.commands.executeCommand('floe.check');
+  assert(vscode.languages.getDiagnostics(uri).some(d => d.source === 'Floe tasks'),
+    'dirty buffer task ignored the unsaved-input guard');
+  await document.save();
+  await vscode.commands.executeCommand('floe.check');
+  assert.equal(vscode.languages.getDiagnostics(uri).filter(d => d.source === 'Floe tasks').length, 0);
+  await vscode.commands.executeCommand('floe.build');
+  assert(fs.existsSync(path.join(project, '.floe/nested/main.ts')),
+    'build used nested tsconfig or VS Code workspace root instead of package root');
+  if (process.env.PREVIOUS_FLOE) {
+    const config = vscode.workspace.getConfiguration('floe');
+    const previous = config.get('serverPath');
+    try {
+      await config.update('serverPath', process.env.PREVIOUS_FLOE, vscode.ConfigurationTarget.Global);
+      fs.unlinkSync(path.join(project, '.floe/nested/main.ts'));
+      await vscode.commands.executeCommand('floe.build');
+      assert(fs.existsSync(path.join(project, '.floe/nested/main.ts')), 'older project compiler could not build');
+    } finally {
+      await config.update('serverPath', previous, vscode.ConfigurationTarget.Global);
+    }
+  }
+}
 exports.run = async function () {
   const extension = vscode.extensions.getExtension('cowgoesmoo.floe');
   assert(extension, 'Packaged extension installed');
   assert.equal(extension.packageJSON.version, process.env.FLOE_SMOKE_VERSION);
   assert(!extension.extensionPath.includes('driver'), 'Must test installed artifact');
   await extension.activate();
+  if (process.env.FLOE_SMOKE_TASKS_ONLY) {
+    await checkTasks(process.env.FLOE_SMOKE_PROJECT);
+    fs.writeFileSync(process.env.FLOE_SMOKE_RESULT, JSON.stringify({ tasks: true }));
+    return;
+  }
   const uri = vscode.Uri.file(path.join(process.env.FLOE_SMOKE_PROJECT, 'main.fl'));
   const document = await vscode.workspace.openTextDocument(uri);
   await vscode.window.showTextDocument(document);
@@ -114,5 +180,7 @@ exports.run = async function () {
   assert(await vscode.workspace.applyEdit(replacement));
   await until(() => vscode.languages.getDiagnostics(uri).some(d => d.severity === vscode.DiagnosticSeverity.Error && d.range.start.line >= 4), 'fresh diagnostics after restart');
   await checkWorkspace(process.env.FLOE_SMOKE_PROJECT);
+  if (extension.packageJSON.contributes.commands.some(command => command.command === 'floe.testNearest'))
+    await checkTasks(process.env.FLOE_SMOKE_PROJECT);
   fs.writeFileSync(process.env.FLOE_SMOKE_RESULT, JSON.stringify({ version: extension.packageJSON.version, language: document.languageId, diagnostics: true, completion: true, formatting: true, restart: true }));
 };

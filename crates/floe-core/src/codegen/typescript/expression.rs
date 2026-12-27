@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+
+use crate::lexer::span::Span;
 use crate::parser::ast::{
     Arg, BinOp, ConstBinding, ExprKind, ItemKind, TemplatePart, TypedArg, TypedExpr, TypedItem,
     TypedTemplatePart,
@@ -9,7 +12,8 @@ use super::super::{
     DEEP_EQUAL_FN, GlobalName, binop_str, checker_agrees, escape_string, unaryop_str,
 };
 use super::generator::{
-    CaptureContext, THROW_NOT_IMPLEMENTED, THROW_UNREACHABLE, TypeScriptGenerator,
+    CaptureContext, CollectReadRestore, CollectScope, THROW_NOT_IMPLEMENTED,
+    THROW_UNREACHABLE, TypeScriptGenerator,
 };
 
 impl<'a> TypeScriptGenerator<'a> {
@@ -62,13 +66,53 @@ impl<'a> TypeScriptGenerator<'a> {
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::cognitive_complexity)]
     fn emit_expr_at(&mut self, expr: &TypedExpr, jsx_root: bool) -> Document {
+        if matches!(expr.kind, ExprKind::Arrow { .. }) && !self.collect_reads.is_empty() {
+            // Validate captures while creating a closure, inside the item's
+            // recovery boundary. A returned/callback closure must never throw
+            // a private collection sentinel after that boundary has ended.
+            let reads = self.collect_read_dependencies(expr);
+            if !reads.is_empty() {
+                let context = std::mem::take(&mut self.collect_reads);
+                let mut closure = self.emit_expr_at(expr, jsx_root);
+                self.collect_reads = context;
+                if matches!(expr.kind, ExprKind::Arrow { async_fn: true, .. }) {
+                    let skips = self.collect_recovery_scopes(&reads);
+                    let observe = Self::observe_collect_producer("fn(...args)", &skips);
+                    closure = pretty::concat([
+                        pretty::str(format!(
+                            "(<A extends unknown[], T>(fn: (...args: A) => Promise<T>) => (...args: A) => {{ {observe} }})("
+                        )),
+                        closure,
+                        pretty::str(")"),
+                    ]);
+                }
+                for (ready, reader) in reads {
+                    closure = pretty::concat([
+                        pretty::str(format!("{reader}({ready}, () => ")),
+                        closure,
+                        pretty::str(")"),
+                    ]);
+                }
+                return closure;
+            }
+        }
         let body = match &expr.kind {
             ExprKind::Number(n) => pretty::str(n),
             ExprKind::String(s) => pretty::str(format!("\"{}\"", escape_string(s))),
             ExprKind::TemplateLiteral(parts) => self.emit_template(None, parts),
             ExprKind::TaggedTemplate { tag, parts } => self.emit_template(Some(tag), parts),
             ExprKind::Bool(b) => pretty::str(if *b { "true" } else { "false" }),
-            ExprKind::Identifier(name) => self.emit_identifier(name, &expr.ty, expr.id),
+            ExprKind::Identifier(name) => {
+                let mut value = self.emit_identifier(name, &expr.ty, expr.id);
+                for (ready, reader) in self.collect_reference_reads(expr) {
+                    value = pretty::concat([
+                        pretty::str(format!("{reader}({ready}, () => ")),
+                        value,
+                        pretty::str(")"),
+                    ]);
+                }
+                value
+            }
             ExprKind::Placeholder => pretty::str("_"),
 
             ExprKind::Binary { left, op, right } => {
@@ -918,16 +962,62 @@ impl<'a> TypeScriptGenerator<'a> {
 
     // ── Collect Block ───────────────────────────────────────────
 
+    fn collect_definition(&self, expr: &TypedExpr) -> Option<Span> {
+        let mut expr = expr;
+        while let ExprKind::Grouped(inner) = &expr.kind {
+            expr = inner;
+        }
+        let symbol = self.ctx.resolution.references.get(&expr.id)?;
+        self.ctx.resolution.declaration(*symbol).span
+    }
+
+    fn collect_reference_reads<'b>(
+        &'b self,
+        expr: &TypedExpr,
+    ) -> impl Iterator<Item = &'b (String, String)> {
+        self.collect_definition(expr)
+            .and_then(|span| self.collect_reads.get(&span))
+            .into_iter().flatten()
+    }
+
+    fn collect_read_dependencies(&self, expr: &TypedExpr) -> Vec<(String, String)> {
+        let mut reads = Vec::new();
+        crate::walk::walk_expr(expr, &mut |node| {
+            if matches!(node.kind, ExprKind::Identifier(_)) {
+                for read in self.collect_reference_reads(node) {
+                    if !reads.contains(read) {
+                        reads.push(read.clone());
+                    }
+                }
+            }
+        });
+        reads
+    }
+
     fn emit_collect_block(&mut self, items: &[TypedItem]) -> Document {
         let has_await = collect_block_is_async(items);
-
+        let skip = self.fresh_capture_name();
+        let reader = self.fresh_capture_name();
+        let mut uses_reader = false;
+        self.collect_scopes.push(CollectScope {
+            reader: reader.clone(),
+            skip: skip.clone(),
+            used: false,
+            restored: Vec::new(),
+        });
+        let mut local_bindings = std::collections::HashMap::new();
+        let mut readiness = HashMap::new();
         let mut inner = vec![
             pretty::line(),
             pretty::str("const $errors: Array<any> = [];"),
         ];
         let mut result = pretty::str("undefined");
-        for (i, item) in items.iter().enumerate() {
+        for item in items {
             inner.push(pretty::line());
+            if let ItemKind::Function(function) = &item.kind {
+                inner.push(self.emit_collect_function(item, function));
+                continue;
+            }
             let (expr, binding) = match &item.kind {
                 ItemKind::Const(decl) => (&decl.value, Some(decl)),
                 ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => (expr, None),
@@ -936,94 +1026,331 @@ impl<'a> TypeScriptGenerator<'a> {
                     continue;
                 }
             };
-            let tail = matches!(item.kind, ItemKind::Expr(_)) && i + 1 == items.len();
-            if tail && crate::lowering::returns::needs_plan(expr) {
+            if let Some(decl) = binding {
+                record_collect_binding(&decl.binding, item.span, &mut local_bindings);
+            }
+            let tail = matches!(item.kind, ItemKind::Expr(_))
+                && std::ptr::eq(item, items.last().expect("nonempty collect"));
+            if tail
+                && crate::lowering::returns::needs_plan(expr)
+                && !crate::lowering::returns::has_unwrap(expr)
+            {
                 inner.push(pretty::str(
                     "if ($errors.length) return { ok: false as const, error: $errors };",
                 ));
                 inner.push(pretty::line());
             }
-            let Some(collected) = self.emit_collected_result(expr) else {
-                if let Some(plan) = self.ctx.lowering.returns.plan(expr) {
-                    // Each item owns a plan namespace. Keep its temporary
-                    // bindings scoped while exposing only the resulting value.
-                    let temp = format!("$collected{i}");
-                    inner.push(pretty::str(format!("let {temp}; {{")));
-                    inner.push(self.emit_return_plan(&plan));
-                    inner.push(pretty::str(format!("{temp} = ")));
-                    inner.push(self.emit_expr(&plan.value));
-                    inner.push(pretty::str("; }"));
-                    if tail {
-                        result = pretty::str(temp);
-                    } else {
-                        let mut item = item.clone();
-                        let value = TypedExpr::synthetic_with_type(
-                            ExprKind::Identifier(temp),
-                            expr.ty.clone(),
-                            expr.span,
-                        );
-                        match &mut item.kind {
-                            ItemKind::Const(decl) => decl.value = value,
-                            ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => {
-                                *expr = value;
-                            }
-                            _ => unreachable!("expression-bearing collect item"),
-                        }
-                        inner.push(self.emit_item(&item));
-                    }
-                } else if tail {
-                    result = self.emit_expr(expr);
-                } else {
-                    inner.push(self.emit_item(item));
-                }
+            let reads = self.collect_read_dependencies(expr);
+            if let Some(value) = self.emit_collect_success_tail(expr, tail, &reads, &reader) {
+                result = value;
                 continue;
-            };
-            let temp = format!("$collected{i}");
-            inner.push(pretty::str(format!("const {temp} = ")));
-            inner.push(collected);
-            inner.push(pretty::str(format!(
-                "; if (!{temp}.ok) $errors.push({temp}.error);"
-            )));
+            }
+            let dependent = !reads.is_empty();
+            let collected = self.emit_collected_result(expr);
+            let fallible = collected.is_some();
+            if collected.is_none() && !dependent {
+                inner.push(self.emit_plain_collect_item(item, expr, tail, &mut result));
+                inner.push(reset_collect_assignment(item, &local_bindings, &readiness));
+                continue;
+            }
+            uses_reader |= dependent;
+            let (value, temp, ready) = self.emit_collect_value(expr, collected, dependent, &skip);
+            inner.push(value);
+            inner.push(pretty::str(if fallible {
+                format!("; if (!{temp}.ok) $errors.push({temp}.error);")
+            } else {
+                ";".to_owned()
+            }));
             if let Some(decl) = binding {
-                let binding = &decl.binding;
-                let fallback = match binding {
-                    ConstBinding::Name(_) => "undefined",
-                    ConstBinding::Tuple(_) => "[]",
-                    ConstBinding::Object(_) => "{}",
-                };
-                inner.push(pretty::line());
-                inner.push(pretty::str(if decl.mutable { "let " } else { "const " }));
-                inner.push(self.emit_binding(binding));
-                inner.push(pretty::str(format!(
-                    " = {temp}.ok ? {temp}.value : {fallback} as any;"
-                )));
+                let (binding, ready) = self.emit_collect_binding(
+                    decl, item.span, ready, &temp, &mut readiness,
+                );
+                inner.push(binding);
+                let read = vec![(ready, reader.clone())];
+                self.set_collect_reads(item.span, read);
             } else if let ItemKind::Assign { name, .. } = &item.kind {
-                inner.push(pretty::str(format!(" else {{ {name} = {temp}.value; }}")));
+                inner.push(pretty::str(format!(" if ({ready}) {{ {name} = {temp}.value; }}")));
+                if let Some(span) = local_bindings.get(name.as_str()) {
+                    let ready = self.store_collect_readiness(
+                        *span, &ready, &mut readiness, &mut inner,
+                    );
+                    self.set_collect_reads(*span, vec![(ready, reader.clone())]);
+                }
             } else if tail {
                 result = pretty::str(format!("{temp}.ok ? {temp}.value : undefined as never"));
             }
         }
-        inner.extend([
-            pretty::line(),
-            pretty::str("if ($errors.length) return { ok: false as const, error: $errors };"),
-            pretty::line(),
-            pretty::str("return { ok: true as const, value: "),
+        let scope = self.collect_scopes.pop().expect("active collect scope");
+        uses_reader |= scope.used;
+        self.restore_collect_reads(scope.restored);
+        finish_collect_block(
+            inner,
             result,
-            pretty::str(" };"),
-        ]);
+            has_await,
+            uses_reader.then_some((&skip, &reader)),
+        )
+    }
 
-        let prefix = if has_await {
-            "(async () => {"
+    pub(super) fn emit_collect_function(
+        &mut self,
+        item: &TypedItem,
+        declaration: &crate::parser::ast::TypedFunctionDecl,
+    ) -> Document {
+        let mut reads = self.collect_read_dependencies(&declaration.body);
+        let mut guarded_defaults = false;
+        for default in declaration.params.iter().filter_map(|param| param.default.as_ref()) {
+            for (_, reader) in self.collect_read_dependencies(default) {
+                guarded_defaults = true;
+                // The default checks the selected path at invocation, not at capture.
+                let marker = ("true".to_owned(), reader);
+                if !reads.contains(&marker) {
+                    reads.push(marker);
+                }
+            }
+        }
+        let observe = declaration.async_fn && !reads.is_empty();
+        let function = if guarded_defaults || observe {
+            let implementation = self.fresh_capture_name();
+            let function = self.emit_function_named(declaration, &implementation, true);
+            pretty::concat([
+                self.emit_collect_function_wrapper(declaration, &implementation, &reads),
+                pretty::line(),
+                function,
+            ])
         } else {
-            "(() => {"
+            self.emit_function_named(declaration, &declaration.name, false)
         };
+        if !reads.is_empty() {
+            self.set_collect_reads(item.span, reads);
+        }
+        function
+    }
 
-        pretty::concat([
-            pretty::str(prefix),
-            pretty::nest(2, pretty::concat(inner)),
+    fn collect_recovery_scopes(&mut self, reads: &[(String, String)]) -> Vec<&str> {
+        let mut skips = Vec::new();
+        for scope in &mut self.collect_scopes {
+            if reads.iter().any(|(_, reader)| *reader == scope.reader) {
+                scope.used = true;
+                skips.push(scope.skip.as_str());
+            }
+        }
+        skips
+    }
+
+    // Observe the producer once. Attaching a catch chain to each alias
+    // would change promise identity and manufacture unhandled rejections.
+    fn observe_collect_producer(call: &str, skips: &[&str]) -> String {
+        let unavailable = skips.iter().map(|skip| format!("$error === {skip}"))
+            .collect::<Vec<_>>().join(" || ");
+        format!(
+            "const $observed = {call}.catch($error => {{ if ({unavailable}) void $observed.catch(() => {{}}); throw $error; }}); return $observed;"
+        )
+    }
+
+    fn emit_collect_function_wrapper(
+        &mut self,
+        declaration: &crate::parser::ast::TypedFunctionDecl,
+        implementation: &str,
+        reads: &[(String, String)],
+    ) -> Document {
+        let types = if declaration.type_params.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", declaration.type_params.iter().map(|param| param.name.as_str())
+                .collect::<Vec<_>>().join(", "))
+        };
+        let instantiated = format!("{implementation}{types}");
+        let mut docs = vec![pretty::str(format!("function {}", declaration.name))];
+        if !declaration.type_params.is_empty() {
+            docs.push(self.emit_type_params(&declaration.type_params));
+        }
+        docs.push(pretty::str(format!(
+            "(...args: Parameters<typeof {instantiated}>): ReturnType<typeof {instantiated}> {{"
+        )));
+let skips = self.collect_recovery_scopes(reads);
+        if declaration.async_fn {
+            let observe = Self::observe_collect_producer(&format!("{instantiated}(...args)"), &skips);
+            let unavailable = skips.iter().map(|skip| format!("$error === {skip}"))
+                .collect::<Vec<_>>().join(" || ");
+            let active = skips.iter().map(|skip| format!("($error === {skip} && {skip}.active)"))
+                .collect::<Vec<_>>().join(" || ");
+            docs.push(pretty::str(format!(
+                " try {{ {observe} }} catch ($error) {{ if ({active}) throw $error; const $rejected = Promise.reject($error); if ({unavailable}) void $rejected.catch(() => {{}}); return $rejected; }} }}"
+            )));
+        } else {
+            docs.push(pretty::str(format!(" return {instantiated}(...args); }}")));
+        }
+        pretty::concat(docs)
+    }
+
+    fn set_collect_reads(&mut self, span: Span, reads: Vec<(String, String)>) {
+        let previous = self.collect_reads.insert(span, reads);
+        self.collect_scopes.last_mut().expect("active collect scope")
+            .restored.push((span, previous));
+    }
+
+    fn restore_collect_reads(&mut self, restored: Vec<CollectReadRestore>) {
+        for (span, reads) in restored.into_iter().rev() {
+            self.collect_reads.remove(&span);
+            if let Some(reads) = reads {
+                self.collect_reads.insert(span, reads);
+            }
+        }
+    }
+
+    fn emit_collect_success_tail(
+        &mut self,
+        expr: &TypedExpr,
+        tail: bool,
+        reads: &[(String, String)],
+        reader: &str,
+    ) -> Option<Document> {
+        if !tail
+            || crate::lowering::returns::needs_plan(expr)
+            || reads.iter().any(|(_, helper)| helper != reader)
+        {
+            return None;
+        }
+        // This value runs only after the final error check, when every
+        // local binding is valid. Inherited outer reads remain guarded.
+        let context = std::mem::take(&mut self.collect_reads);
+        let result = self.emit_expr(expr);
+        self.collect_reads = context;
+        Some(result)
+    }
+
+    fn emit_collect_binding(
+        &mut self,
+        decl: &crate::parser::ast::TypedConstDecl,
+        span: Span,
+        mut ready: String,
+        temp: &str,
+        readiness: &mut HashMap<Span, String>,
+    ) -> (Document, String) {
+        let fallback = match &decl.binding {
+            ConstBinding::Name(_) => "undefined",
+            ConstBinding::Tuple(_) => "[]",
+            ConstBinding::Object(_) => "{}",
+        };
+        let mut docs = vec![
             pretty::line(),
-            pretty::str("})()"),
-        ])
+            pretty::str(if decl.mutable { "let " } else { "const " }),
+            self.emit_binding(&decl.binding),
+            pretty::str(format!(" = {ready} ? {temp}.value : {fallback} as never;")),
+        ];
+        if decl.mutable {
+            ready = self.store_collect_readiness(span, &ready, readiness, &mut docs);
+        }
+        (pretty::concat(docs), ready)
+    }
+
+    fn store_collect_readiness(
+        &mut self,
+        span: Span,
+        ready: &str,
+        readiness: &mut HashMap<Span, String>,
+        docs: &mut Vec<Document>,
+    ) -> String {
+        if let Some(flag) = readiness.get(&span) {
+            docs.push(pretty::str(format!(" {flag} = {ready};")));
+            return flag.clone();
+        }
+        let flag = self.fresh_capture_name();
+        docs.push(pretty::str(format!(" let {flag} = {ready};")));
+        readiness.insert(span, flag.clone());
+        flag
+    }
+
+    fn emit_plain_collect_item(
+        &mut self,
+        item: &TypedItem,
+        expr: &TypedExpr,
+        tail: bool,
+        result: &mut Document,
+    ) -> Document {
+        let Some(plan) = self.ctx.lowering.returns.plan(expr) else {
+            if tail {
+                *result = self.emit_expr(expr);
+                return pretty::nil();
+            }
+            return self.emit_item(item);
+        };
+        let temp = self.fresh_capture_name();
+        let mut docs = vec![
+            pretty::str(format!("let {temp}; {{")),
+            self.emit_return_plan(&plan),
+            pretty::str(format!("{temp} = ")),
+            self.emit_expr(&plan.value),
+            pretty::str("; }"),
+        ];
+        if tail {
+            *result = pretty::str(temp);
+        } else {
+            let mut item = item.clone();
+            let value = TypedExpr::synthetic_with_type(
+                ExprKind::Identifier(temp),
+                expr.ty.clone(),
+                expr.span,
+            );
+            match &mut item.kind {
+                ItemKind::Const(decl) => decl.value = value,
+                ItemKind::Expr(expr) | ItemKind::Assign { value: expr, .. } => *expr = value,
+                _ => unreachable!("expression-bearing collect item"),
+            }
+            docs.push(self.emit_item(&item));
+        }
+        pretty::concat(docs)
+    }
+
+    fn emit_collect_value(
+        &mut self,
+        expr: &TypedExpr,
+        collected: Option<Document>,
+        dependent: bool,
+        skip: &str,
+    ) -> (Document, String, String) {
+        let collected = collected.unwrap_or_else(|| {
+            let plan = self.ctx.lowering.returns.plan(expr);
+            let (steps, value) = if let Some(plan) = plan {
+                (self.emit_return_plan(&plan), self.emit_expr(&plan.value))
+            } else {
+                (pretty::nil(), self.emit_expr(expr))
+            };
+            pretty::concat([
+                pretty::str(if expr_contains_await(expr) {
+                    "await (async () => { "
+                } else {
+                    "(() => { "
+                }),
+                steps,
+                pretty::str("return { ok: true as const, value: "),
+                value,
+                pretty::str(" }; })()"),
+            ])
+        });
+        let temp = self.fresh_capture_name();
+        if !dependent {
+            return (
+                pretty::concat([pretty::str(format!("const {temp} = ")), collected]),
+                temp.clone(),
+                format!("{temp}.ok"),
+            );
+        }
+        let ready = self.fresh_capture_name();
+        let value = pretty::concat([
+            pretty::str(format!("let {ready} = true; const {temp} = ")),
+            pretty::str(if expr_contains_await(expr) {
+                "await (async () => { try { return "
+            } else {
+                "(() => { try { return "
+            }),
+            collected,
+            pretty::str(format!(
+                "; }} catch ($error) {{ if ($error !== {skip}) throw $error; {ready} = false; return {{ ok: true as const, value: undefined as never }}; }} }})()"
+            )),
+        ]);
+        let ready = format!("{ready} && {temp}.ok");
+        (value, temp, ready)
     }
 
     // Each collected binding short-circuits independently. Its first error
@@ -1053,19 +1380,83 @@ impl<'a> TypeScriptGenerator<'a> {
     }
 }
 
-/// Check whether `emit_collect_block` wraps these items in an async IIFE.
+fn reset_collect_assignment(
+    item: &TypedItem,
+    bindings: &HashMap<&str, Span>,
+    readiness: &HashMap<Span, String>,
+) -> Document {
+    if let ItemKind::Assign { name, .. } = &item.kind
+        && let Some(flag) = bindings.get(name.as_str()).and_then(|span| readiness.get(span))
+    {
+        return pretty::str(format!(" {flag} = true;"));
+    }
+    pretty::nil()
+}
+
+fn record_collect_binding<'a>(
+    binding: &'a ConstBinding,
+    span: Span,
+    names: &mut HashMap<&'a str, Span>,
+) {
+    match binding {
+        ConstBinding::Name(name) => {
+            names.insert(name, span);
+        }
+        ConstBinding::Tuple(fields) => {
+            for name in fields {
+                names.insert(name, span);
+            }
+        }
+        ConstBinding::Object(fields) => {
+            for field in fields {
+                names.insert(field.bound_name(), span);
+            }
+        }
+    }
+}
+
+fn finish_collect_block(
+    mut inner: Vec<Document>,
+    result: Document,
+    has_await: bool,
+    reader: Option<(&str, &str)>,
+) -> Document {
+    inner.extend([
+        pretty::line(),
+        pretty::str("if ($errors.length) return { ok: false as const, error: $errors };"),
+        pretty::line(),
+        pretty::str("return { ok: true as const, value: "),
+        result,
+        pretty::str(" };"),
+    ]);
+    let inner = pretty::concat(inner);
+    let inner = if let Some((skip, reader)) = reader {
+        pretty::concat([
+            pretty::line(),
+            pretty::str(format!(
+                "const {skip} = Object.assign(new Error(\"Unavailable collected value\"), {{ active: true }}); const {reader} = <T,>(ready: boolean, value: () => T): T => {{ if (!ready) throw {skip}; return value(); }};"
+            )),
+            pretty::line(),
+            pretty::str("try {"),
+            pretty::nest(2, inner),
+            pretty::line(),
+            pretty::str(format!("}} finally {{ {skip}.active = false; }}")),
+        ])
+    } else {
+        inner
+    };
+    pretty::concat([
+        pretty::str(if has_await { "(await (async () => {" } else { "(() => {" }),
+        pretty::nest(2, inner),
+        pretty::line(),
+        pretty::str(if has_await { "})())" } else { "})()" }),
+    ])
+}
+
+/// Check whether the collect expression needs an awaited async IIFE.
 ///
-/// A `collect { ... }` block that awaits inside emits `(async () => { ... })()`,
-/// so the emitted expression is a promise. The block's own type stays the
-/// `Result` it collects, so no type read can see that promise. This is the one
-/// async IIFE codegen builds for a reason the checker's type does not record,
-/// and return lowering reads this same function rather than the emitted
-/// text (glb #1522).
-///
-/// The per-item walk below is the checker's own: each item goes to
-/// [`expr_contains_await`], which is `body_has_promise_await`. So this is not a
-/// third answer to "does this await", it is the checker's answer asked once per
-/// item (glb #1516).
+/// The expression itself awaits this wrapper so every consumer sees the
+/// checked `Result` value, not an implementation-detail promise.
 pub(super) fn collect_block_is_async(items: &[TypedItem]) -> bool {
     items.iter().any(|item| match &item.kind {
         ItemKind::Expr(e) | ItemKind::Assign { value: e, .. } => expr_contains_await(e),

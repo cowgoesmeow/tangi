@@ -316,8 +316,8 @@ impl TypeScriptGenerator<'_> {
                     self.emit_inference_input(pipe.expect("lowered pipe input"))
                 }
                 Input::Pipe => self.emit_expr(pipe.expect("lowered pipe input")),
-                Input::Callee => self.emit_callable_inputs(Some(plan), callee, types, capture, None, &|i| {
-                    let ty = match plan.slots.get(i) {
+                Input::Callee => self.emit_callable_inputs(Some(plan), callee, types, capture, plan.slots.len(), &|i| {
+                    match plan.slots.get(i) {
                         Some(Input::Pipe) => pipe.map(|expr| expr.ty.as_ref()),
                         Some(Input::Argument(index)) => Some(value(&args[*index]).ty.as_ref()),
                         Some(Input::Hole(index)) => match stage.ty.as_ref() {
@@ -325,8 +325,7 @@ impl TypeScriptGenerator<'_> {
                             _ => None,
                         },
                         _ => None,
-                    };
-                    ty.is_some_and(|ty| ty.resolved().is_option())
+                    }
                 }),
                 Input::Argument(i) if inference => self.emit_inference_input(value(&args[i])),
                 Input::Argument(i) => self.emit_expr(value(&args[i])),
@@ -605,22 +604,21 @@ impl TypeScriptGenerator<'_> {
             && plan.bindings.contains(&Input::Callee)
     }
 
-    pub(super) fn emit_callable_inputs(
+    pub(super) fn emit_callable_inputs<'input>(
         &mut self,
         plan: Option<&Invocation>,
         callee: &TypedExpr,
         types: &[TypedTypeExpr],
         capture: bool,
-        supplied_arity: Option<usize>,
-        source_is_option: &impl Fn(usize) -> bool,
+        arity: usize,
+        source_type: &impl Fn(usize) -> Option<&'input crate::checker::Type>,
     ) -> Document {
         let target = plan.map_or(Target::Direct, |p| p.target);
-        let arity = plan.map(|p| p.slots.len()).or(supplied_arity);
         let inferred_capture = capture && plan.is_some_and(|p| Self::captures_receiver(p, callee));
         if let Target::Guarded { promise } = target {
-            return self.emit_boundary_ref(callee, types, promise, arity, source_is_option);
+            return self.emit_boundary_ref(callee, types, promise, arity, source_type);
         }
-        if let Some(adapted) = self.emit_abi_ref(callee, types, arity, source_is_option) {
+        if let Some(adapted) = self.emit_abi_ref(callee, types, arity, source_type) {
             return if inferred_capture {
                 Self::inference_ref(adapted, None)
             } else {

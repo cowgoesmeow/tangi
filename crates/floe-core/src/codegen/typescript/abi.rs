@@ -1,4 +1,10 @@
+use crate::checker::Type;
 use crate::interop::TsType;
+
+use super::generator::TypeContext;
+use super::match_emit::project_pattern_type;
+
+type Source<'a> = Option<(&'a TypeContext, &'a Type)>;
 
 pub(super) fn ty(t: &TsType, floe: bool) -> String {
     render_type(t, floe, false)
@@ -132,21 +138,33 @@ pub(super) fn needs_conversion(t: &TsType) -> bool {
     }
 }
 
-fn convert_payload(parts: &[TsType], value: &str, outbound: bool) -> String {
+fn convert_payload(parts: &[TsType], value: &str, outbound: bool, source: Source<'_>) -> String {
     let mut payload = parts
         .iter()
         .filter(|t| !matches!(t, TsType::Null | TsType::Undefined));
     match (payload.next(), payload.next()) {
-        (Some(inner), None) => convert(inner, value, outbound),
+        (Some(inner), None) => {
+            let payload = source.map(|(ctx, ty)| (ctx, match ty {
+                Type::Settable(inner) => inner.as_ref(),
+                _ => ty.option_inner().unwrap_or(ty),
+            }));
+            convert_with_source(inner, value, outbound, payload)
+        }
         _ => value.into(),
     }
 }
 
 /// None is directional; Settable's null is a distinct, preserved state.
 pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
+    convert_with_source(t, value, outbound, None)
+}
+
+pub(super) fn convert_with_source(
+    t: &TsType, value: &str, outbound: bool, source: Source<'_>,
+) -> String {
     match t {
         TsType::Union(parts) if t.is_nullable() => {
-            let inner = convert_payload(parts, "$nullable", outbound);
+            let inner = convert_payload(parts, "$nullable", outbound, source);
             let absent = if outbound && !parts.iter().any(|t| matches!(t, TsType::Undefined)) {
                 "null"
             } else {
@@ -155,7 +173,8 @@ pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
             format!("(($nullable: {}) => $nullable == null ? {absent} : {inner})({value})", ty(t, outbound))
         }
         TsType::Array(inner) | TsType::Rest(inner) => {
-            let converted = convert(inner, "$item", outbound);
+            let item = source.map(|(ctx, ty)| (ctx, project_pattern_type(ctx, ty, None, None, 0)));
+            let converted = convert_with_source(inner, "$item", outbound, item.as_ref().map(|(ctx, ty)| (*ctx, ty)));
             if converted == "$item" {
                 value.into()
             } else {
@@ -179,7 +198,10 @@ pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
                 parts
                     .iter()
                     .enumerate()
-                    .map(|(i, t)| convert(t, &format!("$tuple{i}"), outbound))
+                    .map(|(i, t)| {
+                        let item = source.map(|(ctx, ty)| (ctx, project_pattern_type(ctx, ty, None, None, i)));
+                        convert_with_source(t, &format!("$tuple{i}"), outbound, item.as_ref().map(|(ctx, ty)| (*ctx, ty)))
+                    })
                     .collect::<Vec<_>>()
                     .join(", "),
                 parts
@@ -201,18 +223,29 @@ pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
                     .map(|f| {
                         let key = serde_json::Value::from(f.name.as_str());
                         let field = format!("$object[{key}]");
-                        if !f.optional {
-                            return format!("[{key}]: {}", convert(&f.ty, &field, outbound));
+                        let projected = source.filter(|_| needs_conversion(&f.ty))
+                            .map(|(ctx, ty)| (ctx, project_pattern_type(ctx, ty, None, Some(&f.name), 0)));
+                        let source = projected.as_ref().map(|(ctx, ty)| (*ctx, ty));
+                        let preserve = f.preserves_clear() && !source.is_some_and(|(_, ty)| ty.is_option());
+                        if !f.optional && !preserve {
+                            return format!("[{key}]: {}", convert_with_source(&f.ty, &field, outbound, source));
                         }
                         // Read an accessor once. The presence check narrows the same
                         // value we convert, even when the getter is stateful.
                         let (nullable, payload) = match &f.ty {
                             TsType::Union(parts) => (
-                                parts.contains(&TsType::Null),
-                                convert_payload(parts, "$field", outbound),
+                                preserve,
+                                convert_payload(parts, "$field", outbound, source),
                             ),
-                            other => (matches!(other, TsType::Null), convert(other, "$field", outbound)),
+                            other => (matches!(other, TsType::Null), convert_with_source(other, "$field", outbound, source)),
                         };
+                        if !f.optional {
+                            // A required three-state field retains its key, even for Unchanged.
+                            if payload == "$field" {
+                                return format!("[{key}]: {field}");
+                            }
+                            return format!("[{key}]: ($field => $field == null ? $field : {payload})({field})");
+                        }
                         let absent = if nullable { "=== undefined" } else { "== null" };
                         let present = if nullable && payload != "$field" {
                             format!("($field === null ? null : {payload})")

@@ -4,7 +4,7 @@ Use napi-rs for the native build and packaging. Floe can consume its generated d
 
 ## Run locally
 
-From `examples/napi-rs/project`, with Floe `0.30.0-privfloe.1`, Rust, a native linker, Bun and Node on PATH:
+From `examples/napi-rs/project`, with Floe `0.31.0-privfloe.1`, Rust, a native linker, Bun and Node on PATH:
 
 ```sh
 bun install --frozen-lockfile

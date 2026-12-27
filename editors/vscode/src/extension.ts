@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import * as vscode from "vscode";
 import { LanguageClient, State } from "vscode-languageclient/node";
 import { discover, type Compiler } from "./discovery";
 import { bundledVersion, cachedCompiler, installCompiler } from "./install";
+import { contains, diagnostics, nearestTest, projectRoot } from "./tasks";
 
 const docs = "https://floe.cowgoesmoo.org";
 const { window, workspace, commands } = vscode;
@@ -247,6 +248,71 @@ export async function activate(context: vscode.ExtensionContext) {
       }),
     );
   }
+  const taskDiagnostics = vscode.languages.createDiagnosticCollection("Floe tasks");
+  const taskOutput = window.createOutputChannel("Floe tasks");
+  context.subscriptions.push(taskDiagnostics, taskOutput);
+  async function task(kind: "check" | "build" | "test", nearest = false) {
+    const editor = window.activeTextEditor;
+    if (!editor || editor.document.languageId !== "floe" || editor.document.uri.scheme !== "file")
+      throw new Error("Open a saved Floe file first.");
+    const root = await projectRoot(editor.document.uri.fsPath);
+    if (workspace.textDocuments.some(document => document.isDirty &&
+      (document.isUntitled || contains(root, document.uri.fsPath))))
+      throw new Error(`Save modified project buffers before running ${kind}.`);
+    const config = workspace.getConfiguration("floe", editor.document.uri);
+    const requested = config.get<string>("compiler.version", "bundled");
+    const version = requested === "bundled" ? bundledVersion : requested;
+    const selected = await discover({
+      cwd: root, version, exact: requested !== "bundled",
+      serverPath: config.get("serverPath", ""), useMise: config.get("compiler.useMise", true),
+      cached: () => cachedCompiler(storage, version),
+    });
+    if (!selected) throw new Error("No matching project compiler. Install or select a compiler first.");
+    const args: string[] = [kind];
+    const [major, minor] = selected.version.split(".").map(Number);
+    if (major > 0 || minor >= 31) args.push("--diagnostics-json");
+    if (nearest) {
+      const name = nearestTest(editor.document.getText(), editor.document.offsetAt(editor.selection.active));
+      if (name === undefined) throw new Error("Cursor is not inside a test block.");
+      args.push(editor.document.uri.fsPath, `--filter=${name}`, "--exact");
+    }
+    taskDiagnostics.clear();
+    taskOutput.clear();
+    taskOutput.appendLine(`${selected.path} ${args.join(" ")}\nProject: ${root}`);
+    const result = await run(selected.path, args, {
+      cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024,
+    }).then(output => ({ ...output, failed: false }), (error: unknown) => {
+      if (!(error instanceof Error) || !("code" in error) || typeof error.code !== "number" ||
+        !("stdout" in error) || typeof error.stdout !== "string" ||
+        !("stderr" in error) || typeof error.stderr !== "string") throw error;
+      return { stdout: error.stdout, stderr: error.stderr, failed: true };
+    });
+    taskOutput.append(result.stdout + result.stderr);
+    const grouped = new Map<string, vscode.Diagnostic[]>();
+    for (const entry of diagnostics(result.stderr)) {
+      const file = resolve(root, entry.file);
+      const document = await workspace.openTextDocument(vscode.Uri.file(file));
+      const line = Math.min(entry.line - 1, document.lineCount - 1);
+      const text = document.lineAt(line).text;
+      const character = Buffer.from(text).subarray(0, entry.column - 1).toString("utf8").length;
+      const point = new vscode.Position(line, character);
+      const diagnostic = new vscode.Diagnostic(new vscode.Range(point, point), entry.message,
+        entry.severity === "Error" ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning);
+      diagnostic.source = "Floe tasks";
+      const entries = grouped.get(file) ?? [];
+      entries.push(diagnostic);
+      grouped.set(file, entries);
+    }
+    for (const [file, entries] of grouped) taskDiagnostics.set(vscode.Uri.file(file), entries);
+    if (grouped.size) await commands.executeCommand("workbench.actions.view.problems");
+    else if (result.failed) taskOutput.show(true);
+    if (result.failed) void window.showErrorMessage(`Floe ${kind} failed. See Problems or Floe tasks output.`);
+    else void window.showInformationMessage(`Floe ${kind} passed.`);
+  }
+  command("check", () => task("check"));
+  command("build", () => task("build"));
+  command("test", () => task("test"));
+  command("testNearest", () => task("test", true));
   command("openDocs", () => vscode.env.openExternal(vscode.Uri.parse(`${docs}/`)), false);
   command(
     "openPlayground",

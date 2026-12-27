@@ -298,7 +298,7 @@ impl Inputs {
         &mut self,
         project: &Project,
         files: &[PathBuf],
-    ) -> Result<std::collections::BTreeMap<PathBuf, String>> {
+    ) -> Result<std::borrow::Cow<'_, std::collections::BTreeMap<PathBuf, String>>> {
         let mut pending = Vec::new();
         let mut dirty = BTreeSet::new();
         for file in files {
@@ -320,7 +320,7 @@ impl Inputs {
                 prefix: &project.prefix,
                 directory: &project.output,
             },
-            Some(&mut self.revision.emission),
+            &mut self.revision.emission,
             &dirty,
         )?;
         for saved in self.revision.modules.values_mut() {
@@ -590,7 +590,7 @@ fn rebuild(
         } else {
             // Only a scope observed at startup may be pruned.
             publish::publish_excluding_tracked(
-                output, scope, Default::default(), &[], &settings.prefix, generated,
+                output, scope, &Default::default(), &[], &settings.prefix, generated,
             )
         };
         ("build", result)

@@ -290,14 +290,14 @@ impl Checker {
         })
     }
 
-    /// Native call probes check the complete tagged payload contract before
-    /// projecting a signature. Object-union projection retains only common
-    /// fields, so it cannot independently express a nominal sum's payloads.
-    pub(super) fn native_tagged_argument(
+    /// Preserve native boundary contracts that lose distinctions during
+    /// projection: nullable record fields and nominal tagged payloads.
+    pub(super) fn native_argument_compatible(
         &self,
         expected: &Type,
         actual: &Type,
         argument: Option<&crate::parser::ast::Expr>,
+        native_verified: bool,
     ) -> bool {
         // Optional nullable foreign parameters add a third state without
         // invalidating callers that already supply Option<T> or a bare T.
@@ -309,9 +309,25 @@ impl Checker {
                 self.types_compatible(inner, actual)
             };
         }
+        let concrete = self.resolve_named_to_concrete(actual);
+        if native_verified && let Some(resolved @ Type::Foreign { .. }) = &concrete {
+            return self.types_compatible(expected, resolved);
+        }
         let Type::Record(fields) = expected else {
             return false;
         };
+        if let Type::Record(actual_fields) = concrete.as_ref().unwrap_or(actual) {
+            return fields.iter().all(|(name, expected)| {
+                actual_fields.iter().find(|(actual, _)| actual == name)
+                    .map_or_else(
+                        || expected.is_option() || expected.is_settable() || is_implicit_object_method(name),
+                        |(_, actual)| self.types_compatible(expected, actual)
+                            || self.native_argument_compatible(expected, actual, None, native_verified),
+                    )
+            }) && actual_fields.iter().all(|(name, _)|
+                fields.iter().any(|(expected, _)| expected == name) || is_implicit_object_method(name)
+            );
+        }
         let Some((_, tag)) = fields
             .iter()
             .find(|(name, _)| name == crate::type_layout::TAG_FIELD)

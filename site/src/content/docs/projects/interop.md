@@ -23,7 +23,7 @@ Run `floe build src/` before checking the TypeScript consumer. An explicit `./ic
 
 ## Trust at the boundary
 
-Install a dependency in the consuming package so Floe can read its TypeScript declarations. By default an npm function call is wrapped in a `Result` to represent exceptions. Handle it with [pattern matching](/language/errors/).
+Install a dependency in the consuming package so Floe can read its TypeScript declarations. At SDK call sites, Floe checks imported record shapes and defaulted arguments. A callback accepting `...values: number[]` gives each positional input the type `number`. By default an npm function call is wrapped in a `Result` to represent exceptions. Handle it with [pattern matching](/language/errors/).
 
 An explicit `import trusted { useState } from "react"` calls the hook directly. Exceptions then escape. Reserve this for APIs where the caller accepts that contract. A local TypeScript adapter can catch an exception and return a typed error instead.
 
@@ -75,6 +75,8 @@ A missing key returns `None`. An empty label stays empty. The compiler can use `
 Use a TypeScript adapter for `ReadonlyMap`, objects with similar methods, or maps where `null` and `undefined` are distinct keys. `Record.get` and `Record.has` inspect only own keys of a plain object. An inherited `toString` is missing, while a key explicitly set to zero is present.
 
 ## Omit an argument or send null
+
+A required TypeScript field `value: T | null | undefined` maps to `Settable<T>`. `Clear` sends `null` and `Unchanged` sends `undefined` without removing the key. A required `value: T | null` remains `Option<T>`.
 
 For a TypeScript parameter `discount?: number | null`, use `Settable<number>` when the distinction matters. `Unchanged` omits a trailing argument, `Clear` sends `null`, and `Value(0)` sends zero. To keep later arguments in position, Floe sends `undefined` for a skipped middle argument. Plain values and existing `Option` arguments still work at the call site. Update explicit function types that describe the old two-state parameter.
 

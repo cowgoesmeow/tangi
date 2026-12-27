@@ -1,6 +1,6 @@
 // ── API layer ──────────────────────────────────────────
 // Uses Http namespace, parse<T> built-in, and collect for
-// parallel fetching. No Zod — the compiler generates
+// accumulating request errors. No Zod — the compiler generates
 // validators from the type definitions.
 
 import { Product, ProductId, Review, ApiError, NetworkError, productIdValue } from "./types"
@@ -81,17 +81,21 @@ export async fn fetchProduct(id: ProductId): Result<(Product, Array<Review>), Ap
 
 // ── Product list with filters ──────────────────────────
 
+fn productsUrl(category: string, search: string, limit: number, skip: number): string {
+    (category, search) |> match {
+        ("", "") -> `https://dummyjson.com/products?limit=${limit}&skip=${skip}`,
+        (cat, "") when cat != "" -> `https://dummyjson.com/products/category/${cat}?limit=${limit}&skip=${skip}`,
+        (_, q) -> `https://dummyjson.com/products/search?q=${q}&limit=${limit}&skip=${skip}`,
+    }
+}
+
 export async fn fetchProducts(
     category: string = "",
     search: string = "",
     limit: number = 20,
     skip: number = 0,
 ): Result<(Array<Product>, number), ApiError> {
-    const url = (category, search) |> match {
-        ("", "") -> `https://dummyjson.com/products?limit=${limit}&skip=${skip}`,
-        (cat, "") when cat != "" -> `https://dummyjson.com/products/category/${cat}?limit=${limit}&skip=${skip}`,
-        (_, q) -> `https://dummyjson.com/products/search?q=${q}&limit=${limit}&skip=${skip}`,
-    }
+    const url = productsUrl(category, search, limit, skip)
 
     const data = getJson(url)
         |> Promise.await?
@@ -112,7 +116,7 @@ export async fn fetchCategories(): Result<Array<CategoryResponse>, ApiError> {
     Ok(data)
 }
 
-// ── Parallel dashboard fetch ───────────────────────────
+// ── Dashboard fetch ────────────────────────────────────
 
 export async fn fetchStoreDashboard(
     category: string = "",
@@ -125,6 +129,8 @@ export async fn fetchStoreDashboard(
     }
 }
 
-test "fetchProducts returns products" {
-    assert true
+test "product search takes precedence over category filters" {
+    assert productsUrl("", "", 10, 0) == "https://dummyjson.com/products?limit=10&skip=0"
+    assert productsUrl("books", "", 10, 0) == "https://dummyjson.com/products/category/books?limit=10&skip=0"
+    assert productsUrl("books", "maps", 10, 0) == "https://dummyjson.com/products/search?q=maps&limit=10&skip=0"
 }

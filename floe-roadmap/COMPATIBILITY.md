@@ -1,6 +1,6 @@
 # What a 1.0 freeze would cover
 
-0.30 compares against `0.29.0-privfloe.1`. The 1.0 rehearsals below are historical; development continues on 0.x. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
+0.31 compares against `0.30.0-privfloe.1`. The 1.0 rehearsals below are historical; development continues on 0.x. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
 
 | Surface | Keep compatible | Outside the promise |
 |---|---|---|
@@ -20,6 +20,12 @@ The [0.27 client](../tests/compatibility/0.27/consumer.mts) runs the earlier con
 For each change, record whether existing valid source still checks, emitted values and effects still agree, and strict callers still compile. Treat an intentional rejection of invalid input separately: keep a negative regression and explain the correction. A dependency on new syntax or a new export requires rolling the consumer back with its compiler. No change to the standard library, layout or configuration defaults is implicit in a major version number.
 
 The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 0.12 library through its package exports. Run `node scripts/verify-contracts.mjs /absolute/candidate/floe /absolute/previous/floe` on Linux. It keeps the same project and caches through install, upgrade and rollback, checks the public API in both directions and compiles the strict client each time. Each stage changes and restores an implementation without changing the source length or public API, checks successful and failed timing reports, compares every published file after a broken edit, runs the client with Bun, repairs the source and reruns it with Node. The single-binary form checks one stage during `bun run verify`. CLI helper tests also cover opt-out, collisions and variant exhaustiveness.
+
+## 0.31 upgrade and rollback
+
+- Keep the 0.30 compiler, VSIX, project pin and lockfile. Run `floe check` before rebuilding. Replace non-boolean guards with explicit comparisons, match a tuple of the correct arity, and map incompatible collected errors to one shared type.
+- Check side effects in the last expression of a `collect` block. An independent fallible tail can now run after earlier failures and add its error. Keep success-only side effects outside collection. Rebuild JavaScript and declarations together.
+- To roll back, restore the 0.30 project files and compiler, rebuild and reinstall the previous VSIX. For a managed Neovim installation run `floe install-neovim` with the previous CLI, restart and verify `:FloeInfo`.
 
 ## 0.29 upgrade and rollback
 

@@ -104,8 +104,8 @@ fn root_outputs(
     Some((roots, outputs))
 }
 
-// A failed read is a cache miss. Publication still validates every owned file
-// under the directory lock, independently of this speculative read.
+// A failed read is a cache miss. Only a complete read under the publication
+// lock can also validate ownership; speculative reads never authorize writes.
 fn read_outputs(root: &Path, paths: &[PathBuf]) -> Option<Files> {
     let read = |batch: &[PathBuf]| {
         let mut inspection = publish::Inspection::default();
@@ -512,14 +512,26 @@ impl Standalone {
         if !compatible {
             return;
         }
-        let Some(artifacts) = read_outputs(&project.output, &self.outputs) else {
-            return;
+        let verified = || {
+            let files = read_outputs(&project.output, &self.outputs)?;
+            (hash((&bytes[..8], &bytes[16..], hash(&files))) == number(&bytes[8..16]))
+                .then_some(files)
         };
-        if hash((&bytes[..8], &bytes[16..], hash(&artifacts))) != number(&bytes[8..16]) {
-            return;
+        if self.modules.iter().all(|module| !module.changed) {
+            let Ok(source) = project.source.canonicalize() else { return };
+            let Ok(scope) = crate::source_relative_to_cwd(&source, &project.root) else { return };
+            match publish::cached_scope(&project.output, scope, &project.prefix, verified) {
+                Ok(Some(publish::CachedScope::Current)) => self.complete = true,
+                Ok(Some(publish::CachedScope::Republish(files))) => {
+                    self.artifacts = Some(files);
+                    self.complete = true;
+                }
+                Ok(None) | Err(_) => {}
+            }
+        } else {
+            self.artifacts = verified();
+            self.complete = self.artifacts.is_some();
         }
-        self.artifacts = Some(artifacts);
-        self.complete = true;
     }
 
     pub fn reusing(&self) -> bool {
@@ -527,7 +539,16 @@ impl Standalone {
     }
 
     pub fn unchanged(&self) -> bool {
-        self.reusing() && self.modules.iter().all(|module| !module.changed)
+        self.complete && self.modules.iter().all(|module| !module.changed)
+    }
+
+    pub fn republish_if_needed(&self, project: &Project, skipped: &[PathBuf]) -> anyhow::Result<()> {
+        if let Some(files) = &self.artifacts {
+            let source = project.source.canonicalize()?;
+            let scope = crate::source_relative_to_cwd(&source, &project.root)?;
+            publish::publish_excluding(&project.output, scope, files, skipped, &project.prefix)?;
+        }
+        Ok(())
     }
 
     pub fn complete(&self) -> bool {
@@ -805,10 +826,7 @@ mod tests {
             (PathBuf::from("value.ts"), "export const value = 1;".to_owned()),
             (PathBuf::from("value.d.fl.ts"), "export declare const value: number;".to_owned()),
         ]);
-        fs::create_dir(&project.output).unwrap();
-        for (path, code) in &outputs {
-            fs::write(project.output.join(path), code).unwrap();
-        }
+        publish::publish(&project.output, Path::new(""), &outputs).unwrap();
         cache.fingerprint_outputs(&outputs);
         cache.save(&project);
         assert!(Standalone::new(&project, &files).unwrap().unchanged());
@@ -816,8 +834,18 @@ mod tests {
         assert!(!Standalone::new(&project, &files).unwrap().reusing());
         fs::write(&path, source).unwrap();
         fs::write(project.output.join("value.ts"), "tampered").unwrap();
-        assert!(!Standalone::new(&project, &files).unwrap().reusing());
+        assert!(!Standalone::new(&project, &files).unwrap().unchanged());
         fs::write(project.output.join("value.ts"), &outputs[Path::new("value.ts")]).unwrap();
+        assert!(Standalone::new(&project, &files).unwrap().unchanged());
+        let owned = project.output.join("value.ts");
+        fs::remove_file(&owned).unwrap();
+        assert!(!Standalone::new(&project, &files).unwrap().unchanged());
+        fs::write(&owned, &outputs[Path::new("value.ts")]).unwrap();
+        publish::publish(&project.output, Path::new("value.fl"), &outputs).unwrap();
+        let hit = Standalone::new(&project, &files).unwrap();
+        assert!(hit.unchanged());
+        hit.republish_if_needed(&project, &[]).unwrap();
+        assert!(!Standalone::new(&project, &files).unwrap().reusing());
         assert!(Standalone::new(&project, &files).unwrap().unchanged());
         fs::write(root.join("value.ts"), "export const value = 2;").unwrap();
         assert!(!Standalone::new(&project, &files).unwrap().reusing());

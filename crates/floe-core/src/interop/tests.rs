@@ -323,6 +323,18 @@ fn wrap_optional_non_nullable_becomes_option() {
 }
 
 #[test]
+fn required_nullable_field_distinguishes_explicit_undefined() {
+    let ts = TsType::Object(vec![ObjectField {
+        name: "label".into(),
+        ty: TsType::Union(vec![TsType::Primitive("string".into()), TsType::Undefined, TsType::Null]),
+        optional: false,
+    }]);
+    assert_eq!(wrap_boundary_type(&ts), record_with_object_methods(vec![(
+        "label".into(), Type::Settable(Arc::new(Type::String)),
+    )]));
+}
+
+#[test]
 fn wrap_required_nullable_stays_option() {
     // x: string | null → Option<string> (not Settable)
     let ts = TsType::Object(vec![ObjectField {

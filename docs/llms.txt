@@ -207,6 +207,7 @@ type Config = {
 
 // For trusted TS f(x?: T | null), pass Unchanged (omit), Clear (null), or Value(x).
 // A missing nonfinal argument is undefined. A plain payload or legacy Option still works.
+// A required TS field x: T | null | undefined maps to Settable<T> and keeps its key.
 // Settable<T> — three-state type for partial updates (PATCH-style)
 type UpdateUser = {
     name: Settable<string> = Unchanged,
@@ -447,7 +448,7 @@ match route {
     NotFound -> <NotFoundPage />,
 }
 
-// Match with guards
+// Match guards must be boolean. Tuple patterns require a compatible tuple subject.
 type AgeGroup = Adult(number) | Child(number)
 match group {
     Adult(age) when age >= 65 -> "senior",
@@ -593,7 +594,9 @@ fn validateForm(input: FormInput): Result<ValidForm, Array<ValidationError>> {
         ValidForm(name, email, age)
     }
 }
-// Inside collect, ? records errors and continues. Returns Err(Array<E>) if any failed.
+// All checks share one error type E. Independent failures, including a final check?,
+// produce Err(Array<E>) in order. Use Result.mapErr to normalize different errors.
+// A collect containing Promise.await yields a Result directly in the async function.
 
 // Result helpers
 result |> Result.filter((n) => n > 0, "must be positive")
@@ -1377,6 +1380,7 @@ floe build src/ --backend oxc  # explicit spelling of the sole default TS/TSX ta
 floe build --module-json src/main.fl  # checked TS/TSX + inline map and dependency paths, no writes
 floe build --module-json --platform ssr --environment server src/main.fl
 floe check src/              # no output files; warnings go to stderr, only errors fail
+floe check src/ --diagnostics-json  # source diagnostics on stderr: 1-based line and UTF-8 byte column
 floe check src/ --watch      # recheck edited modules and importers; no artifacts or disk cache
 floe check src/ --fix --dry-run  # preview unique spelling/import/redundant-? edits; no writes or cache
 floe check src/ --fix        # recheck files and combined overlay before any writes; unresolved errors fail

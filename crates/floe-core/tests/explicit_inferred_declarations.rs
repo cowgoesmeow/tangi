@@ -218,3 +218,39 @@ const inferred: readonly [string, number] = inferredWrapper(42);
     std::fs::write(root.path().join("declarations/consumer.ts"), consumer).unwrap();
     tsc(&root.path().join("declarations"), &["--noEmit"], "consumer.ts");
 }
+
+#[test]
+fn exported_structural_types_preserve_precedence() {
+    let root = tempfile::tempdir().unwrap();
+    let source = r#"
+export typealias OptionalCallback = Option<() -> string>
+export typealias CallbackUnion = OneOf<() -> string, number>
+export typealias Combined = Intersect<OneOf<{ left: string }, { right: number }>, { tag: boolean }>
+export typealias NullableArray = Array<Option<string>>
+export typealias CallbackArray = Array<() -> string>
+"#;
+    let path = root.path().join("producer.fl");
+    std::fs::write(&path, source).unwrap();
+    let output = PackageCompiler::new(root.path().to_owned()).in_revision()
+        .compile_file(&path, source.into());
+    assert!(!output.has_errors(), "{:?}", output.diagnostics);
+    std::fs::write(root.path().join("producer.ts"), output.code).unwrap();
+    let consumer = r#"
+import type { OptionalCallback, CallbackUnion, Combined, NullableArray, CallbackArray } from './producer';
+const absent: OptionalCallback = null;
+const callback: OptionalCallback = () => 'ok';
+const numeric: CallbackUnion = 1;
+const combined: Combined = { left: 'ok', tag: true };
+const values: NullableArray = [null, 'ok', undefined];
+const callbacks: CallbackArray = [() => 'ok'];
+// @ts-expect-error null is not a callback return value
+const wrong: OptionalCallback = () => null;
+// @ts-expect-error every union member must retain the intersection
+const missingTag: Combined = { left: 'ok' };
+"#;
+    std::fs::write(root.path().join("consumer.ts"), consumer).unwrap();
+    tsc(root.path(), &["--noEmit"], "consumer.ts");
+    tsc(root.path(), &["--declaration", "--emitDeclarationOnly", "--outDir", "declarations"], "consumer.ts");
+    std::fs::write(root.path().join("declarations/consumer.ts"), consumer).unwrap();
+    tsc(&root.path().join("declarations"), &["--noEmit"], "consumer.ts");
+}

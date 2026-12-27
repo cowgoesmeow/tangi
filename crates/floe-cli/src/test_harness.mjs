@@ -97,7 +97,9 @@ async function runSuites(suites) {
         await callback();
         results.push({ id: suite.id, index, name, status: 'passed' });
       } catch (error) {
-        results.push({ id: suite.id, index, name, status: 'failed', error: error.stack || String(error) });
+        results.push({ id: suite.id, index, name, status: 'failed', error: error.stack || String(error),
+          failure_line: error.floePoint?.line ?? suite.cases[index].line,
+          failure_column: error.floePoint?.byte_column ?? suite.cases[index].byte_column });
       }
     }
   }

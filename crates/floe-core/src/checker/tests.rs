@@ -3,6 +3,101 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn collect_rejects_incompatible_rigid_generic_errors() {
+    for (first, second) in [
+        ("E", "string"),
+        ("string", "E"),
+        ("E", "F"),
+        ("Array<E>", "Array<string>"),
+        ("Array<E>", "Array<F>"),
+        ("(number, E)", "(number, F)"),
+        ("(\"a\", E)", "(\"b\", F)"),
+        ("(\"a\", E)", "(\"b\", string)"),
+        ("Array<(\"a\", E)>", "Array<(\"b\", F)>"),
+        ("Map<string, \"a\">", "Map<string, \"b\">"),
+        ("Map<string, E>", "Map<string, F>"),
+        ("(\"a\", Map<string, E>)", "(\"b\", Map<string, F>)"),
+        ("Array<Map<string, \"a\">>", "Array<Map<string, \"b\">>"),
+        ("Map<string, unknown>", "Map<string, string>"),
+    ] {
+        let source = format!(
+            "fn gather<E, F>(a: Result<number, {first}>, b: Result<number, {second}>) {{
+                collect {{ const first = a? b? }}
+            }}"
+        );
+        let diagnostics = check(&source);
+        assert!(has_error_containing(&diagnostics, "collect has incompatible error types"),
+            "{first} vs {second}: {diagnostics:?}");
+    }
+    let literal_pair = check(
+        "fn gather<E>(a: Result<number, (\"a\", E)>, b: Result<number, (\"b\", E)>) {
+            collect { const first = a? b? }
+        }",
+    );
+    assert!(!has_error_containing(&literal_pair, "collect has incompatible error types"), "{literal_pair:?}");
+    for error in ["E", "Array<E>", "(number, E)", "Map<string, E>"] {
+        let source = format!(
+            "fn gather<E>(a: Result<number, {error}>, b: Result<number, {error}>): Result<number, Array<{error}>> {{
+                collect {{ const first = a? b? }}
+            }}"
+        );
+        let diagnostics = check(&source);
+        assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    }
+}
+
+#[test]
+fn collect_pins_inferred_errors_before_comparing_later_errors() {
+    let diagnostics = check(
+        "fn gather(a: Result<number, string>, b: Result<number, number>) {
+            collect { const first = Ok(1)? const second = a? b? }
+        }",
+    );
+    assert!(has_error_containing(&diagnostics, "collect has incompatible error types"), "{diagnostics:?}");
+}
+
+#[test]
+fn tuple_patterns_reject_concrete_non_tuples_recursively() {
+    for (parameter, pattern) in [
+        ("number", "(a, b)"),
+        ("string", "(a, b)"),
+        ("Array<number>", "(a, b)"),
+        ("(number, string)", "((a, b), c)"),
+        ("Option<number>", "Some((a, b))"),
+    ] {
+        let diagnostics = check(&format!(
+            "fn invalid(value: {parameter}) {{ match value {{ {pattern} -> 0, _ -> 0 }} }}"
+        ));
+        assert!(has_error_containing(&diagnostics, "tuple pattern used on non-tuple"), "{parameter}: {diagnostics:?}");
+    }
+    let diagnostics = check(
+        "typealias Pair = (number, string)
+         fn valid(value: Pair): number { match value { (a, b) -> a } }
+         fn recover(value) { match value { (a, b) -> a } }",
+    );
+    assert!(!has_error_containing(&diagnostics, "tuple pattern used on non-tuple"), "{diagnostics:?}");
+}
+
+#[test]
+fn match_guards_require_boolean_and_infer_parameters() {
+    for guard in ["1", r#""yes""#, "[1]", "Some(1)", "Ok(1)"] {
+        let diagnostics = check(&format!(
+            "fn invalid() {{ match 1 {{ value when {guard} -> value, _ -> 0 }} }}"
+        ));
+        assert!(has_error_containing(&diagnostics, "match guard must be boolean"), "{guard}: {diagnostics:?}");
+    }
+    let diagnostics = check(
+        "fn valid(flag): number { match 1 { value when flag -> value, _ -> 0 } }
+         const bad = valid(1)",
+    );
+    assert!(has_error(&diagnostics, ErrorCode::TypeMismatch), "{diagnostics:?}");
+    let diagnostics = check(
+        "fn valid(flag: boolean): number { match 1 { value when flag && value > 0 -> value, _ -> 0 } }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
 fn literal_union_function_returns() {
     let diagnostics = check(r#"
 typealias Field = OneOf<"img_url", "background_img_url">
@@ -4741,6 +4836,26 @@ const p = Product { rating: 5, title: "Widget" }
 }
 
 // ── Collect Block ───────────────────────────────────────────
+
+#[test]
+fn collect_unifies_every_error_and_isolates_nested_blocks() {
+    for body in [
+        "const x = (a?, b?) x",
+        "const x = a? const y = b? y",
+        "const x = a? const y = b? const z = a? z",
+    ] {
+        let diagnostics = check(&format!(
+            "fn gather(a: Result<number, string>, b: Result<number, number>) {{ collect {{ {body} }} }}"
+        ));
+        assert!(has_error_containing(&diagnostics, "collect has incompatible error types"), "{diagnostics:?}");
+    }
+    let diagnostics = check(
+        "fn gather(a: Result<number, string>, b: Result<number, number>): Result<number, Array<string>> {
+            collect { const x = a? const inner = collect { b? } a? }
+        }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
 
 #[test]
 fn collect_allows_question_without_result_return() {

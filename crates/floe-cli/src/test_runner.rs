@@ -381,16 +381,20 @@ fn parse_suite(
             let assertions: Vec<_> = test.body.iter().filter_map(|statement| {
                 if let floe_core::parser::ast::TestStatement::Assert(_, span) = statement {
                     let (line, column) = source_location(source, span.start);
-                    Some(json!({"byte": span.start, "line": line, "column": column}))
+                    Some(json!({"byte": span.start, "line": line, "column": column,
+                        "byte_column": source[..span.start].rsplit('\n').next().unwrap_or("").len() + 1}))
                 } else { None }
             }).collect();
             let statements: Vec<_> = test.body.iter().filter_map(|statement| {
                 if let floe_core::parser::ast::TestStatement::Expr(expr) = statement {
                     let (line, column) = source_location(source, expr.span.start);
-                    Some(json!({"byte": expr.span.start, "line": line, "column": column}))
+                    Some(json!({"byte": expr.span.start, "line": line, "column": column,
+                        "byte_column": source[..expr.span.start].rsplit('\n').next().unwrap_or("").len() + 1}))
                 } else { None }
             }).collect();
-            Some(json!({"name": test.name, "line": line, "column": column, "assertions": assertions, "statements": statements}))
+            Some(json!({"name": test.name, "line": line, "column": column,
+                "byte_column": source[..test.span.start].rsplit('\n').next().unwrap_or("").len() + 1,
+                "assertions": assertions, "statements": statements}))
         }
         _ => None,
     }).collect();
@@ -612,7 +616,7 @@ impl Generated {
                 include_str!("test_harness.mjs").into(),
             );
             let directory = root.join(".floe/tests").join(&name);
-            crate::publish::publish(&directory, Path::new(""), output.files)?;
+            crate::publish::publish(&directory, Path::new(""), &output.files)?;
             println!(
                 "generated environment={name}: {} (not executed)",
                 directory.join("manifest.json").display()
@@ -697,7 +701,8 @@ export async function register(register) {{
           diff = `\n- expected: ${{display(error.expected)}}\n+ actual:   ${{display(error.actual)}}`;
         }}
         const trace = frames.length ? '\n' + frames.map(frame => '    at ' + frame).join('\n') : '';
-        throw new Error(`${{location}}: ${{error?.message ?? error}}${{diff}}${{trace}}`, {{ cause: error }});
+        throw Object.assign(new Error(`${{location}}: ${{error?.message ?? error}}${{diff}}${{trace}}`, {{ cause: error }}),
+          {{ floePoint: point ?? cases[index] }});
       }}
     }}, {{ index, source, ...cases[index] }});
   }};
@@ -741,7 +746,9 @@ await register((name, callback, metadata) => test(name, async () => {{
     results[metadata.index] = {{ id: source, index: metadata.index, name, status: 'passed' }};
     console.log('PASS ' + name);
   }} catch (error) {{
-    results[metadata.index] = {{ id: source, index: metadata.index, name, status: 'failed', error: String(error) }};
+    results[metadata.index] = {{ id: source, index: metadata.index, name, status: 'failed', error: String(error),
+      failure_line: error.floePoint?.line ?? metadata.line,
+      failure_column: error.floePoint?.byte_column ?? metadata.byte_column }};
     console.error('FAIL ' + name);
     throw error;
   }}
@@ -788,6 +795,19 @@ fn flush_one(state: &mut Run, options: &Options) -> Result<()> {
                 }
                 match results {
                     Ok(results) => {
+                        if crate::STRUCTURED_DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed)
+                            && let Some(rows) = results["results"].as_array()
+                        {
+                            for row in rows.iter().filter(|row| row["status"] == "failed") {
+                                eprintln!("{}", json!({
+                                    "type": "diagnostic", "file": suite.file,
+                                    "line": row.get("failure_line").unwrap_or(&row["line"]),
+                                    "column": row.get("failure_column").unwrap_or(&row["column"]),
+                                    "severity": "Error", "message": row["error"],
+                                }));
+                            }
+                        }
+
                         state.report.record(&suite, &results, options)?;
                         let passed = results["results"]
                             .as_array()

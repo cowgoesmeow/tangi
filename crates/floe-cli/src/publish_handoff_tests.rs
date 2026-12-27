@@ -10,7 +10,7 @@ fn publication_handoff_tracks_owned_paths_and_preserves_protections() -> Result<
     publish_excluding_tracked(
         root,
         Path::new(""),
-        artifacts("a.js", "one"),
+        &artifacts("a.js", "one"),
         &[],
         Path::new(""),
         &mut paths,
@@ -25,7 +25,7 @@ fn publication_handoff_tracks_owned_paths_and_preserves_protections() -> Result<
     publish_excluding_tracked(
         root,
         Path::new(""),
-        artifacts("a.js", "one"),
+        &artifacts("a.js", "one"),
         &[],
         Path::new(""),
         &mut paths,
@@ -37,7 +37,7 @@ fn publication_handoff_tracks_owned_paths_and_preserves_protections() -> Result<
         publish_excluding_tracked(
             root,
             Path::new(""),
-            artifacts("a.js", "two"),
+            &artifacts("a.js", "two"),
             &[],
             Path::new(""),
             &mut paths
@@ -50,7 +50,7 @@ fn publication_handoff_tracks_owned_paths_and_preserves_protections() -> Result<
     publish_excluding_tracked(
         root,
         Path::new(""),
-        BTreeMap::new(),
+        &BTreeMap::new(),
         &[],
         Path::new(""),
         &mut paths,
@@ -62,7 +62,7 @@ fn publication_handoff_tracks_owned_paths_and_preserves_protections() -> Result<
         publish_excluding_tracked(
             root,
             Path::new(""),
-            artifacts("unowned.js", "two"),
+            &artifacts("unowned.js", "two"),
             &[],
             Path::new(""),
             &mut paths

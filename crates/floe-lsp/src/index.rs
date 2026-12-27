@@ -6,7 +6,7 @@
 //! at build time so `Symbol.detail` is the final hover string and
 //! `first_param_type` is the resolved `Type`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use tower_lsp::lsp_types::{CompletionItemKind, SymbolKind};
@@ -73,16 +73,11 @@ pub(super) enum VariantShapeHint {
 pub(super) struct SymbolIndex {
     /// All defined/imported symbols
     pub(super) symbols: Vec<Symbol>,
-    /// Top-level exported function bindings, keyed by their declaration span.
-    exported_functions: HashSet<(usize, usize)>,
+    completion_scopes: Vec<(usize, usize)>,
+    completion_starts: HashMap<(usize, usize), usize>,
 }
 
 impl SymbolIndex {
-    /// Binding identity, not display text or spelling, determines whether a
-    /// function may be auto-imported from another module.
-    pub(super) fn is_exported_function(&self, symbol: &Symbol) -> bool {
-        self.exported_functions.contains(&(symbol.start, symbol.end))
-    }
 
     /// Walk the typed program, then fold in the checker's resolved
     /// names so each `Symbol` carries its final hover string and
@@ -97,19 +92,54 @@ impl SymbolIndex {
         for sym in &mut symbols {
             enrich_symbol(sym, name_types, name_type_map);
         }
-        let exported_functions = program
-            .items
-            .iter()
-            .filter_map(|item| match &item.kind {
-                ItemKind::Function(function) if function.exported => {
-                    Some((item.span.start, item.span.end))
+        let mut completion_scopes = Vec::new();
+        let mut completion_starts = HashMap::new();
+        let mut item_visibility = |items: &[TypedItem]| {
+            for item in items {
+                if let ItemKind::Const(declaration) = &item.kind {
+                    completion_starts.insert(
+                        (item.span.start, item.span.end), declaration.value.span.end,
+                    );
                 }
-                _ => None,
-            })
-            .collect();
+                let functions = match &item.kind {
+                    ItemKind::Function(function) => std::slice::from_ref(function),
+                    ItemKind::ForBlock(block) => block.functions.as_slice(),
+                    _ => continue,
+                };
+                for function in functions {
+                    if let Some(param) = function.params.first() {
+                        completion_scopes.push((param.span.start, function.body.span.end));
+                    }
+                }
+            }
+        };
+        item_visibility(&program.items);
+        floe_core::walk::walk_program(program, &mut |expr| match &expr.kind {
+            ExprKind::Block(items) | ExprKind::Collect(items) => {
+                item_visibility(items);
+            }
+            _ => {}
+        });
+        floe_core::walk::walk_program(program, &mut |expr| match &expr.kind {
+            ExprKind::Block(_) | ExprKind::Collect(_) => {
+                completion_scopes.push((expr.span.start, expr.span.end));
+            }
+            ExprKind::Arrow { params, body, .. } => {
+                if let Some(param) = params.first() {
+                    completion_scopes.push((param.span.start, body.span.end));
+                }
+            }
+            ExprKind::Match { arms, .. } => {
+                for arm in arms {
+                    completion_scopes.push((arm.pattern.span.start, arm.body.span.end));
+                }
+            }
+            _ => {}
+        });
         Self {
             symbols,
-            exported_functions,
+            completion_scopes,
+            completion_starts,
         }
     }
 
@@ -148,9 +178,36 @@ impl SymbolIndex {
             .any(|s| s.import_source.is_some() && s.start <= start && s.end >= end)
     }
 
-    pub(super) fn all_completions(&self) -> Vec<&Symbol> {
-        self.symbols.iter().collect()
+    pub(super) fn completions_at(&self, offset: usize) -> Vec<&Symbol> {
+        let mut visible: HashMap<&str, (&Symbol, usize)> = HashMap::new();
+        for symbol in &self.symbols {
+            if symbol.owner_type.is_some() || symbol.detail.starts_with("(pattern)") {
+                continue;
+            }
+            let scope = self.completion_scopes.iter()
+                .filter(|(start, end)| *start <= symbol.start && symbol.end <= *end)
+                .min_by_key(|(start, end)| end - start);
+            if scope.is_some_and(|(start, end)| offset < *start || offset >= *end) {
+                continue;
+            }
+            if matches!(symbol.kind, SymbolKind::VARIABLE | SymbolKind::CONSTANT)
+                && symbol.import_source.is_none()
+                && self.completion_starts.get(&(symbol.start, symbol.end))
+                    .copied().unwrap_or(symbol.end) > offset
+            {
+                continue;
+            }
+            let depth = scope.map_or(0, |(start, _)| start + 1);
+            let entry = visible.entry(&symbol.name).or_insert((symbol, depth));
+            if (depth, symbol.start) > (entry.1, entry.0.start) {
+                *entry = (symbol, depth);
+            }
+        }
+        let mut symbols: Vec<_> = visible.into_values().map(|(symbol, _)| symbol).collect();
+        symbols.sort_by_key(|symbol| symbol.start);
+        symbols
     }
+
 }
 
 #[allow(clippy::too_many_lines)]
@@ -970,6 +1027,11 @@ fn enrich_symbol(
     name_types: &HashMap<String, String>,
     name_type_map: &HashMap<String, Arc<Type>>,
 ) {
+    if sym.import_source.is_some()
+        && matches!(name_type_map.get(&sym.name).map(AsRef::as_ref), Some(Type::Function { .. }))
+    {
+        sym.kind = SymbolKind::FUNCTION;
+    }
     // Detail string: imports render from scratch with the resolved type,
     // consts/variables append their inferred type when annotation was
     // omitted, functions pick up the inferred return type similarly.
