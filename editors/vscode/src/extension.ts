@@ -251,7 +251,17 @@ export async function activate(context: vscode.ExtensionContext) {
   const taskDiagnostics = vscode.languages.createDiagnosticCollection("Floe tasks");
   const taskOutput = window.createOutputChannel("Floe tasks");
   context.subscriptions.push(taskDiagnostics, taskOutput);
+  let taskGeneration = 0;
+  context.subscriptions.push(
+    workspace.onDidChangeTextDocument(() => { ++taskGeneration; }),
+    workspace.onDidCloseTextDocument(() => { ++taskGeneration; }),
+  );
   async function task(kind: "check" | "build" | "test", nearest = false) {
+    const generation = ++taskGeneration;
+    const versions = new Map(workspace.textDocuments.map(document => [document.uri.toString(), document.version]));
+    const current = () => generation === taskGeneration && !closing &&
+      workspace.textDocuments.every(document => !contains(root, document.uri.fsPath) ||
+        (!document.isDirty && versions.get(document.uri.toString()) === document.version));
     const editor = window.activeTextEditor;
     if (!editor || editor.document.languageId !== "floe" || editor.document.uri.scheme !== "file")
       throw new Error("Open a saved Floe file first.");
@@ -276,6 +286,7 @@ export async function activate(context: vscode.ExtensionContext) {
       if (name === undefined) throw new Error("Cursor is not inside a test block.");
       args.push(editor.document.uri.fsPath, `--filter=${name}`, "--exact");
     }
+    if (!current()) return;
     taskDiagnostics.clear();
     taskOutput.clear();
     taskOutput.appendLine(`${selected.path} ${args.join(" ")}\nProject: ${root}`);
@@ -287,6 +298,7 @@ export async function activate(context: vscode.ExtensionContext) {
         !("stderr" in error) || typeof error.stderr !== "string") throw error;
       return { stdout: error.stdout, stderr: error.stderr, failed: true };
     });
+    if (!current()) return;
     taskOutput.append(result.stdout + result.stderr);
     const grouped = new Map<string, vscode.Diagnostic[]>();
     for (const entry of diagnostics(result.stderr)) {
@@ -303,6 +315,7 @@ export async function activate(context: vscode.ExtensionContext) {
       entries.push(diagnostic);
       grouped.set(file, entries);
     }
+    if (!current()) return;
     for (const [file, entries] of grouped) taskDiagnostics.set(vscode.Uri.file(file), entries);
     if (grouped.size) await commands.executeCommand("workbench.actions.view.problems");
     else if (result.failed) taskOutput.show(true);
