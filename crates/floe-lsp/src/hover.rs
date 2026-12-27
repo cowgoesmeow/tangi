@@ -485,9 +485,8 @@ fn stdlib_signature(name: &str, module: Option<&str>, receiver: Option<&str>) ->
     } else {
         let candidates = registry.lookup_by_name(name);
         if let Some(receiver) = receiver {
-            let root = super::completion::base_type_name(receiver);
             candidates.into_iter().find(|function| function.params.first().is_some_and(|parameter| {
-                super::completion::base_type_name(&stdlib_hover::format_type(parameter)) == root
+                super::completion::is_pipe_compatible(&stdlib_hover::format_type(parameter), receiver)
             }))?
         } else {
             *candidates.first()?
@@ -562,6 +561,7 @@ mod signature_tests {
             "fn delimit(value: string, separator: string = \",\"): string { value }\n",
             "const e = delimit(\"hello\", \",\")\n",
             "const f = aliased(1, 2)\n",
+            "const tapped = [1, 2, 3] |> tap(Console.log)\n",
         ));
         let sources = std::collections::HashMap::from([(uri.clone(), source.clone())]);
         let (document, _) = FloeLsp::analyse_document(&mut None, &sources, &uri, &source, 1, || false).unwrap();
@@ -572,7 +572,7 @@ mod signature_tests {
         });
         let server = FloeLsp::new(client.unwrap());
         server.documents.write().await.insert(uri.clone(), document);
-        for (marker, active) in [("local(1, ", 1), ("imported(1, ", 1), ("aliased(1, ", 1), ("Array.map(", 0), ("|> Array.map(", 1)] {
+        for (marker, active) in [("local(1, ", 1), ("imported(1, ", 1), ("aliased(1, ", 1), ("Array.map(", 0), ("|> Array.map(", 1), ("tap(", 1)] {
             let offset = source.find(marker).unwrap() + marker.len();
             let help = server.handle_signature_help(serde_json::from_value(serde_json::json!({
                 "textDocument": {"uri": uri},
@@ -580,6 +580,9 @@ mod signature_tests {
             })).unwrap()).await.unwrap().expect(marker);
             assert_eq!(help.active_parameter, Some(active), "{marker}: {help:?}");
             assert!(help.signatures[0].parameters.as_ref().unwrap().len() >= 2, "{marker}: {help:?}");
+            if marker == "tap(" {
+                assert!(help.signatures[0].label.contains(".tap("), "{help:?}");
+            }
             if marker == "imported(1, " || marker == "aliased(1, " {
                 assert!(help.signatures[0].label.contains("imported(value: number, extra: number): number"), "{help:?}");
                 assert!(!help.signatures[0].label.contains("&gt;"), "{help:?}");
