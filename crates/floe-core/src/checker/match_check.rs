@@ -362,7 +362,46 @@ impl Checker {
                 }
             }
             VariantPatternFields::Named(named) => {
+                let mut seen = std::collections::HashSet::new();
                 for (name, pat) in named {
+                    if !seen.insert(name.as_str()) {
+                        self.emit_error_with_help(
+                            format!("duplicate field `{name}` in variant pattern"),
+                            pat.span,
+                            ErrorCode::DuplicateField,
+                            "field is matched more than once",
+                            "match each declared field exactly once; use `field: binding` to rename a binding",
+                        );
+                    }
+                    if let Some(names) = declared_names
+                        && names.iter().all(Option::is_some)
+                        && !names.iter().any(|label| label.as_deref() == Some(name.as_str()))
+                    {
+                        let available = || names.iter().filter_map(Option::as_deref)
+                            .filter(|label| !named.iter().any(|(supplied, _)| supplied == label));
+                        let help = match crate::suggestions::spelling(name, available()) {
+                            crate::suggestions::Spelling::Unique(label) => {
+                                format!("did you mean field `{label}`? Rename the label, keeping its pattern")
+                            }
+                            crate::suggestions::Spelling::Ambiguous
+                            | crate::suggestions::Spelling::Absent => {
+                                let labels = available().map(|label| format!("`{label}`"))
+                                    .collect::<Vec<_>>().join(", ");
+                                if labels.is_empty() {
+                                    "all declared fields are already matched; remove the extra label".into()
+                                } else {
+                                    format!("use a declared field label: {labels}")
+                                }
+                            }
+                        };
+                        self.emit_error_with_help(
+                            format!("unknown field `{name}` in variant pattern"),
+                            pat.span,
+                            ErrorCode::UnknownField,
+                            "field is not declared by this variant",
+                            help,
+                        );
+                    }
                     let ty = declared_names
                         .and_then(|names| {
                             names
