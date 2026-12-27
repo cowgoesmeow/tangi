@@ -67,7 +67,10 @@ mock.module('../src/discovery', () => ({ discover: async (options: { cwd: string
   discoveries.push(options);
   return { path: `${options.cwd}/floe`, version: options.version, source: 'Project' };
 } }));
-mock.module('../src/install', () => ({ bundledVersion: '0.32.0', cachedCompiler: async () => undefined }));
+mock.module('../src/install', () => ({
+  bundledVersion: '0.32.0', cachedCompiler: async () => undefined,
+  installCompiler: () => assert.fail('project compiler should not require installation'),
+}));
 mock.module('../src/tasks', () => ({
   projectRoot: async (file: string) => file.slice(0, file.lastIndexOf('/')),
   contains: (root: string, file: string) => file.startsWith(root + '/'),
