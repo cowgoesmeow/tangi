@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.33.0-privfloe.1`
+
+- `match` now reports a constructor that cannot belong to a known subject, even if a later arm matches everything. Match the original union or use a pattern for its payload.
+- Overlapping boolean arms, including tuple fields, keep first-match behavior without triggering TypeScript's disjoint-literal error.
+- An optional TypeScript boolean retains its payload type when the module also uses `Record.get`. Explicit `false` remains present.
+- [Upgrade and rollback](site/src/content/docs/start.md#upgrade-from-032) · [Semantic qualification](floe-roadmap/TASKS.md) · [Measurements](floe-roadmap/BASELINE.md)
+
 ### Private fork release `0.32.0-privfloe.1`
 
 - Numeric range patterns now reject nonnumeric subjects. The generated `isNone` guard also narrows `unknown` to `null | undefined`.

@@ -412,7 +412,10 @@ impl<'a> TypeScriptGenerator<'a> {
         match lit {
             LiteralPattern::Number(n) => pretty::str(n),
             LiteralPattern::String(s) => pretty::str(format!("\"{}\"", escape_string(s))),
-            LiteralPattern::Bool(b) => pretty::str(if *b { "true" } else { "false" }),
+            // Earlier arms can narrow the subject to the opposite literal.
+            // Widen the constant without changing strict equality or reads.
+            LiteralPattern::Bool(true) => pretty::str("(true as boolean)"),
+            LiteralPattern::Bool(false) => pretty::str("(false as boolean)"),
         }
     }
 

@@ -1471,3 +1471,158 @@ for (const run of [partition, piped, (xs: number[], mapper: (n: number) => R<str
 "#,
     );
 }
+
+#[test]
+fn absence_boundaries_preserve_falsy_payloads_and_callback_counts() {
+    for (ty, value) in [("number", "0"), ("boolean", "false"), ("string", "\"\"")] {
+        let source = r#"
+typealias Payload = PAYLOAD
+export fn present(value: Option<Payload>): boolean { Option.isSome(value) }
+export fn missing(value: Option<Payload>): boolean { Option.isNone(value) }
+export fn same(left: Option<Payload>, right: Option<Payload>): boolean { left == right }
+export fn mapPresent(xs: Map<string, Option<Payload>>, key: string): boolean { Map.has(xs, key) }
+export fn mapLookup(xs: Map<string, Payload>, key: string): Option<Payload> { Map.get(xs, key) }
+export fn mapped(value: Option<Payload>, f: (Payload) -> Payload): Option<Payload> { Option.map(value, f) }
+export fn filtered(value: Option<Payload>, f: (Payload) -> boolean): Option<Payload> { value |> Option.filter(f) }
+export fn fallback(value: Option<Payload>, f: () -> Payload): Payload { Option.unwrapOrElse(value, f) }
+export fn required(value: Option<Payload>, f: () -> string): Result<Payload, string> { value |> Option.toResultElse(f) }
+export fn values(xs: Array<Option<Payload>>): Array<Payload> { Option.values(xs) }
+export fn all(xs: Array<Option<Payload>>): Option<Array<Payload>> { Option.all(xs) }
+export fn firstPresent(xs: Array<Option<Payload>>): Option<Payload> { Option.any(xs) }
+"#
+        .replace("PAYLOAD", ty);
+        let driver = r#"
+for (const value of [FALSY]) {
+    assert(present(value) && !missing(value));
+    assert(same(value, value) && !same(value, null) && !same(value, undefined));
+    let calls = 0;
+    assert(mapped(value, item => { calls++; assert(item === value); return item; }) === value);
+    assert(calls === 1);
+    assert(filtered(value, item => { calls++; assert(item === value); return true; }) === value);
+    assert(calls === 2);
+    assert(filtered(value, () => false) === undefined);
+    assert(fallback(value, () => { throw Error("present fallback"); }) === value);
+    const result = required(value, () => { throw Error("present failure"); });
+    assert(result.ok && result.value === value);
+}
+const map = new Map<string, PAYLOAD | null | undefined>([["value", FALSY], ["null", null], ["undefined", undefined]]);
+assert(mapPresent(map, "value") && mapPresent(map, "null") && mapPresent(map, "undefined"));
+assert(!mapPresent(map, "missing"));
+assert(mapLookup(new Map([["value", FALSY]]), "value") === FALSY);
+assert(mapLookup(new Map(), "missing") === undefined);
+for (const value of [null, undefined]) {
+    assert(!present(value) && missing(value));
+    assert(same(value, null) && same(value, undefined));
+    assert(mapped(value, () => { throw Error("absent map"); }) === undefined);
+    assert(filtered(value, () => { throw Error("absent filter"); }) === undefined);
+    let calls = 0;
+    assert(fallback(value, () => { calls++; return FALSY; }) === FALSY);
+    equal(required(value, () => { calls++; return ""; }), {ok: false, error: ""});
+    assert(calls === 2);
+}
+equal(values([undefined, null, FALSY]), [FALSY]);
+equal(all([FALSY]), [FALSY]);
+assert(all([FALSY, null]) === undefined && all([undefined, FALSY]) === undefined);
+equal(all([]), []);
+assert(firstPresent([null, undefined, FALSY]) === FALSY);
+const holes = new Array<PAYLOAD | null | undefined>(2);
+assert(all(holes) === undefined && firstPresent(holes) === undefined);
+equal(values(holes), []);
+"#
+        .replace("PAYLOAD", ty)
+        .replace("FALSY", value);
+        strict_run(&source, &driver);
+    }
+}
+
+#[test]
+fn lookup_and_membership_distinguish_own_keys_from_absent_values() {
+    strict_run(
+        r#"
+export fn mapGet(xs: Map<string, number>, key: string): Option<number> { Map.get(xs, key) }
+export fn mapHas(xs: Map<string, number>, key: string): boolean { Map.has(xs, key) }
+export fn member(xs: Array<Option<number>>, value: Option<number>): boolean { Array.contains(xs, value) }
+export fn position(xs: Array<Option<number>>, value: Option<number>): Option<number> { Array.indexOf(xs, value) }
+export fn at(xs: Array<number>, index: number): Option<number> { Array.at(xs, index) }
+export fn sameArray(left: Array<Option<number>>, right: Array<Option<number>>): boolean { left == right }
+export fn sameMap(left: Map<string, Option<number>>, right: Map<string, Option<number>>): boolean { left == right }
+"#,
+        r#"
+type Value = number | null | undefined;
+const map = new Map<string, number>([["zero", 0]]);
+assert(mapHas(map, "zero") && mapGet(map, "zero") === 0);
+assert(!mapHas(map, "missing") && mapGet(map, "missing") === undefined);
+const holes = new Array<Value>(2);
+assert(!member(holes, undefined) && position(holes, null) === undefined);
+assert(at(new Array<number>(2), 0) === undefined && at([], 9) === undefined);
+// Structural equality counts own entries: holes differ from explicit absence.
+assert(sameArray(holes, new Array<Value>(2)));
+assert(!sameArray(holes, [undefined, undefined]) && !sameArray([], holes));
+assert(sameArray([null, 0], [undefined, 0]));
+assert(!sameArray([null], [0]));
+assert(sameMap(new Map([["absent", null]]), new Map([["absent", undefined]])));
+assert(!sameMap(new Map([["absent", undefined]]), new Map()));
+holes[1] = undefined;
+// Floe Option equality intentionally equates null and undefined; holes are not elements.
+assert(member(holes, null) && position(holes, null) === 1);
+holes[0] = 0;
+assert(member(holes, 0) && position(holes, 0) === 0);
+const inherited = new Array<number>(1);
+Object.setPrototypeOf(inherited, Object.assign(Object.create(Array.prototype), {0: 0}));
+// Native array HasProperty traversal includes inherited indices, unlike Record.has.
+assert(member(inherited, 0) && position(inherited, 0) === 0 && at(inherited, 0) === 0);
+"#,
+    );
+}
+
+#[test]
+fn sparse_callback_contracts_explicitly_follow_native_array_traversal() {
+    strict_run(
+        r#"
+export fn mapped(xs: Array<Option<number>>, f: (Option<number>) -> number): Array<number> { Array.map(xs, f) }
+export fn counted(xs: Array<Option<number>>, f: (Option<number>) -> boolean): number { Array.count(xs, f) }
+export fn found(xs: Array<number>, f: (number) -> boolean): Option<number> { Array.find(xs, f) }
+export fn foundMap(xs: Array<Option<number>>, f: (Option<number>) -> Option<number>): Option<number> { Array.findMap(xs, f) }
+"#,
+        r#"
+const xs = new Array<number | null | undefined>(5);
+xs[1] = undefined; xs[2] = null; xs[3] = 0;
+Object.setPrototypeOf(xs, Object.assign(Object.create(Array.prototype), {4: 4}));
+const visits: (number | null | undefined)[] = [];
+const result = mapped(xs, value => { visits.push(value); return value ?? -1; });
+assert(result.length === 5 && !Object.hasOwn(result, 0));
+assert(Object.hasOwn(result, 1) && Object.hasOwn(result, 4));
+assert(visits.length === 4 && visits[0] === undefined && visits[1] === null);
+equal(result.slice(1), [-1, -1, 0, 4]);
+visits.length = 0;
+assert(counted(xs, value => { visits.push(value); return true; }) === 4);
+assert(visits.length === 4);
+// find and iterator-based findMap visit holes as undefined; map/count skip them.
+visits.length = 0;
+assert(found(new Array<number>(5), value => { visits.push(value); return false; }) === undefined);
+assert(visits.length === 5 && visits.every(value => value === undefined));
+visits.length = 0;
+assert(foundMap(xs, value => { visits.push(value); return value; }) === 0);
+assert(visits.length === 4 && visits[0] === undefined && visits[2] === null && visits[3] === 0);
+"#,
+    );
+}
+
+#[test]
+fn nullable_lookup_payloads_require_a_distinct_wrapper() {
+    // Missing and present-null cannot be distinguished by Option<Option<T>>.
+    // Membership remains supported, but lookup deliberately rejects this shape.
+    for source in [
+        "fn lookup(xs: Map<string, Option<number>>) { Map.get(xs, \"key\") }",
+        "fn lookup(xs: Array<Option<number>>) { Array.at(xs, 0) }",
+        "fn lookup(xs: Array<Option<number>>) { Array.find(xs, () => true) }",
+    ] {
+        let program = Parser::new(source).parse_program().expect("source parses");
+        let diagnostics = Checker::new().check_full(&program).0;
+        assert!(
+            diagnostics.iter().any(|d| d.severity == Severity::Error
+                && d.message.contains("cannot distinguish a present value from absence")),
+            "{source}: {diagnostics:?}"
+        );
+    }
+}

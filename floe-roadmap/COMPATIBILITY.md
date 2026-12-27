@@ -1,6 +1,6 @@
 # What a 1.0 freeze would cover
 
-0.32 compares against `0.31.0-privfloe.1`. The 1.0 rehearsals below are historical; development continues on 0.x. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
+0.33 compares against `0.32.0-privfloe.1`. The 1.0 rehearsals below are historical; development continues on 0.x. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
 
 | Surface | Keep compatible | Outside the promise |
 |---|---|---|
@@ -20,6 +20,14 @@ The [0.27 client](../tests/compatibility/0.27/consumer.mts) runs the earlier con
 For each change, record whether existing valid source still checks, emitted values and effects still agree, and strict callers still compile. Treat an intentional rejection of invalid input separately: keep a negative regression and explain the correction. A dependency on new syntax or a new export requires rolling the consumer back with its compiler. No change to the standard library, layout or configuration defaults is implicit in a major version number.
 
 The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 0.12 library through its package exports. Run `node scripts/verify-contracts.mjs /absolute/candidate/floe /absolute/previous/floe` on Linux. It keeps the same project and caches through install, upgrade and rollback, checks the public API in both directions and compiles the strict client each time. Each stage changes and restores an implementation without changing the source length or public API, checks successful and failed timing reports, compares every published file after a broken edit, runs the client with Bun, repairs the source and reruns it with Node. The single-binary form checks one stage during `bun run verify`. CLI helper tests also cover opt-out, collisions and variant exhaustiveness.
+
+## 0.33 upgrade and rollback
+
+Run `floe check` before rebuilding. Previously accepted constructor arms on an unrelated concrete subject now fail even before a catch-all. Match the original union or replace the arm with a pattern for its payload. The [semantic evidence](TASKS.md#candidate-evidence) distinguishes invalid patterns from branches that are merely shadowed.
+
+Rebuild TypeScript and JavaScript outputs, including declarations. Check consumers of inferred optional properties: an imported `enabled?: boolean | undefined` retains its boolean payload even alongside a `Record` lookup. Overlapping boolean arms no longer cause TS2367 in strict consumers. No layout or runtime representation migration is required.
+
+Keep the 0.32 compiler, editor, lockfile and previous application artifact together. Restore those artifacts before switching back to the old pin and restarting the server. Re-run the same downstream checks; do not combine restored declarations with new bodies.
 
 ## 0.32 upgrade and rollback
 

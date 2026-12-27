@@ -10,7 +10,7 @@ export function synchronous(next: () => { ok: true; value: string } | { ok: fals
     const x = $projection2.ok ? $projection2.value : undefined as never;
     
     if ($errors.length) return { ok: false as const, error: $errors };
-    return { ok: true as const, value: ($projection3 = load(), ($projection3 === true ? effect() : ($projection3 === false ? 0 : (() => { throw new Error("non-exhaustive match"); })()))) };
+    return { ok: true as const, value: ($projection3 = load(), ($projection3 === (true as boolean) ? effect() : ($projection3 === (false as boolean) ? 0 : (() => { throw new Error("non-exhaustive match"); })()))) };
   })();
 }
 
@@ -23,11 +23,11 @@ export async function asynchronous(next: () => Promise<{ ok: true; value: string
     let $projection7; {const $return0 = ((await load()));
     let $return1;
     $return1$match: {
-      if ($return0 === true) {
+      if ($return0 === (true as boolean)) {
         
         $return1 = effect(); break $return1$match;
       }
-      if ($return0 === false) {
+      if ($return0 === (false as boolean)) {
         
         $return1 = 0; break $return1$match;
       }

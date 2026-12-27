@@ -25,12 +25,37 @@ export function nested(values: Array<{ label?: string }>): string {
 export function read(present: boolean): { label?: string | undefined; clear?: string | null | undefined } {
   return present ? { label: undefined, clear: null } : {};
 }
+export function flags(value: { enabled?: boolean; count?: number; text?: string }): string {
+  return ['enabled', 'count', 'text'].map(key =>
+    Object.hasOwn(value, key) ? `${key}:${String(value[key as keyof typeof value])}` : `${key}:omitted`
+  ).join('|');
+}
+export function readFlags(mode: number): { enabled?: boolean | undefined; count?: number | undefined; text?: string | undefined } {
+  if (mode === 0) return {};
+  if (mode === 1) return { enabled: undefined, count: undefined, text: undefined };
+  return { enabled: false, count: 0, text: '' };
+}
+export const boundaryRecord: Record<string, number> = { count: 0 };
+Object.setPrototypeOf(boundaryRecord, { inherited: 7 });
+export const nullableRecord: Record<string, number | boolean | string | null | undefined> =
+  { absent: undefined, clear: null, enabled: false, count: 0, text: '' };
 "#).unwrap();
     let source = r#"
-import trusted { inspect, nested, read, required, restStates } from "./foreign"
+import trusted { inspect, nested, read, required, restStates, flags, readFlags, boundaryRecord, nullableRecord } from "./foreign"
 typealias Input = { label: Option<string>, clear: Settable<string> }
 type Label = { label: Option<string> }
 type Required = { clear: Settable<string> }
+type Flags = { enabled: Option<boolean>, count: Option<number>, text: Option<string> }
+export fn relayFlags(value: Flags): string { flags(value) }
+export fn flagsBack(mode: number): Flags {
+  const value = readFlags(mode)
+  Flags { enabled: value.enabled, count: value.count, text: value.text }
+}
+export fn optionalFlagsBack(mode: number) { readFlags(mode) }
+export fn recordPresent(key: string): boolean { Record.has(boundaryRecord, key) }
+export fn recordLookup(key: string) { Record.get(boundaryRecord, key) }
+export fn recordKeys() { Record.keys(boundaryRecord) }
+export fn nullablePresent(key: string): boolean { Record.has(nullableRecord, key) }
 export fn roundTrip(value: Required): Settable<string> { required(value).clear }
 type Legacy = { clear: Option<string> }
 export fn legacy(value: Legacy): Settable<string> { required(value).clear }
@@ -54,7 +79,7 @@ export fn readRequiredBack(): Input {
     assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
     fs::write(root.join("main.ts"), compiled.code).unwrap();
     fs::write(root.join("consumer.ts"), r#"
-import { relay, relayNested, readBack, readMissingBack, readRequiredBack, roundTrip, legacy, mixed } from './main.ts';
+import { relay, relayNested, readBack, readMissingBack, readRequiredBack, roundTrip, legacy, mixed, relayFlags, flagsBack, optionalFlagsBack, recordPresent, recordLookup, recordKeys, nullablePresent } from './main.ts';
 function equal(actual: string, expected: string) {
   if (actual !== expected) throw Error(`${actual} !== ${expected}`);
 }
@@ -78,6 +103,40 @@ if (Object.hasOwn(missing, 'label') || Object.hasOwn(missing, 'clear') || missin
 const required: { label: string | null | undefined; clear: string | null | undefined } = readRequiredBack();
 if (!Object.hasOwn(required, 'label') || !Object.hasOwn(required, 'clear') || required.label !== undefined || required.clear !== undefined) throw Error('explicit structural conversion must construct required fields');
 equal(relayNested([{ label: null }, { label: undefined }, { label: 'present' }]), '{}|{}|{"label":"present"}');
+equal(relayFlags({ enabled: false, count: 0, text: '' }), 'enabled:false|count:0|text:');
+for (const absent of [null, undefined]) {
+  equal(relayFlags({ enabled: absent, count: absent, text: absent }), 'enabled:omitted|count:omitted|text:omitted');
+}
+for (const mode of [0, 1, 2]) {
+  const value = flagsBack(mode);
+  for (const key of ['enabled', 'count', 'text'] as const) {
+    if (!Object.hasOwn(value, key)) throw Error('required converted key omitted');
+  }
+  if (mode === 2) {
+    if (value.enabled !== false || value.count !== 0 || value.text !== '') throw Error('falsy inbound payload lost');
+  } else if (value.enabled !== undefined || value.count !== undefined || value.text !== undefined) {
+    throw Error('inbound absence changed');
+  }
+  const optional = optionalFlagsBack(mode);
+  for (const key of ['enabled', 'count', 'text'] as const) {
+    // Optional undefined normalizes to omission; null is only retained for Settable.
+    if (Object.hasOwn(optional, key) !== (mode === 2)) throw Error('optional own key state changed');
+  }
+}
+if (!recordPresent('count') || recordLookup('count') !== 0) throw Error('record falsy payload');
+for (const key of ['missing', 'inherited', 'toString', '__proto__']) {
+  if (recordPresent(key) || recordLookup(key) !== undefined) throw Error(`record inherited ${key}`);
+}
+equal(recordKeys().join('|'), 'count');
+for (const key of ['absent', 'clear', 'enabled', 'count', 'text']) {
+  if (!nullablePresent(key)) throw Error(`present nullable key ${key}`);
+}
+if (nullablePresent('missing')) throw Error('absent nullable key');
+// Strict callers must retain nullable input and required structural keys.
+// @ts-expect-error Option<boolean> does not accept a string.
+relayFlags({ enabled: '', count: 0, text: '' });
+// @ts-expect-error Required Floe fields cannot be omitted by a TS caller.
+relayFlags({});
 "#).unwrap();
     let tsc = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../node_modules/typescript/bin/tsc");
@@ -115,4 +174,28 @@ equal(relayNested([{ label: null }, { label: undefined }, { label: 'present' }])
         String::from_utf8_lossy(&ran.stdout),
         String::from_utf8_lossy(&ran.stderr)
     );
+}
+
+#[test]
+fn record_lookup_does_not_change_unrelated_optional_boolean_inference() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("foreign.ts"), r#"
+export function read(): { enabled?: boolean | undefined } { return { enabled: false }; }
+export const numbers: Record<string, number> = { zero: 0 };
+"#).unwrap();
+    let source = r#"
+import trusted { read, numbers } from "./foreign"
+type Flags = { enabled: Option<boolean> }
+export fn readBack(): Flags {
+  const value = read()
+  Flags { enabled: value.enabled }
+}
+export fn lookup(key: string) { Record.get(numbers, key) }
+"#;
+    fs::write(root.join("main.fl"), source).unwrap();
+    let compiled = PackageCompiler::new(root.to_owned())
+        .in_revision()
+        .compile_file(&root.join("main.fl"), source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
 }
