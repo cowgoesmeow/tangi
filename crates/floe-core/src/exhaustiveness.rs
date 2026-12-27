@@ -40,7 +40,6 @@ fn irrefutable(pattern: &Pattern) -> bool {
         PatternKind::Wildcard | PatternKind::Binding(_) => true,
         PatternKind::Tuple(patterns) => patterns.iter().all(irrefutable),
         PatternKind::Record { fields } => fields.iter().all(|(_, pattern)| irrefutable(pattern)),
-        PatternKind::Array { elements, rest } => elements.is_empty() && rest.is_some(),
         _ => false,
     }
 }
@@ -200,6 +199,18 @@ impl Coverage<'_> {
                 }).max().unwrap_or(0);
                 let mut values = Vec::new();
                 for length in 0..=longest.saturating_add(1) {
+                    // An unguarded, unconstrained pattern covers this whole length
+                    // class. Do not enumerate unrelated literal-pattern products.
+                    if patterns.iter().any(|pattern| match &pattern.kind {
+                        PatternKind::Array { elements, rest } =>
+                            (elements.len() == length
+                                || (rest.is_some() && elements.len() <= length))
+                                && elements.iter().all(irrefutable),
+                        _ => false,
+                    }) {
+                        values.push(TupleSlotValue::Array(vec![TupleSlotValue::Unknown; length]));
+                        continue;
+                    }
                     let inputs = (0..length).map(|index| {
                         let constraints = patterns.iter().filter_map(|pattern| match &pattern.kind {
                             PatternKind::Array { elements, rest }

@@ -264,6 +264,15 @@ impl Checker {
                 }
             }
             PatternKind::Array { elements, rest } => {
+                if !matches!(subject_ty, Type::Array(_) | Type::Unknown | Type::Foreign { .. } | Type::Error | Type::Var(_)) {
+                    self.emit_error_with_help(
+                        format!("array pattern used on non-array type `{subject_ty}`"),
+                        pattern.span,
+                        ErrorCode::TypeMismatch,
+                        "expected an array type",
+                        "use a pattern matching the subject type, or a `_` catch-all",
+                    );
+                }
                 // Determine element type from subject
                 let elem_ty = if let Type::Array(inner) = subject_ty {
                     inner.as_ref().clone()
