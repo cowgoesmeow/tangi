@@ -9,7 +9,7 @@ def snippets(lsp, uri, source):
     lines = source.splitlines()
     return {item["label"]: item["insertText"]
             for item in items(lsp.completion(uri, len(lines) - 1, len(lines[-1])))
-            if item.get("insertTextFormat") == 2 and " -> " in item.get("insertText", "")}
+            if item.get("insertTextFormat") == 2 and item.get("detail") == "match variant"}
 
 
 def test_option_variable_filters_unrelated_variants(lsp, tmp_path):

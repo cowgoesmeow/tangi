@@ -821,7 +821,7 @@ impl FloeLsp {
         let imported_fields = Self::imported_fields(&analysed.resolved_imports);
         // Keep only union and alias contracts, not imported implementation trees.
         let imported_match_decls = analysed.resolved_imports.into_iter()
-            .flat_map(|imports| imports.type_decls)
+            .flat_map(|(_, imports)| imports.type_decls)
             .filter(|decl| matches!(decl.def,
                 floe_core::parser::ast::TypeDef::Union(_)
                 | floe_core::parser::ast::TypeDef::Alias(_)))

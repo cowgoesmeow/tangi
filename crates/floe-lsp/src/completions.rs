@@ -4,7 +4,7 @@ use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::{
     CompletionItem, CompletionItemKind, CompletionParams, CompletionResponse, InsertTextFormat,
 };
-#[cfg(test)]
+
 use tower_lsp::lsp_types::SymbolKind;
 
 use floe_core::stdlib::StdlibRegistry;
@@ -421,7 +421,7 @@ pub(super) fn match_arm_snippet(name: &str, shape: Option<&VariantShapeHint>) ->
 
 /// Given a match expression text, try to find variant names for it.
 /// Looks up the expression as a type name in the symbol index.
-#[cfg(test)]
+
 fn find_variants_for_expr(
     expr: &str,
     index: &SymbolIndex,
@@ -501,7 +501,7 @@ fn declared_variant_shapes(
     owner: &str,
 ) -> Option<Vec<(String, Option<VariantShapeHint>)>> {
     use floe_core::parser::ast::{ItemKind, TypeDef};
-    fn shapes<T>(def: &TypeDef<T>) -> Result<Vec<(String, Option<VariantShapeHint>)>, String> {
+    fn shapes<T>(def: &TypeDef<T>) -> std::result::Result<Vec<(String, Option<VariantShapeHint>)>, String> {
         match def {
             TypeDef::Union(variants) => Ok(variants.iter().map(|variant| {
                 let shape = if variant.fields.is_empty() {
@@ -525,6 +525,10 @@ fn declared_variant_shapes(
     let mut name = owner.to_owned();
     let mut seen = std::collections::HashSet::new();
     while seen.insert(name.clone()) {
+        let indexed = find_variants_for_expr(&name, &doc.index);
+        if !indexed.is_empty() {
+            return Some(indexed);
+        }
         let local = doc.typed_program.as_ref().and_then(|program| {
             program.items.iter().find_map(|item| match &item.kind {
                 ItemKind::TypeDecl(decl) if decl.name == name => Some(shapes(&decl.def)),
@@ -824,7 +828,7 @@ mod match_subject_tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("quote.fl"), concat!(
             "export type Quote<T> = | Empty | Packed { bags: T }\n",
-            "export type Shipment = Quote<number>\n",
+            "export typealias Shipment = Quote<number>\n",
         )).unwrap();
         let uri = tower_lsp::lsp_types::Url::from_file_path(dir.path().join("main.fl")).unwrap();
         let source: std::sync::Arc<str> = concat!(
