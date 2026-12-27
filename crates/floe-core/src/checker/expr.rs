@@ -730,8 +730,18 @@ impl Checker {
                     let unified = super::unify::unify(&previous, &err);
                     let previous = previous.deep_resolved();
                     let err = err.deep_resolved();
-                    if matches!(unified, Err(super::unify::UnifyError::InfiniteType))
-                        || !self.types_unifiable(&previous, &err)
+                    // A mismatch involving a remaining variable is rigid:
+                    // unification already links every inferable variable.
+                    if matches!(
+                        unified,
+                        Err(super::unify::UnifyError::InfiniteType
+                            | super::unify::UnifyError::Mismatch {
+                                expected: Type::Var(_), ..
+                            }
+                            | super::unify::UnifyError::Mismatch {
+                                actual: Type::Var(_), ..
+                            })
+                    ) || !self.types_unifiable(&previous, &err)
                     {
                         self.emit_error(
                             format!("collect has incompatible error types: `{previous}` and `{err}`"),

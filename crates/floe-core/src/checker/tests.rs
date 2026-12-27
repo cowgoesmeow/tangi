@@ -3,6 +3,36 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn collect_rejects_incompatible_rigid_generic_errors() {
+    for (first, second) in [
+        ("E", "string"),
+        ("string", "E"),
+        ("E", "F"),
+        ("Array<E>", "Array<string>"),
+        ("Array<E>", "Array<F>"),
+        ("(number, E)", "(number, F)"),
+    ] {
+        let source = format!(
+            "fn gather<E, F>(a: Result<number, {first}>, b: Result<number, {second}>) {{
+                collect {{ const first = a? b? }}
+            }}"
+        );
+        let diagnostics = check(&source);
+        assert!(has_error_containing(&diagnostics, "collect has incompatible error types"),
+            "{first} vs {second}: {diagnostics:?}");
+    }
+    for error in ["E", "Array<E>", "(number, E)"] {
+        let source = format!(
+            "fn gather<E>(a: Result<number, {error}>, b: Result<number, {error}>): Result<number, Array<{error}>> {{
+                collect {{ const first = a? b? }}
+            }}"
+        );
+        let diagnostics = check(&source);
+        assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+    }
+}
+
+#[test]
 fn collect_pins_inferred_errors_before_comparing_later_errors() {
     let diagnostics = check(
         "fn gather(a: Result<number, string>, b: Result<number, number>) {
