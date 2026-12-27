@@ -302,6 +302,7 @@ impl TsrsResolver {
         let mut unsupported = Vec::new();
         let exports = snapshot.exports(
             &mut result.generic_param_defs,
+            &probe.export_fields,
             |specifier| {
                 if !result.missing_npm_packages.contains_key(specifier)
                     && let Some(item) = program.items.iter().find(

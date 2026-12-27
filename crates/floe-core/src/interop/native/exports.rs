@@ -1,5 +1,5 @@
 //! Project only the virtual module's exports. No TSRS arena pointers survive the checker lease.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use tsrs_ast::{Symbol, SymbolFlags};
 use tsrs_checker::{Checker, LiteralValue, ObjectFlags, SignatureKind, Type, TypeFlags as F};
@@ -82,6 +82,7 @@ impl Snapshot<'_> {
     pub(crate) fn exports(
         &self,
         defaults: &mut HashMap<String, Vec<GenericParamInfo>>,
+        demanded_fields: &HashMap<String, HashSet<String>>,
         mut unresolved: impl FnMut(&str),
         mut unsupported: impl FnMut(&str, &str),
     ) -> Result<Vec<DtsExport>, String> {
@@ -123,6 +124,7 @@ impl Snapshot<'_> {
                 locals: file.locals(),
                 remaining: 512,
                 unsupported: None,
+                demanded_fields: demanded_fields.get(export.name()),
             };
             if symbol
                 .flags()
@@ -153,6 +155,7 @@ pub(super) struct View<'a> {
     locals: Option<P<tsrs_ast::SymbolTable>>,
     remaining: usize,
     unsupported: Option<String>,
+    demanded_fields: Option<&'a HashSet<String>>,
 }
 
 impl<'a> View<'a> {
@@ -162,6 +165,7 @@ impl<'a> View<'a> {
             locals: None,
             remaining: 512,
             unsupported: None,
+            demanded_fields: None,
         }
     }
 
@@ -383,12 +387,20 @@ impl<'a> View<'a> {
 
     fn object_fields(&mut self, t: P<Type>, name: Option<&str>, depth: usize) -> TsType {
         let properties = self.checker.get_properties_of_type_exported(t);
-        if properties.len() > self.remaining {
+        let demanded_fields = self.demanded_fields.filter(|_| depth == 0);
+        let selected_count = demanded_fields.map_or(properties.len(), |fields| {
+            properties
+                .iter()
+                .filter(|s| fields.contains(s.name()))
+                .count()
+        });
+        if selected_count > self.remaining {
             return name.map_or(TsType::Unknown, |n| TsType::Named(n.into()));
         }
         TsType::Object(
             properties
                 .iter()
+                .filter(|s| demanded_fields.is_none_or(|fields| fields.contains(s.name())))
                 .map(|&s| {
                     let ty = self.checker.get_type_of_symbol_exported(s);
                     ObjectField {
@@ -471,6 +483,7 @@ mod tests {
             .unwrap()
             .exports(
                 &mut HashMap::new(),
+                &HashMap::new(),
                 |name| panic!("unresolved {name}"),
                 |_, message| assert!(message.contains("typed TypeScript wrapper")),
             )
@@ -523,6 +536,7 @@ mod tests {
         let exports = snapshot
             .exports(
                 &mut defaults,
+                &HashMap::new(),
                 |name| panic!("unresolved {name}"),
                 |name, message| panic!("unsupported {name}: {message}"),
             )
@@ -573,6 +587,7 @@ mod tests {
             .unwrap()
             .exports(
                 &mut HashMap::new(),
+                &HashMap::new(),
                 |name| panic!("unresolved {name}"),
                 |name, message| panic!("unsupported {name}: {message}"),
             )

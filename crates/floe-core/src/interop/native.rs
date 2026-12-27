@@ -1097,6 +1097,7 @@ mod tests {
             snapshot
                 .exports(
                     &mut Default::default(),
+                    &Default::default(),
                     |name| panic!("unresolved {name}"),
                     |name, message| panic!("unsupported {name}: {message}"),
                 )

@@ -28,6 +28,7 @@ pub(super) struct Probe {
     pub diagnostics: Vec<Diagnostic>,
     /// Generated export name to its originating import or source expression.
     pub export_origins: HashMap<String, Span>,
+    pub export_fields: HashMap<String, HashSet<String>>,
 }
 
 #[cfg(test)]
@@ -493,6 +494,33 @@ pub(super) fn plan_probe(
         }
     }
 
+    // Narrow only imports whose every value occurrence is a member receiver.
+    // Passing, returning, indexing, aliasing or calling the whole value keeps
+    // its complete contract, even if another occurrence selects a safe field.
+    let mut receivers = HashSet::new();
+    let mut escaped = HashSet::new();
+    let mut fields: HashMap<String, HashSet<String>> = HashMap::new();
+    crate::walk::walk_program(program, &mut |expr| match &expr.kind {
+        ExprKind::Member { object, field } => {
+            if let ExprKind::Identifier(name) = &object.kind
+                && imported_names.contains_key(name)
+            {
+                receivers.insert(object.id);
+                fields
+                    .entry(name.clone())
+                    .or_default()
+                    .insert(field.clone());
+            }
+        }
+        ExprKind::Identifier(name)
+            if imported_names.contains_key(name) && !receivers.contains(&expr.id) =>
+        {
+            escaped.insert(name.clone());
+        }
+        _ => {}
+    });
+    let mut export_fields = HashMap::new();
+
     // Re-export ALL imported names so we get their types
     // (even if they were also used in calls above)
     // Sort keys for deterministic probe/map ordering
@@ -501,6 +529,11 @@ pub(super) fn plan_probe(
     for name in sorted_import_names {
         lines.push(format!("export {{ {name} as _r{probe_index} }};"));
         export_origins.insert(format!("_r{probe_index}"), import_origins[&name]);
+        if !escaped.contains(&name)
+            && let Some(fields) = fields.remove(&name)
+        {
+            export_fields.insert(format!("_r{probe_index}"), fields);
+        }
         probe_index += 1;
     }
 
@@ -1116,6 +1149,7 @@ pub(super) fn plan_probe(
 
     let mut probe = Probe {
         export_origins,
+        export_fields,
         ..Probe::default()
     };
     emit_per_handler_chain_probes(program, &imported_names, &mut lines, &mut probe);

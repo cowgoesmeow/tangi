@@ -213,7 +213,8 @@ impl Checker {
 
     pub(crate) fn check_const(&mut self, decl: &ConstDecl, span: Span) {
         if decl.mutable {
-            if decl.exported || (self.ctx.current_return_type.is_none() && self.ctx.callback.is_none())
+            if decl.exported
+                || (self.ctx.current_return_type.is_none() && self.ctx.callback.is_none())
             {
                 self.emit_error_with_help(
                     "mutable bindings must be local to a function",

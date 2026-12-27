@@ -275,3 +275,26 @@ def test_foreign_editor_recovers_after_broken_edit_and_matches_clean_diagnostics
     repaired = lsp.collect_notifications("textDocument/publishDiagnostics", uri=uri, timeout=10)
     assert repaired and not diag_errors(repaired[-1:])
     assert _foreign_editor_answer(lsp, uri, valid, "41") == initial
+
+
+@pytest.mark.parametrize("expression, expected_errors", [
+    ("sdk.fixed", 0),
+    ("sdk.rest", 1),
+    ("sdk", 1),
+])
+def test_plain_object_tuple_diagnostics_follow_member_demand(
+    lsp, tmp_path, expression, expected_errors
+):
+    (tmp_path / "foreign.ts").write_text(
+        "export declare const sdk: { fixed: readonly [string, number]; "
+        "rest: [string, ...number[]] };\n"
+    )
+    source = (
+        'import trusted { sdk } from "./foreign"\n'
+        f"export const value = {expression}\n"
+    )
+    errors = open_doc(lsp, (tmp_path / "main.fl").as_uri(), source).errors
+    assert len(errors) == expected_errors, errors
+    if expected_errors:
+        assert errors[0]["code"] == "E059", errors
+        assert "typed TypeScript wrapper" in errors[0]["message"], errors
