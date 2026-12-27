@@ -75,7 +75,7 @@ impl Checker {
         match &pattern.kind {
             PatternKind::Wildcard => {}
             PatternKind::Literal(lit) | PatternKind::Range { start: lit, .. } => {
-                if !matches!(subject_ty, Type::Unknown | Type::Foreign { .. }) {
+                if !matches!(subject_ty, Type::Unknown | Type::Error | Type::Foreign { .. }) {
                     let compatible = match lit {
                         LiteralPattern::Bool(_) => matches!(subject_ty, Type::Bool),
                         LiteralPattern::Number(_) => matches!(subject_ty, Type::Number),
@@ -144,15 +144,6 @@ impl Checker {
                     );
                     handled = true;
                 }
-                if subject_ty.is_option()
-                    && name == crate::type_layout::VARIANT_SOME
-                    && let VariantPatternFields::Positional(pats) = fields
-                    && let Some(pat) = pats.first()
-                    && let Some(inner) = subject_ty.option_inner()
-                {
-                    self.check_pattern(pat, inner);
-                    handled = true;
-                }
                 // Known structural and scalar subjects cannot match an unrelated
                 // constructor. Keep foreign and unresolved subjects permissive.
                 if !handled
@@ -160,6 +151,8 @@ impl Checker {
                         subject_ty,
                         Type::Record(_) | Type::Union { .. } | Type::Bool | Type::Number
                             | Type::String | Type::StringLiteral(_) | Type::Tuple(_) | Type::Array(_)
+                            | Type::Map { .. } | Type::RecordMap { .. } | Type::Set { .. }
+                            | Type::Promise(_) | Type::Function { .. } | Type::Unit | Type::Undefined
                     ) || matches!(
                         name.as_str(),
                         crate::type_layout::VARIANT_OK | crate::type_layout::VARIANT_ERR
@@ -203,7 +196,7 @@ impl Checker {
             }
             PatternKind::StringPattern { segments } => {
                 // String patterns require the subject to be a string type
-                if !matches!(subject_ty, Type::String | Type::Unknown) {
+                if !matches!(subject_ty, Type::String | Type::Unknown | Type::Error) {
                     self.emit_error(
                         format!("string pattern used on non-string type `{subject_ty}`"),
                         pattern.span,
