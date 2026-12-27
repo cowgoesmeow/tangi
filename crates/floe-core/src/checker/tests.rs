@@ -10708,9 +10708,8 @@ fn _run(r: Result<number, string>): number {
 
 #[test]
 fn use_piped_into_result_guard_rejects_wrong_body_type() {
-    // Mismatched return type is the observable signal that `body` was
-    // inferred as `number` (not `unknown`) — without the fix the binding
-    // stays unknown and no such error fires.
+    // The shortened error callback fixes the result to string. The
+    // continuation still receives a number and cannot return it as a string.
     let diags = check(
         r#"
 fn _run(r: Result<number, string>): string {
@@ -10720,10 +10719,26 @@ fn _run(r: Result<number, string>): string {
 "#,
     );
     assert!(
-        has_error_containing(&diags, "expected return type `string`, found `number`"),
+        has_error_containing(
+            &diags,
+            "argument 3 to `Result.guard`: expected `(number) -> string`, found `(number) -> number`"
+        ),
         "wrong use-body type should error once the binding is properly inferred, got: {:?}",
         diags.iter().map(|d| &d.message).collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn bare_map_size_does_not_make_unknown_entries_concrete() {
+    let diags = check(
+        r#"
+fn size(xs: Map): number { xs |> Map.size }
+fn direct(xs: Map): number { Map.size(xs) }
+fn narrow(xs: Map): Map<string, number> { xs }
+"#,
+    );
+    assert_eq!(error_messages(&diags).len(), 1, "{diags:?}");
+    assert!(has_error_containing(&diags, "Map<string, number>"));
 }
 
 #[test]
