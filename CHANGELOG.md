@@ -13,7 +13,7 @@ Rebuild generated output and check downstream callers, even without source chang
 
 - Nested `match` expressions keep their precedence. Shorthand callbacks preserve logical operators and infer arithmetic results. Propagation cannot escape through a shorthand callback.
 - Array indexing rejects ambiguous nested options. Use a record to distinguish a stored `None` from an out-of-bounds index.
-- TypeScript imports no longer treat variadic tuples as fixed length. Rest calls resolve independently of argument order. Native probes distinguish caught results and nullable arguments.
+- TypeScript imports no longer treat variadic tuples as fixed length. Rest parameter resolution no longer depends on the order of calls. Native probes distinguish caught results and nullable arguments.
 - Rename preserves record keys, including inside template interpolations. Requests see unsaved dependency edits. Navigation finds exported constants in closed files, and pipe completions respect import visibility.
 - Watch mode follows changing dependencies, reuses unchanged generated bodies and bounds batching during continuous filesystem activity. Configured builds avoid duplicate source reads.
 - Library starters include separately exported helpers in packed output. React integrations honor custom output paths. The napi-rs example demonstrates a native boundary without requiring a new runtime dependency.
