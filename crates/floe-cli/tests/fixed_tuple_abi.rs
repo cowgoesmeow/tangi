@@ -28,19 +28,26 @@ export function both<const T extends readonly string[]>(a: T, b: string[]): numb
   b.push('tail');
   return a.length;
 }
+export function reversed<const T extends readonly string[]>(a: string[], b: T): number {
+  if (!Object.is(a, b) || b.join(':') !== 'left:right') throw Error('reversed pipe identity');
+  a.push('tail');
+  return b.length;
+}
 "#).unwrap();
-    fs::write(root.join("main.fl"), r#"import trusted { tuple, distinct, both } from "./foreign"
+    fs::write(root.join("main.fl"), r#"import trusted { tuple, distinct, both, reversed } from "./foreign"
 export fn empty(): boolean { tuple([{ label: None }, { label: None }]) }
 export fn present(): boolean { distinct([{ count: Some(0) }, { enabled: Some(false), note: Some("") }]) }
 export fn repeated(): number { ["left", "right"] |> both(_, _) }
+export fn repeatedReversed(): number { ["left", "right"] |> reversed(_, _) }
 "#).unwrap();
     success(Command::new(env!("CARGO_BIN_EXE_floe"))
         .current_dir(root).args(["build", "main.fl", "--out-dir", "."]).output().unwrap());
     fs::write(root.join("driver.ts"), r#"
-import { empty, present, repeated } from './main';
+import { empty, present, repeated, repeatedReversed } from './main';
 import { count } from './foreign';
 if (!empty() || !present() || count() !== 2) throw Error('tuple call or repeated effect');
 if (repeated() !== 3) throw Error('const generic repeated pipe');
+if (repeatedReversed() !== 3) throw Error('reversed const generic repeated pipe');
 "#).unwrap();
     let compiler = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/bin/tsc");
     success(Command::new("node").current_dir(root).arg(compiler)
@@ -73,5 +80,24 @@ fn fixed_tuple_rejects_arrays_with_guidance_and_wrong_lengths() {
         if needs_guidance {
             assert!(diagnostic.contains("tuple literal") && diagnostic.contains("(first, second)"), "{diagnostic}");
         }
+    }
+}
+
+#[test]
+fn repeated_pipe_does_not_make_floe_tuples_mutable() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (first, second) in [
+        ("(number, number)", "Array<number>"),
+        ("Array<number>", "(number, number)"),
+    ] {
+        fs::write(root.join("bad.fl"), format!(
+            "fn useBoth(a: {first}, b: {second}): number {{ 1 }}\nexport fn run(pair: (number, number)): number {{ pair |> useBoth(_, _) }}\n"
+        )).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(root).args(["build", "bad.fl", "--out-dir", "."]).output().unwrap();
+        assert!(!output.status.success(), "accepted readonly tuple as mutable array");
+        let diagnostic = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert!(diagnostic.contains("[E001]"), "{diagnostic}");
     }
 }
