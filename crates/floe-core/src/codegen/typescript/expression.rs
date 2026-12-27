@@ -15,6 +15,8 @@ use super::generator::{
     CaptureContext, THROW_NOT_IMPLEMENTED, THROW_UNREACHABLE, TypeScriptGenerator,
 };
 
+type CollectReadRestore = (Span, Option<Vec<(String, String)>>);
+
 impl<'a> TypeScriptGenerator<'a> {
     // ── Expressions ──────────────────────────────────────────────
 
@@ -981,6 +983,7 @@ impl<'a> TypeScriptGenerator<'a> {
         let mut uses_reader = false;
         let mut restored = Vec::new();
         let mut local_bindings = std::collections::HashMap::new();
+        let mut readiness = HashMap::new();
         let mut inner = vec![
             pretty::line(),
             pretty::str("const $errors: Array<any> = [];"),
@@ -989,15 +992,7 @@ impl<'a> TypeScriptGenerator<'a> {
         for item in items {
             inner.push(pretty::line());
             if let ItemKind::Function(function) = &item.kind {
-                // Function bodies run later. Guard the function value's
-                // captures when it is used, not inside an escaping body.
-                let reads = self.collect_read_dependencies(&function.body);
-                let context = std::mem::take(&mut self.collect_reads);
-                inner.push(self.emit_item(item));
-                self.collect_reads = context;
-                if !reads.is_empty() {
-                    restored.push((item.span, self.collect_reads.insert(item.span, reads)));
-                }
+                inner.push(self.emit_collect_function(item, &function.body, &mut restored));
                 continue;
             }
             let (expr, binding) = match &item.kind {
@@ -1023,15 +1018,8 @@ impl<'a> TypeScriptGenerator<'a> {
                 inner.push(pretty::line());
             }
             let reads = self.collect_read_dependencies(expr);
-            // A plain success tail is evaluated only after the final error
-            // check, so its local bindings already have valid values.
-            if tail
-                && !crate::lowering::returns::needs_plan(expr)
-                && reads.iter().all(|(_, helper)| helper == &reader)
-            {
-                let context = std::mem::take(&mut self.collect_reads);
-                result = self.emit_expr(expr);
-                self.collect_reads = context;
+            if let Some(value) = self.emit_collect_success_tail(expr, tail, &reads, &reader) {
+                result = value;
                 continue;
             }
             let dependent = !reads.is_empty();
@@ -1039,6 +1027,7 @@ impl<'a> TypeScriptGenerator<'a> {
             let fallible = collected.is_some();
             if collected.is_none() && !dependent {
                 inner.push(self.emit_plain_collect_item(item, expr, tail, &mut result));
+                inner.push(reset_collect_assignment(item, &local_bindings, &readiness));
                 continue;
             }
             uses_reader |= dependent;
@@ -1050,12 +1039,18 @@ impl<'a> TypeScriptGenerator<'a> {
                 ";".to_owned()
             }));
             if let Some(decl) = binding {
-                inner.push(self.emit_collect_binding(decl, &ready, &temp));
+                let (binding, ready) = self.emit_collect_binding(
+                    decl, item.span, ready, &temp, &mut readiness,
+                );
+                inner.push(binding);
                 let read = vec![(ready, reader.clone())];
                 restored.push((item.span, self.collect_reads.insert(item.span, read)));
             } else if let ItemKind::Assign { name, .. } = &item.kind {
                 inner.push(pretty::str(format!(" if ({ready}) {{ {name} = {temp}.value; }}")));
                 if let Some(span) = local_bindings.get(name.as_str()) {
+                    let ready = self.store_collect_readiness(
+                        *span, &ready, &mut readiness, &mut inner,
+                    );
                     restored.push((*span, self.collect_reads.insert(*span, vec![(ready, reader.clone())])));
                 }
             } else if tail {
@@ -1077,23 +1072,85 @@ impl<'a> TypeScriptGenerator<'a> {
         )
     }
 
+    fn emit_collect_function(
+        &mut self,
+        item: &TypedItem,
+        body: &TypedExpr,
+        restored: &mut Vec<CollectReadRestore>,
+    ) -> Document {
+        // Check a deferred function's captures at use, never in its body
+        // after the collection's recovery boundary has ended.
+        let reads = self.collect_read_dependencies(body);
+        let context = std::mem::take(&mut self.collect_reads);
+        let function = self.emit_item(item);
+        self.collect_reads = context;
+        if !reads.is_empty() {
+            restored.push((item.span, self.collect_reads.insert(item.span, reads)));
+        }
+        function
+    }
+
+    fn emit_collect_success_tail(
+        &mut self,
+        expr: &TypedExpr,
+        tail: bool,
+        reads: &[(String, String)],
+        reader: &str,
+    ) -> Option<Document> {
+        if !tail
+            || crate::lowering::returns::needs_plan(expr)
+            || reads.iter().any(|(_, helper)| helper != reader)
+        {
+            return None;
+        }
+        // This value runs only after the final error check, when every
+        // local binding is valid. Inherited outer reads remain guarded.
+        let context = std::mem::take(&mut self.collect_reads);
+        let result = self.emit_expr(expr);
+        self.collect_reads = context;
+        Some(result)
+    }
+
     fn emit_collect_binding(
         &mut self,
         decl: &crate::parser::ast::TypedConstDecl,
-        ready: &str,
+        span: Span,
+        mut ready: String,
         temp: &str,
-    ) -> Document {
+        readiness: &mut HashMap<Span, String>,
+    ) -> (Document, String) {
         let fallback = match &decl.binding {
             ConstBinding::Name(_) => "undefined",
             ConstBinding::Tuple(_) => "[]",
             ConstBinding::Object(_) => "{}",
         };
-        pretty::concat([
+        let mut docs = vec![
             pretty::line(),
             pretty::str(if decl.mutable { "let " } else { "const " }),
             self.emit_binding(&decl.binding),
             pretty::str(format!(" = {ready} ? {temp}.value : {fallback} as any;")),
-        ])
+        ];
+        if decl.mutable {
+            ready = self.store_collect_readiness(span, &ready, readiness, &mut docs);
+        }
+        (pretty::concat(docs), ready)
+    }
+
+    fn store_collect_readiness(
+        &mut self,
+        span: Span,
+        ready: &str,
+        readiness: &mut HashMap<Span, String>,
+        docs: &mut Vec<Document>,
+    ) -> String {
+        if let Some(flag) = readiness.get(&span) {
+            docs.push(pretty::str(format!(" {flag} = {ready};")));
+            return flag.clone();
+        }
+        let flag = self.fresh_capture_name();
+        docs.push(pretty::str(format!(" let {flag} = {ready};")));
+        readiness.insert(span, flag.clone());
+        flag
     }
 
     fn emit_plain_collect_item(
@@ -1213,6 +1270,19 @@ impl<'a> TypeScriptGenerator<'a> {
             pretty::str(" }; })()"),
         ]))
     }
+}
+
+fn reset_collect_assignment(
+    item: &TypedItem,
+    bindings: &HashMap<&str, Span>,
+    readiness: &HashMap<Span, String>,
+) -> Document {
+    if let ItemKind::Assign { name, .. } = &item.kind
+        && let Some(flag) = bindings.get(name.as_str()).and_then(|span| readiness.get(span))
+    {
+        return pretty::str(format!(" {flag} = true;"));
+    }
+    pretty::nil()
 }
 
 fn record_collect_binding<'a>(

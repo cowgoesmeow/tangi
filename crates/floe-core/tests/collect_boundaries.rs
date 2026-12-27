@@ -344,3 +344,58 @@ for (const fn of [synchronous, asynchronous]) for (const ok of [true, false]) fo
 }
 "#);
 }
+
+#[test]
+fn reassignment_refreshes_collect_binding_and_capture_readiness() {
+    run(r#"
+export fn synchronous(named: boolean, next: () -> Result<string, string>, validate: (string) -> Result<number, string>) {
+    collect {
+        let x = next()?
+        fn check(): Result<number, string> { validate(x) }
+        x = "valid"
+        if named { check()? } else { validate(x)? }
+    }
+}
+export async fn asynchronous(named: boolean, next: () -> Promise<Result<string, string>>, validate: (string) -> Promise<Result<number, string>>) {
+    collect {
+        let x = (next() |> Promise.await)?
+        async fn check(): Result<number, string> { validate(x) |> Promise.await }
+        x = "valid"
+        if named { (check() |> Promise.await)? } else { (validate(x) |> Promise.await)? }
+    }
+}
+export fn fallible(next: () -> Result<string, string>, replacement: () -> Result<string, string>, validate: (string) -> Result<number, string>) {
+    collect {
+        let x = next()?
+        x = replacement()?
+        validate(x)?
+    }
+}
+export async fn asyncFallible(next: () -> Promise<Result<string, string>>, replacement: () -> Promise<Result<string, string>>, validate: (string) -> Promise<Result<number, string>>) {
+    collect {
+        let x = (next() |> Promise.await)?
+        x = (replacement() |> Promise.await)?
+        (validate(x) |> Promise.await)?
+    }
+}
+"#, r#"
+for (const fn of [synchronous, asynchronous]) for (const named of [true, false]) for (const ok of [true, false]) {
+  let calls = 0;
+  const result = await fn(named, () => ok ? {ok:true,value:'old'} : {ok:false,error:'next'}, value => {
+    if (value !== 'valid') throw Error('replacement value');
+    calls++; return {ok:false,error:'validate'};
+  });
+  if (result.ok || result.error.join() !== (ok ? 'validate' : 'next,validate') || calls !== 1) throw Error('stale readiness');
+}
+for (const fn of [fallible, asyncFallible]) for (const firstOk of [true, false]) for (const secondOk of [true, false]) {
+  const calls = [];
+  const result = await fn(
+    () => { calls.push('next'); return firstOk ? {ok:true,value:'old'} : {ok:false,error:'next'}; },
+    () => { calls.push('replacement'); return secondOk ? {ok:true,value:'valid'} : {ok:false,error:'replacement'}; },
+    value => { if (value !== 'valid') throw Error('failed replacement read'); calls.push('validate'); return {ok:false,error:'validate'}; });
+  const errors = [...(!firstOk ? ['next'] : []), ...(secondOk ? ['validate'] : ['replacement'])];
+  if (result.ok || result.error.join() !== errors.join() ||
+      calls.join() !== ['next', 'replacement', ...(secondOk ? ['validate'] : [])].join()) throw Error('fallible readiness');
+}
+"#);
+}
