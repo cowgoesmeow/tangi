@@ -982,7 +982,7 @@ fn selected() { select(() => { kind: "ready" }) }
 }
 
 #[test]
-fn callback_optional_and_rest_inputs_keep_existing_projection() {
+fn callback_optional_and_rest_inputs_project_contextual_elements() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
         dir.path().join("tsconfig.json"),
@@ -991,8 +991,9 @@ fn callback_optional_and_rest_inputs_keep_existing_projection() {
     .unwrap();
     fs::write(dir.path().join("sdk.d.ts"), "export function optional(cb: (value?: number) => number): number;\nexport function rest(cb: (...values: number[]) => number): number;").unwrap();
     let source = r#"import trusted { optional, rest } from "./sdk"
-fn first() { optional((value) => 0) }
-fn second() { rest((value) => value) }
+export fn first() { optional((value) => 0) }
+export fn second() { rest((value) => value * 2) }
+export fn third() { rest((left, right) => left + right) }
 "#;
     let result = resolve(dir.path(), source);
     assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
@@ -1012,7 +1013,9 @@ fn second() { rest((value) => value) }
     assert!(
         matches!(input("optional"), TsType::Union(parts) if parts.contains(&TsType::Undefined))
     );
-    assert!(matches!(input("rest"), TsType::Array(_)));
+    assert_eq!(input("rest"), TsType::Primitive("number".into()));
+    let analysed = check(dir.path(), source);
+    assert!(analysed.diagnostics.is_empty(), "{:?}", analysed.diagnostics);
     let bad = source.replace("(value) =>", "(value: string) =>");
     let result = resolve(dir.path(), &bad);
     assert!(
