@@ -153,10 +153,14 @@ impl Checker {
                     self.check_pattern(pat, inner);
                     handled = true;
                 }
-                // Ok/Err destructuring emits a Result discriminant check. A
-                // plain value (including a relative TS return) has no such tag.
+                // Known structural and scalar subjects cannot match an unrelated
+                // constructor. Keep foreign and unresolved subjects permissive.
                 if !handled
-                    && (matches!(subject_ty, Type::Record(_)) || matches!(
+                    && (matches!(
+                        subject_ty,
+                        Type::Record(_) | Type::Union { .. } | Type::Bool | Type::Number
+                            | Type::String | Type::StringLiteral(_) | Type::Tuple(_) | Type::Array(_)
+                    ) || matches!(
                         name.as_str(),
                         crate::type_layout::VARIANT_OK | crate::type_layout::VARIANT_ERR
                     ))
@@ -169,8 +173,13 @@ impl Checker {
                         "variant pattern does not match the subject type",
                         if matches!(subject_ty, Type::Record(_)) {
                             "match the fields of the record directly"
-                        } else {
+                        } else if matches!(
+                            name.as_str(),
+                            crate::type_layout::VARIANT_OK | crate::type_layout::VARIANT_ERR
+                        ) {
                             "match Ok/Err on a Result; relative TypeScript calls return values directly. Use `parse<T>(value)` to validate data first"
+                        } else {
+                            "use a constructor belonging to the subject type, or a `_` catch-all"
                         },
                     );
                     for pat in fields.patterns() {
