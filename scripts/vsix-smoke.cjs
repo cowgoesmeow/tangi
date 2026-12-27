@@ -11,6 +11,48 @@ async function until(get, label) {
   }
   throw new Error(`Timed out: ${label}`);
 }
+async function checkWorkspace(root) {
+  const project = fs.mkdtempSync(path.join(root, 'mixed-'));
+  const write = (file, text) => {
+    const target = path.join(project, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, text);
+    return vscode.Uri.file(target);
+  };
+  write('package.json', '{"private":true,"workspaces":["apps/*","packages/*"]}');
+  write('apps/web/package.json', '{"dependencies":{"@demo/math":"workspace:*","@demo/foreign":"workspace:*"}}');
+  write('packages/math/package.json', '{"name":"@demo/math","exports":{".":{"floe":"./index.fl"}}}');
+  const library = write('packages/math/index.fl', 'export fn read(): number { 42 }\n');
+  write('packages/foreign/package.json', '{"name":"@demo/foreign","exports":{".":{"source":"./index.ts"}}}');
+  write('packages/foreign/index.ts', 'export function echo(value: number): number { return value; }\n');
+  fs.mkdirSync(path.join(project, 'node_modules/@demo'), { recursive: true });
+  for (const name of ['math', 'foreign']) {
+    fs.symlinkSync(path.join(project, 'packages', name), path.join(project, 'node_modules/@demo', name), 'dir');
+  }
+  const source = 'import { read } from "@demo/math"\nimport { echo } from "@demo/foreign"\nexport const answer = echo(read())\n';
+  const uri = write('apps/web/main.fl', source);
+  const doc = await vscode.workspace.openTextDocument(uri);
+  await vscode.window.showTextDocument(doc);
+  const at = doc.positionAt(source.lastIndexOf('read') + 1);
+  await until(async () => {
+    const locations = await vscode.commands.executeCommand('vscode.executeDefinitionProvider', uri, at);
+    return locations?.some(loc => (loc.uri ?? loc.targetUri).fsPath === library.fsPath);
+  }, 'workspace package definition');
+  const rename = await vscode.commands.executeCommand('vscode.executeDocumentRenameProvider', uri, at, 'load');
+  assert.equal(rename.get(library).length, 1);
+  assert.equal(rename.get(uri).length, 2);
+  for (const [prefix, label] of [['[1, 2] |> ma', 'map'], ['ech', 'echo']]) {
+    const change = new vscode.WorkspaceEdit();
+    change.replace(uri, new vscode.Range(new vscode.Position(0, 0), doc.positionAt(doc.getText().length)), `const example = ${prefix}`);
+    assert(await vscode.workspace.applyEdit(change));
+    await until(async () => {
+      const result = await vscode.commands.executeCommand('vscode.executeCompletionItemProvider', uri, doc.positionAt(doc.getText().length), undefined, 50);
+      return result?.items.some(item => (typeof item.label === 'string' ? item.label : item.label.label) === label &&
+        (label === 'map' || item.additionalTextEdits?.some(edit => edit.newText.includes('import { echo } from "@demo/foreign"'))));
+    }, `workspace completion: ${label}`);
+  }
+  await doc.save();
+}
 exports.run = async function () {
   const extension = vscode.extensions.getExtension('cowgoesmoo.floe');
   assert(extension, 'Packaged extension installed');
@@ -58,5 +100,6 @@ exports.run = async function () {
   replacement.insert(uri, new vscode.Position(document.lineCount, 0), '\nconst afterRestart: number = "wrong"\n');
   assert(await vscode.workspace.applyEdit(replacement));
   await until(() => vscode.languages.getDiagnostics(uri).some(d => d.severity === vscode.DiagnosticSeverity.Error && d.range.start.line >= 4), 'fresh diagnostics after restart');
+  await checkWorkspace(process.env.FLOE_SMOKE_PROJECT);
   fs.writeFileSync(process.env.FLOE_SMOKE_RESULT, JSON.stringify({ version: extension.packageJSON.version, language: document.languageId, diagnostics: true, completion: true, formatting: true, restart: true }));
 };
