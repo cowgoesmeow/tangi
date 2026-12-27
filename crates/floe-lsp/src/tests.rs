@@ -3128,6 +3128,194 @@ async fn scheduling_unsaved_dependency_bursts_wait_and_recover() {
 }
 
 #[tokio::test]
+async fn scheduling_unsaved_transitive_hover_waits_for_intermediate_snapshot() {
+    use std::task::Poll;
+    use tower_lsp::LanguageServer;
+
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (dir, main) = scheduling_project();
+    let nested = dir.path().join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    std::fs::write(nested.join("package.json"), "{}").unwrap();
+    let leaf = Url::from_file_path(dir.path().join("leaf.fl")).unwrap();
+    let middle = Url::from_file_path(nested.join("middle.fl")).unwrap();
+    let original = "export fn value(): number { 1 }";
+    let middle_source = "import { value } from \"../leaf\"\nexport const answer = value()";
+    std::fs::write(dir.path().join("leaf.fl"), original).unwrap();
+    std::fs::write(nested.join("middle.fl"), middle_source).unwrap();
+    for (uri, source) in [
+        (&leaf, original),
+        (&middle, middle_source),
+        (
+            &main,
+            "import { answer } from \"./nested/middle\"\nconst result = answer",
+        ),
+    ] {
+        server.edit_document(uri.clone(), source, 1, true).await;
+        scheduling_diagnostic(&mut wire).await;
+    }
+    let middle_project = server.inputs.lock().await.open[&middle].project.clone();
+    let held = middle_project.analysis.lock().await;
+    let editing = {
+        let server = server.clone();
+        let leaf = leaf.clone();
+        tokio::spawn(async move {
+            server
+                .edit_document(leaf, "export fn value(): string { \"new\" }", 2, false)
+                .await;
+        })
+    };
+    scheduling_accepted(&server, &leaf, 2).await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let inputs = server.inputs.lock().await;
+            if !inputs.pending.contains_key(&main) && inputs.pending.contains_key(&middle) {
+                break;
+            }
+            drop(inputs);
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut hover = Box::pin(
+        server.hover(
+            serde_json::from_value(serde_json::json!({
+                "textDocument": { "uri": main }, "position": { "line": 0, "character": 10 }
+            }))
+            .unwrap(),
+        ),
+    );
+    std::future::poll_fn(|cx| {
+        assert!(
+            hover.as_mut().poll(cx).is_pending(),
+            "read stale intermediate export"
+        );
+        Poll::Ready(())
+    })
+    .await;
+    drop(held);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        editing.await.unwrap();
+        let answer = hover.await.unwrap();
+        assert!(
+            serde_json::to_string(&answer).unwrap().contains("string"),
+            "{answer:?}"
+        );
+    })
+    .await
+    .expect("intermediate publication deadlocked");
+    assert!(server.inputs.lock().await.pending.is_empty());
+    transport.abort();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn scheduling_unsaved_symlink_retarget_retains_barriers_through_supersession_and_close() {
+    for action in ["publish", "supersede", "close"] {
+        let (server, mut wire, transport) = scheduling_server().await;
+        let (dir, main) = scheduling_project();
+        let old = dir.path().join("old.fl");
+        let new = dir.path().join("new.fl");
+        let link = dir.path().join("dep.fl");
+        let original = "export fn value(): number { 1 }";
+        std::fs::write(&old, original).unwrap();
+        std::fs::write(&new, "export fn value(): string { \"new\" }").unwrap();
+        std::os::unix::fs::symlink(&old, &link).unwrap();
+        let dependency = Url::from_file_path(&link).unwrap();
+        server
+            .edit_document(dependency.clone(), original, 1, true)
+            .await;
+        scheduling_diagnostic(&mut wire).await;
+        server
+            .edit_document(
+                main.clone(),
+                "import { value } from \"./dep\"\nexport const answer: string = value()",
+                1,
+                true,
+            )
+            .await;
+        scheduling_diagnostic(&mut wire).await;
+        let project = server.inputs.lock().await.open[&dependency].project.clone();
+        let (reached, resume) = scheduling_pause(&project).await;
+        let editing = {
+            let server = server.clone();
+            let dependency = dependency.clone();
+            tokio::spawn(async move {
+                server.edit_document(dependency, original, 2, false).await;
+            })
+        };
+        reached.await.unwrap();
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&new, &link).unwrap();
+        let followup = match action {
+            "supersede" => {
+                let editing_server = server.clone();
+                let dependency = dependency.clone();
+                let task = tokio::spawn(async move {
+                    editing_server
+                        .edit_document(dependency, original, 3, false)
+                        .await;
+                });
+                scheduling_accepted(&server, &Url::from_file_path(&link).unwrap(), 3).await;
+                Some(task)
+            }
+            "close" => {
+                let server = server.clone();
+                let dependency = dependency.clone();
+                Some(tokio::spawn(async move {
+                    server.forget_document(&dependency).await
+                }))
+            }
+            _ => None,
+        };
+        if action == "close" {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    if !server.inputs.lock().await.open.contains_key(&dependency) {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("close did not retire the paused input");
+        }
+        let waiting = {
+            let server = server.clone();
+            let main = main.clone();
+            tokio::spawn(async move { server.await_document(&main).await })
+        };
+        resume.send(()).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            editing.await.unwrap();
+            if let Some(followup) = followup {
+                followup.await.unwrap();
+            }
+            waiting.await.unwrap();
+        })
+        .await
+        .expect("retargeted dependency stranded importer barrier");
+        let mut refreshed = false;
+        while !refreshed {
+            let publication = scheduling_diagnostic(&mut wire).await;
+            if publication["uri"] == main.as_str() {
+                assert_eq!(
+                    publication["diagnostics"],
+                    serde_json::json!([]),
+                    "{action}: {publication}"
+                );
+                refreshed = true;
+            }
+        }
+        let inputs = server.inputs.lock().await;
+        assert!(inputs.pending.is_empty(), "{action}");
+        assert!(inputs.dependency_rechecks.is_empty(), "{action}");
+        transport.abort();
+    }
+}
+
+#[tokio::test]
 async fn scheduling_dependency_recheck_uses_latest_overlay_and_version() {
     let (server, mut wire, transport) = scheduling_server().await;
     let (dir, uri) = scheduling_project();
