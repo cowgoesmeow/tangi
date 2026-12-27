@@ -242,6 +242,10 @@ fn project_marker(path: &Path) -> bool {
         .iter().any(|name| path.join(name).is_file())
 }
 
+fn local_project_root(base: &Path) -> Option<PathBuf> {
+    base.ancestors().find(|directory| project_marker(directory)).map(Path::to_path_buf)
+}
+
 fn project_contains(root: &Path, path: &Path) -> bool {
     if !path.starts_with(root) { return false }
     let Some(mut directory) = path.parent() else { return false };
@@ -335,14 +339,14 @@ pub(crate) fn local_imports(
 ) -> LocalImports {
     let source = uri.to_file_path().ok();
     let base = source.as_deref().and_then(Path::parent);
-    let root = base.map(crate::find_project_dir).filter(|root| project_marker(root));
+    let root = base.and_then(local_project_root);
     let mut overlays = HashMap::new();
     for (other_uri, doc) in documents {
         let Ok(path) = other_uri.to_file_path() else { continue };
         let in_project = if root.is_none() {
             // Explicitly opened loose buffers remain available to one another;
             // only disk discovery requires a bounded project root.
-            path.parent().is_some_and(|parent| !project_marker(&crate::find_project_dir(parent)))
+            path.parent().is_some_and(|parent| local_project_root(parent).is_none())
         } else {
             match (documents.get(uri).and_then(|doc| doc.owner.as_ref()), doc.owner.as_ref()) {
                 (Some(current), Some(other)) => std::sync::Arc::ptr_eq(current, other)

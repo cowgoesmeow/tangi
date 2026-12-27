@@ -169,9 +169,13 @@ impl FloeLsp {
             let mut items =
                 Self::pipe_completions(&registry, &docs, &uri, &prefix, piped_type.as_deref());
             let imports = workspace::local_imports(&uri, &prefix, &docs, Some(piped_type.as_deref()));
+            let visible: std::collections::HashSet<_> = doc.index.completions_at(offset)
+                .into_iter().map(|symbol| symbol.name.clone())
+                .chain(doc.environment_globals.iter().cloned()).collect();
             drop(docs);
             items.extend(tokio::task::spawn_blocking(move || imports.finish()).await
-                .expect("local pipe import worker panicked"));
+                .expect("local pipe import worker panicked").into_iter()
+                .filter(|item| !visible.contains(&item.label)));
             // Clients filter the initial list locally as the user types `Arr`.
             if prefix.is_empty() || prefix.starts_with(char::is_uppercase) {
                 let mut seen = items
@@ -858,6 +862,15 @@ mod lexical_completion_tests {
     }
 
     async fn lookup_uri(source: &str, offset: usize, uri: tower_lsp::lsp_types::Url) -> Vec<CompletionItem> {
+        lookup_uri_overlays(source, offset, uri, &[]).await
+    }
+
+    async fn lookup_uri_overlays(
+        source: &str,
+        offset: usize,
+        uri: tower_lsp::lsp_types::Url,
+        overlays: &[(tower_lsp::lsp_types::Url, &str)],
+    ) -> Vec<CompletionItem> {
         let mut client = None;
         let (_service, _socket) = tower_lsp::LspService::new(|value| {
             client = Some(value.clone());
@@ -869,6 +882,13 @@ mod lexical_completion_tests {
             &std::sync::Arc::from(source), 1, || false,
         ).unwrap();
         server.documents.write().await.insert(uri.clone(), doc);
+        for (uri, source) in overlays {
+            let (doc, _) = FloeLsp::analyse_document(
+                &mut None, &std::collections::HashMap::new(), uri,
+                &std::sync::Arc::from(*source), 1, || false,
+            ).unwrap();
+            server.documents.write().await.insert(uri.clone(), doc);
+        }
         let response = server.handle_completion(CompletionParams {
             text_document_position: tower_lsp::lsp_types::TextDocumentPositionParams::new(
                 tower_lsp::lsp_types::TextDocumentIdentifier::new(uri),
@@ -880,6 +900,53 @@ mod lexical_completion_tests {
         }).await.unwrap().unwrap();
         let CompletionResponse::Array(items) = response else { panic!("expected completion array") };
         items
+    }
+
+    #[tokio::test]
+    async fn local_import_lookup_uses_nearest_app_package_and_unsaved_overlay() {
+        let workspace = tempfile::tempdir().unwrap();
+        std::fs::write(workspace.path().join("package.json"), "{}").unwrap();
+        std::fs::create_dir(workspace.path().join("node_modules")).unwrap();
+        let app = workspace.path().join("packages/app");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(app.join("package.json"), "{}").unwrap();
+        let sibling = app.join("sibling.fl");
+        std::fs::write(&sibling, "export const siblingExport = 1").unwrap();
+        let uri = tower_lsp::lsp_types::Url::from_file_path(app.join("main.fl")).unwrap();
+        let source = "const visible = 1\n";
+        let items = lookup_uri(source, source.len(), uri.clone()).await;
+        assert!(items.iter().any(|item| item.label == "siblingExport"));
+        let target = tower_lsp::lsp_types::Url::from_file_path(sibling).unwrap();
+        let items = lookup_uri_overlays(source, source.len(), uri,
+            &[(target, "export const unsavedSibling = 2")]).await;
+        assert!(items.iter().any(|item| item.label == "unsavedSibling"));
+        assert!(!items.iter().any(|item| item.label == "siblingExport"));
+    }
+
+    #[tokio::test]
+    async fn pipe_import_lookup_avoids_bound_names_but_preserves_unbound_choices() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("package.json"), "{}").unwrap();
+        for module in ["a", "b"] {
+            std::fs::write(project.path().join(format!("{module}.fl")),
+                "export fn transform(value: number): number { value }").unwrap();
+        }
+        let uri = tower_lsp::lsp_types::Url::from_file_path(project.path().join("main.fl")).unwrap();
+        let source = "import { transform } from \"./a\"\nconst xs = 1\nconst result = xs |> trans";
+        let items = lookup_uri(source, source.len(), uri.clone()).await;
+        let transforms: Vec<_> = items.iter().filter(|item| item.label == "transform").collect();
+        assert_eq!(transforms.len(), 1, "{transforms:?}");
+        assert!(transforms[0].additional_text_edits.is_none());
+        let shadowed = "fn use(xs: number, transform: string): number { xs |> trans }";
+        let cursor = shadowed.find("|> trans").unwrap() + "|> trans".len();
+        let items = lookup_uri(shadowed, cursor, uri.clone()).await;
+        assert!(!items.iter().any(|item| item.label == "transform"
+            && item.additional_text_edits.is_some()), "{items:?}");
+        let source = "const xs = 1\nconst result = xs |> trans";
+        let items = lookup_uri(source, source.len(), uri).await;
+        let transforms: Vec<_> = items.iter().filter(|item| item.label == "transform").collect();
+        assert_eq!(transforms.len(), 2, "{transforms:?}");
+        assert_ne!(transforms[0].additional_text_edits, transforms[1].additional_text_edits);
     }
 
     #[tokio::test]
