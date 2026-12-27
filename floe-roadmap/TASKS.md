@@ -1,24 +1,24 @@
-# Floe 0.32 — Correctness and mixed-language application development
+# Floe 0.33 proposal — Trust the semantics
 
-[Roadmap](README.md) · [0.31 tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.31.0-privfloe.1/floe-roadmap/TASKS.md)
+[Long-term roadmap](README.md) · [0.32 completed tasks](https://github.com/cowgoesmeow/privfloe/blob/v0.32.0-privfloe.1/floe-roadmap/TASKS.md) · [Compatibility contract](COMPATIBILITY.md)
 
-- [x] 270. Reject incompatible numeric range patterns.
-- [x] 271. Narrow unknown values safely in TypeScript Option helpers.
-- [x] 272. Check runtime exports against packed declarations.
-- [x] 273. Resolve nested conditions in wildcard package exports.
-- [x] 274. Verify independently packed workspace dependencies.
-- [x] 275. Simplify mixed TypeScript and Floe source generation.
-- [x] 276. Qualify source-free mixed-monorepo deployment.
-- [x] 277. Simplify optional and asynchronous control flow.
-- [x] 278. Expand real-world TypeScript inference and declaration fixtures.
-- [x] 279. Maintain incremental watch dependency indexes.
-- [x] 280. Profile and reduce retained LSP document memory.
-- [x] 281. Bound dependency-churn memory retention.
-- [x] 282. Index structured diagnostic source positions.
-- [x] 283. Improve initial compilation and repeat builds.
-- [x] 284. Prevent stale editor task results.
-- [x] 285. Isolate VS Code projects in multi-root workspaces.
-- [x] 286. Align Neovim compiler selection across commands.
-- [x] 287. Qualify the playground and Wavelength against the candidate.
+**Deliverable:** A change to matching, evaluation or failure handling should fail a focused test if it violates a supported rule, even when generated code still type-checks. Start with the existing suites. Do not introduce a new test runner, rewrite the compiler or promise new syntax in this milestone.
 
-One draft release PR. Publication requires explicit approval. Native distribution (#439) and production rollback (#440) remain separate stable gates.
+## Order of work
+
+- [ ] **288. Establish the semantic inventory and application baseline.** Map each family below to the [semantics reference](../docs/site/src/content/docs/docs/reference/semantics.md) and current tests. Identify untested combinations, conflicting rules and deliberate exclusions. Capture the [shared scenarios](README.md#shared-application-evidence) on 0.32 with their observable results and friction counts. Reuse completed coverage by reference. Resolve ambiguous expected behavior before implementing it.
+- [ ] **289. Verify pattern admissibility and bindings.** Cover literals, numeric ranges, tuples, records, arrays, nested variants, aliases and guards. For each restriction pair a legal case with a minimally different rejected one. Assert the bound variable types, offending span and editor diagnostic. Extend the [array coverage suite](../crates/floe-core/tests/array_pattern_coverage.rs) and relevant checker tests.
+- [ ] **290. Verify coverage and reachability independently.** After 289, enumerate booleans, small tagged unions and bounded products, including nested patterns. Compare first matching arms with coverage and unreachable-arm diagnostics. Include guards that can fail, overlapping ranges and exact versus rest array lengths. Use explicit boundary witnesses for unbounded domains; sampling does not prove exhaustiveness.
+- [ ] **291. Verify single evaluation and ordering.** Trace effectful subjects, getters, call arguments, pipes with placeholders, record updates and short-circuit branches. Check exact order, counts and skipped branches in both emission paths. Include throws and early returns. Extend [conditional runtime coverage](../crates/floe-core/tests/conditional_runtime.rs).
+- [ ] **292. Verify failure and suspension paths.** Build on 291 using [account confirmation](../examples/hono-api/src/confirm.fl). Cover synchronous and awaited success, absence, typed failure and rejected promises. Check `?` stops dependent effects, `collect` preserves independent failures in the documented order, and neither path returns a promise where a value is expected.
+- [ ] **293. Verify value and absence semantics at boundaries.** Cross omitted, explicit `undefined`, `null`, `false`, zero, empty strings, sparse holes and inherited keys with supported operations. Check equality, membership, lookup, callback counts and optional-field conversion. Use [standard library runtime tests](../crates/floe-core/tests/stdlib_audit_runtime.rs) and strict TypeScript callers. Mark intentional platform differences explicitly.
+- [ ] **294. Compare clean, incremental and editor answers.** Replay a representative failure from each family through an unsaved edit, save, dependency change, failed build and repair. Check CLI and LSP agree on saved source, stale diagnostics clear, failed builds preserve prior artifacts, and successful watch output matches a fresh build. Include TypeScript and JavaScript output and source locations.
+- [ ] **295. Make the evidence permanent.** Ensure focused tests run under existing release commands, with a deterministic bounded subset for normal development. Retain minimized regressions and reproduction commands. Link each rule to evidence, document intentional changes and rollback, and record the [C exit decision](README.md#c--trust-the-semantics) and remaining TypeScript classifications. Do not declare a rule supported on the strength of a snapshot alone.
+
+## Working agreement
+
+288 precedes all implementation. Then 289 → 290, 291 → 292 and 293 can proceed independently. Bring their cases together in 294 before 295. Start each task by identifying what is already proven. If a counterexample reveals a separate root cause, give the fix its own tracked commit and regression rather than widening an unrelated task.
+
+For each family record: **rule → accepted example → rejected or boundary example → expected value, trace or diagnostic → test location → result or explicit exclusion**. Keep the rule in the reference and the evidence in executable tests; do not copy source fixtures into a second catalog.
+
+A confirmed wrong-code case blocks completion. A design question requires a decision, not a guessed golden output. New syntax, a larger library, SDK expansion and performance rewrites belong to later milestones unless required for correctness. Existing mandatory checks still apply. This is a planning document, not release authorization.
