@@ -935,6 +935,7 @@ impl<'a> Plan<'a> {
         source: &str,
         omissions: &mut Vec<Range<usize>>,
     ) {
+        let expr = super::render::ungrouped(expr);
         match (&expr.kind, ty) {
             (_, TsType::Union(parts)) => {
                 for part in parts {
@@ -946,6 +947,7 @@ impl<'a> Plan<'a> {
                     let Some(field) = fields.iter().find(|field| field.name == *key) else {
                         continue;
                     };
+                    let value = super::render::ungrouped(value);
                     if field.optional
                         && matches!(&value.kind, ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE)
                     {

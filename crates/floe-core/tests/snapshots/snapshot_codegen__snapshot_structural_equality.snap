@@ -2,18 +2,8 @@
 source: crates/floe-core/tests/snapshot_codegen.rs
 expression: output
 ---
-type __FloeEqShape = { optional?: boolean; item?: __FloeEqShape; fields?: Record<string, __FloeEqShape> };
-function __floeEq(a: unknown, b: unknown, shape?: __FloeEqShape): boolean {
-  if (a == null || b == null) return a === b || (shape?.optional === true && a == null && b == null);
-  if (typeof a !== "object" || typeof b !== "object") return a === b;
-  const keys = Object.keys(a);
-  if (keys.length !== Object.keys(b).length) return false;
-  return keys.every(k => Object.prototype.hasOwnProperty.call(b, k) &&
-    __floeEq((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], shape?.item ?? shape?.fields?.[k]));
-}
+const _a = (((1) as number) === (2));
 
-const _a = __floeEq(1, 2);
+const _b = ((("hello") as string) !== ("world"));
 
-const _b = !__floeEq("hello", "world");
-
-const _c = __floeEq(1, 1);
+const _c = (((1) as number) === (1));

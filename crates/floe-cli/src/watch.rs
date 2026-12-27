@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use notify::{RecursiveMode, Watcher};
 
-use crate::{Project, cmd_build, cmd_check, find_project_dir, publish, source_relative_to_cwd};
+use crate::{Project, cmd_check, find_project_dir, publish, source_relative_to_cwd};
+#[cfg(test)]
+use crate::cmd_build;
 
 // Emission owns the code strings. Retain diagnostic source only when warnings
 // need replaying; dependency membership lives separately in the revision graph.
@@ -584,14 +586,13 @@ fn rebuild(
     let (action, result) = if let Some(scope) = build {
         let output = &settings.output;
         let result = if source.try_exists()? {
-            cmd_build(settings, Some(inputs))
+            crate::build_project(settings, Some(inputs), true, Some(generated))
         } else {
             // Only a scope observed at startup may be pruned.
-            publish::publish(output, scope, Default::default())
+            publish::publish_excluding_tracked(
+                output, scope, Default::default(), &[], &settings.prefix, generated,
+            )
         };
-        if result.is_ok() {
-            generated.extend(publish::generated_paths(output)?);
-        }
         ("build", result)
     } else if let Mode::Test {
         filter,

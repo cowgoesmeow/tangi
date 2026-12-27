@@ -24,7 +24,8 @@ try {
   assert.ok(!emitted.includes("@ts-nocheck"));
   run(process.execPath, [tsc, ...flags, "apps/receipt/index.ts"]);
   const output = run(process.execPath, ["dist/apps/receipt/index.js"]);
-  assert.deepEqual(JSON.parse(output), ["Total cents: 1200", "Total cents: 2250", "Total cents: 300", "Cannot checkout: Product unavailable", "Cannot checkout: Product unavailable", "Cannot checkout: Quantity must be positive"]);
+  assert.deepEqual(JSON.parse(output), ["Total cents: 1200", "Total cents: 2250", "Total cents: 300", "Cannot checkout: Product unavailable", "Cannot checkout: Product unavailable", "Cannot checkout: Quantity must be positive",
+    "Discount cents: 50", "Discount cents: 0", "Unknown coupon", "Bundle 2", "Not stocked"]);
   const rejectedTS = run(process.execPath, [tsc, ...flags, "--noEmit", "fixtures/rejected-consumer.ts"], false);
   assert.match(rejectedTS, /TS2345/);
   const rejectedFloe = run(cli, ["build", "fixtures/rejected-catalog.fl", "--out-dir", "."], false);
@@ -34,13 +35,19 @@ try {
   cpSync(join(repo, "site/src/demos.ts"), join(root, "demos.ts"));
   run(process.execPath, [tsc, ...flags, "demos.ts"]);
   const { demos } = await import(pathToFileURL(join(root, "dist/demos.js")));
-  const demo = demos.find(demo => demo.name === "checkout");
-  assert.ok(demo, "migration demo must remain discoverable");
-  writeFileSync(join(root, "browser-demo.fl"), demo.source);
-  run(cli, ["build", "browser-demo.fl", "--out-dir", "."]);
-  writeFileSync(join(root, "browser-driver.ts"), 'import { checkout } from "./browser-demo"; console.log(JSON.stringify(' + demo.call + '));');
-  run(process.execPath, [tsc, ...flags, "browser-driver.ts"]);
-  assert.equal(JSON.parse(run(process.execPath, ["dist/browser-driver.js"])), demo.result);
+  for (const name of ["checkout", "findBundle"]) {
+    const demo = demos.find(demo => demo.name === name);
+    assert.ok(demo, name);
+    writeFileSync(join(root, name + ".fl"), demo.source);
+    run(cli, ["build", name + ".fl", "--out-dir", "."]);
+    writeFileSync(join(root, name + "-driver.ts"),
+      'import { ' + name + ' } from "./' + name + '"; console.log(JSON.stringify(' + demo.call + '));');
+    writeFileSync(join(root, name + "-original.ts"), demo.typescript + '\nconsole.log(JSON.stringify(' + demo.call + '));');
+    run(process.execPath, [tsc, ...flags, name + "-driver.ts", name + "-original.ts"]);
+    for (const suffix of ["-driver", "-original"]) {
+      assert.equal(JSON.parse(run(process.execPath, ["dist/" + name + suffix + ".js"])), demo.result);
+    }
+  }
   console.log(output.trim());
   console.log("Mixed playground: real TS → Floe → TS runtime, strict consumer, both rejected boundaries and browser migration demo passed.");
 } finally { rmSync(root, { recursive: true, force: true }); }

@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
-# Opt-in local rehearsal. Pass the prepared consumer workspace and two absolute CLI paths.
+# Opt-in disposable rehearsal. Omit the candidate CLI for a previous-only baseline.
 set -euo pipefail
 source_root=$(realpath -e "${1:?pass the wavelength-floe workspace}")
-[[ $source_root == "$HOME/hobby/wavelength-floe" ]]
+[[ $source_root == "$(realpath -e "$HOME/hobby/wavelength-floe")" ]]
 previous=$(realpath -e "${2:?pass the previous compiler}")
-candidate=$(realpath -e "${3:?pass the candidate compiler}")
-previous_version=$("$previous" --version)
-candidate_version=$("$candidate" --version)
-if [[ $previous_version == "$candidate_version" ]]; then
-  echo 'Pass distinct previous and candidate versions' >&2
-  exit 1
+stages=(install)
+candidate=
+if [[ -n ${3:-} ]]; then
+  candidate=$(realpath -e "$3")
+  previous_version=$("$previous" --version)
+  candidate_version=$("$candidate" --version)
+  if [[ $previous_version == "$candidate_version" ]]; then
+    echo 'Pass distinct previous and candidate versions' >&2
+    exit 1
+  fi
+  stages+=(upgrade rollback)
 fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -34,12 +39,78 @@ ln -s "$source_root/apps/backend/node_modules/@wavelength/contracts" apps/backen
 for name in .bin typescript tsrs; do
   ln -s "$source_root/packages/testcore/node_modules/$name" "packages/testcore/node_modules/$name"
 done
+# Compile consumer-only probes against built package exports, not source declarations.
+mkdir -p node_modules-probe/@wavelength
+ln -s "$work/packages/core" node_modules-probe/@wavelength/core
+ln -s "$work/packages/testcore" node_modules-probe/@wavelength/testcore
+mkdir consumer
+printf '{"type":"module"}\n' > consumer/package.json
+ln -s "$work/node_modules-probe" consumer/node_modules
+cat > consumer/contracts.ts <<'TS'
+import { getStateNameFromCode, getStateCodeFromName, toTitleCase } from '@wavelength/core';
+import { greet, type Greeting } from '@wavelength/testcore';
+import { compareExperience } from '../internal/experience.js';
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+type Assert<T extends true> = T;
+type Contracts = [
+  Assert<Equal<typeof getStateNameFromCode, (code: string | null) => string | null>>,
+  Assert<Equal<typeof getStateCodeFromName, (name: string) => string | null>>,
+  Assert<Equal<typeof greet, (name: string) => Greeting>>,
+  Assert<Equal<Greeting['message'], string>>
+];
+interface Month { ordinal: number }
+interface Experience<T> {
+  isCurrent: boolean | null | undefined;
+  startYear: number | null | undefined;
+  endYear: number | null | undefined;
+  startMonth: T;
+  endMonth: T;
+}
+type MonthContract = Assert<Equal<typeof compareExperience<Month>,
+  (a: Experience<Month>, b: Experience<Month>, position: boolean,
+   compareMonths: (a: Month, b: Month) => number) => number>>;
+const experience: Experience<Month> = {
+  isCurrent: null, startYear: 2020, endYear: 2021,
+  startMonth: { ordinal: 1 }, endMonth: { ordinal: 2 }
+};
+const order: number = compareExperience(experience, experience, false, (left, right) => {
+  type CallbackInput = Assert<Equal<typeof left, Month>>;
+  return right.ordinal - left.ordinal;
+});
+// @ts-expect-error Generic month callback result must remain numeric.
+compareExperience(experience, experience, false, (left, right) => 'wrong');
+compareExperience(experience, experience, false, (left, right) => {
+  // @ts-expect-error Inferred month input has no invented field.
+  return left.missing;
+});
+// @ts-expect-error Explicit numeric month instantiation rejects object months.
+compareExperience<number>(experience, experience, false, (left, right) => right - left);
+const title: string = toTitleCase('floe');
+const greeting: string = greet(title).message;
+// @ts-expect-error State input is not numeric.
+getStateNameFromCode(7);
+// @ts-expect-error State result remains nullable.
+const state: string = getStateNameFromCode('zz');
+// @ts-expect-error The unknown overload must not promise a string for numeric input.
+const numericTitle: string = toTitleCase(7);
+// @ts-expect-error Greeting input is textual.
+greet(7);
+// @ts-expect-error Greeting output does not leak any.
+const message: number = greet('floe').message;
+// @ts-expect-error Greeting has no invented field.
+greet('floe').missing;
+TS
+cat > consumer/tsconfig.json <<'JSON'
+{"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"noUncheckedIndexedAccess":true,"skipLibCheck":true,"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","noEmit":true,"types":[]},"files":["contracts.ts"]}
+JSON
 export PATH="$work/bin:$PATH"
-for stage in install upgrade rollback; do
+for stage in "${stages[@]}"; do
   cli=$previous
   if [[ $stage == upgrade ]]; then cli=$candidate; fi
   ln -sfn "$cli" bin/floe
   echo "$stage: $(floe --version)"
+  # Never let a successful prior stage's outputs satisfy the next compiler.
+  rm -rf internal packages/core/dist packages/core/.floe packages/testcore/dist packages/testcore/.floe
   (
     cd packages/core
     floe check src/floe
@@ -55,7 +126,26 @@ for stage in install upgrade rollback; do
             getStateCodeFromName("California") !== "CA" || getStateCodeFromName("") !== null) process.exit(1);'
     done
   )
+  # tsdown publishes the public entry declarations, not the private month helper.
+  # Emit its contract separately so consumer probes never resolve the source .ts.
+  "$source_root/packages/testcore/node_modules/.bin/tsc" --strict --skipLibCheck \
+    --module NodeNext --target ES2022 --declaration --emitDeclarationOnly \
+    --outDir internal packages/core/src/generated/experience.ts
+  sha256sum internal/experience.d.ts >> "$work/$stage.types"
   (cd packages/testcore && bun run test)
+  "$source_root/packages/testcore/node_modules/.bin/tsc" -p consumer/tsconfig.json
+  for runtime in node bun; do
+    "$runtime" --input-type=module -e '
+      import { greet } from "./packages/testcore/dist/index.js";
+      import { compareExperience } from "./packages/core/dist/generated/experience.js";
+      if (greet("floe").message !== "Hello, Floe!") process.exit(1);
+      const a = { isCurrent: null, startYear: 2020, endYear: 2021,
+        startMonth: { ordinal: 1 }, endMonth: { ordinal: 2 } };
+      const b = { ...a, endMonth: { ordinal: 3 } };
+      if (compareExperience(a, b, false, (left, right) => right.ordinal - left.ordinal) !== 1)
+        process.exit(1);'
+  done
+  find packages/testcore/dist -type f -name '*.d.ts' -print0 | sort -z | xargs -0r sha256sum >> "$work/$stage.types"
   if [[ $stage == install ]]; then
     cp -R packages/core/src/generated original
   else

@@ -61,7 +61,7 @@ impl TypeContext {
             }
         };
         match ty {
-            Type::Array(inner) => {
+            Type::Array(inner) | Type::Map { value: inner, .. } | Type::RecordMap { value: inner, .. } => {
                 return self
                     .option_paths(inner, active)
                     .map(|item| json!({"item":item}));

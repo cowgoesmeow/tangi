@@ -25,6 +25,8 @@ Compare values of the same type. Equality checks array elements in order and rec
 | `<=` | Less or equal | `<=` |
 | `>=` | Greater or equal | `>=` |
 
+Arrays compare by length and entries. Maps compare native keys and structural values; sets compare native membership. Insertion order does not matter. Object keys and set members keep their JavaScript identity.
+
 ## Logical
 
 | Operator | Description | Example |

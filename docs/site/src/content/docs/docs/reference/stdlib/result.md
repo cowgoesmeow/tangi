@@ -79,7 +79,7 @@ const result = fetchUser(id)
 Use `inputs |> Array.map(validate) |> Result.collect` for independent checks.
 Unlike `Result.all`, `collect` visits every Result and returns all errors in
 input order. When there are no errors it returns all success values in order;
-`Result.collect([])` is `Ok([])`. Values and errors, including `0`, `false`,
+`Result.collect` skips holes in sparse JavaScript arrays. `Result.collect([])` is `Ok([])`. Values and errors, including `0`, `false`,
 and `""`, are preserved without conversion. The input expression is evaluated once.
 
 ```floe

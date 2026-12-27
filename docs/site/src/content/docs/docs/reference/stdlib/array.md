@@ -52,7 +52,7 @@ Collection and value-transforming stdlib functions are **data-first**, so `Array
 | `Array.chunk` | `(Array<T>, number) -> Array<Array<T>>` | Split into positive-integer-sized chunks; invalid sizes return `[]` |
 | `Array.unique` | `(Array<T>) -> Array<T>` | Remove duplicate elements |
 | `Array.uniqueBy` | `(Array<T>, (T) -> U) -> Array<T>` | Deduplicate by key function (keeps first) |
-| `Array.indexOf` | `(Array<T>, T) -> Option<number>` | First index using JavaScript strict equality; None if not found |
+| `Array.indexOf` | `(Array<T>, T) -> Option<number>` | First structurally equal index; None if not found |
 | `Array.groupBy` | `(Array<T>, (T) -> string) -> Record<string, Array<T>>` | Group elements by key function |
 | `Array.zip` | `(Array<T>, Array<U>) -> Array<(T, U)>` | Pair elements by index, stopping at the shorter array |
 | `Array.concat` | `(Array<T>, Array<T>) -> Array<T>` | Concatenate two arrays |
@@ -154,7 +154,7 @@ The 0.12 audit keeps established names and argument order rather than adding ali
 - `Array.reduce(xs, reducer, initial)` keeps the reducer before the initial value; the reducer receives `(accumulator, element)`. Use `xs |> Array.reduce(reducer, initial)`.
   Floe infers the accumulator from the initial value, including tuples. For example, `xs |> Array.reduce((acc, x) => (acc[0] + x, acc[1] + 1), (0, 0))` computes the sum and count of an `Array<number>` without callback annotations. The reducer must return the same accumulator type.
 - Value callbacks follow the data argument. Indexed mapping is `xs |> Array.from((element, index) => ...)`. Map callbacks receive `(value, key)`; set callbacks receive the element.
-- `Array.contains` uses structural equality. `indexOf` retains JavaScript strict equality (objects by identity; NaN is not found). `unique` and `uniqueBy` retain JavaScript Set equality (objects/keys by identity; NaN deduplicates). Use a primitive key with `uniqueBy` when deduplicating records by a field.
+- `Array.contains` and `Array.indexOf` both compare values structurally and skip holes in sparse arrays. `unique` and `uniqueBy` retain JavaScript Set equality (objects/keys by identity; NaN deduplicates). Use a primitive key with `uniqueBy` when deduplicating records by a field.
 - `Array.at` retains zero-based bracket indexing: negative and fractional indices return None, not end-relative access. `take` and `drop` retain JavaScript slice count conversion, including negative counts relative to the end.
 
 Safety corrections in 0.12:

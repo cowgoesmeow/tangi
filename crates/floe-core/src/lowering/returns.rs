@@ -37,6 +37,8 @@ pub enum Step {
     Callable {
         name: String,
         value: TypedExpr,
+        arity: usize,
+        option_slots: Vec<usize>,
     },
     Scope {
         name: String,
@@ -124,7 +126,12 @@ impl Builder<'_> {
         Self::reference(expr, name)
     }
 
-    fn call_parts(&mut self, expr: &TypedExpr, steps: &mut Vec<Step>) -> TypedExpr {
+    fn call_parts(
+        &mut self,
+        expr: &TypedExpr,
+        pipe: Option<&TypedExpr>,
+        steps: &mut Vec<Step>,
+    ) -> TypedExpr {
         let mut value = expr.clone();
         if let ExprKind::Call { callee, args, .. } = &mut value.kind {
             if !self.resolution.dispatch.contains_key(&callee.id)
@@ -133,9 +140,33 @@ impl Builder<'_> {
                 let plan = self.lower(callee);
                 steps.extend(plan.steps);
                 let name = self.name();
+                // Retain source absence semantics before `?` lifting replaces
+                // the callee and its inputs with synthetic references.
+                let invocation = super::Invocation::lower(self.resolution, expr, pipe);
+                let option_slots = invocation
+                    .slots
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(slot, input)| {
+                        let argument = match input {
+                            super::Input::Pipe => pipe?,
+                            super::Input::Argument(index) => {
+                                let (Arg::Positional(argument)
+                                | Arg::Named {
+                                    value: argument, ..
+                                }) = &args[*index];
+                                argument
+                            }
+                            _ => return None,
+                        };
+                        argument.ty.resolved().is_option().then_some(slot)
+                    })
+                    .collect();
                 steps.push(Step::Callable {
                     name: name.clone(),
                     value: plan.value,
+                    arity: invocation.slots.len(),
+                    option_slots,
                 });
                 **callee = Self::reference(callee, name);
             }
@@ -161,11 +192,19 @@ impl Builder<'_> {
                     }
                     body_steps.push(Step::Item(item));
                 }
-                ItemKind::Assign { name, target, value } => {
+                ItemKind::Assign {
+                    name,
+                    target,
+                    value,
+                } => {
                     let plan = self.lower(value);
                     body_steps.extend(plan.steps);
                     body_steps.push(Step::Item(TypedItem {
-                        kind: ItemKind::Assign { name: name.clone(), target: *target, value: plan.value },
+                        kind: ItemKind::Assign {
+                            name: name.clone(),
+                            target: *target,
+                            value: plan.value,
+                        },
                         span: item.span,
                     }));
                 }
@@ -281,16 +320,17 @@ impl Builder<'_> {
                 });
                 value = Self::reference(expr, name);
             }
-            ExprKind::Call { .. } => value = self.call_parts(expr, &mut steps),
+            ExprKind::Call { .. } => value = self.call_parts(expr, None, &mut steps),
             ExprKind::Pipe { left, right } => {
                 let left = self.capture(left, &mut steps);
                 let right = if matches!(right.kind, ExprKind::Call { .. }) {
-                    self.call_parts(right, &mut steps)
+                    self.call_parts(right, Some(&left), &mut steps)
                 } else if let ExprKind::Unwrap(inner) = &right.kind {
                     // Parser normally puts the unwrap outside the pipe. Keep
                     // the stage shape intact if it is attached to the stage.
                     let mut right = right.as_ref().clone();
-                    right.kind = ExprKind::Unwrap(Box::new(self.call_parts(inner, &mut steps)));
+                    right.kind =
+                        ExprKind::Unwrap(Box::new(self.call_parts(inner, Some(&left), &mut steps)));
                     right
                 } else {
                     let plan = self.lower(right);
@@ -340,9 +380,7 @@ fn contains_control_flow(expr: &TypedExpr, predicate: fn(&TypedExpr) -> bool) ->
         let (Arg::Positional(value) | Arg::Named { value, .. }) = arg;
         contains(value)
     };
-    let part_contains = |part: &crate::parser::ast::TypedTemplatePart| {
-        matches!(part, TemplatePart::Expr(value) if contains(value))
-    };
+    let part_contains = |part: &crate::parser::ast::TypedTemplatePart| matches!(part, TemplatePart::Expr(value) if contains(value));
     match &expr.kind {
         ExprKind::Block(items) => items.iter().any(|item| match &item.kind {
             ItemKind::Const(decl) => contains(&decl.value),
@@ -353,7 +391,9 @@ fn contains_control_flow(expr: &TypedExpr, predicate: fn(&TypedExpr) -> bool) ->
             contains(left) || contains(right)
         }
         ExprKind::Unary { operand, .. } => contains(operand),
-        ExprKind::Unwrap(inner) | ExprKind::Value(inner) | ExprKind::Grouped(inner)
+        ExprKind::Unwrap(inner)
+        | ExprKind::Value(inner)
+        | ExprKind::Grouped(inner)
         | ExprKind::Spread(inner) => contains(inner),
         ExprKind::Call { callee, args, .. } => contains(callee) || args.iter().any(arg_contains),
         ExprKind::Construct { spread, args, .. } => {
@@ -361,14 +401,20 @@ fn contains_control_flow(expr: &TypedExpr, predicate: fn(&TypedExpr) -> bool) ->
         }
         ExprKind::Member { object, .. } => contains(object),
         ExprKind::Index { object, index } => contains(object) || contains(index),
-        ExprKind::If { branches, otherwise } => {
-            branches.iter().any(|branch| contains(&branch.condition) || contains(&branch.body))
+        ExprKind::If {
+            branches,
+            otherwise,
+        } => {
+            branches
+                .iter()
+                .any(|branch| contains(&branch.condition) || contains(&branch.body))
                 || contains(otherwise)
         }
         ExprKind::Match { subject, arms } => {
-            contains(subject) || arms.iter().any(|arm| {
-                arm.guard.as_ref().is_some_and(contains) || contains(&arm.body)
-            })
+            contains(subject)
+                || arms
+                    .iter()
+                    .any(|arm| arm.guard.as_ref().is_some_and(contains) || contains(&arm.body))
         }
         ExprKind::Parse { value, .. } => contains(value),
         ExprKind::Mock { overrides, .. } => overrides.iter().any(arg_contains),
@@ -384,7 +430,9 @@ fn contains_control_flow(expr: &TypedExpr, predicate: fn(&TypedExpr) -> bool) ->
 fn jsx_contains_control_flow(element: &TypedJsxElement, predicate: fn(&TypedExpr) -> bool) -> bool {
     let contains = |value: &TypedExpr| contains_control_flow(value, predicate);
     let children = match &element.kind {
-        JsxElementKind::Element { props, children, .. } => {
+        JsxElementKind::Element {
+            props, children, ..
+        } => {
             if props.iter().any(|prop| match prop {
                 JsxProp::Named { value, .. } => value.as_ref().is_some_and(contains),
                 JsxProp::Spread { expr, .. } => contains(expr),

@@ -72,7 +72,13 @@ Washington unknown
 
 A missing key returns `None`. An empty label stays empty. The compiler can use `??` for the literal fallback in `label`. A fallback function call still runs eagerly; use `Option.unwrapOrElse` if it should run only on a miss.
 
-Use a TypeScript adapter for `ReadonlyMap`, objects with similar methods, or maps where `null` and `undefined` are distinct keys. `Record.get` indexes a plain object, not a `Map`.
+Use a TypeScript adapter for `ReadonlyMap`, objects with similar methods, or maps where `null` and `undefined` are distinct keys. `Record.get` and `Record.has` inspect only own keys of a plain object. An inherited `toString` is missing, while a key explicitly set to zero is present.
+
+## Omit an argument or send null
+
+For a TypeScript parameter `discount?: number | null`, use `Settable<number>` when the distinction matters. `Unchanged` omits a trailing argument, `Clear` sends `null`, and `Value(0)` sends zero. To keep later arguments in position, Floe sends `undefined` for a skipped middle argument. Plain values and existing `Option` arguments still work at the call site. Update explicit function types that describe the old two-state parameter.
+
+A required nullable parameter still takes an `Option`. Converting a required nullable field or nested object reads each getter once.
 
 ## Ship a relative CommonJS loader
 

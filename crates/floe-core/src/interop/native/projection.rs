@@ -118,12 +118,83 @@ impl<'a> ForeignType<'a> {
         Ok(projected)
     }
 
+    fn project_callback_union(
+        &self,
+        expr: &crate::parser::ast::Expr,
+        optional: &mut bool,
+    ) -> Result<Option<TsType>, String> {
+        let mut callable = None;
+        for member in self.members()? {
+            let signatures = self.snapshot.query(
+                "getSignaturesOfType",
+                json!({"type":member.id,"kind":0}),
+            )?;
+            if signatures.as_array().is_some_and(|signatures| !signatures.is_empty()) {
+                if callable.is_some() {
+                    return Ok(None);
+                }
+                callable = Some(member);
+            }
+        }
+        callable.map(|callable| {
+            *optional = false;
+            callable.project_literal(expr, optional)
+        }).transpose()
+    }
+
+    fn project_callback(&self, arity: usize) -> Result<TsType, String> {
+        let signatures = self
+            .snapshot
+            .query("getSignaturesOfType", json!({"type":self.id,"kind":0}))?;
+        let Some([signature]) = signatures.as_array().map(Vec::as_slice) else {
+            return self.project();
+        };
+        let symbols = self.snapshot.query(
+            "getParametersOfSignature",
+            json!({"objectId":signature["id"]}),
+        )?;
+        let declared = symbols.as_array().ok_or("TSRS: missing callback parameters")?;
+        if arity > declared.len() {
+            return self.project();
+        }
+        let mut inputs = Vec::with_capacity(arity);
+        for symbol in declared.iter().take(arity) {
+            // Truncation must not turn optional/rest formals into required inputs.
+            if self.snapshot.parameter_modifiers(symbol)? != Some((false, false)) {
+                return self.project();
+            }
+            inputs.push(FunctionParam {
+                ty: self.snapshot.symbol_type(&symbol["reference"])?.project()?,
+                optional: false,
+            });
+        }
+        let returned = self.snapshot.query(
+            "getReturnTypeOfSignature",
+            json!({"objectId":signature["id"]}),
+        )?;
+        Ok(TsType::Function {
+            params: inputs,
+            return_type: Box::new(self.snapshot.foreign(&returned)?.project()?),
+        })
+    }
+
     fn project_literal(
         &self,
         expr: &crate::parser::ast::Expr,
         optional: &mut bool,
     ) -> Result<TsType, String> {
         use crate::parser::ast::ExprKind;
+        if let ExprKind::Grouped(inner) = &expr.kind {
+            return self.project_literal(inner, optional);
+        }
+        // A supplied arrow selects the callable arm of an optional callback
+        // or a callback/sentinel union. Project that arm using the declared
+        // inputs below, rather than expanding unused library context inputs.
+        if matches!(expr.kind, ExprKind::Arrow { .. }) && self.flags == 134_217_728
+            && let Some(projected) = self.project_callback_union(expr, optional)?
+        {
+            return Ok(projected);
+        }
         // TS checks literal arguments against the selected declaration. Floe
         // assigns the expression itself a widened string type, unlike results.
         if self.flags == 1024 && matches!(expr.kind, ExprKind::String(_)) {
@@ -154,41 +225,7 @@ impl<'a> ForeignType<'a> {
         if let ExprKind::Arrow { params, .. } = &expr.kind
             && self.can_select_fields()
         {
-            let signatures = self
-                .snapshot
-                .query("getSignaturesOfType", json!({"type":self.id,"kind":0}))?;
-            if let Some([signature]) = signatures.as_array().map(Vec::as_slice) {
-                let symbols = self.snapshot.query(
-                    "getParametersOfSignature",
-                    json!({"objectId":signature["id"]}),
-                )?;
-                let declared = symbols
-                    .as_array()
-                    .ok_or("TSRS: missing callback parameters")?;
-                if params.len() > declared.len() {
-                    return self.project();
-                }
-                let mut inputs = Vec::with_capacity(params.len());
-                for symbol in declared.iter().take(params.len()) {
-                    // Optional/rest formals need the full existing projection:
-                    // truncation must not turn them into required plain inputs.
-                    if self.snapshot.parameter_modifiers(symbol)? != Some((false, false)) {
-                        return self.project();
-                    }
-                    inputs.push(FunctionParam {
-                        ty: self.snapshot.symbol_type(&symbol["reference"])?.project()?,
-                        optional: false,
-                    });
-                }
-                let returned = self.snapshot.query(
-                    "getReturnTypeOfSignature",
-                    json!({"objectId":signature["id"]}),
-                )?;
-                return Ok(TsType::Function {
-                    params: inputs,
-                    return_type: Box::new(self.snapshot.foreign(&returned)?.project()?),
-                });
-            }
+            return self.project_callback(params.len());
         }
         if let ExprKind::Object(fields) = &expr.kind
             && self.can_select_fields()

@@ -25,6 +25,28 @@ From 0.16 the Linux gate uses `taskset` on the first two permitted CPUs (one if 
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+## 0.30 qualification
+
+Compared published `0.29.0-privfloe.1` with `0.30.0-privfloe.1` from `4b4ec476f4df` on Linux x64 (Bun 1.4.5, Node 26.15.1). Candidate executable SHA-256: `0d280177f02f57a43ee086d428fe9f75d6c81660d351bccad0fca1fbb625320d`.
+
+All nine budgets passed at six and 36 alternating pairs on CPUs 0 and 1. Across 36 pairs, cold build median was 17.200 → 16.985 ms, 25-file check 17.758 → 17.499 ms, emitted runtime 0.675 → 0.667 ms, local edit 0.120 → 0.124 ms, TypeScript-backed edit 0.370 → 0.362 ms and hover 0.036 → 0.037 ms. Server peak RSS was 49,072 → 49,180 KiB. The 50-test run took 159.946 → 158.299 ms and used 30,454 → 30,404 KiB.
+
+The scale probes below report medians (ranges). Shared edits and warm checks improved. Repeat builds and dependency churn memory regressed; none of the six stretch targets was met.
+
+| Workload | 0.29 | 0.30 |
+|---|---:|---:|
+| First 1,000-file build, ms | 268.39 (260.48–282.32) | 264.60 (258.03–282.82) |
+| Repeat build, ms | 22.92 (21.35–25.53) | 24.51 (22.08–26.41) |
+| Shared dependency watch edit, ms | 121.61 (111.66–126.37) | 113.13 (109.38–123.59) |
+| Warm 50-file check, ms | 4.39 (3.92–5.36) | 4.21 (4.09–4.86) |
+| Warm service, disk cache cleared, ms | 6.57 (6.25–10.54) | 7.07 (6.15–13.83) |
+| 80-edit peak RSS, MiB | 60.40 (56.42–78.16) | 58.08 (43.65–64.46) |
+| 1,920-edit dependency churn peak RSS, MiB | 104.63 (100.93–158.12) | 111.60 (102.23–156.70) |
+
+Scale builds used ten rounds. The 50-file check combines two ten-round runs in opposite orders, excluding each first check. Editor measurements used ten fresh sessions per compiler per workload, alternating order. Churn used ambient types, dependency changes and 120 trials per session.
+
+The first candidate passed the paired budgets but slowed the generated collection workload from 0.63 to 1.90 ms per 8,192 calls. Direct primitive equality removed the structural helper from the hot loop. The first optimized run still measured 0.66 → 1.02 ms. Across eight runs alternating compiler order, the median of run medians was 0.65 (0.64–0.67) → 0.48 (0.44–1.02) ms. The tree-shaken workload bundle fell from 868 to 569 bytes. The separate inline filter-map benchmark over 1,048,576 values took 2.68 → 2.28 ms in groups of eight and 1.29 → 1.03 ms in groups of 1,024; its bundle fell from 549 to 250 bytes.
+
 ## 0.29 qualification
 
 Compared published `0.28.0-privfloe.1` with `0.29.0-privfloe.1` from `6dc0d928193d` on Linux x64 (Bun 1.4.5, Node 26.15.1). Candidate executable SHA-256: `4c86f07820cc63d21f83632638abda8630473b9c423ad654a8b26d7c7daf4469`.

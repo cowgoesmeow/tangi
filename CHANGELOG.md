@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.30.0-privfloe.1`
+
+- Compare map values, set membership and array lengths. Array searches now agree on structural equality, record lookups ignore inherited properties, and `Result.collect` skips sparse holes.
+- Check missing array lengths, constrained elements and misspelled or duplicate variant fields in matches.
+- Use `Settable` for optional nullable TypeScript arguments. Required nullable and nested properties no longer invoke getters repeatedly.
+- Infer generic SDK callback types when a callback returns a parenthesized object literal.
+- Keep public fields intact when renaming bindings. Match snippets follow the subject type, and closing an unsaved dependency refreshes importer requests.
+- Reduce repeated work in watch builds, cached checks, error recovery and pipe completions. Try collection searches in the playground and coupon lookup in the mixed checkout example.
+
 ### Private fork release `0.29.0-privfloe.1`
 
 - Install the Neovim 0.11+ plugin and matching parser offline with `floe install-neovim`. Check, build, format, run the nearest test and navigate between Floe and TypeScript without replacing your key bindings.

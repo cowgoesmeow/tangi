@@ -52,6 +52,35 @@ impl ModuleInterface {
     }
 }
 
+// Check receipts consume dependency pairs once. Building a hash table only to
+// iterate it immediately adds allocation and hashing to every warm module.
+struct FreshDependencies(bool);
+
+impl<'de> Deserialize<'de> for FreshDependencies {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = FreshDependencies;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("dependency fingerprints")
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+                let mut fresh = true;
+                while let Some((path, expected)) = map.next_entry::<&'de str, u64>()? {
+                    if fresh {
+                        fresh = std::fs::read(Path::new(path))
+                            .is_ok_and(|bytes| ModuleInterface::fingerprint(&bytes) == expected);
+                    }
+                }
+                Ok(FreshDependencies(fresh))
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
+}
+
 /// Read / write cache files rooted at `cache_dir`. One instance per
 /// build (`PackageCompiler` holds one) so the directory is created
 /// lazily and paths share a stable prefix.
@@ -267,22 +296,28 @@ impl CacheStore {
         };
         // Bincode encodes structs in field order. Keep this prefix in sync
         // with ModuleInterface; the full-interface round-trip test covers it.
-        // Paths borrow the validated payload; a cache hit never needs to
-        // allocate owned dependency path strings or export trees.
-        let Ok(((source_hash, dependencies, had_errors), _)) =
-            bincode::serde::borrow_decode_from_slice::<(u64, HashMap<&str, u64>, bool), _>(
+        // Stream borrowed dependency pairs instead of allocating and hashing a
+        // temporary map. Every byte remains covered by the payload checksum.
+        let Ok((source_hash, consumed)) =
+            bincode::serde::decode_from_slice::<u64, _>(
                 &bytes[16..],
                 bincode::config::standard(),
             )
         else {
             return false;
         };
-        !had_errors
-            && source_hash == ModuleInterface::fingerprint(source.as_bytes())
-            && dependencies.iter().all(|(path, expected)| {
-                std::fs::read(Path::new(path))
-                    .is_ok_and(|bytes| ModuleInterface::fingerprint(&bytes) == *expected)
-            })
+        if source_hash != ModuleInterface::fingerprint(source.as_bytes()) {
+            return false;
+        }
+        let Ok(((dependencies, had_errors), _)) =
+            bincode::serde::borrow_decode_from_slice::<(FreshDependencies, bool), _>(
+                &bytes[16 + consumed..],
+                bincode::config::standard(),
+            )
+        else {
+            return false;
+        };
+        !had_errors && dependencies.0
     }
 
     /// Write an interface, creating parent directories as needed.
@@ -715,3 +750,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "cache_check_tests.rs"]
+mod check_tests;

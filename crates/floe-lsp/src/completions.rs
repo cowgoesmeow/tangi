@@ -3,8 +3,9 @@ use super::completion::workspace;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::{
     CompletionItem, CompletionItemKind, CompletionParams, CompletionResponse, InsertTextFormat,
-    SymbolKind,
 };
+
+use tower_lsp::lsp_types::SymbolKind;
 
 use floe_core::stdlib::StdlibRegistry;
 
@@ -180,7 +181,9 @@ impl FloeLsp {
         }
 
         // ── Match arm variant completions (#143) ─────────────────
-        if let Some(variants) = detect_match_context(&doc.content, offset, &doc.index) {
+        if let Some(variants) = match_context(&doc.content, offset, |start, end| {
+            subject_variants(doc, start, end)
+        }) {
             let items: Vec<CompletionItem> = variants
                 .into_iter()
                 .filter(|(name, _)| prefix.is_empty() || name.starts_with(&prefix))
@@ -341,10 +344,19 @@ fn add_modules(
 /// Detect if cursor is inside a `match expr { ... }` block. Returns each
 /// variant name alongside its shape hint — callers use the hint to build
 /// the correct insert-snippet (`Variant`, `Variant(..)`, `Variant { .. }`).
+#[cfg(test)]
 pub(super) fn detect_match_context(
     source: &str,
     offset: usize,
     index: &SymbolIndex,
+) -> Option<Vec<(String, Option<VariantShapeHint>)>> {
+    match_context(source, offset, |start, end| find_variants_for_expr(&source[start..end], index))
+}
+
+fn match_context(
+    source: &str,
+    offset: usize,
+    mut variants_for_subject: impl FnMut(usize, usize) -> Vec<(String, Option<VariantShapeHint>)>,
 ) -> Option<Vec<(String, Option<VariantShapeHint>)>> {
     let before = &source[..offset];
 
@@ -364,9 +376,9 @@ pub(super) fn detect_match_context(
                     let before_brace = before[..search_pos].trim_end();
                     // Extract the expression between `match` and `{`
                     if let Some(match_pos) = before_brace.rfind("match ") {
-                        let expr_text = before_brace[match_pos + 6..].trim();
-                        // Look up the expression in the symbol index to find its type
-                        let variants = find_variants_for_expr(expr_text, index);
+                        let raw = &before_brace[match_pos + 6..];
+                        let start = match_pos + 6 + raw.len() - raw.trim_start().len();
+                        let variants = variants_for_subject(start, before_brace.len());
                         if !variants.is_empty() {
                             return Some(variants);
                         }
@@ -435,21 +447,100 @@ fn find_variants_for_expr(
         }
     }
 
-    // Strategy 2: the expr might be a variable — look for all ENUM_MEMBER symbols
-    // This is a best-effort fallback
-    let all_variants: Vec<_> = index
-        .symbols
-        .iter()
-        .filter(|s| s.kind == SymbolKind::ENUM_MEMBER)
-        .map(|s| (s.name.clone(), s.variant_shape.clone()))
-        .collect();
-
-    // Only return if there are some variants to suggest
-    if !all_variants.is_empty() {
-        return all_variants;
-    }
-
     Vec::new()
+}
+
+fn subject_variants(
+    doc: &super::Document,
+    start: usize,
+    end: usize,
+) -> Vec<(String, Option<VariantShapeHint>)> {
+    use floe_core::{checker::Type, parser::ast::TypedExpr};
+    let mut subject_type = None;
+    if let Some(program) = &doc.typed_program {
+        floe_core::walk::walk_program(program, &mut |expr: &TypedExpr| {
+            if expr.span.start == start && expr.span.end == end {
+                subject_type = Some(expr.ty.clone());
+            }
+        });
+    }
+    let fallback;
+    let ty = if let Some(ty) = &subject_type {
+        ty.as_ref()
+    } else if let Some(name) = doc.type_map.get(&doc.content[start..end]) {
+        // The checker may recover the binding while dropping an unfinished match.
+        fallback = match name.split('<').next().unwrap_or(name) {
+            "Option" => Type::option_of(Type::Unknown),
+            "Result" => Type::result_of(Type::Unknown, Type::Unknown),
+            name => Type::Named(name.to_owned()),
+        };
+        &fallback
+    } else {
+        return Vec::new();
+    };
+    let (Type::Named(owner) | Type::Applied { name: owner, .. } | Type::Union { name: owner, .. }) = ty else {
+        return Vec::new();
+    };
+    if let Some(variants) = declared_variant_shapes(doc, owner) {
+        return variants;
+    }
+    let Type::Union { variants, .. } = ty else {
+        return Vec::new();
+    };
+    variants.iter().map(|(variant, fields)| {
+        let shape = if fields.is_empty() { VariantShapeHint::Unit }
+            else { VariantShapeHint::Positional(fields.len()) };
+        (variant.clone(), Some(shape))
+    }).collect()
+}
+
+fn declared_variant_shapes(
+    doc: &super::Document,
+    owner: &str,
+) -> Option<Vec<(String, Option<VariantShapeHint>)>> {
+    use floe_core::parser::ast::{ItemKind, TypeDef};
+    fn shapes<T>(def: &TypeDef<T>) -> std::result::Result<Vec<(String, Option<VariantShapeHint>)>, String> {
+        match def {
+            TypeDef::Union(variants) => Ok(variants.iter().map(|variant| {
+                let shape = if variant.fields.is_empty() {
+                    VariantShapeHint::Unit
+                } else if let Some(names) = variant.fields.iter()
+                    .map(|field| field.name.clone()).collect::<Option<Vec<_>>>()
+                {
+                    VariantShapeHint::Named(names)
+                } else {
+                    VariantShapeHint::Positional(variant.fields.len())
+                };
+                (variant.name.clone(), Some(shape))
+            }).collect()),
+            TypeDef::Alias(alias) => match &alias.kind {
+                floe_core::parser::ast::TypeExprKind::Named { name, .. } => Err(name.clone()),
+                _ => Ok(Vec::new()),
+            },
+            _ => Ok(Vec::new()),
+        }
+    }
+    let mut name = owner.to_owned();
+    let mut seen = std::collections::HashSet::new();
+    while seen.insert(name.clone()) {
+        let indexed = find_variants_for_expr(&name, &doc.index);
+        if !indexed.is_empty() {
+            return Some(indexed);
+        }
+        let local = doc.typed_program.as_ref().and_then(|program| {
+            program.items.iter().find_map(|item| match &item.kind {
+                ItemKind::TypeDecl(decl) if decl.name == name => Some(shapes(&decl.def)),
+                _ => None,
+            })
+        });
+        let result = local.or_else(|| doc.imported_match_decls.get(&name)
+            .map(|decl| shapes(&decl.def)))?;
+        match result {
+            Ok(variants) => return Some(variants),
+            Err(alias) => name = alias,
+        }
+    }
+    None
 }
 
 /// Detect if cursor is inside a JSX opening tag (e.g., `<button on|`).
@@ -725,4 +816,45 @@ pub(super) fn lambda_event_completions(
     }
 
     if items.is_empty() { None } else { Some(items) }
+}
+
+#[cfg(test)]
+mod match_subject_tests {
+
+    #[test]
+    fn unopened_import_retains_named_variant_shapes_through_alias() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("quote.fl"), concat!(
+            "export type Quote<T> = | Empty | Packed { bags: T }\n",
+            "export typealias Shipment = Quote<number>\n",
+        )).unwrap();
+        let uri = tower_lsp::lsp_types::Url::from_file_path(dir.path().join("main.fl")).unwrap();
+        let source: std::sync::Arc<str> = concat!(
+            "import { Shipment, Empty } from \"./quote\"\n",
+            "const value: Shipment = Empty\n",
+            "const result = match value {\n    ",
+        ).into();
+        let (doc, _) = FloeLsp::analyse_document(
+            &mut None, &Default::default(), &uri, &source, 1, || false,
+        ).unwrap();
+        let start = source.rfind("value").unwrap();
+        let variants = subject_variants(&doc, start, start + "value".len());
+        assert_eq!(variants.into_iter().map(|(name, shape)| {
+            match_arm_snippet(&name, shape.as_ref())
+        }).collect::<Vec<_>>(), [
+            "Empty -> $0,", "Packed { bags: $1 } -> $0,",
+        ]);
+    }
+    use super::*;
+
+    #[test]
+    fn unknown_subject_never_suggests_unrelated_variants() {
+        let source = "type Color = | Red | Blue";
+        let program = floe_core::parser::Parser::new(source).parse_program().unwrap();
+        let analysed = floe_core::analyse::analyse_parsed(
+            program, floe_core::analyse::ModuleInputs::default(),
+        );
+        let index = SymbolIndex::build(&analysed.program, &analysed.name_types, &analysed.name_type_map);
+        assert!(detect_match_context("match missing { ", 16, &index).is_none());
+    }
 }

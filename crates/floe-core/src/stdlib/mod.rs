@@ -491,13 +491,6 @@ mod tests {
     }
 
     #[test]
-    fn lookup_record_get() {
-        let reg = StdlibRegistry::new();
-        let f = reg.lookup("Record", "get").unwrap();
-        assert_eq!(f.codegen, "$0[$1]");
-    }
-
-    #[test]
     fn lookup_record_keys() {
         let reg = StdlibRegistry::new();
         let f = reg.lookup("Record", "keys").unwrap();

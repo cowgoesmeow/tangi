@@ -102,6 +102,7 @@ impl Lowerer<'_> {
             items,
             span,
             resolution: Default::default(),
+            recovery: Vec::new(),
         }
     }
 

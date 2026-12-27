@@ -8,12 +8,21 @@ pub(super) fn parameter_ty(t: &TsType, floe: bool) -> String {
     render_type(t, floe, !floe)
 }
 
+fn union_member_type(t: &TsType, floe: bool, exact_optional: bool) -> String {
+    let rendered = render_type(t, floe, exact_optional);
+    if matches!(t, TsType::Function { .. }) {
+        format!("({rendered})")
+    } else {
+        rendered
+    }
+}
+
 fn render_type(t: &TsType, floe: bool, exact_optional: bool) -> String {
     match t {
         TsType::Union(parts) => {
             let mut types: Vec<_> = parts
                 .iter()
-                .map(|t| render_type(t, floe, exact_optional))
+                .map(|t| union_member_type(t, floe, exact_optional))
                 .collect();
             if floe && t.is_nullable() {
                 if !parts.contains(&TsType::Null) {
@@ -57,7 +66,7 @@ fn render_type(t: &TsType, floe: bool, exact_optional: bool) -> String {
                                 let types = parts
                                     .iter()
                                     .filter(|part| !matches!(part, TsType::Undefined))
-                                    .map(|part| render_type(part, false, exact_optional))
+                                    .map(|part| union_member_type(part, false, exact_optional))
                                     .collect::<Vec<_>>();
                                 if types.is_empty() {
                                     "never".into()
@@ -137,13 +146,13 @@ fn convert_payload(parts: &[TsType], value: &str, outbound: bool) -> String {
 pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
     match t {
         TsType::Union(parts) if t.is_nullable() => {
-            let inner = convert_payload(parts, value, outbound);
+            let inner = convert_payload(parts, "$nullable", outbound);
             let absent = if outbound && !parts.iter().any(|t| matches!(t, TsType::Undefined)) {
                 "null"
             } else {
                 "undefined"
             };
-            format!("({value} == null ? {absent} : {inner})")
+            format!("(($nullable: {}) => $nullable == null ? {absent} : {inner})({value})", ty(t, outbound))
         }
         TsType::Array(inner) | TsType::Rest(inner) => {
             let converted = convert(inner, "$item", outbound);
@@ -185,12 +194,13 @@ pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
                 return value.into();
             }
             format!(
-                "({{ {} }})",
+                "(($object: {}) => ({{ {} }}))({value})",
+                ty(t, outbound),
                 fields
                     .iter()
                     .map(|f| {
                         let key = serde_json::Value::from(f.name.as_str());
-                        let field = format!("{value}[{key}]");
+                        let field = format!("$object[{key}]");
                         if !f.optional {
                             return format!("[{key}]: {}", convert(&f.ty, &field, outbound));
                         }
@@ -222,6 +232,10 @@ pub(super) fn convert(t: &TsType, value: &str, outbound: bool) -> String {
 #[cfg(all(test, feature = "native"))]
 #[path = "abi_tuple_tests.rs"]
 mod tuple_tests;
+
+#[cfg(all(test, feature = "native"))]
+#[path = "abi_required_tests.rs"]
+mod required_tests;
 
 #[cfg(all(test, feature = "native"))]
 mod tests {

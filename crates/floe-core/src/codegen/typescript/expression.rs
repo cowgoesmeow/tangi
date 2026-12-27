@@ -25,6 +25,21 @@ impl<'a> TypeScriptGenerator<'a> {
     ) -> Document {
         match op {
             BinOp::Eq | BinOp::NotEq => {
+                use crate::checker::Type;
+                let primitive = match (left.ty.as_ref(), right.ty.as_ref()) {
+                    (Type::Number, Type::Number) => Some("number"),
+                    (Type::String, Type::String) => Some("string"),
+                    (Type::Bool, Type::Bool) => Some("boolean"),
+                    _ => None,
+                };
+                if let Some(ty) = primitive {
+                    // Widen one operand so strict TS accepts disjoint literals.
+                    return pretty::concat([
+                        pretty::str("((("), a,
+                        pretty::str(format!(") as {ty}) {} (", binop_str(op))),
+                        b, pretty::str("))"),
+                    ]);
+                }
                 let ty = if right.ty.is_option() {
                     &right.ty
                 } else {

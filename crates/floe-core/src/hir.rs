@@ -92,7 +92,6 @@ pub struct Resolution {
     pub(crate) validators: HashMap<ExprId, Type>,
     pub foreign_types: HashMap<ExprId, crate::interop::TsType>,
     pub(crate) foreign_imports: HashMap<Span, crate::interop::TsType>,
-    pub(crate) recovery: Vec<(ExprId, Span)>,
     declarations: Vec<Arc<Declaration>>,
     symbols: HashMap<Arc<Declaration>, SymbolId>,
     bindings: HashMap<Span, HashMap<String, SymbolId>>,
@@ -379,7 +378,7 @@ export const x = choose(c: "last", a: 2)
             Default::default(),
         );
         assert_eq!(module.name_types["n"], "number");
-        assert!(!module.program.resolution.recovery.is_empty());
+        assert!(!module.program.recovery.is_empty());
         let output = Codegen::new().preview_lowering(&module.program);
         assert!(output.code.is_empty());
         assert!(
