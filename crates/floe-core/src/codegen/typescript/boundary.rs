@@ -62,7 +62,9 @@ impl TypeScriptGenerator<'_> {
         // Do not materialize trailing, unsupplied formals. Their types may
         // include names private to the dependency, and omission needs no work.
         let params = &params[..arity.unwrap_or(params.len()).min(params.len())];
-        let changed = params.iter().any(|p| p.optional || needs_conversion(&p.ty))
+        let changed = params
+            .iter()
+            .any(|p| (p.optional && !matches!(p.ty, TsType::Rest(_))) || needs_conversion(&p.ty))
             || needs_conversion(return_type)
             || matches!(return_type.as_ref(), TsType::Generic { name, args } if name == "Promise" && args.first().is_some_and(needs_conversion));
         if !changed {

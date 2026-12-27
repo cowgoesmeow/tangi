@@ -28,6 +28,48 @@ fn check(root: &std::path::Path, source: &str) -> floe_core::analyse::AnalysedMo
 }
 
 #[test]
+fn rest_overloads_preserve_literal_dispatch_in_strict_typescript() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("sdk.ts"),
+        r#"export function pick(tag: "a", ...xs: number[]): number;
+export function pick(tag: "b", ...xs: number[]): string;
+export function pick(tag: "a" | "b", ...xs: number[]): number | string {
+    return tag === "a" ? xs.length : String(xs.length);
+}"#,
+    )
+    .unwrap();
+    let source = r#"import trusted { pick } from "./sdk"
+export fn count(): number { pick("a", 1, 2) }
+export fn text(): string { pick("b", 1, 2) }
+export fn emptyCount(): number { pick("a") }
+export fn emptyText(): string { pick("b") }
+"#;
+    let path = dir.path().join("forward.fl");
+    fs::write(&path, source).unwrap();
+    let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+        .in_revision()
+        .compile_file(&path, source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(dir.path().join("forward.ts"), compiled.code).unwrap();
+    fs::write(
+        dir.path().join("consumer.ts"),
+        r#"import { count, text, emptyCount, emptyText } from "./forward";
+const n: number = count();
+const s: string = text();
+const emptyN: number = emptyCount();
+const emptyS: string = emptyText();
+// @ts-expect-error overload result must remain numeric
+const wrongNumber: string = count();
+// @ts-expect-error overload result must remain textual
+const wrongString: number = text();
+void [n, s, emptyN, emptyS, wrongNumber, wrongString];"#,
+    )
+    .unwrap();
+    check_strict_result_consumer(dir.path());
+}
+
+#[test]
 fn rest_calls_use_their_own_signature_in_both_orders() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
