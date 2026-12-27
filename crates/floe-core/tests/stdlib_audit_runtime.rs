@@ -1345,6 +1345,25 @@ assert(absent(holes) === 1);
 }
 
 #[test]
+fn collect_visits_only_present_results() {
+    strict_run(
+        r#"
+export fn gatherPrices(xs: Array<Result<number, string>>): Result<Array<number>, Array<string>> { Result.collect(xs) }
+"#,
+        r#"
+type Price = { ok: true; value: number } | { ok: false; error: string };
+const prices = new Array<Price>(6);
+equal(gatherPrices(prices), {ok: true, value: []});
+prices[3] = {ok: true, value: 0};
+equal(gatherPrices(prices), {ok: true, value: [0]});
+prices[1] = {ok: false, error: 'invalid'};
+prices[5] = {ok: false, error: ''};
+equal(gatherPrices(prices), {ok: false, error: ['invalid', '']});
+"#,
+    );
+}
+
+#[test]
 fn fallible_collection_ergonomics_partial_and_sparse_traversal() {
     strict_run(
         r#"
