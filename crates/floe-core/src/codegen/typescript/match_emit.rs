@@ -200,7 +200,7 @@ impl<'a> TypeScriptGenerator<'a> {
         let arm = &arms[index];
         let is_last = index == arms.len() - 1;
         let (condition, bindings) = self.emit_pattern(subject, &arm.pattern);
-        let body = self.emit_match_body(subject, bindings, &arm.body);
+        let body = self.emit_match_body(subject, &bindings, &arm.body);
 
         if is_last
             && arm.guard.is_none()
@@ -384,7 +384,7 @@ impl<'a> TypeScriptGenerator<'a> {
     fn emit_match_body(
         &mut self,
         subject: &TypedExpr,
-        bindings: Vec<(String, String)>,
+        bindings: &[(String, String)],
         body: &TypedExpr,
     ) -> Document {
         let needs_iife = !bindings.is_empty() || matches!(body.kind, ExprKind::Block(_));
@@ -396,7 +396,7 @@ impl<'a> TypeScriptGenerator<'a> {
             } else {
                 s.push_str("(() => { ");
             }
-            for (name, access) in &bindings {
+            for (name, access) in bindings {
                 s.push_str(&format!("const {name} = {access}; "));
             }
             self.append_match_body(body, &mut s);
@@ -514,7 +514,6 @@ fn append_string_pattern_regex_body(s: &mut String, segments: &[StringPatternSeg
 /// `subject_ty` is the type the checker resolved for it. The type picks the
 /// runtime layout, so a user union with a variant named `Ok`, `Err`, `Some`
 /// or `None` reads its own fields instead of the builtin ones.
-
 fn collect_bindings_inner(
     subject_str: &str,
     subject_ty: &Type,
