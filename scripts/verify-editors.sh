@@ -35,3 +35,5 @@ report=$("$FLOE_EDITOR_BINARY" doctor --editors)
 [[ "$report" != *'Loaded parser: stale'* ]]
 [[ "$report" != *'user configuration loaded'* ]]
 echo 'clean doctor probe: OK'
+nvim --headless -u NONE -i NONE -l scripts/verify-editor-commands.lua
+FLOE_BIN="$FLOE_EDITOR_BINARY" bash scripts/verify-installed-neovim.sh

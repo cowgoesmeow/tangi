@@ -59,10 +59,10 @@ end
 local function run(buf, command, extra)
   -- CLI tasks operate on disk; never silently discard or ignore modified inputs.
   local config = require('floe').config
-  local root = require('floe.lsp').root(buf, config)
+  local root = require('floe.lsp').project_root(buf)
   for _, candidate in ipairs(api.nvim_list_bufs()) do
     local path = api.nvim_buf_get_name(candidate)
-    if vim.bo[candidate].modified and (path == root or vim.startswith(path, root .. '/')) then
+    if vim.bo[candidate].modified and require('floe.lsp').contains(path, root) then
       warn('save modified project buffers before running ' .. command); return
     end
   end
@@ -77,6 +77,40 @@ local function run(buf, command, extra)
       result.code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR)
   end))
 end
+-- Floe strings use scalar Unicode escapes (including \u{...}), not JSON
+-- surrogate pairs. Preserve unknown escapes exactly as the lexer does.
+local function test_name(literal)
+  if not literal or literal:sub(1, 1) ~= '"' or literal:sub(-1) ~= '"' then return end
+  local pieces, index, last = {}, 2, #literal - 1
+  local escapes = { n = '\n', t = '\t', r = '\r', ['\\'] = '\\', ['"'] = '"', ['0'] = '\0' }
+  while index <= last do
+    local char = literal:sub(index, index)
+    if char ~= '\\' then
+      pieces[#pieces + 1] = char
+      index = index + 1
+    else
+      local escaped = literal:sub(index + 1, index + 1)
+      if escaped == 'u' then
+        local hex, finish
+        if literal:sub(index + 2, index + 2) == '{' then
+          finish = literal:find('}', index + 3, true)
+          hex = finish and literal:sub(index + 3, finish - 1)
+        else
+          hex, finish = literal:sub(index + 2, index + 5), index + 5
+          if #hex ~= 4 then return end
+        end
+        local code = hex and hex:match('^%x+$') and tonumber(hex, 16)
+        if not code or code > 0x10ffff or (code >= 0xd800 and code <= 0xdfff) then return end
+        pieces[#pieces + 1] = vim.fn.nr2char(code)
+        index = finish + 1
+      else
+        pieces[#pieces + 1] = escapes[escaped] or ('\\' .. escaped)
+        index = index + 2
+      end
+    end
+  end
+  return table.concat(pieces)
+end
 local function nearest(buf)
   local ok, node = pcall(vim.treesitter.get_node, { bufnr = buf })
   if not ok then warn('nearest test requires the matching Floe parser'); return end
@@ -84,9 +118,9 @@ local function nearest(buf)
   if not node then warn('cursor is not inside a test block'); return end
   local name = node:field('name')[1]
   local literal = name and vim.treesitter.get_node_text(name, buf)
-  local decoded, value = pcall(vim.json.decode, literal or '')
-  if not decoded or type(value) ~= 'string' then warn('cannot decode test name'); return end
-  run(buf, 'test', { api.nvim_buf_get_name(buf), '--filter', value })
+  local value = test_name(literal)
+  if not value or value:find('\0', 1, true) then warn('cannot pass test name to the CLI'); return end
+  run(buf, 'test', { api.nvim_buf_get_name(buf), '--filter', value, '--exact' })
 end
 local function functions(buf)
   local client = client_for(buf)
@@ -117,7 +151,7 @@ end
 local function restart(buf)
   local client = client_for(buf)
   if not client then require('floe.lsp').attach(buf, require('floe').config); return end
-  local config, buffers = vim.deepcopy(client.config), vim.lsp.get_buffers_by_client_id(client.id)
+  local config, buffers = vim.deepcopy(client.config), vim.tbl_keys(client.attached_buffers)
   client:stop(true)
   local function start()
     if not client:is_stopped() then vim.defer_fn(start, 50); return end
@@ -142,11 +176,20 @@ function M.setup()
     end,
     Restart = restart,
   }
-  for name, callback in pairs(commands) do
-    api.nvim_create_user_command('Floe' .. name, function()
-      local buf = current()
-      if buf then callback(buf) end
-    end, { desc = 'Floe ' .. name, force = true })
+  local function attach(buf)
+    for name, callback in pairs(commands) do
+      api.nvim_buf_create_user_command(buf, 'Floe' .. name, function()
+        local current_buf = current()
+        if current_buf then callback(current_buf) end
+      end, { desc = 'Floe ' .. name, force = true })
+    end
+  end
+  vim.api.nvim_create_autocmd('FileType', {
+    group = api.nvim_create_augroup('FloeCommands', { clear = true }),
+    pattern = 'floe', callback = function(event) attach(event.buf) end,
+  })
+  for _, buf in ipairs(api.nvim_list_bufs()) do
+    if api.nvim_buf_is_loaded(buf) and vim.bo[buf].filetype == 'floe' then attach(buf) end
   end
 end
 return M

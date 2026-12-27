@@ -17,8 +17,22 @@ local function verify()
   assert(#vim.lsp.get_clients() == 0, 'opt-out launched a client')
   for _, name in ipairs({ 'Format', 'Import', 'Annotate', 'Functions', 'Check', 'Build', 'Test', 'TestNearest', 'Info', 'Restart' }) do
     assert(vim.fn.exists(':Floe' .. name) == 2, name)
+    assert(api.nvim_get_commands({})['Floe' .. name] == nil, 'command leaked globally: ' .. name)
   end
   assert(require('floe').config.cmd[1] == '/custom/floe')
+  local lsp = require('floe.lsp')
+  assert(lsp.contains('C:\\PROJECT\\src\\main.fl', 'c:/project', true), 'Windows path containment')
+  assert(not lsp.contains('C:\\PROJECT-other\\main.fl', 'c:/project', true), 'Windows sibling containment')
+  vim.fn.mkdir(root .. '/nested/src', 'p')
+  vim.fn.writefile({ '{}' }, root .. '/nested/tsconfig.json')
+  vim.fn.writefile({ '{}' }, root .. '/nested/src/bun.lock')
+  local nested = api.nvim_create_buf(true, false)
+  api.nvim_buf_set_name(nested, root .. '/nested/src/child.fl')
+  assert(lsp.project_root(nested) == root, 'nested lockfile/tsconfig split package task root')
+  vim.fn.delete(root .. '/package.json')
+  assert(lsp.project_root(nested) == root .. '/nested', 'tsconfig fallback root')
+  vim.fn.writefile({ '{}' }, root .. '/package.json')
+  api.nvim_buf_delete(nested, { force = true })
   local original_start, original_clients = vim.lsp.start, vim.lsp.get_clients
   local starts = 0
   vim.lsp.start = function() starts = starts + 1 end

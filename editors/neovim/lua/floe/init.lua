@@ -11,6 +11,7 @@ local defaults = {
 M.config = vim.deepcopy(defaults)
 
 function M.setup(opts)
+  if vim.fn.has("nvim-0.11") == 0 then error("Floe requires Neovim 0.11 or newer") end
   defaults.cmd = { vim.g.floe_executable or "floe", "lsp" }
   M.config = vim.tbl_deep_extend("force", vim.deepcopy(defaults), opts or {})
   M.configured = true

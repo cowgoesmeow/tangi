@@ -13,6 +13,26 @@ function M.root(buf, config)
   return marker and vim.fs.dirname(marker) or (path ~= "" and vim.fs.dirname(path) or vim.fn.getcwd())
 end
 
+-- Match the CLI's implicit project selection: package.json takes precedence
+-- over every tsconfig ancestor, and lockfiles never create package boundaries.
+function M.project_root(buf)
+  local directory = vim.fs.dirname(vim.api.nvim_buf_get_name(buf))
+  local marker = vim.fs.find("package.json", { upward = true, path = directory })[1]
+    or vim.fs.find("tsconfig.json", { upward = true, path = directory })[1]
+  return marker and vim.fs.dirname(marker) or directory
+end
+
+function M.contains(path, root, windows)
+  if path == "" then return false end
+  local function normalize(value)
+    value = vim.fs.normalize((value:gsub("\\", "/"))):gsub("/+$", "")
+    if windows or vim.fn.has("win32") == 1 then value = value:lower() end
+    return value
+  end
+  path, root = normalize(path), normalize(root)
+  return path == root or vim.startswith(path, root .. "/")
+end
+
 function M.attach(buf, config)
   if vim.g.floe_lsp == false then return end
   for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf })) do
