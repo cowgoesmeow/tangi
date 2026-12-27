@@ -8,6 +8,39 @@ use std::process::Command;
 #[test]
 fn conditionals_evaluate_once_and_only_selected_branches_in_both_modes() {
     let source = r#"
+type TraceRecord = { x: number, y: number }
+typealias TraceCall = (number, number) -> number
+export fn orderedCall(get: () -> TraceCall, tick: (number) -> number) {
+    get()(tick(1), tick(2))
+}
+export fn orderedPipe(get: () -> TraceCall, tick: (number) -> number) {
+    tick(1) |> get()(tick(2), _)
+}
+export fn orderedUpdate(base: () -> TraceRecord, tick: (number) -> number) {
+    TraceRecord { x: tick(1), y: tick(2), ..base() }
+}
+export fn orderedSubject(subject: () -> TraceRecord, guard: (number) -> boolean) {
+    match subject() {
+        { x: n } when guard(n) -> n,
+        { y: n } -> n,
+    }
+}
+export fn orderedLogic(test: (number) -> boolean) {
+    (test(1) && test(2)) || test(3)
+}
+export fn orderedReturn(tick: (number) -> number): number {
+    if tick(1) == 1 { tick(2) } else { tick(3) }
+}
+export fn orderedPropagation(tick: (number) -> Option<number>): Option<number> {
+    const first = tick(1)?
+    Some(first + tick(2)?)
+}
+export fn orderedArgumentReturn(call: TraceCall, tick: (number) -> Option<number>): Option<number> {
+    Some(call(tick(1)?, tick(2)?))
+}
+export fn orderedPipeReturn(call: TraceCall, tick: (number) -> Option<number>): Option<number> {
+    Some(tick(1)? |> call(tick(2)?, _))
+}
 fn twice(n: number): number { n * 2 }
 export fn dispatch(debug: boolean): number {
     const increment = (n: number) => n + 1
@@ -98,6 +131,72 @@ export fn nestedGuardedUnit(flag: boolean, guard: (number) -> boolean, effect: (
     let emitted = Codegen::new().preview_lowering(&typed);
     assert!(emitted.diagnostics.is_empty(), "{:?}", emitted.diagnostics);
     let driver = r#"
+const same = (actual, expected) => {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw Error(`evaluation order: ${JSON.stringify(actual)} != ${JSON.stringify(expected)}`);
+  }
+};
+for (const [run, expectedValue, expectedTrace] of [
+  [(trace, tick) => orderedCall(() => { trace.push("callee"); return (a, b) => { trace.push("call"); return a * 10 + b; }; }, tick), 12, ["callee", 1, 2, "call"]],
+  [(trace, tick) => orderedPipe(() => { trace.push("callee"); return (a, b) => { trace.push("call"); return a * 10 + b; }; }, tick), 21, [1, "callee", 2, "call"]],
+  [(trace, tick) => orderedUpdate(() => { trace.push("base"); return { get x() { trace.push("get:x"); return 8; }, get y() { trace.push("get:y"); return 9; } }; }, tick), {x: 1, y: 2}, ["base", "get:x", "get:y", 1, 2]],
+  [(trace, tick) => orderedReturn(tick), 2, [1, 2]],
+  [(trace) => orderedLogic(n => { trace.push(n); return n !== 1; }), true, [1, 3]],
+  [(trace) => orderedLogic(n => { trace.push(n); return true; }), true, [1, 2]],
+  [(trace) => orderedLogic(n => { trace.push(n); return n === 1; }), false, [1, 2, 3]],
+  [(trace) => orderedPropagation(n => { trace.push(n); return undefined; }), undefined, [1]],
+  [(trace) => orderedPropagation(n => { trace.push(n); return n; }), 3, [1, 2]],
+  [(trace) => orderedPropagation(n => { trace.push(n); return n === 2 ? undefined : n; }), undefined, [1, 2]],
+]) {
+  const trace = [];
+  same(run(trace, n => { trace.push(n); return n; }), expectedValue);
+  same(trace, expectedTrace);
+}
+for (const invoke of [orderedArgumentReturn, orderedPipeReturn]) {
+  for (const absent of [0, 1, 2]) {
+    const trace = [];
+    const value = invoke((a, b) => { trace.push("call"); return a * 10 + b; },
+      n => { trace.push(n); return n === absent ? undefined : n; });
+    same(value, absent ? undefined : invoke === orderedArgumentReturn ? 12 : 21);
+    same(trace, absent === 1 ? [1] : absent === 2 ? [1, 2] : [1, 2, "call"]);
+  }
+}
+for (const passes of [true, false]) {
+  const trace = [];
+  const value = orderedSubject(() => {
+    trace.push("subject");
+    return {get x() { trace.push("x"); return 1; }, get y() { trace.push("y"); return 2; }};
+  }, n => { trace.push(`guard:${n}`); return passes; });
+  same(value, passes ? 1 : 2);
+  same(trace, passes ? ["subject", "x", "guard:1"] : ["subject", "x", "guard:1", "y"]);
+}
+for (const [run, full] of [
+  [(effect) => orderedCall(() => { effect("callee"); return (a, b) => { effect("call"); return a + b; }; }, effect), ["callee", 1, 2, "call"]],
+  [(effect) => orderedPipe(() => { effect("callee"); return (a, b) => { effect("call"); return a + b; }; }, effect), [1, "callee", 2, "call"]],
+  [(effect) => orderedUpdate(() => {
+    effect("base");
+    return {get x() { effect("get:x"); return 8; }, get y() { effect("get:y"); return 9; }};
+  }, effect), ["base", "get:x", "get:y", 1, 2]],
+  [(effect) => orderedSubject(() => {
+    effect("subject");
+    return {get x() { effect("x"); return 1; }, get y() { effect("y"); return 2; }};
+  }, n => { effect("guard"); return false; }), ["subject", "x", "guard", "y"]],
+  [(effect) => orderedLogic(n => { effect(n); return n === 1; }), [1, 2, 3]],
+  [(effect) => orderedPropagation(effect), [1, 2]],
+]) {
+  for (const failAt of full) {
+    const trace = [];
+    const error = Error("stop");
+    const effect = label => { trace.push(label); if (label === failAt) throw error; return label; };
+    try {
+      run(effect);
+      throw Error("missing throw");
+    } catch (caught) {
+      if (caught !== error) throw caught;
+    }
+    same(trace, full.slice(0, full.indexOf(failAt) + 1));
+  }
+}
 if (dispatch(false) !== 40 || dispatch(true) !== 21) throw Error("captured handler");
 if (update(41) !== 42 || update(undefined) != null) throw Error("assignment propagation");
 const gathered = gather({ok: true, value: 3}, {ok: true, value: 4});
