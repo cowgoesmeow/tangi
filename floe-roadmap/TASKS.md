@@ -21,6 +21,6 @@
 - [x] 226. Exercise a realistic mixed TypeScript and Floe application in the playground, including both directions of consumption.
 - [x] 227. Document an incremental TypeScript migration with runnable parallel examples and rollback.
 - [x] 228. Simplify fallible collection pipelines with Result.collect and Array.partitionMap, including inference, runtime behavior and editor support.
-- [ ] 229. Qualify the combined candidate against 0.28, verify editor archives, review task commits and the integrated tree independently.
+- [x] 229. Qualify the combined candidate against 0.28, verify editor archives, review task commits and the integrated tree independently.
 
 One isolated workspace and one draft PR. Keep a separate commit per task. Publication requires explicit approval. Native distribution (#439) and production rollback (#440) remain separate stable gates.
