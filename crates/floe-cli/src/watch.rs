@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use notify::{RecursiveMode, Watcher};
@@ -278,7 +278,10 @@ impl Inputs {
             &project.root,
             pending,
             project.emit,
-            crate::emit::OutputLayout { prefix: &project.prefix, directory: &project.output },
+            crate::emit::OutputLayout {
+                prefix: &project.prefix,
+                directory: &project.output,
+            },
             Some(&mut self.revision.emission),
             &dirty,
         )?;
@@ -396,19 +399,8 @@ fn watch_source(settings: &Project, mode: &Mode) -> Result<PathBuf> {
             .with_context(|| settings.source.display().to_string())
     }
 }
-pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
-    let source = watch_source(settings, mode)?;
-    let project = if settings.implicit {
-        settings.root.clone()
-    } else if source.starts_with(&settings.root) {
-        find_project_dir(&settings.root)
-    } else {
-        find_project_dir(source.parent().unwrap_or(&source))
-    };
-    let build = match mode {
-        Mode::Check | Mode::Test { .. } => None,
-        Mode::Build => Some(source_relative_to_cwd(&source, &settings.root)?),
-    };
+
+fn subscribe(project: PathBuf) -> Result<(Inputs, mpsc::Receiver<notify::Result<notify::Event>>)> {
     let (tx, rx) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         if !matches!(&event, Ok(event) if event.kind.is_access()) {
@@ -424,6 +416,23 @@ pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
         revision: Revision::default(),
     };
     inputs.observe(&floe_core::resolve::project_inputs(&inputs.project))?;
+    Ok((inputs, rx))
+}
+
+pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
+    let source = watch_source(settings, mode)?;
+    let project = if settings.implicit {
+        settings.root.clone()
+    } else if source.starts_with(&settings.root) {
+        find_project_dir(&settings.root)
+    } else {
+        find_project_dir(source.parent().unwrap_or(&source))
+    };
+    let build = match mode {
+        Mode::Check | Mode::Test { .. } => None,
+        Mode::Build => Some(source_relative_to_cwd(&source, &settings.root)?),
+    };
+    let (mut inputs, rx) = subscribe(project)?;
     let mut generated = BTreeSet::new();
     if build.is_some() {
         generated.extend(publish::generated_paths(&settings.output)?);
@@ -437,9 +446,11 @@ pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
         let mut rescan = false;
         // Coalesce a save's truncate/write/rename events, including both
         // sides of an atomic replacement. Never walk node_modules on a save.
-        for event in std::iter::once(first).chain(std::iter::from_fn(|| {
-            rx.recv_timeout(Duration::from_millis(25)).ok()
-        })) {
+        // Start the bound only after a meaningful event. Unrelated activity
+        // must neither consume a save's quiet window nor defer it forever.
+        let mut deadline = None;
+        let mut event = first;
+        loop {
             match event {
                 Ok(event) => {
                     dirty |= event.need_rescan();
@@ -459,6 +470,9 @@ pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
                             continue;
                         }
                         if relevant(&path) || path == source {
+                            if generated.contains(&path) && path.exists() {
+                                continue;
+                            }
                             paths.insert(path);
                         } else if matches!(
                             event.kind,
@@ -477,21 +491,31 @@ pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
                     rescan = true;
                 }
             }
+            if !dirty && paths.is_empty() {
+                break;
+            }
+            let now = Instant::now();
+            let end = deadline.get_or_insert_with(|| now + Duration::from_millis(100));
+            let Some(remaining) = end.checked_duration_since(now) else {
+                break;
+            };
+            let Ok(next) = rx.recv_timeout(remaining.min(Duration::from_millis(25))) else {
+                break;
+            };
+            event = next;
         }
         // Never deduplicate against a disk fingerprint taken after compilation:
         // queued edits may restore earlier bytes after analysis saw an interim
         // revision. Every source event invalidates its saved dependency users.
         paths.retain(|path| {
-            if generated.contains(path) {
-                // Ignore our own replacements, but restore missing owned files.
-                dirty |= !path.exists();
-                false
-            } else {
-                true
+            if !generated.contains(path) {
+                return true;
             }
+            // Restore an owned file only if still missing after debounce.
+            dirty |= !path.exists();
+            false
         });
-        dirty |= !paths.is_empty();
-        if dirty {
+        if dirty || !paths.is_empty() {
             if rescan || !paths.is_empty() {
                 if matches!(mode, Mode::Test { .. }) {
                     inputs.revision.invalidate(&paths, rescan);
@@ -754,7 +778,11 @@ mod tests {
             let middle = root.join("middle.fl");
             let consumer = root.join("consumer.fl");
             std::fs::write(&leaf, "export fn value(): number { 1 }\n").unwrap();
-            std::fs::write(&middle, "import { value } from \"./leaf\"\nexport fn forwarded(): number { value() }\n").unwrap();
+            std::fs::write(
+                &middle,
+                "import { value } from \"./leaf\"\nexport fn forwarded(): number { value() }\n",
+            )
+            .unwrap();
             std::fs::write(
                 &consumer,
                 "import { forwarded } from \"./middle\"\nexport const result: number = forwarded()\n",
@@ -1098,11 +1126,7 @@ mod tests {
         assert!(revision.fresh(&left).is_some());
         // Atomic replacement, with no sleep or timestamp assumptions.
         let replacement = dir.path().join("save.tmp");
-        std::fs::write(
-            &replacement,
-            "export fn value(): string { \"changed\" }\n",
-        )
-        .unwrap();
+        std::fs::write(&replacement, "export fn value(): string { \"changed\" }\n").unwrap();
         std::fs::rename(replacement, &leaf).unwrap();
         revision.invalidate(&BTreeSet::from([leaf.clone()]), false);
         for file in [&leaf, &middle, &left, &right] {
