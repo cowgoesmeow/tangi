@@ -1,6 +1,10 @@
 //! Boundary type wrapping: converts TypeScript types to Floe types at the import boundary.
 use std::sync::Arc;
 
+#[cfg(test)]
+#[path = "optional_parameter_tests.rs"]
+mod optional_parameter_tests;
+
 use super::{TsType, Type};
 use crate::type_layout;
 
@@ -77,7 +81,11 @@ pub fn wrap_boundary_type(ts_type: &TsType) -> Type {
                 .iter()
                 .map(|p| {
                     let ty = wrap_boundary_type(&p.ty);
-                    if p.optional && !p.ty.is_nullable() && !matches!(p.ty, TsType::Rest(_)) {
+                    if p.optional
+                        && matches!(&p.ty, TsType::Union(parts) if parts.contains(&TsType::Null))
+                    {
+                        Type::Settable(Arc::new(wrap_non_null_inner(&p.ty)))
+                    } else if p.optional && !p.ty.is_nullable() && !matches!(p.ty, TsType::Rest(_)) {
                         Type::option_of(ty)
                     } else {
                         ty

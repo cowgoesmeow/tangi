@@ -1,0 +1,61 @@
+use std::{fs, path::Path, process::Command};
+
+fn checked(command: &mut Command) {
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{command:?}\n{output:?}");
+}
+
+#[test]
+fn optional_nullable_parameters_preserve_three_states_and_legacy_options() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fs::write(root.join("package.json"), "{\"type\":\"commonjs\"}").unwrap();
+    fs::write(root.join("wire.ts"), r#"
+export function inspect(flag?: boolean | null, count?: number | null): string {
+  return `${arguments.length}:${String(flag)}:${String(count)}`;
+}
+export function overloaded(flag?: boolean | null): string;
+export function overloaded(flag?: boolean | null, count?: number | null): string;
+export function overloaded(flag?: boolean | null, count?: number | null): string {
+  return `${arguments.length}:${String(flag)}:${String(count)}`;
+}
+export function property(value: { flag?: boolean | null }): string {
+  return Object.hasOwn(value, 'flag') ? String(value.flag) : 'absent';
+}
+"#).unwrap();
+    fs::write(root.join("main.fl"), r#"
+import trusted { inspect, overloaded, property } from "./wire"
+export fn states(flag: Settable<boolean>, count: Settable<number>): string { inspect(flag, count) }
+export fn legacy(flag: Option<boolean>, count: Option<number>): string { inspect(flag, count) }
+export fn overload(flag: Settable<boolean>): string { overloaded(flag) }
+export fn omitted(): string { inspect() }
+export fn literals(): string { inspect(false, 0) }
+export fn prop(flag: Settable<boolean>): string { property({ flag: flag }) }
+"#).unwrap();
+    fs::write(root.join("driver.ts"), r#"
+import { states, legacy, overload, omitted, literals, prop } from './main';
+const checks: [string, string][] = [
+  [states(undefined, undefined), '0:undefined:undefined'],
+  [states(null, undefined), '1:null:undefined'],
+  [states(undefined, null), '2:undefined:null'],
+  [states(false, 0), '2:false:0'],
+  [states(null, 0), '2:null:0'],
+  [legacy(undefined, 0), '2:undefined:0'],
+  [legacy(false, undefined), '1:false:undefined'],
+  [overload(null), '1:null:undefined'],
+  [omitted(), '0:undefined:undefined'],
+  [literals(), '2:false:0'],
+  [prop(undefined), 'absent'], [prop(null), 'null'], [prop(false), 'false'],
+];
+for (const [actual, expected] of checks) if (actual !== expected) throw Error(`${actual} != ${expected}`);
+"#).unwrap();
+    let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules");
+    let path = std::env::var_os("PATH").unwrap();
+    let paths = std::iter::once(modules.join(".bin")).chain(std::env::split_paths(&path));
+    checked(Command::new(env!("CARGO_BIN_EXE_floe")).current_dir(root)
+        .env("PATH", std::env::join_paths(paths).unwrap())
+        .args(["build", "main.fl", "--out-dir", "."]));
+    checked(Command::new("node").current_dir(root).arg(modules.join("typescript/bin/tsc"))
+        .args(["--strict", "--exactOptionalPropertyTypes", "--noEmitOnError", "--target", "es2022", "--module", "node16", "--outDir", "dist", "driver.ts"]));
+    checked(Command::new("node").current_dir(root).arg("dist/driver.js"));
+}

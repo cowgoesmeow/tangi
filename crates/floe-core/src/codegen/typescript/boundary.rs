@@ -120,10 +120,16 @@ impl TypeScriptGenerator<'_> {
                 }
                 let value = format!("args[{i}]");
                 if p.optional {
-                    format!(
-                        "({value} == null ? undefined : {})",
-                        convert(&p.ty, &value, true)
-                    )
+                    let nullable = matches!(&p.ty, TsType::Union(parts) if parts.contains(&TsType::Null))
+                        || matches!(p.ty, TsType::Null);
+                    let absent = if nullable { "=== undefined" } else { "== null" };
+                    let converted = convert(&p.ty, &value, true);
+                    let present = if nullable {
+                        format!("({value} === null ? null : {converted})")
+                    } else {
+                        converted
+                    };
+                    format!("({value} {absent} ? undefined : {present})")
                 } else {
                     convert(&p.ty, &value, true)
                 }
