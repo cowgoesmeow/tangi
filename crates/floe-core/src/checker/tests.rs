@@ -3,6 +3,16 @@ use crate::diagnostic::Severity;
 use crate::parser::Parser;
 
 #[test]
+fn collect_pins_inferred_errors_before_comparing_later_errors() {
+    let diagnostics = check(
+        "fn gather(a: Result<number, string>, b: Result<number, number>) {
+            collect { const first = Ok(1)? const second = a? b? }
+        }",
+    );
+    assert!(has_error_containing(&diagnostics, "collect has incompatible error types"), "{diagnostics:?}");
+}
+
+#[test]
 fn tuple_patterns_reject_concrete_non_tuples_recursively() {
     for (parameter, pattern) in [
         ("number", "(a, b)"),

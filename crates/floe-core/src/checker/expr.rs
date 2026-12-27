@@ -727,13 +727,20 @@ impl Checker {
             let err = ty.result_err().cloned().unwrap_or(Type::Unknown);
             if self.ctx.inside_collect {
                 if let Some(previous) = self.ctx.collect_err_type.clone() {
-                    if !self.types_compatible(&previous, &err) {
+                    let unified = super::unify::unify(&previous, &err);
+                    let previous = previous.deep_resolved();
+                    let err = err.deep_resolved();
+                    if matches!(unified, Err(super::unify::UnifyError::InfiniteType))
+                        || !self.types_unifiable(&previous, &err)
+                    {
                         self.emit_error(
                             format!("collect has incompatible error types: `{previous}` and `{err}`"),
                             span,
                             ErrorCode::TypeMismatch,
                             format!("expected error type `{previous}`"),
                         );
+                    } else {
+                        self.ctx.collect_err_type = Some(Self::merge_types(&previous, &err));
                     }
                 } else {
                     self.ctx.collect_err_type = Some(err);
