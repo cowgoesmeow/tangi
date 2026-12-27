@@ -96,12 +96,14 @@
         },
         "floe.compiler.version": {
           "type": "string",
+          "scope": "resource",
           "default": "bundled",
           "pattern": "^(bundled|[0-9]+\\.[0-9]+\\.[0-9]+-privfloe\\.[1-9][0-9]*)$",
           "description": "Use the extension-matched release (bundled) or require an exact fork version, e.g. 0.32.0-privfloe.1. Only releases with embedded checksums can be downloaded."
         },
         "floe.compiler.useMise": {
           "type": "boolean",
+          "scope": "resource",
           "default": true,
           "description": "Look for a trusted project's mise pin before searching PATH."
         },
