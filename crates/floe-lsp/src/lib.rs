@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use tokio::sync::{Mutex, RwLock};
+use tower::ServiceExt;
 use tower_lsp::lsp_types::{
     CompletionItem, CompletionItemKind, Diagnostic, DiagnosticSeverity, InsertTextFormat, Location,
     MessageType, NumberOrString, Position, Range, SymbolKind, TextEdit, Url,
@@ -1708,5 +1709,18 @@ pub async fn run_lsp() {
     let stdout = tokio::io::stdout();
 
     let (service, socket) = LspService::new(FloeLsp::new);
-    Server::new(stdin, stdout, socket).serve(service).await;
+    // tower-lsp stops accepting requests on exit, but its transport still
+    // waits for stdin EOF. Neovim keeps that pipe open until we exit.
+    let exit = Arc::new(tokio::sync::Notify::new());
+    let signal = Arc::clone(&exit);
+    let service = service.map_request(move |request: tower_lsp::jsonrpc::Request| {
+        if request.method() == "exit" && request.id().is_none() {
+            signal.notify_one();
+        }
+        request
+    });
+    tokio::select! {
+        () = Server::new(stdin, stdout, socket).serve(service) => {}
+        () = exit.notified() => {}
+    }
 }
