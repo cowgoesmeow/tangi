@@ -1334,6 +1334,75 @@ export fn run(): boolean {
 }
 
 #[test]
+fn exact_optional_literal_none_uses_key_omission() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"types":[]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("sdk.d.ts"),
+        r#"export function inspect(value: { label?: string }): boolean;
+export function mixed(value: { label?: string; required: string | undefined }): boolean;
+export function nullable(value: { label?: string; required: string | null }): boolean;
+export function nested(value: { inner: { label?: string } }): boolean;
+export function array(value: { label?: string }[]): boolean;
+export function strict(value: { label: string }): boolean;
+export function optionalOverload(value: { label?: string }): boolean;
+export function optionalOverload(value: { label?: number }): boolean;
+export function requiredOverload(value: { label: string }): boolean;
+export function requiredOverload(value: { label: number }): boolean;
+export function pick(value: { label?: string }): number;
+export function pick(value: { label: string | undefined }): boolean;"#,
+    )
+    .unwrap();
+    for (name, value, result) in [
+        ("inspect", "{ label: None }", "boolean"),
+        ("mixed", "{ label: None, required: None }", "boolean"),
+        ("nullable", "{ label: None, required: None }", "boolean"),
+        ("nested", "{ inner: { label: None } }", "boolean"),
+        ("array", "[{ label: None }, { label: None }]", "boolean"),
+        ("pick", "{ label: None }", "boolean"),
+        ("optionalOverload", "{ label: None }", "boolean"),
+    ] {
+        let source = format!(
+            r#"import trusted {{ {name} }} from "./sdk"
+export fn run(): {result} {{ {name}({value}) }}"#
+        );
+        let analysed = check(dir.path(), &source);
+        assert!(
+            analysed.diagnostics.is_empty(),
+            "{name}: {:?}",
+            analysed.diagnostics
+        );
+        let path = dir.path().join("forward.fl");
+        let compiled = floe_core::build::PackageCompiler::new(dir.path().to_owned())
+            .in_revision()
+            .compile_file(&path, source);
+        assert!(!compiled.has_errors(), "{name}: {:?}", compiled.diagnostics);
+        fs::write(dir.path().join("forward.ts"), compiled.code).unwrap();
+        fs::write(
+            dir.path().join("consumer.ts"),
+            r#"import { run } from "./forward"; const result: boolean = run();"#,
+        )
+        .unwrap();
+        check_strict_result_consumer(dir.path());
+    }
+    for name in ["strict", "requiredOverload"] {
+        let source = format!(
+            r#"import trusted {{ {name} }} from "./sdk"
+export fn run(): boolean {{ {name}({{ label: None }}) }}"#
+        );
+        let bad = check(dir.path(), &source);
+        assert!(
+            !bad.diagnostics.is_empty(),
+            "required string/number must reject None"
+        );
+    }
+}
+
+#[test]
 fn structural_none_arguments_keep_nullable_fields_and_elements() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
