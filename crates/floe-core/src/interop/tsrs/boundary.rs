@@ -44,6 +44,7 @@ struct Plan<'a> {
     calls: Vec<Call<'a>>,
     nested: HashMap<ExprId, usize>,
     bound_arguments: Vec<(usize, usize, usize)>,
+    none_arguments: Vec<(usize, usize)>,
     reads: FieldReads<'a>,
     caught_imports: HashSet<&'a str>,
     unit_variants: Vec<&'a str>,
@@ -310,8 +311,10 @@ impl<'a> Plan<'a> {
             // Deep mapped types erase private members and widen literals in schema factories.
             let mut needs_present = false;
             let mut opaque = false;
-            crate::walk::walk_expr(arg, &mut |e| match e.kind {
-                ExprKind::Identifier(_) => needs_present = true,
+            crate::walk::walk_expr(arg, &mut |e| match &e.kind {
+                ExprKind::Identifier(name) if name != crate::type_layout::VARIANT_NONE => {
+                    needs_present = true
+                }
                 ExprKind::Call { .. } | ExprKind::Arrow { .. } => opaque = true,
                 _ => {}
             });
@@ -325,6 +328,7 @@ impl<'a> Plan<'a> {
                     self.source.push_str("$out(");
                 }
             }
+            let region_start = self.regions.len();
             super::render::render_variants(
                 &mut self.source,
                 arg,
@@ -333,6 +337,21 @@ impl<'a> Plan<'a> {
                 &mut self.regions,
                 &self.unit_variants,
             )?;
+            crate::walk::walk_expr(arg, &mut |expr| {
+                if matches!(&expr.kind, ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE)
+                    && let Some((range, _)) =
+                        self.regions[region_start..].iter().find(|(range, span)| {
+                            *span == expr.span
+                                && self.source.get(range.clone()) == Some("undefined")
+                        })
+                {
+                    for (origin, span) in &self.regions[region_start..] {
+                        if *span == expr.span {
+                            self.none_arguments.push((origin.start, range.start));
+                        }
+                    }
+                }
+            });
             self.regions.push((offset..self.source.len(), arg.span));
             if adapt {
                 self.source.push(')');
@@ -461,11 +480,13 @@ impl<'a> Plan<'a> {
     fn attempt<T>(&mut self, render: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
         let start = self.source.len();
         let regions = self.regions.len();
+        let none_arguments = self.none_arguments.len();
         let bound = self.bound_arguments.len();
         let result = render(self);
         if result.is_none() {
             self.source.truncate(start);
             self.regions.truncate(regions);
+            self.none_arguments.truncate(none_arguments);
             self.bound_arguments.truncate(bound);
             self.nested.retain(|_, end| *end <= start);
         }
@@ -569,24 +590,22 @@ impl<'a> Plan<'a> {
         generic: bool,
         guarded: bool,
     ) -> Option<usize> {
-        // A guarded annotation describes the caught Result, but the query
+        // Every guarded binding describes the caught Result, while the query
         // must still return the raw call type. Propagation selects that raw type.
         if guarded
             && let Some(NamedBinding {
                 name,
-                annotation: Some(annotation),
+                annotation,
                 propagated: false,
             }) = binding
         {
             let end = self.render_call(expr, None, scope, generic)?;
             let start = self.source.len();
-            writeln!(
-                self.source,
-                "const {name}:{} = $caught($result{});",
-                type_expr_to_ts(annotation),
-                expr.id.0
-            )
-            .ok()?;
+            write!(self.source, "const {name}").ok()?;
+            if let Some(annotation) = annotation {
+                write!(self.source, ":{}", type_expr_to_ts(annotation)).ok()?;
+            }
+            writeln!(self.source, " = $caught($result{});", expr.id.0).ok()?;
             self.regions.push((start..self.source.len(), expr.span));
             return Some(end);
         }
@@ -785,19 +804,102 @@ impl<'a> Plan<'a> {
             .map(|(_, span)| *span)
     }
 
-    fn run(
+    fn rejected_none(&self, code: u32, start: usize) -> Option<usize> {
+        matches!(code, 2322 | 2345 | 2769)
+            .then(|| {
+                self.none_arguments
+                    .iter()
+                    .find(|(origin, _)| *origin == start)
+            })
+            .flatten()
+            .map(|(_, offset)| *offset)
+    }
+
+    fn optional_none_fields(
         &self,
-        root: &Path,
-        native: &mut Option<Project>,
-        dir: &Path,
-        result: &mut TsrsResult,
-    ) -> Result<(), (Span, String)> {
-        let fallback = self.calls[0].span;
-        let file = dir.join(".floe-foreign.ts");
-        let project = Project::acquire(native, root).map_err(|e| (fallback, e))?;
-        let snapshot = project
-            .snapshot_in_revision(&file, &self.source)
-            .map_err(|e| (fallback, e))?;
+        expr: &Expr,
+        ty: &TsType,
+        source: &str,
+        omissions: &mut Vec<Range<usize>>,
+    ) {
+        match (&expr.kind, ty) {
+            (_, TsType::Union(parts)) => {
+                for part in parts {
+                    self.optional_none_fields(expr, part, source, omissions);
+                }
+            }
+            (ExprKind::Object(values), TsType::Object(fields)) => {
+                for (key, value) in values {
+                    let Some(field) = fields.iter().find(|field| field.name == *key) else {
+                        continue;
+                    };
+                    if field.optional
+                        && matches!(&value.kind, ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE)
+                    {
+                        if let Some((range, _)) = self.regions.iter().find(|(range, span)| {
+                            *span == value.span && source.as_bytes().get(range.start) == Some(&b'"')
+                        }) {
+                            omissions.push(range.start..range.end + 1);
+                        }
+                    } else {
+                        self.optional_none_fields(value, &field.ty, source, omissions);
+                    }
+                }
+            }
+            (ExprKind::Array(values), TsType::Array(element)) => {
+                for value in values {
+                    self.optional_none_fields(value, element, source, omissions);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn optional_omissions(
+        &self,
+        snapshot: &crate::interop::native::Snapshot<'_>,
+        problems: &[crate::interop::native::Problem],
+        source: &str,
+    ) -> Vec<Range<usize>> {
+        let mut omissions = Vec::new();
+        if problems
+            .iter()
+            .any(|p| matches!(p.code, 2375 | 2379 | 2769))
+        {
+            for call in &self.calls {
+                if let Ok((params, _)) = snapshot.call_signature(call.end, call.args) {
+                    for (arg, param) in call.args.iter().zip(&params) {
+                        let Arg::Positional(arg) = arg else { continue };
+                        if self.regions.iter().any(|(range, span)| {
+                            *span == arg.span
+                                && problems.iter().any(|p| {
+                                    matches!(p.code, 2375 | 2379 | 2769) && range.contains(&p.start)
+                                })
+                        }) {
+                            self.optional_none_fields(arg, &param.ty, source, &mut omissions);
+                        }
+                    }
+                }
+            }
+        }
+        omissions
+    }
+
+    fn rejected_input(
+        &self,
+        code: u32,
+        start: usize,
+        source: &str,
+    ) -> Option<(Range<usize>, &'static str)> {
+        let offset = self.rejected_none(code, start)?;
+        let range = offset..offset + "undefined".len();
+        (source.get(range.clone()) == Some("undefined")).then_some((range, "null     "))
+    }
+
+    fn adapt_bound_arguments(
+        &self,
+        snapshot: &crate::interop::native::Snapshot<'_>,
+    ) -> Option<String> {
         // A structural consumer needs nullable adaptation even for a
         // recursive producer. Nominal parameters must retain the original
         // schema's private members and overloads. Keep source offsets stable.
@@ -817,14 +919,67 @@ impl<'a> Plan<'a> {
                 source.replace_range(offset..offset + "$out".len(), "$out");
             }
         }
+        adjusted
+    }
+
+    fn run(
+        &self,
+        root: &Path,
+        native: &mut Option<Project>,
+        dir: &Path,
+        result: &mut TsrsResult,
+    ) -> Result<(), (Span, String)> {
+        let fallback = self.calls[0].span;
+        let file = dir.join(".floe-foreign.ts");
+        let project = Project::acquire(native, root).map_err(|e| (fallback, e))?;
+        let snapshot = project
+            .snapshot_in_revision(&file, &self.source)
+            .map_err(|e| (fallback, e))?;
+        let mut adjusted = self.adapt_bound_arguments(&snapshot);
         let snapshot = if let Some(source) = &adjusted {
             project.snapshot_in_revision(&file, source)
         } else {
             Ok(snapshot)
         }
         .map_err(|e| (fallback, e))?;
+        // Prefer applicable raw overloads. Rejected None values may become null,
+        // while optional literal fields may be omitted. Each position can make
+        // at most those two transitions, preserving all source offsets.
+        let mut snapshot = snapshot;
+        let mut problems = snapshot.diagnostics().map_err(|e| (fallback, e))?;
+        for _ in 0..self.none_arguments.len() * 2 {
+            let source = adjusted.as_deref().unwrap_or(&self.source);
+            let omissions = self.optional_omissions(&snapshot, &problems, source);
+            let progress = !omissions.is_empty()
+                || problems.iter().any(|problem| {
+                    self.rejected_input(problem.code, problem.start, source)
+                        .is_some()
+                });
+            if !progress {
+                break;
+            }
+            for range in omissions {
+                adjusted
+                    .get_or_insert_with(|| self.source.clone())
+                    .replace_range(range.clone(), &" ".repeat(range.len()));
+            }
+            for problem in problems {
+                let source = adjusted.as_deref().unwrap_or(&self.source);
+                if let Some((range, replacement)) =
+                    self.rejected_input(problem.code, problem.start, source)
+                {
+                    adjusted
+                        .get_or_insert_with(|| self.source.clone())
+                        .replace_range(range, replacement);
+                }
+            }
+            snapshot = project
+                .snapshot_in_revision(&file, adjusted.as_deref().unwrap_or(&self.source))
+                .map_err(|e| (fallback, e))?;
+            problems = snapshot.diagnostics().map_err(|e| (fallback, e))?;
+        }
         result.queried = true;
-        for problem in snapshot.diagnostics().map_err(|e| (fallback, e))? {
+        for problem in problems {
             let span = self.origin(problem.start).unwrap_or(fallback);
             let message = if matches!(problem.code, 2580 | 2591) {
                 problem.message.replace("npm i --save-dev", "bun add --dev")

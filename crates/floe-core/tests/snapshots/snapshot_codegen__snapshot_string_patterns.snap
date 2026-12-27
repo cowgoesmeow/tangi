@@ -3,5 +3,5 @@ source: crates/floe-core/tests/snapshot_codegen.rs
 expression: output
 ---
 function route(url: string): string {
-  return url.match(/^\/users\/([^/]+)$/) ? (() => { const $captures = url.match(/^\/users\/([^/]+)$/); const id = $captures![1]; return id; })() : url.match(/^\/users\/([^/]+)\/posts\/([^/]+)$/) ? (() => { const $captures = url.match(/^\/users\/([^/]+)\/posts\/([^/]+)$/); const id = $captures![1]; const postId = $captures![2]; return id; })() : url === "/about" ? "about" : url === "" ? "home" : "not-found";
+  return (url.match(/^\/users\/([^/]+)$/) ? (() => { const $captures = url.match(/^\/users\/([^/]+)$/); const id = $captures![1]; return id; })() : (url.match(/^\/users\/([^/]+)\/posts\/([^/]+)$/) ? (() => { const $captures = url.match(/^\/users\/([^/]+)\/posts\/([^/]+)$/); const id = $captures![1]; const postId = $captures![2]; return id; })() : (url === "/about" ? "about" : (url === "" ? "home" : "not-found"))));
 }

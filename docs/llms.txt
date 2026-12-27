@@ -116,6 +116,10 @@ items |> map((x) => x + 1)
 users |> filter(.active)        // same as (u) => u.active
 users |> map(.name)             // same as (u) => u.name
 users |> filter(.id != id)      // same as (u) => u.id != id
+users |> filter(.active && enabled) // `enabled` is an outer boolean
+items |> map(.price * 2)        // arithmetic returns the computed value
+// For two fields, name the element: (u) => u.active && u.verified.
+// Propagate `?` in the enclosing function before entering shorthand.
 
 // No semicolons
 const x = 5
@@ -1478,8 +1482,9 @@ Mappings do not bypass runtime checks. Shared declarations must agree across tar
 3. **match is exhaustive** — all variants must be handled
 4. **`?` only works** inside functions returning `Result` or `Option`; **`|> await` requires** return type `Promise<T>` (or `async fn`)
 5. **`==` is structural equality** — only between same types. `null` and `undefined` both mean `None` for Option, not for Settable.
-6. **No bracket indexing** — use `Map.get(map, key)` for maps, `Record.get(obj, key)` for plain-object records, `Array.at(arr, i)` for arrays (all return `Option<T>`). `obj[key]` is not valid Floe syntax
+6. **Bracket indexing** — `xs[i]` on `Array<T>` returns `Option<T>` like `Array.at(xs, i)`. Use a record around optional elements to distinguish a missing index from a present `None`. Fixed tuples require an in-range integer literal and return the element itself. Use `Map.get(map, key)` or `Record.get(obj, key)` for dynamic keys.
 7. **npm imports are untrusted by default** — calls auto-wrap in `Result<T, Error>`. `import trusted` changes error handling, not type checking. Missing package: **E013**. Native direct calls require declarations (including `@types/node` for Node); overloads and generic results are resolved per call. Validate `any` or `unknown` in a typed wrapper (**E059**). Compatibility-only calls may still warn **W004**. A destructured `error` field is not necessarily an `Error`; validate unknown values with `parse<{ message: string }>` before reading `.message`.
+   For a TypeScript result like `[string, ...number[]]`, expose `{ name: string, values: number[] }` in an adapter. The rest can be empty, so never claim a second element is required.
 8. **`self` is explicit** in for blocks — no implicit `this`
 9. **No mutation** of function parameters
 10. **Unused variables/imports are compile errors** (prefix with `_` to suppress)

@@ -182,3 +182,15 @@ def test_module_name_and_side_effect_import(lsp, tmp_path):
     helper = next(item for item in result if item["label"] == "helper")
     assert helper["textEdit"]["newText"] == "./helper"
     assert "Array" in completion_labels(lsp.completion(uri, 1, len("const values = Arr")))
+
+
+def test_imported_member_prefix_keeps_unused_siblings(lsp, tmp_path):
+    (tmp_path / "foreign.ts").write_text(
+        "export declare const sdk: { foo: number; foobar: string; "
+        "rest: [string, ...number[]] };\n"
+    )
+    uri = (tmp_path / "main.fl").as_uri()
+    source = 'import trusted { sdk } from "./foreign"\nexport const value = sdk.foo\n'
+    assert not open_doc(lsp, uri, source).errors
+    labels = completion_labels(lsp.completion(uri, 1, len("export const value = sdk.fo")))
+    assert sorted(labels) == ["foo", "foobar"]

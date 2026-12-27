@@ -1,5 +1,5 @@
 //! Project only the virtual module's exports. No TSRS arena pointers survive the checker lease.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use tsrs_ast::{Symbol, SymbolFlags};
 use tsrs_checker::{Checker, LiteralValue, ObjectFlags, SignatureKind, Type, TypeFlags as F};
@@ -82,7 +82,9 @@ impl Snapshot<'_> {
     pub(crate) fn exports(
         &self,
         defaults: &mut HashMap<String, Vec<GenericParamInfo>>,
+        demanded_fields: &HashMap<String, HashSet<String>>,
         mut unresolved: impl FnMut(&str),
+        mut unsupported: impl FnMut(&str, &str),
     ) -> Result<Vec<DtsExport>, String> {
         let data = self
             .session
@@ -121,6 +123,8 @@ impl Snapshot<'_> {
                 checker: &mut checker,
                 locals: file.locals(),
                 remaining: 512,
+                unsupported: None,
+                demanded_fields: demanded_fields.get(export.name()),
             };
             if symbol
                 .flags()
@@ -133,9 +137,13 @@ impl Snapshot<'_> {
             } else {
                 view.checker.get_declared_type_of_symbol_exported(symbol)
             };
+            let ts_type = view.project(ty, 0);
+            if let Some(message) = view.unsupported {
+                unsupported(export.name(), &message);
+            }
             exports.push(DtsExport {
                 name: export.name().into(),
-                ts_type: view.project(ty, 0),
+                ts_type,
             });
         }
         Ok(exports)
@@ -146,6 +154,8 @@ pub(super) struct View<'a> {
     checker: &'a mut Checker,
     locals: Option<P<tsrs_ast::SymbolTable>>,
     remaining: usize,
+    unsupported: Option<String>,
+    demanded_fields: Option<&'a HashSet<String>>,
 }
 
 impl<'a> View<'a> {
@@ -154,6 +164,8 @@ impl<'a> View<'a> {
             checker,
             locals: None,
             remaining: 512,
+            unsupported: None,
+            demanded_fields: None,
         }
     }
 
@@ -270,6 +282,19 @@ impl<'a> View<'a> {
         if flags.intersects(F::Object) && t.object_flags().intersects(ObjectFlags::Reference) {
             let args = self.checker.get_type_arguments_exported(t);
             if t.is_tuple_type() {
+                let length = self
+                    .checker
+                    .get_properties_of_type_exported(t)
+                    .iter()
+                    .find(|s| s.name() == "length")
+                    .copied()
+                    .map(|symbol| self.checker.get_type_of_symbol_exported(symbol));
+                if let Err(message) = super::projection::require_fixed_tuple_length(
+                    length.is_some_and(|ty| ty.flags().intersects(F::NumberLiteral)),
+                ) {
+                    self.unsupported = Some(message);
+                    return TsType::Unknown;
+                }
                 return TsType::Tuple(self.list(args, depth));
             }
             if self.checker.is_array_type_exported(t)
@@ -362,22 +387,45 @@ impl<'a> View<'a> {
 
     fn object_fields(&mut self, t: P<Type>, name: Option<&str>, depth: usize) -> TsType {
         let properties = self.checker.get_properties_of_type_exported(t);
-        if properties.len() > self.remaining {
-            return name.map_or(TsType::Unknown, |n| TsType::Named(n.into()));
-        }
-        TsType::Object(
+        let demanded_fields = self.demanded_fields.filter(|_| depth == 0);
+        let selected_count = demanded_fields.map_or(properties.len(), |fields| {
             properties
                 .iter()
-                .map(|&s| {
-                    let ty = self.checker.get_type_of_symbol_exported(s);
-                    ObjectField {
-                        name: s.name().into(),
-                        optional: s.flags().intersects(SymbolFlags::Optional),
-                        ty: self.project(ty, depth + 1),
-                    }
-                })
-                .collect(),
-        )
+                .filter(|s| fields.contains(s.name()))
+                .count()
+        });
+        if selected_count > self.remaining {
+            return name.map_or(TsType::Unknown, |n| TsType::Named(n.into()));
+        }
+        // Project referenced members first: a large sibling must not consume
+        // their budget or contribute a diagnostic to an unrelated access.
+        let mut fields: Vec<_> = properties
+            .iter()
+            .filter(|s| demanded_fields.is_none_or(|names| names.contains(s.name())))
+            .map(|&s| self.object_field(s, depth))
+            .collect();
+        if let Some(names) = demanded_fields
+            && properties.len() - fields.len() <= self.remaining
+        {
+            let unsupported = self.unsupported.take();
+            fields.extend(
+                properties
+                    .iter()
+                    .filter(|s| !names.contains(s.name()))
+                    .map(|&s| self.object_field(s, depth)),
+            );
+            self.unsupported = unsupported;
+        }
+        TsType::Object(fields)
+    }
+
+    fn object_field(&mut self, symbol: P<Symbol>, depth: usize) -> ObjectField {
+        let ty = self.checker.get_type_of_symbol_exported(symbol);
+        ObjectField {
+            name: symbol.name().into(),
+            optional: symbol.flags().intersects(SymbolFlags::Optional),
+            ty: self.project(ty, depth + 1),
+        }
     }
 }
 
@@ -432,6 +480,50 @@ mod tests {
     use crate::interop::native::Project;
 
     #[test]
+    fn exports_reject_open_tuples_including_nested_map_arguments() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut project = Project::open(dir.path()).unwrap();
+        let file = dir.path().join("query.ts");
+        let exports = project
+            .snapshot(
+                &file,
+                "export declare const rest: [string, ...number[]];\n\
+                 export declare const optional: [string, number?];\n\
+                 export declare const fixed: readonly [string, number];\n\
+                 export declare const empty: [];\n\
+                 export declare const restMap: Map<string, [string, ...number[]]>;\n\
+                 export declare const optionalMap: Map<string, [string, number?]>;\n\
+                 export declare const fixedMap: Map<string, readonly [string, number]>;",
+            )
+            .unwrap()
+            .exports(
+                &mut HashMap::new(),
+                &HashMap::new(),
+                |name| panic!("unresolved {name}"),
+                |_, message| assert!(message.contains("typed TypeScript wrapper")),
+            )
+            .unwrap();
+        let ty = |name| &exports.iter().find(|e| e.name == name).unwrap().ts_type;
+        assert_eq!(ty("rest"), &TsType::Unknown);
+        assert_eq!(ty("optional"), &TsType::Unknown);
+        let fixed = TsType::Tuple(vec![
+            TsType::Primitive("string".into()),
+            TsType::Primitive("number".into()),
+        ]);
+        assert_eq!(ty("fixed"), &fixed);
+        assert_eq!(ty("empty"), &TsType::Tuple(vec![]));
+        for name in ["restMap", "optionalMap"] {
+            assert!(!matches!(ty(name), TsType::StandardMap { .. }), "{name}");
+        }
+        assert_eq!(
+            ty("fixedMap"),
+            &TsType::StandardMap {
+                key: Box::new(TsType::Primitive("string".into())),
+                value: Box::new(fixed),
+            }
+        );
+    }
+    #[test]
     fn reexports_resolve_type_defaults_and_instantiated_callback_intersections() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -457,7 +549,12 @@ mod tests {
             .unwrap();
         let mut defaults = HashMap::new();
         let exports = snapshot
-            .exports(&mut defaults, |name| panic!("unresolved {name}"))
+            .exports(
+                &mut defaults,
+                &HashMap::new(),
+                |name| panic!("unresolved {name}"),
+                |name, message| panic!("unsupported {name}: {message}"),
+            )
             .unwrap();
         assert_eq!(
             defaults["Options"][0].default,
@@ -503,7 +600,12 @@ mod tests {
                 "import { readNext } from './sdk'; export { readNext as read };",
             )
             .unwrap()
-            .exports(&mut HashMap::new(), |name| panic!("unresolved {name}"))
+            .exports(
+                &mut HashMap::new(),
+                &HashMap::new(),
+                |name| panic!("unresolved {name}"),
+                |name, message| panic!("unsupported {name}: {message}"),
+            )
             .unwrap();
         let generic = |name: &str| TsType::Generic {
             name: name.into(),

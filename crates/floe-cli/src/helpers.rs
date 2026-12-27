@@ -60,6 +60,51 @@ fn mapping(project: &crate::Project) -> Result<Value> {
     )
 }
 
+fn validate_files(files: &Value, output: &str, suggestion: &str) -> Result<()> {
+    let items = files
+        .as_array()
+        .context("package.json files must be an array")?;
+    ensure!(
+        !output.contains(['*', '?', '[', ']', '{', '}', '!', '(', ')']),
+        "files rules for glob-sensitive output require manual helper setup. {suggestion}"
+    );
+    for item in items {
+        let pattern = item
+            .as_str()
+            .context("package.json files must contain strings")?;
+        ensure!(
+            !pattern.starts_with('!'),
+            "files exclusions require manual helper setup. {suggestion}"
+        );
+    }
+    // Recognize only npm-compatible forms whose inclusion is unambiguous.
+    // General glob engines differ from npm's brace and extglob semantics.
+    let all = format!("{output}/**/*");
+    let subtree = format!("{output}/**");
+    ensure!(
+        NAMES.iter().all(|name| {
+            let extension = if name.ends_with(".d.ts") {
+                "d.ts"
+            } else {
+                "js"
+            };
+            let exact = format!("{output}/{name}");
+            let shallow = format!("{output}/*.{extension}");
+            let recursive = format!("{output}/**/*.{extension}");
+            items.iter().filter_map(Value::as_str).any(|pattern| {
+                let pattern = pattern
+                    .strip_prefix("./")
+                    .unwrap_or(pattern)
+                    .trim_end_matches('/');
+                matches!(pattern, "*" | "**/*")
+                    || [output, &exact, &shallow, &recursive, &all, &subtree].contains(&pattern)
+            })
+        }),
+        "files rules may exclude helpers; include {output} without exclusions before setup. {suggestion}"
+    );
+    Ok(())
+}
+
 pub(super) fn setup(dry_run: bool) -> Result<()> {
     let project = crate::Project::load()?;
     let expected = mapping(&project)?;
@@ -101,21 +146,7 @@ pub(super) fn setup(dry_run: bool) -> Result<()> {
             .strip_prefix(&project.root)?
             .to_string_lossy()
             .replace('\\', "/");
-        let items = files
-            .as_array()
-            .context("package.json files must be an array")?;
-        ensure!(
-            items.iter().any(|v| v
-                .as_str()
-                .is_some_and(|s| s.trim_end_matches('/') == output || s == "*" || s == "**/*")),
-            "files rules may exclude helpers; include {output} without exclusions before setup. {suggestion}"
-        );
-        ensure!(
-            !items
-                .iter()
-                .any(|v| v.as_str().is_some_and(|s| s.starts_with('!'))),
-            "files exclusions require manual helper setup. {suggestion}"
-        );
+        validate_files(files, &output, &suggestion)?;
     }
     ensure!(
         manifest.get("floe").is_none_or(Value::is_object),

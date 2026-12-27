@@ -410,8 +410,8 @@ impl Checker {
                 Type::Record(field_types)
             }
             ExprKind::DotShorthand { predicate, .. } => {
-                if let Some((_op, rhs)) = predicate {
-                    self.check_expr_with_expected(rhs, None);
+                if let Some((_, rhs)) = predicate {
+                    self.check_shorthand_rhs(rhs);
                 }
                 Type::Unknown
             }
@@ -832,6 +832,7 @@ impl Checker {
                         "expected `number`",
                     );
                 }
+                self.check_erased_payload(type_layout::TYPE_OPTION, inner, span);
                 Type::option_of((**inner).clone())
             }
             Type::Tuple(elements) => {
@@ -942,7 +943,7 @@ impl Checker {
                 ty
             })
             .collect();
-        let was_inside = std::mem::replace(&mut self.ctx.inside_lambda, true);
+        let outer_callback = self.ctx.callback.replace(super::CallbackKind::Arrow);
         let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
         let outer_errors = self.ctx.collect_err_type.take();
         let expected = self
@@ -956,7 +957,7 @@ impl Checker {
         let return_type = self.check_expr_with_expected(body, expected);
         self.ctx.inside_collect = outer_collect;
         self.ctx.collect_err_type = outer_errors;
-        self.ctx.inside_lambda = was_inside;
+        self.ctx.callback = outer_callback;
         self.env.pop_scope();
         let required_params = param_types.len();
         Type::Function {
@@ -1624,11 +1625,17 @@ impl Checker {
                     ExprKind::Identifier(name) => name.as_str(),
                     _ => "<anonymous>",
                 };
-                if self
-                    .env
-                    .lookup_def_span(callee_name)
-                    .is_some_and(|span| self.expr_types.resolution().variadic.contains(&span))
-                    && let Some(element) = params.pop()
+                // Native signatures describe this invocation, not the import's
+                // first use (which may have supplied no rest arguments).
+                let call_variadic = self.foreign_calls.get(&callee.id).map(|raw| {
+                    matches!(raw, interop::TsType::Function { params, .. }
+                        if params.last().is_some_and(|p| matches!(p.ty, interop::TsType::Rest(_))))
+                });
+                if call_variadic.unwrap_or_else(|| {
+                    self.env
+                        .lookup_def_span(callee_name)
+                        .is_some_and(|span| self.expr_types.resolution().variadic.contains(&span))
+                }) && let Some(element) = params.pop()
                     && arg_types.len() > params.len()
                 {
                     // Expand the same instantiated variable, not a fresh one per element.
@@ -1636,7 +1643,7 @@ impl Checker {
                 }
 
                 let declared_signature = self.has_declared_signature(callee_name);
-                let required_params = if declared_signature {
+                let required_params = if declared_signature && call_variadic.is_none() {
                     self.fn_required_params
                         .get(callee_name)
                         .copied()
@@ -1809,11 +1816,8 @@ impl Checker {
                             }
                             let field_ty =
                                 self.resolve_member_type(&self_ty.deep_resolved(), field, e.span);
-                            let resolved_ret = if predicate.is_some() {
-                                Type::Bool
-                            } else {
-                                field_ty
-                            };
+                            let resolved_ret =
+                                self.check_shorthand_body(field_ty, predicate, e.span);
                             let resolved = Type::Function {
                                 params: fn_params.iter().map(Type::deep_resolved).collect(),
                                 return_type: Arc::new(resolved_ret),
@@ -2256,8 +2260,20 @@ impl Checker {
     fn check_binary(&mut self, left: &Expr, op: BinOp, right: &Expr, span: Span) -> Type {
         let left_ty = self.check_expr_with_expected(left, None);
         let right_ty = self.check_expr_with_expected(right, None);
+        self.check_binary_types(left_ty, op, &right_ty, left.span, right.span, span)
+    }
+
+    fn check_binary_types(
+        &mut self,
+        left_ty: Type,
+        op: BinOp,
+        right_ty: &Type,
+        left_span: Span,
+        right_span: Span,
+        span: Span,
+    ) -> Type {
         if matches!(op, BinOp::And | BinOp::Or) {
-            for ty in [&left_ty, &right_ty] {
+            for ty in [&left_ty, right_ty] {
                 if ty.is_unbound() {
                     let _ = super::unify::unify(ty, &Type::Bool);
                 }
@@ -2267,7 +2283,7 @@ impl Checker {
         // Keep ordinary type validation below; only solve still-unbound inputs.
         match op {
             BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq => {
-                for (ty, other) in [(&left_ty, &right_ty), (&right_ty, &left_ty)] {
+                for (ty, other) in [(&left_ty, right_ty), (right_ty, &left_ty)] {
                     if ty.is_unbound() {
                         let evidence = match other.resolved() {
                             Type::Number => Some(Type::Number),
@@ -2282,14 +2298,14 @@ impl Checker {
             }
             BinOp::Add => {
                 if matches!(left_ty.resolved(), Type::Number) && right_ty.is_unbound() {
-                    let _ = super::unify::unify(&right_ty, &Type::Number);
+                    let _ = super::unify::unify(right_ty, &Type::Number);
                 }
                 if matches!(right_ty.resolved(), Type::Number) && left_ty.is_unbound() {
                     let _ = super::unify::unify(&left_ty, &Type::Number);
                 }
             }
             BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
-                for ty in [&left_ty, &right_ty] {
+                for ty in [&left_ty, right_ty] {
                     if ty.is_unbound() {
                         let _ = super::unify::unify(ty, &Type::Number);
                     }
@@ -2298,7 +2314,7 @@ impl Checker {
             _ => {}
         }
         let string_concat = op == BinOp::Add
-            && [&left_ty, &right_ty].into_iter().any(|ty| {
+            && [&left_ty, right_ty].into_iter().any(|ty| {
                 let concrete = self.resolve_type_to_concrete(ty);
                 matches!(concrete, Type::String | Type::StringLiteral(_))
                     || concrete.is_string_literal_union()
@@ -2313,7 +2329,7 @@ impl Checker {
                     span,
                 });
         } else {
-            self.validate_binary_operands(&left_ty, op, &right_ty, span);
+            self.validate_binary_operands(&left_ty, op, right_ty, span);
         }
 
         match op {
@@ -2326,9 +2342,9 @@ impl Checker {
             BinOp::And | BinOp::Or => {
                 let op_str = if op == BinOp::And { "&&" } else { "||" };
                 let left_concrete = self.resolve_type_to_concrete(&left_ty);
-                let right_concrete = self.resolve_type_to_concrete(&right_ty);
-                self.check_boolean_operand(&left_ty, &left_concrete, left.span, op_str);
-                self.check_boolean_operand(&right_ty, &right_concrete, right.span, op_str);
+                let right_concrete = self.resolve_type_to_concrete(right_ty);
+                self.check_boolean_operand(&left_ty, &left_concrete, left_span, op_str);
+                self.check_boolean_operand(right_ty, &right_concrete, right_span, op_str);
                 Type::Bool
             }
             BinOp::Add => {
@@ -4107,6 +4123,38 @@ impl Checker {
         right_ty
     }
 
+    fn check_shorthand_body(
+        &mut self,
+        field_ty: Type,
+        predicate: &Option<(BinOp, Box<Expr>)>,
+        span: Span,
+    ) -> Type {
+        let Some((op, rhs)) = predicate else {
+            return field_ty;
+        };
+        let rhs_ty = self
+            .expr_types
+            .get(&rhs.id)
+            .map(|ty| ty.as_ref().clone())
+            .unwrap_or_else(|| self.check_shorthand_rhs(rhs));
+        self.check_binary_types(field_ty, *op, &rhs_ty, span, rhs.span, span)
+    }
+
+    fn check_shorthand_rhs(&mut self, rhs: &Expr) -> Type {
+        // This expression executes in a generated callback, not its enclosing
+        // function or collect block. Propagation cannot escape that callback.
+        let outer_return = self.ctx.current_return_type.replace(Type::Unknown);
+        let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
+        let outer_callback = self.ctx.callback.replace(super::CallbackKind::Shorthand);
+        let outer_errors = self.ctx.collect_err_type.take();
+        let rhs_ty = self.check_expr_with_expected(rhs, None);
+        self.ctx.current_return_type = outer_return;
+        self.ctx.inside_collect = outer_collect;
+        self.ctx.collect_err_type = outer_errors;
+        self.ctx.callback = outer_callback;
+        rhs_ty
+    }
+
     // A shorthand needs the callback's input type. A stdlib member passed as
     // a value denotes the function, not the result of invoking it.
     fn check_stdlib_value(&mut self, expr: &Expr, expected: Option<&Type>) -> Type {
@@ -4143,11 +4191,9 @@ impl Checker {
                 Type::Function {
                     params: vec![input],
                     required_params: 1,
-                    return_type: Arc::new(if predicate.is_some() {
-                        Type::Bool
-                    } else {
-                        field_ty
-                    }),
+                    return_type: Arc::new(
+                        self.check_shorthand_body(field_ty, predicate, expr.span),
+                    ),
                 }
             }
             ExprKind::Member { object, field }

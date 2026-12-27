@@ -29,9 +29,9 @@ export function setup(root: string, binary: string) {
   writeFileSync(join(root, "index.html"), '<script type="module" src="/main.ts"></script>');
   writeFileSync(join(root, "main.ts"), 'import {step} from "./size-1/file-0.fl"; console.log(step(1)); if(import.meta.hot) import.meta.hot.accept();');
 }
-function deadline<T>(promise: Promise<T>): Promise<T> {
+export function deadline<T>(promise: Promise<T>, operation = "operation", ms = 30_000): Promise<T> {
   const timeout = Promise.withResolvers<never>();
-  const timer = setTimeout(() => timeout.reject(new Error("operation exceeded 30s safety timeout")), 30000);
+  const timer = setTimeout(() => timeout.reject(new Error(`${operation} exceeded ${ms}ms safety timeout`)), ms);
   return Promise.race([promise, timeout.promise]).finally(() => clearTimeout(timer));
 }
 async function watchEdits(binary: string, root: string, env: NodeJS.ProcessEnv, dir: string, rounds: number, generate: typeof step, record: (ms: number) => void) {

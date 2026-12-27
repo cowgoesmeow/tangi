@@ -153,10 +153,7 @@ impl Project {
         let output = if let Some(dir) = out_dir {
             root.join(dir)
         } else {
-            let output = relative(&root, setting("outDir")?.unwrap_or(".floe"), "floe.outDir")?;
-            ensure!(output != root, "floe.outDir cannot be the package root");
-            check_boundary(&root, &output, "output")?;
-            output
+            configured_output(&root, setting("outDir")?.unwrap_or(".floe"))?
         };
         let emit = match emit {
             Some(emit) => emit,
@@ -176,6 +173,13 @@ impl Project {
             implicit,
         })
     }
+}
+
+pub(super) fn configured_output(root: &Path, value: &str) -> Result<PathBuf> {
+    let output = relative(root, value, "floe.outDir")?;
+    ensure!(output != root, "floe.outDir cannot be the package root");
+    check_boundary(root, &output, "output")?;
+    Ok(output)
 }
 
 pub(super) fn check_boundary(root: &Path, path: &Path, kind: &str) -> Result<()> {

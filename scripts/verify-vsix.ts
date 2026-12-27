@@ -26,9 +26,9 @@ try {
   mkdirSync(join(work, "profile/User"), { recursive: true });
   writeFileSync(join(work, "driver/package.json"), JSON.stringify({ name: "floe-smoke-driver", publisher: "local", version: "1.0.0", engines: { vscode: "^1.85.0" } }));
   copyFileSync(join(repo, "scripts/vsix-smoke.cjs"), join(work, "driver/smoke.cjs"));
-  // The previous published minor cannot be inferred across a major boundary.
+  // The previous published candidate cannot be inferred from the current version.
   const previous = process.env.PREVIOUS_VSIX ?? join(work, "previous.vsix");
-  const previousRelease = process.env.PREVIOUS_RELEASE ?? "0.27.0-privfloe.2";
+  const previousRelease = process.env.PREVIOUS_RELEASE ?? "1.0.0-privfloe.1";
   assertEditorUpgrade(previousRelease, release);
   if (!process.env.PREVIOUS_VSIX) await packVsix(previous, previousRelease);
   verifyVsix(previous, previousRelease);

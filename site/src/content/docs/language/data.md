@@ -32,6 +32,27 @@ export function names(stations: Array<Station>): Array<string> {
 
 Both return `["Bay"]` for `[{ name: "Bay", active: true }]` at the TypeScript boundary. Floe saves repeated callback parameters; TypeScript spells them out. A numeric `active` is rejected by both signatures. Within Floe, `type Station` creates a nominal record, constructed with `Station { name: "Bay", active: true }`; the TypeScript alias is structural. Use Floe's `typealias` when you deliberately want structural assignment.
 
+For a single field and an outer value, `filter(.active && enabled)` checks both conditions. To compare two fields of the same element, name it explicitly: `filter((s) => s.active && s.name != "")`.
+
+## Read a position safely
+
+```floe title="reading.fl"
+export fn reading(xs: Array<number>, index: number): number {
+    match xs[index] {
+        Some(value) -> value,
+        None -> -1,
+    }
+}
+```
+
+```ts title="reading.ts"
+export function reading(xs: number[], index: number): number {
+  return xs[index] ?? -1;
+}
+```
+
+Both preserve a reading of `0` and return `-1` for an absent index. Floe gives `xs[index]` the type `Option<number>` even without a TypeScript configuration. For a fixed tuple such as `("Bay", 0)`, `pair[1]` gives the number directly and `pair[2]` fails to compile. If the readings themselves can be absent, store each in a record so a missing row stays distinct from a missing reading.
+
 ## Converting strings and iterables
 
 Convert a string to Unicode code points before using an indexed mapper.

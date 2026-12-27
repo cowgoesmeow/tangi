@@ -185,11 +185,17 @@ use environment::{TypeEnv, TypeInfo};
 
 // ── Context flags ────────────────────────────────────────────────
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CallbackKind {
+    Arrow,
+    Shorthand,
+}
+
 /// Transient context flags that change during recursive expression checking.
 /// Bundled together so they can be saved/restored as a unit via `with_context`.
 #[derive(Clone, Default)]
 pub(crate) struct CheckContext {
-    pub inside_lambda: bool,
+    callback: Option<CallbackKind>,
     /// The return type of the current function (for ? validation).
     pub current_return_type: Option<Type>,
     pub pipe_input_literal: Option<String>,

@@ -10,6 +10,19 @@ use tower_lsp::lsp_types::{
     CompletionItem, CompletionItemKind, InsertTextFormat, Position, Range, TextEdit, Url,
 };
 
+/// Only offer imports accepted by the compiler and safe in a quoted specifier.
+pub(crate) fn relative_import_specifier(source: &Url, target: &Url) -> Option<String> {
+    let source = source.to_file_path().ok()?;
+    let target = target.to_file_path().ok()?;
+    if !floe_core::build::package_compiler::is_test_module(&source)
+        && floe_core::build::package_compiler::is_test_module(&target)
+    {
+        return None;
+    }
+    let specifier = floe_core::suggestions::relative_import_path(source.parent()?, &target)?;
+    (!specifier.contains(['"', '\\', '\n', '\r'])).then_some(specifier)
+}
+
 pub(crate) struct AutoImports {
     pub items: Vec<CompletionItem>,
     base: Option<PathBuf>,

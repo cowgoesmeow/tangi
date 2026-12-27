@@ -41,9 +41,7 @@ pub(super) fn render_variants(
     match &expr.kind {
         ExprKind::Unwrap(inner) => render_variants(out, inner, scope, nested, regions, unit_variants)?,
         ExprKind::Identifier(name) if scope.contains(&name.as_str()) => out.push_str(name),
-        // Use the same present-value query as for an Option parameter. TSRS
-        // selects the formal; the checker enforces optionality and codegen
-        // chooses the formal's null or undefined representation.
+        // The boundary planner selects null only when undefined is rejected.
         ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE => {
             out.push_str("undefined")
         }
@@ -118,8 +116,15 @@ pub(super) fn render_variants(
         ExprKind::Object(fields) => {
             out.push('{');
             for (key, e) in fields {
+                let start = out.len();
                 write!(out, "{}:", serde_json::to_string(key).ok()?).ok()?;
                 render_variants(out, e, scope, nested, regions, unit_variants)?;
+                // Only None needs a second range for optional-key omission.
+                // Other key diagnostics belong to the object, not its value.
+                if matches!(&e.kind, ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE)
+                {
+                    regions.push((start..out.len(), e.span));
+                }
                 out.push(',');
             }
             out.push('}');

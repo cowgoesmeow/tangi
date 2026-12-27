@@ -213,7 +213,8 @@ impl Checker {
 
     pub(crate) fn check_const(&mut self, decl: &ConstDecl, span: Span) {
         if decl.mutable {
-            if decl.exported || (self.ctx.current_return_type.is_none() && !self.ctx.inside_lambda)
+            if decl.exported
+                || (self.ctx.current_return_type.is_none() && self.ctx.callback.is_none())
             {
                 self.emit_error_with_help(
                     "mutable bindings must be local to a function",
@@ -722,6 +723,7 @@ impl Checker {
 
         // Set up scope for function body
         let prev_return_type = self.ctx.current_return_type.take();
+        let outer_callback = self.ctx.callback.take();
         let outer_collect = std::mem::take(&mut self.ctx.inside_collect);
         let outer_errors = self.ctx.collect_err_type.take();
         let prev_expected = self.ctx.expected_type.take();
@@ -985,6 +987,7 @@ impl Checker {
 
         self.env.pop_scope();
         self.ctx.current_return_type = prev_return_type;
+        self.ctx.callback = outer_callback;
         self.ctx.inside_collect = outer_collect;
         self.ctx.collect_err_type = outer_errors;
         self.ctx.expected_type = prev_expected;
@@ -1141,6 +1144,7 @@ impl Checker {
 
             // Check the function body
             let prev_return_type = self.ctx.current_return_type.take();
+            let outer_callback = self.ctx.callback.take();
             let prev_expected = self.ctx.expected_type.take();
             // For Promise<T> return types, unwrap so ? sees the inner type
             let effective_return = match &return_type {
@@ -1220,6 +1224,7 @@ impl Checker {
 
             self.env.pop_scope();
             self.ctx.current_return_type = prev_return_type;
+            self.ctx.callback = outer_callback;
             self.ctx.expected_type = prev_expected;
         }
     }

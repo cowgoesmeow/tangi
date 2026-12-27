@@ -845,6 +845,8 @@ impl Lowerer<'_> {
                             | SyntaxKind::GREATER_THAN
                             | SyntaxKind::LESS_EQUAL
                             | SyntaxKind::GREATER_EQUAL
+                            | SyntaxKind::AMP_AMP
+                            | SyntaxKind::PIPE_PIPE
                             | SyntaxKind::PLUS
                             | SyntaxKind::MINUS
                             | SyntaxKind::STAR

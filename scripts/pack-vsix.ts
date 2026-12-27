@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -28,14 +28,20 @@ export function assertEditorUpgrade(previous: string, candidate: string) {
     "Previous extension version must be strictly lower than the candidate");
 }
 export const asset = `floe-vscode-${release}.vsix`;
-export const files = ["extension.vsixmanifest", "[Content_Types].xml", ...["package.json", "README.md", "out/extension.js", "LICENSE", "THIRD-PARTY-NOTICES", "language-configuration.json", "syntaxes/floe.tmLanguage.json", "snippets/floe.json", "icons/floe-icon.png", "icons/logo.svg"].map(p => `extension/${p}`)].sort();
+const helper = "extension/out/terminateProcess.sh";
+const legacyFiles = ["extension.vsixmanifest", "[Content_Types].xml", ...["package.json", "README.md", "out/extension.js", "LICENSE", "THIRD-PARTY-NOTICES", "language-configuration.json", "syntaxes/floe.tmLanguage.json", "snippets/floe.json", "icons/floe-icon.png", "icons/logo.svg"].map(p => `extension/${p}`)].sort();
+export const files = [...legacyFiles, helper].sort();
 const run = (command: string, args: string[], cwd = repo) => execFileSync(command, args, { cwd, encoding: "utf8" });
 export function verifyVsix(path: string, version = release) {
   const entries = run("unzip", ["-Z1", resolve(path)]).trim().split("\n").sort();
-  assert.deepEqual(entries, files, "Unexpected or missing VSIX contents");
+  const expected = version !== release && !entries.includes(helper) ? legacyFiles : files;
+  assert.deepEqual(entries, expected, "Unexpected or missing VSIX contents");
   const manifest = JSON.parse(run("unzip", ["-p", resolve(path), "extension/package.json"]));
   const metadata = run("zipinfo", ["-l", resolve(path)]).split("\n").filter(line => /^[bcdlps-][rwx-]{9}/.test(line));
-  assert.equal(metadata.length, files.length, "Invalid VSIX metadata");
+  assert.equal(metadata.length, expected.length, "Invalid VSIX metadata");
+  if (expected === files) {
+    assert(metadata.some(line => line.startsWith("-rwx") && line.endsWith(helper)), "Missing executable language client helper");
+  }
   assert(metadata.every(line => line.startsWith("-")), "Non-regular VSIX entry");
   assert.equal(manifest.publisher, "cowgoesmoo");
   assert.equal(manifest.name, "floe");
@@ -70,7 +76,7 @@ export async function packVsix(out: string, version = release) {
     const source = join(repo, "editors/vscode");
     const extension = join(work, "extension");
     mkdirSync(extension);
-    for (const file of files.filter(p => p.startsWith("extension/")).map(p => p.slice(10)).filter(p => !["package.json", "out/extension.js", "THIRD-PARTY-NOTICES", "LICENSE"].includes(p))) {
+    for (const file of legacyFiles.filter(p => p.startsWith("extension/")).map(p => p.slice(10)).filter(p => !["package.json", "out/extension.js", "THIRD-PARTY-NOTICES", "LICENSE"].includes(p))) {
       mkdirSync(resolve(extension, file, ".."), { recursive: true });
       copyFileSync(join(source, file), join(extension, file));
     }
@@ -79,10 +85,19 @@ export async function packVsix(out: string, version = release) {
     manifest.version = editorVersion(version); manifest.floeRelease = version;
     writeFileSync(join(extension, "package.json"), JSON.stringify(manifest, null, 2));
     copyFileSync(join(repo, "LICENSE"), join(extension, "LICENSE"));
-    const build = await Bun.build({ entrypoints: [join(source, "src/extension.ts")], target: "node", format: "cjs", external: ["vscode"], minify: true });
+    // Resolve the language client's shutdown helper beside the installed
+    // bundle. Bun otherwise inlines the build machine's node_modules path.
+    const build = await Bun.build({
+      entrypoints: [join(source, "src/extension.ts")], target: "node", format: "cjs",
+      external: ["vscode"], minify: true,
+      define: { __dirname: "extensionDirectory" }, banner: "const extensionDirectory = __dirname;",
+    });
     assert(build.success, String(build.logs));
     mkdirSync(join(extension, "out"));
     writeFileSync(join(extension, "out/extension.js"), await build.outputs[0].text());
+    const client = require.resolve("vscode-languageclient/package.json", { paths: [source] });
+    copyFileSync(resolve(client, "../lib/node/terminateProcess.sh"), join(work, helper));
+    chmodSync(join(work, helper), 0o755);
     const packages = ["vscode-languageclient", "vscode-languageserver-protocol", "vscode-languageserver-types", "vscode-jsonrpc", "semver", "minimatch", "brace-expansion", "balanced-match"];
     const notices = packages.map(name => {
       const entry = require.resolve(`${name}/package.json`, { paths: [source] });
@@ -92,7 +107,7 @@ export async function packVsix(out: string, version = release) {
       return `${name}\n${readFileSync(join(dir, license), "utf8")}`;
     }).join("\n\n");
     writeFileSync(join(extension, "THIRD-PARTY-NOTICES"), notices);
-    writeFileSync(join(work, "[Content_Types].xml"), '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="md" ContentType="text/markdown"/><Default Extension="json" ContentType="application/json"/><Default Extension="js" ContentType="application/javascript"/><Default Extension="vsixmanifest" ContentType="text/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="svg" ContentType="image/svg+xml"/><Default Extension="" ContentType="text/plain"/></Types>');
+    writeFileSync(join(work, "[Content_Types].xml"), '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="md" ContentType="text/markdown"/><Default Extension="json" ContentType="application/json"/><Default Extension="js" ContentType="application/javascript"/><Default Extension="sh" ContentType="application/x-sh"/><Default Extension="vsixmanifest" ContentType="text/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="svg" ContentType="image/svg+xml"/><Default Extension="" ContentType="text/plain"/></Types>');
     writeFileSync(join(work, "extension.vsixmanifest"), `<?xml version="1.0"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
   <Metadata>

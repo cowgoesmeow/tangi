@@ -24,6 +24,19 @@ impl Checker {
         stdlib: bool,
         trait_name: Option<String>,
     ) {
+        if stdlib
+            && receiver == "Promise"
+            && method == "await"
+            && self.ctx.callback == Some(super::CallbackKind::Shorthand)
+        {
+            self.emit_error_with_help(
+                "`await` cannot be used inside a synchronous shorthand callback",
+                span,
+                super::ErrorCode::TypeMismatch,
+                "this callback cannot suspend",
+                "await the value before the callback or use an explicit async callback with an API that accepts one",
+            );
+        }
         let resolution = self.expr_types.resolution_mut();
         let callable = resolution.method(receiver, method);
         let overload = self
