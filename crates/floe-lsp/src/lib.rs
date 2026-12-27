@@ -27,7 +27,7 @@ use tokio::sync::{Mutex, RwLock};
 use tower::ServiceExt;
 use tower_lsp::lsp_types::{
     CompletionItem, CompletionItemKind, Diagnostic, DiagnosticSeverity, InsertTextFormat, Location,
-    MessageType, NumberOrString, Position, Range, SymbolKind, TextEdit, Url,
+    MessageType, NumberOrString, Position, Range, SymbolKind, Url,
 };
 use tower_lsp::{Client, LspService, Server};
 
@@ -1515,10 +1515,8 @@ impl FloeLsp {
         let mut matched: Vec<CompletionItem> = Vec::new();
         let mut unmatched: Vec<CompletionItem> = Vec::new();
 
-        // Collect functions from all open documents
-        for (doc_uri, doc) in docs {
-            let is_current = doc_uri == current_uri;
-
+        // Local bindings never need import edits.
+        if let Some(doc) = docs.get(current_uri) {
             for sym in &doc.index.symbols {
                 // Only suggest functions in pipe context
                 if sym.kind != SymbolKind::FUNCTION {
@@ -1532,20 +1530,12 @@ impl FloeLsp {
                 if !prefix.is_empty() && !sym.name.starts_with(prefix) {
                     continue;
                 }
-                // Other modules expose only their top-level exported functions.
-                if !is_current
-                    && (sym.import_source.is_some()
-                        || !doc.index.is_exported_function(sym))
-                {
-                    continue;
-                }
-
                 let compatible =
                     piped_type.is_some_and(|pt| is_pipe_compatible_typed(first_param, pt));
 
                 let sort_prefix = if compatible { "0" } else { "1" };
 
-                let mut item = CompletionItem {
+                let item = CompletionItem {
                     label: sym.name.clone(),
                     kind: Some(CompletionItemKind::FUNCTION),
                     detail: Some(sym.detail.clone()),
@@ -1555,34 +1545,20 @@ impl FloeLsp {
                     ..Default::default()
                 };
 
-                // Add auto-import for cross-file functions
-                if !is_current {
-                    let Some(relative_path) =
-                        completion::workspace::relative_import_specifier(current_uri, doc_uri)
-                    else {
-                        continue;
-                    };
-
-                    item.detail = Some(format!(
-                        "{} (auto-import from {})",
-                        sym.detail, relative_path
-                    ));
-                    item.additional_text_edits = Some(vec![TextEdit {
-                        range: Range {
-                            start: Position::new(0, 0),
-                            end: Position::new(0, 0),
-                        },
-                        new_text: format!("import {{ {} }} from \"{}\"\n", sym.name, relative_path),
-                    }]);
-                    // Cross-file sorts after same-file
-                    item.sort_text = Some(format!("{sort_prefix}1{}", sym.name));
-                }
 
                 if compatible {
                     matched.push(item);
                 } else {
                     unmatched.push(item);
                 }
+            }
+        }
+
+        for item in completion::workspace::local_imports(current_uri, prefix, docs, Some(piped_type)) {
+            if item.sort_text.as_ref().is_some_and(|sort| sort.starts_with('0')) {
+                matched.push(item);
+            } else {
+                unmatched.push(item);
             }
         }
 

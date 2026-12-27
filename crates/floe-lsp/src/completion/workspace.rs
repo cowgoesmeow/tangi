@@ -194,8 +194,144 @@ pub(crate) fn import_item(
     }
 }
 
+/// Open buffers replace disk exports; unopened project files remain discoverable.
+pub(crate) fn local_imports(
+    uri: &Url,
+    prefix: &str,
+    documents: &HashMap<Url, crate::Document>,
+    pipe: Option<Option<&str>>,
+) -> Vec<CompletionItem> {
+    let Ok(source) = uri.to_file_path() else { return Vec::new() };
+    let Some(base) = source.parent() else { return Vec::new() };
+    let root = crate::find_project_dir(base);
+    let mut pending = vec![root.clone()];
+    let mut paths = BTreeSet::new();
+    while let Some(directory) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(directory) else { continue };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else { continue };
+            let path = entry.path();
+            if kind.is_dir() {
+                if !matches!(entry.file_name().to_str(),
+                    Some("node_modules" | "target" | "dist"))
+                    && !entry.file_name().to_string_lossy().starts_with('.')
+                {
+                    pending.push(path);
+                }
+            } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "fl") {
+                paths.insert(path);
+            }
+        }
+    }
+    paths.extend(documents.keys().filter_map(|uri| uri.to_file_path().ok())
+        .filter(|path| path.starts_with(&root) && path.extension().is_some_and(|ext| ext == "fl")));
+    let current = documents.get(uri).map(|doc| Parser::parse_lossy(&doc.content).0);
+    let mut items = Vec::new();
+    for path in paths {
+        let Ok(target) = Url::from_file_path(&path) else { continue };
+        if target == *uri || path.file_name().is_some_and(|name| name == "floe.config.fl") {
+            continue;
+        }
+        let canonical_path = path.canonicalize().unwrap_or_else(|_| path.clone());
+        let Some(specifier) = relative_import_specifier(uri, &target) else { continue };
+        let disk;
+        let content = if let Some(doc) = documents.get(&target) {
+            &*doc.content
+        } else {
+            let Ok(content) = std::fs::read_to_string(&path) else { continue };
+            disk = content;
+            &disk
+        };
+        let program = Parser::parse_lossy(content).0;
+        for (name, kind) in exported_names(&program) {
+            if !name.starts_with(prefix) { continue }
+            // Aliases already expose this exported binding under a local name.
+            if current.as_ref().is_some_and(|program| program.items.iter().any(|item| {
+                let ItemKind::Import(import) = &item.kind else { return false };
+                import.specifiers.iter().any(|entry| entry.name == name)
+                    && crate::FloeLsp::resolve_editor_import(documents, uri, &import.source)
+                        .is_some_and(|resolved| {
+                            resolved == path || resolved == canonical_path
+                        })
+            })) {
+                continue;
+            }
+            let mut item = import_item(name.clone(), kind, &specifier);
+            if let Some(receiver) = pipe {
+                let Some(function) = program.items.iter().find_map(|item| match &item.kind {
+                    ItemKind::Function(function) if function.name == name => Some(function),
+                    _ => None,
+                }) else { continue };
+                let Some(first) = function.params.first() else { continue };
+                let compatible = receiver.zip(first.type_ann.as_ref()).is_some_and(|(receiver, ty)| {
+                    super::is_pipe_compatible(&crate::index::type_expr_to_string(ty), receiver)
+                });
+                item.sort_text = Some(format!("{}1{name}", if compatible { "0" } else { "1" }));
+                let params = function.params.iter().map(|param| {
+                    param.type_ann.as_ref().map_or_else(
+                        || param.name.clone(),
+                        |ty| format!("{}: {}", param.name, crate::index::type_expr_to_string(ty)),
+                    )
+                }).collect::<Vec<_>>().join(", ");
+                item.detail = Some(format!("fn {name}({params}) (auto-import from {specifier})"));
+            }
+            items.push(item);
+        }
+    }
+    items
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn local_imports_discover_unopened_modules_and_preserve_choices() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("package.json"), "{}").unwrap();
+        std::fs::create_dir(dir.path().join("nested")).unwrap();
+        std::fs::write(dir.path().join("first.fl"),
+            "export fn shared(value: number): number { value }\nfn hidden(value: number): number { value }").unwrap();
+        std::fs::write(dir.path().join("nested/second.fl"),
+            "export fn shared(value: string): string { value }").unwrap();
+        let uri = Url::from_file_path(dir.path().join("main.fl")).unwrap();
+        let items = local_imports(&uri, "shared", &HashMap::new(), None);
+        assert_eq!(items.len(), 2, "{items:?}");
+        assert_ne!(items[0].detail, items[1].detail);
+        let pipes = local_imports(&uri, "", &HashMap::new(), Some(Some("number")));
+        assert_eq!(pipes.len(), 2, "{pipes:?}");
+        assert_eq!(pipes.iter().filter(|item| item.sort_text.as_ref().unwrap().starts_with('0')).count(), 1);
+        assert!(pipes.iter().all(|item| item.label != "hidden"));
+        let overlay_uri = Url::from_file_path(dir.path().join("first.fl")).unwrap();
+        let (overlay, _) = crate::FloeLsp::analyse_document(
+            &mut None, &HashMap::new(), &overlay_uri,
+            &Arc::from("export fn changed(value: number): number { value }"), 1, || false,
+        ).unwrap();
+        let documents = HashMap::from([(overlay_uri, overlay)]);
+        let shared = local_imports(&uri, "shared", &documents, None);
+        assert_eq!(shared.len(), 1);
+        assert!(shared[0].detail.as_ref().unwrap().contains("nested/second"));
+        assert_eq!(local_imports(&uri, "changed", &documents, None).len(), 1);
+    }
+
+    #[test]
+    fn local_imports_do_not_reimport_aliased_bindings() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("package.json"), "{}").unwrap();
+        std::fs::write(dir.path().join("source.fl"),
+            "export fn shared(value: number): number { value }").unwrap();
+        let uri = Url::from_file_path(dir.path().join("main.fl")).unwrap();
+        let content = std::sync::Arc::from("import { shared as renamed } from \"./source\"\nconst result = renamed(1)");
+        let (doc, _) = crate::FloeLsp::analyse_document(
+            &mut None, &HashMap::new(), &uri, &content, 1, || false,
+        ).unwrap();
+        let docs = HashMap::from([(uri.clone(), doc)]);
+        assert!(local_imports(&uri, "shared", &docs, None).is_empty());
+        let pipes = crate::FloeLsp::pipe_completions(
+            &floe_core::stdlib::StdlibRegistry::new(), &docs, &uri, "renamed", Some("number"),
+        );
+        let renamed = pipes.iter().find(|item| item.label == "renamed").unwrap();
+        assert!(renamed.additional_text_edits.is_none());
+    }
     use super::*;
     use std::sync::Arc;
     use tokio::sync::Mutex;

@@ -250,34 +250,18 @@ impl FloeLsp {
             .as_ref()
             .map(|project| project.linked_exports.clone())
             .unwrap_or_default();
-        let mut relative_imports = Vec::new();
-        for (other_uri, other_doc) in docs.iter() {
-            if other_uri == &uri || other_uri.path().ends_with("/floe.config.fl") {
-                continue;
-            }
-            let Some(specifier) = workspace::relative_import_specifier(&uri, other_uri) else {
-                continue;
-            };
-            let Some(program) = &other_doc.typed_program else {
-                continue;
-            };
-            for (name, kind) in workspace::exported_names(program) {
-                if name.starts_with(&prefix) && !seen.contains(&name) {
-                    relative_imports.push(workspace::import_item(name, kind, &specifier));
-                }
-            }
-        }
+        let relative_imports = workspace::local_imports(&uri, &prefix, &docs, None);
 
         // TypeScript graph collection and checker acquisition can be slow.
         // Keep neither the document read lock nor any typed AST in that worker.
         drop(docs);
         for item in auto_imports.finish(prefix.clone(), linked_exports).await {
-            if seen.insert(item.label.clone()) {
+            if !seen.contains(&item.label) {
                 items.push(item);
             }
         }
         for item in relative_imports {
-            if seen.insert(item.label.clone()) {
+            if !seen.contains(&item.label) {
                 items.push(item);
             }
         }

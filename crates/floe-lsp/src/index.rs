@@ -6,7 +6,7 @@
 //! at build time so `Symbol.detail` is the final hover string and
 //! `first_param_type` is the resolved `Type`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use tower_lsp::lsp_types::{CompletionItemKind, SymbolKind};
@@ -73,17 +73,10 @@ pub(super) enum VariantShapeHint {
 pub(super) struct SymbolIndex {
     /// All defined/imported symbols
     pub(super) symbols: Vec<Symbol>,
-    /// Top-level exported function bindings, keyed by their declaration span.
-    exported_functions: HashSet<(usize, usize)>,
     completion_scopes: Vec<(usize, usize)>,
 }
 
 impl SymbolIndex {
-    /// Binding identity, not display text or spelling, determines whether a
-    /// function may be auto-imported from another module.
-    pub(super) fn is_exported_function(&self, symbol: &Symbol) -> bool {
-        self.exported_functions.contains(&(symbol.start, symbol.end))
-    }
 
     /// Walk the typed program, then fold in the checker's resolved
     /// names so each `Symbol` carries its final hover string and
@@ -98,16 +91,6 @@ impl SymbolIndex {
         for sym in &mut symbols {
             enrich_symbol(sym, name_types, name_type_map);
         }
-        let exported_functions = program
-            .items
-            .iter()
-            .filter_map(|item| match &item.kind {
-                ItemKind::Function(function) if function.exported => {
-                    Some((item.span.start, item.span.end))
-                }
-                _ => None,
-            })
-            .collect();
         let mut completion_scopes = Vec::new();
         let mut function_scopes = |items: &[TypedItem]| {
             for item in items {
@@ -143,7 +126,6 @@ impl SymbolIndex {
         });
         Self {
             symbols,
-            exported_functions,
             completion_scopes,
         }
     }
@@ -1031,6 +1013,11 @@ fn enrich_symbol(
     name_types: &HashMap<String, String>,
     name_type_map: &HashMap<String, Arc<Type>>,
 ) {
+    if sym.import_source.is_some()
+        && matches!(name_type_map.get(&sym.name).map(AsRef::as_ref), Some(Type::Function { .. }))
+    {
+        sym.kind = SymbolKind::FUNCTION;
+    }
     // Detail string: imports render from scratch with the resolved type,
     // consts/variables append their inferred type when annotation was
     // omitted, functions pick up the inferred return type similarly.
