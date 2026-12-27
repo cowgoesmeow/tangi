@@ -265,16 +265,17 @@ impl Inputs {
         let mut pending = Vec::new();
         let mut dirty = BTreeSet::new();
         for file in files {
-            if let Some(saved) = self.revision.fresh(file)
+            let canonical = file.canonicalize().unwrap_or_else(|_| file.to_owned());
+            if let Some(saved) = self.revision.modules.get(&canonical)
                 && let Some(output) = &saved.output
             {
                 if !saved.emitted {
                     dirty.insert(output.source_path.canonicalize()?);
                 }
-                pending.push(emission_input(output));
+                pending.push(output);
             }
         }
-        let artifacts = crate::emit::artifacts_incremental(
+        let artifacts = crate::emit::artifacts_borrowed(
             &project.root,
             pending,
             project.emit,
