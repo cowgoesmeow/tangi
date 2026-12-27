@@ -91,15 +91,9 @@ impl Lowerer<'_> {
                         });
                     }
                 }
-                SyntaxKind::ERROR => {
-                    // Collect error text
-                    let text = child.text().to_string();
-                    self.errors.push(ParseError {
-                        message: format!("parse error: {text}"),
-                        span: self.node_span(&child),
-                        kind: crate::parser::ParseErrorKind::General,
-                    });
-                }
+                // ERROR nodes already have CST diagnostics. Reporting their
+                // text again creates recovery cascades; lowering diagnostics
+                // are reserved for syntax parsed here, such as interpolations.
                 _ => {}
             }
         }
@@ -311,11 +305,13 @@ impl Lowerer<'_> {
         {
             Some(expr)
         } else {
-            errors.push(ParseError {
-                message: "template interpolation must contain exactly one expression".into(),
-                span: Span::new(0, source.len(), 1, 1),
-                kind: crate::parser::ParseErrorKind::General,
-            });
+            if errors.is_empty() {
+                errors.push(ParseError {
+                    message: "template interpolation must contain exactly one expression".into(),
+                    span: Span::new(0, source.len(), 1, 1),
+                    kind: crate::parser::ParseErrorKind::General,
+                });
+            }
             None
         };
         for mut error in errors {

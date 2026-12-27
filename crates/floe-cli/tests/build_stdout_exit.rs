@@ -149,6 +149,63 @@ fn checker_errors_do_not_reach_either_stdout_consumer() {
 }
 
 #[test]
+fn incomplete_edits_fail_without_cascades_and_repaired_file_builds() {
+    let project = tempfile::tempdir().unwrap();
+    let file = project.path().join("main.fl");
+    let cases = [
+        ("const value = (1 +)", "const value = (1 + 2)", "expected expression"),
+        ("const value = 1 +)", "const value = 1 + 2", "expected expression"),
+        ("fn f() { 1 +) }", "fn f() { 1 + 2 }", "expected expression"),
+        ("test \"broken\" { 1 +) }", "test \"broken\" { 1 + 2 }", "expected expression"),
+        ("const x = mock<User>(", "const x = 1", "rightparen"),
+        ("const x = mock<User>(]", "const x = 1", "rightparen"),
+        (
+            "const text = `${1 +}`\nconst broken = (1 +)",
+            "const text = `${1 + 2}`\nconst broken = (1 + 2)",
+            "expected expression",
+        ),
+        (
+            "const value = match true { true }",
+            "const value = match true { true -> 1, false -> 2 }",
+            "pattern -> expression",
+        ),
+        (
+            "const value = match true { true -> , false -> 2 }",
+            "const value = match true { true -> 1, false -> 2 }",
+            "expected expression",
+        ),
+        (
+            "import { value } from \"./missing_recovery_module\"\nconst answer = value",
+            "const answer = 1",
+            "cannot find module",
+        ),
+        (
+            "fn take(x: number): number { x }\nconst value = take(\"bad\")",
+            "fn take(x: number): number { x }\nconst value = take(1)",
+            "expected",
+        ),
+    ];
+    for (broken, repaired, message) in cases {
+        std::fs::write(&file, format!("{broken}\nconst intact = 42\n")).unwrap();
+        let run = || Command::new(env!("CARGO_BIN_EXE_floe"))
+            .current_dir(project.path())
+            .args(["build", "--emit-stdout", "main.fl"])
+            .output()
+            .unwrap();
+        let output = run();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{broken}: {stderr}");
+        assert!(stderr.to_lowercase().contains(message), "{broken}: {stderr}");
+        assert!(!stderr.contains("undefined variable"), "{broken}: {stderr}");
+        assert!(output.stdout.is_empty(), "{broken}: {output:?}");
+        std::fs::write(&file, format!("{repaired}\nconst intact = 42\n")).unwrap();
+        let output = run();
+        assert!(output.status.success(), "{repaired}: {}", String::from_utf8_lossy(&output.stderr));
+        assert!(!output.stdout.is_empty(), "{repaired}");
+    }
+}
+
+#[test]
 fn type_mismatches_explain_arguments_returns_and_bindings() {
     let source = "fn take(value: number): number { value }\nconst assigned: number = \"bad\"\nfn returned(): number { \"wrong\" }\nconst called = take(\"argument\")\n";
     let output = build_emit_stdout(source);
