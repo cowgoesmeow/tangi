@@ -94,10 +94,15 @@ impl SymbolIndex {
         let mut completion_scopes = Vec::new();
         let mut function_scopes = |items: &[TypedItem]| {
             for item in items {
-                if let ItemKind::Function(function) = &item.kind
-                    && let Some(param) = function.params.first()
-                {
-                    completion_scopes.push((param.span.start, function.body.span.end));
+                let functions = match &item.kind {
+                    ItemKind::Function(function) => std::slice::from_ref(function),
+                    ItemKind::ForBlock(block) => block.functions.as_slice(),
+                    _ => continue,
+                };
+                for function in functions {
+                    if let Some(param) = function.params.first() {
+                        completion_scopes.push((param.span.start, function.body.span.end));
+                    }
                 }
             }
         };

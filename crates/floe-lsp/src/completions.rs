@@ -847,6 +847,43 @@ mod match_subject_tests {
 mod lexical_completion_tests {
     use super::*;
 
+    async fn lookup(source: &str, offset: usize) -> Vec<CompletionItem> {
+        let mut client = None;
+        let (_service, _socket) = tower_lsp::LspService::new(|value| {
+            client = Some(value.clone());
+            FloeLsp::new(value)
+        });
+        let server = FloeLsp::new(client.unwrap());
+        let uri = tower_lsp::lsp_types::Url::parse("untitled:lexical-completion").unwrap();
+        let (doc, _) = FloeLsp::analyse_document(
+            &mut None, &std::collections::HashMap::new(), &uri,
+            &std::sync::Arc::from(source), 1, || false,
+        ).unwrap();
+        server.documents.write().await.insert(uri.clone(), doc);
+        let response = server.handle_completion(CompletionParams {
+            text_document_position: tower_lsp::lsp_types::TextDocumentPositionParams::new(
+                tower_lsp::lsp_types::TextDocumentIdentifier::new(uri),
+                crate::offset_to_position(source, offset),
+            ),
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+            context: None,
+        }).await.unwrap().unwrap();
+        let CompletionResponse::Array(items) = response else { panic!("expected completion array") };
+        items
+    }
+
+    #[tokio::test]
+    async fn normal_lookup_hides_for_method_parameters_outside_method() {
+        let source = "type Counter = { count: number }\nfor Counter {\nfn add(self, qty: number): number { self.count + qty }\n}\nfn compareBy(value: number): number {\nvalue\n}\n";
+        let items = lookup(source, source.rfind("\nvalue\n").unwrap() + 1).await;
+        assert!(items.iter().any(|item| item.label == "value"));
+        assert!(!items.iter().any(|item| item.label == "qty" || item.label == "self"));
+        let method = lookup(source, source.find("self.count").unwrap()).await;
+        assert!(method.iter().any(|item| item.label == "qty"));
+        assert!(method.iter().any(|item| item.label == "self"));
+    }
+
     #[test]
     fn normal_completions_respect_bindings_and_shadowing() {
         let source = "const value = 1\nfn first(parameter: string): string {\nconst value = \"local\"\nvalue\n}\nfn second(other: number): number { other }\n";
