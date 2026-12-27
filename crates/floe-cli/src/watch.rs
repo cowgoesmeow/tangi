@@ -470,6 +470,9 @@ pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
                             continue;
                         }
                         if relevant(&path) || path == source {
+                            if generated.contains(&path) && path.exists() {
+                                continue;
+                            }
                             paths.insert(path);
                         } else if matches!(
                             event.kind,
@@ -505,16 +508,14 @@ pub(super) fn run(settings: &Project, mode: &Mode) -> Result<()> {
         // queued edits may restore earlier bytes after analysis saw an interim
         // revision. Every source event invalidates its saved dependency users.
         paths.retain(|path| {
-            if generated.contains(path) {
-                // Ignore our own replacements, but restore missing owned files.
-                dirty |= !path.exists();
-                false
-            } else {
-                true
+            if !generated.contains(path) {
+                return true;
             }
+            // Restore an owned file only if still missing after debounce.
+            dirty |= !path.exists();
+            false
         });
-        dirty |= !paths.is_empty();
-        if dirty {
+        if dirty || !paths.is_empty() {
             if rescan || !paths.is_empty() {
                 if matches!(mode, Mode::Test { .. }) {
                     inputs.revision.invalidate(&paths, rescan);
