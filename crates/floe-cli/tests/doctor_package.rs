@@ -304,6 +304,14 @@ fn missing_runtime_for_late_types_fallback_is_reported() {
     )
     .unwrap();
     verify(root, false, "extra");
+    let path = root.join("package.json");
+    let mut pkg: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    pkg["exports"]["./*"]["types"] = json!({
+        "import": "./primary/*.d.ts",
+        "default": "./types/*.d.ts"
+    });
+    fs::write(path, pkg.to_string()).unwrap();
+    verify(root, false, "extra");
 }
 
 #[test]

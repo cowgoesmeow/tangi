@@ -71,13 +71,12 @@ function installDependencies(manifest, sourceRoot, installedRoot, ancestors) {
 function publicEntries(ts, library) {
   // Unlike Node, TypeScript can try a later `types` condition when the
   // selected runtime branch has no adjacent declarations.
-  function* typeFallbacks(value) {
+  function* typeFallbacks(value, inTypes = false) {
+    if (inTypes && typeof value === 'string') yield value;
     if (!value || typeof value !== 'object') return;
     for (const [condition, child] of Object.entries(value)) {
-      if (condition === 'types') {
-        yield targetFor(child, new Set(['node', 'import', 'types']));
-      } else if (Array.isArray(value) || ['default', 'node', 'import'].includes(condition)) {
-        yield* typeFallbacks(child);
+      if (Array.isArray(value) || ['default', 'node', 'import', 'types'].includes(condition)) {
+        yield* typeFallbacks(child, inTypes || condition === 'types');
       }
     }
   }
