@@ -111,12 +111,15 @@ fn stable(hir: &Resolution, expr: &TypedExpr) -> bool {
     ) || match &expr.kind {
         ExprKind::Identifier(_) => hir.references.get(&expr.id).is_none_or(|id| {
             let decl = hir.declaration(*id);
-            matches!(
-                decl.module,
-                crate::hir::Module::Local | crate::hir::Module::Prelude
-            ) && decl
-                .span
-                .is_none_or(|span| !hir.imports.contains_key(&span))
+            match decl.module {
+                crate::hir::Module::Source(_) | crate::hir::Module::Prelude => true,
+                crate::hir::Module::Local => decl.span.is_none_or(|span| {
+                    hir.imports
+                        .get(&span)
+                        .is_none_or(|boundary| *boundary == Boundary::Native)
+                }),
+                crate::hir::Module::External(_) => false,
+            }
         }),
         _ => literal(expr),
     }
@@ -190,14 +193,21 @@ impl Invocation {
             let moved = slots.first() != Some(&Input::Pipe) || slots[1..].contains(&Input::Pipe);
             let dynamic =
                 matches!(target, Target::Direct | Target::Guarded { .. }) && !stable(hir, callee);
-            if dynamic
-                || ((moved || reordered || target == Target::Intrinsic) && !stable(hir, left))
+            if (dynamic || moved || reordered || target == Target::Intrinsic) && !stable(hir, left)
             {
                 bindings.push(Input::Pipe);
             }
         }
+        // A pipe capture introduces a synchronous continuation. If a later
+        // argument awaits, evaluate the callee and effectful arguments in
+        // source order outside that continuation.
+        let capture_call = !bindings.is_empty()
+            && matches!(target, Target::Direct | Target::Guarded { .. })
+            && args
+                .iter()
+                .any(|arg| crate::checker::body_has_promise_await(value(arg)));
         if matches!(target, Target::Direct | Target::Guarded { .. })
-            && (partial || (reordered && !stable(hir, callee)))
+            && (partial || capture_call || (reordered && !stable(hir, callee)))
         {
             bindings.push(Input::Callee);
         }
@@ -205,7 +215,8 @@ impl Invocation {
             let expr = value(arg);
             if !matches!(expr.kind, ExprKind::Placeholder)
                 && ((partial && !literal(expr))
-                    || ((reordered || target == Target::Intrinsic) && !stable(hir, expr)))
+                    || ((reordered || capture_call || target == Target::Intrinsic)
+                        && !stable(hir, expr)))
             {
                 bindings.push(Input::Argument(i));
             }

@@ -38,14 +38,50 @@ fn compile(root: &std::path::Path, imports: &str, body: &str) -> floe_core::buil
 }
 
 #[test]
+fn imported_pipes_preserve_await_context_and_literal_types() {
+    let dir = fixture();
+    fs::write(
+        dir.path().join("calls.ts"),
+        r#"
+export function add(a: number, b: number): number { return a + b; }
+export function choose(mode: "read" | "write"): string { return mode; }
+"#,
+    )
+    .unwrap();
+    let result = compile(
+        dir.path(),
+        r#"import trusted { add, choose } from "./calls""#,
+        r#"
+export async fn run(p: Promise<number>): number { 1 |> add(p |> await) }
+export async fn ordered(p: Promise<number>): number { add(1, 2) |> add(p |> await) }
+export fn mode(): string { "read" |> choose() }
+"#,
+    );
+    assert!(!result.has_errors(), "{:?}", result.diagnostics);
+    assert_typescript(&dir, &result);
+    assert_runtime(
+        &dir,
+        r#"
+import { run, ordered, mode } from './main.ts';
+if (await ordered(Promise.resolve(2)) !== 5) throw Error('await inside capture');
+if (await run(Promise.resolve(2)) !== 3 || mode() !== 'read') throw Error('imported pipe');
+"#,
+    );
+}
+
+#[test]
 fn search_captures_a_live_needle_before_reading_the_first_element() {
     let dir = fixture();
-    fs::write(dir.path().join("search.ts"), r#"
+    fs::write(
+        dir.path().join("search.ts"),
+        r#"
 export let needle = 1;
 export const data: number[] = [];
 Object.defineProperty(data, 0, { get() { needle = 2; return 1; } });
 export function reset() { needle = 1; }
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     let result = compile(
         dir.path(),
         r#"import trusted { data, needle } from "./search""#,
@@ -56,13 +92,16 @@ export fn present(): boolean { data |> Array.contains(needle) }
     );
     assert!(!result.has_errors(), "{:?}", result.diagnostics);
     assert_typescript(&dir, &result);
-    assert_runtime(&dir, r#"
+    assert_runtime(
+        &dir,
+        r#"
 import { position, present } from './main.ts';
 import { reset } from './search.ts';
 if (position() !== 0) throw Error('late index needle');
 reset();
 if (!present()) throw Error('late membership needle');
-"#);
+"#,
+    );
 }
 
 #[test]
@@ -85,14 +124,17 @@ export fn beforeChange(): Option<number> { Record.get(prices, change()) }
     );
     assert!(!result.has_errors(), "{:?}", result.diagnostics);
     assert_typescript(&dir, &result);
-    assert_runtime(&dir, r#"
+    assert_runtime(
+        &dir,
+        r#"
 import { price, present, beforeChange } from './main.ts';
 for (const key of ['toString', 'valueOf', 'missing']) {
   if (present(key) || price(key) !== undefined) throw Error(key);
 }
 if (!present('free') || price('free') !== 0 || price('constructor') !== 7) throw Error('own key');
 if (beforeChange() !== 0 || price('free') !== 2) throw Error('evaluation order');
-"#);
+"#,
+    );
 }
 
 #[test]
