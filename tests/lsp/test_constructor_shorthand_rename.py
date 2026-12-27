@@ -37,3 +37,25 @@ def test_constructor_import_alias_rename(lsp, tmp_path):
     assert apply_edits(source, edits_for(response, uri)) == source.replace(
         "bags as local", "bags as bagCount"
     ).replace("Quote { local }", "Quote { local: bagCount }")
+
+
+def test_constructor_colon_shorthand_rename(lsp, tmp_path):
+    uri = (tmp_path / "colon.fl").as_uri()
+    source = ("type Quote = { bags: number }\n"
+              "const bags = 2\n"
+              "const quote = Quote { bags: }\n")
+    assert not open_and_diagnose(lsp, uri, source).errors
+    line, col = at(source, "bags =")
+    response = lsp.rename(uri, line, col, "bagCount")
+    assert apply_edits(source, edits_for(response, uri)) == (
+        "type Quote = { bags: number }\n"
+        "const bagCount = 2\n"
+        "const quote = Quote { bags: bagCount }\n"
+    )
+    line, col = at(source, "bags: }")
+    response = lsp.rename(uri, line, col, "bagCount")
+    assert apply_edits(source, edits_for(response, uri)) == (
+        "type Quote = { bags: number }\n"
+        "const bagCount = 2\n"
+        "const quote = Quote { bags: bagCount }\n"
+    )

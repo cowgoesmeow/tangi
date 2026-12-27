@@ -95,13 +95,20 @@ impl FloeLsp {
             true,
             true,
             |site_uri, source, start, end| {
+                let shorthand = shorthand_sites
+                    .entry(site_uri.clone())
+                    .or_insert_with(|| object_shorthand_sites(&docs[site_uri]))
+                    .contains(&(start, end));
+                let edit_end = if shorthand {
+                    let tail = &source[end..];
+                    let trimmed = tail.trim_start();
+                    if trimmed.starts_with(':') {
+                        end + tail.len() - trimmed.len() + 1
+                    } else { end }
+                } else { end };
                 changes.entry(site_uri.clone()).or_default().push(TextEdit {
-                    range: offset_to_range(source, start, end),
-                    new_text: if shorthand_sites
-                        .entry(site_uri.clone())
-                        .or_insert_with(|| object_shorthand_sites(&docs[site_uri]))
-                        .contains(&(start, end))
-                    {
+                    range: offset_to_range(source, start, edit_end),
+                    new_text: if shorthand {
                         format!("{}: {}", &source[start..end], params.new_name)
                     } else {
                         params.new_name.clone()
@@ -203,23 +210,28 @@ fn shorthand_sites(
         }
     }
     floe_core::walk::walk_program(program, &mut |expr: &TypedExpr| {
-        let mut field = |key: &str, value: &TypedExpr| {
-            if source.get(value.span.start..value.span.end) == Some(key)
-                && !after_colon.contains(&value.span.start)
+        let mut field = |key: &str, start: usize, end: usize| {
+            if source.get(start..end) == Some(key)
+                && !after_colon.contains(&start)
             {
-                sites.insert((value.span.start, value.span.end));
+                sites.insert((start, end));
             }
         };
         match &expr.kind {
             ExprKind::Object(fields) => {
                 for (key, value) in fields {
-                    field(key, value);
+                    field(key, value.span.start, value.span.end);
                 }
             }
             ExprKind::Construct { args, .. } => {
                 for arg in args {
                     if let Arg::Named { label, value } = arg {
-                        field(label, value);
+                        let text = source.get(value.span.start..value.span.end).unwrap_or("");
+                        if text.trim_end().strip_suffix(':').is_some_and(|text| text.trim_end() == label) {
+                            field(label, value.span.start, value.span.start + label.len());
+                        } else {
+                            field(label, value.span.start, value.span.end);
+                        }
                     }
                 }
             }
@@ -234,12 +246,17 @@ fn shorthand_sites(
     sites
 }
 
+fn reference_spelling(source: &str) -> &str {
+    let source = source.trim_end();
+    source.strip_suffix(':').unwrap_or(source).trim_end()
+}
+
 /// Resolve tracker uses or the exact declaration name token.
 pub(super) fn resolve_def_span(doc: &Document, offset: usize, word: &str) -> Option<Span> {
     if let Some(span) = doc.references.definition_at_offset(offset)
         && doc.references.find_references(span).iter().any(|site| {
             (site.start..=site.end).contains(&offset)
-                && doc.content.get(site.start..site.end) == Some(word)
+                && reference_spelling(&doc.content[site.start..site.end]) == word
         })
     {
         return Some(span);
@@ -443,8 +460,8 @@ pub(super) fn for_each_symbol_site<F>(
         }
         if uses {
             for site in doc.references.find_references(span) {
-                if doc.content.get(site.start..site.end) == Some(label) {
-                    visit(uri, &doc.content, site.start, site.end);
+                if reference_spelling(&doc.content[site.start..site.end]) == label {
+                    visit(uri, &doc.content, site.start, site.start + label.len());
                 }
             }
         }
@@ -599,6 +616,7 @@ mod tests {
             "const bags = 2\n",
             "const quote = Quote { bags }\n",
             "const explicit = Quote { bags: bags }\n",
+            "const colon = Quote { bags: }\n",
             "const count = match quote { Quote { bags } -> bags }\n",
         );
         let program = floe_core::parser::Parser::new(source).parse_program().unwrap();
@@ -610,6 +628,8 @@ mod tests {
             let offset = start + "Quote { ".len();
             assert!(sites.contains(&(offset, offset + 4)));
         }
+        let colon = source.find("bags: }").unwrap();
+        assert!(sites.contains(&(colon, colon + 4)));
         let explicit = source.find("bags: bags").unwrap() + 6;
         assert!(!sites.contains(&(explicit, explicit + 4)));
     }
