@@ -72,6 +72,13 @@ impl Checker {
             subject_ty
         };
 
+        // Descendants of a rejected constructor must retain the error marker.
+        // Unknown would make a guard on a nested binding fail a second time.
+        let fallback = if matches!(subject_ty, Type::Error) {
+            &Type::Error
+        } else {
+            &Type::Unknown
+        };
         match &pattern.kind {
             PatternKind::Wildcard => {}
             PatternKind::Literal(lit) | PatternKind::Range { start: lit, .. } => {
@@ -183,7 +190,7 @@ impl Checker {
                 // Unknown subjects still register bindings for error recovery.
                 if !handled {
                     for pat in fields.patterns() {
-                        self.check_pattern(pat, &Type::Unknown);
+                        self.check_pattern(pat, fallback);
                     }
                 }
             }
@@ -280,7 +287,7 @@ impl Checker {
                         );
                     }
                     for pat in patterns {
-                        self.check_pattern(pat, &Type::Unknown);
+                        self.check_pattern(pat, fallback);
                     }
                 }
             }
@@ -295,22 +302,21 @@ impl Checker {
                     );
                 }
                 // Determine element type from subject
-                let elem_ty = if let Type::Array(inner) = subject_ty {
-                    inner.as_ref().clone()
-                } else {
-                    Type::Unknown
+                let elem_ty = match subject_ty {
+                    Type::Array(inner) => inner.as_ref(),
+                    _ => fallback,
                 };
 
                 // Bind each element pattern
                 for pat in elements {
-                    self.check_pattern(pat, &elem_ty);
+                    self.check_pattern(pat, elem_ty);
                 }
 
                 // Bind rest as array of same element type
                 if let Some(name) = rest
                     && name != "_"
                 {
-                    let rest_ty = if let Type::Array(_) = subject_ty {
+                    let rest_ty = if matches!(subject_ty, Type::Array(_) | Type::Error) {
                         subject_ty.clone()
                     } else {
                         Type::Array(Arc::new(Type::Unknown))

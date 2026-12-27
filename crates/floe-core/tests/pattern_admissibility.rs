@@ -30,6 +30,23 @@ fn rejected_constructors_do_not_cascade_into_literal_errors() {
 }
 
 #[test]
+fn nested_bindings_do_not_add_guard_errors_after_a_constructor_mismatch() {
+    for payload in ["Some(flag)", "(flag, _)", "[flag]", "[..flag]"] {
+        let source = format!(
+            "type State = Ready(boolean) | Empty\nfn inspect(value: number) {{ match value {{ Ready({payload}) when flag -> 0, _ -> 1 }} }}"
+        );
+        let analysed = analyse_module(&source, ModuleInputs::default());
+        let errors: Vec<_> = analysed
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
+        assert!(errors[0].message.contains("does not belong to type"));
+    }
+}
+
+#[test]
 fn admissibility_pairs_report_the_offending_pattern() {
     for (declarations, ty, legal, illegal, message) in [
         ("", "number", "1", "true", "boolean literal pattern"),
