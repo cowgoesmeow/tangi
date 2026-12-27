@@ -28,6 +28,52 @@ fn check(root: &std::path::Path, source: &str) -> floe_core::analyse::AnalysedMo
 }
 
 #[test]
+fn rest_calls_use_their_own_signature_in_both_orders() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("sdk.ts"),
+        "export function sum(...values: number[]): number { return values.reduce((a, b) => a + b, 0); }\nexport function prefixed(label: string, ...values: number[]): number { return values.length; }",
+    )
+    .unwrap();
+    for calls in [
+        "export const zero: number = sum()\nexport const two: number = sum(1, 2)",
+        "export const two: number = sum(1, 2)\nexport const zero: number = sum()",
+        "export const zero: number = prefixed(\"x\")\nexport const two: number = prefixed(\"x\", 1, 2)",
+        "export const two: number = prefixed(\"x\", 1, 2)\nexport const zero: number = prefixed(\"x\")",
+    ] {
+        let name = if calls.contains("prefixed") {
+            "prefixed"
+        } else {
+            "sum"
+        };
+        let source = format!("import trusted {{ {name} }} from \"./sdk\"\n{calls}\n");
+        let analysed = check(dir.path(), &source);
+        assert!(
+            analysed.diagnostics.is_empty(),
+            "{source}: {:?}",
+            analysed.diagnostics
+        );
+    }
+    for call in [
+        "sum(\"wrong\")",
+        "prefixed()",
+        "prefixed(1)",
+        "prefixed(\"x\", \"wrong\")",
+    ] {
+        let name = if call.starts_with("prefixed") {
+            "prefixed"
+        } else {
+            "sum"
+        };
+        let source = format!("import trusted {{ {name} }} from \"./sdk\"\nexport const bad = {call}\n");
+        assert!(
+            !check(dir.path(), &source).diagnostics.is_empty(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn shared_unit_variants_keep_both_qualified_owners() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
