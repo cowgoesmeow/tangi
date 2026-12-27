@@ -3,8 +3,8 @@ if vim.g.loaded_floe_navigation or vim.g.floe_navigation == false then return en
 vim.g.loaded_floe_navigation = true
 local api = vim.api
 local function warn(message) vim.notify('Floe navigation: ' .. message, vim.log.levels.WARN) end
-local function root_for(source)
-  local package = vim.fs.root(source, { 'package.json', 'tsconfig.json' }) or vim.fs.dirname(source)
+local function root_for(buf)
+  local package = require('floe.lsp').project_root(buf)
   local root = package
   for directory in vim.fs.parents(package) do
     local file = io.open(directory .. '/package.json', 'r')
@@ -17,8 +17,7 @@ local function root_for(source)
   return root
 end
 local function relevant(path, root)
-  local normalized = vim.fs.normalize(path)
-  return normalized == root or normalized:sub(1, #root + 1) == root .. '/'
+  return require('floe.lsp').contains(path, root)
 end
 local function snapshot(root)
   local result = {}
@@ -47,7 +46,7 @@ local function navigate(kind)
   if kind == 'definition' and not ({typescript=true, typescriptreact=true})[ft] then
     warn('open a TypeScript or TSX source'); return
   end
-  local root = root_for(source)
+  local root = root_for(buf)
   local ticks = snapshot(root)
   if not ticks then warn('save modified project buffers before navigating'); return end
   local cursor = api.nvim_win_get_cursor(0)

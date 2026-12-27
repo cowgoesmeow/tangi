@@ -100,7 +100,7 @@ local function test_name(literal)
           if #hex ~= 4 then return end
         end
         local code = hex and hex:match('^%x+$') and tonumber(hex, 16)
-        if not code or code > 0x10ffff or (code >= 0xd800 and code <= 0xdfff) then return end
+        if not code or code == 0 or code > 0x10ffff or (code >= 0xd800 and code <= 0xdfff) then return end
         pieces[#pieces + 1] = vim.fn.nr2char(code)
         index = finish + 1
       else
