@@ -153,3 +153,35 @@ for (const fn of [synchronous, asynchronous]) {
 }
 "#);
 }
+
+#[test]
+fn nested_awaits_in_named_constructors_use_the_shared_walker() {
+    run(r#"
+type Row = { value: Result<number, Array<string>> }
+export fn synchronous(next: () -> Result<number, string>) {
+    collect {
+        const row = Row { value: collect { next()? } }
+        row
+    }
+}
+export async fn asynchronous(next: () -> Promise<Result<number, string>>) {
+    collect {
+        const row = Row { value: collect { (next() |> Promise.await)? } }
+        row
+    }
+}
+export async fn spread(next: () -> Promise<Result<number, string>>) {
+    collect {
+        const row = Row { ..{ value: collect { (next() |> Promise.await)? } } }
+        row
+    }
+}
+"#, r#"
+for (const fn of [synchronous, asynchronous, spread]) for (const ok of [true, false]) {
+  let calls = 0;
+  const result = await fn(() => { calls++; return ok ? {ok:true,value:7} : {ok:false,error:'bad'}; });
+  if (!result.ok || calls !== 1 || result.value.value.ok !== ok ||
+      (ok ? result.value.value.value !== 7 : result.value.value.error.join() !== 'bad')) throw Error('named constructor await');
+}
+"#);
+}
