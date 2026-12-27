@@ -1340,6 +1340,9 @@ assert(!member(xs, [3]) && index(xs, [3]) === undefined);
 const holes = new Array<number | null | undefined>(2);
 holes[1] = null;
 assert(absent(holes) === 1);
+const changing: number[][] = [];
+Object.defineProperty(changing, 0, { configurable: true, get() { delete changing[0]; return [7]; } });
+assert(index(changing, [7]) === 0);
 "#,
     );
 }
