@@ -44,7 +44,7 @@ struct Plan<'a> {
     calls: Vec<Call<'a>>,
     nested: HashMap<ExprId, usize>,
     bound_arguments: Vec<(usize, usize, usize)>,
-    none_arguments: Vec<usize>,
+    none_arguments: Vec<(usize, usize)>,
     reads: FieldReads<'a>,
     caught_imports: HashSet<&'a str>,
     unit_variants: Vec<&'a str>,
@@ -341,7 +341,11 @@ impl<'a> Plan<'a> {
                         *span == expr.span && self.source.get(range.clone()) == Some("undefined")
                     })
                 {
-                    self.none_arguments.push(range.start);
+                    for (origin, span) in &self.regions[region_start..] {
+                        if *span == expr.span {
+                            self.none_arguments.push((origin.start, range.start));
+                        }
+                    }
                 }
             });
             self.regions.push((offset..self.source.len(), arg.span));
@@ -796,6 +800,13 @@ impl<'a> Plan<'a> {
             .map(|(_, span)| *span)
     }
 
+    fn rejected_none(&self, code: u32, start: usize) -> Option<usize> {
+        matches!(code, 2322 | 2345 | 2769)
+            .then(|| self.none_arguments.iter().find(|(origin, _)| *origin == start))
+            .flatten()
+            .map(|(_, offset)| *offset)
+    }
+
     fn run(
         &self,
         root: &Path,
@@ -837,38 +848,34 @@ impl<'a> Plan<'a> {
         // Preserve applicable undefined overloads. TS may report only the first
         // rejected argument, so retry newly rejected None positions until no
         // progress remains. Each position changes at most once.
-        let snapshot = if self.none_arguments.is_empty() {
-            Ok(snapshot)
-        } else {
-            let mut problems = snapshot.diagnostics().map_err(|e| (fallback, e))?;
-            drop(snapshot);
-            for _ in 0..self.none_arguments.len() {
-                let mut progress = false;
-                for problem in problems {
-                    if matches!(problem.code, 2345 | 2769)
-                        && self.none_arguments.contains(&problem.start)
-                    {
-                        let source = adjusted.get_or_insert_with(|| self.source.clone());
-                        let range = problem.start..problem.start + "undefined".len();
-                        if source.get(range.clone()) == Some("undefined") {
-                            source.replace_range(range, "null     ");
-                            progress = true;
-                        }
+        let mut snapshot = snapshot;
+        let mut problems = snapshot.diagnostics().map_err(|e| (fallback, e))?;
+        for _ in 0..self.none_arguments.len() {
+            let source = adjusted.as_deref().unwrap_or(&self.source);
+            let progress = problems.iter().any(|problem| {
+                self.rejected_none(problem.code, problem.start).is_some_and(|offset| {
+                    source.get(offset..offset + "undefined".len()) == Some("undefined")
+                })
+            });
+            if !progress {
+                break;
+            }
+            for problem in problems {
+                if let Some(offset) = self.rejected_none(problem.code, problem.start) {
+                    let source = adjusted.get_or_insert_with(|| self.source.clone());
+                    let range = offset..offset + "undefined".len();
+                    if source.get(range.clone()) == Some("undefined") {
+                        source.replace_range(range, "null     ");
                     }
                 }
-                if !progress {
-                    break;
-                }
-                problems = project
-                    .snapshot_in_revision(&file, adjusted.as_ref().unwrap())
-                    .and_then(|snapshot| snapshot.diagnostics())
-                    .map_err(|e| (fallback, e))?;
             }
-            project.snapshot_in_revision(&file, adjusted.as_deref().unwrap_or(&self.source))
+            snapshot = project
+                .snapshot_in_revision(&file, adjusted.as_deref().unwrap_or(&self.source))
+                .map_err(|e| (fallback, e))?;
+            problems = snapshot.diagnostics().map_err(|e| (fallback, e))?;
         }
-        .map_err(|e| (fallback, e))?;
         result.queried = true;
-        for problem in snapshot.diagnostics().map_err(|e| (fallback, e))? {
+        for problem in problems {
             let span = self.origin(problem.start).unwrap_or(fallback);
             let message = if matches!(problem.code, 2580 | 2591) {
                 problem.message.replace("npm i --save-dev", "bun add --dev")

@@ -116,8 +116,10 @@ pub(super) fn render_variants(
         ExprKind::Object(fields) => {
             out.push('{');
             for (key, e) in fields {
+                let start = out.len();
                 write!(out, "{}:", serde_json::to_string(key).ok()?).ok()?;
                 render_variants(out, e, scope, nested, regions, unit_variants)?;
+                regions.push((start..out.len(), e.span));
                 out.push(',');
             }
             out.push('}');
