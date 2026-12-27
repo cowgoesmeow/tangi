@@ -144,9 +144,23 @@ pub(super) fn install(check: bool) -> Result<()> {
 pub(super) fn uninstall() -> Result<()> {
     let root = destination()?;
     if root.try_exists()? {
-        let _lock = lock(root.parent().context("missing package parent")?)?;
+        let parent = root.parent().context("missing package parent")?;
+        let _lock = lock(parent)?;
         owned(&root)?;
-        fs::remove_dir_all(&root)?;
+        let stage = tempfile::tempdir_in(parent.parent().context("missing pack directory")?)?;
+        let old = stage.path().join("old");
+        fs::rename(&root, &old).context("close Neovim before removing a loaded parser")?;
+        // Windows holds mapped DLLs open. Attempt that file first, while
+        // the complete package can still be put back without reconstruction.
+        #[cfg(windows)]
+        if let Err(error) = fs::remove_file(old.join("parser/floe.dll")) {
+            if let Err(restore) = fs::rename(&old, &root) {
+                let _ = stage.keep();
+                anyhow::bail!("{error}; restore {} manually: {restore}", old.display());
+            }
+            return Err(error).context("close Neovim before removing a loaded parser");
+        }
+        stage.close()?;
         println!("Removed {}. Restart Neovim.", root.display());
     }
     Ok(())

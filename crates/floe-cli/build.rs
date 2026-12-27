@@ -37,8 +37,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "aarch64-unknown-linux-gnu" if env::var("HOST")? != target => "aarch64-linux-gnu-gcc",
         _ => "cc",
     };
+    let target_cc = format!("CC_{}", target.replace('-', "_"));
+    println!("cargo:rerun-if-env-changed={target_cc}");
     println!("cargo:rerun-if-env-changed=CC");
-    let mut cc = Command::new(env::var_os("CC").unwrap_or_else(|| compiler.into()));
+    let native = env::var("HOST")? == target;
+    let mut cc = Command::new(
+        env::var_os(target_cc)
+            .or_else(|| native.then(|| env::var_os("CC")).flatten())
+            .unwrap_or_else(|| compiler.into()),
+    );
     cc.args(["-O2", "-shared", "-fPIC"]);
     if target.ends_with("windows-gnu") {
         cc.arg("-Wl,--no-insert-timestamp");
@@ -53,6 +60,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .success()
     {
         return Err("failed to compile the Floe Neovim parser".into());
+    }
+    // Installation checks verify bytes, not whether the editor can load them.
+    // Refuse to package a host parser accidentally emitted by a cross compiler.
+    let bytes = fs::read(out.join(parser))?;
+    let valid = match target.as_str() {
+        "aarch64-unknown-linux-gnu" | "x86_64-unknown-linux-gnu" => {
+            let machine = if target.starts_with("aarch64") {
+                183
+            } else {
+                62
+            };
+            bytes.starts_with(b"\x7fELF\x02\x01") && bytes.get(18..20) == Some(&[machine, 0])
+        }
+        "x86_64-pc-windows-gnu" => {
+            let offset = u32::from_le_bytes(bytes[60..64].try_into()?) as usize;
+            bytes.starts_with(b"MZ") && bytes.get(offset..offset + 6) == Some(b"PE\0\0\x64\x86")
+        }
+        _ => true,
+    };
+    if !valid {
+        return Err(format!("Neovim parser does not match {target}").into());
     }
 
     let runtime = Path::new("../../editors/neovim");

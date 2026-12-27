@@ -27,6 +27,17 @@ fn offline_install_is_versioned_and_preserves_local_changes() {
     assert!(!package.exists());
     invoke(install, true);
     invoke(check, true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _loaded = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(package.join("parser/floe.dll"))
+            .unwrap();
+        invoke(remove, false);
+        invoke(check, true);
+    }
     let original = fs::read(&plugin).unwrap();
     let manifest = package.join(".floe-managed");
     for version in ["0.28.0", "0.30.0"] {
