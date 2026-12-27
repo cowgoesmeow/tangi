@@ -38,6 +38,33 @@ fn compile(root: &std::path::Path, imports: &str, body: &str) -> floe_core::buil
 }
 
 #[test]
+fn imported_records_only_expose_own_entries() {
+    let dir = fixture();
+    fs::write(
+        dir.path().join("prices.ts"),
+        "export const prices: Record<string, number> = { free: 0, constructor: 7 };",
+    )
+    .unwrap();
+    let result = compile(
+        dir.path(),
+        r#"import trusted { prices } from "./prices""#,
+        r#"
+export fn price(key: string): Option<number> { prices |> Record.get(key) }
+export fn present(key: string): boolean { Record.has(prices, key) }
+"#,
+    );
+    assert!(!result.has_errors(), "{:?}", result.diagnostics);
+    assert_typescript(&dir, &result);
+    assert_runtime(&dir, r#"
+import { price, present } from './main.ts';
+for (const key of ['toString', 'valueOf', 'missing']) {
+  if (present(key) || price(key) !== undefined) throw Error(key);
+}
+if (!present('free') || price('free') !== 0 || price('constructor') !== 7) throw Error('own key');
+"#);
+}
+
+#[test]
 fn imported_standard_maps_keep_key_value_identity_and_typescript_methods() {
     let dir = fixture();
     let result = compile(
