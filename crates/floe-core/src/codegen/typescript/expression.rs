@@ -695,12 +695,17 @@ impl<'a> TypeScriptGenerator<'a> {
             self.needs_deep_equal = true;
         }
         if template.contains("$floeFilterMap(") {
-            let template = template.replacen(
-                "$floeFilterMap",
-                &format!("$floeFilterMap{}", self.filter_map_helpers),
-                1,
-            );
-            self.filter_map_helpers += 1;
+            let name = self.filter_map_helper.get_or_insert_with(|| {
+                let mut index = 0;
+                loop {
+                    let name = format!("$floeFilterMap{index}");
+                    if self.reserved_capture_names.insert(name.clone()) {
+                        break name;
+                    }
+                    index += 1;
+                }
+            });
+            let template = template.replacen("$floeFilterMap", name, 1);
             return super::super::expand_codegen_template(&template, arg_strings);
         }
         super::super::expand_codegen_template(template, arg_strings)
@@ -765,13 +770,15 @@ impl<'a> TypeScriptGenerator<'a> {
                         && !matches!(&value.kind, ExprKind::Identifier(name) if name == "null")
                         && self.ctx.field_has_default(type_name, label) =>
                 {
-                    // A computed Unchanged must omit the key just like the literal.
-                    // Keep the expression in argument position for await and evaluate it once.
-                    docs.push(pretty::str(format!(
-                        "...(function<T>(v: T) {{ return v === undefined ? {{}} : {{ {label}: v }}; }})("
-                    )));
+                    // Capture in the enclosing evaluation scope: no per-call
+                    // closure, and undefined contributes no object to spread.
+                    let name = self.fresh_capture_name();
+                    self.projection_bindings.push(name.clone());
+                    docs.push(pretty::str(format!("...({name} = ")));
                     docs.push(self.emit_expr(value));
-                    docs.push(pretty::str(")"));
+                    docs.push(pretty::str(format!(
+                        ", {name} === undefined ? undefined : {{ {label}: {name} }})"
+                    )));
                 }
                 Arg::Named { label, value } => {
                     docs.push(pretty::str(label));
