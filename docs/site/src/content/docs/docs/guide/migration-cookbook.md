@@ -109,6 +109,8 @@ Compare the exhaustive route match and TypeScript switch in the [backend tutoria
 
 ## Preview a migration
 
+For a complete incremental walkthrough, use [Migrate one TypeScript boundary](https://floe.cowgoesmoo.org/tutorials/migration/). It keeps runnable TypeScript and Floe implementations in parallel, checks a strict TypeScript caller, distinguishes required undefined properties from omission, explains fixed-tuple conversion in 0.29 and retains a rollback path.
+
 With Node and the consuming project's pinned TypeScript installed, run:
 
 ```sh
