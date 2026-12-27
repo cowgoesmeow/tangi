@@ -93,6 +93,42 @@ pub(super) fn imported_record_aliases(
     source
 }
 
+/// Type context for the direct native probe, including producer-local dependencies.
+pub(super) fn imported_type_context(
+    program: &Program,
+    resolved_imports: &HashMap<String, crate::resolve::ResolvedImports>,
+) -> String {
+    let mut source = String::new();
+    let mut names: HashSet<&str> = program.items.iter().filter_map(|item| {
+        if let ItemKind::TypeDecl(decl) = &item.kind { Some(decl.name.as_str()) } else { None }
+    }).collect();
+    let variants = unambiguous_variants(
+        resolved_imports.values().flat_map(|resolved| &resolved.type_decls),
+    );
+    let mut imports = HashSet::new();
+    for resolved in resolved_imports.values() {
+        for import in &resolved.npm_imports {
+            for spec in &import.specifiers {
+                let local = spec.alias.as_deref().unwrap_or(&spec.name);
+                if imports.insert(local) {
+                    source.push_str(&format!(
+                        "import {{ {} as {} }} from {};\n",
+                        spec.name, local, serde_json::Value::from(import.source.as_str()),
+                    ));
+                }
+            }
+        }
+        for decl in &resolved.type_decls {
+            if names.insert(&decl.name) {
+                source.push_str(&type_decl_with_variants_to_ts(decl, &variants));
+                source.push('\n');
+            }
+        }
+    }
+    source.push_str(&imported_record_aliases(program, resolved_imports));
+    source
+}
+
 /// Information about a const declaration that calls an imported function.
 pub(super) struct ProbeCall {
     /// Index for the probe variable name: `_r0`, `_r1`, etc.

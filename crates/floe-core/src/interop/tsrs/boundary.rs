@@ -145,7 +145,7 @@ pub(super) fn resolve(
     let mut plan = Plan::default();
     let imports = plan.collect_imports(program, resolved, dir, paths)?;
     plan.source
-        .push_str(&super::probe_gen::imported_record_aliases(
+        .push_str(&super::probe_gen::imported_type_context(
             program, resolved,
         ));
     let direct = plan.collect_calls(program, &imports).is_some();
