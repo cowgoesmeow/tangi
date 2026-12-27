@@ -4297,3 +4297,51 @@ async fn editor_resolves_closed_constants_and_accessible_relative_pipe_imports()
     }
     transport.abort();
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn relative_auto_imports_reject_test_dependencies_and_unsafe_specifiers() {
+    use tower_lsp::LanguageServer;
+    use tower_lsp::lsp_types::CompletionResponse;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (server, mut wire, transport) = scheduling_server().await;
+    for (path, name) in [
+        ("lib/helpers.fl", "takePublic"),
+        ("tests/helpers.test.fl", "takeTest"),
+        ("quote\"dir/helpers.fl", "takeQuote"),
+        ("slash\\dir/helpers.fl", "takeSlash"),
+        ("line\ndir/helpers.fl", "takeLine"),
+        ("return\rdir/helpers.fl", "takeReturn"),
+    ] {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let source = format!("export fn {name}(value: number): number {{ value }}\n");
+        std::fs::write(&path, &source).unwrap();
+        server.edit_document(Url::from_file_path(path).unwrap(), source.as_str(), 1, true).await;
+        scheduling_diagnostic(&mut wire).await;
+    }
+    for (path, allow_tests) in [("app/main.fl", false), ("app/main.test.fl", true)] {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let uri = Url::from_file_path(&path).unwrap();
+        for (version, content) in ["const result = 1 |> take", "const result = take"]
+            .into_iter().enumerate()
+        {
+            std::fs::write(&path, content).unwrap();
+            server.edit_document(uri.clone(), content, version as i32 + 1, version == 0).await;
+            scheduling_diagnostic(&mut wire).await;
+            let response = server.completion(serde_json::from_value(serde_json::json!({
+                "textDocument": {"uri": uri},
+                "position": offset_to_position(content, content.len())
+            })).unwrap()).await.unwrap().unwrap();
+            let CompletionResponse::Array(items) = response else { panic!("expected completions"); };
+            assert!(items.iter().any(|item| item.label == "takePublic"), "{items:?}");
+            assert_eq!(items.iter().any(|item| item.label == "takeTest"), allow_tests, "{items:?}");
+            for name in ["takeQuote", "takeSlash", "takeLine", "takeReturn"] {
+                assert!(!items.iter().any(|item| item.label == name), "{name}: {items:?}");
+            }
+        }
+    }
+    transport.abort();
+}

@@ -1495,12 +1495,8 @@ impl FloeLsp {
 
                 // Add auto-import for cross-file functions
                 if !is_current {
-                    let Some(relative_path) = current_uri.to_file_path().ok()
-                        .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
-                        .and_then(|base| {
-                            let target = doc_uri.to_file_path().ok()?;
-                            floe_core::suggestions::relative_import_path(&base, &target)
-                        })
+                    let Some(relative_path) =
+                        completion::workspace::relative_import_specifier(current_uri, doc_uri)
                     else {
                         continue;
                     };
