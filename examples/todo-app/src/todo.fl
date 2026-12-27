@@ -84,6 +84,10 @@ test "validate trims and checks length" {
     assert "hello" |> validate == Valid("hello")
 }
 
-test "remaining counts incomplete todos" {
-    assert true
+test "validation reports text and ID errors in input order" {
+    const messages = match validateTodo(" ", "") {
+        Err(errors) -> errors,
+        Ok(_) -> [],
+    }
+    assert messages == ["Text is empty", "ID is empty"]
 }
