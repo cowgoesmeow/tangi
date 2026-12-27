@@ -62,6 +62,7 @@ function checkStandalone(compiler, legacy) {
   // frozen upgrade fixture that also has to build on older compilers.
   const readings = join(root, 'readings');
   mkdirSync(readings);
+  write('readings/package.json', '{"type":"module"}');
   write('readings/reading.fl', `
 export fn reading(xs: Array<number>, index: number): number {
     match xs[index] {
