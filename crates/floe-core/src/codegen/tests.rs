@@ -1729,7 +1729,7 @@ export fn read(load: () -> Option<string>): string {
     let output = Codegen::new().preview_lowering(&analysed.program).code;
     assert!(!output.contains("??"), "{output}");
     assert!(
-        output.contains("$arg0 != null ? $arg0 : fallback"),
+        output.contains("[load(), fallback]") && output.matches("fallback").count() == 2,
         "{output}"
     );
 }

@@ -1207,7 +1207,7 @@ type Shape = | Unit
     | Rectangle { width: number, height: number }
 "#;
     let (index, _) = build_index_and_types(source);
-    let editor_source = format!("{source}match s {{\n    ");
+    let editor_source = format!("{source}match Shape {{\n    ");
     let offset = editor_source.len();
     let variants: Vec<_> = detect_match_context(&editor_source, offset, &index)
         .expect("match context")

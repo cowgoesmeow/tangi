@@ -103,6 +103,9 @@ pub struct Program<T = ()> {
     /// Analysis-local identities. Never persist an arena index in a module interface.
     #[serde(skip)]
     pub resolution: std::sync::Arc<crate::hir::Resolution>,
+    /// Invalid subtrees belong to this particular attached tree, not the shared resolution.
+    #[serde(skip)]
+    pub recovery: Vec<(ExprId, Span)>,
 }
 
 /// The names a file declares at its own top level.

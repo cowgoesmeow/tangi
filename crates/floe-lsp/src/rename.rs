@@ -95,13 +95,20 @@ impl FloeLsp {
             true,
             true,
             |site_uri, source, start, end| {
+                let shorthand = shorthand_sites
+                    .entry(site_uri.clone())
+                    .or_insert_with(|| object_shorthand_sites(&docs[site_uri]))
+                    .contains(&(start, end));
+                let edit_end = if shorthand {
+                    let tail = &source[end..];
+                    let trimmed = tail.trim_start();
+                    if trimmed.starts_with(':') {
+                        end + tail.len() - trimmed.len() + 1
+                    } else { end }
+                } else { end };
                 changes.entry(site_uri.clone()).or_default().push(TextEdit {
-                    range: offset_to_range(source, start, end),
-                    new_text: if shorthand_sites
-                        .entry(site_uri.clone())
-                        .or_insert_with(|| object_shorthand_sites(&docs[site_uri]))
-                        .contains(&(start, end))
-                    {
+                    range: offset_to_range(source, start, edit_end),
+                    new_text: if shorthand {
                         format!("{}: {}", &source[start..end], params.new_name)
                     } else {
                         params.new_name.clone()
@@ -143,14 +150,23 @@ impl FloeLsp {
 /// Use syntax to distinguish `{ key }` from `{ key: key }`, then let the
 /// reference tracker decide which binding (including shadows) is renamed.
 fn object_shorthand_sites(doc: &Document) -> HashSet<(usize, usize)> {
+    doc.typed_program.as_ref().map_or_else(HashSet::new, |program| {
+        shorthand_sites(&doc.content, program)
+    })
+}
+
+fn shorthand_sites(
+    source: &str,
+    program: &floe_core::parser::ast::TypedProgram,
+) -> HashSet<(usize, usize)> {
     use floe_core::lexer::{
         Lexer,
         token::{TemplatePart, Token, TokenKind},
     };
-    use floe_core::parser::ast::{ExprKind, TypedExpr};
+    use floe_core::parser::ast::{Arg, ExprKind, Pattern, PatternKind, TypedExpr, VariantPatternFields};
 
     let mut sites = HashSet::new();
-    let tokens = Lexer::new(&doc.content).tokenize();
+    let tokens = Lexer::new(source).tokenize();
     fn collect_after_colon(tokens: &[Token], offsets: &mut HashSet<usize>) {
         offsets.extend(
             tokens
@@ -170,21 +186,69 @@ fn object_shorthand_sites(doc: &Document) -> HashSet<(usize, usize)> {
     }
     let mut after_colon = HashSet::new();
     collect_after_colon(&tokens, &mut after_colon);
-    if let Some(program) = &doc.typed_program {
-        floe_core::walk::walk_program(program, &mut |expr: &TypedExpr| {
-            if let ExprKind::Object(fields) = &expr.kind {
+    fn pattern_sites(pattern: &Pattern, source: &str, after_colon: &HashSet<usize>, sites: &mut HashSet<(usize, usize)>) {
+        match &pattern.kind {
+            PatternKind::Record { fields }
+            | PatternKind::Variant { fields: VariantPatternFields::Named(fields), .. } => {
                 for (key, value) in fields {
-                    if doc.content.get(value.span.start..value.span.end) != Some(key.as_str()) {
-                        continue;
-                    }
-                    if !after_colon.contains(&value.span.start) {
+                    if source.get(value.span.start..value.span.end) == Some(key.as_str())
+                        && !after_colon.contains(&value.span.start)
+                    {
                         sites.insert((value.span.start, value.span.end));
+                    }
+                    pattern_sites(value, source, after_colon, sites);
+                }
+            }
+            PatternKind::Tuple(fields)
+            | PatternKind::Array { elements: fields, .. }
+            | PatternKind::Variant { fields: VariantPatternFields::Positional(fields), .. } => {
+                for value in fields {
+                    pattern_sites(value, source, after_colon, sites);
+                }
+            }
+            _ => {}
+        }
+    }
+    floe_core::walk::walk_program(program, &mut |expr: &TypedExpr| {
+        let mut field = |key: &str, start: usize, end: usize| {
+            if source.get(start..end) == Some(key)
+                && !after_colon.contains(&start)
+            {
+                sites.insert((start, end));
+            }
+        };
+        match &expr.kind {
+            ExprKind::Object(fields) => {
+                for (key, value) in fields {
+                    field(key, value.span.start, value.span.end);
+                }
+            }
+            ExprKind::Construct { args, .. } | ExprKind::Call { args, .. } => {
+                for arg in args {
+                    if let Arg::Named { label, value } = arg {
+                        let text = source.get(value.span.start..value.span.end).unwrap_or("");
+                        if text.trim_end().strip_suffix(':').is_some_and(|text| text.trim_end() == label) {
+                            field(label, value.span.start, value.span.start + label.len());
+                        } else {
+                            field(label, value.span.start, value.span.end);
+                        }
                     }
                 }
             }
-        });
-    }
+            ExprKind::Match { arms, .. } => {
+                for arm in arms {
+                    pattern_sites(&arm.pattern, source, &after_colon, &mut sites);
+                }
+            }
+            _ => {}
+        }
+    });
     sites
+}
+
+fn reference_spelling(source: &str) -> &str {
+    let source = source.trim_end();
+    source.strip_suffix(':').unwrap_or(source).trim_end()
 }
 
 /// Resolve tracker uses or the exact declaration name token.
@@ -192,7 +256,7 @@ pub(super) fn resolve_def_span(doc: &Document, offset: usize, word: &str) -> Opt
     if let Some(span) = doc.references.definition_at_offset(offset)
         && doc.references.find_references(span).iter().any(|site| {
             (site.start..=site.end).contains(&offset)
-                && doc.content.get(site.start..site.end) == Some(word)
+                && reference_spelling(&doc.content[site.start..site.end]) == word
         })
     {
         return Some(span);
@@ -396,8 +460,8 @@ pub(super) fn for_each_symbol_site<F>(
         }
         if uses {
             for site in doc.references.find_references(span) {
-                if doc.content.get(site.start..site.end) == Some(label) {
-                    visit(uri, &doc.content, site.start, site.end);
+                if reference_spelling(&doc.content[site.start..site.end]) == label {
+                    visit(uri, &doc.content, site.start, site.start + label.len());
                 }
             }
         }
@@ -543,6 +607,32 @@ mod tests {
 
     fn sp(start: usize, end: usize) -> Span {
         Span::new(start, end, 1, start + 1)
+    }
+
+    #[test]
+    fn constructor_and_nested_pattern_shorthand_preserves_labels() {
+        let source = concat!(
+            "type Quote = { bags: number }\n",
+            "type Shipment = Packed { bags: number } | Empty\n",
+            "const bags = 2\n",
+            "const quote = Quote { bags }\n",
+            "const explicit = Quote { bags: bags }\n",
+            "const colon = Quote { bags: }\n",
+            "export fn count(x: Shipment) { match x { Packed { bags } -> bags, Empty -> 0 } }\n",
+        );
+        let program = floe_core::parser::Parser::new(source).parse_program().unwrap();
+        let analysed = floe_core::analyse::analyse_parsed(
+            program, floe_core::analyse::ModuleInputs::default(),
+        );
+        let sites = shorthand_sites(source, &analysed.program);
+        for label in ["Quote { ", "Packed { "] {
+            let offset = source.find(&format!("{label}bags }}")).unwrap() + label.len();
+            assert!(sites.contains(&(offset, offset + 4)), "{offset}: {sites:?}");
+        }
+        let colon = source.find("bags: }").unwrap();
+        assert!(sites.contains(&(colon, colon + 4)));
+        let explicit = source.find("bags: bags").unwrap() + 6;
+        assert!(!sites.contains(&(explicit, explicit + 4)));
     }
 
     #[test]

@@ -747,10 +747,34 @@ fn recover(root: &Path) -> Result<()> {
 pub(super) fn publish_excluding(
     root: &Path,
     scope: &Path,
-    mut artifacts: BTreeMap<PathBuf, String>,
+    artifacts: BTreeMap<PathBuf, String>,
     skipped: &[PathBuf],
     prefix: &Path,
 ) -> Result<()> {
+    publish_excluding_with(root, scope, artifacts, skipped, prefix, |_| ())
+}
+
+pub(super) fn publish_excluding_tracked(
+    root: &Path,
+    scope: &Path,
+    artifacts: BTreeMap<PathBuf, String>,
+    skipped: &[PathBuf],
+    prefix: &Path,
+    generated: &mut std::collections::BTreeSet<PathBuf>,
+) -> Result<()> {
+    publish_excluding_with(root, scope, artifacts, skipped, prefix, |next| {
+        generated.extend(next.keys().map(|path| root.join(path)));
+    })
+}
+
+fn publish_excluding_with<T>(
+    root: &Path,
+    scope: &Path,
+    mut artifacts: BTreeMap<PathBuf, String>,
+    skipped: &[PathBuf],
+    prefix: &Path,
+    committed: impl FnOnce(&BTreeMap<PathBuf, Entry>) -> T,
+) -> Result<T> {
     relative(scope, true)?;
     relative(prefix, true)?;
     validate_output_root(root)?;
@@ -759,10 +783,10 @@ pub(super) fn publish_excluding(
     recover(root)?;
     let old = read_manifest(root)?;
     let next = prepare_manifest(root, scope, &old, &mut artifacts, skipped, prefix)?;
-    if artifacts.is_empty() && old == *next {
-        return Ok(());
+    if !artifacts.is_empty() || old != *next {
+        publish_prepared(root, &old, &next, artifacts)?;
     }
-    publish_prepared(root, &old, &next, artifacts)
+    Ok(committed(&next))
 }
 
 // Cached read-only inspections do not establish ownership for a mutation.
@@ -1524,3 +1548,7 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "publish_handoff_tests.rs"]
+mod handoff_tests;

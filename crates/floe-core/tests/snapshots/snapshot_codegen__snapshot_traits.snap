@@ -2,16 +2,6 @@
 source: crates/floe-core/tests/snapshot_codegen.rs
 expression: output
 ---
-type __FloeEqShape = { optional?: boolean; item?: __FloeEqShape; fields?: Record<string, __FloeEqShape> };
-function __floeEq(a: unknown, b: unknown, shape?: __FloeEqShape): boolean {
-  if (a == null || b == null) return a === b || (shape?.optional === true && a == null && b == null);
-  if (typeof a !== "object" || typeof b !== "object") return a === b;
-  const keys = Object.keys(a);
-  if (keys.length !== Object.keys(b).length) return false;
-  return keys.every(k => Object.prototype.hasOwnProperty.call(b, k) &&
-    __floeEq((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], shape?.item ?? shape?.fields?.[k]));
-}
-
 
 
 
@@ -30,7 +20,7 @@ export function User__make(__data: User) {
 }
 
 export function User__eq(self: User, other: string): boolean {
-  return __floeEq(self.name, other);
+  return (((self.name) as string) === (other));
 }
 
 function User__greet(self: User, greeting: string): string {

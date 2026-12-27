@@ -650,7 +650,7 @@ fn cmd_build_stdin() -> Result<()> {
 // ── Build ────────────────────────────────────────────────────────
 
 fn cmd_build(project: &Project, inputs: Option<&mut watch::Inputs>) -> Result<()> {
-    build_project(project, inputs, true)
+    build_project(project, inputs, true, None)
 }
 
 fn compile_project_inputs(
@@ -746,6 +746,7 @@ fn build_project(
     project: &Project,
     mut inputs: Option<&mut watch::Inputs>,
     allow_standalone: bool,
+    generated: Option<&mut std::collections::BTreeSet<PathBuf>>,
 ) -> Result<()> {
     let path = &project.source;
     let mut skipped = Vec::new();
@@ -794,7 +795,7 @@ fn build_project(
             cache.remove();
             // A read-only cache may still contain this stamp. Never retry
             // a rejected partial build with the same cached inputs.
-            return build_project(project, None, false);
+            return build_project(project, None, false, generated);
         }
         emit::artifacts_reusing(
             cwd,
@@ -827,7 +828,15 @@ fn build_project(
     if let Some(cache) = &mut standalone {
         cache.fingerprint_outputs(&artifacts);
     }
-    publish::publish_excluding(&project.output, scope, artifacts, &skipped, &project.prefix)?;
+    if let Some(generated) = generated {
+        publish::publish_excluding_tracked(
+            &project.output, scope, artifacts, &skipped, &project.prefix, generated,
+        )?;
+    } else {
+        publish::publish_excluding(
+            &project.output, scope, artifacts, &skipped, &project.prefix,
+        )?;
+    }
     if let Some((digest, receipt)) = stamp {
         let _ = receipt.save(digest);
     }

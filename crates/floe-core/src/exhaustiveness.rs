@@ -19,6 +19,8 @@ enum TupleSlotValue {
     Bool(bool),
     Variant(String, Vec<Self>, Option<std::sync::Arc<[String]>>),
     Tuple(Vec<Self>),
+    Array(Vec<Self>),
+    UnknownArray,
     Record(Vec<(String, Self)>),
     Unknown,
     StringLiteral(String),
@@ -39,7 +41,6 @@ fn irrefutable(pattern: &Pattern) -> bool {
         PatternKind::Wildcard | PatternKind::Binding(_) => true,
         PatternKind::Tuple(patterns) => patterns.iter().all(irrefutable),
         PatternKind::Record { fields } => fields.iter().all(|(_, pattern)| irrefutable(pattern)),
-        PatternKind::Array { elements, rest } => elements.is_empty() && rest.is_some(),
         _ => false,
     }
 }
@@ -190,6 +191,34 @@ impl Coverage<'_> {
         }
         let resolved = (self.resolve_named)(ty);
         match &resolved {
+            Type::Array(inner) => {
+                // Beyond the longest prefix, every rest pattern behaves identically.
+                // One extra length also witnesses the gap after all exact patterns.
+                let longest = patterns.iter().filter_map(|pattern| match &pattern.kind {
+                    PatternKind::Array { elements, .. } => Some(elements.len()),
+                    _ => None,
+                }).max().unwrap_or(0);
+                let mut values = Vec::new();
+                for length in 0..=longest.saturating_add(1) {
+                    let inputs = (0..length).map(|index| {
+                        let constraints = patterns.iter().filter_map(|pattern| match &pattern.kind {
+                            PatternKind::Array { elements, rest }
+                                if elements.len() == length
+                                    || (rest.is_some() && elements.len() <= length) =>
+                            {
+                                elements.get(index)
+                            }
+                            _ => None,
+                        }).collect();
+                        (inner.as_ref(), constraints)
+                    });
+                    values.extend(self.product_values(inputs, depth, TupleSlotValue::Array));
+                    if values.len() > 256 || !self.budget.spend(1) {
+                        return vec![TupleSlotValue::UnknownArray];
+                    }
+                }
+                values
+            }
             Type::Tuple(items) => {
                 let inputs = items.iter().enumerate().map(|(index, ty)| {
                     let constraints = patterns.iter().filter_map(|pattern| {
@@ -236,6 +265,27 @@ impl Coverage<'_> {
             patterns.iter().any(|pattern| pattern_covers_value(pattern, value, self.budget))
         })
     }
+}
+
+// Prove top-level length coverage without expanding element products. This
+// proof must not replace nested values: siblings may constrain which arm covers
+// a given array value.
+fn array_lengths_are_unconditionally_covered<T>(arms: &[MatchArm<T>]) -> bool {
+    let unconditional = || arms.iter().filter(|arm| arm.guard.is_none())
+        .filter_map(|arm| match &arm.pattern.kind {
+            PatternKind::Array { elements, rest } if elements.iter().all(irrefutable) =>
+                Some((elements.len(), rest.is_some())),
+            _ => None,
+        });
+    let Some(prefix) = unconditional().filter_map(|(length, rest)| rest.then_some(length)).min() else {
+        return false;
+    };
+    if prefix == 0 {
+        return true;
+    }
+    let shorter = unconditional().filter_map(|(length, _)| (length < prefix).then_some(length))
+        .collect::<HashSet<_>>();
+    shorter.len() == prefix
 }
 
 /// Check that all `required` variant names are covered, returning a diagnostic if not.
@@ -388,45 +438,19 @@ pub fn check_match_exhaustiveness<T>(
         diagnostics.push(diag);
     }
 
-    // Array: check empty + non-empty covered
-    if matches!(subject_ty, Type::Array(_)) {
-        let mut has_empty = false;
-        let mut has_nonempty_rest = false;
-        for arm in arms {
-            if arm.guard.is_some() {
-                continue;
-            }
-            if let PatternKind::Array { elements, rest } = &arm.pattern.kind {
-                if elements.is_empty() && rest.is_none() {
-                    has_empty = true;
-                }
-                if rest.is_some() {
-                    has_nonempty_rest = true;
-                }
-            }
-        }
-        let has_any_array_pattern = arms
-            .iter()
-            .any(|a| matches!(a.pattern.kind, PatternKind::Array { .. }));
-        if has_any_array_pattern && !(has_empty && has_nonempty_rest) {
-            let missing = match (has_empty, has_nonempty_rest) {
-                (false, false) => "empty array `[]` and non-empty array `[_, .._]`",
-                (false, true) => "empty array `[]`",
-                (true, false) => "non-empty array `[_, .._]`",
-                _ => unreachable!(),
-            };
-            diagnostics.push(
-                Diagnostic::error(
-                    format!("non-exhaustive match on array: missing {missing}"),
-                    span,
-                )
-                .with_label("not all cases covered")
-                .with_help(
-                    "add match arms for both `[]` and `[_, ..rest]`, or add a `_ ->` catch-all",
-                )
-                .with_error_code(ErrorCode::NonExhaustiveMatch),
-            );
-        }
+    if matches!(subject_ty, Type::Array(_))
+        && !array_lengths_are_unconditionally_covered(arms)
+        && !coverage.product_is_covered(subject_ty, arms)
+    {
+        diagnostics.push(
+            Diagnostic::error(
+                "non-exhaustive match on array: not all lengths and elements are covered",
+                span,
+            )
+            .with_label("not all cases covered")
+            .with_help("cover each shorter length and all elements of a rest pattern, or add a `_ ->` catch-all")
+            .with_error_code(ErrorCode::NonExhaustiveMatch),
+        );
     }
 
     // Bool: check true/false covered
@@ -568,6 +592,15 @@ fn pattern_covers_value(
         PatternKind::Tuple(patterns) => {
             matches!(value, TupleSlotValue::Tuple(values) if patterns.len() == values.len()
                 && patterns.iter().zip(values).all(|(p, v)| pattern_covers_value(p, v, budget)))
+        }
+        PatternKind::Array { elements, rest } => {
+            if matches!(value, TupleSlotValue::UnknownArray) {
+                return elements.is_empty() && rest.is_some();
+            }
+            matches!(value, TupleSlotValue::Array(values)
+                if (elements.len() == values.len()
+                    || (rest.is_some() && elements.len() <= values.len()))
+                && elements.iter().zip(values).all(|(p, v)| pattern_covers_value(p, v, budget)))
         }
         PatternKind::Record { fields } => {
             matches!(value, TupleSlotValue::Record(values) if fields.iter().all(|(key, p)| {

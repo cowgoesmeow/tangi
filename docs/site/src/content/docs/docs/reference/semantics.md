@@ -38,7 +38,7 @@ A transparent alias of a record accepts the same brace constructor as the record
 
 ## Selection and coverage
 
-`match` evaluates its subject once and tries arms in source order. A successful pattern binds names for that arm's guard and body. A false guard resumes the search; only the selected body runs. The first arm above cannot cover every `Measured` value because its guard can fail. Removing the second arm makes the match non-exhaustive. `_` ignores a value; it binds no name. Positional and named variant patterns must follow their declaration's shape.
+`match` evaluates its subject once and tries arms in source order. A successful pattern binds names for that arm's guard and body. A false guard resumes the search; only the selected body runs. The first arm above cannot cover every `Measured` value because its guard can fail. Removing the second arm makes the match non-exhaustive. `_` ignores a value; it binds no name. Positional and named variant patterns must follow their declaration's shape. Named fields must be declared and unique, even when you bind them to aliases. Array matches must cover every possible length and element: `[]` and `[_, _, .._]` miss singletons, and `[]` and `[true, .._]` miss lists starting with `false`.
 
 An `if` expression requires a boolean condition. An `else if` tests its condition only when all preceding conditions failed. The final `else` supplies the remaining case. As with `match`, the selected branch supplies the value and each branch must satisfy the expected result type.
 

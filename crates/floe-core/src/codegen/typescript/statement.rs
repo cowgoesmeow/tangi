@@ -1320,10 +1320,10 @@ impl TypeScriptGenerator<'_> {
                 Step::Bind { name, value } => {
                     docs.push(self.emit_control_flow_capture(name, value));
                 }
-                Step::Callable { name, value } => {
+                Step::Callable { name, value, arity, option_slots } => {
                     docs.push(pretty::concat([
                         pretty::str(format!("const {name} = ")),
-                        self.emit_callable(None, value, &[], true),
+                        self.emit_callable_inputs(None, value, &[], true, Some(*arity), &|slot| option_slots.contains(&slot)),
                         pretty::str(";"),
                     ]));
                 }

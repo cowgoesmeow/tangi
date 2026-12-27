@@ -1306,6 +1306,88 @@ fn fallible_collection_ergonomics_reject_incompatible_payloads() {
 }
 
 #[test]
+fn collection_equality_checks_contents_and_array_length() {
+    strict_run(
+        r#"
+export fn sameMap(a: Map<string, Array<number>>, b: Map<string, Array<number>>): boolean { a == b }
+export fn sameSet(a: Set<number>, b: Set<number>): boolean { a == b }
+export fn sameArray(a: Array<number>, b: Array<number>): boolean { a == b }
+"#,
+        r#"
+const a = new Map([["a", [1]], ["b", [2]]]);
+assert(sameMap(a, new Map([["b", [2]], ["a", [1]]])));
+assert(!sameMap(a, new Map([["a", [1]], ["b", [3]]])));
+assert(!sameMap(a, new Map([["a", [1]], ["c", [2]]])));
+assert(!sameSet(new Set([1]), new Set([2])));
+assert(sameSet(new Set([1, 2]), new Set([2, 1])));
+assert(!sameArray([], new Array<number>(1)));
+"#,
+    );
+}
+
+#[test]
+fn array_position_agrees_with_structural_membership() {
+    strict_run(
+        r#"
+export fn index(xs: Array<Array<number>>, needle: Array<number>): Option<number> { xs |> Array.indexOf(needle) }
+export fn member(xs: Array<Array<number>>, needle: Array<number>): boolean { Array.contains(xs, needle) }
+export fn absent(xs: Array<Option<number>>): Option<number> { Array.indexOf(xs, None) }
+"#,
+        r#"
+const xs = [[1], [2], [1]];
+assert(member(xs, [1]) && index(xs, [1]) === 0);
+assert(!member(xs, [3]) && index(xs, [3]) === undefined);
+const holes = new Array<number | null | undefined>(2);
+holes[1] = null;
+assert(absent(holes) === 1);
+const changing: number[][] = [];
+Object.defineProperty(changing, 0, { configurable: true, get() { delete changing[0]; return [7]; } });
+assert(index(changing, [7]) === 0);
+"#,
+    );
+}
+
+#[test]
+fn collect_visits_only_present_results() {
+    strict_run(
+        r#"
+export fn gatherPrices(xs: Array<Result<number, string>>): Result<Array<number>, Array<string>> { Result.collect(xs) }
+"#,
+        r#"
+type Price = { ok: true; value: number } | { ok: false; error: string };
+const prices = new Array<Price>(6);
+equal(gatherPrices(prices), {ok: true, value: []});
+prices[3] = {ok: true, value: 0};
+equal(gatherPrices(prices), {ok: true, value: [0]});
+prices[1] = {ok: false, error: 'invalid'};
+prices[5] = {ok: false, error: ''};
+equal(gatherPrices(prices), {ok: false, error: ['invalid', '']});
+"#,
+    );
+}
+
+#[test]
+fn primitive_comparisons_keep_strict_semantics_in_collection_callbacks() {
+    strict_run(
+        r#"
+export fn filtered(xs: Array<number>): Array<number> {
+    Array.filterMap(xs, (n: number) => if n % 2 == 0 { Some(n * 3) } else { None })
+}
+export fn same(x: number, y: number): boolean { x == y }
+export fn different(x: string, y: string): boolean { x != y }
+export fn distinct(): boolean { (true != false) == ("a" != "b") }
+"#,
+        r#"
+equal(filtered([0, 1, 2, 3]), [0, 6]);
+equal(same(NaN, NaN), false);
+equal(same(-0, 0), true);
+equal(different("a", "a"), false);
+equal(distinct(), true);
+"#,
+    );
+}
+
+#[test]
 fn fallible_collection_ergonomics_partial_and_sparse_traversal() {
     strict_run(
         r#"

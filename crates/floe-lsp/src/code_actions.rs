@@ -693,7 +693,7 @@ fn qualify_match_type(ty: &Type, module: &str, names: &std::collections::HashSet
 
 // Resolve nominal match subjects through their actual module, not an
 // unrelated same-spelled type in another open document.
-fn match_type(
+pub(super) fn match_type(
     docs: &HashMap<Url, Document>,
     uri: &Url,
     ty: &Type,
@@ -816,7 +816,7 @@ fn imported_match_type(
     ty.clone()
 }
 
-fn named_variant_fields(
+pub(super) fn named_variant_fields(
     docs: &HashMap<Url, Document>,
     uri: &Url,
     owner: &str,
