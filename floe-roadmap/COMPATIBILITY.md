@@ -1,6 +1,6 @@
 # What a 1.0 freeze would cover
 
-0.17 audits the proposed contracts below. The freeze starts only after the RC blockers are cleared. Review changes against the last published compiler, even if current examples still build.
+RC1 compares against `0.27.0-privfloe.2`. The freeze starts only after the [RC blockers](#rc-blockers) are cleared. Review changes against the last published compiler, even if current examples still build.
 
 | Surface | Keep compatible | Outside the promise |
 |---|---|---|
@@ -14,6 +14,10 @@
 ### Compatibility decisions
 
 Before accepting a change, build the same consumer with both compilers. A source break, changed evaluation order, runtime layout change or narrower public input blocks the freeze. Adding a variant can break an exhaustive consumer even if all existing payloads are unchanged. Keep new optional fields omittable and check with exact optional property types. New CLI JSON fields are additive; consumers should ignore unknown fields. Retain the old fixture when adding coverage.
+
+The [0.27 client](../tests/compatibility/0.27/consumer.mts) runs the earlier consumer too. It checks tagged narrowing and exhaustiveness, `Result` payloads and null-only conversion of absent and falsy values. On older releases run only the earlier client. For 0.27 and RC1 all three helpers (`Variant`, `assertNever`, `toNullable`) are shared and must survive the reverse API check.
+
+For each change, record whether existing valid source still checks, emitted values and effects still agree, and strict callers still compile. Treat an intentional rejection of invalid input separately: keep a negative regression and explain the correction. A dependency on new syntax or a new export requires rolling the consumer back with its compiler. No change to the standard library, layout or configuration defaults is implicit in a major version number.
 
 The [0.13 client](../tests/compatibility/0.13/consumer.mts) consumes the frozen 0.12 library through its package exports. Run `node scripts/verify-contracts.mjs /absolute/candidate/floe /absolute/previous/floe` on Linux. It keeps the same project and caches through install, upgrade and rollback, checks the public API in both directions and compiles the strict client each time. Each stage changes and restores an implementation without changing the source length or public API, checks successful and failed timing reports, compares every published file after a broken edit, runs the client with Bun, repairs the source and reruns it with Node. The single-binary form checks one stage during `bun run verify`. CLI helper tests also cover opt-out, collisions and variant exhaustiveness.
 
