@@ -263,14 +263,16 @@ impl<'src> CstParser<'src> {
                 if self.current_kind() == Some(TokenKind::LeftParen) {
                     self.bump();
                     self.eat_trivia();
-                    while self.current_kind() != Some(TokenKind::RightParen)
-                        && self.current_kind().is_some()
-                    {
+                    while !self.at(&TokenKind::RightParen) && !self.at_end() {
+                        let previous = self.pos;
                         self.parse_call_arg();
                         self.eat_trivia();
                         if self.current_kind() == Some(TokenKind::Comma) {
                             self.bump();
                             self.eat_trivia();
+                        }
+                        if self.pos == previous {
+                            break;
                         }
                     }
                     self.expect(&TokenKind::RightParen);
@@ -448,7 +450,23 @@ impl<'src> CstParser<'src> {
 
             _ => {
                 self.builder.start_node(SyntaxKind::ERROR.into());
-                if let Some(kind) = self.current_kind() {
+                // Leave enclosing delimiters and the next declaration to their
+                // callers so a missing operand does not swallow valid syntax.
+                let missing_expression = self.at_end() || matches!(
+                    self.current_kind(),
+                    None
+                        | Some(
+                            TokenKind::RightParen
+                                | TokenKind::RightBracket
+                                | TokenKind::RightBrace
+                                | TokenKind::Comma
+                                | TokenKind::Const
+                                | TokenKind::Fn
+                        )
+                );
+                if missing_expression {
+                    self.error("expected expression; add a value or expression here");
+                } else if let Some(kind) = self.current_kind() {
                     self.error(&format!("unexpected token: {kind:?}"));
                     self.bump();
                 }
@@ -756,6 +774,7 @@ impl<'src> CstParser<'src> {
             }
             if self.pos == prev_pos && !self.at_end() {
                 self.bump();
+                self.eat_trivia();
             }
         }
 
@@ -781,6 +800,7 @@ impl<'src> CstParser<'src> {
             }
             if self.pos == prev_pos && !self.at_end() {
                 self.bump();
+                self.eat_trivia();
             }
         }
 
@@ -803,7 +823,18 @@ impl<'src> CstParser<'src> {
             self.eat_trivia();
         }
 
-        self.expect(&TokenKind::ThinArrow);
+        if self.at(&TokenKind::ThinArrow) {
+            self.bump();
+        } else {
+            self.error_kind(
+                "expected `->` after match pattern; write `pattern -> expression`",
+                super::CstErrorKind::UnexpectedToken,
+            );
+            if self.at_end() || self.at(&TokenKind::RightBrace) || self.at(&TokenKind::Comma) {
+                self.builder.finish_node();
+                return;
+            }
+        }
         self.eat_trivia();
         self.parse_expr();
         self.builder.finish_node();
@@ -1068,6 +1099,7 @@ impl<'src> CstParser<'src> {
             self.eat_trivia();
             if self.pos == prev_pos && !self.at_end() {
                 self.bump();
+                self.eat_trivia();
             }
         }
 

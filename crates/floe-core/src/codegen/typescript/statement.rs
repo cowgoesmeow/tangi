@@ -346,6 +346,15 @@ impl<'a> TypeScriptGenerator<'a> {
 
     // ── Const ────────────────────────────────────────────────────
 
+    fn contains_tuple(ty: &Type) -> bool {
+        match ty {
+            Type::Tuple(_) => true,
+            Type::Array(item) => Self::contains_tuple(item),
+            Type::Record(fields) => fields.iter().any(|(_, ty)| Self::contains_tuple(ty)),
+            _ => false,
+        }
+    }
+
     fn emit_const(&mut self, decl: &TypedConstDecl) -> Document {
         let mut docs = Vec::new();
         if decl.exported {
@@ -374,6 +383,14 @@ impl<'a> TypeScriptGenerator<'a> {
         {
             // TS retains a called selector's union even for a writable binding.
             docs.push(pretty::str(": string"));
+        } else if decl.mutable
+            && decl.type_ann.is_none()
+            && Self::contains_tuple(&decl.value.ty)
+            && let Some(ty) = self.callback_input(&decl.value.ty)
+        {
+            // A later assignment may come from a readonly tuple result.
+            // `satisfies` alone leaves the initializer's mutable tuple type.
+            docs.push(pretty::str(format!(": {ty}")));
         }
         docs.push(pretty::str(" = "));
         if widen_union {
@@ -385,7 +402,17 @@ impl<'a> TypeScriptGenerator<'a> {
             docs.push(pretty::str(") as "));
             docs.push(annotation);
         } else {
+            // Preserve a fresh tuple's arity at its original inferred binding,
+            // before identifiers carry it into arrays and callback inputs.
+            let previous = self.capture_context;
+            if decl.type_ann.is_none()
+                && matches!(decl.value.ty.as_ref(), Type::Tuple(_))
+                && previous == CaptureContext::Expression
+            {
+                self.capture_context = CaptureContext::ControlFlow;
+            }
             docs.push(self.emit_expr(&decl.value));
+            self.capture_context = previous;
         }
         docs.push(pretty::str(";"));
         pretty::concat(docs)

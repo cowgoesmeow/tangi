@@ -6,6 +6,73 @@ from .conftest import URI, open_doc
 from . import fixtures as F
 
 
+@pytest.mark.parametrize("broken,repaired,target,message", [
+    ("const value = (1 +)", "const value = (1 + 2)", ")", "expected expression"),
+    ("const value = 1 +)", "const value = 1 + 2", ")", "expected expression"),
+    ("fn f() { 1 +) }", "fn f() { 1 + 2 }", ")", "expected expression"),
+    ('test "broken" { 1 +) }', 'test "broken" { 1 + 2 }', ")", "expected expression"),
+    ("const value = match true { true }",
+     "const value = match true { true -> 1, false -> 2 }", "}", "pattern -> expression"),
+    ("const value = match true { true -> , false -> 2 }",
+     "const value = match true { true -> 1, false -> 2 }", ",", "expected expression"),
+    ('import { value } from "./missing_recovery_module"\nconst answer = value',
+     "const answer = 1", '"./missing_recovery_module"', "cannot find module"),
+    ('fn take(x: number): number { x }\nconst value = take("bad")',
+     "fn take(x: number): number { x }\nconst value = take(1)", '"bad"', "expected"),
+])
+def test_incomplete_edit_diagnostics_and_repair(lsp, broken, repaired, target, message):
+    source = broken + "\nconst intact = 42"
+    result = open_doc(lsp, URI, source)
+    error, = result.errors
+    assert message in error["message"].lower(), error
+    offset = source.rindex(target)
+    line = source[:offset].count("\n")
+    column = offset - (source.rfind("\n", 0, offset) + 1)
+    assert error["range"]["start"]["line"] == line, error
+    assert error["range"]["start"]["character"] <= column, error
+    assert error["range"]["end"]["line"] == line, error
+    assert error["range"]["end"]["character"] >= column + len(target), error
+    lsp.send("textDocument/didChange", {
+        "textDocument": {"uri": URI, "version": 2},
+        "contentChanges": [{"text": repaired + "\nconst intact = 42"}],
+    }, notification=True)
+    publications = lsp.collect_notifications("textDocument/publishDiagnostics", timeout=10, uri=URI)
+    assert publications, "Repair must publish diagnostics"
+    assert not [d for d in publications[-1]["params"]["diagnostics"] if d.get("severity") == 1]
+
+
+def test_interpolation_error_survives_independent_broken_statement(lsp):
+    source = "const text = `${1 +}`\nconst broken = (1 +)"
+    result = open_doc(lsp, URI, source)
+    assert len(result.errors) == 2, result.errors
+    assert [error["range"]["start"] for error in result.errors] == [
+        {"line": 0, "character": source.index("}")},
+        {"line": 1, "character": source.splitlines()[1].index(")")},
+    ]
+    assert all("expected expression" in error["message"] for error in result.errors)
+    lsp.send("textDocument/didChange", {
+        "textDocument": {"uri": URI, "version": 2},
+        "contentChanges": [{"text": "const text = `${1 + 2}`\nconst broken = (1 + 2)"}],
+    }, notification=True)
+    publications = lsp.collect_notifications("textDocument/publishDiagnostics", timeout=10, uri=URI)
+    assert publications
+    assert not [d for d in publications[-1]["params"]["diagnostics"] if d.get("severity") == 1]
+
+
+@pytest.mark.parametrize("source", ["const x = mock<User>(", "const x = mock<User>(]"])
+def test_unfinished_mock_arguments_respond_and_recover(lsp, source):
+    result = open_doc(lsp, URI, source)
+    assert any("RightParen" in error["message"] for error in result.errors), result.errors
+    for index, error in enumerate(result.errors):
+        assert error not in result.errors[:index], result.errors
+    lsp.send("textDocument/didChange", {
+        "textDocument": {"uri": URI, "version": 2},
+        "contentChanges": [{"text": "const x = 1"}],
+    }, notification=True)
+    publications = lsp.collect_notifications("textDocument/publishDiagnostics", timeout=10, uri=URI)
+    assert publications
+    assert not [d for d in publications[-1]["params"]["diagnostics"] if d.get("severity") == 1]
+
 # ── Valid files: no errors expected ──────────────────────────────
 
 
@@ -145,6 +212,16 @@ const invalid = f("wrong", false)
     result = open_doc(lsp, URI, source)
     assert result.errors
     assert {e["range"]["start"]["line"] for e in result.errors} == {4}, result.errors
+
+
+def test_bare_map_size_preserves_unknown_entry_types(lsp):
+    source = """fn size(xs: Map): number { xs |> Map.size }
+fn direct(xs: Map): number { Map.size(xs) }
+fn narrow(xs: Map): Map<string, number> { xs }
+"""
+    result = open_doc(lsp, URI, source)
+    assert [e["range"]["start"]["line"] for e in result.errors] == [2], result.errors
+    assert "Map<string, number>" in result.errors[0]["message"]
 
 
 def test_stdlib_pipe_extra_argument_errors(lsp):

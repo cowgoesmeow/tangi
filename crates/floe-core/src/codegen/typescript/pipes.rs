@@ -125,12 +125,14 @@ impl TypeScriptGenerator<'_> {
 
     pub(super) fn callback_input(&self, ty: &Type) -> Option<String> {
         match ty {
-            Type::Var(_) => self
-                .ctx
-                .resolution
-                .generic_names
-                .get(&ty.var_id()?)
-                .cloned(),
+            Type::Var(_) => {
+                let resolved = ty.resolved();
+                if matches!(resolved, Type::Var(_)) {
+                    self.ctx.resolution.generic_names.get(&ty.var_id()?).cloned()
+                } else {
+                    self.callback_input(&resolved)
+                }
+            }
             Type::Named(name) if self.ctx.type_defs.contains_key(name) => {
                 Some(intrinsic_parameter(ty))
             }

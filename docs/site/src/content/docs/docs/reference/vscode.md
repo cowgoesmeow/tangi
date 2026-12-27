@@ -12,18 +12,18 @@ Install [Floe (Private Fork)](https://open-vsx.org/extension/cowgoesmoo/floe) (`
 
 ### From a fork release
 
-Download `floe-vscode-0.27.0-privfloe.2.vsix` and `SHA256SUMS` from the
+Download `floe-vscode-1.0.0-privfloe.1.vsix` and `SHA256SUMS` from the
 [public downloads](https://github.com/cowgoesmeow/floe-releases/releases).
 Verify the VSIX checksum before installing:
 
 ```bash
-vsix=floe-vscode-0.27.0-privfloe.2.vsix
+vsix=floe-vscode-1.0.0-privfloe.1.vsix
 awk -v file="$vsix" '$2 == file { hash = $1; count++ }
   END { if (count != 1) exit 1; print hash "  " file }' SHA256SUMS |
   sha256sum --strict -c - && code --install-extension "./$vsix" --force
 ```
 
-The 0.27 VSIX (`cowgoesmoo.floe` version `0.27.101`) targets `0.27.0-privfloe.2`. Open a `.fl` file in a trusted folder to start discovery. The extension checks an explicit path, project mise pin, compatible `PATH` compiler and verified editor cache, in order. Install missing pins with `mise install`. In Restricted Mode only syntax highlighting and snippets are available.
+The RC1 VSIX (`cowgoesmoo.floe` version `1.0.1`) targets `1.0.0-privfloe.1`. Open a `.fl` file in a trusted folder to start discovery. The extension checks an explicit path, project mise pin, compatible `PATH` compiler and verified editor cache, in order. Install missing pins with `mise install`. In Restricted Mode only syntax highlighting and snippets are available.
 
 When prompted, choose **Install compiler** to download a verified binary into editor storage on Linux x64 or ARM64 (glibc), or Windows x64. This requires `tar` and leaves your shell untouched. Click the Floe status bar item to inspect the compiler path and server state. Use **Floe: Select Compiler** for manual selection, or **Floe: Update Compiler** to refresh the managed compiler for this extension version.
 

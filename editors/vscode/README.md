@@ -41,7 +41,7 @@ If none is available, the default is to **ask**. Managed installs support **Linu
 For terminal builds and CI, [install mise and Bun](https://floe.cowgoesmoo.org/start/) and pin the same release in your project:
 
 ```sh
-mise use github:cowgoesmeow/floe-releases@0.27.0-privfloe.2
+mise use github:cowgoesmeow/floe-releases@1.0.0-privfloe.1
 mise exec -- floe --version
 ```
 
@@ -63,7 +63,7 @@ Open the Command Palette and type `Floe:`.
 | --- | --- | --- |
 | `floe.serverPath` | Empty | Automatic discovery. Set an absolute executable path to override it. |
 | `floe.compiler.autoInstall` | `prompt` | Ask first, download automatically (`always`), or do neither (`never`). User setting only. |
-| `floe.compiler.version` | `bundled` | Target this extension’s release, or require an exact version such as `0.27.0-privfloe.2`. Only the matched release has download checksums; supply other versions yourself. |
+| `floe.compiler.version` | `bundled` | Target this extension’s release, or require an exact version such as `1.0.0-privfloe.1`. Only the matched release has download checksums; supply other versions yourself. |
 | `floe.compiler.useMise` | `true` | Consult project mise pins before PATH. |
 | `floe.trace.server` | `off` | Set to `messages` or `verbose` to trace language-server communication. |
 

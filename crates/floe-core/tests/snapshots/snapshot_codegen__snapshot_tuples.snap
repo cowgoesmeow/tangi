@@ -2,11 +2,11 @@
 source: tests/snapshot_codegen.rs
 expression: output
 ---
-const point = [10, 20];
+const point = ([10, 20] satisfies readonly [unknown, unknown]);
 
-const entry = ["key", 42];
+const entry = (["key", 42] satisfies readonly [unknown, unknown]);
 
-const triple = [1, "two", true];
+const triple = ([1, "two", true] satisfies readonly [unknown, unknown, unknown]);
 
 const origin: readonly [number, number] = [0, 0];
 

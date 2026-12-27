@@ -350,6 +350,8 @@ result |> Result.mapErr(Validation)  // instead of Result.mapErr((e) => Validati
 
 ## Pipe Operator
 
+`xs |> Array.reduce((acc, x) => (acc[0] + x, acc[1] + 1), (0, 0))` infers the tuple accumulator from the initial value and `x` from `xs: Array<number>`. Return the same accumulator type on every branch.
+
 ```floe
 // Default: piped value becomes first argument (shorthand)
 users |> filter(.active) |> map(.name) |> sortWith(compareName)

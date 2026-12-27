@@ -183,6 +183,25 @@ to its absolute path. This focused corpus checks direct date-fns and Valibot
 calls, Zustand and Effect adapters, runtime results, repeated-build declaration
 stability and strict declaration consumers across all three TypeScript versions.
 Unsupported nested record fields identify the field path in E059 diagnostics.
+The qualification fixture also packs the generated package with `npm pack`
+and checks an extracted, bare-package consumer with all three TypeScript
+versions. It checks nested Kysely projections, partial mapped inputs, constrained
+generic keys with inferred and partially explicit type arguments, Zod literal
+overloads and nullable/optional schema results. Packing requires `npm` and `tar`;
+no package installation or network access occurs during verification.
+These checks use `strict`, `exactOptionalPropertyTypes` and
+`noUncheckedIndexedAccess`; dependency declarations use `skipLibCheck`.
+This is not a guarantee that every dependency's own declarations pass all three
+compilers without `skipLibCheck`.
+
+Two syntax boundaries matter when copying TypeScript examples:
+
+- `{}` is a Floe unit/block expression, not an empty JavaScript record. Passing
+  it to a partial-record parameter can report **E001**. Expose a typed
+  TypeScript factory returning the empty record, then call that factory from
+  Floe; nonempty records such as `{ name: "Ada" }` work directly.
+- `null` and `undefined` literals are not Floe expressions. Use `None` for
+  absence and a typed TypeScript adapter when the distinction matters.
 
 Some forms, including destructured bindings and JSX callbacks, still use the compatibility resolver. **W004** means that resolver could not check the call. A failed native query never retries through it.
 
@@ -402,6 +421,27 @@ still yields `None` or `Unchanged`. Keep inferred returns optional in TypeScript
 A required structural Floe record contract needs explicit construction of its
 required fields from the imported value; annotating the return alone does not
 materialize missing keys.
+
+Imported nullable record fields normalize absence to `undefined`. Forwarding
+such a field into a null-only validator can therefore change its meaning:
+Zod's `.nullable()` accepts `null`, not `undefined`. Keep the producer and
+validation together in TypeScript when null identity must be preserved, or
+convert the field explicitly at the TypeScript boundary. For example, with
+helpers enabled:
+
+```ts
+import { toNullable } from "@acme/users/helpers";
+import { nullableName } from "@acme/users";
+import { z } from "zod";
+
+const value = nullableName();
+const checked = z.object({ name: z.string().nullable() }).parse({
+  name: toNullable(value.name),
+});
+```
+
+`toNullable` converts a value, not an entire record recursively. Do not apply it
+to `Settable` values, where omission and clearing are distinct operations.
 
 ### Consuming tagged unions from TypeScript
 

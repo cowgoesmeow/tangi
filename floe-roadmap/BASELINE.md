@@ -25,6 +25,31 @@ From 0.16 the Linux gate uses `taskset` on the first two permitted CPUs (one if 
 
 A median increase above 20% fails. Timings with at least 20 samples also fail when p95 rises by **both** more than 50% and more than 1 ms. Investigate failures using the reported baseline and candidate values; do not compare debug and optimized binaries.
 
+## RC1 qualification
+
+Published `0.27.0-privfloe.2` versus stripped `1.0.0-privfloe.1` from `467dcf12195a`, Linux x64, Bun 1.4.5, Node 26.15.1. All nine budgets passed six alternating pairs on CPUs 0,1. Median cold build 16.60 → 16.93 ms, 25-file check 17.56 → 17.44 ms, runtime 0.732 → 0.625 ms, warm edit 0.130 → 0.141 ms, foreign edit 0.385 → 0.364 ms, hover 0.041 → 0.044 ms, server peak 48,896 → 48,596 KiB, 50-suite run 149.79 → 151.02 ms and test peak 30,314 → 30,370 KiB.
+
+| Separate workload, median (min–max) | 0.27 | RC1 |
+|---|---:|---:|
+| First build, 1 file (ms) | 25.80 (23.15–30.63) | 25.15 (24.17–38.99) |
+| First build, 50 files (ms) | 40.16 (36.99–59.32) | 40.32 (38.03–41.59) |
+| First build, 1,000 files (ms) | 267.57 (261.69–284.71) | 292.26 (270.16–315.50) |
+| Repeat build, 1,000 files (ms) | 25.44 | 24.96 |
+| Body edit, 40 files (ms) | 31.74 (28.57–31.94) | 31.12 (30.06–32.27) |
+| Vite HMR (ms) | 2.70 (1.85–7.08) | 1.95 (1.60–3.62) |
+| Editor burst tail (ms) | 25.79 (22.98–41.58) | 27.02 (23.16–49.71) |
+| Burst peak / final RSS (MiB) | 60.91 (42.78–77.61) / 59.70 | 63.25 (57.02–88.93) / 61.53 |
+| Dependency edit (ms) | 47.80 (44.29–58.47) | 50.31 (44.32–77.92) |
+| Dependency peak / final RSS (MiB) | 134.80 (100.40–139.54) / 132.94 | 99.88 (96.47–104.80) / 99.34 |
+
+Five standalone rounds, three service rounds, twelve paired 80-edit bursts and six paired 384-edit runs with 24 dependency changes. The first large build took 9% longer, ordinary bursts used more memory and dependency edits slowed even though peak RSS fell in the six short dependency runs. Neither memory stretch target was met.
+
+With `FLOE_LSP_AMBIENT=1 FLOE_LSP_DEPENDENCY_CHANGES=1 FLOE_LSP_TRIALS=120 bun tests/lsp/bench_edits.ts CLI`, a single 1,920-edit session per compiler ended at 100.80 → 101.21 MiB. The last 20 samples had median RSS 100.92 → 100.85 MiB. Median dependency latency was 52.90 → 47.36 ms. The short-run memory advantage did not persist.
+
+### Generated output
+
+`bun run bench:generated` stayed at 2,797 JS bytes and 549 bundled. The seven-case bundle remained 868 bytes versus 508 handwritten. Using unchanged 0.27 store sources, `floe build src --emit js` and `bun build --minify` produced identical sizes for `checkout.js` (10,008 bytes, 1,255 bundled). The `emitted_simplification` fixture with repeated `filterMap` and dynamic updates fell from 2,610 to 2,317 bytes and from 575 to 465 bundled. Node and Bun agreed on values, omission and evaluation order. Node mapped the thrown error to the Floe line; Bun running the TypeScript fixture directly reported the generated TypeScript location.
+
 ## 0.27 qualification
 
 Published 0.26 versus the stripped 0.27 Linux x64 CLI from `3c5603971a96`. All nine budgets passed six alternating pairs on CPUs 0,1. Median cold build 16.72 → 16.59 ms, 25-file check 17.39 → 17.23 ms, runtime 0.681 → 0.625 ms, warm edit 0.126 → 0.131 ms, foreign edit 0.366 → 0.358 ms, hover 0.039 → 0.042 ms, server peak 49,050 → 48,984 KiB, 50-suite run 151.67 → 153.34 ms and test peak 30,334 → 30,332 KiB.
