@@ -129,6 +129,23 @@ pub(super) fn imported_type_context(
     source
 }
 
+pub(super) fn parameter_to_ts(
+    param: &crate::parser::ast::Param,
+    trailing_default: bool,
+) -> String {
+    let ty = param.type_ann.as_ref().map(type_expr_to_ts)
+        .unwrap_or_else(|| "any".to_string());
+    if param.default.is_some() {
+        if trailing_default {
+            format!("{}?: {ty}", param.name)
+        } else {
+            format!("{}: {ty} | undefined", param.name)
+        }
+    } else {
+        format!("{}: {ty}", param.name)
+    }
+}
+
 /// Information about a const declaration that calls an imported function.
 pub(super) struct ProbeCall {
     /// Index for the probe variable name: `_r0`, `_r1`, etc.
@@ -620,14 +637,11 @@ pub(super) fn plan_probe(
             let params: Vec<String> = func
                 .params
                 .iter()
-                .map(|p| {
-                    let ty = p
-                        .type_ann
-                        .as_ref()
-                        .map(type_expr_to_ts)
-                        .unwrap_or_else(|| "any".to_string());
-                    format!("{}: {}", p.name, ty)
-                })
+                .enumerate()
+                .map(|(index, param)| parameter_to_ts(
+                    param,
+                    func.params[index..].iter().all(|param| param.default.is_some()),
+                ))
                 .collect();
             let ret = func
                 .return_type
@@ -657,15 +671,11 @@ pub(super) fn plan_probe(
             let params: Vec<String> = func
                 .params
                 .iter()
-                .map(|p| {
-                    let ty = p
-                        .type_ann
-                        .as_ref()
-                        .map(type_expr_to_ts)
-                        .unwrap_or_else(|| "any".to_string());
-                    let opt = if p.default.is_some() { "?" } else { "" };
-                    format!("{}{opt}: {}", p.name, ty)
-                })
+                .enumerate()
+                .map(|(index, param)| parameter_to_ts(
+                    param,
+                    func.params[index..].iter().all(|param| param.default.is_some()),
+                ))
                 .collect();
             let ret = func
                 .return_type

@@ -402,14 +402,15 @@ impl<'a> Plan<'a> {
             write!(self.source, "declare function {}", f.name).ok()?;
             type_parameters(&mut self.source, &f.type_params)?;
             self.source.push('(');
-            for param in &f.params {
+            for (index, param) in f.params.iter().enumerate() {
                 write!(
                     self.source,
-                    "{}:{},",
-                    param.name,
-                    type_expr_to_ts(param.type_ann.as_ref()?)
-                )
-                .ok()?;
+                    "{},",
+                    super::probe_gen::parameter_to_ts(
+                        param,
+                        f.params[index..].iter().all(|param| param.default.is_some()),
+                    )
+                ).ok()?;
             }
             let result = type_expr_to_ts(ret);
             if f.async_fn && !result.starts_with("Promise<") {
