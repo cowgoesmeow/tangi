@@ -60,7 +60,7 @@ Control `0.27.0-privfloe.2` → `1.0.0-privfloe.1` (compiler `467dcf12195a`) →
 |---|---|
 | Linux x64, glibc 2.39, mise 2026.12.10 | Native install, upgrade and rollback passed. |
 | Linux ARM64, glibc 2.43, mise 2026.12.16 | Native checksummed installation, failed edit, recovery and rollback passed on a separate ARM host. QEMU also passed. |
-| Windows x64 | Wine exercised version-pinned mise installs, Node/Bun consumers and rollback. Wine warned about mise alias links. Native Windows remains unverified. |
+| Windows x64 | Wine exercised version-pinned mise installs, compilation and rollback. Linux ran TypeScript, Node and Bun against the generated output. Wine warned about mise alias links. Native Windows remains unverified. |
 | VS Code, Linux x64 | Installed `cowgoesmoo.floe` 0.27.101 → 1.0.1 → 0.27.101 in one profile. Verified completions, diagnostics, formatting and restart, including mixed-package navigation, rename and auto-import on the candidate. |
 | Neovim, Linux x64 | Both package clients reattached after restart. Checked the visible completion menu, cross-package definition and rename edits, TypeScript import edits, and diagnostics after breaking and repairing an import. |
 
