@@ -216,6 +216,7 @@ impl<'a> TypeScriptGenerator<'a> {
         }
 
         let mut docs = vec![
+            pretty::str("("),
             self.emit_pattern_condition(subject, &arm.pattern),
             pretty::str(" ? "),
             self.emit_match_body(subject, &arm.pattern, &arm.body),
@@ -226,6 +227,7 @@ impl<'a> TypeScriptGenerator<'a> {
         } else {
             docs.push(self.emit_match_arms(subject, arms, index + 1));
         }
+        docs.push(pretty::str(")"));
         pretty::concat(docs)
     }
 

@@ -4,8 +4,8 @@ expression: output
 ---
 const value: string | null | undefined = "hello";
 
-const _result = value != null ? (() => { const s = value; return s; })() : value == null ? "nothing" : (() => { throw new Error("non-exhaustive match"); })();
+const _result = (value != null ? (() => { const s = value; return s; })() : (value == null ? "nothing" : (() => { throw new Error("non-exhaustive match"); })()));
 
 const empty = ((undefined) satisfies number | null | undefined) as number | null | undefined;
 
-const _default = empty != null ? (() => { const n = empty; return n; })() : empty == null ? 0 : (() => { throw new Error("non-exhaustive match"); })();
+const _default = (empty != null ? (() => { const n = empty; return n; })() : (empty == null ? 0 : (() => { throw new Error("non-exhaustive match"); })()));
