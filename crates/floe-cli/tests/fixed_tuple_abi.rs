@@ -10,6 +10,7 @@ fn fixed_tuple_trusted_call_preserves_positions_and_effects() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(root.join("package.json"), r#"{"type":"commonjs"}"#).unwrap();
+    fs::write(root.join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"exactOptionalPropertyTypes":true,"target":"ES2022","module":"Node16","moduleResolution":"Node16"}}"#).unwrap();
     fs::write(root.join("foreign.ts"), r#"
 let calls = 0;
 export function tuple(value: [{ label?: string }, { label?: string }]): boolean {
@@ -22,21 +23,28 @@ export function distinct(value: [{ count?: number }, { enabled?: boolean; note?:
   return value.length === 2 && value[0].count === 0 && value[1].enabled === false && value[1].note === '';
 }
 export function count(): number { return calls; }
+export function both<const T extends readonly string[]>(a: T, b: string[]): number {
+  if (!Object.is(a, b) || a.join(':') !== 'left:right') throw Error('repeated pipe identity');
+  b.push('tail');
+  return a.length;
+}
 "#).unwrap();
-    fs::write(root.join("main.fl"), r#"import trusted { tuple, distinct } from "./foreign"
+    fs::write(root.join("main.fl"), r#"import trusted { tuple, distinct, both } from "./foreign"
 export fn empty(): boolean { tuple([{ label: None }, { label: None }]) }
 export fn present(): boolean { distinct([{ count: Some(0) }, { enabled: Some(false), note: Some("") }]) }
+export fn repeated(): number { ["left", "right"] |> both(_, _) }
 "#).unwrap();
     success(Command::new(env!("CARGO_BIN_EXE_floe"))
         .current_dir(root).args(["build", "main.fl", "--out-dir", "."]).output().unwrap());
     fs::write(root.join("driver.ts"), r#"
-import { empty, present } from './main';
+import { empty, present, repeated } from './main';
 import { count } from './foreign';
 if (!empty() || !present() || count() !== 2) throw Error('tuple call or repeated effect');
+if (repeated() !== 3) throw Error('const generic repeated pipe');
 "#).unwrap();
     let compiler = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/bin/tsc");
     success(Command::new("node").current_dir(root).arg(compiler)
-        .args(["--strict", "--exactOptionalPropertyTypes", "--noEmitOnError", "--target", "es2022", "--module", "node16", "--outDir", "dist", "driver.ts"])
+        .args(["--ignoreConfig", "--strict", "--exactOptionalPropertyTypes", "--noEmitOnError", "--target", "es2022", "--module", "node16", "--outDir", "dist", "driver.ts"])
         .output().unwrap());
     success(Command::new("node").current_dir(root).arg("dist/driver.js").output().unwrap());
 }
