@@ -24,6 +24,28 @@ export const demos = [
     link: "/tutorials/migration/",
   },
   {
+    label: "Find a bundle",
+    name: "findBundle",
+    file: "bundles",
+    source: `export fn findBundle(bundles: Array<Array<string>>, requested: Array<string>): string {
+    match Array.indexOf(bundles, requested) {
+        Some(index) -> \`Bundle \${index + 1}\`,
+        None -> "Not stocked",
+    }
+}`,
+    typescript: `export function findBundle(bundles: string[][], requested: string[]): string {
+  const index = bundles.findIndex(items =>
+    items.length === requested.length &&
+    items.every((sku, i) => sku === requested[i])
+  );
+  return index < 0 ? "Not stocked" : \`Bundle \${index + 1}\`;
+}`,
+    note: "The customer sends a fresh list of SKUs. Floe compares the contents in order, while JavaScript’s indexOf checks array identity. Matching on Option keeps the missing case separate from the first bundle at index zero.",
+    call: 'findBundle([["tea"], ["tea", "cup"]], ["tea", "cup"])',
+    result: "Bundle 2",
+    link: "/tutorials/migration/",
+  },
+  {
     label: "Data types",
     name: "label",
     file: "delivery",

@@ -1,4 +1,18 @@
-import trusted { unitPrice, shippingCents } from "../catalog/index"
+import trusted { unitPrice, shippingCents, discounts } from "../catalog/index"
+
+export fn coupon(code: string): string {
+    match Record.get(discounts, code) {
+        Some(cents) -> `Discount cents: ${cents}`,
+        None -> "Unknown coupon",
+    }
+}
+
+export fn findBundle(bundles: Array<Array<string>>, requested: Array<string>): string {
+    match Array.indexOf(bundles, requested) {
+        Some(index) -> `Bundle ${index + 1}`,
+        None -> "Not stocked",
+    }
+}
 
 // The migrated business rule consumes the existing TypeScript catalog.
 export fn quote(sku: string, quantity: number): Result<number, string> {
