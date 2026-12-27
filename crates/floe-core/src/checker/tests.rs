@@ -3507,6 +3507,20 @@ fn named_variant_accepts_named_pattern_with_rename() {
 // ── Literal pattern type checking ────────────────────────────
 
 #[test]
+fn numeric_ranges_require_numeric_subjects() {
+    for ty in ["string", "boolean", "Option<number>", "number"] {
+        let diags = check(&format!(
+            "export fn within(x: {ty}): boolean {{ match x {{ 1..10 -> true, _ -> false }} }}"
+        ));
+        assert_eq!(
+            has_error(&diags, ErrorCode::LiteralPatternMismatch),
+            ty != "number",
+            "{ty}: {diags:?}"
+        );
+    }
+}
+
+#[test]
 fn bool_literal_on_string_type_errors() {
     let source = r#"
         const _s = "hello"
