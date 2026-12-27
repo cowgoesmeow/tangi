@@ -1013,6 +1013,15 @@ impl<'a> TypeScriptGenerator<'a> {
             }
             let tail = matches!(item.kind, ItemKind::Expr(_))
                 && std::ptr::eq(item, items.last().expect("nonempty collect"));
+            if tail
+                && crate::lowering::returns::needs_plan(expr)
+                && !crate::lowering::returns::has_unwrap(expr)
+            {
+                inner.push(pretty::str(
+                    "if ($errors.length) return { ok: false as const, error: $errors };",
+                ));
+                inner.push(pretty::line());
+            }
             let reads = self.collect_read_dependencies(expr);
             // A plain success tail is evaluated only after the final error
             // check, so its local bindings already have valid values.
@@ -1041,17 +1050,7 @@ impl<'a> TypeScriptGenerator<'a> {
                 ";".to_owned()
             }));
             if let Some(decl) = binding {
-                let fallback = match &decl.binding {
-                    ConstBinding::Name(_) => "undefined",
-                    ConstBinding::Tuple(_) => "[]",
-                    ConstBinding::Object(_) => "{}",
-                };
-                inner.push(pretty::line());
-                inner.push(pretty::str(if decl.mutable { "let " } else { "const " }));
-                inner.push(self.emit_binding(&decl.binding));
-                inner.push(pretty::str(format!(
-                    " = {ready} ? {temp}.value : {fallback} as any;"
-                )));
+                inner.push(self.emit_collect_binding(decl, &ready, &temp));
                 let read = vec![(ready, reader.clone())];
                 restored.push((item.span, self.collect_reads.insert(item.span, read)));
             } else if let ItemKind::Assign { name, .. } = &item.kind {
@@ -1076,6 +1075,25 @@ impl<'a> TypeScriptGenerator<'a> {
             has_await,
             uses_reader.then_some((&skip, &reader)),
         )
+    }
+
+    fn emit_collect_binding(
+        &mut self,
+        decl: &crate::parser::ast::TypedConstDecl,
+        ready: &str,
+        temp: &str,
+    ) -> Document {
+        let fallback = match &decl.binding {
+            ConstBinding::Name(_) => "undefined",
+            ConstBinding::Tuple(_) => "[]",
+            ConstBinding::Object(_) => "{}",
+        };
+        pretty::concat([
+            pretty::line(),
+            pretty::str(if decl.mutable { "let " } else { "const " }),
+            self.emit_binding(&decl.binding),
+            pretty::str(format!(" = {ready} ? {temp}.value : {fallback} as any;")),
+        ])
     }
 
     fn emit_plain_collect_item(

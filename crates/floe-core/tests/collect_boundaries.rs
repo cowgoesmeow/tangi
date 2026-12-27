@@ -315,3 +315,32 @@ const result = shadow(() => ({ok:false,error:'next'}), x => {
 if (result.ok || result.error.join() !== 'next,independent' || calls !== 1) throw Error('lexical dependency');
 "#);
 }
+
+#[test]
+fn success_only_match_tails_wait_until_collection_succeeds() {
+    run(r#"
+export fn synchronous(next: () -> Result<string, string>, load: () -> boolean, effect: () -> number) {
+    collect {
+        const x = next()?
+        match load() { true -> effect(), false -> 0 }
+    }
+}
+export async fn asynchronous(next: () -> Promise<Result<string, string>>, load: () -> Promise<boolean>, effect: () -> number) {
+    collect {
+        const x = (next() |> Promise.await)?
+        match (load() |> Promise.await) { true -> effect(), false -> 0 }
+    }
+}
+"#, r#"
+for (const fn of [synchronous, asynchronous]) for (const ok of [true, false]) for (const selected of [true, false]) {
+  const calls = [];
+  const result = await fn(
+    () => { calls.push('next'); return ok ? {ok:true,value:'valid'} : {ok:false,error:'next'}; },
+    () => { calls.push('load'); return selected; },
+    () => { calls.push('effect'); return 7; });
+  const expected = ['next', ...(ok ? ['load', ...(selected ? ['effect'] : [])] : [])];
+  if (result.ok !== ok || calls.join() !== expected.join() ||
+      (ok ? result.value !== (selected ? 7 : 0) : result.error.join() !== 'next')) throw Error('success-only match tail');
+}
+"#);
+}
