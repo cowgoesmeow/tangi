@@ -92,13 +92,9 @@ pub(super) fn render_variants(
             spread: None,
             ..
         } if args.is_empty() && unit_variants.contains(&type_name.as_str()) => {
-            write!(
-                out,
-                "{{ {}: {} }}",
-                crate::type_layout::TAG_FIELD,
-                serde_json::to_string(type_name).ok()?
-            )
-            .ok()?;
+            let tag = crate::type_layout::TAG_FIELD;
+            let name = serde_json::to_string(type_name).ok()?;
+            write!(out, "{{ {tag}: {name} }}").ok()?;
         }
         ExprKind::Call { args, .. }
         | ExprKind::Construct {
@@ -178,6 +174,13 @@ pub(super) fn render_variants(
     Some(())
 }
 
+pub(super) fn ungrouped(mut expr: &Expr) -> &Expr {
+    while let ExprKind::Grouped(inner) = &expr.kind {
+        expr = inner;
+    }
+    expr
+}
+
 fn render_object(
     out: &mut String,
     fields: &[(String, Expr)],
@@ -193,6 +196,7 @@ fn render_object(
         render_variants(out, e, scope, nested, regions, unit_variants)?;
         // Only None needs a second range for optional-key omission.
         // Other key diagnostics belong to the object, not its value.
+        let e = ungrouped(e);
         if matches!(&e.kind, ExprKind::Identifier(name) if name == crate::type_layout::VARIANT_NONE)
         {
             regions.push((start..out.len(), e.span));

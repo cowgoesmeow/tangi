@@ -1359,6 +1359,9 @@ export function pick(value: { label: string | undefined }): boolean;"#,
     .unwrap();
     for (name, value, result) in [
         ("inspect", "{ label: None }", "boolean"),
+        ("inspect", "({ label: None })", "boolean"),
+        ("inspect", "{ label: (None) }", "boolean"),
+        ("nested", "({ inner: ({ label: ((None)) }) })", "boolean"),
         ("mixed", "{ label: None, required: None }", "boolean"),
         ("nullable", "{ label: None, required: None }", "boolean"),
         ("nested", "{ inner: { label: None } }", "boolean"),
