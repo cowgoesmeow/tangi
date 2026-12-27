@@ -1,10 +1,10 @@
 # Calling a Rust addon from Floe
 
-Use napi-rs for the native build and packaging. Floe RC1 can consume its generated declarations directly; no compiler hook, new backend or runtime dependency for JS-only projects is needed. Prefer a separate package when several apps share the addon. Add a TypeScript adapter only when the generated types lose information or callers need a different error contract.
+Use napi-rs for the native build and packaging. Floe can consume its generated declarations directly; no compiler hook, new backend or runtime dependency for JS-only projects is needed. Prefer a separate package when several apps share the addon. Add a TypeScript adapter only when the generated types lose information or callers need a different error contract.
 
 ## Run locally
 
-From `examples/napi-rs/project`, with Floe `1.0.0-privfloe.1`, Rust, a native linker, Bun and Node on PATH:
+From `examples/napi-rs/project`, with Floe `0.28.0-privfloe.1`, Rust, a native linker, Bun and Node on PATH:
 
 ```sh
 bun install --frozen-lockfile
