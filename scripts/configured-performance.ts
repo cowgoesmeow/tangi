@@ -51,6 +51,9 @@ for (const binary of [process.env.FLOE_BASELINE!, process.env.FLOE!].map(binary 
       };
       for (let n = 0; n < rounds; n++) {
         rmSync(join(root, ".floe/cache"), { recursive: true, force: true });
+        // Reset artifacts and their ownership manifest as well: otherwise
+        // repeated samples can skip publication despite a cold compiler cache.
+        rmSync(join(root, "out"), { recursive: true, force: true });
         samples.push(invoke());
       }
       const output = join(root, "out/src/base.ts");
@@ -75,4 +78,4 @@ for (const binary of [process.env.FLOE_BASELINE!, process.env.FLOE!].map(binary 
   }
 }
 console.log(JSON.stringify({ size, rounds, profile,
-  methodology: "Same-host sequential fresh-process builds; disk build/check cache removed before each timed sample, setup excluded, OS caches not flushed; service disabled; identical compiler profile required. Source edit and configured ambient failure/recovery checked outside timing. No speed thresholds.", results }, null, 2));
+  methodology: "Same-host sequential fresh-process builds; disk build/check cache and output tree (including ownership manifest) removed before every timed sample; setup excluded, OS caches not flushed; service disabled; identical compiler profile required. Source edit and configured ambient failure/recovery checked outside timing. No speed thresholds.", results }, null, 2));
