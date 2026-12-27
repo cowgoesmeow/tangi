@@ -1982,7 +1982,9 @@ impl Checker {
                                             Arg::Positional(expr)
                                             | Arg::Named { value: expr, .. } => expr,
                                         }),
-                                    self.foreign_calls.contains_key(&callee.id),
+                                    self.foreign_calls.contains_key(&callee.id)
+                                        || matches!(&callee.kind, ExprKind::Member { object, .. }
+                                            if self.foreign_calls.contains_key(&object.id)),
                                 ))
                         {
                             let (msg, label) = self.type_mismatch_detail(&resolved_param, arg_ty);

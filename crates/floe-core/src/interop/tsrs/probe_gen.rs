@@ -99,29 +99,24 @@ pub(super) fn imported_type_context(
     resolved_imports: &HashMap<String, crate::resolve::ResolvedImports>,
     source_dir: &std::path::Path,
 ) -> String {
+    let scopes: BTreeMap<_, _> = resolved_imports.values()
+        .flat_map(|module| &module.probe_scopes).collect();
+    let indices: HashMap<_, _> = scopes.keys().enumerate()
+        .map(|(index, path)| (*path, index)).collect();
     let mut source = String::new();
-    for (index, item) in program.items.iter().enumerate() {
-        let ItemKind::Import(import) = &item.kind else { continue };
-        let Some(resolved) = resolved_imports.get(&import.source) else { continue };
-        // Each producer owns a lexical type scope. Never merge its private names
-        // or npm bindings into the consumer's module.
-        for (dependency, (module, _)) in resolved.npm_imports.iter()
-            .map(|import| (import.source.clone(), import))
-            .chain(resolved.probe_relative_imports.iter().map(|(path, import)|
-                (relative_probe_module(source_dir, path), import)
-            )).enumerate()
-        {
+    for (index, scope) in scopes.values().enumerate() {
+        for (dependency, (path, import)) in scope.foreign_imports.iter().enumerate() {
+            let module = path.as_ref().map_or_else(
+                || import.source.clone(), |path| relative_probe_module(source_dir, path),
+            );
             source.push_str(&format!(
                 "import * as $producer{index}dep{dependency} from {};\n",
                 serde_json::Value::from(module),
             ));
         }
         source.push_str(&format!("namespace $producer{index} {{\n"));
-        for (dependency, npm) in resolved.npm_imports.iter()
-            .chain(resolved.probe_relative_imports.iter().map(|(_, import)| import))
-            .enumerate()
-        {
-            for spec in &npm.specifiers {
+        for (dependency, (_, import)) in scope.foreign_imports.iter().enumerate() {
+            for spec in &import.specifiers {
                 let local = spec.alias.as_deref().unwrap_or(&spec.name);
                 source.push_str(&format!(
                     "import {local} = $producer{index}dep{dependency}.{};\n",
@@ -129,30 +124,38 @@ pub(super) fn imported_type_context(
                 ));
             }
         }
-        let mut names = HashSet::new();
-        for decl in resolved.record_bindings.values().chain(&resolved.type_decls) {
-            if names.insert(&decl.name) {
-                source.push_str("export ");
-                source.push_str(&type_decl_to_ts(decl));
-                source.push('\n');
-            }
+        for (local, module, exported, params) in &scope.type_bindings {
+            source.push_str("export ");
+            source.push_str(&probe_type_alias(local, indices[module], exported, params));
+        }
+        for decl in &scope.declarations {
+            source.push_str("export ");
+            source.push_str(&type_decl_to_ts(decl));
+            source.push('\n');
         }
         source.push_str("}\n");
+    }
+    for item in &program.items {
+        let ItemKind::Import(import) = &item.kind else { continue };
+        let Some(resolved) = resolved_imports.get(&import.source) else { continue };
         for spec in &import.specifiers {
             let Some(decl) = resolved.record_bindings.get(&spec.name).or_else(||
                 resolved.type_decls.iter().rev().find(|decl| decl.exported && decl.name == spec.name)
             ) else { continue };
             let local = spec.alias.as_deref().unwrap_or(&spec.name);
-            let params = if decl.type_params.is_empty() { String::new() } else {
-                format!("<{}>", decl.type_params.join(", "))
-            };
-            source.push_str(&format!(
-                "type {local}{params} = $producer{index}.{}{params};\n",
-                decl.name,
+            source.push_str(&probe_type_alias(
+                local, indices[&resolved.probe_module], &spec.name, &decl.type_params,
             ));
         }
     }
     source
+}
+
+fn probe_type_alias(local: &str, scope: usize, exported: &str, params: &[String]) -> String {
+    let params = if params.is_empty() { String::new() } else {
+        format!("<{}>", params.join(", "))
+    };
+    format!("type {local}{params} = $producer{scope}.{exported}{params};\n")
 }
 
 fn relative_probe_module(source_dir: &std::path::Path, target: &std::path::Path) -> String {

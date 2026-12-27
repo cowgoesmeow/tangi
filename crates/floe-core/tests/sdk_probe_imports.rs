@@ -182,3 +182,51 @@ fn barrels_forward_producer_relative_dependencies() {
         diagnostic.code.as_deref() == Some("TS2345")
     ), "{:?}", rejected.diagnostics);
 }
+
+#[test]
+fn verified_sdk_members_keep_imported_foreign_field_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("models.ts"), "export interface Label { value: string }\n").unwrap();
+    fs::write(root.join("types.fl"), "import trusted { Label } from \"./models\"\nexport type User = { label: Label }\n").unwrap();
+    fs::write(root.join("sdk.ts"), "export const sdk = { inspect(user: { label: { value: string } }): string { return user.label.value; } };\n").unwrap();
+    let source = "import { User } from \"./types\"\nimport trusted { sdk } from \"./sdk\"\nexport fn show(user: User): string { sdk.inspect(user) }\n";
+    fs::write(root.join("main.fl"), source).unwrap();
+    let compiled = PackageCompiler::new(root.to_owned()).in_revision()
+        .compile_file(&root.join("main.fl"), source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    fs::write(root.join("sdk.ts"), "export const sdk = { inspect(user: { label: { value: number } }): string { return String(user.label.value); } };\n").unwrap();
+    let rejected = PackageCompiler::new(root.to_owned()).in_revision()
+        .compile_file(&root.join("main.fl"), source.into());
+    assert!(rejected.diagnostics.iter().any(|diagnostic|
+        diagnostic.code.as_deref() == Some("TS2345")
+    ), "{:?}", rejected.diagnostics);
+}
+
+#[test]
+fn barrels_keep_distinct_producer_foreign_namespaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    for (producer, value) in [("a", "string"), ("b", "number")] {
+        fs::create_dir(root.join(producer)).unwrap();
+        fs::write(root.join(producer).join("models.ts"), format!("export interface Label {{ value: {value} }}\n")).unwrap();
+        fs::write(root.join(producer).join("types.fl"), "import trusted { Label } from \"./models\"\nexport type User = { label: Label }\n").unwrap();
+    }
+    fs::write(root.join("barrel.fl"), "export { User as TextUser } from \"./a/types\"\nexport { User as NumberUser } from \"./b/types\"\n").unwrap();
+    fs::write(root.join("outer.fl"), "export { TextUser as Text, NumberUser as Numeric } from \"./barrel\"\n").unwrap();
+    fs::write(root.join("sdk.ts"), "export function text(user: { label: { value: string } }): string { return user.label.value; }\nexport function numeric(user: { label: { value: number } }): number { return user.label.value; }\n").unwrap();
+    let source = "import { Text as TextUser, Numeric as NumberUser } from \"./outer\"\nimport trusted { text, numeric } from \"./sdk\"\nexport fn show(user: TextUser): string { text(user) }\nexport fn count(user: NumberUser): number { numeric(user) }\n";
+    fs::write(root.join("main.fl"), source).unwrap();
+    let compiled = PackageCompiler::new(root.to_owned()).in_revision()
+        .compile_file(&root.join("main.fl"), source.into());
+    assert!(!compiled.has_errors(), "{:?}", compiled.diagnostics);
+    let invalid = source.replace("text(user)", "numeric(user)")
+        .replace("{ text, numeric }", "{ numeric }")
+        .replace("show(user: TextUser): string", "show(user: TextUser): number");
+    fs::write(root.join("main.fl"), &invalid).unwrap();
+    let rejected = PackageCompiler::new(root.to_owned()).in_revision()
+        .compile_file(&root.join("main.fl"), invalid);
+    assert!(rejected.diagnostics.iter().any(|diagnostic|
+        diagnostic.code.as_deref() == Some("TS2345")
+    ), "{:?}", rejected.diagnostics);
+}

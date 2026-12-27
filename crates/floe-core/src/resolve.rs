@@ -542,6 +542,15 @@ impl From<&FunctionDecl> for ImportedFunction {
     }
 }
 
+/// Lexical type context retained only for native probe projection.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ProbeTypeScope {
+    pub declarations: Vec<TypeDecl>,
+    /// Local binding, producer module, exported binding, generic parameters.
+    pub type_bindings: Vec<(String, PathBuf, String, Vec<String>)>,
+    pub foreign_imports: Vec<(Option<PathBuf>, ImportDecl)>,
+}
+
 /// Symbols exported from a resolved module.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ResolvedImports {
@@ -578,9 +587,10 @@ pub struct ResolvedImports {
     /// aliases (e.g. `type Database = DrizzleD1Database<Schema>` needs
     /// `drizzle-orm` imported).
     pub npm_imports: Vec<ImportDecl>,
-    /// Producer-relative foreign dependencies, used only by native probes.
     #[serde(default)]
-    pub probe_relative_imports: Vec<(PathBuf, ImportDecl)>,
+    pub(crate) probe_module: PathBuf,
+    #[serde(default)]
+    pub(crate) probe_scopes: HashMap<PathBuf, ProbeTypeScope>,
 }
 
 impl ResolvedImports {
@@ -1182,6 +1192,49 @@ fn resolve_from_source<'a>(
     if graph.discovery_only {
         return imports;
     }
+    imports.probe_module = resolved_path.to_owned();
+    for module in transitive.values() {
+        imports.probe_scopes.extend(module.probe_scopes.clone());
+    }
+    let mut probe_scope = ProbeTypeScope::default();
+    for item in &program.items {
+        let (source, specifiers) = match &item.kind {
+            ItemKind::TypeDecl(decl) => {
+                probe_scope.declarations.push(decl.clone());
+                continue;
+            }
+            ItemKind::Import(decl) => {
+                if !transitive.contains_key(&decl.source) {
+                    if !decl.source.starts_with('.') {
+                        probe_scope.foreign_imports.push((None, decl.clone()));
+                    } else if let Some(dir) = resolved_path.parent()
+                        && let Some(path) = resolve_ts_path(dir, &decl.source)
+                    {
+                        probe_scope.foreign_imports.push((Some(path), decl.clone()));
+                    }
+                    continue;
+                }
+                (&decl.source, decl.specifiers.iter().map(|spec|
+                    (&spec.name, spec.alias.as_ref().unwrap_or(&spec.name))
+                ).collect::<Vec<_>>())
+            }
+            ItemKind::ReExport(decl) => (&decl.source, decl.specifiers.iter().map(|spec|
+                (&spec.name, spec.alias.as_ref().unwrap_or(&spec.name))
+            ).collect::<Vec<_>>()),
+            _ => continue,
+        };
+        let Some(module) = transitive.get(source) else { continue };
+        for (exported, local) in specifiers {
+            if let Some(decl) = module.record_bindings.get(exported).or_else(||
+                module.type_decls.iter().rev().find(|decl| decl.exported && decl.name == *exported)
+            ) {
+                probe_scope.type_bindings.push((
+                    local.clone(), module.probe_module.clone(), exported.clone(), decl.type_params.clone(),
+                ));
+            }
+        }
+    }
+    imports.probe_scopes.insert(resolved_path.to_owned(), probe_scope);
     let mut factories = HashMap::new();
     for item in &program.items {
         match &item.kind {
@@ -1421,11 +1474,6 @@ fn resolve_from_source<'a>(
                 .filter(|block| block.trait_name.is_some()),
         );
         imports.trait_decls.append(&mut resolved.trait_decls);
-        for dependency in resolved.probe_relative_imports {
-            if !imports.probe_relative_imports.contains(&dependency) {
-                imports.probe_relative_imports.push(dependency);
-            }
-        }
         for name in resolved.foreign_type_names {
             if !imports.foreign_type_names.contains(&name) {
                 imports.foreign_type_names.push(name);
@@ -1648,11 +1696,6 @@ fn resolve_from_source<'a>(
             let is_relative = decl.source.starts_with('.');
             if !is_relative {
                 imports.npm_imports.push(decl.clone());
-            } else if let Some(dir) = resolved_path.parent()
-                && resolve_path_if(dir, &decl.source, Path::is_file).is_none()
-                && let Some(path) = resolve_ts_path(dir, &decl.source)
-            {
-                imports.probe_relative_imports.push((path, decl.clone()));
             }
         }
     }
