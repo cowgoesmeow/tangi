@@ -402,20 +402,22 @@ fn run(command: Command) -> Result<()> {
             dry_run,
         ),
         Command::Add { targets, dry_run } => scaffold::add(&targets, dry_run),
-        Command::Lsp => {
-            // Analysis already uses the blocking pool. Keep protocol traffic on
-            // two workers so bursts don't retain large buffers on every core.
-            let runtime = tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
-                .enable_all()
-                .build()?;
-            let result = runtime.block_on(floe_lsp::run_lsp());
-            // Tokio's blocking stdin read cannot be cancelled by dropping
-            // the transport. Do not wait for the editor to close its pipe.
-            runtime.shutdown_background();
-            Ok(result?)
-        }
+        Command::Lsp => run_lsp(),
     }
+}
+
+fn run_lsp() -> Result<()> {
+    // Analysis already uses the blocking pool. Keep protocol traffic on
+    // two workers so bursts don't retain large buffers on every core.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    let result = runtime.block_on(floe_lsp::run_lsp());
+    // Tokio's blocking stdin read cannot be cancelled by dropping
+    // the transport. Do not wait for the editor to close its pipe.
+    runtime.shutdown_background();
+    Ok(result?)
 }
 
 fn build_output(

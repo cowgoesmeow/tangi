@@ -207,7 +207,7 @@ fn declarations(text: &str) -> Result<Vec<(String, usize, usize)>> {
             ItemKind::TraitDecl(d) if d.exported => d.name,
             _ => return None,
         };
-        Some((name, item.span.start as usize, item.span.end as usize))
+        Some((name, item.span.start, item.span.end))
     }).collect())
 }
 
@@ -219,28 +219,19 @@ pub fn run(kind: &str, source: &Path, row: usize, column: usize) -> Result<()> {
     Ok(())
 }
 
-fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Value> {
-    ensure!(
-        matches!(kind, "definition" | "references" | "generated"),
-        "unknown navigation kind: {kind}"
-    );
-    let source = source
-        .canonicalize()
-        .context("navigation source does not exist")?;
-    let package = owner(&source);
-    let root = workspace(&package);
-    let mut paths = Vec::new();
-    let mut outputs = BTreeSet::from([output(&package)?]);
-    discover(&root, &mut paths, &mut outputs)?;
-    ensure!(
-        paths.contains(&source),
-        "source is outside the project source tree"
-    );
+struct Sources {
+    disk: BTreeMap<PathBuf, String>,
+    virtuals: BTreeMap<PathBuf, PathBuf>,
+    files: Vec<Value>,
+    compiled_paths: BTreeMap<PathBuf, PathBuf>,
+}
+
+fn compile_sources(paths: &[PathBuf]) -> Result<Sources> {
     let mut disk = BTreeMap::new();
     let mut virtuals = BTreeMap::new();
     let mut files = Vec::new();
     let mut compiled_paths = BTreeMap::new();
-    for path in &paths {
+    for path in paths {
         let text = fs::read_to_string(path)?;
         if path.extension().is_some_and(|e| e == "fl") {
             let compiled = PackageCompiler::new(owner(path)).compile_file(path, text.clone());
@@ -264,18 +255,20 @@ fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Valu
         }
         disk.insert(path.clone(), text);
     }
-    let text = disk.get(&source).context("source is outside project")?;
-    let cursor = offset(text, row, column)?;
-    ensure!(
-        kind == "definition" || source.extension().is_some_and(|e| e == "fl"),
-        "references and generated require a Floe declaration"
-    );
-    let mut artifacts = Vec::new();
-    for output in &outputs {
-        generated_files(output, &mut artifacts)?;
-    }
-    let mut input = json!({"root":package,"source":source,"row":row,"column":column,"files":files,"generatedFiles":artifacts,"kind":"requests"});
-    let requests = invoke(&input)?;
+    Ok(Sources {
+        disk,
+        virtuals,
+        files,
+        compiled_paths,
+    })
+}
+
+fn resolve_requests(
+    input: &Value,
+    virtuals: &BTreeMap<PathBuf, PathBuf>,
+    compiled_paths: &BTreeMap<PathBuf, PathBuf>,
+) -> Result<Value> {
+    let requests = invoke(input)?;
     let mut resolutions = Vec::new();
     for request in requests.as_array().context("invalid module requests")? {
         let file = PathBuf::from(request["file"].as_str().context("missing request file")?);
@@ -284,7 +277,9 @@ fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Valu
         if request["native"].as_bool() == Some(true) {
             continue;
         }
-        let parent = original.parent().context("module has no parent directory")?;
+        let parent = original
+            .parent()
+            .context("module has no parent directory")?;
         let paths = TsconfigPaths::from_project_dir(parent);
         let resolved = classify_source(parent, name, &paths, Path::is_file)
             .map_err(|e| anyhow::anyhow!("Ambiguous module {name}: {e}"))?;
@@ -293,7 +288,9 @@ fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Valu
             let target = if target.extension().is_some_and(|e| e == "fl") {
                 compiled_paths
                     .get(&target)
-                    .with_context(|| format!("Floe target is outside the workspace: {}", target.display()))?
+                    .with_context(|| {
+                        format!("Floe target is outside the workspace: {}", target.display())
+                    })?
                     .clone()
             } else {
                 target
@@ -301,27 +298,17 @@ fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Valu
             resolutions.push(json!({"file":file,"name":name,"target":target}));
         }
     }
-    input["resolutions"] = json!(resolutions);
-    input["kind"] = json!(kind);
-    if kind != "definition" {
-        let matches: Vec<_> = declarations(text)?
-            .into_iter()
-            .filter(|(_, start, end)| *start <= cursor && cursor < *end)
-            .collect();
-        ensure!(matches.len() == 1, "Select an exported Floe declaration");
-        let (name, start, _) = &matches[0];
-        // Body positions must not silently navigate a different local symbol.
-        ensure!(
-            text[*start..cursor].bytes().all(|b| b != b'\n'),
-            "Select the declaration header, not its body"
-        );
-        input["name"] = json!(name);
-        input["virtual"] = json!(compiled_paths.get(&source).context("missing compiled Floe source")?);
-    }
+    Ok(Value::Array(resolutions))
+}
+
+fn validate_build(
+    artifacts: Vec<PathBuf>,
+    disk: &BTreeMap<PathBuf, String>,
+    generated_snapshot: &mut BTreeMap<PathBuf, String>,
+) -> Result<BTreeMap<PathBuf, Vec<PathBuf>>> {
     // Validate build identity from source maps, not timestamps. The publication
     // manifest independently detects edits to generated implementations.
     let mut built = BTreeMap::<PathBuf, Vec<PathBuf>>::new();
-    let mut generated_snapshot = BTreeMap::new();
     for artifact in artifacts {
         let code = fs::read_to_string(&artifact)?;
         let map = if let Some(map) = crate::emit::inline_map(&code)? {
@@ -362,6 +349,100 @@ fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Valu
         }
         generated_snapshot.insert(artifact, code);
     }
+    Ok(built)
+}
+
+fn locate_definitions(
+    result: &mut Value,
+    virtuals: &BTreeMap<PathBuf, PathBuf>,
+    disk: &BTreeMap<PathBuf, String>,
+    built: &BTreeMap<PathBuf, Vec<PathBuf>>,
+) -> Result<()> {
+    for target in result.as_array_mut().context("invalid navigation result")? {
+        let virtual_path =
+            PathBuf::from(target["path"].as_str().context("missing navigation path")?);
+        let original = virtuals
+            .get(&virtual_path)
+            .context("target is not a Floe source")?;
+        let text = &disk[original];
+        let name = target["name"]
+            .as_str()
+            .context("missing declaration name")?;
+        let declarations: Vec<_> = declarations(text)?
+            .into_iter()
+            .filter(|(n, _, _)| n == name)
+            .collect();
+        ensure!(
+            declarations.len() == 1,
+            "Missing or ambiguous Floe declaration"
+        );
+        *target = location(original, text, declarations[0].1);
+        ensure!(
+            built.get(original).is_some_and(|v| v.len() == 1),
+            "No unambiguous current build for {}; run floe build",
+            original.display()
+        );
+    }
+    Ok(())
+}
+
+fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Value> {
+    ensure!(
+        matches!(kind, "definition" | "references" | "generated"),
+        "unknown navigation kind: {kind}"
+    );
+    let source = source
+        .canonicalize()
+        .context("navigation source does not exist")?;
+    let package = owner(&source);
+    let root = workspace(&package);
+    let mut paths = Vec::new();
+    let mut outputs = BTreeSet::from([output(&package)?]);
+    discover(&root, &mut paths, &mut outputs)?;
+    ensure!(
+        paths.contains(&source),
+        "source is outside the project source tree"
+    );
+    let Sources {
+        disk,
+        virtuals,
+        files,
+        compiled_paths,
+    } = compile_sources(&paths)?;
+    let text = disk.get(&source).context("source is outside project")?;
+    let cursor = offset(text, row, column)?;
+    ensure!(
+        kind == "definition" || source.extension().is_some_and(|e| e == "fl"),
+        "references and generated require a Floe declaration"
+    );
+    let mut artifacts = Vec::new();
+    for output in &outputs {
+        generated_files(output, &mut artifacts)?;
+    }
+    let mut input = json!({"root":package,"source":source,"row":row,"column":column,"files":files,"generatedFiles":artifacts,"kind":"requests"});
+    input["resolutions"] = resolve_requests(&input, &virtuals, &compiled_paths)?;
+    input["kind"] = json!(kind);
+    if kind != "definition" {
+        let matches: Vec<_> = declarations(text)?
+            .into_iter()
+            .filter(|(_, start, end)| *start <= cursor && cursor < *end)
+            .collect();
+        ensure!(matches.len() == 1, "Select an exported Floe declaration");
+        let (name, start, _) = &matches[0];
+        // Body positions must not silently navigate a different local symbol.
+        ensure!(
+            text[*start..cursor].bytes().all(|b| b != b'\n'),
+            "Select the declaration header, not its body"
+        );
+        input["name"] = json!(name);
+        input["virtual"] = json!(
+            compiled_paths
+                .get(&source)
+                .context("missing compiled Floe source")?
+        );
+    }
+    let mut generated_snapshot = BTreeMap::new();
+    let built = validate_build(artifacts, &disk, &mut generated_snapshot)?;
     if kind == "generated" {
         let targets = built
             .get(&source)
@@ -374,31 +455,7 @@ fn navigate(kind: &str, source: &Path, row: usize, column: usize) -> Result<Valu
     }
     let mut result = invoke(&input)?;
     if kind == "definition" {
-        for target in result.as_array_mut().context("invalid navigation result")? {
-            let virtual_path =
-                PathBuf::from(target["path"].as_str().context("missing navigation path")?);
-            let original = virtuals
-                .get(&virtual_path)
-                .context("target is not a Floe source")?;
-            let text = &disk[original];
-            let name = target["name"]
-                .as_str()
-                .context("missing declaration name")?;
-            let declarations: Vec<_> = declarations(text)?
-                .into_iter()
-                .filter(|(n, _, _)| n == name)
-                .collect();
-            ensure!(
-                declarations.len() == 1,
-                "Missing or ambiguous Floe declaration"
-            );
-            *target = location(original, text, declarations[0].1);
-            ensure!(
-                built.get(original).is_some_and(|v| v.len() == 1),
-                "No unambiguous current build for {}; run floe build",
-                original.display()
-            );
-        }
+        locate_definitions(&mut result, &virtuals, &disk, &built)?;
     } else {
         ensure!(
             built.get(&source).is_some_and(|v| v.len() == 1),
