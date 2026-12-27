@@ -14,10 +14,16 @@ fn confirmation_awaits_each_step_once_and_stops_before_dependent_work() {
         r#"import { confirm } from './main';
 async function run() {
     const events: string[] = [];
-    for (const id of [null, 0, 7, 9]) {
+    const unavailable = new Error('lookup rejected');
+    for (const id of [null, 0, 7, 9, unavailable]) {
         try {
             const result = await confirm(
-                async () => { events.push('lookup'); return id; },
+                async () => {
+                    events.push('lookup');
+                    await Promise.resolve();
+                    if (id instanceof Error) throw id;
+                    return id;
+                },
                 async n => {
                     events.push(`save:${n}`);
                     if (n === 9) throw new Error('offline');
@@ -26,6 +32,7 @@ async function run() {
             );
             events.push(result.ok ? `ok:${result.value}` : result.error);
         } catch (error) {
+            if (id === unavailable && error !== unavailable) throw error;
             if (!(error instanceof Error)) throw error;
             events.push(error.message);
         }
@@ -36,7 +43,63 @@ run();"#,
     );
     assert_eq!(
         stdout.trim(),
-        "lookup,missing account,lookup,save:0,ok:,lookup,save:7,expired,lookup,save:9,offline"
+        "lookup,missing account,lookup,save:0,ok:,lookup,save:7,expired,lookup,save:9,offline,lookup,lookup rejected"
+    );
+}
+
+#[test]
+fn suspended_collection_distinguishes_domain_errors_from_rejections() {
+    let dir = fixture(&[(
+        "main.fl",
+        r#"export async fn validate(
+    check: (number) -> Promise<Result<number, string>>,
+    save: (number) -> number,
+): Result<number, Array<string>> {
+    collect {
+        const a = (check(1) |> Promise.await)?
+        const b = (check(2) |> Promise.await)?
+        save(a + b)
+    }
+}
+"#,
+    )]);
+    compile(dir.path(), "main.fl");
+    let stdout = run_checked(
+        dir.path(),
+        r#"import { validate } from './main';
+async function run() {
+    const outage = new Error('transport');
+    for (const mode of ['success', 'first', 'both', 'reject']) {
+        const trace: string[] = [];
+        try {
+            const result = await validate(async n => {
+                trace.push(`start:${n}`);
+                await Promise.resolve();
+                trace.push(`finish:${n}`);
+                if (mode === 'reject') throw outage;
+                if (mode === 'both' || (mode === 'first' && n === 1))
+                    return { ok: false, error: `bad:${n}` };
+                return { ok: true, value: n };
+            }, total => { trace.push(`save:${total}`); return total; });
+            const answer: number | string[] = result.ok ? result.value : result.error;
+            trace.push(JSON.stringify(answer));
+        } catch (error) {
+            if (error !== outage) throw error;
+            trace.push('rejected');
+        }
+        console.log(trace.join(' '));
+    }
+}
+run();"#,
+    );
+    assert_eq!(
+        stdout.lines().collect::<Vec<_>>(),
+        [
+            "start:1 finish:1 start:2 finish:2 save:3 3",
+            r#"start:1 finish:1 start:2 finish:2 ["bad:1"]"#,
+            r#"start:1 finish:1 start:2 finish:2 ["bad:1","bad:2"]"#,
+            "start:1 finish:1 rejected",
+        ]
     );
 }
 
