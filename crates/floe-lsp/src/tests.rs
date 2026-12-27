@@ -4638,6 +4638,117 @@ async fn mixed_monorepo_editor_survives_dependency_repair_and_restart() {
 }
 
 #[tokio::test]
+async fn editor_resolves_closed_constants_and_accessible_relative_pipe_imports() {
+    use tower_lsp::LanguageServer;
+    use tower_lsp::lsp_types::{CompletionResponse, GotoDefinitionResponse};
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    let lib = dir.path().join("lib");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&lib).unwrap();
+    let constants = lib.join("constants.fl");
+    let constants_source = "export const answer = 42\nconst hidden = 1\n";
+    std::fs::write(&constants, constants_source).unwrap();
+    let uri = Url::from_file_path(app.join("main.fl")).unwrap();
+    let source = "import { answer as value } from \"../lib/constants\"\nconst result = value\n";
+    std::fs::write(uri.to_file_path().unwrap(), source).unwrap();
+    let (server, mut wire, transport) = scheduling_server().await;
+    server.edit_document(uri.clone(), source, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    assert!(!server.documents.read().await.contains_key(&Url::from_file_path(&constants).unwrap()));
+    let definition = server.goto_definition(serde_json::from_value(serde_json::json!({
+        "textDocument": {"uri": uri},
+        "position": offset_to_position(source, source.rfind("value").unwrap())
+    })).unwrap()).await.unwrap().unwrap();
+    let GotoDefinitionResponse::Scalar(location) = definition else {
+        panic!("expected exported constant");
+    };
+    assert_eq!(location.uri, Url::from_file_path(&constants).unwrap());
+    assert_eq!(location.range, offset_to_range(constants_source, 13, 19));
+
+    let functions_uri = Url::from_file_path(lib.join("helpers.fl")).unwrap();
+    let functions = concat!(
+        "export fn takePublic(value: number): number { value }\n",
+        "fn takePrivate(value: number): number { value }\n",
+    );
+    std::fs::write(functions_uri.to_file_path().unwrap(), functions).unwrap();
+    server.edit_document(functions_uri.clone(), functions, 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    for (version, content) in [
+        "const result = 1 |> take",
+        "const result = take",
+    ].into_iter().enumerate() {
+        server.edit_document(uri.clone(), content, version as i32 * 2 + 2, false).await;
+        scheduling_diagnostic(&mut wire).await;
+        let response = server.completion(serde_json::from_value(serde_json::json!({
+            "textDocument": {"uri": uri},
+            "position": offset_to_position(content, content.len())
+        })).unwrap()).await.unwrap().unwrap();
+        let CompletionResponse::Array(items) = response else { panic!("expected completions"); };
+        assert!(!items.iter().any(|item| item.label == "takePrivate"), "{items:?}");
+        let public = items.iter().find(|item| item.label == "takePublic").expect("public function");
+        let edits = public.additional_text_edits.as_ref().unwrap();
+        assert_eq!(edits[0].new_text, "import { takePublic } from \"../lib/helpers.fl\"\n");
+        let repaired = format!("{}{}", edits[0].new_text, content.replace("take", "takePublic"));
+        let repaired = if version == 0 { repaired } else { format!("{repaired}(1)") };
+        server.edit_document(uri.clone(), repaired.as_str(), version as i32 * 2 + 3, false).await;
+        let publication = scheduling_diagnostic(&mut wire).await;
+        assert!(!publication["diagnostics"].as_array().unwrap().iter().any(|d| d["severity"] == 1),
+            "{publication}");
+    }
+    transport.abort();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn relative_auto_imports_reject_test_dependencies_and_unsafe_specifiers() {
+    use tower_lsp::LanguageServer;
+    use tower_lsp::lsp_types::CompletionResponse;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (server, mut wire, transport) = scheduling_server().await;
+    for (path, name) in [
+        ("lib/helpers.fl", "takePublic"),
+        ("tests/helpers.test.fl", "takeTest"),
+        ("quote\"dir/helpers.fl", "takeQuote"),
+        ("slash\\dir/helpers.fl", "takeSlash"),
+        ("line\ndir/helpers.fl", "takeLine"),
+        ("return\rdir/helpers.fl", "takeReturn"),
+    ] {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let source = format!("export fn {name}(value: number): number {{ value }}\n");
+        std::fs::write(&path, &source).unwrap();
+        server.edit_document(Url::from_file_path(path).unwrap(), source.as_str(), 1, true).await;
+        scheduling_diagnostic(&mut wire).await;
+    }
+    for (path, allow_tests) in [("app/main.fl", false), ("app/main.test.fl", true)] {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let uri = Url::from_file_path(&path).unwrap();
+        for (version, content) in ["const result = 1 |> take", "const result = take"]
+            .into_iter().enumerate()
+        {
+            std::fs::write(&path, content).unwrap();
+            server.edit_document(uri.clone(), content, version as i32 + 1, version == 0).await;
+            scheduling_diagnostic(&mut wire).await;
+            let response = server.completion(serde_json::from_value(serde_json::json!({
+                "textDocument": {"uri": uri},
+                "position": offset_to_position(content, content.len())
+            })).unwrap()).await.unwrap().unwrap();
+            let CompletionResponse::Array(items) = response else { panic!("expected completions"); };
+            assert!(items.iter().any(|item| item.label == "takePublic"), "{items:?}");
+            assert_eq!(items.iter().any(|item| item.label == "takeTest"), allow_tests, "{items:?}");
+            for name in ["takeQuote", "takeSlash", "takeLine", "takeReturn"] {
+                assert!(!items.iter().any(|item| item.label == name), "{name}: {items:?}");
+            }
+        }
+    }
+    transport.abort();
+}
+
+#[tokio::test]
 async fn rename_preserves_record_keys_and_shadowed_shorthand() {
     use tower_lsp::LanguageServer;
 
