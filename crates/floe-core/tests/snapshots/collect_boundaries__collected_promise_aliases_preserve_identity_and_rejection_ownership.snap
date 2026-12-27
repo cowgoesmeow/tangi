@@ -1,0 +1,29 @@
+---
+source: crates/floe-core/tests/collect_boundaries.rs
+expression: emitted.code
+---
+export function nested(next: () => { ok: true; value: string } | { ok: false; error: string }, work: (_p0: string) => Promise<number>, save: (_p0: Promise<number>, _p1: Promise<number>) => void, extra: () => { ok: true; value: number } | { ok: false; error: string }) {
+  return (() => {
+    const $errors: Array<any> = [];
+    const inner = (() => {
+      const $projection2 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection3 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection2; return value(); };
+      try {
+        const $errors: Array<any> = [];
+        const $projection4 = next(); if (!$projection4.ok) $errors.push($projection4.error);
+        const x = $projection4.ok ? $projection4.value : undefined as never;
+        let $projection6 = true; const $projection5 = (() => { try { return (() => { return { ok: true as const, value: work($projection3($projection4.ok, () => x)) }; })(); } catch ($error) { if ($error !== $projection2) throw $error; $projection6 = false; return { ok: true as const, value: undefined as never }; } })();
+        const pending = $projection6 && $projection5.ok ? $projection5.value : undefined as never;
+        let $projection8 = true; const $projection7 = (() => { try { return (() => { return { ok: true as const, value: $projection3($projection6 && $projection5.ok, () => pending) }; })(); } catch ($error) { if ($error !== $projection2) throw $error; $projection8 = false; return { ok: true as const, value: undefined as never }; } })();
+        const alias = $projection8 && $projection7.ok ? $projection7.value : undefined as never;
+        let $projection10 = true; const $projection9 = (() => { try { return (() => { return { ok: true as const, value: save($projection3($projection6 && $projection5.ok, () => pending), $projection3($projection8 && $projection7.ok, () => alias)) }; })(); } catch ($error) { if ($error !== $projection2) throw $error; $projection10 = false; return { ok: true as const, value: undefined as never }; } })();
+        const saved = $projection10 && $projection9.ok ? $projection9.value : undefined as never;
+        
+        if ($errors.length) return { ok: false as const, error: $errors };
+        return { ok: true as const, value: 1 };
+      } finally { $projection2.active = false; }
+    })();
+    const $projection11 = extra(); if (!$projection11.ok) $errors.push($projection11.error);
+    if ($errors.length) return { ok: false as const, error: $errors };
+    return { ok: true as const, value: $projection11.ok ? $projection11.value : undefined as never };
+  })();
+}

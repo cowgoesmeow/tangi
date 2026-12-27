@@ -259,8 +259,10 @@ impl LanguageServer for FloeLsp {
         let position = params.text_document_position.position;
         let include_decl = params.context.include_declaration;
 
-        let docs = self.documents.read().await;
-        let Some(doc) = docs.get(&uri) else {
+        // Local bindings cannot acquire references in another module. Avoid
+        // discovering the workspace for the common local-variable request.
+        let open_docs = self.documents.read().await;
+        let Some(doc) = open_docs.get(&uri) else {
             return Ok(None);
         };
 
@@ -274,9 +276,21 @@ impl LanguageServer for FloeLsp {
             return Ok(None);
         };
 
+        let local = !doc.index.symbols.iter().any(|symbol| {
+            symbol.start == def_span.start && symbol.end == def_span.end
+                && (symbol.detail.starts_with("export ") || symbol.import_source.is_some())
+        });
+        let open_docs = if local { Some(open_docs) } else { None };
+        let snapshot;
+        let docs = if local {
+            &**open_docs.as_ref().expect("local documents retained")
+        } else {
+            snapshot = self.reference_snapshot().await?;
+            &snapshot.docs
+        };
         let mut locations = Vec::new();
         for_each_symbol_site(
-            &docs,
+            docs,
             &uri,
             def_span,
             include_decl,
@@ -460,4 +474,40 @@ pub(crate) fn end_position(content: &str) -> tower_lsp::lsp_types::Position {
     let last_line_start = content.rfind('\n').map_or(0, |i| i + 1);
     let character = content[last_line_start..].encode_utf16().count() as u32;
     tower_lsp::lsp_types::Position::new(line, character)
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use super::*;
+    use tower_lsp::lsp_types::Url;
+
+    #[tokio::test]
+    async fn references_find_closed_importers_despite_unrelated_syntax_errors() {
+        let directory = tempfile::tempdir().unwrap();
+        let definition = directory.path().join("definition.fl");
+        let importer = directory.path().join("consumer.fl");
+        let source = "export fn identity(value: number): number { value }\n";
+        std::fs::write(&definition, source).unwrap();
+        std::fs::write(&importer, "import { identity as local } from \"./definition\"\nconst result = local(1)\n").unwrap();
+        std::fs::write(directory.path().join("broken.fl"), "const broken = (1 +)").unwrap();
+        let uri = Url::from_file_path(&definition).unwrap();
+        let mut client = None;
+        let (_service, _socket) = tower_lsp::LspService::new(|value| {
+            client = Some(value.clone());
+            FloeLsp::new(value)
+        });
+        let server = FloeLsp::new(client.unwrap());
+        server.refactor_roots.set(vec![directory.path().to_path_buf()]).unwrap();
+        let sources = std::collections::HashMap::from([(uri.clone(), std::sync::Arc::<str>::from(source))]);
+        let (document, _) = FloeLsp::analyse_document(&mut None, &sources, &uri, &sources[&uri], 1, || false).unwrap();
+        server.documents.write().await.insert(uri.clone(), document);
+        let references = server.references(serde_json::from_value(serde_json::json!({
+            "textDocument": {"uri": uri}, "position": {"line": 0, "character": 12},
+            "context": {"includeDeclaration": false}
+        })).unwrap()).await.unwrap().unwrap();
+        let consumer = Url::from_file_path(importer).unwrap();
+        assert!(references.iter().any(|site| site.uri == consumer && site.range.start.line == 1));
+        assert!(!references.iter().any(|site| site.uri == uri));
+        assert!(server.refactor_snapshot().await.is_err(), "write refactors must still reject broken syntax");
+    }
 }

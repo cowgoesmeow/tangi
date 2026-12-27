@@ -12,18 +12,18 @@ Install [Floe (Private Fork)](https://open-vsx.org/extension/cowgoesmoo/floe) (`
 
 ### From a fork release
 
-Download `floe-vscode-0.30.0-privfloe.1.vsix` and `SHA256SUMS` from the
+Download `floe-vscode-0.31.0-privfloe.1.vsix` and `SHA256SUMS` from the
 [public downloads](https://github.com/cowgoesmeow/floe-releases/releases).
 Verify the VSIX checksum before installing:
 
 ```bash
-vsix=floe-vscode-0.30.0-privfloe.1.vsix
+vsix=floe-vscode-0.31.0-privfloe.1.vsix
 awk -v file="$vsix" '$2 == file { hash = $1; count++ }
   END { if (count != 1) exit 1; print hash "  " file }' SHA256SUMS |
   sha256sum --strict -c - && code --install-extension "./$vsix" --force
 ```
 
-The 0.30 VSIX (`cowgoesmoo.floe` version `0.30.1`) targets `0.30.0-privfloe.1`. Open a `.fl` file in a trusted folder to start discovery. The extension checks an explicit path, project mise pin, compatible `PATH` compiler and verified editor cache, in order. Install missing pins with `mise install`. In Restricted Mode only syntax highlighting and snippets are available. If you installed a 1.x preview, switch to the release channel and install 0.30.1 explicitly or use the `--force` command above.
+The 0.31 VSIX (`cowgoesmoo.floe` version `0.31.1`) targets `0.31.0-privfloe.1`. Open a `.fl` file in a trusted folder to start discovery. The extension checks an explicit path, project mise pin, compatible `PATH` compiler and verified editor cache, in order. Install missing pins with `mise install`. In Restricted Mode only syntax highlighting and snippets are available. If you installed a 1.x preview, switch to the release channel and install 0.31.1 explicitly or use the `--force` command above.
 
 When prompted, choose **Install compiler** to download a verified binary into editor storage on Linux x64 or ARM64 (glibc), or Windows x64. This requires `tar` and leaves your shell untouched. Click the Floe status bar item to inspect the compiler path and server state. Use **Floe: Select Compiler** for manual selection, or **Floe: Update Compiler** to refresh the managed compiler for this extension version.
 
@@ -82,13 +82,15 @@ Full IDE features powered by `floe lsp`:
 
 - **Diagnostics** - parse errors, type errors, unused variable/import warnings
 - **Hover** - type signatures and documentation
-- **Signature help** - generic TypeScript parameters and documentation at imported calls
+- **Signature help** - Floe and standard library parameters, plus generic TypeScript parameters and documentation at imported calls
 - **Completions** - symbols, keywords, builtins, cross-file with auto-import
 - **Pipe-aware autocomplete** - type `|>` and see functions that match the piped type
 - **Go to Definition** - jump to symbol definitions across files
-- **Find References** - find all usages of a symbol
+- **Find References** - find usages in open and closed project files
 - **Document Symbols** - outline view of functions, types, and constants
 - **Quick Fix: Add return type** - auto-insert inferred return type on exported functions
+
+Save your files before running **Floe: Check**, **Floe: Build**, **Floe: Test** or **Floe: Test Nearest**. Test Nearest requires a unique name in the file. With older compilers, use the task output instead of structured diagnostics. Select a diagnostic in **Problems** to navigate to its source. For command output and non-source failures, open **Output → Floe tasks**.
 
 Enable `"[floe]": { "editor.formatOnSave": true }` in VS Code settings for comment-preserving formatting. Save TypeScript changes before checking them from a Floe buffer.
 

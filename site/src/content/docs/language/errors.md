@@ -91,3 +91,34 @@ export function status(count: number): string {
 Both return `"no readings"` for `status(0)` and `"warm"` for `status(2)`. This example handles a zero count, not every invalid measurement. Floe provides `Ok`, `Err` and exhaustive matching; plain TypeScript needs a union definition but no third-party result library.
 
 In a function returning a compatible `Result`, `?` unwraps success or returns the error early. See [npm calls](/projects/interop/#trust-at-the-boundary) for boundary handling. Apply these ideas in [checkout validation](/tutorials/checkout/) and the [readings report](/tutorials/readings/).
+
+## Report independent failures together
+
+Use `collect` when the caller can fix several inputs at once. Both checks below run even if the first fails. If both fail, the errors arrive in input order. For dependent steps, use ordinary `?` so the first failure stops the sequence.
+
+```floe title="readings.fl"
+export fn checkPair(first: Result<number, string>, second: Result<number, string>): Result<number, Array<string>> {
+    collect {
+        const start = first?
+        const end = second?
+        end - start
+    }
+}
+```
+
+```ts title="readings.ts"
+export type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
+
+export function checkPair(
+  first: Result<number, string>,
+  second: Result<number, string>,
+): Result<number, string[]> {
+  if (first.ok && second.ok) return { ok: true, value: second.value - first.value };
+  const errors: string[] = [];
+  if (!first.ok) errors.push(first.error);
+  if (!second.ok) errors.push(second.error);
+  return { ok: false, error: errors };
+}
+```
+
+All checks must share an error type. Convert different errors with `Result.mapErr` before collecting. Inside an async function, a block containing `Promise.await` also produces a `Result` you can match directly.

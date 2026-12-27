@@ -9,6 +9,14 @@ DOT_ACCESS_SOURCE = 'type User = { name: string, age: number }\nconst u = User {
 
 
 class TestCompletionBasic:
+    def test_function_parameters_do_not_leak_into_other_calls(self, lsp):
+        source = ("fn first(hidden: number) { hidden }\n"
+                  "fn second(visible: number) { visible }")
+        open_doc(lsp, URI, source)
+        position = source.splitlines()[1].rindex("visible")
+        labels = completion_labels(lsp.completion(URI, 1, position))
+        assert "visible" in labels and "hidden" not in labels, labels
+
     def test_has_items(self, lsp):
         open_doc(lsp, URI, F.SIMPLE + "\n")
         labels = completion_labels(lsp.completion(URI, 11, 0))

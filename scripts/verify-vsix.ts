@@ -28,16 +28,20 @@ try {
   copyFileSync(join(repo, "scripts/vsix-smoke.cjs"), join(work, "driver/smoke.cjs"));
   // The previous published candidate cannot be inferred from the current version.
   const previous = process.env.PREVIOUS_VSIX ?? join(work, "previous.vsix");
-  const previousRelease = process.env.PREVIOUS_RELEASE ?? "0.29.0-privfloe.1";
+  const previousRelease = process.env.PREVIOUS_RELEASE ?? "0.30.0-privfloe.1";
   assertEditorUpgrade(previousRelease, release);
-  if (!process.env.PREVIOUS_VSIX) await packVsix(previous, previousRelease);
-  verifyVsix(previous, previousRelease);
+  if (!process.env.FLOE_SMOKE_TASKS_ONLY) {
+    if (!process.env.PREVIOUS_VSIX) await packVsix(previous, previousRelease);
+    verifyVsix(previous, previousRelease);
+  }
   // PATH discovery intentionally rejects compilers from a different minor.
   const previousFloe = process.env.PREVIOUS_FLOE ? resolve(process.env.PREVIOUS_FLOE) : floe;
   if (process.env.PREVIOUS_FLOE) {
     assert.equal(execFileSync(previousFloe, ["--version"], { encoding: "utf8" }).trim(), `floe ${previousRelease}`);
   }
-  for (const [file, version, compiler] of [[previous, previousRelease, previousFloe], [artifact, release, floe]]) {
+  const candidates = process.env.FLOE_SMOKE_TASKS_ONLY ? [[artifact, release, floe]] :
+    [[previous, previousRelease, previousFloe], [artifact, release, floe]];
+  for (const [file, version, compiler] of candidates) {
     writeFileSync(join(work, "profile/User/settings.json"), JSON.stringify({ "floe.serverPath": compiler, "extensions.autoUpdate": false, "extensions.autoCheckUpdates": false, "update.mode": "none", "telemetry.telemetryLevel": "off", "security.workspace.trust.enabled": false }));
     run(["--install-extension", file, "--force"]);
     writeFileSync(join(work, "project/main.fl"), 'fn greeting( name:string):string{ name }\nconst broken: number = "wrong"\ngre\n');
@@ -49,5 +53,6 @@ try {
     console.log(readFileSync(result, "utf8"));
   }
   console.log(run(["--list-extensions", "--show-versions"]));
-  console.log("Packaged VSIX clean-profile smoke and same-profile upgrade passed");
+  console.log(process.env.FLOE_SMOKE_TASKS_ONLY ? "Packaged VSIX task smoke passed" :
+    "Packaged VSIX clean-profile smoke and same-profile upgrade passed");
 } finally { rmSync(work, { recursive: true, force: true }); }

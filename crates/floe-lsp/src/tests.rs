@@ -29,6 +29,44 @@ fn build_index(source: &str) -> SymbolIndex {
 }
 
 #[test]
+fn match_guard_editor_diagnostic_targets_non_boolean_guard() {
+    let source = "fn invalid() {\nmatch 1 { value when \"yes\" -> value, _ -> 0 }\n}";
+    let analysed = analyse::analyse_module(source, ModuleInputs::default());
+    let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
+    let diagnostic = diagnostics.iter()
+        .find(|d| d.message.contains("match guard must be boolean"))
+        .expect("guard diagnostic");
+    assert_eq!(diagnostic.range.start.line, 1);
+    assert_eq!(diagnostic.range.start.character, 21);
+    assert_eq!(diagnostic.severity, Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR));
+}
+
+#[test]
+fn collect_error_editor_diagnostic_targets_incompatible_unwrap() {
+    let source = "fn invalid(a: Result<number, string>, b: Result<number, number>) {\ncollect { const first = a? b? }\n}";
+    let analysed = analyse::analyse_module(source, ModuleInputs::default());
+    let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
+    let diagnostic = diagnostics.iter()
+        .find(|d| d.message.contains("collect has incompatible error types"))
+        .expect("collect error diagnostic");
+    assert_eq!(diagnostic.range.start.line, 1);
+    assert_eq!(diagnostic.severity, Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR));
+}
+
+#[test]
+fn tuple_pattern_editor_diagnostic_targets_nested_pattern() {
+    let source = "fn invalid(value: (number, string)) {\nmatch value { ((a, b), c) -> 0 }\n}";
+    let analysed = analyse::analyse_module(source, ModuleInputs::default());
+    let diagnostics = FloeLsp::convert_diagnostics(source, &analysed.diagnostics);
+    let diagnostic = diagnostics.iter()
+        .find(|d| d.message.contains("tuple pattern used on non-tuple"))
+        .expect("nested tuple diagnostic");
+    assert_eq!(diagnostic.range.start.line, 1);
+    assert_eq!(diagnostic.range.start.character, 15);
+    assert_eq!(diagnostic.severity, Some(tower_lsp::lsp_types::DiagnosticSeverity::ERROR));
+}
+
+#[test]
 fn required_undefined_editor_diagnostic_targets_the_real_field() {
     use floe_core::interop::{DtsExport, FunctionParam, ObjectField, TsType};
     let source = "import trusted { mixed } from \"sdk\"\nconst result = mixed({ label: None, required: None })";
@@ -720,20 +758,6 @@ fn base_type_name_generic() {
     assert_eq!(base_type_name("Result<User, Error>"), "Result");
 }
 
-#[test]
-fn unwrap_result_type() {
-    assert_eq!(unwrap_type("Result<User, Error>"), "User");
-}
-
-#[test]
-fn unwrap_option_type() {
-    assert_eq!(unwrap_type("Option<string>"), "string");
-}
-
-#[test]
-fn unwrap_non_wrapper_type() {
-    assert_eq!(unwrap_type("string"), "string");
-}
 
 #[test]
 fn pipe_compatible_same_type() {
@@ -755,58 +779,6 @@ fn pipe_incompatible_types() {
     assert!(!is_pipe_compatible("Array<T>", "Option<T>"));
 }
 
-#[test]
-fn extract_identifier_simple() {
-    assert_eq!(extract_trailing_identifier("users"), "users");
-}
-
-#[test]
-fn extract_identifier_call() {
-    assert_eq!(extract_trailing_identifier("getUsers()"), "getUsers");
-}
-
-#[test]
-fn extract_identifier_member() {
-    assert_eq!(extract_trailing_identifier("a.b.c"), "c");
-}
-
-#[test]
-fn infer_literal_string() {
-    assert_eq!(infer_literal_type("\"hello\""), Some("string".to_string()));
-}
-
-#[test]
-fn infer_literal_number() {
-    assert_eq!(infer_literal_type("42"), Some("number".to_string()));
-}
-
-#[test]
-fn infer_literal_bool() {
-    assert_eq!(infer_literal_type("true"), Some("boolean".to_string()));
-}
-
-#[test]
-fn resolve_piped_type_from_type_map() {
-    let mut type_map = HashMap::new();
-    type_map.insert("users".to_string(), "Array<User>".to_string());
-    let source = "users |> ";
-    let result = resolve_piped_type(source, 9, &type_map);
-    assert_eq!(result, Some("Array<User>".to_string()));
-}
-
-#[test]
-fn resolve_piped_type_with_unwrap() {
-    let mut type_map = HashMap::new();
-    type_map.insert(
-        "fetchUser".to_string(),
-        "(number) -> Result<User, Error>".to_string(),
-    );
-    let source = "result? |> ";
-    let mut tm = HashMap::new();
-    tm.insert("result".to_string(), "Result<User, Error>".to_string());
-    let resolved = resolve_piped_type(source, 11, &tm);
-    assert_eq!(resolved, Some("User".to_string()));
-}
 
 #[test]
 fn function_symbol_stores_first_param_type() {
@@ -4256,6 +4228,23 @@ async fn scheduling_duplicate_queued_rechecks_share_fresh_analysis() {
     transport.abort();
 }
 
+#[tokio::test]
+async fn scheduling_in_flight_overlay_survives_replacement_and_close() {
+    let (server, mut wire, transport) = scheduling_server().await;
+    let (_dir, uri) = scheduling_project();
+    server.edit_document(uri.clone(), "const answer = 1", 1, true).await;
+    scheduling_diagnostic(&mut wire).await;
+    let first = server.inputs.lock().await.overlays.clone();
+    server.edit_document(uri.clone(), "const answer = 2", 2, false).await;
+    scheduling_diagnostic(&mut wire).await;
+    let second = server.inputs.lock().await.overlays.clone();
+    server.forget_document(&uri).await;
+    assert_eq!(&*first[&uri], "const answer = 1");
+    assert_eq!(&*second[&uri], "const answer = 2");
+    assert!(!server.inputs.lock().await.overlays.contains_key(&uri));
+    transport.abort();
+}
+
 #[test]
 fn scheduling_dependency_overlay_uses_canonical_file_url_identity() {
     let dir = tempfile::tempdir().unwrap();
@@ -4268,7 +4257,7 @@ fn scheduling_dependency_overlay_uses_canonical_file_url_identity() {
     let source: Arc<str> = Arc::from("export const value = \"unsaved\"");
     let unrelated = Url::from_file_path(dir.path().join("other.fl")).unwrap();
     let retained = FloeLsp::dependency_overlays(
-        HashMap::from([
+        &HashMap::from([
             (client_uri.clone(), source.clone()),
             (unrelated.clone(), Arc::from("const unrelated = true")),
         ]),
@@ -4477,7 +4466,7 @@ async fn scheduling_open_linked_package_prefers_bare_import_over_relative_path()
         .iter()
         .filter(|item| item.label == "publicWidget")
         .collect();
-    assert_eq!(matches.len(), 1);
+    assert_eq!(matches.len(), 1, "{matches:?}");
     assert_eq!(
         matches[0].additional_text_edits.as_ref().unwrap()[0].new_text,
         "import { publicWidget } from \"@demo/widgets\"\n"
@@ -5248,9 +5237,10 @@ async fn code_actions_reject_unpublished_dependency_inputs_and_pending_rechecks(
             let mut inputs = server.inputs.lock().await;
             let original = inputs.open[&dependency].clone();
             if changed_source {
-                let accepted = inputs.open.get_mut(&dependency).unwrap();
+                let mut accepted = original.clone();
                 accepted.source = "export fn value(): string { \"new\" }".into();
                 accepted.version = 2;
+                inputs.insert(dependency.clone(), accepted);
             } else {
                 inputs.pending.entry(dependency.clone()).or_default();
             }
@@ -5258,7 +5248,7 @@ async fn code_actions_reject_unpublished_dependency_inputs_and_pending_rechecks(
         };
         assert!(server.handle_code_action(params.clone()).await.unwrap().is_none());
         let mut inputs = server.inputs.lock().await;
-        inputs.open.insert(dependency.clone(), original);
+        inputs.insert(dependency.clone(), original);
         inputs.pending.remove(&dependency);
     }
     assert!(server.handle_code_action(params).await.unwrap().is_some());
@@ -5289,9 +5279,10 @@ async fn code_actions_allow_unrelated_project_pending_inputs() {
         {
             let mut inputs = server.inputs.lock().await;
             inputs.pending.entry(unrelated.clone()).or_default();
-            let accepted = inputs.open.get_mut(&unrelated).unwrap();
+            let mut accepted = inputs.open[&unrelated].clone();
             accepted.source = format!("const other = {}", version + 1).into();
             accepted.version = version + 1;
+            inputs.insert(unrelated.clone(), accepted);
         }
         let actions = server.handle_code_action(params).await.unwrap().unwrap();
         let expected = if kind == "quickfix" {

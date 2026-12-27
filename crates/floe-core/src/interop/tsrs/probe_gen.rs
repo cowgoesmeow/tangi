@@ -93,6 +93,137 @@ pub(super) fn imported_record_aliases(
     source
 }
 
+/// Type context for the direct native probe, including producer-local dependencies.
+pub(super) fn imported_type_context(
+    program: &Program,
+    resolved_imports: &HashMap<String, crate::resolve::ResolvedImports>,
+    source_dir: &std::path::Path,
+) -> String {
+    let scopes: BTreeMap<_, _> = resolved_imports.values()
+        .flat_map(|module| &module.probe_scopes).collect();
+    let indices: HashMap<_, _> = scopes.keys().enumerate()
+        .map(|(index, path)| (*path, index)).collect();
+    let mut source = String::new();
+    for (index, scope) in scopes.values().enumerate() {
+        for (dependency, (path, import)) in scope.foreign_imports.iter().enumerate() {
+            let module = path.as_ref().map_or_else(
+                || import.source.clone(), |path| relative_probe_module(source_dir, path),
+            );
+            source.push_str(&format!(
+                "import * as $producer{index}dep{dependency} from {};\n",
+                serde_json::Value::from(module),
+            ));
+        }
+        source.push_str(&format!("namespace $producer{index} {{\n"));
+        for (dependency, (_, import)) in scope.foreign_imports.iter().enumerate() {
+            for spec in &import.specifiers {
+                let local = spec.alias.as_deref().unwrap_or(&spec.name);
+                source.push_str(&format!(
+                    "import {local} = $producer{index}dep{dependency}.{};\n",
+                    spec.name,
+                ));
+            }
+        }
+        for (local, module, exported, params) in &scope.type_bindings {
+            source.push_str("export ");
+            source.push_str(&probe_type_alias(local, indices[module], exported, params));
+        }
+        for decl in &scope.declarations {
+            source.push_str("export ");
+            source.push_str(&type_decl_to_ts(decl));
+            source.push('\n');
+        }
+        source.push_str("}\n");
+    }
+    for item in &program.items {
+        let ItemKind::Import(import) = &item.kind else { continue };
+        let Some(resolved) = resolved_imports.get(&import.source) else { continue };
+        for spec in &import.specifiers {
+            let Some(decl) = resolved.record_bindings.get(&spec.name).or_else(||
+                resolved.type_decls.iter().rev().find(|decl| decl.exported && decl.name == spec.name)
+            ) else { continue };
+            let local = spec.alias.as_deref().unwrap_or(&spec.name);
+            source.push_str(&probe_type_alias(
+                local, indices[&resolved.probe_module], &spec.name, &decl.type_params,
+            ));
+        }
+    }
+    source
+}
+
+fn probe_type_alias(local: &str, scope: usize, exported: &str, params: &[String]) -> String {
+    let params = if params.is_empty() { String::new() } else {
+        format!("<{}>", params.join(", "))
+    };
+    format!("type {local}{params} = $producer{scope}.{exported}{params};\n")
+}
+
+fn relative_probe_module(source_dir: &std::path::Path, target: &std::path::Path) -> String {
+    let source = source_dir.components().collect::<Vec<_>>();
+    let target = target.components().collect::<Vec<_>>();
+    let common = source.iter().zip(&target).take_while(|(left, right)| left == right).count();
+    let mut relative = PathBuf::from(".");
+    for _ in common..source.len() {
+        relative.push("..");
+    }
+    for component in &target[common..] {
+        relative.push(component.as_os_str());
+    }
+    let module = relative.to_string_lossy().replace('\\', "/");
+    for extension in [".d.ts", ".tsx", ".ts"] {
+        if let Some(module) = module.strip_suffix(extension) {
+            return module.to_owned();
+        }
+    }
+    module
+}
+
+pub(super) fn parameter_to_ts(
+    param: &crate::parser::ast::Param,
+    trailing_default: bool,
+) -> String {
+    let ty = param.type_ann.as_ref().map(type_expr_to_ts)
+        .unwrap_or_else(|| "any".to_string());
+    if param.default.is_some() {
+        if trailing_default {
+            format!("{}?: {ty}", param.name)
+        } else {
+            format!("{}: ({ty}) | undefined", param.name)
+        }
+    } else {
+        format!("{}: {ty}", param.name)
+    }
+}
+
+#[cfg(all(test, feature = "native"))]
+mod parameter_tests {
+    use super::*;
+
+    #[test]
+    fn nontrailing_function_default_accepts_undefined_not_undefined_returns() {
+        let program = crate::parser::Parser::new(
+            "fn select(callback: () -> string = () => \"ready\", suffix: string): string { callback() }",
+        ).parse_program().unwrap();
+        let ItemKind::Function(function) = &program.items[0].kind else { unreachable!() };
+        let parameter = parameter_to_ts(&function.params[0], false);
+        let source = format!(
+            "declare function select({parameter}, suffix: string): string;\n\
+             select(undefined, '!');\n\
+             select(() => 'ready', '!');\n\
+             select(() => undefined, '!');"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let mut native = None;
+        let project = crate::interop::native::Project::acquire(&mut native, dir.path()).unwrap();
+        let file = dir.path().join("probe.ts");
+        let snapshot = project.snapshot_in_revision(&file, &source).unwrap();
+        let diagnostics = snapshot.diagnostics().unwrap();
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        assert_eq!(diagnostics[0].code, 2345, "{diagnostics:?}");
+        assert!(diagnostics[0].start >= source.find("select(() => undefined").unwrap());
+    }
+}
+
 /// Information about a const declaration that calls an imported function.
 pub(super) struct ProbeCall {
     /// Index for the probe variable name: `_r0`, `_r1`, etc.
@@ -584,14 +715,11 @@ pub(super) fn plan_probe(
             let params: Vec<String> = func
                 .params
                 .iter()
-                .map(|p| {
-                    let ty = p
-                        .type_ann
-                        .as_ref()
-                        .map(type_expr_to_ts)
-                        .unwrap_or_else(|| "any".to_string());
-                    format!("{}: {}", p.name, ty)
-                })
+                .enumerate()
+                .map(|(index, param)| parameter_to_ts(
+                    param,
+                    func.params[index..].iter().all(|param| param.default.is_some()),
+                ))
                 .collect();
             let ret = func
                 .return_type
@@ -621,15 +749,11 @@ pub(super) fn plan_probe(
             let params: Vec<String> = func
                 .params
                 .iter()
-                .map(|p| {
-                    let ty = p
-                        .type_ann
-                        .as_ref()
-                        .map(type_expr_to_ts)
-                        .unwrap_or_else(|| "any".to_string());
-                    let opt = if p.default.is_some() { "?" } else { "" };
-                    format!("{}{opt}: {}", p.name, ty)
-                })
+                .enumerate()
+                .map(|(index, param)| parameter_to_ts(
+                    param,
+                    func.params[index..].iter().all(|param| param.default.is_some()),
+                ))
                 .collect();
             let ret = func
                 .return_type
@@ -2190,6 +2314,19 @@ fn union_decl_to_ts(
 
 /// Convert a Floe TypeExpr to a TypeScript type string.
 pub(super) fn type_expr_to_ts(ty: &TypeExpr) -> String {
+    type_expr_to_ts_at(ty, 0)
+}
+
+fn type_expr_to_ts_at(ty: &TypeExpr, minimum: u8) -> String {
+    let rendered = type_expr_to_ts_inner(ty);
+    if crate::type_layout::type_expr_precedence(ty) < minimum {
+        format!("({rendered})")
+    } else {
+        rendered
+    }
+}
+
+fn type_expr_to_ts_inner(ty: &TypeExpr) -> String {
     match &ty.kind {
         TypeExprKind::Named {
             name, type_args, ..
@@ -2207,12 +2344,14 @@ pub(super) fn type_expr_to_ts(ty: &TypeExpr) -> String {
                 "Settable" => {
                     let inner = type_args
                         .first()
-                        .map_or_else(|| "unknown".into(), type_expr_to_ts);
+                        .map_or_else(|| "unknown".into(), |ty| type_expr_to_ts_at(ty, 2));
                     return format!("({inner} | null | undefined)");
                 }
                 "OneOf" | "Intersect" => {
                     let separator = if name == "OneOf" { " | " } else { " & " };
-                    let parts: Vec<_> = type_args.iter().map(type_expr_to_ts).collect();
+                    let parts: Vec<_> = type_args.iter()
+                        .map(|ty| type_expr_to_ts_at(ty, if name == "Intersect" { 3 } else { 2 }))
+                        .collect();
                     return format!("({})", parts.join(separator));
                 }
                 "Result" => {
@@ -2258,7 +2397,7 @@ pub(super) fn type_expr_to_ts(ty: &TypeExpr) -> String {
             format!("({}) => {}", ps.join(", "), type_expr_to_ts(return_type))
         }
         TypeExprKind::Array(inner) => {
-            format!("{}[]", type_expr_to_ts(inner))
+            format!("{}[]", type_expr_to_ts_at(inner, 4))
         }
         TypeExprKind::Tuple(parts) => {
             let ps: Vec<String> = parts.iter().map(type_expr_to_ts).collect();
@@ -2266,7 +2405,7 @@ pub(super) fn type_expr_to_ts(ty: &TypeExpr) -> String {
         }
         TypeExprKind::TypeOf(name) => format!("typeof {name}"),
         TypeExprKind::Intersection(types) => {
-            let parts: Vec<String> = types.iter().map(type_expr_to_ts).collect();
+            let parts: Vec<String> = types.iter().map(|ty| type_expr_to_ts_at(ty, 3)).collect();
             parts.join(" & ")
         }
         TypeExprKind::StringLiteral(value) => serde_json::Value::from(value.as_str()).to_string(),

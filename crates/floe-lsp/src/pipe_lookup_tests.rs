@@ -21,6 +21,8 @@ fn cross_file_pipe_completion_uses_exported_binding_identity() {
     let documents = HashMap::from([(uri.clone(), document)]);
     let stdlib = floe_core::stdlib::StdlibRegistry::new();
     let items = FloeLsp::pipe_completions(&stdlib, &documents, &current, "", Some("number"));
+    let mut items = items;
+    items.extend(completion::workspace::local_imports(&current, "", &documents, Some(Some("number"))).finish());
     let shared: Vec<_> = items.iter().filter(|item| item.label == "shared").collect();
     assert_eq!(shared.len(), 1, "{shared:?}");
     assert!(shared[0].detail.as_ref().unwrap().contains("number"));
@@ -65,13 +67,18 @@ fn cross_file_pipe_completion_preserves_many_distinct_exports() {
     )
     .unwrap();
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let documents = HashMap::from([(uri, document)]);
     let items = FloeLsp::pipe_completions(
         &floe_core::stdlib::StdlibRegistry::new(),
-        &HashMap::from([(uri, document)]),
+        &documents,
         &current,
         "pipeCandidate",
         Some("number"),
     );
+    let mut items = items;
+    items.extend(completion::workspace::local_imports(
+        &current, "pipeCandidate", &documents, Some(Some("number")),
+    ).finish());
     for i in 0..96 {
         let name = format!("pipeCandidate{i}");
         let item = items

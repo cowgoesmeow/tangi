@@ -42,6 +42,14 @@ fn collect_sources(root: &Path, sources: &mut HashMap<Url, Arc<str>>) -> std::io
 
 impl FloeLsp {
     pub(super) async fn refactor_snapshot(&self) -> Result<Snapshot> {
+        self.workspace_snapshot(true).await
+    }
+
+    pub(super) async fn reference_snapshot(&self) -> Result<Snapshot> {
+        self.workspace_snapshot(false).await
+    }
+
+    async fn workspace_snapshot(&self, require_clean_syntax: bool) -> Result<Snapshot> {
         let inputs = self.inputs.lock().await;
         let open: HashMap<_, _> = inputs
             .open
@@ -96,7 +104,7 @@ impl FloeLsp {
             let mut cache = None;
             let mut docs = HashMap::new();
             for (uri, source) in &sources {
-                if !Parser::parse_lossy(source).1.is_empty() {
+                if require_clean_syntax && !Parser::parse_lossy(source).1.is_empty() {
                     return Err(Error::invalid_params(
                         "Fix syntax errors before workspace refactoring",
                     ));

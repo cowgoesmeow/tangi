@@ -154,18 +154,27 @@ impl<'a> ForeignType<'a> {
             json!({"objectId":signature["id"]}),
         )?;
         let declared = symbols.as_array().ok_or("TSRS: missing callback parameters")?;
-        if arity > declared.len() {
+        let rest = declared.last().map(|symbol| self.snapshot.parameter_modifiers(symbol))
+            .transpose()?.flatten().is_some_and(|(_, rest)| rest);
+        if arity > declared.len() && !rest {
             return self.project();
         }
         let mut inputs = Vec::with_capacity(arity);
-        for symbol in declared.iter().take(arity) {
-            // Truncation must not turn optional/rest formals into required inputs.
-            if self.snapshot.parameter_modifiers(symbol)? != Some((false, false)) {
+        for index in 0..arity {
+            let symbol = &declared[index.min(declared.len() - 1)];
+            let Some((optional, is_rest)) = self.snapshot.parameter_modifiers(symbol)? else {
                 return self.project();
+            };
+            let mut ty = self.snapshot.symbol_type(&symbol["reference"])?.project()?;
+            if is_rest {
+                let TsType::Array(element) = ty else {
+                    return self.project();
+                };
+                ty = *element;
             }
             inputs.push(FunctionParam {
-                ty: self.snapshot.symbol_type(&symbol["reference"])?.project()?,
-                optional: false,
+                ty,
+                optional: optional && !is_rest,
             });
         }
         let returned = self.snapshot.query(

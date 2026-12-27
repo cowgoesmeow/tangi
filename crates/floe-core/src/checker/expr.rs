@@ -673,6 +673,15 @@ impl Checker {
         }
     }
 
+    /// Validate the inferred common error using the normal strict input rules.
+    /// Filling holes before comparison preserves unknown recovery and literal
+    /// widening, without bypassing rigid generics or invariant containers.
+    fn collect_error_types_compatible(&self, a: &Type, b: &Type, merged: &Type) -> bool {
+        self.types_unifiable(a, b)
+            && self.record_types_compatible(merged, &Self::merge_types(a, merged))
+            && self.record_types_compatible(merged, &Self::merge_types(b, merged))
+    }
+
     fn check_unwrap(&mut self, inner: &Expr, span: Span) -> Type {
         let ty = self.check_expr_with_expected(inner, None);
         // Rule 5: ? only allowed in functions returning Result/Option,
@@ -726,7 +735,26 @@ impl Checker {
             let ok = ty.result_ok().cloned().unwrap_or(Type::Unknown);
             let err = ty.result_err().cloned().unwrap_or(Type::Unknown);
             if self.ctx.inside_collect {
-                self.ctx.collect_err_type = Some(err);
+                if let Some(previous) = self.ctx.collect_err_type.clone() {
+                    let unified = super::unify::unify(&previous, &err);
+                    let previous = previous.deep_resolved();
+                    let err = err.deep_resolved();
+                    let merged = Self::merge_types(&previous, &err);
+                    if matches!(unified, Err(super::unify::UnifyError::InfiniteType))
+                        || !self.collect_error_types_compatible(&previous, &err, &merged)
+                    {
+                        self.emit_error(
+                            format!("collect has incompatible error types: `{previous}` and `{err}`"),
+                            span,
+                            ErrorCode::TypeMismatch,
+                            format!("expected error type `{previous}`"),
+                        );
+                    } else {
+                        self.ctx.collect_err_type = Some(merged);
+                    }
+                } else {
+                    self.ctx.collect_err_type = Some(err);
+                }
             }
             return ok;
         }
@@ -1051,7 +1079,7 @@ impl Checker {
             self.check_pattern(&arm.pattern, &subject_ty);
             // Type-check guard expression if present
             if let Some(guard) = &arm.guard {
-                self.check_expr_with_expected(guard, None);
+                self.check_boolean_condition(guard, "match guard");
             }
             let arm_type = self.check_literal_result(&arm.body);
             self.env.pop_scope();
@@ -1091,41 +1119,45 @@ impl Checker {
         }
     }
 
+    fn check_boolean_condition(&mut self, condition: &Expr, context: &str) {
+        let ty = self.check_expr_with_expected(condition, None);
+        let concrete = self.resolve_type_to_concrete(&ty);
+        if !matches!(concrete, Type::Bool | Type::Error)
+            && (!matches!(concrete, Type::Var(_))
+                || super::unify::unify(&ty, &Type::Bool).is_err())
+        {
+            let help = match &concrete {
+                Type::Number => "compare the number explicitly, for example `count > 0`",
+                Type::String => {
+                    "compare the string explicitly, for example `name != \"\"`; boolean literals have no quotes"
+                }
+                Type::Array(_) => {
+                    "test the length explicitly, for example `Array.length(items) > 0`"
+                }
+                ty if ty.is_option() => {
+                    "match on `Some(value)` and `None` to handle absence explicitly"
+                }
+                ty if ty.is_result() => {
+                    "match on `Ok(value)` and `Err(error)` to handle failure explicitly"
+                }
+                _ => {
+                    "Floe does not coerce values to booleans; use a comparison or match on the value"
+                }
+            };
+            self.emit_error_with_help(
+                format!("{context} must be boolean, found `{ty}`"),
+                condition.span,
+                ErrorCode::TypeMismatch,
+                "expected `boolean`",
+                help,
+            );
+        }
+    }
+
     fn check_if(&mut self, branches: &[crate::parser::ast::IfBranch], otherwise: &Expr) -> Type {
         let mut types = Vec::with_capacity(branches.len());
         for branch in branches {
-            let ty = self.check_expr_with_expected(&branch.condition, None);
-            let concrete = self.resolve_type_to_concrete(&ty);
-            if !matches!(concrete, Type::Bool | Type::Error)
-                && (!matches!(concrete, Type::Var(_))
-                    || super::unify::unify(&ty, &Type::Bool).is_err())
-            {
-                let help = match &concrete {
-                    Type::Number => "compare the number explicitly, for example `count > 0`",
-                    Type::String => {
-                        "compare the string explicitly, for example `name != \"\"`; boolean literals have no quotes"
-                    }
-                    Type::Array(_) => {
-                        "test the length explicitly, for example `Array.length(items) > 0`"
-                    }
-                    ty if ty.is_option() => {
-                        "match on `Some(value)` and `None` to handle absence explicitly"
-                    }
-                    ty if ty.is_result() => {
-                        "match on `Ok(value)` and `Err(error)` to handle failure explicitly"
-                    }
-                    _ => {
-                        "Floe does not coerce values to booleans; use a comparison or match on the value"
-                    }
-                };
-                self.emit_error_with_help(
-                    format!("if condition must be boolean, found `{ty}`"),
-                    branch.condition.span,
-                    ErrorCode::TypeMismatch,
-                    "expected `boolean`",
-                    help,
-                );
-            }
+            self.check_boolean_condition(&branch.condition, "if condition");
             self.env.push_scope();
             types.push(self.check_literal_result(&branch.body));
             self.env.pop_scope();
@@ -1161,7 +1193,6 @@ impl Checker {
         let outer_errors = self.ctx.collect_err_type.take();
         self.ctx.inside_collect = true;
         let mut last_type = Type::Unit;
-        let mut err_type: Option<Type> = None;
 
         for (i, item) in items.iter().enumerate() {
             let is_last = i == items.len() - 1;
@@ -1179,15 +1210,9 @@ impl Checker {
             } else {
                 self.check_item(item);
             }
-            // Collect error types from ? operations within
-            // (The checker tracks them via collect_err_type)
-            if let Some(ref et) = self.ctx.collect_err_type
-                && err_type.is_none()
-            {
-                err_type = Some(et.clone());
-            }
         }
 
+        let err_type = self.ctx.collect_err_type.take();
         self.ctx.inside_collect = prev_inside_collect;
         self.ctx.collect_err_type = outer_errors;
         self.env.pop_scope();
@@ -1948,7 +1973,7 @@ impl Checker {
                                 || self.foreign_calls.contains_key(&callee.id)
                                 || matches!(&callee.kind, ExprKind::Member { object, .. }
                                     if self.foreign_calls.contains_key(&object.id)))
-                                && self.native_tagged_argument(
+                                && self.native_argument_compatible(
                                     &resolved_param,
                                     arg_ty,
                                     i.checked_sub(param_offset)
@@ -1957,6 +1982,9 @@ impl Checker {
                                             Arg::Positional(expr)
                                             | Arg::Named { value: expr, .. } => expr,
                                         }),
+                                    self.foreign_calls.contains_key(&callee.id)
+                                        || matches!(&callee.kind, ExprKind::Member { object, .. }
+                                            if self.foreign_calls.contains_key(&object.id)),
                                 ))
                         {
                             let (msg, label) = self.type_mismatch_detail(&resolved_param, arg_ty);
@@ -4135,7 +4163,10 @@ impl Checker {
                         if !self.types_compatible(&resolved_first, left_ty)
                             && !((self.expr_types.resolution().foreign_types.contains_key(&right.id)
                                 || self.foreign_calls.contains_key(&right.id))
-                                && self.native_tagged_argument(&resolved_first, left_ty, None))
+                                && self.native_argument_compatible(
+                                    &resolved_first, left_ty, None,
+                                    self.foreign_calls.contains_key(&right.id),
+                                ))
                         {
                             let (msg, label) = self.type_mismatch_detail(&resolved_first, left_ty);
                             self.emit_error(

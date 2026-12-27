@@ -6,6 +6,8 @@ Run `floe help` to list commands and `floe help build` for flags. Examples assum
 
 ## Daily commands
 
+For editor integration, `floe check --diagnostics-json src/` writes one JSON object per source diagnostic to stderr. Look for `"type": "diagnostic"`. Both `line` and the UTF-8 byte `column` start at 1. Check the exit status too: failures outside a source file can still be plain text.
+
 | Command                             | Purpose                                                     |
 | ----------------------------------- | ----------------------------------------------------------- |
 | `floe fmt --check src/`             | Check formatting without writing.                           |

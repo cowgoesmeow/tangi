@@ -1,14 +1,14 @@
 # Floe roadmap
 
-[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [0.29 roadmap](https://github.com/cowgoesmeow/privfloe/tree/v0.29.0-privfloe.1/floe-roadmap)
+[Current tasks](TASKS.md) · [Measurements](BASELINE.md) · [Compatibility](COMPATIBILITY.md) · [0.30 roadmap](https://github.com/cowgoesmeow/privfloe/tree/v0.30.0-privfloe.1/floe-roadmap)
 
 Prioritize readable application code, predictable inference, TypeScript adoption and fast feedback. There is no 1.0 deadline. Keep framework work with the framework and native packaging with napi-rs. Use problems found in real projects to choose changes.
 
-## 0.30 — Correctness, TypeScript boundaries and editor feedback
+## 0.31 — Correctness, TypeScript contracts and editor usability
 
-Make matching, equality and collection operations agree with the types accepted by the checker. Preserve omission, null and supplied values at TypeScript boundaries. Test direct SDK calls and real downstream consumers.
+Protect Result collection and pattern matching from accepted programs that violate their declared types. Make emitted TypeScript contracts and SDK checks agree, including nested types and default arguments.
 
-Keep rename and completion tied to source declarations. Measure watch publication, cached checks and editor recovery against 0.29. Protect output ownership and cache invalidation even when the faster path is available.
+Use lexical scope and project exports for suggestions, references and call signatures. Measure repeat builds, watch edits, workspace memory and generated JavaScript against 0.30 before optimizing. Preserve output ownership and cache invalidation.
 
 ### Future 1.0 release decision
 

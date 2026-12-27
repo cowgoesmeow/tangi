@@ -542,6 +542,15 @@ impl From<&FunctionDecl> for ImportedFunction {
     }
 }
 
+/// Lexical type context retained only for native probe projection.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ProbeTypeScope {
+    pub declarations: Vec<TypeDecl>,
+    /// Local binding, producer module, exported binding, generic parameters.
+    pub type_bindings: Vec<(String, PathBuf, String, Vec<String>)>,
+    pub foreign_imports: Vec<(Option<PathBuf>, ImportDecl)>,
+}
+
 /// Symbols exported from a resolved module.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ResolvedImports {
@@ -578,6 +587,10 @@ pub struct ResolvedImports {
     /// aliases (e.g. `type Database = DrizzleD1Database<Schema>` needs
     /// `drizzle-orm` imported).
     pub npm_imports: Vec<ImportDecl>,
+    #[serde(default)]
+    pub(crate) probe_module: PathBuf,
+    #[serde(default)]
+    pub(crate) probe_scopes: HashMap<PathBuf, ProbeTypeScope>,
 }
 
 impl ResolvedImports {
@@ -1179,6 +1192,49 @@ fn resolve_from_source<'a>(
     if graph.discovery_only {
         return imports;
     }
+    imports.probe_module = resolved_path.to_owned();
+    for module in transitive.values() {
+        imports.probe_scopes.extend(module.probe_scopes.clone());
+    }
+    let mut probe_scope = ProbeTypeScope::default();
+    for item in &program.items {
+        let (source, specifiers) = match &item.kind {
+            ItemKind::TypeDecl(decl) => {
+                probe_scope.declarations.push(decl.clone());
+                continue;
+            }
+            ItemKind::Import(decl) => {
+                if !transitive.contains_key(&decl.source) {
+                    if !decl.source.starts_with('.') {
+                        probe_scope.foreign_imports.push((None, decl.clone()));
+                    } else if let Some(dir) = resolved_path.parent()
+                        && let Some(path) = resolve_ts_path(dir, &decl.source)
+                    {
+                        probe_scope.foreign_imports.push((Some(path), decl.clone()));
+                    }
+                    continue;
+                }
+                (&decl.source, decl.specifiers.iter().map(|spec|
+                    (&spec.name, spec.alias.as_ref().unwrap_or(&spec.name))
+                ).collect::<Vec<_>>())
+            }
+            ItemKind::ReExport(decl) => (&decl.source, decl.specifiers.iter().map(|spec|
+                (&spec.name, spec.alias.as_ref().unwrap_or(&spec.name))
+            ).collect::<Vec<_>>()),
+            _ => continue,
+        };
+        let Some(module) = transitive.get(source) else { continue };
+        for (exported, local) in specifiers {
+            if let Some(decl) = module.record_bindings.get(exported).or_else(||
+                module.type_decls.iter().rev().find(|decl| decl.exported && decl.name == *exported)
+            ) {
+                probe_scope.type_bindings.push((
+                    local.clone(), module.probe_module.clone(), exported.clone(), decl.type_params.clone(),
+                ));
+            }
+        }
+    }
+    imports.probe_scopes.insert(resolved_path.to_owned(), probe_scope);
     let mut factories = HashMap::new();
     for item in &program.items {
         match &item.kind {
@@ -1418,6 +1474,11 @@ fn resolve_from_source<'a>(
                 .filter(|block| block.trait_name.is_some()),
         );
         imports.trait_decls.append(&mut resolved.trait_decls);
+        for name in resolved.foreign_type_names {
+            if !imports.foreign_type_names.contains(&name) {
+                imports.foreign_type_names.push(name);
+            }
+        }
     }
     imports.origins.extend(bound_origins);
     imports.type_decls.extend(bound_types);
@@ -1843,8 +1904,16 @@ fn resolve_spread_entries(
 /// Used when the import doesn't resolve to a `.fl` file.
 pub fn resolve_ts_path(base_dir: &Path, source: &str) -> Option<PathBuf> {
     let base = base_dir.join(source);
+    let extension = base.extension().and_then(|extension| extension.to_str());
+    if matches!(extension, Some("ts" | "tsx")) && base.is_file() {
+        return Some(base);
+    }
     for ext in ["ts", "tsx", "d.ts"] {
-        let candidate = base.with_extension(ext);
+        let candidate = if matches!(extension, Some("ts" | "tsx" | "js" | "jsx")) {
+            base.with_extension(ext)
+        } else {
+            base.with_added_extension(ext)
+        };
         if candidate.is_file() {
             return Some(candidate);
         }

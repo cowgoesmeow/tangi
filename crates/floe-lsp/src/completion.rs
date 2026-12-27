@@ -11,6 +11,19 @@ use floe_core::interop::{TsType, ts_type_to_string};
 
 use super::index::SymbolIndex;
 
+/// Resolve the pipe receiver from expression identity, never a name-keyed map.
+pub(super) fn pipe_receiver_type(doc: &crate::Document, offset: usize) -> Option<String> {
+    let program = doc.typed_program.as_ref()?;
+    if let Some(ty) = crate::find_pipe_input_type_at_offset(program, offset) {
+        return Some(ty.to_string());
+    }
+    // A partially typed RHS may not survive parser recovery as a Pipe node.
+    let pipe = doc.content.get(..offset)?.rfind("|>")?;
+    let left = doc.content[..pipe].trim_end();
+    let position = left.char_indices().next_back()?.0;
+    crate::find_expr_type_at_offset(program, position).map(|(_, ty)| ty.to_string())
+}
+
 /// Detect if the cursor is inside a comment (// or /* */).
 pub(super) fn is_in_comment(source: &str, offset: usize) -> bool {
     let before = &source[..offset];
@@ -239,125 +252,6 @@ pub(super) fn base_type_name(type_str: &str) -> &str {
     }
 }
 
-/// Try to resolve the type of the expression being piped.
-/// Looks at the text before `|>` and tries to determine its type using the type map.
-pub(super) fn resolve_piped_type(
-    source: &str,
-    offset: usize,
-    type_map: &HashMap<String, String>,
-) -> Option<String> {
-    let before = &source[..offset];
-    let trimmed = before.trim_end();
-    // Strip the `|>` suffix
-    let before_pipe = trimmed.strip_suffix("|>")?;
-    let before_pipe = before_pipe.trim_end();
-
-    // Check for `?` unwrap at the end
-    let (expr_text, unwrap) = if let Some(inner) = before_pipe.strip_suffix('?') {
-        (inner.trim_end(), true)
-    } else {
-        (before_pipe, false)
-    };
-
-    // Try to find the last identifier or call expression
-    let ident = extract_trailing_identifier(expr_text);
-
-    if ident.is_empty() {
-        // Try literal type inference
-        return infer_literal_type(expr_text);
-    }
-
-    // Look up the identifier in the type map
-    let type_str = type_map.get(ident)?;
-    let resolved = if unwrap {
-        unwrap_type(type_str)
-    } else {
-        type_str.clone()
-    };
-    Some(resolved)
-}
-
-/// Extract the trailing identifier from an expression string.
-/// e.g., "users" -> "users", "getUsers()" -> "getUsers", "a.b.c" -> "c"
-pub(super) fn extract_trailing_identifier(s: &str) -> &str {
-    let s = s.trim_end();
-    // Strip trailing () for function calls
-    let s = if s.ends_with(')') {
-        // Find matching open paren
-        let mut depth = 0;
-        let mut paren_start = s.len();
-        for (i, c) in s.char_indices().rev() {
-            match c {
-                ')' => depth += 1,
-                '(' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        paren_start = i;
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-        &s[..paren_start]
-    } else {
-        s
-    };
-
-    // Extract last identifier (after `.` or standalone)
-    let start = s
-        .rfind(|c: char| !c.is_alphanumeric() && c != '_')
-        .map(|i| i + 1)
-        .unwrap_or(0);
-    &s[start..]
-}
-
-/// Infer the type of a literal expression.
-pub(super) fn infer_literal_type(s: &str) -> Option<String> {
-    let s = s.trim();
-    if s.starts_with('"') || s.starts_with('`') {
-        Some("string".to_string())
-    } else if s == "true" || s == "false" {
-        Some("boolean".to_string())
-    } else if s.starts_with('[') {
-        Some("Array".to_string())
-    } else if s.parse::<f64>().is_ok() {
-        Some("number".to_string())
-    } else {
-        None
-    }
-}
-
-/// Unwrap a Result or Option type: Result<T, E> -> T, Option<T> -> T
-pub(super) fn unwrap_type(type_str: &str) -> String {
-    if let Some(inner) = type_str.strip_prefix("Result<") {
-        // Result<T, E> -> T (first type arg)
-        if let Some(comma_pos) = find_top_level_comma(inner) {
-            return inner[..comma_pos].to_string();
-        }
-    }
-    if let Some(inner) = type_str.strip_prefix("Option<") {
-        // Option<T> -> T
-        if let Some(end) = inner.strip_suffix('>') {
-            return end.to_string();
-        }
-    }
-    type_str.to_string()
-}
-
-/// Find the position of the first top-level comma (not inside angle brackets).
-pub(super) fn find_top_level_comma(s: &str) -> Option<usize> {
-    let mut depth = 0;
-    for (i, c) in s.char_indices() {
-        match c {
-            '<' => depth += 1,
-            '>' => depth -= 1,
-            ',' if depth == 0 => return Some(i),
-            _ => {}
-        }
-    }
-    None
-}
 
 /// Split a string at top-level commas, respecting nested `<>`, `()`, `{}`.
 fn split_top_level(s: &str, delim: char) -> Vec<&str> {
@@ -431,5 +325,30 @@ fn type_base_name(ty: &Type) -> &str {
         | Type::Union { name, .. } => name,
         Type::Var(_) => "",
         Type::Error => "<error>",
+    }
+}
+
+#[cfg(test)]
+mod pipe_ranking_tests {
+    use crate::FloeLsp;
+    use floe_core::stdlib::StdlibRegistry;
+    #[test]
+    fn pipe_map_selects_receiver_overload_before_deduplication() {
+        let registry = StdlibRegistry::new();
+        let uri = tower_lsp::lsp_types::Url::from_file_path("/tmp/floe-pipe-ranking.fl").unwrap();
+        for (receiver, module) in [
+            ("Array<number>", "Array"),
+            ("Option<number>", "Option"),
+            ("Result<number, string>", "Result"),
+        ] {
+            let items = FloeLsp::pipe_completions(
+                &registry, &std::collections::HashMap::new(), &uri, "map", Some(receiver),
+            );
+            let maps: Vec<_> = items.iter().filter(|item| item.label == "map").collect();
+            assert_eq!(maps.len(), 1, "{receiver}: {maps:?}");
+            assert!(maps[0].detail.as_ref().unwrap().starts_with(&format!("(for {module})")),
+                "{receiver}: {maps:?}");
+            assert!(maps[0].sort_text.as_ref().unwrap().starts_with('0'));
+        }
     }
 }

@@ -1,0 +1,116 @@
+---
+source: crates/floe-core/tests/collect_boundaries.rs
+expression: emitted.code
+---
+export function synchronous(named: boolean, next: () => { ok: true; value: string } | { ok: false; error: string }, validate: (_p0: string) => { ok: true; value: number } | { ok: false; error: string }) {
+  return (() => {
+    const $projection0 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection1 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection0; return value(); };
+    try {
+      const $errors: Array<any> = [];
+      const $projection2 = next(); if (!$projection2.ok) $errors.push($projection2.error);
+      let x = $projection2.ok ? $projection2.value : undefined as never; let $projection3 = $projection2.ok;
+      function check(): { ok: true; value: number } | { ok: false; error: string } {
+        return validate(x);
+      }
+      x = "valid"; $projection3 = true;
+      let $projection5 = true; const $projection4 = (() => { try { return (() => { let $return4;
+      $return4$if: {
+        if (named) {
+          let $return0;
+          {
+            const $return1$result = $projection1($projection3, () => check)();
+            if (!$return1$result.ok) return $return1$result;
+            const $return1 = $return1$result.value;
+            
+            $return0 = $return1;
+          }
+          $return4 = $return0; break $return4$if;
+        }
+        let $return2;
+        {
+          const $return3$result = validate($projection1($projection3, () => x));
+          if (!$return3$result.ok) return $return3$result;
+          const $return3 = $return3$result.value;
+          
+          $return2 = $return3;
+        }
+        $return4 = $return2;
+      }
+      return { ok: true as const, value: $return4 }; })(); } catch ($error) { if ($error !== $projection0) throw $error; $projection5 = false; return { ok: true as const, value: undefined as never }; } })(); if (!$projection4.ok) $errors.push($projection4.error);
+      if ($errors.length) return { ok: false as const, error: $errors };
+      return { ok: true as const, value: $projection4.ok ? $projection4.value : undefined as never };
+    } finally { $projection0.active = false; }
+  })();
+}
+
+export async function asynchronous(named: boolean, next: () => Promise<{ ok: true; value: string } | { ok: false; error: string }>, validate: (_p0: string) => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
+  return (await (async () => {
+    const $projection6 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection7 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection6; return value(); };
+    try {
+      const $errors: Array<any> = [];
+      const $projection8 = ((await next())); if (!$projection8.ok) $errors.push($projection8.error);
+      let x = $projection8.ok ? $projection8.value : undefined as never; let $projection9 = $projection8.ok;
+      function check(...args: Parameters<typeof $projection10>): ReturnType<typeof $projection10> { try { const $observed = $projection10(...args).catch($error => { if ($error === $projection6) void $observed.catch(() => {}); throw $error; }); return $observed; } catch ($error) { if (($error === $projection6 && $projection6.active)) throw $error; const $rejected = Promise.reject($error); if ($error === $projection6) void $rejected.catch(() => {}); return $rejected; } }
+      function $projection10(): Promise<{ ok: true; value: number } | { ok: false; error: string }> { return (async () => {
+        return (await validate(x));
+      })(); }
+      x = "valid"; $projection9 = true;
+      let $projection12 = true; const $projection11 = await (async () => { try { return await (async () => { let $return4;
+      $return4$if: {
+        if (named) {
+          let $return0;
+          {
+            const $return1$result = ((await $projection7($projection9, () => check)()));
+            if (!$return1$result.ok) return $return1$result;
+            const $return1 = $return1$result.value;
+            
+            $return0 = $return1;
+          }
+          $return4 = $return0; break $return4$if;
+        }
+        let $return2;
+        {
+          const $return3$result = ((await validate($projection7($projection9, () => x))));
+          if (!$return3$result.ok) return $return3$result;
+          const $return3 = $return3$result.value;
+          
+          $return2 = $return3;
+        }
+        $return4 = $return2;
+      }
+      return { ok: true as const, value: $return4 }; })(); } catch ($error) { if ($error !== $projection6) throw $error; $projection12 = false; return { ok: true as const, value: undefined as never }; } })(); if (!$projection11.ok) $errors.push($projection11.error);
+      if ($errors.length) return { ok: false as const, error: $errors };
+      return { ok: true as const, value: $projection11.ok ? $projection11.value : undefined as never };
+    } finally { $projection6.active = false; }
+  })());
+}
+
+export function fallible(next: () => { ok: true; value: string } | { ok: false; error: string }, replacement: () => { ok: true; value: string } | { ok: false; error: string }, validate: (_p0: string) => { ok: true; value: number } | { ok: false; error: string }) {
+  return (() => {
+    const $projection13 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection14 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection13; return value(); };
+    try {
+      const $errors: Array<any> = [];
+      const $projection15 = next(); if (!$projection15.ok) $errors.push($projection15.error);
+      let x = $projection15.ok ? $projection15.value : undefined as never; let $projection16 = $projection15.ok;
+      const $projection17 = replacement(); if (!$projection17.ok) $errors.push($projection17.error); if ($projection17.ok) { x = $projection17.value; } $projection16 = $projection17.ok;
+      let $projection19 = true; const $projection18 = (() => { try { return validate($projection14($projection16, () => x)); } catch ($error) { if ($error !== $projection13) throw $error; $projection19 = false; return { ok: true as const, value: undefined as never }; } })(); if (!$projection18.ok) $errors.push($projection18.error);
+      if ($errors.length) return { ok: false as const, error: $errors };
+      return { ok: true as const, value: $projection18.ok ? $projection18.value : undefined as never };
+    } finally { $projection13.active = false; }
+  })();
+}
+
+export async function asyncFallible(next: () => Promise<{ ok: true; value: string } | { ok: false; error: string }>, replacement: () => Promise<{ ok: true; value: string } | { ok: false; error: string }>, validate: (_p0: string) => Promise<{ ok: true; value: number } | { ok: false; error: string }>) {
+  return (await (async () => {
+    const $projection20 = Object.assign(new Error("Unavailable collected value"), { active: true }); const $projection21 = <T,>(ready: boolean, value: () => T): T => { if (!ready) throw $projection20; return value(); };
+    try {
+      const $errors: Array<any> = [];
+      const $projection22 = ((await next())); if (!$projection22.ok) $errors.push($projection22.error);
+      let x = $projection22.ok ? $projection22.value : undefined as never; let $projection23 = $projection22.ok;
+      const $projection24 = ((await replacement())); if (!$projection24.ok) $errors.push($projection24.error); if ($projection24.ok) { x = $projection24.value; } $projection23 = $projection24.ok;
+      let $projection26 = true; const $projection25 = await (async () => { try { return ((await validate($projection21($projection23, () => x)))); } catch ($error) { if ($error !== $projection20) throw $error; $projection26 = false; return { ok: true as const, value: undefined as never }; } })(); if (!$projection25.ok) $errors.push($projection25.error);
+      if ($errors.length) return { ok: false as const, error: $errors };
+      return { ok: true as const, value: $projection25.ok ? $projection25.value : undefined as never };
+    } finally { $projection20.active = false; }
+  })());
+}

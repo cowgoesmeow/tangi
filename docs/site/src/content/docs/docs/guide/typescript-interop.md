@@ -377,6 +377,7 @@ Floe has no `null` or `undefined`. When importing from TypeScript, the compiler 
 | `T \| null \| undefined` | `Option<T>` |
 | `x?: T` (function param) | `x: Option<T> = None` |
 | `x?: T \| null` | `Settable<T> = Unchanged` |
+| `x: T \| null \| undefined` | `Settable<T>` (required key) |
 | `any` | `unknown` |
 
 Optional parameters (`?`) become `Option<T>` with a default of `None`, so you can omit them when calling:
@@ -424,7 +425,9 @@ A required structural Floe record contract needs explicit construction of its
 required fields from the imported value; annotating the return alone does not
 materialize missing keys.
 
-Imported nullable record fields normalize absence to `undefined`. Forwarding
+A required TypeScript field `value: T | null | undefined` maps to `Settable<T>`. `Clear` sends `null` and `Unchanged` sends `undefined` without removing the key. A required `value: T | null` remains `Option<T>`.
+
+Imported `Option` fields normalize absence to `undefined`. Forwarding
 such a field into a null-only validator can therefore change its meaning:
 Zod's `.nullable()` accepts `null`, not `undefined`. Keep the producer and
 validation together in TypeScript when null identity must be preserved, or

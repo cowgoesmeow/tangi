@@ -4,7 +4,7 @@
 
 Read the [private fork documentation](https://floe.cowgoesmoo.org/) and [install the CLI with mise](https://floe.cowgoesmoo.org/start/). This fork is independent of [the original Floe project](https://github.com/floeorg/floe).
 
-**Private fork · `0.30.0-privfloe.1`.** On Linux x64 glibc, run `bun install --frozen-lockfile` then `bun run dist:verify`. Install from [local tarballs](docs/site/src/content/docs/docs/reference/cli.md#local-linux-packages), not upstream registries. See [migration and rollback](floe-roadmap/COMPATIBILITY.md#upgrade-and-rollback).
+**Private fork · `0.31.0-privfloe.1`.** On Linux x64 glibc, run `bun install --frozen-lockfile` then `bun run dist:verify`. Install from [local tarballs](docs/site/src/content/docs/docs/reference/cli.md#local-linux-packages), not upstream registries. See [migration and rollback](floe-roadmap/COMPATIBILITY.md#upgrade-and-rollback).
 
 A functional language that compiles to TypeScript. Pipes, pattern matching, Result/Option types, and typed npm interop.
 

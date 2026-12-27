@@ -3998,9 +3998,8 @@ fn unwrap_chain_step_keeps_a_promise_its_type_declares() {
 
 #[test]
 fn unwrap_chain_awaits_an_async_collect_block() {
-    // A `collect { ... }` block with an await inside emits an async IIFE and
-    // keeps its `Result` type, so the type cannot report the promise. This is
-    // the one step the temp must await.
+    // Collect awaits its async IIFE at the expression boundary, before any
+    // consumer (including unwrap lowering) can inspect the Result.
     let result = emit_with_types(
         "export async fn f(u: string): Result<string, Error> {\n\
          \x20   const a = collect {\n\
@@ -4011,18 +4010,15 @@ fn unwrap_chain_awaits_an_async_collect_block() {
          }",
     );
     assert!(
-        result.contains("= await (async () => {"),
+        result.contains("(await (async () => {"),
         "an async collect block must be awaited before `.ok` is read, got: {result}"
     );
 }
 
 #[test]
 fn unwrap_chain_awaits_a_parenthesised_async_collect_block() {
-    // `emit_expr` reaches `emit_collect_block` through `Grouped` too, so a
-    // pair of parentheses builds the same async IIFE. The step rule matched
-    // `Collect` at the top of the step only, so the temp bound the promise,
-    // `_r0.ok` read `undefined`, the guard always returned, and every later
-    // step was skipped without a word (glb #1522).
+    // Grouping must preserve the awaited Result expression before the
+    // following unwrap and pipe continuation.
     let result = emit_with_types(
         "export fn shout(s: string): string { `${s}!` }\n\
          export async fn f(u: string): Result<string, Error> {\n\
@@ -4034,7 +4030,7 @@ fn unwrap_chain_awaits_a_parenthesised_async_collect_block() {
          }",
     );
     assert!(
-        result.contains("= await ((async () => {"),
+        result.contains("((await (async () => {"),
         "a parenthesised async collect block must be awaited before `.ok` is read, got: {result}"
     );
     assert!(

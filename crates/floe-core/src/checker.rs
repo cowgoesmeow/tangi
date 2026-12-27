@@ -115,56 +115,39 @@ pub fn mark_async_functions<T>(program: &mut Program<T>) {
 /// Check if an expression body contains a `Promise.await` member access
 /// or bare `await` identifier (shorthand for `Promise.await` in pipes).
 pub(crate) fn body_has_promise_await<T>(expr: &Expr<T>) -> bool {
-    fn walk<T>(expr: &Expr<T>) -> bool {
-        match &expr.kind {
-            // Qualified: `Promise.await`
+    let mut found = false;
+    let mut function_bodies = std::collections::HashSet::new();
+    crate::walk::walk_expr(expr, &mut |node| {
+        if found || function_bodies.contains(&node.id) {
+            return false;
+        }
+        match &node.kind {
+            ExprKind::Arrow { .. } => return false,
+            ExprKind::Block(items) | ExprKind::Collect(items) => {
+                for item in items {
+                    match &item.kind {
+                        ItemKind::Function(function) => {
+                            function_bodies.insert(function.body.id);
+                        }
+                        ItemKind::ForBlock(block) => {
+                            function_bodies.extend(block.functions.iter().map(|f| f.body.id));
+                        }
+                        _ => {}
+                    }
+                }
+            }
             ExprKind::Member { object, field }
                 if field == "await"
-                    && matches!(&object.kind, ExprKind::Identifier(m) if m == "Promise") =>
+                    && matches!(&object.kind, ExprKind::Identifier(name) if name == "Promise") =>
             {
-                true
+                found = true;
             }
-            // Bare shorthand: `|> await`
-            ExprKind::Identifier(name) if name == "await" => true,
-            ExprKind::Call { callee, args, .. } => {
-                walk(callee)
-                    || args.iter().any(|a| match a {
-                        Arg::Positional(e) | Arg::Named { value: e, .. } => walk(e),
-                    })
-            }
-            ExprKind::Pipe { left, right } | ExprKind::Binary { left, right, .. } => {
-                walk(left) || walk(right)
-            }
-            ExprKind::Member { object, .. } => walk(object),
-            ExprKind::Unary { operand, .. }
-            | ExprKind::Grouped(operand)
-            | ExprKind::Unwrap(operand)
-            | ExprKind::Spread(operand)
-            | ExprKind::Value(operand) => walk(operand),
-            ExprKind::Block(items) | ExprKind::Collect(items) => items.iter().any(|item| {
-                match &item.kind {
-                    ItemKind::Expr(e) | ItemKind::Assign { value: e, .. } => walk(e),
-                    ItemKind::Const(c) => walk(&c.value),
-                    // don't descend into nested functions
-                    _ => false,
-                }
-            }),
-            ExprKind::If {
-                branches,
-                otherwise,
-            } => branches.iter().any(|b| walk(&b.condition) || walk(&b.body)) || walk(otherwise),
-            ExprKind::Match { subject, arms } => {
-                walk(subject)
-                    || arms
-                        .iter()
-                        .any(|arm| arm.guard.as_ref().is_some_and(walk) || walk(&arm.body))
-            }
-            ExprKind::Array(items) | ExprKind::Tuple(items) => items.iter().any(walk),
-            // Don't recurse into nested arrows — they're separate async contexts
-            _ => false,
+            ExprKind::Identifier(name) if name == "await" => found = true,
+            _ => {}
         }
-    }
-    walk(expr)
+        !found
+    });
+    found
 }
 
 use crate::diagnostic::Diagnostic;

@@ -37,8 +37,7 @@ pub enum Step {
     Callable {
         name: String,
         value: TypedExpr,
-        arity: usize,
-        option_slots: Vec<usize>,
+        inputs: Vec<Option<std::sync::Arc<crate::checker::Type>>>,
     },
     Scope {
         name: String,
@@ -143,11 +142,10 @@ impl Builder<'_> {
                 // Retain source absence semantics before `?` lifting replaces
                 // the callee and its inputs with synthetic references.
                 let invocation = super::Invocation::lower(self.resolution, expr, pipe);
-                let option_slots = invocation
+                let inputs = invocation
                     .slots
                     .iter()
-                    .enumerate()
-                    .filter_map(|(slot, input)| {
+                    .map(|input| {
                         let argument = match input {
                             super::Input::Pipe => pipe?,
                             super::Input::Argument(index) => {
@@ -159,14 +157,13 @@ impl Builder<'_> {
                             }
                             _ => return None,
                         };
-                        argument.ty.resolved().is_option().then_some(slot)
+                        Some(argument.ty.clone())
                     })
                     .collect();
                 steps.push(Step::Callable {
                     name: name.clone(),
                     value: plan.value,
-                    arity: invocation.slots.len(),
-                    option_slots,
+                    inputs,
                 });
                 **callee = Self::reference(callee, name);
             }

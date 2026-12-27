@@ -76,6 +76,9 @@ fn source_project(file_path: &Path) -> PathBuf {
 #[derive(Parser)]
 #[command(name = "floe", version, about = "The Floe compiler")]
 struct Cli {
+    /// Emit newline-delimited source diagnostics on stderr for editor tasks.
+    #[arg(long, global = true)]
+    diagnostics_json: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -290,6 +293,7 @@ impl TimingFormat {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    STRUCTURED_DIAGNOSTICS.store(cli.diagnostics_json, std::sync::atomic::Ordering::Relaxed);
     let (name, format) = match &cli.command {
         Command::Build { timings, .. } => ("build", *timings),
         Command::Check { timings, .. } => ("check", *timings),
@@ -610,7 +614,7 @@ fn cmd_build_file_stdout(path: &Path) -> Result<()> {
     publish::publish(
         &cwd.join(".floe"),
         &relative.with_extension("d.fl.ts"),
-        artifacts,
+        &artifacts,
     )?;
     print!("{body}");
 
@@ -764,18 +768,8 @@ fn build_project(
     let mut standalone = (allow_standalone && inputs.is_none())
         .then(|| build_cache::Standalone::new(project, &files))
         .flatten();
-    if let Some(cache) = &mut standalone
-        && cache.unchanged()
-    {
-        let source = path.canonicalize()?;
-        let scope = source_relative_to_cwd(&source, &project.root)?;
-        publish::publish_excluding(
-            &project.output,
-            scope,
-            cache.take_artifacts(),
-            &skipped,
-            &project.prefix,
-        )?;
+    if let Some(cache) = standalone.as_ref().filter(|cache| cache.unchanged()) {
+        cache.republish_if_needed(project, &skipped)?;
         println!("\n{} file(s) compiled successfully", files.len());
         return Ok(());
     }
@@ -797,20 +791,20 @@ fn build_project(
             // a rejected partial build with the same cached inputs.
             return build_project(project, None, false, generated);
         }
-        emit::artifacts_reusing(
+        std::borrow::Cow::Owned(emit::artifacts_reusing(
             cwd,
             pending,
             project.emit,
             emit::OutputLayout { prefix: &project.prefix, directory: &project.output },
             cache.changed(),
             cache.take_artifacts(),
-        )?
+        )?)
     } else {
         let receipt = build_cache::Receipt::new(project, &pending);
         if let Some(cache) = &mut standalone {
             cache.finish(&pending, receipt.is_some());
         }
-        if let Some(files) = receipt.as_ref().and_then(|r| r.reuse(&project.output)) {
+        std::borrow::Cow::Owned(if let Some(files) = receipt.as_ref().and_then(|r| r.reuse(&project.output)) {
             files
         } else {
             let files = emit::artifacts(
@@ -823,18 +817,18 @@ fn build_project(
                 .filter(|_| !standalone.as_ref().is_some_and(|cache| cache.complete()))
                 .map(|r| (r.digest(&files), r));
             files
-        }
+        })
     };
     if let Some(cache) = &mut standalone {
         cache.fingerprint_outputs(&artifacts);
     }
     if let Some(generated) = generated {
         publish::publish_excluding_tracked(
-            &project.output, scope, artifacts, &skipped, &project.prefix, generated,
+            &project.output, scope, &artifacts, &skipped, &project.prefix, generated,
         )?;
     } else {
         publish::publish_excluding(
-            &project.output, scope, artifacts, &skipped, &project.prefix,
+            &project.output, scope, &artifacts, &skipped, &project.prefix,
         )?;
     }
     if let Some((digest, receipt)) = stamp {
@@ -1087,15 +1081,29 @@ fn ensure_fl_files_found(path: &Path, implicit: bool) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
+static STRUCTURED_DIAGNOSTICS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Show all diagnostics; only errors fail the command.
 fn report_diagnostics(filename: &str, source: &str, diags: &[diagnostic::Diagnostic]) -> bool {
     if diags.is_empty() {
         return false;
     }
-    eprint!(
-        "{}",
-        diagnostic::render_diagnostics(filename, source, diags)
-    );
+    if STRUCTURED_DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed) {
+        for diag in diags {
+            let offset = diag.span.start.min(source.len());
+            let prefix = &source.as_bytes()[..offset];
+            let line = prefix.iter().filter(|&&byte| byte == b'\n').count() + 1;
+            let column = prefix.iter().rposition(|&byte| byte == b'\n')
+                .map_or(offset + 1, |newline| offset - newline);
+            eprintln!("{}", serde_json::json!({
+                "type": "diagnostic", "file": filename, "line": line, "column": column,
+                "severity": diag.severity, "message": diag.message, "code": diag.code,
+            }));
+        }
+    } else {
+        eprint!("{}", diagnostic::render_diagnostics(filename, source, diags));
+    }
     diags
         .iter()
         .any(|d| d.severity == diagnostic::Severity::Error)

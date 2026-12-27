@@ -633,3 +633,15 @@ fn snapshot_unicode_escapes() {
     let output = compile_fixture("unicode_escapes");
     insta::assert_snapshot!(output);
 }
+
+#[test]
+fn snapshot_exported_type_precedence() {
+    let output = compile(r#"
+export typealias OptionalCallback = Option<() -> string>
+export typealias CallbackUnion = OneOf<() -> string, number>
+export typealias Combined = Intersect<OneOf<{ left: string }, { right: number }>, { tag: boolean }>
+export typealias NullableArray = Array<Option<string>>
+export typealias CallbackArray = Array<() -> string>
+"#);
+    insta::assert_snapshot!(output);
+}

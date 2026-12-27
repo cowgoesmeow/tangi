@@ -18,6 +18,21 @@ def test_payload_fallback_guidance_points_to_wrong_argument(lsp, wrapper, helper
     assert not open_doc(lsp, URI, source.replace("take(x)", f"take({helper}(x, 0))")).errors
 
 
+@pytest.mark.parametrize("broken, replacement, message", [
+    ('match 1 { x when "yes" -> x, _ -> 0 }',
+     'match 1 { x when x > 0 -> x, _ -> 0 }', "match guard must be boolean"),
+    ('match 1 { (a, b) -> 0 }', 'match (1, 2) { (a, b) -> 0 }',
+     "tuple pattern used on non-tuple"),
+    ('collect { const x = a? b? }', 'collect { const x = a? a? }',
+     "collect has incompatible error types"),
+])
+def test_match_and_collect_diagnostics_clear_after_repair(lsp, broken, replacement, message):
+    prefix = "fn run(a: Result<number, string>, b: Result<number, number>) {\n"
+    errors = open_doc(lsp, URI, prefix + broken + "\n}").errors
+    assert any(message in e["message"] and e["range"]["start"]["line"] == 1 for e in errors), errors
+    assert not open_doc(lsp, URI, prefix + replacement + "\n}").errors
+
+
 def test_foreign_callback_pipe_uses_preceding_return_type(lsp, tmp_path):
     (tmp_path / "sdk.ts").write_text("export function transform<T,U>(xs:T[], cb:(v:T)=>U):U[] { return xs.map(cb) }")
     uri = (tmp_path / "main.fl").as_uri()

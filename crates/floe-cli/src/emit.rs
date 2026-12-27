@@ -946,7 +946,15 @@ pub(super) fn artifacts(
     mode: Emit,
     layout: OutputLayout<'_>,
 ) -> Result<Files> {
-    artifacts_incremental(cwd, inputs, mode, layout, None, &BTreeSet::new())
+    artifacts_with_selection(
+        cwd,
+        inputs.into_iter().map(SourceInput::from).collect(),
+        mode,
+        layout,
+        None,
+        &BTreeSet::new(),
+        None,
+    ).map(Cow::into_owned)
 }
 
 pub(super) fn artifacts_reusing(
@@ -969,7 +977,7 @@ pub(super) fn artifacts_reusing(
         Some(&mut cache),
         &BTreeSet::new(),
         Some(selected),
-    )
+    ).map(Cow::into_owned)
 }
 
 #[derive(Default)]
@@ -981,39 +989,20 @@ pub(super) struct Cache {
     pub(super) selected: BTreeSet<PathBuf>,
 }
 
-pub(super) fn artifacts_incremental(
-    cwd: &Path,
-    inputs: Vec<CompiledFile>,
-    mode: Emit,
-    layout: OutputLayout<'_>,
-    cache: Option<&mut Cache>,
-    dirty: &BTreeSet<PathBuf>,
-) -> Result<Files> {
-    artifacts_with_selection(
-        cwd,
-        inputs.into_iter().map(SourceInput::from).collect(),
-        mode,
-        layout,
-        cache,
-        dirty,
-        None,
-    )
-}
-
-pub(super) fn artifacts_borrowed(
+pub(super) fn artifacts_borrowed<'cache>(
     cwd: &Path,
     inputs: Vec<&CompiledFile>,
     mode: Emit,
     layout: OutputLayout<'_>,
-    cache: Option<&mut Cache>,
+    cache: &'cache mut Cache,
     dirty: &BTreeSet<PathBuf>,
-) -> Result<Files> {
+) -> Result<Cow<'cache, Files>> {
     artifacts_with_selection(
         cwd,
         inputs.into_iter().map(SourceInput::from).collect(),
         mode,
         layout,
-        cache,
+        Some(cache),
         dirty,
         None,
     )
@@ -1109,15 +1098,15 @@ fn emit_typescript_sources(
         .map_err(anyhow::Error::msg)
 }
 
-fn artifacts_with_selection(
+fn artifacts_with_selection<'cache>(
     cwd: &Path,
     inputs: Vec<SourceInput<'_>>,
     mode: Emit,
     layout: OutputLayout<'_>,
-    mut cache: Option<&mut Cache>,
+    mut cache: Option<&'cache mut Cache>,
     dirty: &BTreeSet<PathBuf>,
     selected: Option<BTreeSet<PathBuf>>,
-) -> Result<Files> {
+) -> Result<Cow<'cache, Files>> {
     let prefix = layout.prefix;
     if let Some(cache) = cache.as_deref_mut() {
         cache.select_layout(&layout);
@@ -1126,7 +1115,7 @@ fn artifacts_with_selection(
     if inputs.is_empty() {
         let mut outputs = Files::new();
         crate::helpers::emit(helpers, &mut outputs)?;
-        return Ok(outputs);
+        return Ok(Cow::Owned(outputs));
     }
     // JS deployment also produces declarations, which need type-only dependencies.
     let traverse = (mode == Emit::Js).then_some(Requests::All);
@@ -1212,12 +1201,12 @@ fn artifacts_with_selection(
             cache.selected = selected.unwrap();
         }
         if standalone {
-            return Ok(std::mem::take(&mut cache.outputs));
+            return Ok(Cow::Owned(std::mem::take(&mut cache.outputs)));
         }
-        return Ok(cache.outputs.clone());
+        return Ok(Cow::Borrowed(&cache.outputs));
     }
     crate::helpers::emit(helpers, &mut outputs)?;
-    Ok(outputs)
+    Ok(Cow::Owned(outputs))
 }
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -1763,25 +1752,24 @@ mod selection_tests {
                 vec![&input],
                 mode,
                 layout,
-                Some(&mut cache),
+                &mut cache,
                 &BTreeSet::new(),
             )
-            .unwrap();
+            .unwrap().into_owned();
             let body = cache.sources[Path::new("value.ts")].as_ptr();
             let second = artifacts_borrowed(
                 root,
                 vec![&input],
                 mode,
                 layout,
-                Some(&mut cache),
+                &mut cache,
                 &BTreeSet::new(),
             )
             .unwrap();
-            assert_eq!(second, first);
-            assert!(cache.selected.is_empty());
-            assert_eq!(cache.sources[Path::new("value.ts")].as_ptr(), body);
+            assert!(matches!(second, Cow::Borrowed(_)));
+            assert_eq!(*second, first);
             assert_eq!(
-                second,
+                *second,
                 artifacts(
                     root,
                     vec![compiler.compile_file(&file, source.to_owned())],
@@ -1790,6 +1778,8 @@ mod selection_tests {
                 )
                 .unwrap()
             );
+            assert!(cache.selected.is_empty());
+            assert_eq!(cache.sources[Path::new("value.ts")].as_ptr(), body);
         }
         let changed = "export fn value(): number { 200 }\n";
         std::fs::write(&file, changed).unwrap();
@@ -1803,12 +1793,12 @@ mod selection_tests {
             vec![&input],
             Emit::Js,
             layout,
-            Some(&mut cache),
+            &mut cache,
             &BTreeSet::from([file.clone()]),
         )
         .unwrap();
         assert_eq!(
-            changed_outputs,
+            *changed_outputs,
             artifacts(
                 root,
                 vec![compiler.compile_file(&file, changed.to_owned())],

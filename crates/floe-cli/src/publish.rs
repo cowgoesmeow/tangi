@@ -118,6 +118,12 @@ fn fingerprint(bytes: &[u8]) -> String {
 }
 
 fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
+    let result = load_manifest(root)?;
+    validate_owned_outputs(root, &result)?;
+    Ok(result)
+}
+
+fn load_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
     let path = root.join(MANIFEST);
     inspect(&path)?;
     let bytes = match fs::read(&path) {
@@ -125,9 +131,7 @@ fn read_manifest(root: &Path) -> Result<BTreeMap<PathBuf, Entry>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(error) => return Err(error.into()),
     };
-    let result = parse_manifest(&bytes)?;
-    validate_owned_outputs(root, &result)?;
-    Ok(result)
+    parse_manifest(&bytes)
 }
 
 fn parse_manifest(bytes: &[u8]) -> Result<BTreeMap<PathBuf, Entry>> {
@@ -278,27 +282,26 @@ fn in_scope(path: &Path, owner: &Path, scope: &Path) -> bool {
     path.starts_with(scope)
 }
 
-fn prepare_manifest<'a>(
-    root: &Path,
-    scope: &Path,
-    old: &'a BTreeMap<PathBuf, Entry>,
-    artifacts: &mut BTreeMap<PathBuf, String>,
-    skipped: &[PathBuf],
-    prefix: &Path,
-) -> Result<std::borrow::Cow<'a, BTreeMap<PathBuf, Entry>>> {
+fn emits_helpers(artifacts: &BTreeMap<PathBuf, String>) -> bool {
     // Deployment source modules include a source-map trailer; only the compiler's
     // complete embedded pair identifies helper emission. Persist that distinction
     // so a later partial build cannot take over another source scope's outputs.
-    let helpers = artifacts
+    artifacts
         .get(Path::new(crate::helpers::NAMES[0]))
         .is_some_and(|code| code == include_str!("helpers.js"))
         && artifacts
             .get(Path::new(crate::helpers::NAMES[1]))
-            .is_some_and(|code| code == include_str!("helpers.d.ts"));
-    // A complete unchanged scope has no stale paths or ownership transfers.
-    // Compare the ordered maps in lockstep instead of allocating another tree.
-    // Missing files still need staging even when the manifest digest matches.
-    if old.len() == artifacts.len()
+            .is_some_and(|code| code == include_str!("helpers.d.ts"))
+}
+
+fn matches_scope(
+    old: &BTreeMap<PathBuf, Entry>,
+    artifacts: &BTreeMap<PathBuf, String>,
+    scope: &Path,
+    prefix: &Path,
+) -> bool {
+    let helpers = emits_helpers(artifacts);
+    old.len() == artifacts.len()
         && old
             .iter()
             .zip(artifacts.iter())
@@ -312,12 +315,52 @@ fn prepare_manifest<'a>(
                                 .iter()
                                 .any(|name| path == Path::new(name)))
                     && entry.fingerprint == fingerprint(code.as_bytes())
-                    && root.join(path).exists()
             })
+}
+
+pub(super) enum CachedScope {
+    Current,
+    Republish(BTreeMap<PathBuf, String>),
+}
+
+// A read-only hit requires the entire manifest. Any mismatch falls back to
+// the normal publisher, including its fresh checks before each mutation.
+pub(super) fn cached_scope(
+    root: &Path,
+    scope: &Path,
+    prefix: &Path,
+    load_verified: impl FnOnce() -> Option<BTreeMap<PathBuf, String>>,
+) -> Result<Option<CachedScope>> {
+    relative(scope, true)?;
+    relative(prefix, true)?;
+    validate_output_root(root)?;
+    let _lock = publication_lock(root)?;
+    recover(root)?;
+    let old = load_manifest(root)?;
+    Ok(load_verified().map(|files| {
+        if matches_scope(&old, &files, scope, prefix) {
+            CachedScope::Current
+        } else {
+            CachedScope::Republish(files)
+        }
+    }))
+}
+
+fn prepare_manifest<'a>(
+    root: &Path,
+    scope: &Path,
+    old: &'a BTreeMap<PathBuf, Entry>,
+    artifacts: &BTreeMap<PathBuf, String>,
+    skipped: &[PathBuf],
+    prefix: &Path,
+) -> Result<std::borrow::Cow<'a, BTreeMap<PathBuf, Entry>>> {
+    // Even matching manifest entries can be missing on disk.
+    if matches_scope(old, artifacts, scope, prefix)
+        && artifacts.keys().all(|path| root.join(path).exists())
     {
-        artifacts.clear();
         return Ok(std::borrow::Cow::Borrowed(old));
     }
+    let helpers = emits_helpers(artifacts);
     // An earlier explicit build may own a whole tree, including packages
     // that the current implicit build deliberately did not visit.
     let mut next: BTreeMap<_, _> = old
@@ -370,7 +413,7 @@ fn prepare_manifest<'a>(
             bail!("conflicting output paths: {}", path.display());
         }
     }
-    for (path, content) in artifacts.iter() {
+    for (path, content) in artifacts {
         next.insert(
             path.clone(),
             Entry {
@@ -384,9 +427,6 @@ fn prepare_manifest<'a>(
             },
         );
     }
-    // read_manifest validated existing bytes. Do not wake downstream watchers
-    // for unchanged files, but restore owned outputs removed since publish.
-    artifacts.retain(|path, _| old.get(path) != next.get(path) || !root.join(path).exists());
     Ok(std::borrow::Cow::Owned(next))
 }
 
@@ -412,7 +452,7 @@ fn encode_manifest(next: &BTreeMap<PathBuf, Entry>) -> Result<Vec<u8>> {
 pub(super) fn publish(
     root: &Path,
     scope: &Path,
-    artifacts: BTreeMap<PathBuf, String>,
+    artifacts: &BTreeMap<PathBuf, String>,
 ) -> Result<()> {
     publish_excluding(root, scope, artifacts, &[], Path::new(""))
 }
@@ -442,7 +482,7 @@ impl Recovery {
         old: &BTreeMap<PathBuf, Entry>,
         committed: String,
         affected: &[PathBuf],
-        artifacts: &BTreeMap<PathBuf, String>,
+        next: &BTreeMap<PathBuf, Entry>,
     ) -> Result<Self> {
         Ok(Self {
             previous: match fs::read_to_string(root.join(MANIFEST)) {
@@ -459,7 +499,7 @@ impl Recovery {
                         old.get(path)
                             .filter(|_| root.join(path).exists())
                             .map(|entry| entry.fingerprint.clone()),
-                        artifacts.get(path).map(|code| fingerprint(code.as_bytes())),
+                        next.get(path).map(|entry| entry.fingerprint.clone()),
                     )
                 })
                 .collect(),
@@ -747,7 +787,7 @@ fn recover(root: &Path) -> Result<()> {
 pub(super) fn publish_excluding(
     root: &Path,
     scope: &Path,
-    artifacts: BTreeMap<PathBuf, String>,
+    artifacts: &BTreeMap<PathBuf, String>,
     skipped: &[PathBuf],
     prefix: &Path,
 ) -> Result<()> {
@@ -757,7 +797,7 @@ pub(super) fn publish_excluding(
 pub(super) fn publish_excluding_tracked(
     root: &Path,
     scope: &Path,
-    artifacts: BTreeMap<PathBuf, String>,
+    artifacts: &BTreeMap<PathBuf, String>,
     skipped: &[PathBuf],
     prefix: &Path,
     generated: &mut std::collections::BTreeSet<PathBuf>,
@@ -770,7 +810,7 @@ pub(super) fn publish_excluding_tracked(
 fn publish_excluding_with<T>(
     root: &Path,
     scope: &Path,
-    mut artifacts: BTreeMap<PathBuf, String>,
+    artifacts: &BTreeMap<PathBuf, String>,
     skipped: &[PathBuf],
     prefix: &Path,
     committed: impl FnOnce(&BTreeMap<PathBuf, Entry>) -> T,
@@ -782,8 +822,8 @@ fn publish_excluding_with<T>(
     let _lock = publication_lock(root)?;
     recover(root)?;
     let old = read_manifest(root)?;
-    let next = prepare_manifest(root, scope, &old, &mut artifacts, skipped, prefix)?;
-    if !artifacts.is_empty() || old != *next {
+    let next = prepare_manifest(root, scope, &old, artifacts, skipped, prefix)?;
+    if matches!(next, std::borrow::Cow::Owned(_)) {
         publish_prepared(root, &old, &next, artifacts)?;
     }
     Ok(committed(&next))
@@ -807,12 +847,35 @@ fn validate_destination(target: &Path, owned: Option<&Entry>) -> Result<()> {
     }
 }
 
+fn create_output_parents(target: &Path, directories: &mut Vec<PathBuf>) -> Result<()> {
+    let mut missing = Vec::new();
+    let mut parent = target.parent().context("output has no parent")?;
+    while !parent.exists() {
+        missing.push(parent.to_path_buf());
+        parent = parent.parent().context("missing output root")?;
+    }
+    for directory in missing.into_iter().rev() {
+        inspect(&directory)?;
+        fs::create_dir(&directory)?;
+        directories.push(directory);
+    }
+    Ok(())
+}
+
 fn publish_prepared(
     root: &Path,
     old: &BTreeMap<PathBuf, Entry>,
     next: &BTreeMap<PathBuf, Entry>,
-    artifacts: BTreeMap<PathBuf, String>,
+    artifacts: &BTreeMap<PathBuf, String>,
 ) -> Result<()> {
+    // Stage only changed or missing bodies. Borrow the watch cache throughout
+    // publication so its complete output set survives both success and failure.
+    let changed: Vec<_> = artifacts.iter()
+        .filter(|(path, _)| old.get(*path) != next.get(*path) || !root.join(path).exists())
+        .collect();
+    if changed.is_empty() && old == next {
+        return Ok(());
+    }
     // Read-only inspection may share parent checks, but no such cached result
     // authorizes a mutation. Recheck full paths at every mutation boundary.
     validate_output_root(root)?;
@@ -823,7 +886,7 @@ fn publish_prepared(
     let backup = staging.path().join("backup");
     fs::create_dir(&fresh)?;
     fs::create_dir(&backup)?;
-    for (index, content) in artifacts.values().enumerate() {
+    for (index, (_, content)) in changed.iter().enumerate() {
         fs::write(fresh.join(index.to_string()), content)?;
     }
     let manifest = String::from_utf8(encode_manifest(next)?)?;
@@ -831,7 +894,7 @@ fn publish_prepared(
     let affected: Vec<_> = old
         .keys()
         .filter(|path| !next.contains_key(*path))
-        .chain(artifacts.keys())
+        .chain(changed.iter().map(|(path, _)| *path))
         .cloned()
         .collect();
     // Validate the entire affected set before taking backups: a stale manifest
@@ -840,7 +903,7 @@ fn publish_prepared(
     for path in &affected {
         validate_destination(&root.join(path), old.get(path))?;
     }
-    let recovery = Recovery::prepare(root, old, manifest, &affected, &artifacts)?;
+    let recovery = Recovery::prepare(root, old, manifest, &affected, next)?;
     recovery.stage(staging.path())?;
     // Disable automatic deletion only once the recovery record is complete.
     let staging = staging.keep();
@@ -863,20 +926,11 @@ fn publish_prepared(
                 backups.push((target, saved));
             }
         }
-        for (index, path) in artifacts.into_keys().enumerate() {
-            let target = root.join(&path);
-            let mut missing = Vec::new();
-            let mut parent = target.parent().context("output has no parent")?;
-            while !parent.exists() {
-                missing.push(parent.to_path_buf());
-                parent = parent.parent().context("missing output root")?;
-            }
-            for directory in missing.into_iter().rev() {
-                inspect(&directory)?;
-                fs::create_dir(&directory)?;
-                directories.push(directory);
-            }
-            validate_destination(&target, old.get(&path))?;
+        for (index, (path, _)) in changed.into_iter().enumerate() {
+            let target = root.join(path);
+            create_output_parents(&target, &mut directories)?;
+
+            validate_destination(&target, old.get(path))?;
             inspect(&fresh.join(index.to_string()))?;
             fs::rename(fresh.join(index.to_string()), &target)?;
             installed.push(target);
@@ -958,7 +1012,7 @@ mod tests {
         publish(
             root,
             Path::new(""),
-            outputs(&[("a.js", "old"), ("gone.js", "gone")]),
+            &outputs(&[("a.js", "old"), ("gone.js", "gone")]),
         )?;
         let previous = fs::read_to_string(root.join(MANIFEST))?;
         let staging = root.join(".floe-publish-interrupted");
@@ -994,7 +1048,7 @@ mod tests {
         assert_eq!(fs::read(root.join("gone.js"))?, b"gone");
         assert!(!root.join("added.js").exists());
         assert_eq!(fs::read_to_string(root.join(MANIFEST))?, previous);
-        publish(root, Path::new(""), outputs(&[("renamed.js", "recovered")]))?;
+        publish(root, Path::new(""), &outputs(&[("renamed.js", "recovered")]))?;
         assert!(!root.join("a.js").exists());
         assert!(!root.join("gone.js").exists());
         assert_eq!(fs::read(root.join("renamed.js"))?, b"recovered");
@@ -1005,7 +1059,7 @@ mod tests {
     fn recovery_handles_pre_backup_interruptions_and_committed_cleanup() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let root = directory.path();
-        publish(root, Path::new(""), outputs(&[("a.js", "old")]))?;
+        publish(root, Path::new(""), &outputs(&[("a.js", "old")]))?;
         let previous = fs::read_to_string(root.join(MANIFEST))?;
         for committed in [false, true] {
             let staging = root.join(".floe-publish-interrupted");
@@ -1039,7 +1093,7 @@ mod tests {
         let staging = root.join(".floe-publish-incomplete");
         fs::create_dir(&staging)?;
         fs::write(staging.join("recovery.tmp"), b"[\"truncated")?;
-        publish(root, Path::new(""), outputs(&[("a.js", "good")]))?;
+        publish(root, Path::new(""), &outputs(&[("a.js", "good")]))?;
         assert_eq!(fs::read(root.join("a.js"))?, b"good");
         assert_eq!(fs::read(staging.join("recovery.tmp"))?, b"[\"truncated");
         Ok(())
@@ -1051,7 +1105,7 @@ mod tests {
         let root = directory.path();
         let lock = ".floe-output.lock.swp";
         fs::write(root.join(lock), "reserved")?;
-        assert!(publish(root, Path::new(""), outputs(&[(lock, "generated")])).is_err());
+        assert!(publish(root, Path::new(""), &outputs(&[(lock, "generated")])).is_err());
         assert_eq!(fs::read(root.join(lock))?, b"reserved");
         let forged = Recovery {
             previous: None,
@@ -1059,7 +1113,7 @@ mod tests {
             files: vec![(lock.into(), None, Some(fingerprint(b"reserved")))],
         };
         assert!(Recovery::decode(&forged.encode()?).is_err());
-        publish(root, Path::new(""), outputs(&[("a.js", "old")]))?;
+        publish(root, Path::new(""), &outputs(&[("a.js", "old")]))?;
         let previous = fs::read_to_string(root.join(MANIFEST))?;
         let staging = root.join(".floe-publish-unrelated");
         fs::create_dir_all(staging.join("backup"))?;
@@ -1121,7 +1175,7 @@ mod tests {
                 let directory = tempfile::tempdir()?;
                 let root = directory.path();
                 if stale {
-                    publish(root, Path::new(""), outputs(&[("gone.js", "old")]))?;
+                    publish(root, Path::new(""), &outputs(&[("gone.js", "old")]))?;
                 }
                 let staging = root.join(".floe-publish-before-install");
                 fs::create_dir_all(staging.join("fresh"))?;
@@ -1177,7 +1231,7 @@ mod tests {
                             publish(
                                 root,
                                 Path::new(&scope),
-                                outputs(&[(&format!("{scope}/a.js"), &generation.to_string())]),
+                                &outputs(&[(&format!("{scope}/a.js"), &generation.to_string())]),
                             )?;
                         }
                         Ok::<_, anyhow::Error>(())
@@ -1212,24 +1266,24 @@ mod tests {
                 )
             })
             .collect();
-        publish(root, scope, artifacts.clone())?;
-        publish(root, scope, artifacts.clone())?;
+        publish(root, scope, &artifacts)?;
+        publish(root, scope, &artifacts)?;
         let missing = root.join("src/nested/m0.ts");
         fs::remove_file(&missing)?;
-        publish(root, scope, artifacts.clone())?;
+        publish(root, scope, &artifacts)?;
         assert_eq!(fs::read_to_string(&missing)?, "before");
         let mut edited = artifacts.clone();
         edited.insert(PathBuf::from("src/nested/m0.ts"), "after!".into());
-        publish(root, scope, edited.clone())?;
+        publish(root, scope, &edited)?;
         assert_eq!(fs::read_to_string(&missing)?, "after!");
         let last = root.join("src/nested/m99.ts");
         fs::write(&last, "manual")?;
-        let error = publish(root, scope, edited.clone()).unwrap_err();
+        let error = publish(root, scope, &edited).unwrap_err();
         assert!(error.to_string().contains("owned output was modified"));
         assert_eq!(fs::read_to_string(&last)?, "manual");
         fs::write(last, "before")?;
         fs::write(&missing, "manual")?;
-        let error = publish(root, scope, edited).unwrap_err();
+        let error = publish(root, scope, &edited).unwrap_err();
         assert!(error.to_string().contains("owned output was modified"));
         assert_eq!(fs::read_to_string(&missing)?, "manual");
         assert_eq!(fs::read_to_string(root.join("src/nested/m1.ts"))?, "before");
@@ -1247,10 +1301,14 @@ mod tests {
             publish(
                 root,
                 scope,
-                outputs(&[("src/a.js", body), ("src/a.d.ts", "type")]),
+                &outputs(&[("src/a.js", body), ("src/a.d.ts", "type")]),
             )
         };
         publish_pair("before")?;
+        publish(root, Path::new("other"), &outputs(&[("other/b.js", "peer")]))?;
+        let manifest = fs::File::open(root.join(MANIFEST))?;
+        publish_pair("before")?;
+        assert_eq!(manifest.metadata()?.ino(), fs::metadata(root.join(MANIFEST))?.ino());
         let declaration = root.join("src/a.d.ts");
         let original = fs::File::open(&declaration)?;
         publish_pair("after")?;
@@ -1273,18 +1331,18 @@ mod tests {
         publish(
             root,
             Path::new("src"),
-            outputs(&[
+            &outputs(&[
                 ("src/a.ts", "a"),
                 ("src/a.d.fl.ts", "decl"),
                 ("src/b.ts", "b"),
             ]),
         )?;
-        publish(root, Path::new("other"), outputs(&[("other/c.js", "c")]))?;
-        publish(root, Path::new("src/a.fl"), outputs(&[("src/a.js", "new")]))?;
+        publish(root, Path::new("other"), &outputs(&[("other/c.js", "c")]))?;
+        publish(root, Path::new("src/a.fl"), &outputs(&[("src/a.js", "new")]))?;
         assert!(!root.join("src/a.ts").exists());
         assert!(!root.join("src/a.d.fl.ts").exists());
         assert_eq!(fs::read_to_string(root.join("src/b.ts"))?, "b");
-        publish(root, Path::new("src"), BTreeMap::new())?;
+        publish(root, Path::new("src"), &BTreeMap::new())?;
         assert!(!root.join("src/a.js").exists());
         assert!(!root.join("src/b.ts").exists());
         assert_eq!(fs::read_to_string(root.join("other/c.js"))?, "c");
@@ -1297,11 +1355,11 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let root = directory.path();
         let src = Path::new("src");
-        publish(root, src, outputs(&[("src/main.js", "old")]))?;
+        publish(root, src, &outputs(&[("src/main.js", "old")]))?;
         super::publish_excluding(
             root,
             src,
-            outputs(&[("main.js", "new"), ("nested/lib.js", "peer")]),
+            &outputs(&[("main.js", "new"), ("nested/lib.js", "peer")]),
             &[],
             src,
         )?;
@@ -1309,7 +1367,7 @@ mod tests {
         super::publish_excluding(
             root,
             src,
-            BTreeMap::new(),
+            &BTreeMap::new(),
             &[PathBuf::from("src/nested")],
             src,
         )?;
@@ -1322,7 +1380,7 @@ mod tests {
     fn rejects_non_owned_modified_and_unsafe_outputs_before_pruning() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let root = directory.path();
-        publish(root, Path::new(""), outputs(&[("a.js", "old")]))?;
+        publish(root, Path::new(""), &outputs(&[("a.js", "old")]))?;
         fs::write(root.join("manual.js"), "manual")?;
         for path in [
             "manual.js",
@@ -1330,11 +1388,11 @@ mod tests {
             ".floe-manifest.json",
             "/absolute.js",
         ] {
-            assert!(publish(root, Path::new(""), outputs(&[(path, "new")])).is_err());
+            assert!(publish(root, Path::new(""), &outputs(&[(path, "new")])).is_err());
             assert_eq!(fs::read_to_string(root.join("a.js"))?, "old");
         }
         fs::write(root.join("a.js"), "user edit")?;
-        assert!(publish(root, Path::new(""), BTreeMap::new()).is_err());
+        assert!(publish(root, Path::new(""), &BTreeMap::new()).is_err());
         assert_eq!(fs::read_to_string(root.join("a.js"))?, "user edit");
         Ok(())
     }
@@ -1343,14 +1401,14 @@ mod tests {
     fn late_install_failure_restores_old_files_and_manifest() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let root = directory.path();
-        publish(root, Path::new(""), outputs(&[("a.js", "old")]))?;
+        publish(root, Path::new(""), &outputs(&[("a.js", "old")]))?;
         let before = fs::read(root.join(MANIFEST))?;
         fs::write(root.join("z-blocker"), "keep")?;
         assert!(
             publish(
                 root,
                 Path::new(""),
-                outputs(&[("a.js", "new"), ("z-blocker/child.js", "fail")])
+                &outputs(&[("a.js", "new"), ("z-blocker/child.js", "fail")])
             )
             .is_err()
         );
@@ -1368,7 +1426,7 @@ mod tests {
             root.join(MANIFEST),
             r#"{"version":1,"files":{"../victim":{"scope":"","fingerprint":"0:0"}}}"#,
         )?;
-        assert!(publish(root, Path::new(""), BTreeMap::new()).is_err());
+        assert!(publish(root, Path::new(""), &BTreeMap::new()).is_err());
         Ok(())
     }
 
@@ -1383,7 +1441,7 @@ mod tests {
             "src/out.ts": {"scope": "", "fingerprint": fingerprint(b"manual")}
         }});
         fs::write(root.join(MANIFEST), manifest.to_string())?;
-        assert!(publish(root, Path::new(""), BTreeMap::new()).is_err());
+        assert!(publish(root, Path::new(""), &BTreeMap::new()).is_err());
         assert_eq!(fs::read_to_string(root.join("src/out.ts"))?, "manual");
         Ok(())
     }
@@ -1395,12 +1453,12 @@ mod tests {
         publish(
             root,
             Path::new("src"),
-            outputs(&[("src/a.b.ts", "old"), ("src/a.ts", "keep")]),
+            &outputs(&[("src/a.b.ts", "old"), ("src/a.ts", "keep")]),
         )?;
         publish(
             root,
             Path::new("src/a.b.fl"),
-            outputs(&[("src/a.b.js", "new")]),
+            &outputs(&[("src/a.b.js", "new")]),
         )?;
         assert!(!root.join("src/a.b.ts").exists());
         assert_eq!(fs::read_to_string(root.join("src/a.ts"))?, "keep");
@@ -1408,19 +1466,19 @@ mod tests {
         publish(
             root,
             Path::new("src/a.b.fl"),
-            outputs(&[("src/a.b.js", "new")]),
+            &outputs(&[("src/a.b.js", "new")]),
         )?;
         assert_eq!(fs::read(root.join(MANIFEST))?, before);
         assert!(
             publish(
                 root,
                 Path::new(""),
-                outputs(&[("x", "file"), ("x/y.js", "child")])
+                &outputs(&[("x", "file"), ("x/y.js", "child")])
             )
             .is_err()
         );
         assert_eq!(fs::read(root.join(MANIFEST))?, before);
-        publish(root, Path::new(""), BTreeMap::new())?;
+        publish(root, Path::new(""), &BTreeMap::new())?;
         assert!(!root.join("src/a.ts").exists());
         assert!(!root.join("src/a.b.js").exists());
         Ok(())
@@ -1453,15 +1511,15 @@ mod tests {
         let outside = tempfile::tempdir()?;
         let root = directory.path();
         let original = outputs(&[("nested/a.js", "a"), ("nested/b.js", "b")]);
-        publish(root, Path::new(""), original)?;
+        publish(root, Path::new(""), &original)?;
         let old = read_manifest(root)?;
         let manifest = fs::read(root.join(MANIFEST))?;
-        let mut artifacts = BTreeMap::new();
+        let artifacts = BTreeMap::new();
         let next = prepare_manifest(
             root,
             Path::new(""),
             &old,
-            &mut artifacts,
+            &artifacts,
             &[],
             Path::new(""),
         )?;
@@ -1471,7 +1529,7 @@ mod tests {
         fs::write(outside.path().join("b.js"), "b")?;
         fs::rename(root.join("nested"), root.join("original"))?;
         symlink(outside.path(), root.join("nested"))?;
-        assert!(publish_prepared(root, &old, &next, artifacts).is_err());
+        assert!(publish_prepared(root, &old, &next, &artifacts).is_err());
         assert_eq!(fs::read_to_string(outside.path().join("a.js"))?, "a");
         assert_eq!(fs::read_to_string(outside.path().join("b.js"))?, "b");
         assert_eq!(fs::read_to_string(root.join("original/a.js"))?, "a");
@@ -1486,7 +1544,7 @@ mod tests {
             let directory = tempfile::tempdir()?;
             let root = directory.path();
             let original = outputs(&[("nested/a.js", "before"), ("nested/b.js", "before")]);
-            publish(root, Path::new(""), original)?;
+            publish(root, Path::new(""), &original)?;
             let manifest = fs::read(root.join(MANIFEST))?;
             // Model a read-only phase seeing matching copies while the original
             // directory is temporarily redirected. The original is restored
@@ -1497,7 +1555,7 @@ mod tests {
             fs::write(root.join("nested/a.js"), "before")?;
             fs::write(root.join("nested/b.js"), "before")?;
             let old = read_manifest(root)?;
-            let mut artifacts = if replace {
+            let artifacts = if replace {
                 outputs(&[("nested/a.js", "after!"), ("nested/b.js", "after!")])
             } else {
                 BTreeMap::new()
@@ -1506,13 +1564,13 @@ mod tests {
                 root,
                 Path::new(""),
                 &old,
-                &mut artifacts,
+                &artifacts,
                 &[],
                 Path::new(""),
             )?;
             fs::remove_dir_all(root.join("nested"))?;
             fs::rename(root.join("original"), root.join("nested"))?;
-            let error = publish_prepared(root, &old, &next, artifacts).unwrap_err();
+            let error = publish_prepared(root, &old, &next, &artifacts).unwrap_err();
             assert!(
                 error.to_string().contains("owned output was modified"),
                 "{error:#}"
@@ -1535,7 +1593,7 @@ mod tests {
             publish(
                 directory.path(),
                 Path::new(""),
-                outputs(&[("linked/a.js", "bad")])
+                &outputs(&[("linked/a.js", "bad")])
             )
             .is_err()
         );
@@ -1543,7 +1601,7 @@ mod tests {
             outside.path().join("manifest"),
             directory.path().join(MANIFEST),
         )?;
-        assert!(publish(directory.path(), Path::new(""), BTreeMap::new()).is_err());
+        assert!(publish(directory.path(), Path::new(""), &BTreeMap::new()).is_err());
         assert!(!outside.path().join("a.js").exists());
         Ok(())
     }
