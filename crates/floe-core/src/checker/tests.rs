@@ -4743,6 +4743,26 @@ const p = Product { rating: 5, title: "Widget" }
 // ── Collect Block ───────────────────────────────────────────
 
 #[test]
+fn collect_unifies_every_error_and_isolates_nested_blocks() {
+    for body in [
+        "const x = (a?, b?) x",
+        "const x = a? const y = b? y",
+        "const x = a? const y = b? const z = a? z",
+    ] {
+        let diagnostics = check(&format!(
+            "fn gather(a: Result<number, string>, b: Result<number, number>) {{ collect {{ {body} }} }}"
+        ));
+        assert!(has_error_containing(&diagnostics, "collect has incompatible error types"), "{diagnostics:?}");
+    }
+    let diagnostics = check(
+        "fn gather(a: Result<number, string>, b: Result<number, number>): Result<number, Array<string>> {
+            collect { const x = a? const inner = collect { b? } a? }
+        }",
+    );
+    assert!(!diagnostics.iter().any(|d| d.severity == Severity::Error), "{diagnostics:?}");
+}
+
+#[test]
 fn collect_allows_question_without_result_return() {
     // ? inside collect doesn't require the enclosing function to return Result
     let diags = check(

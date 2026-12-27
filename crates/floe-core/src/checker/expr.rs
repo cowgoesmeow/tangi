@@ -726,7 +726,18 @@ impl Checker {
             let ok = ty.result_ok().cloned().unwrap_or(Type::Unknown);
             let err = ty.result_err().cloned().unwrap_or(Type::Unknown);
             if self.ctx.inside_collect {
-                self.ctx.collect_err_type = Some(err);
+                if let Some(previous) = self.ctx.collect_err_type.clone() {
+                    if !self.types_compatible(&previous, &err) {
+                        self.emit_error(
+                            format!("collect has incompatible error types: `{previous}` and `{err}`"),
+                            span,
+                            ErrorCode::TypeMismatch,
+                            format!("expected error type `{previous}`"),
+                        );
+                    }
+                } else {
+                    self.ctx.collect_err_type = Some(err);
+                }
             }
             return ok;
         }
@@ -1161,7 +1172,6 @@ impl Checker {
         let outer_errors = self.ctx.collect_err_type.take();
         self.ctx.inside_collect = true;
         let mut last_type = Type::Unit;
-        let mut err_type: Option<Type> = None;
 
         for (i, item) in items.iter().enumerate() {
             let is_last = i == items.len() - 1;
@@ -1179,15 +1189,9 @@ impl Checker {
             } else {
                 self.check_item(item);
             }
-            // Collect error types from ? operations within
-            // (The checker tracks them via collect_err_type)
-            if let Some(ref et) = self.ctx.collect_err_type
-                && err_type.is_none()
-            {
-                err_type = Some(et.clone());
-            }
         }
 
+        let err_type = self.ctx.collect_err_type.take();
         self.ctx.inside_collect = prev_inside_collect;
         self.ctx.collect_err_type = outer_errors;
         self.env.pop_scope();
