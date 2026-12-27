@@ -9,9 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Private fork release `0.27.0-privfloe.1`
 
-- Build JavaScript with relative CommonJS dependencies and use TypeScript maps from Floe.
-- Keep single-use expressions direct when doing so preserves evaluation order.
-- Convert optional values explicitly for strict null-only TypeScript APIs. Existing `None` values still compile to `undefined`.
+- Deploy relative `.cjs` loaders and `.d.cts` declarations alongside ESM. Package native binaries separately. Use standard TypeScript maps directly, with checked keys and values.
+- `Option.unwrapOr` emits `??` for safe literal fallbacks. Effectful defaults still run eagerly.
+- Import `toNullable` from the opt-in `./helpers` export for null-only TypeScript APIs. `None` still compiles to `undefined`.
 
 ### Private fork release `0.26.0-privfloe.1`
 

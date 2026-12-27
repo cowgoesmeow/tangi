@@ -40,6 +40,15 @@ Keep the previous binary pin, package lock, API snapshot and deployable output t
 
 ## Release evidence
 
+### 0.27 candidate
+
+Qualified `3c5603971a96` against published `0.26.0-privfloe.1` on Linux x64. See [measurements](BASELINE.md#027-qualification).
+
+- **Compiler and editors.** `bun run verify` passed (144 interop and 311 other CLI tests), as did 576 LSP cases, 60 real-package and snapshot tests including ignored cases, production Clippy and the documentation parser. The broader core and Map run passed 2,125 tests with 14 skipped. Three failures also reproduced without the compiler changes: the missing-await hint, captured callback diagnostics and a virtual-source snapshot expecting `string` instead of `"ok"`. All-target Clippy still reports test-code debt.
+- **Consumers.** The Node and Bun napi-rs probes passed with installed and relative loaders, including missing and corrupt native binaries. The separate state-lookup fixture exercised typed Maps, a literal fallback and `toNullable` under strict TypeScript and both runtimes. This was not a Wavelength checkout test. Package, tooling, backend, migration, terminal-width and adoption checks passed, as did builds of all three example apps. Verified the TanStack starter and interop page in Chromium. The site passed build, check, 18 guide and four homepage examples.
+- **Distribution.** All three archives matched the separate publisher-layout build byte for byte. Verified checksums, local mise install, upgrade and rollback on Linux x64, plus Linux ARM64 under QEMU and Windows x64 under Wine. The frozen client retained every shared export and restored the exact original API. Restore the consumer too: a caller using the new `toNullable` helper needs the new compiler. The previous application ran without sources or compiler before the old pin and lockfile reproduced it.
+- **VS Code.** The actual published 0.26.1 VSIX, 0.27.1 candidate and restored 0.26.1 passed completion, diagnostics, formatting and restart with their matching CLIs. Switch extension IDs rather than running both. The archive gate rejected stale installer pins before packaging was accepted. Native Windows and ARM64 hosts, public downloads and deployed-site checks remain separate.
+
 ### 0.26 candidate
 
 Qualified compiler `cee4b46bd89e` (`0.26.0-privfloe.1`) against published `0.25.0-privfloe.1` on Linux x64 with Rust 1.100.1, Bun 1.4.5, Node 22.23.5 and mise 2026.12.10. Started the rehearsal with empty dependency and target caches and rebuilt the final archives after the reviewed lint and watch changes. See [measurements](BASELINE.md#026-qualification).
