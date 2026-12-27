@@ -1,6 +1,6 @@
 {
   "name": "@floeorg/esbuild-plugin",
-  "version": "1.0.0-privfloe.2",
+  "version": "0.28.0-privfloe.1",
   "description": "Compile Floe imports with esbuild, wrangler and tsup",
   "type": "module",
   "main": "dist/index.js",

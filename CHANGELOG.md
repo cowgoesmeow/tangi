@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-### Private fork release `1.0.0-privfloe.2` (RC2)
+### Private fork release `0.28.0-privfloe.1`
+
+Development continues on the 0.x line. This release supersedes both 1.0 previews. Replace preview pins with `0.28.0-privfloe.1` and install the 0.28.1 extension manually if your editor has a higher preview version.
 
 Rebuild generated output and check downstream callers, even without source changes. Keep the previous application, lockfile, compiler and editor together for rollback.
 

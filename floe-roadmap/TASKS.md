@@ -2,7 +2,7 @@
 
 [Roadmap](README.md) · [RC1 tasks](https://github.com/cowgoesmeow/privfloe/blob/v1.0.0-privfloe.1/floe-roadmap/TASKS.md)
 
-## 1.0 RC2 — Correctness and everyday feedback
+## 0.28 — Correctness and everyday feedback
 
 ### Compiler
 
@@ -36,6 +36,6 @@
 ### Qualification
 
 - [x] 210. [Reconcile reference material with executable semantics](https://github.com/cowgoesmeow/privfloe/issues/472). Align array and tuple indexing, shorthand and interop guidance with actual behavior. Add consumer-level regression coverage. [#479](https://github.com/cowgoesmeow/privfloe/pull/479)
-- [x] 211. [Qualify the integrated RC2 candidate](https://github.com/cowgoesmeow/privfloe/issues/473). [Compatibility evidence](COMPATIBILITY.md#rc2-rehearsal) · [RC1 comparison](BASELINE.md#rc2-qualification) · [release PR](https://github.com/cowgoesmeow/privfloe/pull/474). Qualification and follow-ups: #488, #491–#495, #498–#503.
+- [x] 211. [Qualify the integrated 0.28 candidate](https://github.com/cowgoesmeow/privfloe/issues/473). [Compatibility evidence](COMPATIBILITY.md#rc2-rehearsal) · [RC1 comparison](BASELINE.md#rc2-qualification) · [release PR](https://github.com/cowgoesmeow/privfloe/pull/474). Qualification and follow-ups: #488, #491–#495, #498–#503.
 
 Keep [native distribution](https://github.com/cowgoesmeow/privfloe/issues/439) and [production rollback](https://github.com/cowgoesmeow/privfloe/issues/440) open as separate stable gates.
