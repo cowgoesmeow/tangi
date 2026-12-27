@@ -68,12 +68,13 @@ local function verify()
   assert(edits == 1, 'stale import edit applied')
   local original_system = vim.system
   local tasks = {}
+  local task_severity, task_stderr = 'Error', 'not a diagnostic'
   vim.system = function(argv, opts, callback)
     tasks[#tasks + 1] = { argv, opts }
     callback({ code = 1, stdout = 'human status output', stderr = vim.json.encode({
       type = 'diagnostic', file = 'main.fl', line = 1, column = 7,
-      severity = 'Error', message = 'structured failure',
-    }) .. '\nnot a diagnostic' })
+      severity = task_severity, message = 'structured failure',
+    }) .. '\n' .. task_stderr })
   end
   vim.cmd.FloeCheck()
   assert(#tasks == 0, 'CLI ignored unsaved project buffer')
@@ -90,6 +91,16 @@ local function verify()
   vim.cmd('cc')
   assert(api.nvim_get_current_buf() == buf and api.nvim_win_get_cursor(0)[2] == 6,
     'quickfix did not jump to the structured source column')
+  api.nvim_set_current_buf(buf)
+  local original_notify, notifications = vim.notify, {}
+  vim.notify = function(message, level) notifications[#notifications + 1] = { message, level } end
+  task_severity, task_stderr = 'Warning', 'required host unavailable'
+  vim.cmd.FloeCheck()
+  assert(vim.wait(1000, function() return #notifications >= 2 end), 'failed task did not notify')
+  assert(vim.fn.getqflist()[1].type == 'W', 'warning was discarded alongside host failure')
+  assert(notifications[1][1]:find(task_stderr, 1, true) and notifications[1][2] == vim.log.levels.ERROR,
+    'structured warning concealed the host failure')
+  vim.notify, task_severity, task_stderr = original_notify, 'Error', 'not a diagnostic'
   api.nvim_set_current_buf(buf)
   local original_node, original_text = vim.treesitter.get_node, vim.treesitter.get_node_text
   local literal

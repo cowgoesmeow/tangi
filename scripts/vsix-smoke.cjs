@@ -87,16 +87,22 @@ async function checkTasks(root) {
     edit.replace(uri, new vscode.Range(new vscode.Position(0, 0), document.positionAt(document.getText().length)), text);
     assert(await vscode.workspace.applyEdit(edit));
   };
-  await replace('test "selected \\u{1F680}" {\n  assert true\n}\ntest "selected \\u{1F680} sibling" { assert false }\n');
+  await replace('/* outer /* inner */ { */\ntest "selected \\u{1F680}" {\n  assert false\n}\ntest "selected \\u{1F680} sibling" { assert false }\n');
   await document.save();
   await vscode.window.showTextDocument(document);
-  editor.selection = new vscode.Selection(1, 3, 1, 3);
+  editor.selection = new vscode.Selection(2, 3, 2, 3);
   await vscode.commands.executeCommand('floe.testNearest');
-  assert.equal(vscode.languages.getDiagnostics(uri).filter(d => d.source === 'Floe tasks').length, 0,
-    'nearest ran a sibling test instead of the exact selected name');
+  const nearestFailures = vscode.languages.getDiagnostics(uri).filter(d =>
+    d.source === 'Floe tasks' && d.severity === vscode.DiagnosticSeverity.Error);
+  assert.equal(nearestFailures.length, 1, 'nearest did not execute exactly the selected failing test');
+  assert.equal(nearestFailures[0].range.start.line, 2, 'nearest reported the sibling or no matching test');
+  assert.equal(nearestFailures[0].range.start.character, 2, 'nearest lost the assertion column');
+  assert(nearestFailures[0].message.includes('assertion failed'), 'nearest failed before executing the assertion');
   await vscode.commands.executeCommand('floe.test');
-  const failure = vscode.languages.getDiagnostics(uri).find(d => d.source === 'Floe tasks');
-  assert(failure && failure.range.start.line === 3, 'runtime failure lost its source location');
+  const failures = vscode.languages.getDiagnostics(uri).filter(d =>
+    d.source === 'Floe tasks' && d.severity === vscode.DiagnosticSeverity.Error);
+  assert.deepEqual(failures.map(d => d.range.start.line).sort(), [2, 4],
+    'full test run did not execute both failing tests');
   await replace('export const saved: number = 42\n');
   // A dirty buffer must not clear the previous task result or run the stale file.
   await vscode.commands.executeCommand('floe.check');

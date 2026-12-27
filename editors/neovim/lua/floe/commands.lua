@@ -71,10 +71,11 @@ local function run(buf, command, extra)
   argv[#argv + 1] = '--diagnostics-json'
   vim.system(argv, { cwd = root, text = true }, vim.schedule_wrap(function(result)
     local text = (result.stdout or '') .. (result.stderr or '')
-    local items = {}
+    local items, has_error = {}, false
     for _, line in ipairs(vim.split(result.stderr or '', '\n')) do
       local ok, diagnostic = pcall(vim.json.decode, line)
       if ok and type(diagnostic) == 'table' and diagnostic.type == 'diagnostic' then
+        has_error = has_error or diagnostic.severity == 'Error'
         local path = diagnostic.file
         if not path:match('^[/\\]') and not path:match('^%a:[/\\]') then path = root .. '/' .. path end
         items[#items + 1] = { filename = path, lnum = diagnostic.line, col = diagnostic.column,
@@ -82,8 +83,8 @@ local function run(buf, command, extra)
       end
     end
     vim.fn.setqflist({}, ' ', { title = 'Floe ' .. command, items = items })
-    if #items > 0 then vim.cmd('copen')
-    elseif result.code ~= 0 then vim.notify(text, vim.log.levels.ERROR) end
+    if #items > 0 then vim.cmd('copen') end
+    if result.code ~= 0 and not has_error then vim.notify(text, vim.log.levels.ERROR) end
     vim.notify('Floe ' .. command .. ' exited ' .. result.code,
       result.code == 0 and vim.log.levels.INFO or vim.log.levels.ERROR)
   end))

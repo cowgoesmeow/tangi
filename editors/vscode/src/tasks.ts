@@ -18,8 +18,25 @@ export function contains(root: string, file: string) {
 // Tokenize comments and strings as units so braces and test-like text inside
 // either cannot select a different test. Offsets are VS Code UTF-16 offsets.
 export function nearestTest(source: string, offset: number): string | undefined {
-  const tokens = [...source.matchAll(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\[\s\S]|[^"\\])*"|`(?:\\[\s\S]|[^`\\])*`|[A-Za-z_][A-Za-z_0-9]*|[{}]/g)]
-    .filter(token => !token[0].startsWith("//") && !token[0].startsWith("/*"));
+  const pattern = /\/\*|\/\/[^\n]*|"(?:\\[\s\S]|[^"\\])*"|`(?:\\[\s\S]|[^`\\])*`|[A-Za-z_][A-Za-z_0-9]*|[{}]/g;
+  const tokens: RegExpExecArray[] = [];
+  for (let token; (token = pattern.exec(source));) {
+    if (token[0] === "/*") {
+      let nesting = 1;
+      while (nesting) {
+        const open = source.indexOf("/*", pattern.lastIndex);
+        const close = source.indexOf("*/", pattern.lastIndex);
+        if (close === -1) return;
+        if (open !== -1 && open < close) {
+          nesting++;
+          pattern.lastIndex = open + 2;
+        } else {
+          nesting--;
+          pattern.lastIndex = close + 2;
+        }
+      }
+    } else if (!token[0].startsWith("//")) tokens.push(token);
+  }
   let depth = 0;
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index];

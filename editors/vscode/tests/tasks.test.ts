@@ -13,6 +13,14 @@ test("nearest test ignores comments, nested blocks and string braces and decodes
   expect(nearestTest('test "--help" { assert true }', 20)).toBe("--help");
 });
 
+test("nearest test skips nested block comments before and inside tests", () => {
+  const source = '/* outer /* inner */ { test "fake" { */\ntest "selected" {\n  /* outer /* inner */ } */\n  assert false\n}\ntest "sibling" { assert false }';
+  expect(nearestTest(source, source.indexOf("assert false"))).toBe("selected");
+  expect(nearestTest(source, source.lastIndexOf("assert false"))).toBe("sibling");
+  expect(nearestTest(source, source.indexOf('test "fake"'))).toBeUndefined();
+  expect(nearestTest('/* outer /* inner */ test "fake" {}', 30)).toBeUndefined();
+});
+
 test("package task root wins over nested tsconfig and unrelated cwd", async () => {
   const root = await mkdtemp(join(tmpdir(), "floe-tasks-"));
   try {
