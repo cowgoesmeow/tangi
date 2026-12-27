@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Private fork release `0.29.0-privfloe.1`
+
+- Install the Neovim 0.11+ plugin and matching parser offline with `floe install-neovim`. Check, build, format, run the nearest test and navigate between Floe and TypeScript without replacing your key bindings.
+- Add `--exact` to `floe test --filter` to select a complete test name.
+- TypeScript calls infer callback inputs through chained pipes. Fixed tuples keep their positions when optional fields are converted (#496). Required `undefined` diagnostics name the field instead of listing inherited methods (#497).
+- Use `Result.collect` to gather all failures, or `Array.partitionMap` to keep both successes and errors. The editor can add checked type annotations and suggest collection fixes.
+- Repeated builds avoid redundant configuration lookups. Watch mode keeps unrelated packages warm when one dependency graph is incomplete. Long-running language servers release unused dependency storage.
+- The mixed checkout example and migration tutorial show how to move one boundary at a time and roll it back.
+
 ### Private fork release `0.28.0-privfloe.1`
 
 Development continues on the 0.x line. This release supersedes both 1.0 previews. Replace preview pins with `0.28.0-privfloe.1` and install the 0.28.1 extension manually if your editor has a higher preview version.

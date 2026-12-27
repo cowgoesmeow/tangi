@@ -7,19 +7,17 @@ Move one pure decision, not your whole application. Keep TypeScript responsible 
 
 ## Keep the TypeScript implementation
 
-Follow the [pinned installation](/start/), run `floe init migration-demo`, then `cd migration-demo` and `bun install`. Keep the generated package mappings and build script. Save this file at the project root:
+Follow the [pinned installation](/start/), run `floe init migration-demo`, then `cd migration-demo` and `bun install`. Keep the generated package mappings and build script. Put `pricing.fl` in `src/` and keep the original `pricing.ts` at the project root:
+
+```floe title="pricing.fl"
+export fn total(price: number, quantity: number): number {
+    if quantity > 0 { price * quantity } else { 0 }
+}
+```
 
 ```ts title="pricing.ts"
 export function total(price: number, quantity: number): number {
   return quantity > 0 ? price * quantity : 0;
-}
-```
-
-Add the alternative without deleting or renaming the original:
-
-```floe title="src/pricing.fl"
-export fn total(price: number, quantity: number): number {
-    if quantity > 0 { price * quantity } else { 0 }
 }
 ```
 
@@ -41,7 +39,7 @@ Create a separate strict configuration so you don't weaken the application's exi
     "noEmit": true,
     "skipLibCheck": false
   },
-  "files": ["main.ts", "pricing.ts", "boundary.ts"]
+  "files": ["main.ts", "pricing.ts", "src/boundary.ts"]
 }
 ```
 
@@ -50,12 +48,17 @@ Keep both implementations reachable from a real TypeScript consumer:
 ```ts title="main.ts"
 import { total as original } from "./pricing";
 import { total as migrated } from "#floe/pricing";
-import { clearRequired, sendOptional } from "./boundary";
+import { clearRequired, sendOptional } from "./src/boundary";
 
-const implementations: ReadonlyArray<(price: number, quantity: number) => number> =
-  [original, migrated];
+const implementations: ReadonlyArray<(price: number, quantity: number) => number> = [
+  original,
+  migrated,
+];
 const cases: ReadonlyArray<readonly [number, number, number]> = [
-  [12, 3, 36], [12, 0, 0], [12, -1, 0], [0, 3, 0],
+  [12, 3, 36],
+  [12, 0, 0],
+  [12, -1, 0],
+  [0, 3, 0],
 ];
 for (const total of implementations) {
   for (const [price, quantity, expected] of cases) {
@@ -69,6 +72,8 @@ console.log("Both implementations agree; boundary presence preserved");
 ```
 
 ## Do not confuse omission with undefined
+
+Save the adapter below as `src/boundary.ts`.
 
 At an interop boundary, `note?: string` permits omission. With `exactOptionalPropertyTypes`, it does **not** permit `{ note: undefined }`; explicitly declare `note?: string | undefined` if that is the API's contract. A required `required: undefined` property is different again: the property must exist, even though its value is undefined.
 
@@ -107,7 +112,13 @@ bunx --no-install tsc -p tsconfig.migration.json
 bun main.ts
 ```
 
-Expect `Both implementations agree; boundary presence preserved`. Build before the TypeScript check so `#floe/pricing` has generated declarations. Do not edit the generated implementation or declarations. Keep the project's generated `imports` mappings: TypeScript resolution settings alone do not teach a runtime how to load `.fl` files.
+Expected output:
+
+```text
+Both implementations agree; boundary presence preserved
+```
+
+Build before the TypeScript check so `#floe/pricing` has generated declarations. Do not edit the generated implementation or declarations. Keep the project's generated `imports` mappings: TypeScript resolution settings alone do not teach a runtime how to load `.fl` files.
 
 In the application, switch only the selected boundary import from `./pricing` to `#floe/pricing`. Run the same consumer cases and your existing request/UI tests. Expand one boundary at a time; compare failures as well as successes. The [mixed playground application](https://github.com/cowgoesmeow/privfloe/tree/main/examples/mixed-playground) demonstrates a larger application consuming TypeScript from Floe and Floe from TypeScript. The [cookbook](/tutorials/cookbook/) covers throwing and asynchronous dependencies.
 
