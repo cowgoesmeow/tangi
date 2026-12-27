@@ -343,6 +343,11 @@ fn integrate(plan: &mut Plan<'_>, template: Framework, fresh: Option<Layout>) ->
         })
         .transpose()?
         .unwrap_or(".floe");
+    let validated_output = crate::project::configured_output(root, output)?;
+    let output = validated_output
+        .strip_prefix(root)?
+        .to_str()
+        .context("floe.outDir must be UTF-8")?;
     plan.edit(config, |source| typescript::integrate(source, output))?;
     plan.edit(app, |s| entry::integrate(s, tanstack))?;
     plan.create("src/review.fl", REVIEW)?;

@@ -533,6 +533,44 @@ fn framework_custom_output_preserves_user_configuration() {
         fs::write(root.join("tsconfig.json"), tsconfig).unwrap();
         let runtime = "{ // keep runtime\n \"runtime\": \"bun\"\n}";
         fs::write(root.join("floe.jsonc"), runtime).unwrap();
+        fs::create_dir(root.join("nested")).unwrap();
+        fs::write(root.join("nested/package.json"), "{}").unwrap();
+        let mut rejected = vec!["../generated", "/tmp/generated", ".", "nested/output"];
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("nested"), root.join("linked")).unwrap();
+            rejected.push("linked/output");
+        }
+        for output in rejected {
+            package["floe"]["outDir"] = serde_json::json!(output);
+            fs::write(root.join("package.json"), package.to_string()).unwrap();
+            let files = [
+                "package.json",
+                "vite.config.ts",
+                "tsconfig.json",
+                "floe.jsonc",
+                entry,
+            ];
+            let before: Vec<_> = files
+                .iter()
+                .map(|file| fs::read(root.join(file)).unwrap())
+                .collect();
+            for args in [vec!["add", template, "--dry-run"], vec!["add", template]] {
+                run(root, &args, false);
+                for (file, contents) in files.iter().zip(&before) {
+                    assert_eq!(
+                        &fs::read(root.join(file)).unwrap(),
+                        contents,
+                        "{template}: {output}: {file}"
+                    );
+                }
+                for file in ["src/review.fl", "src/FloeReview.tsx", "floe", ".gitignore"] {
+                    assert!(!root.join(file).exists(), "{template}: {output}: {file}");
+                }
+            }
+        }
+        package["floe"]["outDir"] = serde_json::json!("generated/types");
+        fs::write(root.join("package.json"), package.to_string()).unwrap();
         run(root, &["add", template], true);
         let after = fs::read_to_string(root.join("tsconfig.json")).unwrap();
         assert!(after.contains("/* user config */"));

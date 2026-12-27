@@ -41,6 +41,8 @@ fn starter_globs_include_helpers_and_exclusions_never_mutate_config() {
         serde_json::json!(["generated/**/*.js"]),
         serde_json::json!(["generated/**/*", "!generated/floe-helpers.js"]),
         serde_json::json!(["generated/**/*", 42]),
+        serde_json::json!(["generated/{floe-helpers}.*"]),
+        serde_json::json!(["generated/@(floe-helpers).js", "generated/**/*.d.ts"]),
     ] {
         let dir = package();
         let path = dir.path().join("package.json");
@@ -50,10 +52,15 @@ fn starter_globs_include_helpers_and_exclusions_never_mutate_config() {
         manifest["files"] = files;
         let before = manifest.to_string();
         fs::write(&path, &before).unwrap();
-        let output = floe(dir.path(), &["config", "helpers"]);
-        assert_eq!(output.status.success(), valid, "{output:?}");
-        if !valid {
-            assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        for args in [
+            vec!["config", "helpers", "--dry-run"],
+            vec!["config", "helpers"],
+        ] {
+            let output = floe(dir.path(), &args);
+            assert_eq!(output.status.success(), valid, "{output:?}");
+            if !valid || args.contains(&"--dry-run") {
+                assert_eq!(fs::read_to_string(&path).unwrap(), before);
+            }
         }
     }
 }
