@@ -289,29 +289,29 @@ impl<'a> TypeScriptGenerator<'a> {
             }
 
             ExprKind::DotShorthand { field, predicate } => {
+                let parameter = self.fresh_capture_name();
                 let input = if self.ctx.resolution.callback_hints.contains(&expr.id)
                     && let crate::checker::Type::Function { params, .. } = expr.ty.as_ref()
                     && let Some(ty) = params.first().and_then(|ty| self.callback_input(ty))
                 {
-                    pretty::str(format!("(_x: {ty}) => "))
+                    pretty::str(format!("({parameter}: {ty}) => "))
                 } else {
-                    pretty::str("(_x) => ")
+                    pretty::str(format!("({parameter}) => "))
                 };
                 let body = match predicate {
                     Some((op, rhs)) => match op {
                         BinOp::Eq | BinOp::NotEq => {
-                            let left = pretty::str(format!("_x.{field}"));
+                            let left = pretty::str(format!("{parameter}.{field}"));
                             let right = self.emit_expr(rhs);
                             self.equality(*op, left, right, &rhs.ty)
                         }
                         _ => pretty::concat([
-                            pretty::str("_x."),
-                            pretty::str(field),
+                            pretty::str(format!("{parameter}.{field}")),
                             pretty::str(format!(" {} ", binop_str(*op))),
                             self.emit_expr(rhs),
                         ]),
                     },
-                    None => pretty::str(format!("_x.{field}")),
+                    None => pretty::str(format!("{parameter}.{field}")),
                 };
                 pretty::concat([input, body])
             }

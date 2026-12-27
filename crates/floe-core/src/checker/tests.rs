@@ -7965,6 +7965,72 @@ const _r = users |> Array.find(.name == getName())
     );
 }
 
+#[test]
+fn dot_shorthand_rejects_await_only_in_its_own_callback() {
+    for awaited in [
+        "pending |> await",
+        "pending |> Promise.await",
+        "Promise.await(pending)",
+    ] {
+        let source = format!(r#"
+type User = {{ active: boolean }}
+fn _lookup(users: Array<User>, pending: Promise<boolean>): Option<User> {{
+    users |> Array.find(.active && ({awaited}))
+}}
+"#);
+        let diags = check(&source);
+        assert!(has_error_containing(&diags, "synchronous shorthand callback"), "{awaited}: {diags:?}");
+    }
+    let diags = check(r#"
+type User = { active: boolean }
+fn _nested(_f: () -> Promise<boolean>): boolean { true }
+fn _lookup(users: Array<User>, pending: Promise<boolean>): Option<User> {
+    users |> Array.find(.active && _nested(() => Promise.resolve(pending |> await)))
+}
+"#);
+    assert!(diags.is_empty(), "nested async callback owns its await: {diags:?}");
+}
+
+#[test]
+fn dot_shorthand_operator_types_and_callback_boundaries() {
+    let prefix = r#"
+type User = { id: number, active: boolean }
+const users = [User { id: 2, active: true }]
+fn _numeric(users: Array<User>, f: (User) -> number): Array<number> { users |> Array.map(f) }
+"#;
+    for expression in [
+        "const _r: Array<number> = users |> Array.map(.id + 1)",
+        "const _r: Array<number> = _numeric(users, .id * 2)",
+        "const _r: Array<number> = users |> Array.map(.id + (1 * 2))",
+        "const _r: Array<number> = users |> Array.map(.id - 1)",
+        "const _r: Array<number> = users |> Array.map(.id / 2)",
+        "const _r: Array<number> = users |> Array.map(.id % 2)",
+        "const _r = users |> Array.find(.active && true)",
+        "const _r = users |> Array.find(.active || false)",
+        "const _r = users |> Array.find(.id == 2)",
+    ] {
+        let diags = check(&format!("{prefix}\n{expression}"));
+        assert!(diags.is_empty(), "{expression}: {diags:?}");
+    }
+    for expression in [
+        "const _r = users |> Array.find(.id + 1)",
+        "const _r = users |> Array.map(.active * 2)",
+        "const _r = users |> Array.find(.active && 2)",
+        "const _r = users |> Array.find(.id == true)",
+        "const _r = _numeric(users, .active || false)",
+        "const _r = users |> Array.map(.id + 1 * 2)",
+        "const _r = users |> Array.find(.active || missing)",
+        "fn lookup(id: Option<number>): Option<User> { users |> Array.find(.id == id?) }",
+        "fn lookup(id: Option<number>): Option<Array<number>> { Some(_numeric(users, .id + id?)) }",
+    ] {
+        let diags = check(&format!("{prefix}\n{expression}"));
+        assert!(diags.iter().any(|d| d.severity == Severity::Error), "{expression} must be rejected: {diags:?}");
+        if expression.contains("id?") {
+            assert!(has_error_containing(&diags, "`?` operator requires"), "{diags:?}");
+        }
+    }
+}
+
 // ── Bug #805: Settable/Option fields default when omitted ───
 
 #[test]

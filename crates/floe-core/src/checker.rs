@@ -190,6 +190,8 @@ use environment::{TypeEnv, TypeInfo};
 #[derive(Clone, Default)]
 pub(crate) struct CheckContext {
     pub inside_lambda: bool,
+    /// Generated shorthand callbacks cannot suspend; nested functions reset this.
+    pub synchronous_callback: bool,
     /// The return type of the current function (for ? validation).
     pub current_return_type: Option<Type>,
     pub pipe_input_literal: Option<String>,
