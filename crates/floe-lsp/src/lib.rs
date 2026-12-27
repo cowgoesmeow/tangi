@@ -15,6 +15,7 @@ mod stdlib_hover;
 mod tests {
     include!("tests.rs");
     include!("overlay_close_tests.rs");
+    include!("pipe_lookup_tests.rs");
 }
 
 use std::collections::{HashMap, HashSet};
@@ -1515,7 +1516,7 @@ impl FloeLsp {
                 // Other modules expose only their top-level exported functions.
                 if !is_current
                     && (sym.import_source.is_some()
-                        || !SymbolIndex::is_exported_function(sym, doc.typed_program.as_ref()))
+                        || !doc.index.is_exported_function(sym))
                 {
                     continue;
                 }

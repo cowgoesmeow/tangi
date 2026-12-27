@@ -6,7 +6,7 @@
 //! at build time so `Symbol.detail` is the final hover string and
 //! `first_param_type` is the resolved `Type`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use tower_lsp::lsp_types::{CompletionItemKind, SymbolKind};
@@ -73,19 +73,15 @@ pub(super) enum VariantShapeHint {
 pub(super) struct SymbolIndex {
     /// All defined/imported symbols
     pub(super) symbols: Vec<Symbol>,
+    /// Top-level exported function bindings, keyed by their declaration span.
+    exported_functions: HashSet<(usize, usize)>,
 }
 
 impl SymbolIndex {
     /// Binding identity, not display text or spelling, determines whether a
     /// function may be auto-imported from another module.
-    pub(super) fn is_exported_function(symbol: &Symbol, program: Option<&TypedProgram>) -> bool {
-        program.is_some_and(|program| {
-            program.items.iter().any(|item| {
-                matches!(&item.kind, ItemKind::Function(function)
-                if function.exported && function.name == symbol.name
-                    && item.span.start == symbol.start && item.span.end == symbol.end)
-            })
-        })
+    pub(super) fn is_exported_function(&self, symbol: &Symbol) -> bool {
+        self.exported_functions.contains(&(symbol.start, symbol.end))
     }
 
     /// Walk the typed program, then fold in the checker's resolved
@@ -101,7 +97,20 @@ impl SymbolIndex {
         for sym in &mut symbols {
             enrich_symbol(sym, name_types, name_type_map);
         }
-        Self { symbols }
+        let exported_functions = program
+            .items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                ItemKind::Function(function) if function.exported => {
+                    Some((item.span.start, item.span.end))
+                }
+                _ => None,
+            })
+            .collect();
+        Self {
+            symbols,
+            exported_functions,
+        }
     }
 
     /// Add symbols for imported for-block functions from resolved imports.
