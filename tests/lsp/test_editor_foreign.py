@@ -179,6 +179,16 @@ def _signature(lsp, uri, source, argument):
     return response["result"]
 
 
+def test_imported_floe_signature_help_includes_active_argument(lsp, tmp_path):
+    (tmp_path / "cost.fl").write_text("export fn cost(price: number, qty: number) { price * qty }")
+    uri = (tmp_path / "main.fl").as_uri()
+    source = 'import { cost } from "./cost"\nconst total = cost(12, 3)'
+    assert not open_doc(lsp, uri, source).errors
+    help_info = _signature(lsp, uri, source, "3)")
+    assert help_info["activeParameter"] == 1, help_info
+    assert "qty" in help_info["signatures"][0]["parameters"][1]["label"], help_info
+
+
 def _foreign_editor_answer(lsp, uri, source, argument):
     position = at(source, "local(")
     return (
