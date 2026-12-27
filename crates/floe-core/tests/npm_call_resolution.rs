@@ -28,6 +28,51 @@ fn check(root: &std::path::Path, source: &str) -> floe_core::analyse::AnalysedMo
 }
 
 #[test]
+fn symbol_imports_report_open_tuple_guidance_only_for_affected_exports() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("sdk.ts"),
+        "export declare const rest: [string, ...number[]];\n\
+         export declare const optional: [string, number?];\n\
+         export declare const nested: Map<string, [string, ...number[]]>;\n\
+         export declare const fixed: readonly [string, number];\n\
+         export declare const safe: number;",
+    )
+    .unwrap();
+    for name in ["rest", "optional", "nested"] {
+        let source = format!(
+            "import trusted {{ safe, {name} as value }} from \"./sdk\"\nexport const good = safe\nexport const bad = value\n"
+        );
+        let result = resolve(dir.path(), &source);
+        assert_eq!(
+            result.diagnostics.len(),
+            1,
+            "{name}: {:?}",
+            result.diagnostics
+        );
+        let diagnostic = &result.diagnostics[0];
+        assert_eq!(diagnostic.code.as_deref(), Some("E059"));
+        assert!(diagnostic.message.contains("typed TypeScript wrapper"));
+        assert_eq!(diagnostic.span.start, source.find(name).unwrap());
+        assert!(result.calls.is_empty(), "expected symbol-mode resolution");
+    }
+    let source = "import trusted { safe, fixed } from \"./sdk\"\nexport const good = safe\nexport const pair = fixed\n";
+    let result = resolve(dir.path(), source);
+    assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
+    assert_eq!(
+        result.exports["./sdk"]
+            .iter()
+            .find(|e| e.name == "fixed")
+            .unwrap()
+            .ts_type,
+        TsType::Tuple(vec![
+            TsType::Primitive("string".into()),
+            TsType::Primitive("number".into()),
+        ])
+    );
+}
+
+#[test]
 fn shared_unit_variants_keep_both_qualified_owners() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

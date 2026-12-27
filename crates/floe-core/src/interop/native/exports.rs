@@ -83,6 +83,7 @@ impl Snapshot<'_> {
         &self,
         defaults: &mut HashMap<String, Vec<GenericParamInfo>>,
         mut unresolved: impl FnMut(&str),
+        mut unsupported: impl FnMut(&str, &str),
     ) -> Result<Vec<DtsExport>, String> {
         let data = self
             .session
@@ -121,6 +122,7 @@ impl Snapshot<'_> {
                 checker: &mut checker,
                 locals: file.locals(),
                 remaining: 512,
+                unsupported: None,
             };
             if symbol
                 .flags()
@@ -133,9 +135,13 @@ impl Snapshot<'_> {
             } else {
                 view.checker.get_declared_type_of_symbol_exported(symbol)
             };
+            let ts_type = view.project(ty, 0);
+            if let Some(message) = view.unsupported {
+                unsupported(export.name(), &message);
+            }
             exports.push(DtsExport {
                 name: export.name().into(),
-                ts_type: view.project(ty, 0),
+                ts_type,
             });
         }
         Ok(exports)
@@ -146,6 +152,7 @@ pub(super) struct View<'a> {
     checker: &'a mut Checker,
     locals: Option<P<tsrs_ast::SymbolTable>>,
     remaining: usize,
+    unsupported: Option<String>,
 }
 
 impl<'a> View<'a> {
@@ -154,6 +161,7 @@ impl<'a> View<'a> {
             checker,
             locals: None,
             remaining: 512,
+            unsupported: None,
         }
     }
 
@@ -277,11 +285,10 @@ impl<'a> View<'a> {
                     .find(|s| s.name() == "length")
                     .copied()
                     .map(|symbol| self.checker.get_type_of_symbol_exported(symbol));
-                if super::projection::require_fixed_tuple_length(
+                if let Err(message) = super::projection::require_fixed_tuple_length(
                     length.is_some_and(|ty| ty.flags().intersects(F::NumberLiteral)),
-                )
-                .is_err()
-                {
+                ) {
+                    self.unsupported = Some(message);
                     return TsType::Unknown;
                 }
                 return TsType::Tuple(self.list(args, depth));
@@ -463,7 +470,11 @@ mod tests {
                  export declare const fixedMap: Map<string, readonly [string, number]>;",
             )
             .unwrap()
-            .exports(&mut HashMap::new(), |name| panic!("unresolved {name}"))
+            .exports(
+                &mut HashMap::new(),
+                |name| panic!("unresolved {name}"),
+                |_, message| assert!(message.contains("typed TypeScript wrapper")),
+            )
             .unwrap();
         let ty = |name| &exports.iter().find(|e| e.name == name).unwrap().ts_type;
         assert_eq!(ty("rest"), &TsType::Unknown);
@@ -511,7 +522,11 @@ mod tests {
             .unwrap();
         let mut defaults = HashMap::new();
         let exports = snapshot
-            .exports(&mut defaults, |name| panic!("unresolved {name}"))
+            .exports(
+                &mut defaults,
+                |name| panic!("unresolved {name}"),
+                |name, message| panic!("unsupported {name}: {message}"),
+            )
             .unwrap();
         assert_eq!(
             defaults["Options"][0].default,
@@ -557,7 +572,11 @@ mod tests {
                 "import { readNext } from './sdk'; export { readNext as read };",
             )
             .unwrap()
-            .exports(&mut HashMap::new(), |name| panic!("unresolved {name}"))
+            .exports(
+                &mut HashMap::new(),
+                |name| panic!("unresolved {name}"),
+                |name, message| panic!("unsupported {name}: {message}"),
+            )
             .unwrap();
         let generic = |name: &str| TsType::Generic {
             name: name.into(),

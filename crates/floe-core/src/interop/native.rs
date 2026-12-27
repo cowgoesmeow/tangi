@@ -1091,7 +1091,11 @@ mod tests {
             let file = dir.path().join("probe.ts");
             let snapshot = project.snapshot(&file, source).unwrap();
             snapshot
-                .exports(&mut Default::default(), |name| panic!("unresolved {name}"))
+                .exports(
+                    &mut Default::default(),
+                    |name| panic!("unresolved {name}"),
+                    |name, message| panic!("unsupported {name}: {message}"),
+                )
                 .unwrap()
                 .remove(0)
                 .ts_type

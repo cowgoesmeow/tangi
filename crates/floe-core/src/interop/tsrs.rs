@@ -299,21 +299,58 @@ impl TsrsResolver {
                 }
             }
         }
-        let exports = snapshot.exports(&mut result.generic_param_defs, |specifier| {
-            if !result.missing_npm_packages.contains_key(specifier)
-                && let Some(item) = program.items.iter().find(
-                    |item| matches!(&item.kind, ItemKind::Import(decl) if decl.source == specifier),
-                )
-            {
-                result.diagnostics.push(
-                    crate::diagnostic::Diagnostic::error(
-                        format!("Cannot resolve module '{specifier}' or its type declarations"),
-                        item.span,
+        let mut unsupported = Vec::new();
+        let exports = snapshot.exports(
+            &mut result.generic_param_defs,
+            |specifier| {
+                if !result.missing_npm_packages.contains_key(specifier)
+                    && let Some(item) = program.items.iter().find(
+                        |item| matches!(&item.kind, ItemKind::Import(decl) if decl.source == specifier),
                     )
-                    .with_code("TS2307"),
-                );
+                {
+                    result.diagnostics.push(
+                        crate::diagnostic::Diagnostic::error(
+                            format!("Cannot resolve module '{specifier}' or its type declarations"),
+                            item.span,
+                        )
+                        .with_code("TS2307"),
+                    );
+                }
+            },
+            |name, message| unsupported.push((name.to_owned(), message.to_owned())),
+        )?;
+        for (name, message) in unsupported {
+            let affected = build_specifier_map(
+                program,
+                &[DtsExport {
+                    name,
+                    ts_type: TsType::Unknown,
+                }],
+                ts_imports,
+                resolved_imports,
+            );
+            for (module, exports) in affected {
+                for item in &program.items {
+                    let ItemKind::Import(decl) = &item.kind else {
+                        continue;
+                    };
+                    if decl.source != module {
+                        continue;
+                    }
+                    for export in &exports {
+                        let span = decl
+                            .specifiers
+                            .iter()
+                            .find(|spec| spec.name == export.name)
+                            .map_or(item.span, |spec| spec.span);
+                        result.diagnostics.push(
+                            crate::diagnostic::Diagnostic::error(message.clone(), span)
+                                .with_code("E059"),
+                        );
+                    }
+                }
             }
-        })?;
+        }
         result.dependencies = project.take_dependencies();
         result.exports = build_specifier_map(program, &exports, ts_imports, resolved_imports);
         Ok(())
