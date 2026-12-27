@@ -862,7 +862,10 @@ impl<'a> Plan<'a> {
         source: &str,
     ) -> Vec<Range<usize>> {
         let mut omissions = Vec::new();
-        if problems.iter().any(|p| matches!(p.code, 2375 | 2379 | 2769)) {
+        if problems
+            .iter()
+            .any(|p| matches!(p.code, 2375 | 2379 | 2769))
+        {
             for call in &self.calls {
                 if let Ok((params, _)) = snapshot.call_signature(call.end, call.args) {
                     for (arg, param) in call.args.iter().zip(&params) {
