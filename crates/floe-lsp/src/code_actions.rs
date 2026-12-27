@@ -273,26 +273,13 @@ impl FloeLsp {
             return Ok(None);
         }
         let source = doc.content.clone();
-        let snapshot = source.clone();
+
         let version = doc.version;
         let overlays = docs
             .iter()
             .map(|(uri, doc)| (uri.clone(), doc.content.clone()))
             .collect();
-        // Imports introduced by an action are dependencies too. Include their
-        // closure, but do not let an unrelated project's analysis block edits.
-        let mut queue: Vec<_> = relevant.iter().cloned().collect();
-        while let Some(dependency) = queue.pop() {
-            if let Some(document) = docs.get(&dependency) {
-                for path in &document.dep_paths {
-                    if let Ok(dependency) = Url::from_file_path(path)
-                        && relevant.insert(dependency.clone())
-                    {
-                        queue.push(dependency);
-                    }
-                }
-            }
-        }
+        include_action_dependencies(&docs, &mut relevant);
         let uri = uri.clone();
         let dependency_snapshots: HashMap<_, _> = docs
             .iter()
@@ -311,6 +298,17 @@ impl FloeLsp {
             .copied()
             .unwrap_or_default()
             .adapt(&mut actions);
+        if !self.action_inputs_current(&relevant, &dependency_snapshots).await {
+            return Ok(None);
+        }
+        Ok((!actions.is_empty()).then_some(actions))
+    }
+
+    async fn action_inputs_current(
+        &self,
+        relevant: &std::collections::HashSet<Url>,
+        dependency_snapshots: &HashMap<Url, (i32, std::sync::Arc<str>)>,
+    ) -> bool {
         // Match accepted inputs as well as published analyses. Hold the input
         // gate through the document check so a pending edit cannot slip between.
         let inputs = self.inputs.lock().await;
@@ -325,10 +323,10 @@ impl FloeLsp {
                 }
         })
         {
-            return Ok(None);
+            return false;
         }
         let current = self.documents.read().await;
-        if relevant.iter().any(|uri| {
+        !relevant.iter().any(|uri| {
             match (dependency_snapshots.get(uri), current.get(uri)) {
                 (Some((version, content)), Some(doc)) => {
                     doc.version != *version || !std::sync::Arc::ptr_eq(&doc.content, content)
@@ -337,13 +335,23 @@ impl FloeLsp {
                 _ => true,
             }
         })
-            || current.get(&uri).is_none_or(|doc| {
-                doc.version != version || !std::sync::Arc::ptr_eq(&doc.content, &snapshot)
-            })
-        {
-            return Ok(None);
+    }
+}
+
+fn include_action_dependencies(docs: &HashMap<Url, Document>, relevant: &mut std::collections::HashSet<Url>) {
+    // Imports introduced by an action are dependencies too. Include their
+    // closure, but do not let an unrelated project's analysis block edits.
+    let mut queue: Vec<_> = relevant.iter().cloned().collect();
+    while let Some(dependency) = queue.pop() {
+        if let Some(document) = docs.get(&dependency) {
+            for path in &document.dep_paths {
+                if let Ok(dependency) = Url::from_file_path(path)
+                    && relevant.insert(dependency.clone())
+                {
+                    queue.push(dependency);
+                }
+            }
         }
-        Ok((!actions.is_empty()).then_some(actions))
     }
 }
 
